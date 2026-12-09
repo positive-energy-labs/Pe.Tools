@@ -78,7 +78,6 @@ public sealed record PodCaptureResult(PodCapture? Capture, string? Code, string?
 /// </summary>
 public sealed class ScriptPodPreparationService(Func<string, object, JObject>? admission = null) {
     public const string Stage = "pod";
-    private const long MaxFileBytes = ScriptPodMemberBounds.MaxFileBytes;
 
     // These two reads are host-local; neither may enter the Revit bridge while native code awaits it.
     private JObject ReadAdmission(string key, object request) {
@@ -198,27 +197,6 @@ public sealed class ScriptPodPreparationService(Func<string, object, JObject>? a
             || !bytes.SequenceEqual(Encoding.UTF8.GetBytes(content)))
             throw new InvalidDataException("Captured compose source bytes, hash, pod, path, and content disagree.");
         return new PodCapturedSource(source.Id, source.Path, source.Sha256, bytes, content, source.Origin);
-    }
-
-    /// <summary>Native schedule capture writes a new settings member into a host-resolved pod.</summary>
-    public string WriteSettingsMember(string podId, string path, string content) {
-        path = NormalizeMemberPath(path);
-        if (!path.StartsWith("settings/", StringComparison.Ordinal))
-            throw new InvalidDataException("A settings capture must name settings/<path>.");
-        var podFolder = this.ResolveFolder(podId);
-        var fullPath = FullPath(podFolder, path);
-        var bytes = Encoding.UTF8.GetBytes(content);
-        if (bytes.LongLength > MaxFileBytes) throw new InvalidDataException($"Settings capture exceeds {MaxFileBytes} bytes.");
-        var parent = Path.GetDirectoryName(fullPath);
-        while (parent is not null && parent.Length >= podFolder.Length) {
-            if (Directory.Exists(parent) && (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException("Settings capture cannot follow directory links.");
-            parent = Path.GetDirectoryName(parent);
-        }
-        _ = Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        using var stream = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write);
-        stream.Write(bytes, 0, bytes.Length);
-        return Sha256(bytes);
     }
 
     /// <summary>Composes one member from the draft when given, else from disk. Only this member's diagnostics return.</summary>

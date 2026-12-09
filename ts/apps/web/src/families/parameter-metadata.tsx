@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { Popover } from "@base-ui/react/popover";
-import { PopupFrame } from "@pe/kit/lang/list-popup";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@pe/kit/lang/popover";
 import { Button } from "@pe/kit/lang/button";
 import type { FamilyParameterSnapshot } from "#/host/loaded-families-view";
 import type { PivotRow } from "../../../../packages/agent-contracts/src/families-read";
 import type { OverlayParameter } from "./patch-overlay";
-import { ValueDiff } from "@pe/kit/lang/value-diff";
+import { ValueDiff } from "@pe/kit/lang/outcome";
 
 export type ParameterMetadataRecord = { family: string; parameter: FamilyParameterSnapshot };
 
@@ -20,19 +19,22 @@ function MetadataControl({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
         render={<Button label={`Metadata for ${name}`} data-tone={proposed ? "pea" : undefined} />}
       >
         {proposed ? "metadata · proposed" : "metadata"}
-      </Popover.Trigger>
-      <PopupFrame label={`Metadata for ${name}`}>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={`Metadata for ${name}`}
+        className="flex w-auto flex-col overflow-hidden p-1"
+      >
         <div className="max-h-96 w-96 max-w-full overflow-auto p-3 t-small">
-          <Popover.Title className="face-mono mb-2 font-bold">{name}</Popover.Title>
+          <PopoverTitle className="face-mono mb-2 font-bold">{name}</PopoverTitle>
           {children}
         </div>
-      </PopupFrame>
-    </Popover.Root>
+      </PopoverContent>
+    </Popover>
   );
 }
 

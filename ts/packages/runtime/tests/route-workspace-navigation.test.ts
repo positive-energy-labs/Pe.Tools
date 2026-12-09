@@ -24,7 +24,6 @@ test("instance discovery validates actual persisted Work and never reads, create
         { targetKey: "open-work", route: "register", value: [] },
         { targetKey: "family/target:relative.rvt", route: "family", value: {} },
       ],
-      unreadable: 1,
       truncated: false,
     }),
   };
@@ -42,7 +41,7 @@ test("instance discovery validates actual persisted Work and never reads, create
     ],
   });
   const result = await workspace.instances();
-  expect(result).toMatchObject({ available: true, unreadable: 2, truncated: false });
+  expect(result).toMatchObject({ available: true, unreadable: 1, truncated: false });
   expect(result.works).toEqual([
     {
       id: workKey(scope),

@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Immutable } from "@pe/agent-contracts/route-kernel-data";
+import type { Immutable } from "@pe/agent-contracts";
 import { product, type FansWorkSchema } from "./product.ts";
 export { DUCT_UNIT_ROLES, type DuctFlow } from "@pe/ducts-contract/duct-inputs";
 

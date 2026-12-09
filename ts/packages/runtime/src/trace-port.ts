@@ -66,10 +66,8 @@ type RuntimeTraceInput =
       readonly applying: false;
       readonly outcome: ShellLineageOutcome;
     }
-  /** One Save As record committed for these routes, then each route replayed (WorkCommit.tla). */
+  /** One Save As transaction moved these routes' Work together (WorkCommit.tla). */
   | { readonly kind: "work-move"; readonly phase: "commit"; readonly routes: readonly string[] }
-  | { readonly kind: "work-move"; readonly phase: "replay"; readonly route: string }
-  | { readonly kind: "work-move"; readonly phase: "drained" }
   /** A command's declared retirement ran, from its own attempt or from recovery's stored data. */
   | {
       readonly kind: "work-retire";

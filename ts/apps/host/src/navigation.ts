@@ -14,7 +14,6 @@ import {
 } from "@pe/agent-contracts";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { ThreadWorkContext } from "./thread-work-context.ts";
-import { workFileName } from "./route-document-store.ts";
 
 const documentSchema = z.object({
   key: documentKeySchema.nullable(),
@@ -37,12 +36,8 @@ function rememberUnread(id: string) {
   const [oldest] = unreadWork;
   if (unreadWork.size > 500 && oldest !== undefined) unreadWork.delete(oldest);
 }
-function gapsOf(context: ThreadWorkContext | null, unparsed: ReadonlySet<string>) {
-  const lost =
-    context?.works.filter(
-      ({ key }) =>
-        unreadWork.has(workKey(key)) || unparsed.has(workFileName(workKey(key), key.route)),
-    ).length ?? 0;
+function gapsOf(context: ThreadWorkContext | null) {
+  const lost = context?.works.filter(({ key }) => unreadWork.has(workKey(key))).length ?? 0;
   return context === null || lost ? { gaps: { links: context === null, unreadable: lost } } : {};
 }
 
@@ -71,7 +66,6 @@ export async function readThreadWork(
   // cannot act on, goes to the host log once per change.
   for (const work of census?.works ?? []) if (work.state === "unreadable") rememberUnread(work.id);
   // A file that does not parse names no Work; its name is the store's address for a linked one.
-  const unparsed = new Set(census?.unreadableFiles ?? []);
   const unreadable = census?.unreadable ?? 0;
   logGaps(
     [
@@ -86,7 +80,7 @@ export async function readThreadWork(
     observedAt: new Date().toISOString(),
     threads: (contexts ?? []).slice(0, 200).map(({ threadId, context }) => ({
       threadId,
-      ...gapsOf(context, unparsed),
+      ...gapsOf(context),
       ...(context?.works.at(-1) ? { place: context.works.at(-1)!.key.route } : {}),
       documents: (context?.documents ?? []).flatMap((doc) =>
         doc.name === null

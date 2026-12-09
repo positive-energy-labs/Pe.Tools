@@ -1,5 +1,11 @@
+using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
 
 namespace Pe.Revit.Tests;
 
@@ -58,4 +64,116 @@ public sealed class HostEndpointBoundaryTests {
                 Throws.InvalidOperationException.With.Message.Contains("No running"));
     }
 
+    [Test]
+    public async Task Verified_host_is_memoized_per_receipt_and_reprobes_on_restart_or_removal() {
+        var checkout = Path.Combine(Path.GetTempPath(), "pe-host-cache-" + Guid.NewGuid().ToString("N"));
+        var runtime = ProductRuntimeLayout.For(ProductLane.Dev, checkout, null);
+        var serviceName = HostEndpoint.ResolveServiceName(runtime);
+        var serviceFile = PeServiceDiscovery.ServiceFilePath(runtime.RootPath, serviceName);
+        Directory.CreateDirectory(Path.GetDirectoryName(serviceFile)!);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var firstListener = new TcpListener(IPAddress.Loopback, 0);
+        using var secondListener = new TcpListener(IPAddress.Loopback, 0);
+        firstListener.Start();
+        secondListener.Start();
+        var firstPort = ((IPEndPoint)firstListener.LocalEndpoint).Port;
+        var secondPort = ((IPEndPoint)secondListener.LocalEndpoint).Port;
+        var firstProbes = 0;
+        var secondProbes = 0;
+
+        try {
+            using var receipt = new ServiceReceiptFixture(serviceFile);
+            var serveFirst = ServeStatusAsync(firstListener, () => Interlocked.Increment(ref firstProbes), serviceName, runtime.OwnerRoot, receipt.Pid, stop.Token);
+            var serveSecond = ServeStatusAsync(secondListener, () => Interlocked.Increment(ref secondProbes), serviceName, runtime.OwnerRoot, receipt.Pid, stop.Token);
+            try {
+                receipt.Write("host-incarnation-1", firstPort, runtime.OwnerRoot);
+
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
+                Assert.That(Volatile.Read(ref firstProbes), Is.EqualTo(1), "Repeated calls for the same receipt must reuse the verified host without re-probing /host/status.");
+
+                Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, "http://127.0.0.1:1"),
+                    Throws.InvalidOperationException.With.Message.Contains("Host override"));
+                Assert.That(Volatile.Read(ref firstProbes), Is.EqualTo(1));
+
+                // Simulate host restart with a new instanceId and port.
+                receipt.Write("host-incarnation-2", secondPort, runtime.OwnerRoot);
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{secondPort}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{secondPort}"));
+                Assert.That(Volatile.Read(ref secondProbes), Is.EqualTo(1), "Restarted host must be probed once and then cached.");
+
+                File.Delete(serviceFile);
+                Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, null),
+                    Throws.InvalidOperationException.With.Message.Contains("No running"));
+            } finally {
+                stop.Cancel();
+                try { await Task.WhenAll(serveFirst, serveSecond); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
+        } finally {
+            if (Directory.Exists(runtime.RootPath)) Directory.Delete(runtime.RootPath, true);
+        }
+    }
+
+    [Test]
+    public async Task Failed_status_probe_is_never_cached_and_recovers_on_next_call() {
+        var checkout = Path.Combine(Path.GetTempPath(), "pe-host-fail-" + Guid.NewGuid().ToString("N"));
+        var runtime = ProductRuntimeLayout.For(ProductLane.Dev, checkout, null);
+        var serviceName = HostEndpoint.ResolveServiceName(runtime);
+        var serviceFile = PeServiceDiscovery.ServiceFilePath(runtime.RootPath, serviceName);
+        Directory.CreateDirectory(Path.GetDirectoryName(serviceFile)!);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var probes = 0;
+
+        try {
+            using var receipt = new ServiceReceiptFixture(serviceFile);
+            var serve = ServeStatusAsync(listener, () => Interlocked.Increment(ref probes), serviceName, runtime.OwnerRoot, receipt.Pid, stop.Token, failFirst: true);
+            try {
+                receipt.Write("host-retry-1", port, runtime.OwnerRoot);
+
+                Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Throws.TypeOf<HttpRequestException>());
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{port}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{port}"));
+                Assert.That(Volatile.Read(ref probes), Is.EqualTo(2), "Failed probe must retry once, then cache the healthy result.");
+            } finally {
+                stop.Cancel();
+                try { await serve; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
+        } finally {
+            if (Directory.Exists(runtime.RootPath)) Directory.Delete(runtime.RootPath, true);
+        }
+    }
+
+    private static async Task ServeStatusAsync(
+        TcpListener listener,
+        Func<int> recordProbe,
+        string serviceName,
+        string sourceRoot,
+        int pid,
+        CancellationToken ct,
+        bool failFirst = false) {
+        while (!ct.IsCancellationRequested) {
+            using var client = await listener.AcceptTcpClientAsync(ct);
+            var count = recordProbe();
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream);
+            while (await reader.ReadLineAsync(ct) is { Length: > 0 }) { }
+            if (failFirst && count == 1) {
+                var header = Encoding.ASCII.GetBytes("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(header, ct);
+                continue;
+            }
+            var body = JsonSerializer.SerializeToUtf8Bytes(new {
+                lane = "dev", serviceName, processId = pid, sourceRoot
+            });
+            var ok = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(ok, ct);
+            await stream.WriteAsync(body, ct);
+        }
+    }
 }

@@ -2,10 +2,10 @@
 \* Two Work seams where host crashes interleave with other Work writers. One host, MaxCrashes crashes.
 \*
 \* Part S, Save As. Revit renames the document; the host then moves every route's Work from the
-\* retired key to its successor (route-workspace.ts applyDocumentLineage, route-document-store.ts
-\* moveState/recoverMove) and the shell publishes the successor only after the store commits
-\* (shell-state.ts ingest -> install). The commit point is one durable record naming every
-\* route's move; replay finishes it before any store operation reads Work.
+\* retired key to its successor (route-workspace.ts applyDocumentLineage, pe-db-work.ts
+\* moveSubjects) and the shell publishes the successor only after the store commits
+\* (shell-state.ts ingest -> install). The commit point is one pe.db transaction that rekeys every
+\* route's subject, so no reader and no crash sees part of a move.
 \*
 \* Part C, a Work command. It consumes a staged cell, dispatches one Revit write, and retires the
 \* cell conditionally (action-journal.ts retireDeclared). The retirement is a pure function of
@@ -20,8 +20,7 @@ Routes == {"r1", "r2"}
 NONE == "none"
 
 VARIABLES
-    store,     \* durable: per route, the Work file at the retired key and at its successor
-    pending,   \* durable: routes of the committed move record not yet replayed
+    store,     \* durable: per route, the Work subject at the retired key and at its successor
     revitKey,  \* Revit's open key for the document ("from" until the Save As lands in Revit)
     shell,     \* durable: the key the shell has published for the document
     lineage,   \* volatile: idle | applying | committed | refused (#lineageBlocked while moving)
@@ -37,19 +36,18 @@ VARIABLES
     revit,     \* Revit writes this command made
     drain,     \* this boot re-queued the row's retirement (action-journal.ts interrupted)
     hop,       \* the Save As batch: "move" (a->b) or "noop" (a->b->a folds to no move)
-    landed,    \* durable: the move drained, its shell install not yet settled (landed-work-moves.json)
+    landed,    \* durable: the move committed, its shell install not yet settled (document_lineage)
     failed,    \* the one shell install that throws
     retiring   \* volatile: Work committed the retirement; the row has not recorded it yet
-vars == <<store, pending, revitKey, shell, lineage, cursor, crashes,
+vars == <<store, revitKey, shell, lineage, cursor, crashes,
           doc, undo, gen, row, body, revit, held, entries, drain, hop, landed, failed, retiring>>
-saveVars == <<store, pending, revitKey, shell, lineage, cursor, hop, landed, failed>>
+saveVars == <<store, revitKey, shell, lineage, cursor, hop, landed, failed>>
 commandVars == <<doc, undo, gen, row, body, revit, held, entries, drain, retiring>>
 
 Init ==
     /\ \E occupied \in BOOLEAN :
            store = [r \in Routes |-> [from |-> "w",
                                       to |-> IF occupied /\ r = "r2" THEN "x" ELSE NONE]]
-    /\ pending = {}
     /\ revitKey = "from"
     /\ shell = "from"
     /\ lineage = "idle"
@@ -72,88 +70,85 @@ Init ==
 ------------------------------------------------------------------------
 (* Part S: Save As *)
 
-\* recoverMove runs first in every store operation, so Work waits for a committed record.
-StoreQuiet == lineage \in {"idle", "refused"} /\ pending = {}
+\* Other Work writers wait out a Save As in progress (#lineageBlocked).
+StoreQuiet == lineage \in {"idle", "refused"}
 
 \* A round trip leaves Revit back on the original key ("back").
 SaveAsInRevit ==
     /\ revitKey = "from"
     /\ revitKey' = IF hop = "noop" THEN "back" ELSE "to"
-    /\ UNCHANGED <<store, pending, shell, lineage, cursor, hop, landed, failed>>
+    /\ UNCHANGED <<store, shell, lineage, cursor, hop, landed, failed>>
 
 \* Every roster refresh re-runs the ingest, so a restart retries an unfinished Save As.
 BeginLineage ==
     /\ Mutant = "no_retry" => crashes = 0
-    /\ revitKey \in {"to", "back"} /\ shell = "from" /\ lineage = "idle" /\ pending = {}
+    /\ revitKey \in {"to", "back"} /\ shell = "from" /\ lineage = "idle"
     /\ lineage' = "applying"
     /\ cursor' = {}
-    /\ UNCHANGED <<store, pending, revitKey, shell, hop, landed, failed>>
+    /\ UNCHANGED <<store, revitKey, shell, hop, landed, failed>>
 
-\* Ideal: compare every route first, then publish one record naming every move. A round trip
+\* Ideal: compare every route first, then move every route in one transaction. A round trip
 \* moves nothing (mutant self_move reads its own Work as the destination), and a retry of its
 \* own landed move only installs (mutant forget_landed refuses it as occupied).
 CommitAll ==
     /\ Mutant \notin {"per_route", "publish_first"}
-    /\ lineage = "applying" /\ pending = {}
+    /\ lineage = "applying"
     /\ LET sources == {r \in Routes : store[r].from # NONE}
            occupied == {r \in sources : store[r].to # NONE}
        IN CASE hop = "noop" ->
                  /\ lineage' = IF Mutant = "self_move" THEN "refused" ELSE "committed"
-                 /\ UNCHANGED <<pending, landed>>
+                 /\ UNCHANGED <<store, landed>>
             [] occupied # {} /\ landed /\ Mutant # "forget_landed" ->
                  /\ lineage' = "committed"
-                 /\ UNCHANGED <<pending, landed>>
+                 /\ UNCHANGED <<store, landed>>
             [] occupied # {} /\ Mutant # "partial_occupied" ->
                  /\ lineage' = "refused"   \* refused whole: nothing moves
-                 /\ UNCHANGED <<pending, landed>>
+                 /\ UNCHANGED <<store, landed>>
             [] OTHER ->
-                 /\ pending' = sources \ occupied
+                 /\ store' = [r \in Routes |->
+                                IF r \in sources \ occupied
+                                THEN [from |-> NONE, to |-> store[r].from]
+                                ELSE store[r]]
                  /\ lineage' = "committed"
                  /\ landed' = TRUE
-    /\ UNCHANGED <<store, revitKey, shell, cursor, hop, failed>>
+    /\ UNCHANGED <<revitKey, shell, cursor, hop, failed>>
 
-\* Mutant per_route: the f40f66ae loop, one record and one replay per route.
+\* Mutant per_route: the f40f66ae loop, one transaction per route.
 CommitRoute(r) ==
     /\ Mutant = "per_route"
-    /\ lineage = "applying" /\ pending = {} /\ r \notin cursor
+    /\ lineage = "applying" /\ r \notin cursor
     /\ CASE store[r].from = NONE ->
               /\ cursor' = cursor \cup {r}
-              /\ UNCHANGED <<pending, lineage>>
+              /\ UNCHANGED <<store, lineage>>
          [] store[r].to # NONE ->
               /\ lineage' = "refused"    \* throws mid-loop; earlier routes stay moved
-              /\ UNCHANGED <<pending, cursor>>
+              /\ UNCHANGED <<store, cursor>>
          [] OTHER ->
-              /\ pending' = {r}
+              /\ store' = [store EXCEPT ![r] = [from |-> NONE, to |-> @.from]]
               /\ cursor' = cursor \cup {r}
               /\ UNCHANGED lineage
-    /\ UNCHANGED <<store, revitKey, shell, hop, landed, failed>>
+    /\ UNCHANGED <<revitKey, shell, hop, landed, failed>>
 
 LoopDone ==
     /\ Mutant = "per_route"
-    /\ lineage = "applying" /\ pending = {} /\ cursor = Routes
+    /\ lineage = "applying" /\ cursor = Routes
     /\ lineage' = "committed"
-    /\ UNCHANGED <<store, pending, revitKey, shell, cursor, hop, landed, failed>>
-
-ReplayRoute(r) ==
-    /\ r \in pending
-    /\ store' = [store EXCEPT ![r] = [from |-> NONE, to |-> @.from]]
-    /\ pending' = pending \ {r}
-    /\ UNCHANGED <<revitKey, shell, lineage, cursor, hop, landed, failed>>
+    /\ UNCHANGED <<store, revitKey, shell, cursor, hop, landed, failed>>
 
 Install ==
-    /\ \/ lineage = "committed" /\ pending = {}
+    /\ \/ lineage = "committed"
        \/ Mutant = "publish_first" /\ lineage = "applying"
     /\ shell' = IF revitKey = "back" THEN "back" ELSE "to"
     /\ lineage' = "idle"
     /\ landed' = FALSE
-    /\ UNCHANGED <<store, pending, revitKey, cursor, hop, failed>>
+    /\ UNCHANGED <<store, revitKey, cursor, hop, failed>>
 
-\* The shell install throws once after the store drained (pe-routes.ts publish); Work stays moved.
+\* The shell install throws once after the store committed (pe-routes.ts publish); Work stays moved.
 InstallFails ==
-    /\ ~failed /\ lineage = "committed" /\ pending = {}
+    /\ ~failed /\ lineage = "committed"
     /\ failed' = TRUE
     /\ lineage' = "idle"
-    /\ UNCHANGED <<store, pending, revitKey, shell, cursor, hop, landed>>
+    /\ UNCHANGED <<store, revitKey, shell, cursor, hop, landed>>
 
 \* A writer reaches the retired key before the retry installs. The shell refuses it (A is no
 \* longer open, ShellReadings ExactActAdmission); a direct workspace write does not, before or
@@ -162,17 +157,17 @@ LateWrite(r) ==
     /\ landed /\ shell = "from" /\ StoreQuiet
     /\ store[r].from = NONE
     /\ store' = [store EXCEPT ![r].from = "late"]
-    /\ UNCHANGED <<pending, revitKey, shell, lineage, cursor, hop, landed, failed>>
+    /\ UNCHANGED <<revitKey, shell, lineage, cursor, hop, landed, failed>>
 
 \* A person starts Work on the document Revit now has open, before or after the host ingests.
 StartWork(r) ==
     /\ revitKey = "to" /\ StoreQuiet /\ store[r].to = NONE
     /\ store' = [store EXCEPT ![r].to = "new"]
-    /\ UNCHANGED <<pending, revitKey, shell, lineage, cursor, hop, landed, failed>>
+    /\ UNCHANGED <<revitKey, shell, lineage, cursor, hop, landed, failed>>
 
 SaveStep ==
     \/ SaveAsInRevit \/ BeginLineage \/ CommitAll \/ LoopDone \/ Install \/ InstallFails
-    \/ \E r \in Routes : CommitRoute(r) \/ ReplayRoute(r) \/ StartWork(r) \/ LateWrite(r)
+    \/ \E r \in Routes : CommitRoute(r) \/ StartWork(r) \/ LateWrite(r)
 
 ------------------------------------------------------------------------
 (* Part C: the Work command commit boundary *)
@@ -313,8 +308,6 @@ Crash ==
     /\ cursor' = {}
     /\ body' = "idle"
     /\ held' = FALSE
-    \* Mutant drop_record loses the committed move record with the process.
-    /\ pending' = IF Mutant = "drop_record" THEN {} ELSE pending
     \* Mutant volatile_landed keeps the landed marker in memory (8ea2112d).
     /\ landed' = IF Mutant = "volatile_landed" THEN FALSE ELSE landed
     \* The answer row carries the pending marker, so the next boot re-queues its retirement;
@@ -333,8 +326,7 @@ Next ==
     \/ UNCHANGED vars
 
 Progress ==
-    \/ /\ \/ \E r \in Routes : ReplayRoute(r)
-          \/ BeginLineage \/ CommitAll \/ LoopDone \/ Install
+    \/ /\ \/ BeginLineage \/ CommitAll \/ LoopDone \/ Install
        /\ SaveFrame
     \/ /\ \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ SdkUnresolved \/ Abandon \/ LiveRetire \/ Recover
           \/ RecordRetire
@@ -345,9 +337,7 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Progress)
 (* Laws *)
 
 \* No reader ever sees one route moved and another still at the retired key.
-NoSplit ==
-    pending = {} =>
-        ~\E r, q \in Routes : store[r].to = "w" /\ store[q].from = "w"
+NoSplit == ~\E r, q \in Routes : store[r].to = "w" /\ store[q].from = "w"
 
 \* The shell publishes the successor only over a store that already moved every route; a later
 \* write at the retired key is not the moved Work.
@@ -377,9 +367,6 @@ WorkNotLocked == row.native = "running" /\ gen < MaxGen /\ StoreQuiet =>
 
 \* A landed write's retirement completes after any crash.
 RetiresAfterCrash == row.native = "succeeded" ~> row.phase = "retired"
-
-\* A committed Save As record always drains.
-MoveDrains == pending # {} ~> pending = {}
 
 \* Once every route's Work moved, the shell publishes the successor key.
 ShellInstalls ==

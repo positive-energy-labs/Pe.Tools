@@ -1,3 +1,4 @@
+using Pe.Shared.StorageRuntime;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using UIFramework;
@@ -92,6 +93,61 @@ public class ShortcutsService {
     #endregion
 
     #region Writing (via UIFramework API)
+
+#if REVIT2025_OR_GREATER
+    internal void SeedDefaultShortcut(string commandTypeName, string shortcut, string markerPath) {
+        if (File.Exists(markerPath)) return;
+        var shortcutsPath = ShortcutsHelper.ShortcutFileName;
+        XDocument? saved;
+        try { saved = XDocument.Load(shortcutsPath, LoadOptions.PreserveWhitespace); }
+        catch (FileNotFoundException) { saved = null; } // A fresh Revit profile uses built-in defaults.
+        if (saved is not null && (saved.Root?.Name != "Shortcuts" || !saved.Root.Elements("ShortcutItem").Any()))
+            throw new InvalidDataException("Revit's keyboard shortcut file has an unexpected format.");
+
+        this.EnsureUIFrameworkCommandsLoaded();
+        if (!this._uiFrameworkCommandsLoaded)
+            throw new InvalidOperationException("Revit's keyboard shortcut registry is unavailable.");
+        var commands = ShortcutsHelper.Commands;
+        var commandId = commands.Keys.SingleOrDefault(id =>
+            id.StartsWith("CustomCtrl_%", StringComparison.Ordinal) &&
+            id.EndsWith("%" + commandTypeName, StringComparison.Ordinal));
+        if (commandId is null)
+            throw new InvalidOperationException($"Revit's keyboard shortcut registry has no entry for {commandTypeName}.");
+
+        var command = commands[commandId];
+        var savedItems = saved?.Root?.Elements("ShortcutItem").ToArray() ?? [];
+        var savedCommand = savedItems.SingleOrDefault(item => IsTarget((string?)item.Attribute("CommandId")));
+        var otherBindings = commands.Where(pair => !IsTarget(pair.Key)).Select(pair => pair.Value.ShortcutsRep)
+            .Concat(savedItems.Where(item => !IsTarget((string?)item.Attribute("CommandId")))
+                .Select(item => (string?)item.Attribute("Shortcuts")));
+        var decision = ShortcutDefaultSeed.Decide(File.Exists(markerPath), shortcut,
+            [command.ShortcutsRep, (string?)savedCommand?.Attribute("Shortcuts")], otherBindings);
+
+        if (!ShortcutDefaultSeed.Complete(markerPath, decision, () => {
+                // Preserve saved entries for unloaded add-ins. On a fresh profile carry Revit's built-in bindings forward.
+                saved ??= new XDocument(new XElement("Shortcuts", commands.Values
+                    .Where(item => item.CommandId != commandId && !item.IsReserved && !string.IsNullOrWhiteSpace(item.ShortcutsRep))
+                    .Select(item => ShortcutElement(item.CommandId, item.CommandName, item.ShortcutsRep, item.CommandPaths))));
+                if (savedCommand is null)
+                    saved.Root!.Add(ShortcutElement(commandId, command.CommandName, shortcut, command.CommandPaths));
+                else
+                    savedCommand.SetAttributeValue("Shortcuts", shortcut);
+                using var output = new MemoryStream();
+                saved.Save(output, System.Xml.Linq.SaveOptions.DisableFormatting);
+                StoredFile.WriteAtomic(shortcutsPath, output.ToArray(), overwrite: true);
+            })) return;
+
+        this.ClearXmlCache();
+        command.ShortcutsRep = shortcut;
+        KeyboardShortcutService.applyShortcutChanges(new() { [commandId] = command });
+
+        bool IsTarget(string? id) => string.Equals(id, commandId, StringComparison.OrdinalIgnoreCase);
+
+        static XElement ShortcutElement(string id, string name, string keys, string paths) =>
+            new("ShortcutItem", new XAttribute("CommandId", id), new XAttribute("CommandName", name ?? ""),
+                new XAttribute("Shortcuts", keys), new XAttribute("Paths", paths ?? ""));
+    }
+#endif
 
     /// <summary>
     ///     Updates all shortcuts for a command, replacing any existing shortcuts.
@@ -307,6 +363,37 @@ public class ShortcutsService {
     }
 
     #endregion
+}
+
+internal enum ShortcutSeedDecision { AlreadyDecided, PreserveBindings, Assign }
+
+internal static class ShortcutDefaultSeed {
+    internal static ShortcutSeedDecision Decide(bool markerExists, string shortcut, IEnumerable<string?> targetBindings,
+        IEnumerable<string?> otherBindings) {
+        if (markerExists) return ShortcutSeedDecision.AlreadyDecided;
+        return Keys(targetBindings).Any() || Keys(otherBindings).Contains(shortcut, StringComparer.OrdinalIgnoreCase)
+            ? ShortcutSeedDecision.PreserveBindings
+            : ShortcutSeedDecision.Assign;
+    }
+
+    private static IEnumerable<string> Keys(IEnumerable<string?> bindings) =>
+        bindings.OfType<string>().SelectMany(binding => binding.Split('#'))
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Select(key => key.Trim());
+
+    internal static bool Complete(string markerPath, ShortcutSeedDecision decision, Action persistBinding) {
+        if (decision == ShortcutSeedDecision.AlreadyDecided) return false;
+        // Claim the decision before updating Revit so another startup sharing this state cannot seed again.
+        try { StoredFile.WriteAtomic(markerPath, []); }
+        catch (IOException) when (File.Exists(markerPath)) { return false; }
+        if (decision == ShortcutSeedDecision.PreserveBindings) return false;
+        try {
+            persistBinding();
+            return true;
+        } catch {
+            File.Delete(markerPath);
+            throw;
+        }
+    }
 }
 
 /// <summary>

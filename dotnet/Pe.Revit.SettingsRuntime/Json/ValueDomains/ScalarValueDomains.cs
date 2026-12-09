@@ -2,7 +2,6 @@ using Pe.Shared.HostContracts.SettingsStorage;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.Schedules.Authored.ValueDomains;
 using Pe.Revit.SettingsRuntime.Json.SchemaProviders;
-using Pe.Revit.SettingsRuntime.Modules.AutoTag;
 using Pe.Shared.StorageRuntime.Capabilities;
 
 namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;

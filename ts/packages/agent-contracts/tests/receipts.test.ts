@@ -1,6 +1,11 @@
 import { receiptGoldenEnvelope } from "./receipt-fixture.ts";
 import { expect, test } from "vite-plus/test";
-import { receiptMatches, receiptSchema, receiptProducerSchema } from "../src/receipts.ts";
+import {
+  receiptBodySchema,
+  receiptMatches,
+  receiptSchema,
+  receiptProducerSchema,
+} from "../src/receipts.ts";
 import { heldSchema } from "../src/guards.ts";
 
 test("a held act requires explicit identity evidence", () => {
@@ -59,6 +64,40 @@ test("untrusted envelope fields, free faults, caller ids and MCP content fail cl
     },
   ])
     expect(receiptSchema.safeParse(bad).success).toBe(false);
+});
+test("update and boot timing counters are closed numbers and one version token", () => {
+  const usage = (event: string, counters: unknown) =>
+    receiptBodySchema.safeParse({ kind: "usage", event, counters }).success;
+  expect(
+    usage("update_outcome", {
+      downloadMs: 1,
+      handoffWaitMs: 2,
+      installMs: 3,
+      packageVerificationMs: 4,
+      fileRemovalMs: 5,
+      fileCopyMs: 6,
+      hostStartMs: 7,
+      trayReadyMs: 8,
+      durationMs: 9,
+      fromVersion: "0.7.41",
+    }),
+  ).toBe(true);
+  expect(
+    usage("app_boot", { bootToListenMs: 10, claimMs: 11, claimAttempts: 1, postUpdate: false }),
+  ).toBe(true);
+  expect(
+    usage("host_fault", { routeCode: "host", faultCode: "claim.refused", claimAttempts: 7 }),
+  ).toBe(true);
+  for (const bad of [
+    { downloadMs: -1 },
+    { installMs: "slow" },
+    { claimAttempts: 0 },
+    { claimAttempts: 1.5 },
+    { postUpdate: "yes" },
+    { fromVersion: "C:/private path" },
+    { trayReadyMs: Number.POSITIVE_INFINITY },
+  ])
+    expect(usage("update_outcome", bad)).toBe(false);
 });
 test("missing identity remains explicit local evidence", () => {
   expect(receiptSchema.parse({ ...receiptGoldenEnvelope, stamp: null }).stamp).toBeNull();

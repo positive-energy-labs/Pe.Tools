@@ -154,7 +154,7 @@ export interface SplitOptions {
 export type LayoutNode =
   | ({ kind: "split"; id: string; children: readonly LayoutNode[] } & SplitOptions)
   | { kind: "pane"; id: string }
-  | { kind: "gate"; when: string | import("./route-kernel-data.ts").GateWhen; child: LayoutNode };
+  | { kind: "gate"; when: string | import("./route-types.ts").GateWhen; child: LayoutNode };
 
 export const split = (
   id: string,
@@ -274,8 +274,8 @@ export interface RouteGraph<P = Record<string, unknown>, W = unknown> {
   stages: Readonly<Record<string, StageDecl>>;
   /**
    * What Target the kernel resolves before the route acts, with the old manifest's values and
-   * meaning: absent = the host (no document read); otherwise a `?target` pin, else the machine's
-   * sole user document of that kind. Host-owned Work needs no Revit Target.
+   * meaning: absent = the host (no document read); otherwise the `?target` pin, and without one the
+   * kernel asks the person to choose. Host-owned Work needs no Revit Target.
    */
   needs?: "session" | "document" | "project" | "family";
   /** Resolve available context without preventing host-only verbs when no Target is chosen. */

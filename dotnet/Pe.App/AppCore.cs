@@ -4,7 +4,6 @@ using Autodesk.Revit.UI;
 using Pe.App.Analytics;
 using Pe.App.Commands.PeTools;
 using Pe.App.Host;
-using Pe.App.Services.AutoTag;
 using Pe.App.Toolbar;
 using Pe.Revit.FamilyFoundry;
 using Pe.Revit.Global.Services.Document;
@@ -14,7 +13,6 @@ using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Tasks;
 using Pe.Revit.SettingsRuntime.Modules;
-using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
@@ -35,11 +33,14 @@ namespace Pe.App;
 ///     (bridge socket, Revit event subscriptions); leaked memory is fine, leaked handles are not.
 /// </summary>
 public sealed class AppCore : IPePayload {
-    private RevitTaskQueue? _revitTaskQueue;
+    private static RevitTaskQueue? _revitTaskQueue;
+    internal static RevitTaskQueue ApiQueue => _revitTaskQueue
+        ?? throw new InvalidOperationException("The Revit API queue is unavailable.");
     private IDisposable? _sdkOperations;
     private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
+    private Action? _cancelShortcutSeed;
 #endif
 
     public void Startup(PePayloadContext context) {
@@ -53,12 +54,12 @@ public sealed class AppCore : IPePayload {
             throw;
         }
         CreateLogger();
-        RevitReceipts.Start();
+        RevitReceipts.Start(context.BuildStamp);
 
         var app = context.Application;
 
         // The SDK document tracker is the app's single document-event surface: identity, MRU,
-        // caches, and AutoTag all subscribe here instead of raw Revit events.
+        // and caches subscribe here instead of raw Revit events.
         // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
@@ -82,8 +83,7 @@ public sealed class AppCore : IPePayload {
         documents.Closed += key => MruViewBuffer.Instance.RemoveDocumentViews(key);
 
         var revitTaskQueue = new RevitTaskQueue(app);
-        this._revitTaskQueue = revitTaskQueue;
-        RevitTaskAccessor.RunAsync = action => revitTaskQueue.Run(_ => action());
+        _revitTaskQueue = revitTaskQueue;
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
@@ -109,19 +109,15 @@ public sealed class AppCore : IPePayload {
         ButtonRegistry.BuildRibbon(context, ribbonTab);
 #if REVIT2025_OR_GREATER
         Toolbar = new ToolbarWebViews(app, ribbonTab);
-#endif
-
-        // Every palette gets the switcher for free: the UI layer reads this provider slot.
-        PaletteSwitcher.Provider = () => Commands.Palette.PaletteRegistry.Entries;
-
-        // Shell pane for dockable palettes; registration can no-op if WPF is not ready or the shell already exists.
-        try {
-            var registered = PaletteDock.Register(app);
-            Log.Information("Palette dock pane registration: {Outcome}",
-                registered ? "registered" : "skipped (no WPF Application yet)");
-        } catch (Exception ex) {
-            Log.Warning(ex, "Palette dock pane registration failed; dock buttons will be hidden.");
+        // Revit finishes building its keyboard shortcut registry after add-in startup.
+        void SeedOneFindOnIdle(object? sender, Autodesk.Revit.UI.Events.IdlingEventArgs args) {
+            app.Idling -= SeedOneFindOnIdle;
+            this._cancelShortcutSeed = null;
+            CmdOneFind.SeedDefaultShortcut(app.ControlledApplication.VersionNumber);
         }
+        this._cancelShortcutSeed = () => app.Idling -= SeedOneFindOnIdle;
+        app.Idling += SeedOneFindOnIdle;
+#endif
 
         // The live reader of a fitting family's own loss coefficient (pressure-drop ledger, 2026-10-08). Revit hands
         // the server an element id with no document, so it resolves across the SDK tracker's open documents.
@@ -131,7 +127,6 @@ public sealed class AppCore : IPePayload {
             Log.Error(ex, "Pe loss server registration failed; ducts.apply refuses pe-server writes until it registers");
         }
 
-        AutoTagService.Instance.Initialize(app.ActiveAddInId, documents);
         ParameterLinksService.Instance.Initialize(app.ActiveAddInId, documents);
     }
 
@@ -164,6 +159,8 @@ public sealed class AppCore : IPePayload {
 
     public void Shutdown() {
 #if REVIT2025_OR_GREATER
+        this._cancelShortcutSeed?.Invoke();
+        this._cancelShortcutSeed = null;
         Toolbar?.Dispose();
         Toolbar = null;
 #endif
@@ -178,14 +175,13 @@ public sealed class AppCore : IPePayload {
             HostEndpoint.DevHostStartup = null;
         this._devHostStartup = null;
 
-        AutoTagService.Instance.Shutdown();
         ParameterLinksService.Instance.Shutdown();
         HostRuntime.Shutdown();
         this._sdkOperations?.Dispose();
         this._sdkOperations = null;
-        RevitTaskAccessor.RunAsync = null;
-        this._revitTaskQueue?.Dispose();
-        this._revitTaskQueue = null;
+        var queue = _revitTaskQueue;
+        _revitTaskQueue = null;
+        queue?.Dispose();
         Log.CloseAndFlush();
     }
 

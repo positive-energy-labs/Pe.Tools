@@ -1,5 +1,5 @@
 import type { LayoutNode } from "@pe/agent-contracts";
-import { SPLIT_FLOOR } from "@pe/kit/lang/layout-graph";
+import { SPLIT_FLOOR } from "@pe/kit/lang/pane";
 
 /** The frame is compact below this viewport width: the Situation band leaves the bar for the drawer. */
 const COMPACT_WIDTH = 700;

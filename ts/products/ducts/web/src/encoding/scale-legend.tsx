@@ -5,7 +5,7 @@ import { TooltipHint } from "@pe/kit/lang/tooltip";
  * group's max element named (a click selects it); line weight and categories are rows of their own
  * stroke with a count in this group. Missing values are a row, never left out.
  */
-import { Legend, legendWord, type LegendRow, type LegendStroke } from "@pe/kit/lang/legend";
+import { Legend, legendWord, type LegendRow, type LegendStroke } from "../legend";
 
 import { DASH_CLASS, formatQuantity, type Encoding, type Stroke } from "../encoding.tsx";
 

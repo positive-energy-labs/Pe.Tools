@@ -1,9 +1,10 @@
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
 import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
-import { chmod, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { peDbFixture } from "./storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
 import { type Receipt, type ReceiptStamp } from "@pe/agent-contracts";
 
@@ -34,11 +35,14 @@ test("facts publish after commit, isolate listeners, and detach caller data", as
   expect(seen).toEqual([r]);
   expect(r.stamp).toEqual(stamp);
   // A journal the host cannot append to: the commit fails and publishes nothing.
-  await chmod(path, 0o444);
+  const raw = peDbFixture(dirname(path)).raw;
+  raw.exec(
+    "CREATE TEMP TRIGGER refuse_fact BEFORE INSERT ON host_fact BEGIN SELECT RAISE(ABORT, 'refused'); END",
+  );
   await expect(owner.recordFact(body)).rejects.toThrow();
   expect(seen).toEqual([r]);
   expect((await owner.read({}))[0]).toEqual(r);
-  await chmod(path, 0o644);
+  raw.exec("DROP TRIGGER refuse_fact");
   await owner.recordFact(body);
   expect(seen).toHaveLength(2);
 });

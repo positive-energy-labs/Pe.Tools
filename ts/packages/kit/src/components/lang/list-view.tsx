@@ -1,48 +1,202 @@
 import type { Tone } from "../../lib/token";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { RegistryContext } from "@effect/atom-react";
 import {
   memo,
-  useContext,
   useEffect,
-  useMemo,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type HTMLAttributes,
   type RefObject,
 } from "react";
-import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
+import { ArrowDownWideNarrow, ChevronDown, ChevronRight, ChevronUp, X } from "lucide-react";
 
 import { Button, ButtonKind } from "./button";
-import {
-  overscanRows,
-  VIRTUAL_FROM,
-  virtualSpans,
-  type ListController,
-  type ListItem,
-} from "./collection";
-import {
-  assertScrollOwner,
-  Scroll,
-  useDomProjection,
-  useProjection,
-  useRowHeight,
-  useScroller,
-  useScrollRedraw,
-  type Mark,
-} from "./scroll";
-import { attention, AttentionDocument, elementKey, litTest, type Ref } from "./attention";
+import { overscanRows, VIRTUAL_FROM, type ListController, type ListItem } from "./collection";
+import { assertScrollOwner, Scroll, useRowHeight, useScroller } from "./scroll";
 import { EmptyState } from "./empty";
-import { ScopeGestures } from "../../keys";
+import { inputRecipe } from "./input";
+import { ScopeGestures, useScopeKeys, useScopeLive } from "../../keys";
 import { OutcomeLine } from "./outcome";
-import { StatusLine } from "./list-popup";
-import { ListBar } from "./list-search";
-export { useSearchKey, type SearchKeyOwner } from "./list-search";
 import { land } from "./land";
 import { Row, type RowProps } from "./row";
+import { useTeach } from "./use-teach";
+import { focusQuiet } from "../../lib/utils";
 import "./lang.css";
+
+export interface SearchKeyOwner {
+  region: () => HTMLElement | null;
+  focus: () => void;
+  available?: () => boolean;
+}
+const searchTargets = new Set<SearchKeyOwner>();
+const searchListeners = new Set<() => void>();
+const subscribeSearch = (listener: () => void) => {
+  searchListeners.add(listener);
+  return () => {
+    searchListeners.delete(listener);
+  };
+};
+const searchLeader = () => searchTargets.values().next().value ?? null;
+const noSearchLeader = () => null;
+
+function pickSearchTarget(): SearchKeyOwner | null {
+  const all = [...searchTargets].filter((t) => t.available?.() !== false);
+  const active = document.activeElement;
+  return (
+    all.find((t) => active && t.region()?.contains(active)) ??
+    all.find((t) => t.region()?.matches(":hover")) ??
+    all[0] ??
+    null
+  );
+}
+
+/** Register `/` search focus intent; the first mounted registration owns the sole body binding. */
+export function useSearchKey(owner: SearchKeyOwner) {
+  const live = useScopeLive();
+  useTeach(
+    { kind: "search", label: "Search", fields: [], syntax: ["/ focuses search"] },
+    owner.available?.() !== false,
+  );
+  const latest = useRef<SearchKeyOwner | null>(null);
+  latest.current = live ? owner : null;
+  const [self] = useState<SearchKeyOwner>(() => ({
+    region: () => latest.current?.region() ?? null,
+    focus: () => latest.current?.focus(),
+    available: () => !!latest.current && latest.current.available?.() !== false,
+  }));
+  useEffect(() => {
+    if (!live) return;
+    searchTargets.add(self);
+    searchListeners.forEach((notify) => notify());
+    return () => {
+      searchTargets.delete(self);
+      searchListeners.forEach((notify) => notify());
+      queueMicrotask(() => {
+        if (!searchTargets.has(self)) latest.current = null;
+      });
+    };
+  }, [self, live]);
+  const bindingOwner = useSyncExternalStore(subscribeSearch, searchLeader, noSearchLeader);
+  const [body, setBody] = useState<HTMLElement | null>(null);
+  useEffect(() => setBody(document.body), []);
+  useScopeKeys(
+    bindingOwner === self
+      ? [
+          {
+            hotkey: "/",
+            label: "Search",
+            says: "Search the focused region, then the region under the pointer, then the first live list.",
+            callback: (event) => {
+              if (
+                (document.activeElement as HTMLElement | null)?.closest(
+                  "input, textarea, select, [contenteditable=true]",
+                )
+              )
+                return;
+              const target = pickSearchTarget();
+              if (!target) return;
+              event.preventDefault();
+              target.focus();
+            },
+            options: { preventDefault: false },
+          },
+        ]
+      : [],
+    body,
+  );
+}
+
+/** Plain filter input + optional sort cycle for ListView (P-018: facet-pill search retired). */
+function ListFilterBar<T, Sort extends string>({
+  list,
+  label,
+}: {
+  list: ListController<T, Sort>;
+  label: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  useSearchKey({
+    region: () => list.target,
+    available: () => !!input.current,
+    focus: () => {
+      focusQuiet(input.current);
+      input.current?.select();
+    },
+  });
+  const keywords = list.state.search.keywords;
+  const sorts = list.sorts;
+  const cycleSort = () => {
+    if (!sorts.length) return;
+    const at = list.state.sort ? sorts.indexOf(list.state.sort) : -1;
+    const next = at + 1 < sorts.length ? sorts[at + 1]! : "";
+    list.setSort(next);
+  };
+  return (
+    <div data-list-bar="" data-surface="artifact">
+      <div data-list-search="" className="flex min-w-0 flex-1 items-center gap-1 px-1 py-0.5">
+        <input
+          ref={input}
+          type="search"
+          aria-label={`Search ${label}`}
+          placeholder={`Search ${label.toLowerCase()}…`}
+          value={keywords}
+          onChange={(event) => list.setKeywords(event.target.value)}
+          onBlur={() => list.flush()}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              if (keywords) {
+                event.preventDefault();
+                list.clearSearch();
+              } else {
+                event.preventDefault();
+                focusQuiet(list.target);
+              }
+            }
+          }}
+          className={`${inputRecipe()} dl-control min-w-[8ch] flex-1`}
+        />
+        {keywords ? (
+          <Button
+            kind="quiet"
+            icon={X}
+            label={`Clear ${label} filter`}
+            onClick={() => {
+              list.clearSearch();
+              focusQuiet(input.current);
+            }}
+          />
+        ) : null}
+        {sorts.length > 0 ? (
+          <Button
+            kind="quiet"
+            icon={ArrowDownWideNarrow}
+            label={list.state.sort ? `Sorted by ${list.state.sort}; change sort` : `Sort ${label}`}
+            pressed={Boolean(list.state.sort)}
+            onClick={cycleSort}
+          >
+            {list.state.sort || undefined}
+          </Button>
+        ) : null}
+        {list.collection.reading === "pending" && list.total ? (
+          <OutcomeLine kind="busy" label="reading…" />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ListStatus({ children, tone }: { children: ReactNode; tone?: Tone }) {
+  return (
+    <div className="dl-row" role="status" data-tone={tone} data-pending={tone ? undefined : ""}>
+      <span className="dl-row-label">
+        <span className="truncate">{children}</span>
+      </span>
+    </div>
+  );
+}
 
 export type ListRowParts = Omit<
   Extract<RowProps, { as?: "div" }>,
@@ -71,7 +225,6 @@ function pressSection(
   if (!home) return;
   const stuck = Math.abs(head.getBoundingClientRect().top - home.getBoundingClientRect().top) > 1;
   if (!stuck || closed) toggle();
-  // A stuck head sits at its sticky top, so the gap to its home is the distance to scroll.
   if (stuck && scroller)
     requestAnimationFrame(() =>
       scroller.scrollTo({
@@ -89,8 +242,6 @@ export interface ListViewProps<T, Sort extends string = string> {
   empty: { message: string; exit: string };
   /** Omit when the surrounding `Scroll` (a pane body) already owns scrolling. */
   maxHeight?: string;
-  /** What a row says on the scrollbar beyond its damage, selection, hits and heads. */
-  projection?: (item: T) => Pick<Mark, "weight" | "tone">;
   columns?: { label: ReactNode; meta?: ReactNode };
   search?: "always";
   header?: ReactNode;
@@ -127,8 +278,6 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
   const [headroom, setHeadroom] = useState(0);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const owned = useScroller();
-  // The scroller is the `Scroll` context, never an ancestor walk; a plain list outside one
-  // (a popup body) measures against itself.
   const scroller = owned ?? (props.plain ? root : null);
   useLayoutEffect(() => {
     list.setTarget(root);
@@ -138,11 +287,6 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
     if (props.plain || !root || process.env.NODE_ENV === "production") return;
     assertScrollOwner(root, owned, `ListView "${props["aria-label"]}"`);
   }, [root, owned, props.plain]);
-  useDomProjection(
-    root ? () => root.querySelectorAll(":scope > section > [data-list-section-home]") : null,
-    () => ({ tick: true }),
-    list.sections,
-  );
   useLayoutEffect(() => {
     if (!root || !scroller) return;
     const padding = scroller.style.scrollPaddingTop;
@@ -171,7 +315,6 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
       scroller.style.setProperty("--list-headroom", reservation);
     };
   }, [root, scroller, list.sections, searching, list.collection.reading, props.header]);
-  // N1: only a key move or named reveal moves the view, never refresh, hover or resize.
   const request = `${list.collection.steer}:${list.revealRequest?.serial ?? 0}`;
   const served = useRef("0:0");
   const landed = useRef(0);
@@ -189,10 +332,8 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
     land(document.getElementById(list.collection.rowProps(list.collection.cursor).id));
   }, [request]);
   const label = props["aria-label"];
-  // Rows render through this ref, so a memoized row that skipped a render still acts on today's list.
   const live = useRef(list);
   live.current = list;
-  const reached = useReachMarks(live, root, list.sections);
   return (
     <div
       ref={setRoot}
@@ -202,10 +343,9 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
       tabIndex={0}
       aria-activedescendant={list.collection.inputProps["aria-activedescendant"]}
       onFocus={(event) => {
-        // Keyboard focus cursors the first row (the ring's home, base.css) without scrolling; pointer focus keeps no cursor.
         if (event.target !== event.currentTarget || list.collection.cursor) return;
         if (!event.currentTarget.matches(":focus-visible")) return;
-        const first = list.collection.visible.find((row) => row.kind !== "head");
+        const first = list.collection.visible[0];
         if (first) list.collection.setCursor(first.key);
       }}
       data-list-view=""
@@ -221,10 +361,10 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
         {props.header ? (
           <div data-list-bar="" data-surface="artifact">
             {props.header}
-            {searching ? <ListBar list={list} label={label} /> : null}
+            {searching ? <ListFilterBar list={list} label={label} /> : null}
           </div>
         ) : searching ? (
-          <ListBar list={list} label={label} />
+          <ListFilterBar list={list} label={label} />
         ) : null}
       </ButtonKind>
       {props.columns ? (
@@ -241,9 +381,9 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
         </div>
       ) : null}
       {list.collection.reading === "failed" ? (
-        <StatusLine tone="caution">{list.failure ?? "read failed"}</StatusLine>
+        <ListStatus tone="caution">{list.failure ?? "read failed"}</ListStatus>
       ) : list.collection.reading === "pending" && !list.total ? (
-        <StatusLine>reading…</StatusLine>
+        <ListStatus>reading…</ListStatus>
       ) : null}
       {!list.total && list.collection.reading === "ready" ? (
         <EmptyState story="scope" exit={empty.exit}>
@@ -252,7 +392,7 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
       ) : list.total && !list.shown ? (
         <div role="status">
           <EmptyState story="filter" exit="Clear the search to see all rows">
-            {list.refusal ? "Search cannot be applied" : `No matching ${label}`}
+            {`No matching ${label}`}
           </EmptyState>
         </div>
       ) : null}
@@ -297,11 +437,9 @@ function ListRenderer<T, Sort extends string>(props: ListViewProps<T, Sort> & { 
               list={list}
               plain={props.plain}
               live={live}
-              reached={reached}
               rows={section.rows}
               sectionKey={section.key}
               row={row}
-              projection={props.projection}
               scroller={scroller}
               headroom={headroom}
               detail={detail}
@@ -320,106 +458,16 @@ type SectionBodyProps<T, Sort extends string> = {
   plain?: boolean;
   sectionKey: string;
   list: ListController<T, Sort>;
-  projection?: (item: T) => Pick<Mark, "weight" | "tone">;
   live: RefObject<ListController<T, Sort>>;
-  /** Rows another surface's hover lights (CSS `data-reach`), held outside React. */
-  reached: RefObject<ReadonlySet<string>>;
   rows: readonly ListItem<T>[];
   row: (item: T) => ListRowParts;
   scroller: HTMLElement | null;
   headroom: number;
   detail?: (item: T) => ReactNode;
-  /** The latest scroll request (key move or reveal) and the last one a body honoured. */
   request: string;
   served: RefObject<string>;
   landed: RefObject<number>;
 };
-
-/**
- * Every row's mark, from item data only: a projection never builds a row (its JSX and verbs).
- * Damage a route draws only through `row` reaches the scrollbar through `projection` tone.
- */
-function markOf<T, Sort extends string>(
-  list: ListController<T, Sort>,
-  item: ListItem<T>,
-  reached: ReadonlySet<string>,
-  projection?: (item: T) => Pick<Mark, "weight" | "tone">,
-): Mark {
-  const extra = projection?.(item.item);
-  // The cursor (the pointer's row) draws no mark: the frame already shows where the eye is, and a
-  // pointer-moved cursor outlives the pointer, so it read as some other hover's row. A row another
-  // surface's hover reaches (a 3D element) does mark: it may be far off screen.
-  return {
-    tone: item.damage ? "alarm" : extra?.tone,
-    weight: extra?.weight,
-    tick: item.branch,
-    hit: item.hit,
-    selected: list.collection.rowProps(item.key).selected || reached.has(item.key),
-  };
-}
-
-/**
- * The keys of rows lit by a hover from outside this list, as a ref the strip reads when drawing.
- * Recomputed from projected identity when attention changes, so unmounted rows count without
- * building row content or reading layout. The strip redraws without a React commit. While the
- * pointer is inside the list the hover is the list's own, which draws no mark.
- */
-function useReachMarks<T, Sort extends string>(
-  live: RefObject<ListController<T, Sort>>,
-  root: HTMLElement | null,
-  sections: unknown,
-) {
-  const doc = useContext(AttentionDocument);
-  const registry = useContext(RegistryContext);
-  const redraw = useScrollRedraw();
-  const reached = useRef<ReadonlySet<string>>(new Set());
-  const inside = useRef(false);
-  useEffect(() => {
-    if (!doc) return;
-    const recompute = () => {
-      const lit = inside.current ? null : litTest(registry, doc);
-      const next = new Set<string>();
-      if (lit)
-        for (const section of live.current.sections)
-          for (const item of section.rows) {
-            const ref: Ref | null =
-              item.subject ??
-              (item.uniqueIds?.[0] == null ? null : { doc, key: elementKey(item.uniqueIds[0]) });
-            if (ref?.doc === doc && lit(ref.key)) next.add(item.key);
-          }
-      if (!next.size && !reached.current.size) return;
-      reached.current = next;
-      redraw?.();
-    };
-    const enter = () => {
-      inside.current = true;
-      recompute();
-    };
-    const leave = () => {
-      inside.current = false;
-    };
-    root?.addEventListener("pointerenter", enter);
-    root?.addEventListener("pointerleave", leave);
-    recompute();
-    const stop = registry.subscribe(attention(doc), recompute);
-    return () => {
-      stop();
-      root?.removeEventListener("pointerenter", enter);
-      root?.removeEventListener("pointerleave", leave);
-    };
-  }, [doc, registry, redraw, root, sections]);
-  return reached;
-}
-
-/** Re-project when what rows say could have changed; positions are read fresh at project time. */
-function useMarkVersion<T, Sort extends string>(
-  props: Pick<SectionBodyProps<T, Sort>, "list" | "rows" | "projection">,
-) {
-  const { list, rows, projection } = props;
-  const selected = list.state.selected.join("\u0000");
-  const open = list.state.open.join("\u0000");
-  return useMemo(() => ({}), [rows, projection, selected, open, list.filtering]);
-}
 
 function SectionBody<T, Sort extends string>(props: SectionBodyProps<T, Sort>) {
   if (!props.plain && props.list.total >= VIRTUAL_FROM) return <VirtualSectionBody {...props} />;
@@ -427,20 +475,8 @@ function SectionBody<T, Sort extends string>(props: SectionBodyProps<T, Sort>) {
 }
 
 function PlainSectionBody<T, Sort extends string>(props: SectionBodyProps<T, Sort>) {
-  const body = useRef<HTMLDivElement>(null);
-  const { list, rows, projection } = props;
-  const version = useMarkVersion(props);
-  const byKey = useMemo(() => new Map(rows.map((item) => [item.key, item])), [rows]);
-  useDomProjection(
-    props.plain ? null : () => body.current?.querySelectorAll(":scope > [data-key]") ?? [],
-    (el) => {
-      const item = byKey.get((el as HTMLElement).dataset.key ?? "");
-      return item ? markOf(list, item, props.reached.current, projection) : {};
-    },
-    version,
-  );
   return (
-    <div ref={body} data-list-body="" role="presentation">
+    <div data-list-body="" role="presentation">
       {props.rows.map((item) => (
         <ListItemView
           key={item.key}
@@ -568,10 +604,8 @@ const ListItemView = memo(
 ) as typeof ListItemViewInner;
 
 function VirtualSectionBody<T, Sort extends string>(props: SectionBodyProps<T, Sort>) {
-  const { list, live, rows, row, projection, scroller, headroom, detail, request, served, landed } =
-    props;
+  const { list, live, rows, row, scroller, headroom, detail, request, served, landed } = props;
   const body = useRef<HTMLDivElement>(null);
-  // Null until measured: a request made as this body mounts waits for its real margin.
   const [margin, setMargin] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = body.current;
@@ -605,14 +639,6 @@ function VirtualSectionBody<T, Sort extends string>(props: SectionBodyProps<T, S
   });
   previous.current = virtual;
   const entries = virtual.getVirtualItems();
-  const version = useMarkVersion(props);
-  useProjection(
-    () =>
-      virtualSpans(virtual, rows.length, margin ?? 0, estimate, (index) =>
-        markOf(list, rows[index]!, props.reached.current, projection),
-      ),
-    version,
-  );
   useLayoutEffect(() => landRequest(list, landed));
   const requestedKey = list.collection.cursor;
   const cursorIndex = rows.findIndex((item) => item.key === requestedKey);

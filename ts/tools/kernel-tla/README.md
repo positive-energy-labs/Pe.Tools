@@ -21,6 +21,11 @@ one JSON object per config on stdout. The same rows append to
 `PE_TLA_LOG`, or to the checkout's `.artifacts/tla-runs.jsonl` by default.
 Raw TLC output and the per-run `mutant-lint.tsv` are in `.artifacts/tla-output/`.
 
+`pnpm verify` skips this suite when its inputs (`ts/scripts/model-check-inputs.ts`)
+already passed: locally when none differs from the merge-base with `origin/main`,
+in CI only when the main check's cache records a pass for their content hash.
+Pass `--model-checks` to force it; `candidate/` branches always run it.
+
 The first run downloads the pinned Temurin JDK and TLC 2.19 to
 `%LOCALAPPDATA%\Pe.Tools\tla-toolchain` on Windows and verifies their
 SHA-256 digests. All worktrees share this cache. Set `PE_TLA_TOOLCHAIN`
@@ -54,7 +59,7 @@ ViewLease is covered by a seeded epoch check in
 
 ## State budget and cold read
 
-Every config has a three-minute run budget. Report an overrun with its
+Every config has a budget of 20 million distinct states. Report an overrun with its
 scope and last frontier. Look first for redundant state or independent
 writers. Keep wider experimental scopes as `Model__Scope_Name.cfg` and
 select them explicitly with `pnpm tla check Model__Scope_Name`.
@@ -86,7 +91,8 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   route's Work or none, and a Work command retires its consumed edit from the row's stored data
   after a crash, without re-running the executor, while Work stays editable during the Revit write.
   `TraceWorkCommit` replays the `work-move` and `work-retire` events that `PE_WORK_TRACE=<file>`
-  appends from `route-document-store`, `journal-recovery-continuation` and `work-lifetime` tests:
+  appends from the `journal-recovery-continuation` and `work-lifetime` tests (one `pe.db` transaction
+  per Save As move):
   `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceWorkCommitReplay.ts <file>`.
 - `ShellReadingsColdChain` retired. [Save As preserves the same two-hop postimage](../../apps/host/tests/thread-readings.test.ts#L126) witnesses `ColdLineageAtomic`. `ShellReadings` retains the inherited laws.
 - `Churn` retired. `TypeOK`, `PromotesAvailableCut`, `PromotesForever`, and `HostChurns` have no production counterpart. The web consumes [sequenced shell transfers](../../apps/web/src/host/resource-stream.ts#L607).

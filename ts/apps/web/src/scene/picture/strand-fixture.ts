@@ -6,7 +6,7 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
  * (the farthest heavy), so they share a trunk; the heavy strand's middle element is `over`.
  * Unjoined lines (loose segments) get overlapping windows of three instead.
  */
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 import { elementKey, type SubjectKey } from "@pe/kit/lang/attention";
 import { boundsOfInstances } from "@pe/web-kernel/scene/orbit";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";

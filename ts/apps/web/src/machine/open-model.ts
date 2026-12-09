@@ -102,29 +102,4 @@ export function modelRows(
   return rows;
 }
 
-/** The patch bay's picks: a jack, a socket, and the free socket's shape. Nothing is derived. */
-interface LaunchDraft {
-  /** A discovered row key, or a pasted source the table does not list. */
-  readonly doc: string | null;
-  /** A session key (`keyOf`), "new" for the free socket, or null: nothing patched yet. */
-  readonly target: string | null;
-  /** The free socket's year; null takes the default for the picked document. */
-  readonly year: number | null;
-  readonly owner: "you" | "pea";
-  readonly addins: "on" | "off";
-  /** The cable adapter: open detached from central (workshared and cloud models). */
-  readonly detach: boolean;
-  readonly links: "refuse" | "allow";
-}
-
-export const EMPTY_DRAFT: LaunchDraft = {
-  doc: null,
-  target: null,
-  year: null,
-  owner: "you",
-  addins: "on",
-  detach: false,
-  links: "refuse",
-};
-
 export type Recents = { result?: { recents?: RecentDocument[] } };

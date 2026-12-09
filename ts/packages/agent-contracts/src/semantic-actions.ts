@@ -4,6 +4,7 @@ import { workIntent, workWriteCommands } from "./write-intent.ts";
 import { instancesActions, instancesReading, instancesSessionSelection } from "./instances.ts";
 import { scheduleReads } from "./schedule-actions.ts";
 import { familyActions, familyReads } from "./family-actions.ts";
+import { derivePodsApplyInput, podsActions, scheduleApplyInputSchema } from "./pods-actions.ts";
 import { z } from "zod";
 import { executionTargetSchema, type DocumentExecutionTarget } from "./target.ts";
 import { workKeySchema } from "./route-state.ts";
@@ -39,10 +40,23 @@ export const builtinTools = {
   pods: {
     name: "pods",
     says: settingsRouteState.description,
-    work: { ...settingsRouteState, editable: [["fields", "*"]] },
+    work: {
+      ...settingsRouteState,
+      editable: [
+        ["writeIntent", "*"],
+        ["fields", "*"],
+      ],
+    },
     commands: {
       "settings.observe": workCommand("pods", familyActions["settings.observe"]),
       "settings.write": workCommand("pods", familyActions["settings.write"]),
+      ...workWriteCommands("pods", "schedule.apply", podsActions["schedule.apply"], {
+        workspace: true,
+        derive: (work) => derivePodsApplyInput(work, "schedule.apply", scheduleApplyInputSchema),
+      }),
+      ...workIntent("pods", "schedule.capture", podsActions["schedule.capture"], {
+        workspace: true,
+      }),
     },
   },
   families: {

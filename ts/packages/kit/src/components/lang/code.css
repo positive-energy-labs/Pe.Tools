@@ -98,35 +98,6 @@
   height: 100%;
 }
 
-[data-code-paint],
-[data-code-input] {
-  grid-area: 1 / 1;
-}
-
-[data-code-paint] {
-  pointer-events: none;
-}
-
-[data-code-input] {
-  min-width: 0;
-  padding: 8px 12px;
-  margin: 0;
-  border: 0;
-  resize: none;
-  background: transparent;
-  color: transparent;
-  caret-color: var(--pe-ink);
-  font: inherit;
-  letter-spacing: inherit;
-  tab-size: 2;
-  white-space: pre;
-  overflow: hidden;
-}
-
-[data-code-input]::selection {
-  background: color-mix(in srgb, var(--pe-ink) 18%, transparent);
-}
-
 /* ── the roles JSON does not have: every other language's tokens, on the same palette ── */
 [data-code-pane] .th-keyword,
 [data-code-pane] .th-tag {

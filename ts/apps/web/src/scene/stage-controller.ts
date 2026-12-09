@@ -1,4 +1,4 @@
-import { PANE_OBSTACLES } from "@pe/kit/lang/floater";
+import { PANE_OBSTACLES } from "@pe/kit/lang/pane";
 import { PictureContext } from "@pe/kit/lang/pane";
 import { Button } from "@pe/kit/lang/button";
 import {
@@ -19,7 +19,7 @@ import type { PlaneViewport } from "@pe/agent-contracts";
 import type { PictureBounds } from "@pe/web-kernel/scene/framing";
 import { viewportProject, type Project } from "@pe/web-kernel/scene/projection";
 import { useStageKeys } from "./stage-keys";
-import { flyTo, glideLook, wiggle, type LiveOrbit } from "@pe/kit/lang/live-orbit";
+import { flyTo, glideLook, wiggle, type LiveOrbit } from "#/scene/live-orbit";
 import { LOOK } from "@pe/web-kernel/scene/grounds";
 import {
   applyLook,

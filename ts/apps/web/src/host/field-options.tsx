@@ -1,7 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 
-import { ListChips, ListPopup } from "@pe/kit/lang/list-popup";
-import { previousOf, type FieldOptionsData } from "#/host/resource-state";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { previousOf, type FieldOptionsData } from "#/work/host-reading";
 import type { Reading } from "@pe/agent-contracts";
 
 export type FieldOption = {
@@ -21,12 +24,12 @@ export function pickerOptions(reading: Reading<FieldOptionsData>) {
   return { items, status };
 }
 
-const optionRow = (option: FieldOption & { stale?: boolean }) => ({
-  label: option.label,
-  sub: option.description ?? undefined,
-  lines: option.description ? (2 as const) : (1 as const),
-  refusal: option.stale ? "not in the model now" : null,
-});
+const statusHeader = (status?: FieldOptionStatus) =>
+  status === "pending" ? (
+    <OutcomeLine kind="busy" label="Reading live values…" />
+  ) : status === "failed" ? (
+    <OutcomeLine kind="error" label="Could not read live values" />
+  ) : null;
 
 export function FieldOptionSelect({
   items,
@@ -45,6 +48,7 @@ export function FieldOptionSelect({
   status?: FieldOptionStatus;
   onChange: (option: FieldOption) => void;
 }) {
+  const [open, setOpen] = useState(false);
   // A value the live document no longer offers stays visible, stated stale, never silently lost.
   const choices = useMemo(() => {
     if (!value || items.some((item) => item.value === value)) return items;
@@ -59,81 +63,56 @@ export function FieldOptionSelect({
   }, [fallbackLabel, items, value]);
   const selected = choices.find((item) => item.value === value);
 
-  return (
-    <ListPopup<FieldOption & { stale?: boolean }>
-      anchor="trigger"
-      face="field"
-      disabled={disabled}
-      triggerLabel={placeholder}
-      trigger={selected?.label ?? <span className="text-ink-2">{placeholder}</span>}
-      aria-label={placeholder}
-      items={choices}
-      keyOf={(option) => option.value}
-      labelOf={(option) => option.label}
-      filter="substring"
-      searchAbove={8}
-      status={status}
-      select="single"
-      selected={value ? [value] : []}
-      empty="the live document offers no values"
-      noMatch="no matching live document values"
-      onPick={(option) => {
-        if (status === undefined || status === "ready") onChange(option);
-      }}
-      row={optionRow}
-    />
-  );
-}
-
-export function FieldOptionPicker({
-  items,
-  values,
-  disabled,
-  status,
-  onChange,
-}: {
-  items: FieldOption[];
-  values: string[];
-  disabled?: boolean;
-  status?: FieldOptionStatus;
-  onChange: (values: string[]) => void;
-}) {
-  const choices = useMemo(() => {
-    const missing = values
-      .filter((value) => !items.some((item) => item.value === value))
-      .map((value) => ({ value, label: `${value} (unavailable)`, stale: true }));
-    return [...missing, ...items];
-  }, [items, values]);
-  const labels = choices.filter((item) => values.includes(item.value)).map((item) => item.label);
+  type OptionItem = CommandItem & { option: FieldOption & { stale?: boolean } };
+  const commandItems: OptionItem[] = choices.map((option) => {
+    const desc = "description" in option ? option.description : undefined;
+    return {
+      value: option.value,
+      label: option.label,
+      sub: desc ?? undefined,
+      lines: desc ? 2 : 1,
+      refusal: "stale" in option && option.stale ? "not in the model now" : null,
+      selected: option.value === value,
+      option,
+    };
+  });
 
   return (
-    <ListPopup<FieldOption & { stale?: boolean }>
-      anchor="trigger"
-      face="field"
-      disabled={disabled}
-      triggerLabel="Source elements"
-      trigger={<ListChips labels={labels} none="All elements in the category" />}
-      aria-label="Source elements"
-      items={choices}
-      keyOf={(option) => option.value}
-      labelOf={(option) => option.label}
-      filter="substring"
-      status={status}
-      select="multi"
-      selected={values}
-      onSelectedChange={(next) => {
-        if (status === undefined || status === "ready") onChange(next);
-      }}
-      empty="the live document has no elements in the category"
-      noMatch="no matching live document elements"
-      footer={
-        <span className="t-small text-ink-2">
-          {values.length === 0
-            ? "All elements in the category"
-            : `${values.length} specific element(s)`}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        kind="framed"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-label={placeholder}
+        className="w-full justify-between"
+      >
+        <span className="min-w-0 truncate">
+          {selected?.label ?? <span className="text-ink-2">{placeholder}</span>}
         </span>
-      }
-      row={optionRow}
-    />
+        <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={placeholder}
+        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
+        <Command<OptionItem>
+          label={placeholder}
+          searchable={choices.length > 8}
+          autoFocus
+          header={statusHeader(status)}
+          groups={[{ key: "options", label: "", items: commandItems }]}
+          empty={
+            choices.length === 0
+              ? "the live document offers no values"
+              : "no matching live document values"
+          }
+          onEscape={() => setOpen(false)}
+          onPick={({ option }) => {
+            if (status === undefined || status === "ready") onChange(option);
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

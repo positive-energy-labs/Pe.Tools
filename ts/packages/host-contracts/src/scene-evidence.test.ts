@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { nativeResponseDefinitionSchema, nativeResponseSchema } from "./native-schemas.ts";
-import type { RevitDetailSpaceScene } from "./generated/host-ops.generated.ts";
+import type { RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 
 test("50k-row native scene decodes bounded evidence on both response paths", () => {
   const wire = JSON.parse(

@@ -10,7 +10,7 @@ namespace Pe.App.Commands.PeTools;
 internal static class ToolbarFocusCommands {
     internal static Result Execute(UIApplication app, HomeTier tier) {
         if (AppCore.Toolbar is not { } toolbar) return Result.Cancelled;
-        toolbar.Focus.ObserveDrawingWindow(app);
+        toolbar.Focus.ObserveDrawingWindow(app.MainWindowHandle);
         FocusAsync(toolbar.Strip(tier), app, CapabilityTarget.Capture(app), app.MainWindowHandle);
         return Result.Succeeded;
     }

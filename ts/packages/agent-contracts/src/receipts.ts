@@ -67,6 +67,8 @@ export const receiptFaultCodeSchema = z.enum([
   "process.unhandled-rejection",
   "bridge.failed",
   "navigation",
+  // The SDK service claim refused this host (policy, owner, or exhausted retries) before it served.
+  "claim.refused",
 ]);
 export type ReceiptFaultCode = z.infer<typeof receiptFaultCodeSchema>;
 /** Why a request was refused: every closed admission code; `refused` when a door names none. */
@@ -88,6 +90,11 @@ export const exactSdkReceiptRefSchema = z.strictObject({
 });
 // The host can also record missing or indeterminate evidence.
 export const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
+const nativeReceiptBody = z.strictObject({
+  kind: z.literal("native"),
+  verdict: nativeVerdictSchema,
+  localRef: exactSdkReceiptRefSchema,
+});
 const outcome = z.enum(["succeeded", "failed", "cancelled", "unknown", "incomplete", "refused"]);
 export const receiptUsageEventSchema = z.enum([
   "app_boot",
@@ -131,6 +138,22 @@ export const receiptCountersSchema = z.strictObject({
     .enum(["started", "finished", "failed", "available", "applying", "restarting"])
     .optional(),
   candidateVersion: token.optional(),
+  /** The installed version an update replaced; the export owner validates it as a version. */
+  fromVersion: token.optional(),
+  /** An update's phase timings. Every field is a bounded whole-millisecond count, never text. */
+  downloadMs: milliseconds.optional(),
+  handoffWaitMs: milliseconds.optional(),
+  installMs: milliseconds.optional(),
+  packageVerificationMs: milliseconds.optional(),
+  fileRemovalMs: milliseconds.optional(),
+  fileCopyMs: milliseconds.optional(),
+  hostStartMs: milliseconds.optional(),
+  trayReadyMs: milliseconds.optional(),
+  /** Host boot: process start to the bound listener, the service claim, its attempts, and whether an update handoff preceded it. */
+  bootToListenMs: milliseconds.optional(),
+  claimMs: milliseconds.optional(),
+  claimAttempts: z.number().int().positive().optional(),
+  postUpdate: z.boolean().optional(),
   /** An update's first unfinished leg (an SDK-owned name) and that leg's exit code. */
   failedLeg: token.optional(),
   exitCode: z.number().int().optional(),
@@ -234,11 +257,7 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     waitMs: milliseconds.optional(),
     processSessionId: uuid,
   }),
-  z.strictObject({
-    kind: z.literal("native"),
-    verdict: nativeVerdictSchema,
-    localRef: exactSdkReceiptRefSchema,
-  }),
+  nativeReceiptBody,
   z.strictObject({
     kind: z.literal("document-read"),
     target: documentActTargetSchema,
@@ -267,13 +286,13 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
 ]);
 export type ReceiptBody = z.infer<typeof receiptBodySchema>;
 export type ReceiptFact = Exclude<ReceiptBody, { kind: "action" }>;
-/** Native Event payload; it cannot claim the host's installation, process identity or lane. */
+/** Native producer; the host owns the installation and verifies the process identity and lane. */
 export const receiptProducerSchema = z.strictObject({
   schema: z.literal(1),
   id: uuid,
   at: z.iso.datetime(),
   join: z.strictObject({ requestId: uuid }),
-  body: z.discriminatedUnion("kind", [usageReceipt, diagnosticReceipt]),
+  body: z.discriminatedUnion("kind", [usageReceipt, diagnosticReceipt, nativeReceiptBody]),
   emitter: z.strictObject({
     version: z.string().max(128).nullable(),
     build: z.string().max(128).nullable(),

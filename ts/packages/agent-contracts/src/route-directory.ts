@@ -1,15 +1,19 @@
-import type { RouteGraphJson } from "./route-kernel-data.ts";
 import type { RouteDirectory } from "./route-graph.ts";
+import { routeManifest } from "./route-manifest.ts";
 
-/** Shared directory input for web, Pea and the generated C# route table. */
-export function projectKernelDirectory(
-  data: Pick<RouteGraphJson, "directory" | "address" | "name">,
-): RouteDirectory {
-  const { group, summary, ...metadata } = data.directory;
-  return { ...metadata, path: data.address, title: data.name, category: group, blurb: summary };
-}
-
-import { routeDirectory } from "./generated/route-directory.ts";
+/** Every route's directory metadata, derived directly from the Route Manifest. */
+export const routeDirectory: readonly {
+  key: string;
+  product?: string;
+  directory: RouteDirectory;
+}[] = routeManifest.map(({ key, kind: _, needs: __, panes: ___, ...row }) => {
+  const { product, ...directory } = { product: undefined, ...row };
+  return {
+    key,
+    ...(product ? { product } : {}),
+    directory: directory as RouteDirectory,
+  };
+});
 export const APP_TASKS = [
   "Start / open work",
   "Build / audit families",

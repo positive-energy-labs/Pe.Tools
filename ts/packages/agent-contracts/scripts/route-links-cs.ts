@@ -18,7 +18,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { routeAddresses } from "../src/routes/index.ts";
-import { routeDirectory } from "../src/generated/route-directory.ts";
+import { routeDirectory } from "../src/route-directory.ts";
 import { threadListFields } from "../src/routes/shared.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));

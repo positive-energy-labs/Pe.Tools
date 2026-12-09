@@ -6,6 +6,7 @@ import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { removeTestRoot } from "./storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
@@ -31,8 +32,7 @@ import { hostTimeline } from "../src/reads/work-timeline.ts";
 import { approvedPea, human, pea } from "./callers.ts";
 import { withInvocationContext } from "@pe/runtime/context";
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { hostState } from "../src/host-ownership.ts";
-import { readLines } from "@pe/host-contracts/kinds";
+import { hostPeDb, hostState } from "../src/host-ownership.ts";
 
 function homeHistory() {
   const root = mkdtempSync(join(tmpdir(), "pe-tier-history-"));
@@ -92,7 +92,7 @@ function homeHistory() {
     async close() {
       await owner.close();
       vi.unstubAllEnvs();
-      rmSync(root, { recursive: true, force: true });
+      await removeTestRoot(root);
     },
   };
 }
@@ -119,15 +119,17 @@ test("home undo consumes the newest write, exposes the older write and explains 
     const older = f.save(0.08),
       latest = f.save(0.09);
     expect(await f.step(latest)).toMatchObject({ ok: true });
-    const log = readLines(tiers.homeWritesKind.in(hostState()));
-    expect(log.kind).toBe("ok");
-    // ST7b-no-consumption-record: successful undo keeps its durable provenance.
-    expect(
-      log.kind === "ok" &&
-        log.values.some(
-          (row) => row.kind === "home-undo" && row.path === f.path && row.sha256 === latest.sha256,
-        ),
-    ).toBe(true);
+    // ST7b-no-consumption-record: successful undo keeps its durable provenance (pe.db home_write).
+    const undone = () =>
+      hostPeDb()
+        .raw.prepare(
+          "SELECT seq, undone_at, undone_by_json FROM home_write WHERE path = ? AND sha256 = ?",
+        )
+        .get(f.path, latest.sha256) as
+        | { seq: number; undone_at: string | null; undone_by_json: string | null }
+        | undefined;
+    expect(undone()).toMatchObject({ undone_at: expect.any(String) });
+    expect(JSON.parse(undone()!.undone_by_json!)).toEqual(human);
     expect((await f.read()).undo).toMatchObject(older);
     expect((await f.read()).redo).toBeNull();
     expect((await f.read()).refusal.redo).toContain("redo is not supported");
@@ -136,18 +138,10 @@ test("home undo consumes the newest write, exposes the older write and explains 
       ok: false,
       error: expect.stringContaining("redo is not supported"),
     });
-    // Model death after restoration but before the completion append by removing only that row.
-    if (log.kind !== "ok") throw Error("Expected the home-write log");
-    writeFileSync(
-      tiers.homeWritesKind.in(hostState()).path,
-      log.values
-        .filter(
-          (row) =>
-            !(row.kind === "home-undo" && row.path === f.path && row.sha256 === latest.sha256),
-        )
-        .map((row) => JSON.stringify(row))
-        .join("\n") + "\n",
-    );
+    // Model death after restoration but before the undo was recorded: clear only that mark.
+    hostPeDb()
+      .raw.prepare("UPDATE home_write SET undone_at = NULL, undone_by_json = NULL WHERE seq = ?")
+      .run(undone()!.seq);
     expect((await f.read()).undo).toMatchObject(older);
     expect(await f.step(older)).toMatchObject({ ok: true });
     expect((await f.read()).undo).toBeNull();
@@ -258,7 +252,7 @@ test("Pea's first home write records its caller and refuses undo with a reason, 
     await server.close();
     await owner.close();
     vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+    // The capture store is test-scoped (closed after this body); the temp-root owner removes `root`.
   }
 });
 
@@ -361,7 +355,7 @@ test.each(["project pointer", "document fence"] as const)(
       await server.close();
       await owner.close();
       vi.unstubAllEnvs();
-      rmSync(root, { recursive: true, force: true });
+      // The capture store is test-scoped (closed after this body); the temp-root owner removes `root`.
     }
   },
 );

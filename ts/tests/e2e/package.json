@@ -7,24 +7,9 @@
     "test": "vp test --config product-composition.config.ts"
   },
   "devDependencies": {
-    "@effect/atom-react": "catalog:",
-    "@pe/agent-contracts": "workspace:*",
-    "@pe/duct-systems-web": "workspace:*",
-    "@pe/ducts-domain": "workspace:*",
-    "@pe/ducts-web": "workspace:*",
-    "@pe/fans-web": "workspace:*",
-    "@pe/kit": "workspace:*",
     "@pe/web": "workspace:*",
-    "@pe/web-kernel": "workspace:*",
-    "@testing-library/react": "^16.3.0",
     "@types/node": "^25.6.2",
-    "@types/react": "^19.2.7",
-    "effect": "catalog:",
-    "jsdom": "^28.1.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
     "typescript": "^6.0.3",
-    "vite-plus": "catalog:",
-    "zod": "4.3.6"
+    "vite-plus": "catalog:"
   }
 }

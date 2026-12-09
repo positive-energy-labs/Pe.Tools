@@ -1,20 +1,21 @@
 import { documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
 import { recordRead } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { hostOffer } from "./host-ownership.ts";
+import { hostCaptureStoreLayer, hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
 import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
-import type { createRetainedBasis } from "@pe/host-internal/retained-basis";
 import {
+  CaptureStore,
   RETAINED_REUSED_HEADER,
   isRetainedReadFailure,
   retainedCallSubject,
   retainedReadings,
+  type CacheReadings,
+  type createRetainedBasis,
   type RetainedReadings,
   type NativeResult,
-} from "@pe/host-internal/retained-readings";
+} from "@pe/host-internal/sqlite";
 import { blobUploadSchema } from "@pe/agent-contracts";
 import { put as putBlob } from "./action-blobs.ts";
 import { captureReceiptSchema } from "@pe/agent-contracts";
@@ -56,7 +57,8 @@ import { z } from "zod";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { ActionJournal } from "./action-journal.ts";
 import { commandLeafRefusal } from "./bridge.ts";
-import { apsAuthLogin, apsAuthLogout, apsAuthStatus, apsAuthToken } from "./aps-auth.ts";
+import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
+import { cloudVersionDownloader } from "./cloud-version.ts";
 import { RevitBridge, BridgeError, NoRevitSession } from "@pe/host-internal/bridge";
 import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
 import { CommandRejected, StepFailure } from "@pe/host-internal/command-executor";
@@ -122,11 +124,9 @@ import {
   readMember,
   saveMember,
   writeMember,
-  type PodContext,
 } from "./settings.ts";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier } from "./tiered-settings.ts";
-import { CaptureStore } from "./observation-store.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 
 /** A door refusal: 403, named, and never dispatched. */
@@ -160,9 +160,11 @@ export type CallRouteDispatch = (
 
 /** The `/call` and `/actions` routes over the runtime's one journal service. */
 export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
-  ...args: Parameters<typeof callRoutes> extends [unknown, ...infer Rest] ? Rest : never
+  ...args: Parameters<typeof callRoutes> extends [unknown, unknown, ...infer Rest] ? Rest : never
 ) {
-  return callRoutes(yield* ActionJournalService, ...args);
+  const aps = makeAutodeskSignIn();
+  yield* Effect.addFinalizer(() => Effect.sync(aps.close));
+  return callRoutes(yield* ActionJournalService, aps, ...args);
 });
 
 const recordTurnDocumentRead = (
@@ -181,7 +183,8 @@ const recordTurnDocumentRead = (
 
 function callRoutes(
   operations: ActionJournal,
-  captures?: ObservationFiles,
+  aps: ReturnType<typeof makeAutodeskSignIn>,
+  captures?: CacheReadings,
   actionDeps: FamilyActionDependencies &
     Partial<HostOffers> &
     InstancesActionDependencies & {
@@ -222,7 +225,7 @@ function callRoutes(
     (composition?.dispatch ?? dispatchTsOnlyOperation)(...args);
   // The injected store, else the `CaptureStore` of the layer that builds these routes (set below,
   // before any handler can run).
-  const observations = (): ObservationFiles => {
+  const observations = (): CacheReadings => {
     if (!captures) throw Error("Captures are read before the call route layer is built.");
     return captures;
   };
@@ -467,6 +470,7 @@ function callRoutes(
             value: yield* dispatch(key, request, scope, bridge, offered(), {
               caller,
               pointers: composition?.pointers,
+              aps,
             }),
             target: null,
           }
@@ -989,10 +993,11 @@ function callRoutes(
           // closed with this layer's scope.
           captures ??=
             Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore)) ??
-            Context.get(yield* Layer.build(CaptureStore.layer()), CaptureStore);
+            Context.get(yield* Layer.build(hostCaptureStoreLayer()), CaptureStore);
           const files = yield* HomeFiles;
           actionDeps = {
             ...actionDeps,
+            downloadVersion: actionDeps.downloadVersion ?? cloudVersionDownloader(aps),
             marks: yield* HostDocumentMarks,
             pictures: yield* PictureCaptureStore,
             files,
@@ -1050,6 +1055,7 @@ function callRoutes(
                   bridge,
                   offered(),
                   actionDeps.pictures!,
+                  aps,
                   actionDeps.launchShell,
                   scope,
                   context,
@@ -1166,7 +1172,12 @@ const dispatchTsOnlyOperation = Effect.fnUntraced(function* (
   scope: HostSessionScope | undefined,
   bridge: RevitBridge["Service"],
   offer: Offer,
-  via: { caller: Caller; pointers?: ThreadPointers; action?: GatewayLocalContext },
+  via: {
+    caller: Caller;
+    aps: ReturnType<typeof makeAutodeskSignIn>;
+    pointers?: ThreadPointers;
+    action?: GatewayLocalContext;
+  },
 ) {
   // pod.export, pod.import and pod.promote have no local entry: the gateway runs their prepared
   // archive inline (gateway-actions.ts host-leaf), and /call refuses them as mutations.
@@ -1184,8 +1195,9 @@ type LocalCall = {
   request: unknown;
   scope: HostSessionScope | undefined;
   bridge: RevitBridge["Service"];
-  captures: ObservationFiles;
+  captures: CacheReadings;
   caller: Caller;
+  aps: ReturnType<typeof makeAutodeskSignIn>;
   pointers?: ThreadPointers;
   action?: GatewayLocalContext;
 };
@@ -1336,21 +1348,24 @@ const localEntries = {
   }),
   "pod.member.compose": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
     return yield* composeMember(yield* decodeRequest("pod.member.compose", request), {
-      ...(yield* podContext(bridge, scope)),
+      ...(yield* scopePodContext(bridge, scope)),
       ...(yield* targetHomes(bridge, scope)),
     });
   }),
-  "aps.auth.status": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* apsAuthStatus(yield* decodeRequest("aps.auth.status", request));
+  "aps.auth.status": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
+    const input = yield* decodeRequest("aps.auth.status", request);
+    return yield* autodeskCall(() => aps.status(input));
   }),
-  "aps.auth.login": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* apsAuthLogin(yield* decodeRequest("aps.auth.login", request));
+  "aps.auth.login": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
+    const input = yield* decodeRequest("aps.auth.login", request);
+    return yield* autodeskCall(() => aps.login(input));
   }),
-  "aps.auth.logout": Effect.fnUntraced(function* (_call: LocalCall) {
-    return yield* apsAuthLogout();
+  "aps.auth.logout": Effect.fnUntraced(function* ({ aps }: LocalCall) {
+    return yield* autodeskCall(aps.logout);
   }),
-  "aps.auth.token": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* apsAuthToken(yield* decodeRequest("aps.auth.token", request));
+  "aps.auth.token": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
+    const input = yield* decodeRequest("aps.auth.token", request);
+    return yield* autodeskCall(() => aps.token(input));
   }),
 };
 
@@ -1366,23 +1381,7 @@ const packageError = (key: string, error: unknown) => {
 };
 
 import { targetHomes } from "@pe/host-internal/target-homes";
-
-/** A session-less host composes schema-only; it never pretends a bridge is there. */
-const podContext = Effect.fnUntraced(function* (
-  bridge: RevitBridge["Service"],
-  scope: HostSessionScope | undefined,
-) {
-  if (!scope?.session && !scope?.bridgeSessionId) return {} satisfies PodContext;
-  const session = yield* sdkSession(bridge, scope);
-  if (!session.connected || !session.sessionId) return {} satisfies PodContext;
-  return {
-    invokeBridge: (key, payload) =>
-      // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
-      bridge
-        .invoke(key, payload, null, session.sessionId, { kind: "none" }, undefined)
-        .pipe(Effect.map((result) => result.value)),
-  } satisfies PodContext;
-});
+import { scopePodContext } from "./pod-command-helpers.ts";
 
 const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>(
   key: K,
@@ -1507,6 +1506,7 @@ function executeGatewayLocal(
   bridge: RevitBridge["Service"],
   offer: Offer,
   pictures: PictureCaptureStore["Service"],
+  aps: ReturnType<typeof makeAutodeskSignIn>,
   launch?: (path: string) => Promise<void>,
   scope?: HostSessionScope,
   action?: GatewayLocalContext,
@@ -1518,6 +1518,7 @@ function executeGatewayLocal(
   if (!operationDeclaration(key)?.shell)
     return dispatchTsOnlyOperation(key, input, scope, bridge, offer, {
       caller: action?.caller ?? { kind: "anonymous" },
+      aps,
       action,
       pointers,
     }).pipe(Effect.provideService(PictureCaptureStore, pictures));

@@ -7,8 +7,9 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { decode } from "@pe/agent-contracts/subject-ref";
-import { SelectInRevitIcon, SelectionBoxKey } from "@pe/kit/lang/gesture-glyph";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { SelectInRevitIcon, SelectionBoxKey } from "@pe/kit/lang/key-hint";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent } from "@pe/kit/lang/popover";
 import { Button } from "@pe/kit/lang/button";
 import { FactChip } from "@pe/kit/lang/chip";
 import { revitTarget } from "@pe/kit/lang/revit-target";
@@ -252,55 +253,70 @@ export function ElementMenu() {
         style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }}
       />
       {menu ? (
-        <ListPopup<{ key: string; label: string; selectOnly?: boolean }>
+        <Popover
           // The positioner tracks its anchor's scroll and size, not a moved caret: each open mounts anew.
           key={`${menu.x},${menu.y}`}
-          anchor="caret"
-          purpose="menu"
-          caret={caret.current}
           open
           onOpenChange={(next) => {
             if (!next) setMenu(null);
           }}
-          aria-label={menu.target ? `Revit ${subject}` : "Subject actions"}
-          items={[
-            ...(menu.target ? VERBS : []),
-            ...(menu.code && menu.route ? [{ key: "findings", label: "Findings" }] : []),
-          ]}
-          keyOf={(verb) => verb.key}
-          labelOf={(verb) => verb.label}
-          filter="none"
-          select="single"
-          empty="no verbs"
-          row={(verb) => ({
-            label:
-              verb.key === "box" ? (
-                <span className="inline-flex items-center gap-2">
-                  {SECTION_BOX_LABEL}
-                  <span aria-hidden>
-                    <SelectionBoxKey />
-                  </span>
-                </span>
-              ) : (
-                verb.label
-              ),
-            lead: verb.key === "select" ? <SelectInRevitIcon aria-hidden /> : undefined,
-            title:
-              verb.key === "findings"
-                ? "Read and write findings on this subject"
-                : verb.key === "box"
-                  ? SECTION_BOX_LABEL
-                  : `select ${subject} in Revit; the view stays as it is`,
-          })}
-          onPick={(verb) => {
-            setMenu(null);
-            if (verb.key === "findings")
-              document.dispatchEvent(
-                new CustomEvent("pe:findings", { detail: { code: menu.code, route: menu.route } }),
-              );
-            else if (menu.target) run(menu.target, verb.selectOnly ?? false, menu.x, menu.y);
-          }}
-        />
+        >
+          <PopoverContent
+            anchor={caret.current ?? undefined}
+            aria-label={menu.target ? `Revit ${subject}` : "Subject actions"}
+            className="flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden p-1"
+          >
+            <Command<CommandItem & { verbKey: string; selectOnly?: boolean }>
+              label={menu.target ? `Revit ${subject}` : "Subject actions"}
+              searchable={false}
+              autoFocus
+              groups={[
+                {
+                  key: "verbs",
+                  label: "",
+                  items: [
+                    ...(menu.target ? VERBS : []),
+                    ...(menu.code && menu.route ? [{ key: "findings", label: "Findings" }] : []),
+                  ].map((verb) => ({
+                    value: verb.key,
+                    verbKey: verb.key,
+                    selectOnly: "selectOnly" in verb ? verb.selectOnly : undefined,
+                    label:
+                      verb.key === "box" ? (
+                        <span className="inline-flex items-center gap-2">
+                          {SECTION_BOX_LABEL}
+                          <span aria-hidden>
+                            <SelectionBoxKey />
+                          </span>
+                        </span>
+                      ) : (
+                        verb.label
+                      ),
+                    lead: verb.key === "select" ? <SelectInRevitIcon aria-hidden /> : undefined,
+                    title:
+                      verb.key === "findings"
+                        ? "Read and write findings on this subject"
+                        : verb.key === "box"
+                          ? SECTION_BOX_LABEL
+                          : `select ${subject} in Revit; the view stays as it is`,
+                  })),
+                },
+              ]}
+              empty="no verbs"
+              onEscape={() => setMenu(null)}
+              onPick={(verb) => {
+                setMenu(null);
+                if (verb.verbKey === "findings")
+                  document.dispatchEvent(
+                    new CustomEvent("pe:findings", {
+                      detail: { code: menu.code, route: menu.route },
+                    }),
+                  );
+                else if (menu.target) run(menu.target, verb.selectOnly ?? false, menu.x, menu.y);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
       ) : null}
       {said ? (
         <span

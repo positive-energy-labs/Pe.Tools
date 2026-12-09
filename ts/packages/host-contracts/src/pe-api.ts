@@ -2,9 +2,7 @@ import { z } from "zod";
 import { hostDescriptorSchema } from "./host-descriptor.ts";
 import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
 import type { HostLocalCatalogEntry } from "./operation-types.ts";
-import { deviceListingSchema, deviceSessionSchema, pairingSchema } from "./remote-device.ts";
 import type { SessionObservation } from "./sdk-contract.ts";
-export * from "./remote-device.ts";
 
 /** An authored scratch Page. Publication needs no document target. */
 export const pagePublicationSchema = z.strictObject({
@@ -119,8 +117,8 @@ export function bootstrapBlockers(rows: readonly SessionObservation[]): string[]
 const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
 type Principal = "read" | "caller" | "human" | "human-or-pea";
-export type PeRoutePermission = Principal | "admin" | "grant" | "operation" | "pair";
-type Owner = "history" | "pe" | "threads" | "share" | "pages" | "gateway" | "plugins";
+export type PeRoutePermission = Principal | "admin" | "grant" | "operation";
+type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
 
 export function route<const P extends string, B extends z.ZodType, O extends z.ZodType>(
   method: "GET" | "POST" | "PUT" | "DELETE",
@@ -150,8 +148,6 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
     error: peErrorSchema,
     principal,
     permission,
-    // Share is the one door a remote caller may never reach, whatever its principal.
-    localOnly: owner === "share",
     owner,
     format,
     encoding,
@@ -160,32 +156,17 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
 
 /** The schemas a route table names; each domain owner supplies its own. */
 export type PeApiSchemas = Record<
-  | "agentSettingsActSchema"
-  | "agentSettingsSnapshotSchema"
   | "placesReadingSchema"
   | "placeOpenIdentitySchema"
   | "shellActSchema"
   | "shellActResultSchema"
   | "pluginStatusSchema"
-  | "threadExportSchema"
   | "capabilityCatalogSchema"
   | "capabilitySearchSchema"
   | "capabilityFindQuerySchema"
   | "capabilityActRequestSchema"
   | "capabilityActOutcomeSchema"
   | "threadWorkSnapshotSchema"
-  | "sessionSendInput"
-  | "sessionCancelInput"
-  | "sessionForkInput"
-  | "sessionSetModelInput"
-  | "sessionSetModelOutcome"
-  | "sessionSendOutcome"
-  | "sessionCancelOutcome"
-  | "sessionForkOutcome"
-  | "sessionOrganizeInput"
-  | "sessionOrganizeOutcome"
-  | "sessionStageAssetInput"
-  | "sessionStageAssetOutcome"
   | "workResumeSchema"
   | "turnElementNamesRequestSchema"
   | "turnElementNamesObservationSchema"
@@ -194,9 +175,6 @@ export type PeApiSchemas = Record<
   | "workStepRequestSchema"
   | "valueReadRequest"
   | "valueReadResponse"
-  | "routeViewMountSchema"
-  | "routeViewSnapshotSchema"
-  | "routeViewSchema"
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
   | "documentKeySchema"
@@ -230,7 +208,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "pe",
     "read",
   );
-  const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const documentKeySchema = schema("documentKeySchema");
   const feedbackSchema = z.strictObject({
@@ -419,24 +396,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "gateway",
       "caller",
     ),
-    "agent-settings.get": route(
-      "GET",
-      "/pe/agent-settings",
-      none,
-      schema("agentSettingsSnapshotSchema").nullable(),
-      "human",
-      "pe",
-      "admin",
-    ),
-    "agent-settings.act": route(
-      "POST",
-      "/pe/agent-settings",
-      schema("agentSettingsActSchema"),
-      schema("agentSettingsSnapshotSchema"),
-      "human",
-      "pe",
-      "admin",
-    ),
     // The Pod inventory read survives the route tier (ADR 0045): the lifecycle answers it, plugin.update toggles it.
     "plugins.list": route(
       "GET",
@@ -464,71 +423,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "history",
       "read",
-    ),
-    "agent-session.send": route(
-      "POST",
-      "/pe/agent-sessions/send",
-      schemas.sessionSendInput,
-      schemas.sessionSendOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.cancel": route(
-      "POST",
-      "/pe/agent-sessions/cancel",
-      schemas.sessionCancelInput,
-      schemas.sessionCancelOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.fork": route(
-      "POST",
-      "/pe/agent-sessions/fork",
-      schemas.sessionForkInput,
-      schemas.sessionForkOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.set-model": route(
-      "POST",
-      "/pe/agent-sessions/set-model",
-      schemas.sessionSetModelInput,
-      schemas.sessionSetModelOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.organize": route(
-      "POST",
-      "/pe/agent-sessions/organize",
-      schemas.sessionOrganizeInput,
-      schemas.sessionOrganizeOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.stage-asset": route(
-      "POST",
-      "/pe/agent-sessions/stage-asset",
-      schemas.sessionStageAssetInput,
-      schemas.sessionStageAssetOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "thread.items": route("GET", "/pe/threads/:id/items", none, object, "read", "threads", "read"),
-    "thread.export": route(
-      "GET",
-      "/pe/threads/:id/export",
-      none,
-      schemas.threadExportSchema,
-      "read",
-      "threads",
-      "read",
-      "asset",
     ),
     "thread-work.get": route(
       "GET",
@@ -623,16 +517,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "human",
     ),
-    "resources.stream": route("GET", "/pe/resources", none, object, "read", "pe", "read", "stream"),
-    "resources.subscriptions": route(
-      "POST",
-      "/pe/resource-subscriptions",
-      object,
-      object,
-      "read",
-      "pe",
-      "read",
-    ),
+    "reading.get": route("POST", "/pe/reading", object, object, "read", "pe", "read"),
     "work.list": route("GET", "/pe/route-state", none, z.array(object), "read", "pe", "read"),
     "work.get": route("GET", "/pe/route-state/:route", none, object, "read", "pe", "read"),
     "work.apply": route(
@@ -684,24 +569,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "caller",
     ),
-    "view.mount": route(
-      "POST",
-      "/pe/route-view/:route",
-      schema("routeViewMountSchema"),
-      schema("routeViewSnapshotSchema"),
-      "caller",
-      "pe",
-      "caller",
-    ),
-    "view.publish": route(
-      "PUT",
-      "/pe/route-view/:route",
-      routeViewSchema,
-      schema("routeViewSnapshotSchema"),
-      "caller",
-      "pe",
-      "caller",
-    ),
     "view.set": route(
       "POST",
       "/pe/route-view/:route/set",
@@ -710,68 +577,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "caller",
       "pe",
       "caller",
-    ),
-    "view.remove": route(
-      "DELETE",
-      "/pe/route-view/:route/:instance",
-      none,
-      ok,
-      "caller",
-      "pe",
-      "caller",
-    ),
-    "share.set": route(
-      "PUT",
-      "/pe/share",
-      z.union([
-        z.strictObject({ on: z.boolean() }),
-        z.strictObject({ allowRemoteAdministration: z.boolean() }),
-      ]),
-      object,
-      "human",
-      "share",
-      "admin",
-    ),
-    "device.list": route(
-      "GET",
-      "/pe/share/devices",
-      none,
-      deviceListingSchema,
-      "human",
-      "share",
-      "admin",
-    ),
-    "device.pair": route(
-      "POST",
-      "/pe/share/pair",
-      z.strictObject({ audience: z.enum(["browser", "mcp"]) }),
-      pairingSchema,
-      "human",
-      "share",
-      "admin",
-    ),
-    "device.revoke": route("DELETE", "/pe/share/devices/:id", none, ok, "human", "share", "admin"),
-    "device.claim": route(
-      "POST",
-      "/pe/pair",
-      z.strictObject({ code: z.string().min(1).max(80), label: z.string().trim().min(1).max(80) }),
-      z.strictObject({
-        environmentId: z.uuid(),
-        session: deviceSessionSchema,
-        token: z.string().optional(),
-      }),
-      "read",
-      "gateway",
-      "pair",
-    ),
-    "device.environment": route(
-      "GET",
-      "/pe/environment",
-      none,
-      z.strictObject({ environmentId: z.uuid(), paired: z.boolean(), local: z.boolean() }),
-      "read",
-      "gateway",
-      "read",
     ),
     "page.native-view.register": route(
       "POST",

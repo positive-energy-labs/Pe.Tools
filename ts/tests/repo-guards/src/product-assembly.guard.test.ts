@@ -12,21 +12,15 @@ import {
 } from "../../../apps/web/scripts/product-assembly.ts";
 import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { routeFolderCandidates } from "@pe/web/route-startup";
 import {
   commandTableSource,
   generateCommandTable,
 } from "../../../packages/mcps/scripts/command-axes.ts";
 import { execFileSync } from "node:child_process";
-import { ROOT } from "./import-census.ts";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
 
 const checkout = resolve(ROOT, "..");
-
-test("the native home table is fresh against C#", () => {
-  execFileSync(process.execPath, [
-    join(ROOT, "packages/host-contracts/scripts/ops-catalog-hash.ts"),
-  ]);
-});
 
 test("every product declaration is in the checked-in assembly and workspace links", () => {
   const { outputs, dependencies } = renderProductAssembly(checkout);
@@ -253,10 +247,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
         text: "fixture",
       }),
     ).toMatchObject({ text: "fixture" });
-    mkdirSync(join(root, "ts/apps/web/src"), { recursive: true });
-    expect(routeFolderCandidates(root)).toContain(join(root, product, "web"));
-    const web = await load<{ module: { data: { address: string } } }>(product + "web/route.ts");
-    expect(web.module.data.address).toBe("/proof");
     expect(assembly.dependencies).toEqual({
       "ts/packages/mcps/package.json": ["@pe/proof-contract"],
       "ts/apps/host/package.json": ["@pe/proof-contract", "@pe/proof-host"],

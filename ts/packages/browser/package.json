@@ -19,7 +19,7 @@
   "scripts": {
     "check": "vp check",
     "check:typing": "vp exec tsgo --project tsconfig.typing.json",
-    "build": "vp pack",
+    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "test": "vp test run"
   },
   "dependencies": {

@@ -4,7 +4,6 @@ using Pe.Revit.Failures;
 using Autodesk.Revit.DB;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Pe.App.Pods;
 using Pe.Revit;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.FamilyFoundry;
@@ -14,7 +13,6 @@ using Pe.Revit.FamilyFoundry.Reconcile;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Pods;
-using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
@@ -31,38 +29,53 @@ namespace Pe.App.Host;
 /// <summary>`family.*` acts on the active family document; `families.*` on loaded families in a project.</summary>
 internal static class FamilyFoundryBridgeOps {
     [Op("family.capture", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Capture the active Revit family document as a family.json spec, with per-section coverage and the unmodeled ledger.", Title = "Capture Family", Finds = ["family", "family-json", "capture", "spec", "coverage"], Cost = OpCost.Bounded)]
-    private static Task<FamilyCaptureData> CaptureFamily(FamilyCaptureRequest _, FamilyDocument document, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitAsync(() => CaptureActiveFamily(document.Value), cancellationToken);
+    private static FamilyCaptureData CaptureFamily(FamilyCaptureRequest _, FamilyDocument document, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return CaptureActiveFamily(document.Value);
+    }
 
     [Op("family.plan", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Diff an inline family spec (`{ select, patch, run }`) against the active family document and return the plan with a deterministic hash.", Title = "Plan Family", Finds = ["family", "spec", "plan", "plan-hash", "reconcile"], Cost = OpCost.Expensive)]
-    private static Task<FamilyFoundryPlanData> PlanFamily(FamilyPlanRequest request, FamilyDocument document, TransactRead scope, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitAsync(() => PlanFamilies(request.SpecJson, document.Value, null, request.ExecutionOptions), cancellationToken);
+    private static FamilyFoundryPlanData PlanFamily(FamilyPlanRequest request, FamilyDocument document, TransactRead scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return PlanFamilies(request.SpecJson, document.Value, null, request.ExecutionOptions, cancellationToken);
+    }
 
     [Op("family.apply", OpSubject.FamilyDocument, OpTouches.Geometry, Internal = true, Does = "Reconcile the active family document to a saved spec or supplied draft, refusing plan drift, and write the run receipt beside its operation output.", Title = "Apply Family", Finds = ["family", "spec", "apply", "plan-hash", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
-    private static Task<FamilyFoundryApplyData> ApplyFamily(FamilyApplyRequest request, FamilyDocument document, ModelWrite scope, CancellationToken cancellationToken) =>
-        EngineEdge.RunDocumentEffectAsync(document.Value, target => ApplyWithReceipt("family.apply", request.SpecJson, request.Source,
-            request.ExpectedPlanHashes, target, request.ExecutionOptions, plan: request.Plan, cancellationToken: cancellationToken), cancellationToken);
+    private static FamilyFoundryApplyData ApplyFamily(FamilyApplyRequest request, FamilyDocument document, ModelWrite scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ApplyWithReceipt("family.apply", request.SpecJson, request.Source,
+            request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, plan: request.Plan, cancellationToken: cancellationToken);
+    }
 
     [Op("families.capture", OpSubject.Elements, OpTouches.Geometry, Does = "Open selected loaded families read-only and capture each as a family.json spec with coverage.", Title = "Capture Loaded Families", Finds = ["families", "family-json", "capture", "spec", "coverage"], Cost = OpCost.Expensive, Actor = OpActor.Any)]
-    private static Task<FamiliesCaptureData> CaptureLoaded(FamiliesCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitAsync(() => CaptureFamilies(request.FamilyIds, document.Value), cancellationToken);
+    private static FamiliesCaptureData CaptureLoaded(FamiliesCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return CaptureFamilies(request.FamilyIds, document.Value);
+    }
 
     [Op("families.plan", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Diff an inline family spec against exactly the passed `familyNames` (exact loaded family names; the spec's `select` only when none are passed) and return the plan per family, each with the id its name resolved to and a deterministic hash. A name that resolves to no single editable family is a refused entry with a null id.", Title = "Plan Loaded Families", Finds = ["families", "spec", "plan", "plan-hash", "reconcile", "bulk"], Cost = OpCost.Expensive, Actor = OpActor.Any)]
-    private static Task<FamilyFoundryPlanData> PlanLoaded(FamiliesPlanRequest request, ProjectDocument document, TransactRead scope, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitAsync(() => PlanFamilies(request.SpecJson, document.Value, request.FamilyNames, request.ExecutionOptions, cancellationToken), cancellationToken);
+    private static FamilyFoundryPlanData PlanLoaded(FamiliesPlanRequest request, ProjectDocument document, TransactRead scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return PlanFamilies(request.SpecJson, document.Value, request.FamilyNames, request.ExecutionOptions, cancellationToken);
+    }
 
     [Op("families.apply", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Reconcile explicit loaded families to a saved spec or supplied draft, refusing plan drift per family and any family reloaded since the plan (its name now resolves to another id), and write the run receipt beside its operation output.", Title = "Apply Loaded Families", Finds = ["families", "spec", "apply", "plan-hash", "receipt", "bulk"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
-    private static Task<FamilyFoundryApplyData> ApplyLoaded(FamiliesApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) =>
-        EngineEdge.RunDocumentEffectAsync(document.Value, target => ApplyWithReceipt("families.apply", request.SpecJson, request.Source, request.ExpectedPlanHashes, target, request.ExecutionOptions, familyNames: request.FamilyNames, plan: request.Plan, cancellationToken: cancellationToken), cancellationToken);
+    private static FamilyFoundryApplyData ApplyLoaded(FamiliesApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ApplyWithReceipt("families.apply", request.SpecJson, request.Source,
+            request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, familyNames: request.FamilyNames, plan: request.Plan, cancellationToken: cancellationToken);
+    }
 
     // ADR 0028 keeps raw model-write leaves Internal so a project write passes its command's sealed plan. This one
     // is not Internal: it writes a new .rfa into a fresh run folder and touches no open document (ADR 0038 rule 3:
     // family files carry no guard), and the command that derived it left with the /family route. family.apply and
     // families.apply stay Internal.
     [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation, Actor = OpActor.Any,
-        Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }")]
-    private static Task<FamilyBuildData> BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitEffectAsync(() => BuildFromFile(RevitUiSession.CurrentUIApplication.Application, request), cancellationToken);
+        Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }", Thread = OpThread.Revit)]
+    private static FamilyBuildData BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        return BuildFromFile(RevitUiSession.CurrentUIApplication.Application, request);
+    }
 
     /// <summary>The file door: one read of the spec's bytes, composed as a supplied draft, so the run keeps exactly what it built from.</summary>
     internal static FamilyBuildData BuildFromFile(Autodesk.Revit.ApplicationServices.Application application, FamilyBuildRequest request) {
@@ -78,7 +91,7 @@ internal static class FamilyFoundryBridgeOps {
     private const string CancelledCode = "Cancelled";
 
     /// <summary>
-    ///     The one build edge: bridge op and palette both land here, and both leave a run in machine state,
+    ///     The one build edge: every bridge op lands here and leaves a run in machine state,
     ///     keyed on the source pod's id (ADR 0037 rule 6: a pod may be shared, so a run writes nothing into it).
     ///     The run folder is the output folder — a build never writes outside its own fresh run, so there
     ///     is nothing to overwrite and no path to validate.
@@ -147,7 +160,7 @@ internal static class FamilyFoundryBridgeOps {
         return read;
     }
 
-    /// <summary>The one apply edge: bridge ops and palettes both land here, and both leave a run in the source pod.</summary>
+    /// <summary>The one apply edge: every bridge op lands here and leaves a run in the source pod.</summary>
     internal static FamilyFoundryApplyData ApplyWithReceipt(string operation, string specJson, PodComposedSource composed,
         IReadOnlyDictionary<long, string> expectedPlanHashes, Document document, ExecutionOptions? executionOptions, LoadAndSaveOptions? loadAndSave = null,
         IReadOnlyDictionary<long, string>? familyNames = null, string? plan = null, CancellationToken cancellationToken = default, ScriptPodPreparationService? pods = null) {

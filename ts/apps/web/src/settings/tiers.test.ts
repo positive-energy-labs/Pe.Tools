@@ -30,8 +30,8 @@ import { hostState } from "../../../host/src/host-ownership.ts";
 import { resolveFirm } from "@pe/host-internal/read-graph";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier, watchSettingTiers } from "../../../host/src/tiered-settings.ts";
-import { settingsSheet } from "./route.ts";
-import { sheetCells } from "../route/slots/sheet/index.ts";
+import { settingsSheet } from "./sheet.ts";
+import { sheetCells } from "../work/sheet-model.ts";
 
 import { fansCalc } from "@pe/fans-web/calc";
 

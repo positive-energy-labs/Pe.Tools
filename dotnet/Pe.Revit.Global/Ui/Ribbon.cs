@@ -93,11 +93,17 @@ public class Ribbon {
         if (held)
             return new InvalidOperationException("This command is held for the person to run in Revit.");
 
-        if (!GetAllCommands(includeDisabled: false, includeImages: false).Any(command => command.Id == id))
-            return new InvalidOperationException("The ribbon command is unavailable in the active Revit window.");
-
         return ((CommandRef)id).GetPostableCommandId(uiApp);
     }
+
+    private static IEnumerable? GetContainerChildren(RibbonItem item, string itemType) =>
+        ContainerTypes.Contains(itemType) ? item switch {
+            RibbonRowPanel row => row.Items,
+            RibbonListButton button => button.Items,
+            RibbonList list => list.Items,
+            RibbonMenuItem menu => menu.Items,
+            _ => null
+        } : null;
 
     private static IEnumerable<DiscoveredCommand> GetAllCommands(bool includeDisabled, bool includeImages = true) {
         var commandList = new List<DiscoveredCommand>();
@@ -131,13 +137,7 @@ public class Ribbon {
         if (!item.IsVisible || (!includeDisabled && !enabled)) return;
 
         var itemType = item.GetType().Name;
-        IEnumerable? children = ContainerTypes.Contains(itemType) ? item switch {
-            RibbonRowPanel row => row.Items,
-            RibbonListButton button => button.Items,
-            RibbonList list => list.Items,
-            RibbonMenuItem menu => menu.Items,
-            _ => null
-        } : null;
+        var children = GetContainerChildren(item, itemType);
         if (children is not null) {
             var hasChildren = false;
             foreach (var child in children.OfType<RibbonItem>()) {

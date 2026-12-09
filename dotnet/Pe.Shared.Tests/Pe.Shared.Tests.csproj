@@ -16,7 +16,6 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
         <PackageReference Include="NUnit" Version="3.13.3" />
         <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
-        <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
         <!-- IPePayload / PePayloadContext: the payload contract Pe.App's entry point is typed against. -->
         <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)" />
@@ -29,6 +28,7 @@
     <ItemGroup>
         <!-- The dev bridge supervisor's real appBase derivation, compiled in so a test reads it without Revit. -->
         <Compile Include="..\Pe.App\Host\TsHostLauncher.cs" Link="Product\TsHostLauncher.cs" />
+        <Compile Include="..\Pe.App\Host\ScheduleBatchApply.cs" Link="Operations\ScheduleBatchApply.cs" />
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
         <Compile Include="../Pe.Shared.Portable.Tests/WritesHomesAttribute.cs" Link="WritesHomesAttribute.cs" />
         <!-- Portable receipt producer uses the owning build configuration, without a runtime compiler. -->
@@ -37,15 +37,15 @@
         <Compile Include="..\Pe.App\Host\PeRoutes.generated.cs" Link="Product\PeRoutes.generated.cs" />
         <Compile Include="..\Pe.App\Toolbar\ToolbarOpening.cs" Link="Product\ToolbarOpening.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonHwndVisibility.cs" Link="Product\RibbonHwndVisibility.cs" />
-        <Compile Include="..\Pe.App\Toolbar\StripOverlay.cs" Link="Product\StripOverlay.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonStripSlots.cs" Link="Product\RibbonStripSlots.cs" />
-        <Compile Include="..\Pe.App\Commands\Palette\CommandPalette\CapabilityIconDecoder.cs" Link="Product\CapabilityIconDecoder.cs" />
+        <Compile Include="..\Pe.App\Find\FindShowMessage.cs" Link="Product\FindShowMessage.cs" />
+        <Compile Include="..\Pe.Revit.DocumentData\AgentContext\ElementReferenceSearch.cs" Link="Operations\ElementReferenceSearch.cs" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Pe.Aps\Pe.Aps.csproj" />
-        <ProjectReference Include="..\Pe.Dev.RevitAutomation\Pe.Dev.RevitAutomation.csproj" />
         <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj" />
+        <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
         <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj" />
         <ProjectReference Include="..\Pe.Revit.FamilyFoundry\Pe.Revit.FamilyFoundry.csproj" />
         <ProjectReference Include="..\Pe.Revit.Partition\Pe.Revit.Partition.csproj" />
@@ -58,7 +58,6 @@
         <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj" />
         <!-- RhvacToolOwnershipTests runs the real tool process: it must be told its owner and resolve scratch under it. -->
         <ProjectReference Include="..\Pe.Rhvac.Tool\Pe.Rhvac.Tool.csproj" />
-        <ProjectReference Include="..\Pe.Shared.RevitAutomation\Pe.Shared.RevitAutomation.csproj" />
         <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj" />
         <ProjectReference Include="..\Pe.Shared.Scripting\Pe.Shared.Scripting.csproj" />
         <ProjectReference Include="..\Pe.Shared.StorageRuntime\Pe.Shared.StorageRuntime.csproj" />

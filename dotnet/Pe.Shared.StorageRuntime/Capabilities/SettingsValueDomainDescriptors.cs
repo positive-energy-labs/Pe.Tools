@@ -4,8 +4,6 @@ namespace Pe.Shared.StorageRuntime.Capabilities;
 public static class SettingsValueDomainDescriptors {
     private static readonly IReadOnlyDictionary<string, SettingsValueDomainDescriptor> Domains =
         new SettingsValueDomainDescriptor[] {
-            Suggestion(ValueDomainKeys.AnnotationTagFamilyNames, SettingsRuntimeMode.LiveDocument, Sibling(ValueDomainContextKeys.CategoryName)),
-            Suggestion(ValueDomainKeys.AnnotationTagTypeNames, SettingsRuntimeMode.LiveDocument, Sibling(ValueDomainContextKeys.TagFamilyName)),
             Suggestion(ValueDomainKeys.CategoryNames, SettingsRuntimeMode.HostOnly),
             Suggestion(ValueDomainKeys.FamilyNames, SettingsRuntimeMode.LiveDocument),
             Suggestion(ValueDomainKeys.PropertyGroupNames, SettingsRuntimeMode.HostOnly),

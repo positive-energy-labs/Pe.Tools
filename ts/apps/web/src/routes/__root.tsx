@@ -1,16 +1,11 @@
-import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-import { browserAddress } from "#/route/address-transport";
-import { registerBuiltinContributions } from "../shell/builtin-contributions";
-
-registerBuiltinContributions();
+import { browserAddress } from "#/route/url";
 import { OpenControlsFactory } from "../machine/context";
-import { OpenControls } from "../machine/kernel";
-import { ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
+import { OpenControls } from "../machine/open-controls";
+import { ShellNavigationProvider } from "../frame/navigation";
 import { useEffect, useState } from "react";
-import { WorkOwner } from "@pe/kit/lang/work";
+import { WorkOwner } from "@pe/kit/lang/pane";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
-import { TutorialWorld } from "#/route/help";
-import { referenceTeaching, STARTUP_TEACHING } from "#/route/teaching";
+import { referenceTeaching } from "#/route/teaching";
 import { PaneFaultProvider } from "@pe/kit/lang/pane";
 import { reportFault } from "#/host/diagnostics";
 import {
@@ -24,35 +19,52 @@ import {
 import { RegistryContext } from "@effect/atom-react";
 import { lazy, Suspense } from "react";
 
-import { inspectAtomRegistry } from "../state/atom-inspect";
-import { appAtomRegistry, routeSearch } from "#/shell/owner";
+import { appAtomRegistry } from "#/state/atom-registry";
 import { AppUtilities } from "../route/app-chrome";
+import { LoadingContext } from "#/route/loading-context";
 import { NoticeShell } from "#/machine/notice-shell";
 import { RouteControlsProvider } from "#/navigation/route-controls";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
 import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
-import { RemoteDeviceGate } from "#/machine/devices";
 
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
 import { R4Frame } from "#/frame/r4";
-import { useRouteActivity } from "@pe/web-kernel/route/activity";
-import { bindActionReadings } from "#/host/resource-stream";
+import { T3Absent } from "#/frame/t3-embed";
+import { useRouteActivity } from "@pe/web-kernel/shell/activity";
+import { bindActionFeed } from "#/work/action-feed";
 
 import { startupWatch } from "#/route/startup-watch";
 
 import appCss from "../styles.css?url";
 
-declare global {
-  interface Window {
-    __PE_INSPECT__?: ReturnType<typeof inspectAtomRegistry>;
-  }
+interface RootSearch {
+  thread?: string;
+  target?: string;
+  work?: string;
+  fixture?: string;
+  at?: string;
+  atInstance?: string;
+  compare?: string;
+  shell?: "tray" | "card";
 }
-if (import.meta.env.DEV && browserHasDocument())
-  window.__PE_INSPECT__ = inspectAtomRegistry(appAtomRegistry);
+
+const routeSearch = (search: Record<string, unknown>): RootSearch => ({
+  ...(typeof search.thread === "string" ? { thread: search.thread } : {}),
+  ...(typeof search.target === "string" ? { target: search.target } : {}),
+  ...(typeof search.work === "string" ? { work: search.work } : {}),
+  ...(typeof search.fixture === "string" ? { fixture: search.fixture } : {}),
+  ...(typeof search.at === "string" ? { at: search.at } : {}),
+  ...(typeof search.atInstance === "string" ? { atInstance: search.atInstance } : {}),
+  ...(typeof search.compare === "string" ? { compare: search.compare } : {}),
+  ...(search.shell === "tray" || search.shell === "card" ? { shell: search.shell } : {}),
+});
+
+/** T3's own address space. Pe only ever draws here when no T3 server is in front of this host. */
+const isT3Path = (pathname: string) => pathname === "/_t3" || pathname.startsWith("/_t3/");
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
@@ -100,12 +112,17 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 });
 
 export function RootComponent() {
-  useEffect(() => bindActionReadings(), []);
+  useEffect(() => bindActionFeed(), []);
   const shell = useRouterState({ select: (state) => state.location.search.shell });
+  const find = useRouterState({ select: (state) => state.location.pathname === "/find" });
+  const t3 = useRouterState({ select: (state) => isT3Path(state.location.pathname) });
   if (shell === "card") return <NoticeShell />;
+  if (t3) return <T3Absent />;
+  // One Find's overlay page: no frame chrome around it (frame/find.tsx).
+  if (find) return <Outlet />;
   return (
     <>
-      <ShellNavigation>
+      <ShellNavigationProvider>
         <RouteControlsProvider>
           <SettingsProvider>
             <R4Frame renderRoute={renderSurfaceRoute}>
@@ -114,7 +131,7 @@ export function RootComponent() {
             <ElementMenu />
           </SettingsProvider>
         </RouteControlsProvider>
-      </ShellNavigation>
+      </ShellNavigationProvider>
     </>
   );
 }
@@ -156,8 +173,13 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     setHydrated(true);
     window.dispatchEvent(new Event("pe:hydrated"));
   }, []);
-  const reference = hydrated ? referenceTeaching(pathname) : STARTUP_TEACHING;
-  const card = useRouterState({ select: (state) => state.location.search.shell === "card" });
+  // The notice card, One Find's overlay page and the absent-T3 note mount without the app shell.
+  const bare = useRouterState({
+    select: ({ location }) =>
+      location.search.shell === "card" ||
+      location.pathname === "/find" ||
+      isT3Path(location.pathname),
+  });
   return (
     <html lang="en" data-pe data-pe-app suppressHydrationWarning>
       <head>
@@ -170,33 +192,26 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           <PaneFaultProvider onFault={(error) => reportFault({ code: "pane.failed" }, error)}>
             <ElementActionSubmission value={submitAction}>
               <WorkOwner owner="root" className="contents">
-                {card ? (
+                {/* The app draws in the browser only. The prerendered page is its loading shell, the
+                    same for every address (it is prerendered once), which the startup watch
+                    reports into. */}
+                {!hydrated ? (
+                  <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
+                ) : bare ? (
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
-                  <ShellKernelRoot>
-                    <SurfaceHostProvider>
-                      <OpenControlsFactory value={OpenControls}>
-                        <TooltipProvider>
-                          <TeachTarget value={pathname}>
-                            <TeachReference value={reference}>
-                              <RemoteDeviceGate
-                                name="Positive Energy Tools"
-                                guidance={
-                                  <TutorialWorld
-                                    facts={reference}
-                                    pathname={hydrated ? pathname : undefined}
-                                  />
-                                }
-                              >
-                                {children}
-                                <AppUtilities />
-                              </RemoteDeviceGate>
-                            </TeachReference>
-                          </TeachTarget>
-                        </TooltipProvider>
-                      </OpenControlsFactory>
-                    </SurfaceHostProvider>
-                  </ShellKernelRoot>
+                  <SurfaceHostProvider>
+                    <OpenControlsFactory value={OpenControls}>
+                      <TooltipProvider>
+                        <TeachTarget value={pathname}>
+                          <TeachReference value={referenceTeaching(pathname)}>
+                            {children}
+                            <AppUtilities />
+                          </TeachReference>
+                        </TeachTarget>
+                      </TooltipProvider>
+                    </OpenControlsFactory>
+                  </SurfaceHostProvider>
                 )}
               </WorkOwner>
             </ElementActionSubmission>

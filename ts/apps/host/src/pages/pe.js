@@ -26,97 +26,6 @@
  * it; a page's own request to its host goes through `pe.fetch(url, init)` (same signature as `fetch`).
  */
 (() => {
-  /*pe:offline-state:start*/
-  // The export embeds this same reducer/replay path with an offline transport.
-  // reduce(state, event, { origin, seq, at }); declare agent events in script#pe-agent[type="application/json"].
-  // k.fire(event) waits for a committed row; nav and local event types stay in this tab.
-  function installPageState(pe, io) {
-    let mounted = false;
-    // Exception to no shims: these refuse in words; they never run a compatibility path.
-    const retired = (name) => {
-      const message = `This Page uses ${name}, which Pe removed on 2026-11-14. Its state is now one call, pe.state({ reduce, base, render, describe }). Ask Pea to update this Page.`;
-      io.refuse?.(message);
-      throw Error(message);
-    };
-    pe.kernel = () => retired("pe.kernel");
-    pe.describe = () => retired("pe.describe");
-    pe.state = async (options, ...legacy) => {
-      if (legacy.length || typeof options?.fire === "function") retired("pe.state(k, {local})");
-      const { reduce, base, render = () => {}, describe = () => "", local = [] } = options;
-      if (mounted) throw Error("pe.state may be called only once per Page");
-      mounted = true;
-      const k = { state: base };
-      let seq = 0;
-      let queue = Promise.resolve();
-      const publish = () => io.publish({ seq, text: String(describe(k.state)) });
-      const apply = (row) => {
-        if (row.seq <= seq) return;
-        k.state = reduce(k.state, row.event, { origin: row.origin, seq: row.seq, at: row.at });
-        seq = row.seq;
-        render(k.state);
-      };
-      const saved = await io.load();
-      if (saved.agentError) {
-        if (io.refuse) io.refuse(saved.agentError);
-        else console.error(saved.agentError);
-      }
-      for (const row of saved.events) apply(row);
-      seq = saved.seq;
-      render(k.state);
-      await publish();
-      io.follow((row) => {
-        if (row.seq <= seq) return;
-        apply(row);
-        queue = queue
-          .then(publish)
-          .catch((error) => console.error("pe.state: text not kept", error));
-      });
-      k.fire = (event) => {
-        if (event.type === "nav" || local.includes(event.type)) {
-          const next = reduce(k.state, event, {
-            origin: "page",
-            seq,
-            at: new Date().toISOString(),
-          });
-          if (next === k.state) return false;
-          k.state = next;
-          render(k.state);
-          return true;
-        }
-        // Only committed rows render, so live and replay receive identical metadata.
-        const job = queue.then(async () => {
-          await io.append(event);
-          // A reply can overtake SSE. Read the prefix before publishing its sequence.
-          for (const row of (await io.load(seq)).events) apply(row);
-          await publish();
-          return true;
-        });
-        queue = job.catch((error) => console.error("pe.state: event not kept", error));
-        return job;
-      };
-      return k;
-    };
-  }
-  function offlinePage(exported) {
-    const pe = {
-      exported,
-      page: exported.page,
-      doc: exported.document?.key ?? null,
-      kitReady: Promise.resolve(null),
-    };
-    pe.target = async () => exported.document && { title: exported.document.title };
-    installPageState(pe, {
-      load: async () => ({ seq: exported.events.at(-1)?.seq ?? 0, events: exported.events }),
-      publish: async () => {},
-      follow: () => {},
-      append: async () => {
-        throw Error("An exported Page cannot append events");
-      },
-    });
-    return pe;
-  }
-  /*pe:offline-state:end*/
-
   // The serving host writes its request markers here, so the page names the runtime that
   // served it, like the web app's `hostFetch`: a host that later takes over the port refuses this copy.
   const RUNTIME = /*pe:runtime*/ null;
@@ -1450,24 +1359,69 @@
       if (Date.now() - heard > (es.readyState === 1 ? 45000 : 10000)) replace();
     }, 2000);
   };
-  installPageState(pe, {
-    refuse: banner,
-    load: (after = 0) =>
+  let stateMounted = false;
+  /** Shared Page state backed by the host event log (single live authority). */
+  pe.state = async ({ reduce, base, render = () => {}, describe = () => "", local = [] }) => {
+    if (stateMounted) throw Error("pe.state may be called only once per Page");
+    stateMounted = true;
+    const loadState = (after = 0) =>
       whenDiscovered(() =>
         client.response("page.state", { ...pageInput(), query: { after } }),
-      ).then(json),
-    // The host stamps each row with the document of this Page's load: two Places of one Page share the log.
-    append: (event) => sendAct(() => client.response("page.append", pageInput(event))).then(json),
-    publish: async (projection) => {
-      const r = await whenDiscovered(() => client.response("page.text", pageInput(projection)));
-      if (r.status === 409) return; // Another tab published a newer prefix; its text wins.
+      ).then(json);
+    const publishText = async () => {
+      const r = await whenDiscovered(() =>
+        client.response("page.text", pageInput({ seq, text: String(describe(k.state)) })),
+      );
+      if (r.status === 409) return;
       if (!r.ok) return fail(r);
-    },
-    follow: (listen) => {
-      rowListener = listen;
-      for (const row of pendingRows.splice(0)) listen(row);
-    },
-  });
+    };
+    const k = { state: base };
+    let seq = 0;
+    let queue = Promise.resolve();
+    const apply = (row) => {
+      if (row.seq <= seq) return;
+      k.state = reduce(k.state, row.event, { origin: row.origin, seq: row.seq, at: row.at });
+      seq = row.seq;
+      render(k.state);
+    };
+    const saved = await loadState();
+    if (saved.agentError) banner(saved.agentError);
+    for (const row of saved.events) apply(row);
+    seq = saved.seq;
+    render(k.state);
+    await publishText();
+    const onRow = (row) => {
+      if (row.seq <= seq) return;
+      apply(row);
+      queue = queue
+        .then(publishText)
+        .catch((error) => console.error("pe.state: text not kept", error));
+    };
+    rowListener = onRow;
+    for (const row of pendingRows.splice(0)) onRow(row);
+    k.fire = (event) => {
+      if (event.type === "nav" || local.includes(event.type)) {
+        const next = reduce(k.state, event, {
+          origin: "page",
+          seq,
+          at: new Date().toISOString(),
+        });
+        if (next === k.state) return false;
+        k.state = next;
+        render(k.state);
+        return true;
+      }
+      const job = queue.then(async () => {
+        await sendAct(() => client.response("page.append", pageInput(event))).then(json);
+        for (const row of (await loadState(seq)).events) apply(row);
+        await publishText();
+        return true;
+      });
+      queue = job.catch((error) => console.error("pe.state: event not kept", error));
+      return job;
+    };
+    return k;
+  };
   if (pe.slug && typeof EventSource === "function") follow();
   window.addEventListener(
     "pagehide",

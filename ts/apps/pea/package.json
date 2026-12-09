@@ -27,7 +27,7 @@
   },
   "scripts": {
     "pea": "vp exec jiti src/main.ts",
-    "build": "vp pack",
+    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
     "test": "vp test",
     "check": "vp check",

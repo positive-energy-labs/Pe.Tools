@@ -1,5 +1,5 @@
 import { Button } from "@pe/kit/lang/button";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { useState } from "react";
 import type { FittingGroup } from "./fitting-groups.ts";

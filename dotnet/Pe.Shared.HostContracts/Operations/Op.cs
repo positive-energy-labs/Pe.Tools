@@ -20,9 +20,9 @@ public enum OpSubject { Unset = 0, None, Document, FamilyDocument, View, Element
 public enum OpTouches { Unset = 0, Metadata = 1, Topology = 2, Geometry = 4 }
 /// <summary>
 ///     Closed. An op does not declare its effect: it is the scope type in the handler's signature
-///     (Pe.Revit.Operations.TransactRead, SessionWrite or ModelWrite), and a handler with no scope is a Read.
+///     (Pe.Revit.Operations.TransactRead, SessionWrite, ModelWrite, Navigate or Handoff). No scope means Read.
 /// </summary>
-public enum OpEffect { Unset = 0, Read, TransactRead, SessionWrite, ModelWrite }
+public enum OpEffect { Unset = 0, Read, TransactRead, SessionWrite, ModelWrite, Navigate, Handoff }
 public enum OpCardinality { One, Many }
 
 public enum OpTier {
@@ -276,7 +276,7 @@ public static class OpRegistry {
                                && method.ReturnType.FullName != typeof(Task).FullName;
         if (!signatureIsValid)
             throw new InvalidOperationException(
-                $"[Op(\"{attribute.Key}\")] on '{method.DeclaringType?.FullName}.{method.Name}' must return TResponse or Task<TResponse> and accept a request, optional RevitDocument/ProjectDocument/FamilyDocument, optional TransactRead/SessionWrite/ModelWrite scope, and optional CancellationToken, in that order."
+                $"[Op(\"{attribute.Key}\")] on '{method.DeclaringType?.FullName}.{method.Name}' must return TResponse or Task<TResponse> and accept a request, optional RevitDocument/ProjectDocument/FamilyDocument, optional operation scope, and optional CancellationToken, in that order."
             );
         var needs = GetNeeds(middle.SingleOrDefault());
 
@@ -298,6 +298,8 @@ public static class OpRegistry {
         "Pe.Revit.Operations.TransactRead" => OpEffect.TransactRead,
         "Pe.Revit.Operations.SessionWrite" => OpEffect.SessionWrite,
         "Pe.Revit.Operations.ModelWrite" => OpEffect.ModelWrite,
+        "Pe.Revit.Operations.Navigate" => OpEffect.Navigate,
+        "Pe.Revit.Operations.Handoff" => OpEffect.Handoff,
         _ => OpEffect.Read
     };
 
@@ -318,14 +320,15 @@ public static class OpRegistry {
         OpEffect effect = OpEffect.Read
     ) {
         var writes = effect is OpEffect.SessionWrite or OpEffect.ModelWrite;
-        if (writes && attribute.DeclaredActor is null)
+        var mutates = writes || effect is OpEffect.Navigate or OpEffect.Handoff;
+        if (mutates && attribute.DeclaredActor is null)
             throw new InvalidOperationException($"[Op({attribute.Key})] must declare Actor for mutation.");
         if (!writes && attribute.Writes is { Length: > 0 })
             throw new InvalidOperationException($"[Op({attribute.Key})] names Writes but takes no SessionWrite or ModelWrite scope.");
         var metadata = HostOperationAgentMetadata.Create(
             attribute.Does,
             attribute.Finds,
-            writes ? HostOperationIntent.Mutate : HostOperationIntent.Read,
+            mutates ? HostOperationIntent.Mutate : HostOperationIntent.Read,
             (HostOperationCostTier)attribute.Cost,
             attribute.Tier switch {
                 OpTier.Default => HostOperationVisibility.DefaultVisible,
@@ -436,7 +439,8 @@ public sealed record HostOpsCatalogEntry(
     bool UsesTransactions,
     string? ArtifactSchemaJson = null,
     string Subject = "None", string Touches = "Metadata", string Effect = "Read",
-    string Cardinality = "One", bool Internal = false, bool RollsBack = false
+    string Cardinality = "One", bool Internal = false, bool RollsBack = false,
+    bool AllowsFind = false
 ) {
     /// <summary>The offline catalog row projected by Pe.Dev.Catalog. A live session reports keys only.</summary>
     public static HostOpsCatalogEntry FromDefinition(HostOperationDefinition definition) {
@@ -464,7 +468,8 @@ public sealed record HostOpsCatalogEntry(
             definition.UsesTransactions,
             definition.ArtifactMetadataType is { } artifact ? BridgeOpSchemaGenerator.GetResponseSchemaJson(artifact) : null,
             definition.Subject.ToString(), definition.Touches.ToString(), definition.Effect.ToString(),
-            definition.Cardinality.ToString(), definition.Internal, definition.RollsBack
+            definition.Cardinality.ToString(), definition.Internal, definition.RollsBack,
+            definition.AllowsFind
         );
     }
 }

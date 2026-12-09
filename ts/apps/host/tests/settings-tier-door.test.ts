@@ -15,10 +15,9 @@ import { sha256Hex } from "@pe/host-contracts/kinds";
 import { buildRuns } from "../src/runs.ts";
 import { bootHost } from "./real-server.ts";
 import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
-import { hostOwnership, hostState } from "../src/host-ownership.ts";
+import { hostOwnership, hostPeDb, hostState } from "../src/host-ownership.ts";
 import { discoverSdkBridge } from "../src/sdk-bridge-discovery.ts";
 import { SdkDriverLive } from "../src/sdk-session.ts";
-import { homeWritesKind } from "../src/tiered-settings.ts";
 import { bindWork, workTimelineSchema } from "@pe/agent-contracts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
@@ -148,9 +147,7 @@ test.each(["firm", "project"] as const)(
     try {
       const isolatedRoot = process.env.PE_TEST_HOME_ROOT;
       if (!isolatedRoot) throw Error("Expected isolated test state");
-      expect(relative(isolatedRoot, homeWritesKind.in(hostState()).path)).not.toMatch(
-        /^\.\.(?:[\\/]|$)/,
-      );
+      expect(relative(isolatedRoot, hostPeDb().path)).not.toMatch(/^\.\.(?:[\\/]|$)/);
       let target: unknown = { kind: "host" };
       if (tier === "project") {
         await vi.waitFor(

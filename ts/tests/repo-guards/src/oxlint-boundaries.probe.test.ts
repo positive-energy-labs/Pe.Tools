@@ -1,0 +1,252 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+const tsRoot = resolve(import.meta.dirname, "../../..");
+const oxlint = createRequire(createRequire(import.meta.url).resolve("vite-plus/package.json"))
+  .resolve("oxlint/package.json")
+  .replace(/package\.json$/, "bin/oxlint");
+const plugin = resolve(tsRoot, "scripts/oxlint-boundaries.js").replaceAll("\\", "/");
+
+// Each entry maps a synthetic repo-relative path under `ts/` to [source, expectedRuleSuffix].
+const flagged: Record<string, [relPath: string, source: string, rule: string]> = {
+  "radix-import": [
+    "apps/web/src/shell/bad-radix.ts",
+    `import * as Dialog from "@radix-ui/react-dialog";\nexport { Dialog };\n`,
+    "import-boundaries",
+  ],
+  "react-query-import": [
+    "apps/web/src/shell/bad-rq.ts",
+    `import { useQuery } from "@tanstack/react-query";\nexport { useQuery };\n`,
+    "import-boundaries",
+  ],
+  "hotkeys-outside-keys": [
+    "apps/web/src/shell/bad-keys.ts",
+    `import { useHotkey } from "@tanstack/react-hotkeys";\nexport { useHotkey };\n`,
+    "import-boundaries",
+  ],
+  "prod-imports-test": [
+    "apps/host/src/bad-test-ref.ts",
+    `import { helper } from "./foo.test.ts";\nexport { helper };\n`,
+    "import-boundaries",
+  ],
+  "product-path-ambient-node-path": [
+    "apps/host/src/product-paths.ts",
+    `import { join } from "node:path";\nexport { join };\n`,
+    "import-boundaries",
+  ],
+  "shared-pkg-imports-product": [
+    "packages/runtime/src/bad-prod.ts",
+    `import { x } from "@pe/fans-contract";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "shared-pkg-imports-mcps": [
+    "packages/runtime/src/bad-mcps.ts",
+    `import { x } from "@pe/mcps/product-actions";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "product-imports-app": [
+    "products/fans/web/src/bad-app.ts",
+    `import { x } from "@pe/web/route";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "lower-pkg-imports-runtime": [
+    "packages/agent-contracts/src/bad-rt.ts",
+    `import { x } from "@pe/runtime/basis";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "host-imports-mcp-invocation-context": [
+    "apps/host/src/bad-ctx.ts",
+    `import { InvocationContext } from "@pe/mcps/shared";\nexport { InvocationContext };\n`,
+    "import-boundaries",
+  ],
+  "route-eager-fixture": [
+    "apps/web/src/families/route.ts",
+    `import data from "./seeds.fixture.ts";\nexport { data };\n`,
+    "import-boundaries",
+  ],
+  "neutral-extensionless-import": [
+    "products/ducts/contract/src/bad.neutral.ts",
+    `import { x } from "./value";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "neutral-react-runtime": [
+    "products/ducts/contract/src/bad-react.neutral.ts",
+    `import React from "react";\nexport { React };\n`,
+    "import-boundaries",
+  ],
+  "product-layer-upward": [
+    "products/fans/contract/src/bad-layer.ts",
+    `import { x } from "@pe/fans-web";\nexport { x };\n`,
+    "product-layers",
+  ],
+  "route-chrome-pane-import": [
+    "apps/web/src/families/bad-pane.tsx",
+    `import { Pane } from "@pe/kit";\nexport const C = () => <Pane />;\n`,
+    "route-boundaries",
+  ],
+  "route-closure-cross-route": [
+    "apps/web/src/families/bad-cross.ts",
+    `import { x } from "#/pods/route";\nexport { x };\n`,
+    "route-boundaries",
+  ],
+  "route-closure-fetch": [
+    "apps/web/src/families/bad-fetch.ts",
+    `export const go = () => fetch("/pe/status");\n`,
+    "route-boundaries",
+  ],
+  "host-door-bypass": [
+    "apps/web/src/open/bad-door.ts",
+    `import { hostFetch } from "@pe/web-kernel/host/runtime";\nexport { hostFetch };\n`,
+    "route-boundaries",
+  ],
+  "raw-json-transport": [
+    "apps/web/src/open/bad-json.ts",
+    `declare function requestJson(u: string): void;\nrequestJson("/x");\n`,
+    "route-boundaries",
+  ],
+  "second-event-source": [
+    "apps/web/src/open/bad-sse.ts",
+    `export const open = (u: string) => new EventSource(u);\n`,
+    "route-boundaries",
+  ],
+  "second-atom-registry": [
+    "apps/web/src/open/bad-reg.ts",
+    `declare const AtomRegistry: { make(): unknown };\nexport const r = AtomRegistry.make();\n`,
+    "route-boundaries",
+  ],
+  "ducts-composition-pane": [
+    "products/fans/web/src/picture.tsx",
+    `export const P = () => <Pane />;\n`,
+    "route-boundaries",
+  ],
+  "react-selection-state": [
+    "apps/web/src/families/bad-sel.tsx",
+    `declare function useState<T>(x: T): [T, (v: T) => void];\nexport function C() { const [selectedIds, setSelectedIds] = useState<string[]>([]); return [selectedIds, setSelectedIds]; }\n`,
+    "route-boundaries",
+  ],
+  "snapshot-slots-bypass": [
+    "products/fans/web/src/bad-slot.ts",
+    `declare const ductParameterSlots: unknown;\nexport const x = ductParameterSlots;\n`,
+    "domain-invariants",
+  ],
+  "k1-call-entry-branch": [
+    "apps/host/src/call-route.ts",
+    `export function go(key: string) { return key === "ducts.snapshot.walk"; }\n`,
+    "domain-invariants",
+  ],
+  "fixture-lane-branch": [
+    "apps/host/src/demo-owner.ts",
+    `export function run(opKey: string) { return opKey === "revit.view.open"; }\n`,
+    "domain-invariants",
+  ],
+  "action-receipt-key": [
+    "packages/agent-contracts/src/action-receipts.ts",
+    `export const k = "ducts.snapshot.walk";\n`,
+    "domain-invariants",
+  ],
+};
+
+const allowed: Record<string, [relPath: string, source: string]> = {
+  "hotkeys-inside-keys": [
+    "packages/kit/src/keys.tsx",
+    `import { useHotkey } from "@tanstack/react-hotkeys";\nexport { useHotkey };\n`,
+  ],
+  "neutral-type-only-react": [
+    "products/ducts/contract/src/ok.neutral.ts",
+    `import type { ReactNode } from "react";\nimport { v } from "./value.ts";\nexport type N = ReactNode;\nexport { v };\n`,
+  ],
+  "design-system-pane-exempt": [
+    "apps/web/src/design-system/ok-pane.tsx",
+    `import { Pane } from "@pe/kit";\nexport const C = () => <Pane />;\n`,
+  ],
+  "host-door-inert-action-client": [
+    "apps/web/src/open/ok-action.ts",
+    `import { actionResult, type DetachedAction } from "../../../../packages/mcps/src/shared/action-client";\nexport { actionResult, type DetachedAction };\n`,
+  ],
+  "selection-boolean-and-dom-ref": [
+    "apps/web/src/families/ok-sel.tsx",
+    `declare function useState<T>(x: T): [T, (v: T) => void];\ndeclare function useRef<T>(x: T): { current: T };\nexport function C() { const [selection] = useState<boolean>(false); const activeId = useRef<HTMLInputElement | null>(null); return [selection, activeId]; }\n`,
+  ],
+  "product-layer-downward-contract": [
+    "products/fans/web/src/ok-layer.ts",
+    `import { x } from "@pe/fans-contract/product";\nexport { x };\n`,
+  ],
+};
+
+let dir: string;
+let diagnosticsByFile: Map<string, string[]>;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "oxlint-boundaries-probe-"));
+  const root = dir.replaceAll("\\", "/");
+  for (const [, [relPath, source]] of Object.entries(flagged)) {
+    const abs = join(dir, relPath);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, source);
+  }
+  for (const [, [relPath, source]] of Object.entries(allowed)) {
+    const abs = join(dir, relPath);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, source);
+  }
+  const rules = [
+    "pe-boundaries/import-boundaries",
+    "pe-boundaries/product-layers",
+    "pe-boundaries/route-boundaries",
+    "pe-boundaries/domain-invariants",
+  ];
+  writeFileSync(
+    join(dir, "config.json"),
+    JSON.stringify({
+      jsPlugins: [plugin],
+      rules: Object.fromEntries(rules.map((r) => [r, ["error", { root }]])),
+    }),
+  );
+  let out = "";
+  try {
+    out = execFileSync(
+      process.execPath,
+      [
+        oxlint,
+        "-c",
+        "config.json",
+        "-A",
+        "all",
+        ...rules.flatMap((r) => ["-D", r]),
+        "-f",
+        "json",
+        "apps",
+        "packages",
+        "products",
+      ],
+      { cwd: dir, encoding: "utf8" },
+    );
+  } catch (error) {
+    out = (error as { stdout: string }).stdout;
+  }
+  if (!out.startsWith("{")) throw new Error(out);
+  diagnosticsByFile = new Map();
+  for (const d of JSON.parse(out).diagnostics as { code: string; filename: string }[]) {
+    const rel = d.filename.replaceAll("\\", "/");
+    diagnosticsByFile.set(rel, [...(diagnosticsByFile.get(rel) ?? []), d.code]);
+  }
+}, 60_000);
+
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("pe-boundaries oxlint rules actively enforce every moved guard", () => {
+  for (const [name, [relPath, , rule]] of Object.entries(flagged)) {
+    it(`flags ${name}`, () => {
+      expect(diagnosticsByFile.get(relPath) ?? []).toContain(`pe-boundaries(${rule})`);
+    });
+  }
+  for (const [name, [relPath]] of Object.entries(allowed)) {
+    it(`passes ${name}`, () => {
+      expect(diagnosticsByFile.get(relPath) ?? []).toEqual([]);
+    });
+  }
+});

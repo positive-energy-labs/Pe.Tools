@@ -36,9 +36,6 @@ internal sealed class ToolbarFocusRequest(Uri destination) {
     internal Task<bool> Ready => this._readiness.Task;
     internal bool IsCancelled { get; private set; }
 
-    internal static bool CanRestoreDrawing(bool foreground, nint webView, nint focused, Func<nint, nint, bool> isChild) =>
-        foreground && webView != 0 && (focused == webView || isChild(webView, focused));
-
     internal void Observe(Uri? current, bool available, bool ready, bool inFlyout = false) {
         if (inFlyout || !available || !ToolbarPageNavigation.MatchesDestination(current, this.Destination))
             this.Cancel();

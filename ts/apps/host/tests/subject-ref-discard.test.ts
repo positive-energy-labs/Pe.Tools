@@ -1,7 +1,7 @@
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { peDbFixture, workStoreFixture } from "./storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { readSubject } from "@pe/host-internal/sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -15,7 +15,6 @@ import {
 } from "../../../packages/agent-contracts/src/subject-ref.ts";
 
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { actAs, human } from "./callers.ts";
 
 function workRequests<Doc>(app: () => ReturnType<typeof createPeRoutes>, route: string) {
@@ -52,28 +51,19 @@ test("Families Work with old tuple keys opens empty and the first canonical edit
   const spec = { ...familiesRouteState, route: "subject-ref-discard" };
   const key = bindWork(spec.route, null),
     targetKey = workKey(key);
-  const path = join(
-    dir,
-    `${createHash("sha256").update(`${key.route}:${targetKey}`).digest("hex")}.json`,
-  );
+  const row = () => readSubject(peDbFixture(dir).raw, key.route, targetKey) as any;
   const cell = { edit: { by: "human", value: { value: "3", storageType: "String" } } };
-  const stored = (cellKey: string) =>
-    JSON.stringify({
-      format: "route-state-record-v2",
-      targetKey,
-      route: key.route,
-      value: {
-        version: 1,
-        schemaVersion: 1,
-        revision: 7,
-        doc: { cells: { [cellKey]: cell } },
-        history: [],
-      },
-    });
+  const stored = (cellKey: string) => ({
+    version: 1,
+    schemaVersion: 1,
+    revision: 7,
+    doc: { cells: { [cellKey]: cell } },
+    history: [],
+  });
   const { open, save } = workRequests<{ cells: unknown }>(
     () =>
       createPeRoutes({
-        store: fileRouteDocumentStore(stateFixture(dir)),
+        store: workStoreFixture(dir),
         registrations: [{ spec }],
       }),
     key.route,
@@ -82,20 +72,18 @@ test("Families Work with old tuple keys opens empty and the first canonical edit
     const oldKey = '["F","T","P"]';
     const canonicalKey = 'name:["F","T"]#field:P';
     const rejected = stored(oldKey);
-    await writeFile(path, rejected);
+    await workStoreFixture(dir).setState({ targetKey, route: key.route, value: rejected });
     const empty = await open();
     expect(empty.revision).toBe(0);
     expect(empty.doc.cells).toEqual({});
-    expect(await readFile(path, "utf8")).toBe(rejected);
-    expect(await readdir(dir)).toHaveLength(1);
+    expect(row()).toEqual(rejected);
     await save(["cells", canonicalKey, "edit"], { value: cell.edit.value });
     const opened = await open();
     expect(opened.revision).toBe(1);
     expect(opened.doc.cells).toEqual({
       [canonicalKey]: { edit: { ...cell.edit, at: expect.any(String), base: 0 } },
     });
-    expect(JSON.parse(await readFile(path, "utf8")).value.doc.cells).toEqual(opened.doc.cells);
-    expect(await readdir(dir)).toHaveLength(1);
+    expect(row().doc.cells).toEqual(opened.doc.cells);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -114,40 +102,31 @@ test("fans Work with an ElementId cell opens empty and the first UniqueId port e
   const spec = { ...fansRouteState, route: "fans-discard" };
   const key = bindWork(spec.route, null),
     targetKey = workKey(key);
-  const path = join(
-    dir,
-    `${createHash("sha256").update(`${key.route}:${targetKey}`).digest("hex")}.json`,
-  );
+  const row = () => readSubject(peDbFixture(dir).raw, key.route, targetKey) as any;
   const uid = uniqueIdSchema.parse("6d52156a-3876-4d76-b641-341454252f26-0000002a");
   const code = subjectCode({ keyKind: "UniqueId", key: uid, sub: { port: 2 } });
   const cell = { edit: { by: "human", value: { inWg: 0.2 } } };
-  const rejected = JSON.stringify({
-    format: "route-state-record-v2",
-    targetKey,
-    route: key.route,
-    value: {
-      version: 1,
-      schemaVersion: spec.schemaVersion,
-      revision: 7,
-      doc: { terminalDrops: { "42": cell } },
-      history: [],
-    },
-  });
+  const rejected = {
+    version: 1,
+    schemaVersion: spec.schemaVersion,
+    revision: 7,
+    doc: { terminalDrops: { "42": cell } },
+    history: [],
+  };
   const { open, save } = workRequests<{ terminalDrops: unknown }>(
     () =>
       createPeRoutes({
-        store: fileRouteDocumentStore(stateFixture(dir)),
+        store: workStoreFixture(dir),
         registrations: [{ spec }],
       }),
     key.route,
   );
   try {
-    await writeFile(path, rejected);
+    await workStoreFixture(dir).setState({ targetKey, route: key.route, value: rejected });
     const empty = await open();
     expect(empty.revision).toBe(0);
     expect(empty.doc.terminalDrops).toEqual({});
-    expect(await readFile(path, "utf8")).toBe(rejected);
-    expect(await readdir(dir)).toHaveLength(1);
+    expect(row()).toEqual(rejected);
     expect(decode(code)).toEqual({
       ok: true,
       value: { keyKind: "UniqueId", key: uid, sub: { port: 2 } },
@@ -158,10 +137,7 @@ test("fans Work with an ElementId cell opens empty and the first UniqueId port e
     expect(opened.doc.terminalDrops).toEqual({
       [code]: { edit: { ...cell.edit, at: expect.any(String), base: 0 } },
     });
-    expect(JSON.parse(await readFile(path, "utf8")).value.doc.terminalDrops).toEqual(
-      opened.doc.terminalDrops,
-    );
-    expect(await readdir(dir)).toHaveLength(1);
+    expect(row().doc.terminalDrops).toEqual(opened.doc.terminalDrops);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -1,0 +1,39 @@
+import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { pruneJournal } from "../src/journal-rows.ts";
+import { hostFactsFixture, peDbFixture } from "./storage.ts";
+
+/** One `host_fact` receipt row of `body.kind`, as the journal commits it. */
+const seedFact = (directory: string, id: string, bodyKind: "action" | "telemetry") =>
+  (
+    peDbFixture(directory)
+      .raw.prepare(
+        "INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('receipt', ?, 0) RETURNING seq",
+      )
+      .get(JSON.stringify({ id, body: { kind: bodyKind } })) as { readonly seq: number }
+  ).seq;
+
+test("selective pruning below a kept row advances the floor and reads as a gap", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pe-host-facts-floor-"));
+  const kept = seedFact(directory, "kept-action", "action");
+  const expired = seedFact(directory, "expired-telemetry", "telemetry");
+  const last = seedFact(directory, "newest-action", "action");
+  const facts = hostFactsFixture(directory);
+  expect(facts.floor, "nothing pruned: the oldest row is the floor").toBe(kept);
+  expect(facts.read(kept - 1).gap).toBe(false);
+
+  await pruneJournal(peDbFixture(directory), { facts: ["expired-telemetry"], mappings: [] });
+
+  // The kept action row still holds `min(seq)`; only the watermark can tell the reader it missed one.
+  expect(facts.floor).toBe(expired + 1);
+  const behind = facts.read(kept);
+  expect(behind.gap, "a reader that applied the kept row missed the pruned one").toBe(true);
+  expect(facts.read(expired).gap, "a reader past the pruned row resumes cleanly").toBe(false);
+
+  // The watermark is monotonic: a later prune of nothing never lowers it.
+  await pruneJournal(peDbFixture(directory), { facts: [], mappings: [] });
+  expect(facts.floor).toBe(expired + 1);
+  expect(facts.last).toBe(last);
+});

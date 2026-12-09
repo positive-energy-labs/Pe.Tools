@@ -51,8 +51,7 @@ registration in the guard's `AUTHORING`/loader lists, a guard that fails when it
 and a ledger line — one commit.
 
 `role-titlebar` identifies an artifact's scope title. `role-colhead` identifies its column controls.
-Their type values live in kit `base.css`; the table-controls specimen compares provisional role
-variables before a typography verdict. Product call sites must not override those variables.
+Their type values live in kit `base.css`. Product call sites must not override those variables.
 
 Keys, menus, Tutorial, pickers, and search follow the shared contracts in
 [`docs/features/design-system/NORMALIZATION.md`](../../../docs/features/design-system/NORMALIZATION.md).

@@ -206,9 +206,6 @@ public sealed class OwnerBlobTests {
         yield return Case(SystemRegistry.Owner, SystemRegistry.Read, """{"systems":[{"guid":"not-a-guid","tag":"FC-1"}]}""");
         yield return Case(RoomsRegionRecord.Owner, RoomsRegionRecord.Decode, """{"regions":[]}""");
         yield return Case(Pe.Revit.Partition.EnclosureDeclaration.Owner, Pe.Revit.Partition.EnclosureDeclaration.Parse, """{"solidSources":["Host"]}""");
-        // AutoTag's data names Revit categories, so parsing it needs RevitAPI; the envelope refusals do not.
-        yield return Case(Pe.Revit.SettingsRuntime.Modules.AutoTag.AutoTagSettings.Owner,
-            Pe.Revit.SettingsRuntime.Modules.AutoTag.AutoTagSettings.Read, null);
     }
 
     [TestCaseSource(nameof(OwnerReads))]
@@ -382,7 +379,7 @@ public sealed class OwnerBlobTests {
     public void Every_owner_has_its_own_name_parameter_and_guid() {
         OwnerDescriptor[] owners = [
             ProjectHomePointer.Owner, DuctLossStore.Owner, DuctLossResult.Owner, ParameterLinkProfile.Owner, SystemRegistry.Owner,
-            RoomsRegionRecord.Owner, Pe.Revit.Partition.EnclosureDeclaration.Owner, Pe.Revit.SettingsRuntime.Modules.AutoTag.AutoTagSettings.Owner
+            RoomsRegionRecord.Owner, Pe.Revit.Partition.EnclosureDeclaration.Owner
         ];
 
         Assert.Multiple(() => {

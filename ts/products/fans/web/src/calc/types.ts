@@ -1,5 +1,5 @@
 import type { FansCalcEdits } from "@pe/fans-contract/product";
-import type { ValueHandle, ListPersist } from "@pe/kit/lang/collection";
+import type { ValueHandle, ListPersist } from "@pe/kit/lang/list";
 import { openFanCalcSchema } from "@pe/fans-contract/fans-read";
 import type { Immutable } from "@pe/agent-contracts";
 import type { z } from "zod";

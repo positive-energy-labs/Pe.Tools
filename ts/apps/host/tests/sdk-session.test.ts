@@ -79,6 +79,33 @@ effectTest("exact SDK preparation refuses duplicate keys within the named sessio
   }),
 );
 
+effectTest("a caller that names no Revit is refused even when exactly one is attached", () =>
+  Effect.gen(function* () {
+    const bridge = {
+      list: Effect.succeed([
+        sessionView({
+          ...hostOwnership,
+          connected: true,
+          sessionId: "the-only-attachment",
+          sdkSessionId: "sdk-session",
+          processId: process.pid,
+          processStartUtcUnixMs: 1000,
+        }),
+      ]),
+    };
+    const asked: (readonly string[])[] = [];
+    const result = yield* sdkSession(bridge, {}, async (argv) => {
+      asked.push(argv);
+      throw Error("the SDK default ladder must not run");
+    }).pipe(Effect.result);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { problem: "session-required", status: 409, nativeOutcome: "never-dispatched" },
+    });
+    expect(asked).toEqual([]);
+  }),
+);
+
 effectTest(
   "scoped SDK cache invalidates on bridge changes and never falls back across incarnations or owners",
   () =>

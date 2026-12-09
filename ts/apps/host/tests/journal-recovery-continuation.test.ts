@@ -1,8 +1,14 @@
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import {
+  journalDigest,
+  peDbFixture,
+  restorePeDb,
+  snapshotPeDb,
+  storedAction,
+  workStoreFixture,
+} from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
 import { captureWorkTrace } from "./work-trace.ts";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +23,6 @@ import { RevitBridgeDetached } from "../src/bridge.ts";
 const RevitBridgeLive = RevitBridgeDetached();
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../src/control.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
 test.each([
@@ -74,7 +79,7 @@ test.each([
       const work = new RouteWorkspace({
         publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: settingsRouteState }],
-        store: fileRouteDocumentStore(stateFixture(workDir)),
+        store: workStoreFixture(workDir),
       });
       const observed = await work.publish(
         key,
@@ -149,23 +154,24 @@ test.each([
         { workspace: work, podsRoot: directory },
         () => Effect.fail(Error("settings.write owns its writer")),
       );
-      let crashBytes: Buffer | undefined;
-      let workBytes: Array<readonly [string, Buffer]> = [];
+      // The journal's and Work's pe.db at the file commit, as a crash there would leave them.
+      const crashJournal = join(directory, "crash-journal.db");
+      const crashWork = join(directory, "crash-work.db");
+      let crashed = false;
       const unsubscribe = owner.subscribe({ kinds: ["action"] }, (receipt) => {
         if (receipt.body.kind !== "action") return;
         const row = receipt.body.value;
         if (
-          !crashBytes &&
+          !crashed &&
           row.state === "running" &&
           (cut === "later-throw"
             ? row.steps.filter((step) => step.kind === "native" && step.state === "succeeded")
                 .length === 2
             : row.steps.length === 1 && row.steps[0]?.state === "succeeded")
         ) {
-          crashBytes = readFileSync(path);
-          workBytes = readdirSync(workDir).map(
-            (name) => [name, readFileSync(join(workDir, name))] as const,
-          );
+          crashed = true;
+          snapshotPeDb(directory, crashJournal);
+          snapshotPeDb(workDir, crashWork);
         }
       });
       const admission = {
@@ -216,71 +222,54 @@ test.each([
       const outsideInput = cut === "fulfilled-outside-input";
       const partial = cut === "partial" || otherRoute || outsideInput;
       if (crash) {
-        expect(crashBytes).toBeDefined();
-        expect(workBytes.length).toBeGreaterThan(0);
-        // Exact producer bytes at the file commit, before either retirement or basis publication.
-        const bytes = partial
-          ? crashBytes
-              ?.toString()
-              .split("\n")
-              .map((line) => {
-                if (!line) return line;
-                const entry = JSON.parse(line);
-                if (entry.receipt?.body?.kind === "action") {
-                  const row = entry.receipt.body.value;
-                  if (
-                    partial &&
-                    row.steps.some((step: { state: string }) => step.state === "succeeded")
-                  ) {
-                    row.state = "incomplete";
-                    row.error = "Interrupted while retiring";
-                    row.status = 503;
-                    row.result = null;
-                    const first = otherRoute
-                      ? { work: key, route: "other", paths: [["fields", "/height"]] }
-                      : outsideInput
-                        ? { work: key, route: "pods", paths: [["fields", "/width"]] }
-                        : {
-                            work: {
-                              ...key,
-                              work: memberWork({ pod: "design", path: "other.json" }),
-                            },
-                            route: "pods",
-                            paths: [["fields", "/width"]],
-                          };
-                    row.retirements = [
-                      first,
-                      { work: key, route: "pods", paths: [["fields", "/height"]] },
-                    ];
-                    row.steps.push({
-                      id: "retired-width",
-                      kind: "publication",
-                      key: "work.retire",
-                      state: "succeeded",
-                      input: row.retirements[0],
-                      result: {
-                        retired: first.paths,
-                        fulfilled: outsideInput
-                          ? [...first.paths, ["fields", "/height"]]
-                          : first.paths,
-                      },
-                    });
-                  }
-                }
-                return JSON.stringify(entry);
-              })
-              .join("\n")
-          : crashBytes;
-        if (!bytes) throw Error("Missing crash journal");
-        await writeFile(path, bytes);
-        for (const [name, bytes] of workBytes) await writeFile(join(workDir, name), bytes);
+        expect(crashed).toBe(true);
+        restorePeDb(directory, crashJournal);
+        restorePeDb(workDir, crashWork);
+        // Exact producer rows at the file commit, before either retirement or basis publication.
+        if (partial) {
+          const stored = storedAction(directory, "once")!;
+          const row = stored.body.value as Record<string, any>;
+          if (row.steps.some((step: { state: string }) => step.state === "succeeded")) {
+            row.state = "incomplete";
+            row.error = "Interrupted while retiring";
+            row.status = 503;
+            row.result = null;
+            const first = otherRoute
+              ? { work: key, route: "other", paths: [["fields", "/height"]] }
+              : outsideInput
+                ? { work: key, route: "pods", paths: [["fields", "/width"]] }
+                : {
+                    work: {
+                      ...key,
+                      work: memberWork({ pod: "design", path: "other.json" }),
+                    },
+                    route: "pods",
+                    paths: [["fields", "/width"]],
+                  };
+            row.retirements = [first, { work: key, route: "pods", paths: [["fields", "/height"]] }];
+            row.steps.push({
+              id: "retired-width",
+              kind: "publication",
+              key: "work.retire",
+              state: "succeeded",
+              input: row.retirements[0],
+              result: {
+                retired: first.paths,
+                fulfilled: outsideInput ? [...first.paths, ["fields", "/height"]] : first.paths,
+              },
+            });
+            peDbFixture(directory)
+              .raw.prepare("UPDATE command SET receipt_json = ? WHERE id = 'once'")
+              .run(JSON.stringify(stored));
+          }
+        }
       }
       // The production author, as pe-routes builds it: the retirement must carry a real caller,
       // because boot's reconcile runs outside any request.
       const restoredWork = new RouteWorkspace({
         publicationActor: () => workActorOf(currentCaller()),
         registrations: [{ spec: settingsRouteState }],
-        store: fileRouteDocumentStore(stateFixture(workDir)),
+        store: workStoreFixture(workDir),
       });
       if (later) {
         const current = await restoredWork.read(key, "pods");
@@ -416,7 +405,7 @@ test.each([
       // Its one retirement is spent: two further boots neither retire it again nor add a revision.
       await restarted.reconcile();
       await restarted.close();
-      const settledBytes = await readFile(path);
+      const settledBytes = journalDigest(directory);
       for (let boot = 0; boot < 2; boot++) {
         restarted = journalAt(path, Date.now);
         bindCommandRuntime(
@@ -431,7 +420,7 @@ test.each([
           drains || cut === "later-throw" ? "incomplete" : "succeeded",
         );
         await restarted.close();
-        expect(await readFile(path)).toEqual(settledBytes);
+        expect(journalDigest(directory)).toEqual(settledBytes);
       }
       restarted = undefined;
     } finally {

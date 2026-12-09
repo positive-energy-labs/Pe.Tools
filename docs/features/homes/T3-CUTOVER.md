@@ -80,7 +80,7 @@ Paths are under `ts/` unless they start with another root.
 |---|---|---|---|
 | Run registry and the three guards | `apps/host/src/run-registry.ts`, `apps/host/src/control.ts` | Kept; runs re-keyed to T3 run ids; narrowed per ADR 0038 | F4 and F5 green |
 | Caller identity | `apps/host/src/control.ts`, `request-identity.ts` | Kept | F1 and F3 green |
-| APS auth | `apps/host/src/aps-auth.ts` | Kept unchanged | its tests pass untouched |
+| APS auth | `dotnet/Pe.Aps`, reached through `Pe.Host.Tray aps` (`apps/host/src/autodesk-sign-in.ts` is the Host adapter) | Kept; `Pe.Aps` is the single Autodesk OAuth owner | its tests pass untouched |
 | The pea MCP and capability search | `packages/mcps`, `apps/host/src/mcp-route.ts`, `apps/pea/src/cli.ts` | Kept; gains the T3 exchange and a per-call bind | F1 green on Codex and F7 green on Claude |
 | Pages | the Pages routes and stores | Kept unchanged | a Page opens and binds under a T3 thread |
 | Work linkage | `apps/host/src/thread-work-context.ts`, `thread-pointers.ts`, `turn-element-names.ts` | Kept; re-keyed to T3 thread ids | F2 and F8 green |
@@ -100,7 +100,7 @@ Until the flip rule fires, add no code to these. A deletion in them is free.
 - Any new Pe-side store for provider keys. The firm-key resolver is needed under both engines and survives.
 - A bet zone, where investment may be thrown away: `scheduled-tasks.ts`, devices, `share.ts`, `apps/web/src/chat/*`.
 
-Safe to invest: `packages/mcps` tools, the operation catalog, scripting, `control.ts`, `request-identity.ts`, `run-registry.ts`, `mcp-route.ts`, Work, receipts, the action journal, Pods, `aps-auth.ts`.
+Safe to invest: `packages/mcps` tools, the operation catalog, scripting, `control.ts`, `request-identity.ts`, `run-registry.ts`, `mcp-route.ts`, Work, receipts, the action journal, Pods, `Pe.Aps` (via `Pe.Host.Tray aps`).
 
 ## What the storage slices do for this track
 

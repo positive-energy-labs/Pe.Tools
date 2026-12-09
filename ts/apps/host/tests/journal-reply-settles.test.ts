@@ -1,9 +1,9 @@
+import { journalDigest, seedJournal } from "./storage.ts";
 import { replay } from "./sdk-replay.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import { selectedAct } from "./effect-test.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
@@ -85,27 +85,25 @@ async function journalWith(
   options: { dir?: string; executor?: CommandExecutor } = {},
 ) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "pe-reply-settles-")));
-  const path = join(dir, "partition-operations.json");
   const parsed = persistedActionReceiptSchema.parse(value);
   if (!options.dir)
-    await writeFile(
-      path,
+    await seedJournal(
+      dir,
       [
-        JSON.stringify({ version: 8 }),
-        JSON.stringify({ mapping: [JSON.stringify(["action", parsed.id]), uuid(1)] }),
-        JSON.stringify({ mapping: [JSON.stringify(["action-request", parsed.id]), uuid(2)] }),
-        JSON.stringify({
-          receipt: persistedReceiptSchema.parse({
-            schema: 1,
-            id: uuid(3),
-            revision: 1,
-            at: parsed.startedAt,
-            stamp: null,
-            join: { actionId: uuid(1), requestId: uuid(2) },
-            body: { kind: "action", value: parsed },
-          }),
+        persistedReceiptSchema.parse({
+          schema: 1,
+          id: uuid(3),
+          revision: 1,
+          at: parsed.startedAt,
+          stamp: null,
+          join: { actionId: uuid(1), requestId: uuid(2) },
+          body: { kind: "action", value: parsed },
         }),
-      ].join("\n") + "\n",
+      ],
+      [
+        [JSON.stringify(["action", parsed.id]), uuid(1)],
+        [JSON.stringify(["action-request", parsed.id]), uuid(2)],
+      ],
     );
   const host = Scope.makeUnsafe();
   const journal = Context.get(
@@ -157,7 +155,7 @@ async function journalWith(
     ran,
     bytes: async () => {
       await journal.read({});
-      return readFile(path, "utf8");
+      return journalDigest(dir);
     },
     dir,
     close: () => settle(Scope.close(host, Exit.void)),

@@ -23,10 +23,6 @@ vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
   peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
 }));
-vi.mock("../src/engine/production.ts", async () => {
-  const { Effect } = await import("effect");
-  return { openHostEngine: () => Effect.never };
-});
 
 type Answer = { status: number; code: string | undefined; text: string };
 const send = async (
@@ -142,18 +138,16 @@ test("/actions sees each principal's real carriage through the real HTTP server"
 }, 30_000);
 
 /**
- * ADR 0017 D2, "anonymous loopback is read-only": machine administration (the approval guard,
- * providers, automatic updates, the share switch) is a person's act. Pea, a Page, an MCP client and
- * an anonymous process are refused before the door runs; the owner's terminal and browser pass.
+ * ADR 0017 D2, "anonymous loopback is read-only": machine administration (automatic updates and
+ * host updates) is a person's act. Pea, a Page, an MCP client and an anonymous process are refused
+ * before the door runs; the owner's terminal and browser pass.
  */
 test("administration doors refuse every principal except a human", async () => {
   const host = await bootHost();
   try {
     const doors: [string, string, unknown][] = [
-      ["POST", "/pe/agent-settings", { kind: "check-again", instanceId: "nobody" }],
       ["POST", "/host/update/automatic", { enabled: "not-a-boolean" }],
       ["POST", "/host/update", { planId: "not-a-plan" }],
-      ["PUT", "/pe/share", {}],
     ];
     for (const [method, path, body] of doors) {
       const at = (headers: Record<string, string>) =>
@@ -175,23 +169,6 @@ test("administration doors refuse every principal except a human", async () => {
         expect(reached.status, `${door}: ${reached.text}`).not.toBe(403);
       }
     }
-    const pending = await send(
-      `${host.base}/pe/agent-sessions/send`,
-      "POST",
-      token(host.terminal),
-      {
-        draftRevision: "fixture",
-        delivery: { kind: "send" as const },
-        text: "hello",
-        model: { lane: "fixture-lane", model: "fixture" },
-        attachments: [],
-        context: {},
-      },
-    );
-    expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
-    const checking = await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal));
-    expect(checking.status, checking.text).toBe(200);
-    expect(JSON.parse(checking.text)).toMatchObject({ startup: "checking", instances: [] });
   } finally {
     await host.close();
   }

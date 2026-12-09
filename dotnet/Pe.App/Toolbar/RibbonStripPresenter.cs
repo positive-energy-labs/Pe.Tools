@@ -1,3 +1,4 @@
+using Pe.Revit.WebView;
 using Autodesk.Windows;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -90,8 +91,8 @@ internal sealed class RibbonStripPresenter : ContentControl {
 
     private bool CanInvoke() =>
         this._strip is { } strip && PresentationSource.FromVisual(this) is HwndSource source &&
-        StripOverlay.EffectiveInputEnabled(strip.IsEnabled, this.IsEnabled,
-            StripOverlay.NativeInputEnabled(source.Handle, strip.FrameHandle));
+        FrameChild.EffectiveInputEnabled(strip.IsEnabled, this.IsEnabled,
+            FrameChild.NativeInputEnabled(source.Handle, strip.FrameHandle));
 
     private void UpdateEnabled() {
         if (this.Content is StackPanel actions) actions.IsEnabled = this.CanInvoke();

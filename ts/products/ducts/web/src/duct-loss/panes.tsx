@@ -1,7 +1,7 @@
-import { reasonOf } from "@pe/web-kernel/route/typed-route";
+import type { ReadingState } from "@pe/agent-contracts";
+import { reasonOf } from "../context.ts";
 /** The graph owns state, acquisition, layout and keys; these adapters supply pane content. */
 import { useEffect, useId, useState, type ReactNode } from "react";
-import type { DuctLossContext } from "../../routes/duct-loss/route.ts";
 import { FactChip } from "@pe/kit/lang/chip";
 import { Input } from "@pe/kit/lang/input";
 import { StateCell } from "@pe/kit/lang/cell";
@@ -10,6 +10,28 @@ import { DuctCharts } from "./duct/charts";
 import { FACES, type FaceKey } from "./duct/ductulator";
 import { Ductulator } from "./duct/wheel";
 import { type DuctInput, type DuctResult, materials } from "@pe/ducts-domain/duct-loss-math";
+import type { result as ductLossResultHandle } from "@pe/ducts-contract/duct-loss-read";
+import type { z } from "zod";
+
+export interface DuctLossPage {
+  readonly shape: "round" | "rect";
+  readonly a: number;
+  readonly b: number;
+  readonly cfm: number;
+  readonly length: number;
+  readonly roughness: number;
+  readonly density: number;
+  readonly face: FaceKey;
+}
+
+export interface DuctLossContext {
+  readonly page: {
+    readonly read: () => DuctLossPage;
+    readonly pose: (patch: Partial<DuctLossPage>) => void;
+    readonly query: (patch: Partial<DuctLossPage>) => void;
+  };
+  readonly value: ReadingState<z.output<(typeof ductLossResultHandle)["data"]>>;
+}
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDigits: d });
 

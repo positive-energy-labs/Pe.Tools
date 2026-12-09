@@ -229,15 +229,14 @@ pod.json holds schemaVersion (2), id, name, version, description, entrypoints, a
 An entrypoint is { "sourcePath", "name"?, "description"?, "mode"? }. sourcePath is any .cs or .csx file of the Pod at any path, src/Compare.cs or pages/tour/checks/taps.csx alike. The file is a PeScriptContainer class or a bare statement body. The Pod's other .cs files compile beside it, so a shared helper is a static class in its own file.
 
 - mode is ReadOnly, WriteTransaction or NoTransaction. Declare ReadOnly on every check and report: a ReadOnly entrypoint is a read, you run it with pe_read, and any caller asking it for a write mode is refused. An entrypoint with no mode lets the caller choose and writes by default.
-- Input is one JSON object, at most 256 KiB, handed through unchanged by every door. Read it with Arg<T>("name") or Arg<T>("name", fallback); the raw object is Input (a JsonElement). A missing or ill-typed argument throws in plain words naming it. Give a fallback wherever the palette button, which sends no input, should still do something useful.
+- Input is one JSON object, at most 256 KiB, handed through unchanged by every door. Read it with Arg<T>("name") or Arg<T>("name", fallback); the raw object is Input (a JsonElement). A missing or ill-typed argument throws in plain words naming it. Give a fallback wherever a run that sends no input should still do something useful.
 - PodFile("assets/Tag.rfa") answers the absolute path of a file of the running Pod. Never write an absolute path in a script; it breaks the moment the Pod is shared.
 - Result(value) is the script's answer. Every door answers exactly that value.
 
-The key is script:@<id>/<sourcePath>, and three doors run it with the same input and the same answer:
+The key is script:@<id>/<sourcePath>, and two doors run it with the same input and the same answer:
 
 - A Page: const rows = await pe.script("src/Compare.cs", { input: { a, b }, expectedDocument }). Bare paths and leading / resolve from the Pod root; ./ and ../ resolve beside the Page's index.html. pe.do("script:@<id>/src/Compare.cs", { input }, expectedDocument) is the same call. Keep the opening captured with pe.documentAct() when preparing the input. It answers the Result value and throws with the compiler's or runtime's own words; the full run record is on the error and on pe.lastRun.
 - Use pe_read for a ReadOnly entrypoint. For pe_do, send its script key and mode "safe" or "full", with script arguments under input.input. Safe rolls back writes. Full uses the declared mode, or WriteTransaction when omitted.
-- A person: the palette button described below.
 
 Declare every script a Page runs. An undeclared path that matches a declaration under the other base is refused with "did you mean /<declared path>?"; only a path with no such match is refused with "declare <path> in pod.json entrypoints". Inline source (pe.script with a multi-line string) is for scratch Pages and probes only: it has no key, so you could not run the check the Page shows, and the person and you would be reading different things.
 
@@ -257,7 +256,7 @@ Page code is what skill:@product/skills/make-page steps 3 and 4 describe (pe.tar
 
 To inspect the current toolbar, use pe_find with kind op and query toolbar.ribbon.read, then pe_read the returned op:toolbar.ribbon.read key for the document in question. Find Pages with pe_find kind page and Revit postable commands with kind revit. Use the exact returned keys, including page:@<pod>/pages/<page> and revit:<command-id>, when opening a Page or writing a <pe-do> button.
 
-In Revit 2023 and 2024, open a Page in the browser from its catalog address or from the native Do palette. Embedded Pages, tier gears and toolbar focus shortcuts are available in Revit 2025 and later.
+In Revit 2023 and 2024, open a Page in the browser from its catalog address. Embedded Pages, tier gears and toolbar focus shortcuts are available in Revit 2025 and later.
 
 In those newer versions, each Revit tier has its own gear for choosing or clearing its Page. Firm can use Firm Pages, Project can use Project or Firm Pages, and Mine can use Pages from any of the three homes. Each tier starts unset and shows only its gear until a Page is assigned. When Project needs a home, its leading control shows the folder chooser. Project Home assignment is still pending owner sign-off.
 
@@ -295,27 +294,27 @@ APS Parameters Service is the sole authority for shared parameter definitions. R
 
 Every apply and every entrypoint run writes receipt.json to this machine's state, in Runs/<pod id>/<runId>/, never into the pod: pod id, member path, member SHA-256, op id, plan hash, outcome, and output references. Write useful reports with Artifacts.WriteJson/WriteCsv/WriteText; they land in that same run folder, and return values alone are not a durable file. Inspect diagnostic files after Family Foundry or Schedule runs to refine the authored JSON. Outputs, cache, credentials, and installed binaries are not published. Copy the run folder when sharing output with attribution.
 
-## Every entrypoint is a button
+## Every entrypoint runs by name
 
-A declared entrypoint appears in Revit's Do palette, on the Scripts tab, with two actions: run safe, where document changes are discarded, and run full, where they are kept. The palette rebuilds its list each time it is summoned, so a new entrypoint appears without restarting Revit. It runs in-process on the Revit lane using the host-admitted frozen input; unavailable host admission refuses with its reason.
+A declared entrypoint is listed in the host catalog. You run it with pe_read or pe_do, and a Page runs it with pe.script, both as above. Revit has no button of its own for entrypoints: a person runs one from a Page. It runs using the host-admitted frozen input; unavailable host admission refuses with its reason.
 
-The entrypoint name and description in pod.json are the button label and its subtitle, and the Pod name is the filter pill. Write all three for the practitioner who presses the button, not for yourself. An entrypoint with no name shows its sourcePath. A Pod whose pod.json is invalid does not appear on the tab at all, and the user cannot see why from Revit, so validate the manifest before you hand it over.
+The entrypoint name and description in pod.json label it wherever it is listed. Write both for the practitioner who runs it, not for yourself. An entrypoint with no name shows its sourcePath. A Pod whose pod.json is invalid contributes no entrypoints at all, so validate the manifest before you hand it over.
 
-A Pod is not a compiled add-in. The ladder is: a script proves the idea, a declared entrypoint makes it a button, and a typed host operation is the promotion after that. The last rung is a repo change and an add-in rebuild, not session work; say so when the user asks for it.
+A Pod is not a compiled add-in. The ladder is: a script proves the idea, a declared entrypoint makes it runnable by name from a Page or from Pea, and a typed host operation is the promotion after that. The last rung is a repo change and an add-in rebuild, not session work; say so when the user asks for it.
 
 ## Loop
 
 1. Name the nouns from the user's workflow, not from the API: what they start with, what they want at the end, what they decide along the way. Settle the intent before anything compounds.
 2. Choose the shape. When the ask already says what the Pod holds, what goes in and what it does, that is the shape: build it, and say in the reply which shape you took. Do not ask; a question ends a one-shot turn with nothing built. Only when the shape is open, lay out two or three side by side, from one inline probe to a Pod with a Page and several entrypoints, say what each makes impossible, and let the user pick.
 3. Bootstrap the workspace, then make the chain real end to end on the real model: one entrypoint run by its key, one readback, before any polish; then the Page that calls the same key. Stubs and placeholders are scaffolding; count them and strike them one per round.
-4. Drive the whole workflow on real parts: run every entrypoint by key with real input, then pe_read the Page. With a person in the turn, end with them pressing it themselves, in the Page or the palette. With no person in the turn, report what you ran and read back, and name what a person has still to press.
+4. Drive the whole workflow on real parts: run every entrypoint by key with real input, then pe_read the Page. With a person in the turn, end with them pressing it themselves, in the Page. With no person in the turn, report what you ran and read back, and name what a person has still to press.
 5. Purge: delete anything the working Pod does not need. Keep the why in a short README the user can hand to a colleague.
 
 ## Adapting an existing Pod
 
 Read pod.json, the entrypoints and the Pod's skill before touching anything. Run the current entrypoint ReadOnly to see what it does today, name the change in the user's words, then change one entrypoint at a time and read back. A Pod that stopped working is diagnosed from its compiler and runtime diagnostics first, not rewritten.
 
-When more than a sentence is needed, report what the Pod does in the user's words, which palette entry runs it and under which action, what it will not do, and what remains scaffolding.
+When more than a sentence is needed, report what the Pod does in the user's words, which Page runs it and in which mode, what it will not do, and what remains scaffolding.
 `,
   },
   {

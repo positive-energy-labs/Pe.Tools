@@ -5,7 +5,7 @@ import {
   PopoverTrigger,
   SubjectPopoverContent as PopoverContent,
 } from "@pe/kit/lang/popover";
-import { useRouteSearchSlice } from "@pe/web-kernel/route/activity";
+import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fansLink } from "@pe/fans-contract/link";
 import { useHoveredIssue } from "@pe/web-kernel/attention";
 import { ductElements } from "@pe/ducts-web/identity";
@@ -31,15 +31,9 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
 import type { SubjectKey } from "@pe/kit/lang/attention";
 import { Button } from "@pe/kit/lang/button";
-import {
-  emptyListState,
-  useList,
-  useValue,
-  type ValueHandle,
-  type ListOptions,
-} from "@pe/kit/lang/collection";
-import { ListView } from "@pe/kit/lang/list-view";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
+import { emptyListState, useList, useValue, type ValueHandle } from "@pe/kit/lang/list";
+import { ListView } from "@pe/kit/lang/list";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { Scroll } from "@pe/kit/lang/scroll";
 import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
@@ -53,9 +47,9 @@ import {
   type ComponentProps,
 } from "react";
 import { z } from "zod";
-import type { DuctsDrawContext, DuctsReads, DuctsSystemsContext } from "../../route.ts";
-import { network as networkSource, pricing as pricingSource } from "../../route.ts";
-import { refusalOf } from "@pe/web-kernel/route/typed-route";
+import type { DuctsDrawContext, DuctsReads, DuctsSystemsContext } from "../context.ts";
+import { network as networkSource, pricing as pricingSource } from "../context.ts";
+import { refusalOf } from "@pe/ducts-web/context";
 import { airflowOptions } from "@pe/ducts-web/airflow";
 import {
   cellFocusOf,
@@ -91,7 +85,7 @@ import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
 import { Inbox, type FanVerbs } from "./inbox.tsx";
 import { grilleLabels } from "./labels.ts";
 import { DuctsPicture } from "./picture.tsx";
-import type { PictureOverlayProps } from "@pe/web-kernel/route/slots/picture/overlay";
+import type { PictureOverlayProps } from "@pe/web-kernel/scene/picture/content";
 import { RulesTree, ruleOfIds } from "./rules-pane.tsx";
 import { SystemColours } from "./settings.tsx";
 import { SystemTree } from "./tree-sidebar.tsx";
@@ -811,49 +805,6 @@ const SystemsList = memo(function SystemsList({
     }),
     [searchable],
   );
-  const fields = useMemo<NonNullable<ListOptions<SystemListItem>["fields"]>>(
-    () => ({
-      airType: {
-        label: "Air type",
-        kind: "text",
-        read: (system) => system.classification,
-        values: [
-          ...new Set([
-            "SupplyAir",
-            "ReturnAir",
-            "ExhaustAir",
-            ...systems.flatMap((system) => system.classification ?? []),
-          ]),
-        ],
-        labels: new Map([
-          ["SupplyAir", "Supply"],
-          ["ReturnAir", "Return"],
-          ["ExhaustAir", "Exhaust"],
-        ]),
-      },
-      status: {
-        label: "Price status",
-        kind: "text",
-        read: (system) => (system.total == null ? "unpriced" : "priced"),
-        values: ["priced", "unpriced"],
-        labels: new Map([
-          ["priced", "Priced"],
-          ["unpriced", "Unpriced"],
-        ]),
-      },
-      needsFix: {
-        label: "Needs a fix",
-        kind: "text",
-        read: (system) => ((notes[system.key]?.fix ?? 0) > 0 ? "yes" : "no"),
-        values: ["yes", "no"],
-        labels: new Map([
-          ["yes", "Yes"],
-          ["no", "No"],
-        ]),
-      },
-    }),
-    [systems, notes],
-  );
   const openSystem = (name: string) =>
     all ? door?.select([systemId(name)]) : door?.toggle(systemId(name));
   const systemListView = useList({
@@ -862,7 +813,6 @@ const SystemsList = memo(function SystemsList({
     rowsOf: () => systems,
     keyOf: systemKey,
     search,
-    fields,
     sorts: SYSTEM_SORTS,
     state: {
       ...emptyListState<"name" | "loss">(),
@@ -911,7 +861,6 @@ const SystemsList = memo(function SystemsList({
           () => <FanFacts facts={fans} nameOf={nameOf} />,
         );
       }}
-      projection={(system) => ({ weight: systemNoteCount(system, notes[system.key]).total })}
       empty={systemsEmpty(coverage)}
     />
   );

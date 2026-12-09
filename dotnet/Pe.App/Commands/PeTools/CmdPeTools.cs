@@ -130,7 +130,7 @@ public class CmdPeTools : IExternalCommand {
         if (hostUrl is null)
             return new RuntimeActionResult(false, error ?? "Could not reach the Pe Tools host.");
 
-        var launched = PeToolsBrowser.TryLaunch();
+        var launched = PeToolsBrowser.TryLaunchRoute("/");
         Log.Information("Pe Tools web launch result: Success={Success}", launched);
         return new RuntimeActionResult(
             launched,

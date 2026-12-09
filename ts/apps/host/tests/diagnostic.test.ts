@@ -6,8 +6,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { credentialsKind, readApsCredentials } from "../src/aps-auth.ts";
+import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import {
   diagnosticLineWriter,
@@ -22,12 +21,12 @@ import {
   setSendAuditSink,
   unknownEvidence,
   type FrameSink,
-} from "../src/engine/diagnostic.ts";
+} from "../src/diagnostics/diagnostic.ts";
 import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
 import { readingKey } from "@pe/agent-contracts";
-import { resourceResponse } from "@pe/runtime";
+import { readOneShotResource } from "../src/resource-adapters.ts";
 import { LaneId } from "@pe/agent-contracts/pea-session";
-import { captureLogs, effectTest, settle } from "./effect-test.ts";
+import { captureLogs, effectTest } from "./effect-test.ts";
 
 test.each([false, true])(
   "oversized key marker still masks the body on both streams and in the file (split %s)",
@@ -58,26 +57,6 @@ test.each([false, true])(
     }
   },
 );
-
-test("reading fake APS credentials enrolls the client secret in log redaction", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pe-aps-diagnostic-"));
-  try {
-    const machine = stateFixture(dir);
-    const file = credentialsKind.in(machine);
-    await mkdir(dirname(file.path), { recursive: true });
-    await writeFile(
-      file.path,
-      JSON.stringify({
-        ApsWebClientId1: "fixture-client",
-        ApsWebClientSecret1: "fake-aps-fixture-0000",
-      }),
-    );
-    await settle(readApsCredentials("aps.auth.token", true, machine));
-    expect(redactDiagnosticLines("APS error fake-aps-fixture-0000")).toBe("APS error [redacted]");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
 
 test.each([false, true])(
   "private key blocks are masked in fatal, captured and forwarded lines (split %s)",
@@ -384,24 +363,19 @@ test("local web output preserves credential-shaped fields and the log masks them
     unregistered,
   };
   const safe = "\n9v3mZ7qx";
-  const url = new URL("http://fixture/pe/resources");
-  url.searchParams.set("keys", JSON.stringify([request]));
-  const response = resourceResponse(new Request(url), (_request, publish) => {
+  const outcome = await readOneShotResource((_request, publish) => {
     publish({ kind: "snapshot", key: readingKey(request), value: { ...value, safe } });
     return () => {};
-  });
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Expected a reading stream");
+  }, request);
   const output: string[] = [];
   const writer = diagnosticLineWriter((line) => output.push(line));
   try {
-    const frame = new TextDecoder().decode((await reader.read()).value);
     releaseCredential("fixture:protocol-name");
     writer.push(JSON.stringify(value));
     releaseCredential("fixture:output-frame");
     writer.flush();
-    expect(JSON.parse(frame.slice("data: ".length))).toMatchObject({
-      kind: "snapshot",
+    expect(outcome).toMatchObject({
+      ok: true,
       value: { ...value, safe },
     });
     expect(output.join("")).not.toContain(secret);
@@ -410,7 +384,6 @@ test("local web output preserves credential-shaped fields and the log masks them
   } finally {
     releaseCredential("fixture:output-frame");
     releaseCredential("fixture:protocol-name");
-    await reader.cancel();
   }
 });
 

@@ -18,7 +18,6 @@ import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import type { InvocationContext } from "@pe/runtime/context";
 import { createPeaMcpServer } from "@pe/mcps/server";
 import { createMcpDoor, mcpRoute } from "../src/mcp-route.ts";
-import { createDevices } from "../src/remote-device.ts";
 import { requestIdentityLayer, type IdentityOptions } from "../src/request-identity.ts";
 import { withInvocationContext } from "@pe/runtime/context";
 import { createServer, request as httpRequest } from "node:http";
@@ -33,35 +32,10 @@ const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
 
 const base = "http://127.0.0.1:5180";
 const version = "2025-11-25";
-const remote = (login: string) => ({ host: "box.tailabc.ts.net", "tailscale-user-login": login });
 const local = { host: "127.0.0.1:5180" };
-const asPea = (headers: Record<string, string>) => {
-  const token = mintContext({
-    kind: "pea",
-    thread: `test-${headers["tailscale-user-login"] ?? "local"}`,
-  });
-  dispose.push(async () => {
-    retireContextFromHeader(token);
-  });
-  return { ...headers, "x-pe-context": token };
-};
-const devices = createDevices();
 const options: IdentityOptions = {
-  devices,
   port: () => 5180,
   frontendOrigin: undefined,
-  share: {
-    observe: () => {},
-    read: async () => ({
-      desired: "on",
-      state: "on",
-      url: "https://box.tailabc.ts.net",
-      refusal: null,
-      callers: [],
-      allowRemoteAdministration: true,
-      refused: [],
-    }),
-  },
 };
 const operations: HostOperationDefinition[] = [
   {
@@ -86,23 +60,6 @@ const operations: HostOperationDefinition[] = [
   },
 ];
 const dispose: Array<() => Promise<void>> = [];
-test("access-084/086: revoke refuses the next HTTP request of a paired MCP session", async () => {
-  const f = await fixture();
-  const claimed = devices.claim(devices.pair("mcp").code, "Laptop MCP", "tailnet", "one");
-  const session = await f.init({
-    ...remote("one"),
-    authorization: `Bearer ${reveal(claimed.token)}`,
-  });
-  const message = { jsonrpc: "2.0", id: 2, method: "tools/list" };
-  expect((await f.send(message, session)).status).toBe(200);
-  expect(devices.list().sessions.find((row) => row.id === claimed.session.id)?.transports).toEqual([
-    "tailnet",
-  ]);
-  devices.revoke(claimed.session.id);
-  const refused = await f.send(message, session);
-  expect(refused.status).toBe(403);
-  expect(await refused.json()).toMatchObject({ refusal: { code: "device.revoked" } });
-});
 afterEach(async () => {
   await Promise.all(dispose.splice(0).map((close) => close()));
   vi.unstubAllGlobals();

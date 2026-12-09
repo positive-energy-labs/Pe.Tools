@@ -9,6 +9,8 @@ internal static class Program {
         try {
             // Every launcher (installed host, dev host, dev-tray supervisor and script) tells the tray its owner.
             var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
+            if (rest is ["aps", ..])
+                return ApsCommand.Run(lane, root, rest, Console.In, Console.Out);
             ProductRuntimeLayout.Configure(lane, root);
             args = rest;
             if (args.Length == 2 && args[0] == "--launch-window")

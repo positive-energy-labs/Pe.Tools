@@ -19,21 +19,13 @@ const config = {
       "**/native-recordings/**/*.json",
       // tsr owns this file's shape and its dev watcher instantly reverts any reformat
       "**/routeTree.gen.ts",
-      // host-typegen owns these checked-in artifacts; codegen:check compares exact bytes
-      "**/host-ops.generated.ts",
-      "**/host-catalog.generated.ts",
-      "packages/host-contracts/src/generated/native-commands.generated.ts",
-      "packages/host-contracts/src/generated/native-effect.generated.ts",
-      // Canonical closure pins and SDK shape projections are compared byte-for-byte by their producers.
-      "**/source-closure.generated.json",
+      // host-typegen build output (ignored by git); never formatted
+      "packages/host-contracts/generated/**",
       // Route and product codegen compare these projections byte for byte.
-      "packages/agent-contracts/src/generated/route-directory.ts",
       "packages/agent-contracts/src/generated/command-axes.generated.ts",
       "packages/agent-contracts/src/routes/table.generated.ts",
-      "apps/host/src/routes.generated.ts",
       "apps/host/src/product-executors.generated.ts",
       "apps/web/src/route/tutorial-products.generated.ts",
-      "packages/host-contracts/src/generated/native-homes.generated.ts",
       "packages/mcps/src/pea/core-skills.generated.ts",
       "packages/mcps/src/pea/guides.generated.ts",
       "packages/mcps/src/pea/product-actions.generated.ts",
@@ -51,15 +43,21 @@ const config = {
       "**/dist-installed/**",
       "**/node_modules/**",
       "**/.artifacts/**",
+      "packages/host-contracts/generated/**",
     ],
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       { name: "pe", specifier: "./scripts/oxlint-effect-edge.js" },
+      { name: "pe-boundaries", specifier: "./scripts/oxlint-boundaries.js" },
       { name: "browser-address", specifier: "./scripts/oxlint-browser-window.js" },
     ],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
       "browser-address/no-traversal": "error",
+      "pe-boundaries/import-boundaries": "error",
+      "pe-boundaries/product-layers": "error",
+      "pe-boundaries/route-boundaries": "error",
+      "pe-boundaries/domain-invariants": "error",
     },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [

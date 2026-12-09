@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src/action-journal.ts", "src/journal-snapshot.ts", "tests/retained-receipt.test.ts"],
+  "include": ["src/action-journal.ts", "src/journal-rows.ts", "tests/retained-receipt.test.ts"],
   "compilerOptions": { "incremental": false }
 }

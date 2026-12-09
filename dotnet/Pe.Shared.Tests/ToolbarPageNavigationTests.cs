@@ -57,14 +57,6 @@ public sealed class ToolbarPageNavigationTests {
         Assert.That(await focus.Ready, Is.True);
     }
 
-    [TestCase(false, 2, false)]
-    [TestCase(true, 9, false)]
-    [TestCase(true, 1, true)]
-    [TestCase(true, 2, true)]
-    public void Focus_returns_only_from_the_foreground_webview(bool foreground, int focused, bool expected) =>
-        Assert.That(ToolbarFocusRequest.CanRestoreDrawing(foreground, 1, focused, (parent, child) => parent == 1 && child == 2),
-            Is.EqualTo(expected));
-
     [TestCase("http://localhost:5180/pages/bar?view=1#top", true)]
     [TestCase("http://localhost:5180/pages/foo?view=2#top", true)]
     [TestCase("http://localhost:5180/pages/foo?view=1#top", false)]

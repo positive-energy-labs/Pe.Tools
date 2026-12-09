@@ -2,8 +2,8 @@
 import { z } from "zod";
 import { listSearchCodec } from "../list-search.ts";
 import { sceneViewSchema } from "../scene-view.ts";
-import type { Immutable } from "../route-kernel-data.ts";
-import { subjectSchema, focusSelectionSchema } from "../route-kernel-codecs.ts";
+import type { Immutable } from "../route-types.ts";
+import { subjectSchema, focusSelectionSchema } from "../route-types.ts";
 import { codecOf, textCodec, type RouteDeclaration } from "../route-field.ts";
 import { sessionAdminAddress } from "./g4-splits.ts";
 import { spaceAddress } from "./space.ts";
@@ -96,6 +96,7 @@ selected: {...field(focusSelectionSchema),agent:undefined,document:true}
 }, agent: { policy: "Choose Page through page, using the module's local identities." }, module: "page" },
 "pods": { path: "/pods" as const, title: "Pods", fields: {
 "runs": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["member","pod"]}) as z.ZodType<Immutable<"member" | "pod">>).default("member")),
+"view": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["all","schedules","schedule-capture","families"]}) as z.ZodType<Immutable<"all" | "schedules" | "schedule-capture" | "families">>).default("all")),
 "member": field(subjectSchema(1).default({"kind":"ids","ids":[]})),
 selected: {...field(focusSelectionSchema),agent:undefined,document:true}
 }, agent: { policy: "Choose member through member, using the module's local identities." }, module: "pods" },

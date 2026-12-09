@@ -50,15 +50,6 @@ public sealed record ElementVersionDiff(
 );
 
 /// <summary>
-///     One stored checkpoint after the first: <c>Changed</c> is a digest of only the rows that differ in any field
-///     from the previous checkpoint (new rows included), and <c>DeletedUniqueIds</c> are the rows that left. So
-///     history costs deltas, and <see cref="ElementVersionDigests.Apply" /> rebuilds the next full digest exactly.
-///     <c>From</c> and <c>To</c> are the SHA-256 of the stored files of the checkpoint it starts from and the one it
-///     produces, set by the store that writes them, so a chain proves its own links without re-reading any digest.
-/// </summary>
-public sealed record ElementVersionDelta(ElementVersionDigest Changed, IReadOnlyList<string> DeletedUniqueIds, string From, string To);
-
-/// <summary>
 ///     When a synchronize writes a digest (kaitpw, 2026-11-27). A sync with no changed element never writes.
 ///     Otherwise it writes when the changed elements since the last stored digest reach <c>MinChangedElements</c>, or
 ///     when <c>MinInterval</c> has passed since that digest. The defaults write on every sync that changed anything.
@@ -108,24 +99,6 @@ public static class ElementVersionDigests {
         return Math.Abs(a.MinX - b.MinX) > tolerance || Math.Abs(a.MinY - b.MinY) > tolerance
             || Math.Abs(a.MinZ - b.MinZ) > tolerance || Math.Abs(a.MaxX - b.MaxX) > tolerance
             || Math.Abs(a.MaxY - b.MaxY) > tolerance || Math.Abs(a.MaxZ - b.MaxZ) > tolerance;
-    }
-
-    public static ElementVersionDelta DeltaOf(ElementVersionDigest before, ElementVersionDigest after) {
-        var old = before.Rows.ToDictionary(row => row.UniqueId, StringComparer.Ordinal);
-        var changed = new List<ElementVersionRow>();
-        foreach (var row in after.Rows) {
-            if (!old.TryGetValue(row.UniqueId, out var was) || was != row) changed.Add(row);
-            _ = old.Remove(row.UniqueId);
-        }
-        return new ElementVersionDelta(after with { Rows = changed }, old.Keys.ToList(), From: "", To: "");
-    }
-
-    /// <summary>The digest <paramref name="delta" /> was taken from, rows ordered by element id as the collector writes them.</summary>
-    public static ElementVersionDigest Apply(ElementVersionDigest before, ElementVersionDelta delta) {
-        var rows = before.Rows.ToDictionary(row => row.UniqueId, StringComparer.Ordinal);
-        foreach (var gone in delta.DeletedUniqueIds) _ = rows.Remove(gone);
-        foreach (var row in delta.Changed.Rows) rows[row.UniqueId] = row;
-        return delta.Changed with { Rows = rows.Values.OrderBy(row => row.ElementId).ThenBy(row => row.UniqueId, StringComparer.Ordinal).ToList() };
     }
 
     /// <summary>Gzipped JSON, streamed row by row so no whole-document string is ever held.</summary>
@@ -180,13 +153,6 @@ public static class ElementVersionDigests {
             return read;
         }
     }
-
-    public static void WriteDelta(Stream stream, ElementVersionDelta delta) => WriteStored(stream, delta);
-
-    public static ElementVersionDelta ReadDelta(Stream stream) =>
-        ReadStored<ElementVersionDelta>(stream) is { Changed: { SchemaVersion: SchemaVersion, Rows: not null }, DeletedUniqueIds: not null, From: not null, To: not null } delta
-            ? delta
-            : throw new InvalidDataException($"Not an element version delta of schema {SchemaVersion}.");
 
     private static void WriteStored<T>(Stream stream, T value) {
         using var gzip = new GZipStream(stream, CompressionLevel.Optimal, leaveOpen: true);

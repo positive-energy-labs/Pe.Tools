@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
+import { storedAction } from "./storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
@@ -88,7 +89,6 @@ function sendSnapshot(response: ServerResponse, frame: ReturnType<typeof snapsho
 
 test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-sdk-http-sse-"));
-  const journalFile = join(dir, "partition-operations.json");
   const scope = Scope.makeUnsafe();
   const originalPost = Promise.withResolvers<string>();
   const runningPost = Promise.withResolvers<string>();
@@ -176,11 +176,9 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
         };
         if (body.mode === "drop") {
           if (posts.length === 1) {
-            persistedBeforePost = (await readFile(journalFile, "utf8"))
-              .split("\n")
-              .filter(Boolean)
-              .map((line) => JSON.parse(line).receipt?.body?.value)
-              .findLast((row) => row?.id === "drop")?.steps[0];
+            persistedBeforePost = (
+              storedAction(dir, "drop")?.body.value as { steps?: unknown[] } | undefined
+            )?.steps?.[0];
             originalPost.resolve(requestId);
           } else {
             executions++;
@@ -361,10 +359,12 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
         { caller, basis: null },
       );
 
+    // The last admission check refuses. It runs before the dispatch stamp, so nothing is stamped
+    // and nothing is posted: the step is a proven no-send (ADR 0050 keeps a stamp once written).
     const originalRefusal = journal.dispatchRefusal.bind(journal);
     const refusal = vi.spyOn(journal, "dispatchRefusal").mockImplementation(async (id) => {
       const [row] = await journal.list(undefined, "before-post");
-      return row?.steps.some((step) => step.id === id && step.dispatchedAt)
+      return row?.steps.some((step) => step.id === id)
         ? { kind: "refused", message: "Admission changed before the SDK POST" }
         : originalRefusal(id);
     });

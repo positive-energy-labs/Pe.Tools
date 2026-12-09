@@ -16,7 +16,6 @@ import { bindCommandRuntime } from "../src/command-registry.ts";
 import { Effect } from "effect";
 import { crossingOf } from "./callers.ts";
 import { replay } from "./sdk-replay.ts";
-import { unavailableShare } from "../src/machine.ts";
 import { detachedBridge, captureStore, machineOwner, journalAt, testOffer } from "./effect-test.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 const folders: string[] = [];
@@ -164,7 +163,6 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
     },
     peers: async () => [],
     years: async () => [],
-    share: unavailableShare,
     sessions: async () => [
       {
         ...row,

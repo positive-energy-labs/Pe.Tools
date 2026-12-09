@@ -53,7 +53,7 @@ The owner asked for this inventory on 2026-11-19. It describes the stores at `28
 | Place | What is kept there | Routes that read | Routes that write |
 |---|---|---|---|
 | Element parameters and elements | The engineering values and geometry themselves: a fan's required pressure, room boundaries, schedules, family parameters | every model route | /fans (pressure and fitting coefficients), /duct-systems (heal, assign fan), /rooms, /takeoffs, /schedules, /families, /family, any Pod or script, Pea through any of these |
-| Hidden text parameter on Project Information, one per owner | `_PE_DuctLosses` (what a duct write stored, with its inputs), `_PE_AutoTag`, `_PE_TakeoffSystemRegistry`, `_PE_ParameterLinksProfile`, and the project-folder pointer | /fans, /duct-systems, /takeoffs, the AutoTag and parameter-link commands; the host reads the pointer whenever a document is bound | /fans and /duct-systems (duct losses), /takeoffs, the AutoTag and parameter-link commands. The product has no project-folder setter. |
+| Hidden text parameter on Project Information, one per owner | `_PE_DuctLosses` (what a duct write stored, with its inputs), `_PE_TakeoffSystemRegistry`, `_PE_ParameterLinksProfile`, and the project-folder pointer | /fans, /duct-systems, /takeoffs, the parameter-link commands; the host reads the pointer whenever a document is bound | /fans and /duct-systems (duct losses), /takeoffs, the parameter-link commands. The product has no project-folder setter. |
 | Hidden text parameters on individual elements | Takeoff's per-region record (`_PE_TakeoffProvenance`, `_PE_TakeoffRole`, `_PE_TakeoffGuid`), room enclosures (`_PE_PartitionEnclosure`) | /takeoffs, /rooms | /takeoffs, /rooms |
 | Extensible Storage on duct fittings and accessories | The loss coefficient Revit's own pressure calculation reads. The one allowed exception to the ban [ADR 0032 rule 7](../../adr/0032-value-domains-declared-on-work-cells.md) | /fans, /duct-systems, and Revit itself | /fans and /duct-systems writes |
 | The model file on disk (save, save-as, synchronize) | The whole model | n/a | A person. Pea and scripts are held on a project save or synchronize; a script may save family files freely |
@@ -73,12 +73,12 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 
 | Place | What is kept there | Routes that read | Routes that write |
 |---|---|---|---|
-| `Work\` | Staged edits, one file per route and document | every route with a sheet; Pea | the same. Rejected formats start with empty Work. I/O failures leave existing Work in place. |
-| `host\<service>\` | The action journal (`partition-operations.json`), per-action outputs, the host log, saved feedback | /ops, the Timeline and History on every route, Pea | every plan and apply from any route or from Pea |
+| `Work\pe.db` | Staged edits, one `subject` row per route and document, with its edit history | every route with a sheet; Pea | the same. Rejected formats start with empty Work. I/O failures leave existing Work in place. |
+| `host\<service>\` | `pe.db` (action journal, publication log `host_fact`, saved and agent feedback, home-write list) with its discard fence `pe.db.epoch`; per-action outputs | /ops, the Timeline and History on every route, Pea | every plan and apply from any route or from Pea |
 | `recordings\...\history` | Recorded reads that History replays | History on every route | every live read |
 | `Runs\<pod>\<run>\` | A Pod run's inputs, outputs and receipt | /pods, /family, /families, /schedules | the same, and the script runner inside Revit |
 | `Pages\<slug>\` | A Page's text, event log and exports | Pages, /page | Pages, /page |
-| `Blobs\sha256\` and `home-writes.jsonl` | The bytes each home write replaced, and the list of home writes (this is what settings undo uses) | /settings, /fans, /duct-systems (undo of a save) | every write into a home |
+| `Blobs\sha256\` and `pe.db` `home_write` | The bytes each home write replaced, and the list of home writes (this is what settings undo uses) | /settings, /fans, /duct-systems (undo of a save) | every write into a home |
 | `Derived\` | Document parses for a source that sits in no project | Pea's document reader, /family | the same |
 | `t3\`, `t3-provider-homes\`, `Agent\` | T3 conversations and settings, Pea-managed provider configuration, and Pea's working folder and skills | /chat, /settings | /chat, /settings |
 | `pea-work\` | The copies of models Pea opens, so your own file is never its scratch | Pea, /open | Pea |
@@ -107,6 +107,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 - 2026-11-20, kaitpw approved one version comparison at the owner-blob gate. A valid same-owner envelope from a newer Pe version is refused. An older, invalid or foreign record follows the recovery rules of [ADR 0057](../../adr/0057-an-unreadable-model-record-may-be-overwritten.md). Evidence in `.artifacts/runs/product-decl-20261120/RULES.md` (Unknown-version envelope) and `.artifacts/runs/product-decl-20261120/candidate-90dbe51e.md` (fresh OwnerBlob proof).
 - 2026-11-25, decl-holes run, review ruling: scripts write no declared home. `scripting.execute` names no `Writes`, so the write door (`HomeDoor.Require`) refuses a script that writes a blob, entity or machine file a `[NativeHome]` declares, and the refusal sends the author to the product command. Why: a home is one product's stored record, and a product command can write only the homes its declaration names; a script that wrote one would be a second writer no declaration shows. A blob no `[NativeHome]` declares is not judged.
 - 2026-11-25, decl-holes run, review ruling: the recovery notice stays where rollback leaves it. `OwnerBlobStore.Write` posts the ADR 0057 notice before the replacement, so a transaction that rolls back afterwards leaves one notice and the later real replacement posts no second one. The notice's wording is true in both cases. `ParameterLinksBehaviorTests.Updater_rolls_back_all_link_writes_when_a_later_write_fails` pins it.
+- 2026-12-08, owner (substrate map, Wave 0 `w0-pe-app-clean`): AutoTag is deleted — command, updater, settings module and its tag value domains. Models that carry a `_PE_AutoTag` blob keep it untouched; nothing reads or writes it. The owner-blob recovery proof that used AutoTag now runs on the enclosure declaration, the other owner that saves without a preview.
 
 ## Tried & rejected
 
@@ -212,7 +213,6 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 
 ### Carried from the 2026-11-19 census
 
-- Check the AutoTag settings transaction result and publish the refreshed settings only after Revit confirms the commit. [owed-20261119 other-1-003, 1 item]
 - Verify that the composer preserves the default target pin during its cutover. Measure T3 usage with isolated Claude and Codex homes so other owner usage does not contaminate the comparison. [owed-20261119 homes-pea-behavior-and-proof-1, 2 items]
 - Resolve the diagnostics behind 1 guarded check suppression in dotnet/Pe.Aps/Core/DataManagementApiClient.cs and ratchet the allowance down. [owed-20261119 tooling-3-043, 1 item]
 - Finish the Content homes design before the next coworker rollout by ruling on the remaining persisted names, locations and behavior and checking that the configuration surface communicates those choices. [owed-20261119 homes-1-008, 2 items]

@@ -17,19 +17,16 @@
   },
   "type": "module",
   "scripts": {
-    "postinstall": "node apps/host/scripts/stage-t3.mjs",
     "tla": "node tools/kernel-tla/run-tlc.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.boot.json && node --import jiti/register tests/e2e/boot-smoke.ts",
-    "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen",
+    "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen && node scripts/refresh-command-table.ts",
     "codegen:check": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen:check",
     "verify": "node scripts/verify.ts",
     "gate": "node scripts/gate.ts",
     "test": "vp run -r test",
     "dev": "vp run --filter @pe/host dev",
-    "dev:no-revit": "vp run --filter @pe/host dev:no-revit",
-    "ratchets:tighten": "pnpm --filter @pe/repo-guards ratchets:tighten",
-    "test:unification-ratchets": "vp test run --config tests/repo-guards/vite.config.ts tests/repo-guards/src/unification-2.guard.test.ts"
+    "dev:no-revit": "vp run --filter @pe/host dev:no-revit"
   },
   "devDependencies": {
     "@pe/browser": "workspace:*",

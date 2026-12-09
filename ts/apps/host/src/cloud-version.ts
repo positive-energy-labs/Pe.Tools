@@ -4,11 +4,9 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Effect } from "effect";
-import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import { z } from "zod";
 import type { CloudVersion } from "@pe/agent-contracts";
-import { apsAuthToken } from "./aps-auth.ts";
+import type { makeAutodeskSignIn } from "./autodesk-sign-in.ts";
 
 const API = "https://developer.api.autodesk.com";
 const versionResource = z.object({
@@ -37,30 +35,34 @@ export interface VersionDownload {
   storageId: string;
 }
 
+export type CloudVersionDownloader = (
+  source: string,
+  version: CloudVersion,
+  to: string,
+) => Promise<VersionDownload>;
+
+export const cloudVersionDownloader =
+  (aps: Pick<ReturnType<typeof makeAutodeskSignIn>, "token">): CloudVersionDownloader =>
+  (source, version, to) =>
+    downloadCloudVersion(source, version, to, {
+      token: async () => {
+        const { accessToken } = await aps.token({ scopeProfile: "AutomationUserContext" });
+        return readCredential("aps:access", () => accessToken);
+      },
+    });
+
 /** No connected Revit open, cache path or latest-version alias participates in acquisition. */
 export async function downloadCloudVersion(
   source: string,
   version: CloudVersion,
   to: string,
-  dependencies: { token?: () => Promise<Secret>; fetch?: typeof fetch } = {},
+  dependencies: { token: () => Promise<Secret>; fetch?: typeof fetch },
 ): Promise<VersionDownload> {
   const identity =
     /^cld:\/\/([^/]+)\/\{([0-9a-f-]{36})\}[^/]*\/\{([0-9a-f-]{36})\}[^/]*\.rvt$/i.exec(source);
   if (!identity || version.projectId.toLowerCase() !== `b.${identity[2]!.toLowerCase()}`)
     throw Error("The APS project must match the explicit cloud model identity.");
-  const token = await (
-    dependencies.token ??
-    (async () => {
-      // effect-edge: island, phase 5
-      const result = await Effect.runPromise(
-        apsAuthToken({ scopeProfile: "AutomationUserContext" }, false).pipe(
-          Effect.provide(NodeHttpClient.layerUndici),
-          Effect.provide(NodeServices.layer),
-        ),
-      );
-      return readCredential("aps:access", () => result.accessToken);
-    })
-  )();
+  const token = await dependencies.token();
   const request = dependencies.fetch ?? fetch;
   const json = async (path: string) => {
     const response = await request(`${API}${path}`, {

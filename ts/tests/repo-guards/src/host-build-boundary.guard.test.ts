@@ -116,18 +116,17 @@ function closure(
   return { seen, offenders };
 }
 
-/** A route directory holds a `route.ts`; `route/host.ts` and `scene/host.ts` are kernel browser modules, not reads. */
-const routeDirectories = () =>
+/** Route directories that co-locate a host read (`host.ts`) under `apps/web/src`. */
+const routeHostReads = () =>
   readdirSync(join(root, "apps/web/src"), { withFileTypes: true })
     .filter(
       (entry) =>
-        entry.isDirectory() && existsSync(join(root, "apps/web/src", entry.name, "route.ts")),
+        entry.isDirectory() &&
+        entry.name !== "route" &&
+        entry.name !== "scene" &&
+        existsSync(join(root, "apps/web/src", entry.name, "host.ts")),
     )
-    .map((entry) => entry.name);
-const routeHostReads = () =>
-  routeDirectories()
-    .filter((folder) => existsSync(join(root, "apps/web/src", folder, "host.ts")))
-    .map((folder) => slash(join(root, "apps/web/src", folder, "host.ts")));
+    .map((entry) => slash(join(root, "apps/web/src", entry.name, "host.ts")));
 
 test(
   "the host build reaches every route directory's host.ts and no browser-only module",
@@ -165,33 +164,31 @@ test(
   },
 );
 
-test(
-  "the web build reaches builtins through route/registry.ts and no host module",
-  { timeout: 120_000 },
-  () => {
-    // router.tsx reaches the TanStack file routes (routes/$route.tsx, design-system_.*, api/*) through routeTree.gen.ts,
-    // and the builtin registry through them. Neither is an entry, so each must be reached to count as covered.
-    const entries = [
-      join(root, "apps/web/src/router.tsx"),
-      join(root, "apps/web/src/routes/__root.tsx"),
-      join(root, "apps/web/src/shell/fixture-work-door.ts"),
-    ];
-    const reached = ["apps/web/src/route/registry.ts", "apps/web/src/routes/$route.tsx"];
-    const reads = new Set(routeHostReads());
-    // Vite resolves a client build under the `browser` export condition (@pe/runtime/context's browser twin).
-    const { seen, offenders } = closure(
-      entries,
-      { ...options("apps/web"), customConditions: ["browser"] },
-      (specifier, target) =>
-        specifier.startsWith("node:") ||
-        (!!target && (target.includes("/apps/host/src/") || reads.has(target))),
-    );
-    expect(
-      {
-        hostEdges: offenders,
-        unreached: reached.filter((file) => !seen.has(slash(join(root, file)))),
-      },
-      "the web build no longer reaches its file routes or its builtin registry from router.tsx",
-    ).toEqual({ hostEdges: [], unreached: [] });
-  },
-);
+test("the web build reaches its plain file routes and no host module", { timeout: 120_000 }, () => {
+  const entries = [
+    join(root, "apps/web/src/router.tsx"),
+    join(root, "apps/web/src/routes/__root.tsx"),
+  ];
+  const reached = [
+    "apps/web/src/routes/rooms.tsx",
+    "apps/web/src/routes/fans.tsx",
+    "apps/web/src/routes/ops.tsx",
+    "apps/web/src/work/feed-client.ts",
+  ];
+  const reads = new Set(routeHostReads());
+  // Vite resolves a client build under the `browser` export condition (@pe/runtime/context's browser twin).
+  const { seen, offenders } = closure(
+    entries,
+    { ...options("apps/web"), customConditions: ["browser"] },
+    (specifier, target) =>
+      specifier.startsWith("node:") ||
+      (!!target && (target.includes("/apps/host/src/") || reads.has(target))),
+  );
+  expect(
+    {
+      hostEdges: offenders,
+      unreached: reached.filter((file) => !seen.has(slash(join(root, file)))),
+    },
+    "the web build no longer reaches its file routes or its builtin registry from router.tsx",
+  ).toEqual({ hostEdges: [], unreached: [] });
+});

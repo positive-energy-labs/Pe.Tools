@@ -118,6 +118,8 @@ const admissionSchema = z.object({
   receiptError: z.string().nullable(),
   /** The version this request installs, read from the plan it was admitted against. */
   candidate: z.string().nullable(),
+  /** The installed version the plan was checked against. Records written before 0.7.42 lack it. */
+  fromVersion: z.string().nullable().default(null),
   source: updateSourceSchema,
   /** A confirmed failure before the SDK could create an operation receipt. */
   launchFailure: z.string().nullable(),
@@ -153,6 +155,7 @@ const predecessorAdmissionSchema = admissionSchema
     receipt: z.object({ requestId: z.string(), planId: z.string() }).nullable(),
     receiptError: z.string().nullable().default(null),
     candidate: z.string().nullable().default(null),
+    fromVersion: z.string().nullable().default(null),
     automatic: z.boolean().nullable().default(null),
     discardedAtUtc: z.string().nullable().default(null),
   })

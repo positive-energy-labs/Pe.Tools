@@ -35,10 +35,13 @@ const EFFECT_SOURCE = /^(?:effect(?:\/.*)?|@effect\/.*)$/;
 const ISLAND = "island, phase 5";
 /** edge id -> the files (path suffixes under `ts/`) that may carry it. */
 const EDGE_FILES = {
-  "process-main": ["apps/host/src/host-main.ts", "apps/host/src/dev.ts"],
+  "process-main": ["apps/host/src/host-main.ts", "apps/host/src/dev.ts", "apps/host/src/plugin.ts"],
   "als-crossing": ["apps/host/src/request-identity.ts", "packages/mcps/src/server.ts"],
   "cli-main": ["packages/browser/src/keeper.ts", "packages/mcps/src/stdio.ts"],
-  "test-runner": ["apps/host/tests/effect-test.ts"],
+  "test-runner": [
+    "apps/host/tests/effect-test.ts",
+    "packages/host-internal/src/tests/effect-test.ts",
+  ],
 };
 const MARKER = /^\s*effect-edge:\s*(.*?)\s*$/;
 

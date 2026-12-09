@@ -4,7 +4,7 @@ namespace Pe.Revit.Global.Services.Document;
 
 /// <summary>
 ///     Process-wide handle to the payload's SDK document tracker, set by AppCore at startup and
-///     cleared at shutdown (same slot pattern as RevitTaskAccessor). The tracker itself is owned
+///     cleared at shutdown. The tracker itself is owned
 ///     and disposed by the SDK payload lifecycle.
 /// </summary>
 public static class DocumentTrackerAccessor {

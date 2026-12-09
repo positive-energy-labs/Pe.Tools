@@ -1,10 +1,7 @@
 ﻿using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Events;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Scripting.Pods;
-using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Operations;
 using System.IO;
 
@@ -20,18 +17,6 @@ namespace Pe.App.Host;
 ///     the pre-edit refusals, so nothing double-handles one `FailuresProcessing` event.
 /// </summary>
 internal static class EngineEdge {
-    internal static Task<T> RunDocumentEffectAsync<T>(Document admitted, Func<Document, T> run, CancellationToken cancellationToken) {
-        var act = admitted.CaptureQueuedAct(Refuse);
-        return PaletteThreading.RunRevitEffectAsync(
-            () => run(act.ResolveQueuedAct(RevitUiSession.CurrentUIApplication, cancellationToken, Refuse)),
-            cancellationToken);
-
-        static BridgeOperationException Refuse(string code) {
-            const string message = "The admitted document no longer resolves at its execution fence.";
-            return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
-        }
-    }
-
     /// <summary>
     ///     A workshared model whose central is unreachable blocks mid-edit on a Revit TaskDialog
     ///     (w4-revit defect 18). Refuse before editing: the answer is the user's, and it is not "Cancel".

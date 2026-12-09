@@ -220,26 +220,6 @@ export const machineUpdateSchema = z
     previousResults: z.array(z.object({ result: updateResult, abandoned: z.boolean() })).optional(),
   })
   .readonly();
-/** Desired sharing intent never proves an active mapping. */
-export const machineShareSchema = z
-  .object({
-    allowRemoteAdministration: z.boolean(),
-    desired: z.enum(["off", "on"]),
-    state: z.enum(["off", "on", "refused", "unknown", "needs-tailscale"]),
-    url: z.string().nullable(),
-    refusal: z.object({ code: z.string(), detail: z.string() }).readonly().nullable(),
-    callers: z
-      .array(
-        z
-          .object({ login: z.string(), lastAtUtc: z.string(), door: z.enum(["web", "pe", "mcp"]) })
-          .readonly(),
-      )
-      .readonly(),
-    refused: z
-      .array(z.object({ atUtc: z.string(), code: z.string(), from: z.string() }).readonly())
-      .readonly(),
-  })
-  .readonly();
 export const machineSchema = z
   .object({
     observedAtUtc: z.string(),
@@ -252,7 +232,6 @@ export const machineSchema = z
       })
       .readonly(),
     update: machineUpdateSchema,
-    share: machineShareSchema.nullable(),
     legs: z.record(z.string(), machineLegSchema).readonly(),
   })
   .readonly();
@@ -280,7 +259,6 @@ export const updateTimingReportSchema = z.object({
   installerActions: z.array(z.object({ name: z.string(), durationMs })),
 });
 export type UpdateTimingReport = z.infer<typeof updateTimingReportSchema>;
-export type MachineShare = z.infer<typeof machineShareSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
 export type MachineNotice = NativeNotice;
@@ -393,10 +371,5 @@ export function attention(machine: Machine): string[] {
   for (const session of machine.revit.sessions ?? [])
     if (session.row.case === "controlled-active" && session.row.dialogs)
       out.push(`Revit ${session.row.year} shows a dialog`);
-  const share = machine.share;
-  if (share?.state === "on" && share.refused.length)
-    out.push(
-      `${share.refused.length} share request${share.refused.length === 1 ? "" : "s"} refused`,
-    );
   return out;
 }

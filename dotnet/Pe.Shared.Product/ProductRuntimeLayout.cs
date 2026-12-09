@@ -14,7 +14,7 @@ public sealed record ProductRuntimeLayout(ProductLane Lane, string OwnerRoot, st
 
     /// <summary>The process's one runtime record. Unset means the shell skipped startup; nothing guesses.</summary>
     public static ProductRuntimeLayout Current => _current ?? throw new InvalidOperationException(
-        "The shell did not configure the product runtime. Pe.App (also in Revit test runs, where the SDK boots it), Pe.Host.Tray, Pe.Dev.Cli and Pe.Rhvac.Tool call ProductRuntimeLayout.Configure once at startup.");
+        "The shell did not configure the product runtime. Pe.App (also in Revit test runs, where the SDK boots it), Pe.Host.Tray and Pe.Rhvac.Tool call ProductRuntimeLayout.Configure once at startup.");
 
     /// <summary>
     ///     The record, or null before <see cref="Configure" />. Only the home resolver reads it, because a home

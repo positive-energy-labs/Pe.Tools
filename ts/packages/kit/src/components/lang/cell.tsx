@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   useTransition,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -22,9 +23,8 @@ import { tv } from "../../lib/tv";
 
 import "./cell.css";
 import "./lang.css";
-import { Verdict } from "./verdict";
 
-export const stateCellRecipe = tv({
+const stateCellRecipe = tv({
   slots: {
     base: "dl-cell",
     line: "dl-cell-line",
@@ -56,10 +56,12 @@ import {
   type CellTransitionKind,
   type StateCellProps,
 } from "./cell-state";
-import { ListPopup } from "./list-popup";
+import { Check, ChevronDown, Undo2, X } from "lucide-react";
+import { Command, type CommandItem } from "./command";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { TooltipHint } from "./tooltip";
 import { handleCellProps, type HandleCellProps } from "./cell-handle";
-export { useCellCollection, useCollectionCell, handleCellProps, cellSource } from "./cell-handle";
+export { useCellCollection, useCollectionCell, handleCellProps } from "./cell-handle";
 export type { CellHandle, HandleCellProps } from "./cell-handle";
 
 export {
@@ -67,19 +69,31 @@ export {
   cellFactsText,
   cellFromDraft,
   cellStateLabel,
-  fmtNum,
-  readMeasuredText,
   unitWord,
 } from "./cell-state";
-export type {
-  CellCommit,
-  CellOption,
-  CellPick,
-  CellRefusal,
-  CellTransition,
-  CellTransitionKind,
-  StateCellProps,
-} from "./cell-state";
+export type { CellCommit, CellRefusal, CellTransition, StateCellProps } from "./cell-state";
+
+const VERDICT_ICON = { take: Check, unsuggest: X, clear: Undo2, undo: Undo2 } as const;
+
+function CellVerdict({
+  kind,
+  children,
+  ...props
+}: { kind: CellTransitionKind } & Omit<React.ComponentProps<"button">, "className" | "title">) {
+  const Icon = VERDICT_ICON[kind];
+  return (
+    <button
+      type="button"
+      className="dl-verdict"
+      data-kind={kind}
+      aria-label={children == null ? kind : undefined}
+      {...props}
+    >
+      <Icon />
+      {children}
+    </button>
+  );
+}
 
 /** Each kind's glyph, key and plain sentence. The caller's `reason` overrides the sentence. */
 const TRANSITION: Record<CellTransitionKind, { key: string; says: string }> = {
@@ -355,8 +369,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
           data-locate={props.onLocate != null ? "" : undefined}
         >
           {choosing ? (
-            <ListPopup<CellOption>
-              anchor="trigger"
+            <CellChoicePopover
               trigger={
                 read.unsettled != null ? (
                   <span
@@ -371,24 +384,10 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
               }
               triggerLabel={typeof props.value === "string" ? props.value : undefined}
               disabled={pending}
-              aria-label="options"
-              items={props.choice!.options}
-              keyOf={(o) => o.key}
-              labelOf={(o) => `${o.label} ${o.description ?? ""}`}
-              empty="No options"
-              select="single"
-              selected={props.choice!.current == null ? [] : [props.choice!.current]}
-              row={(o) => {
-                const sub = o.disabled ?? o.description;
-                return {
-                  label: o.label,
-                  ...(sub ? { sub, lines: 2 as const } : {}),
-                  ...(o.disabled ? { refusal: o.disabled } : {}),
-                };
-              }}
+              options={props.choice!.options}
+              current={props.choice!.current}
               onPick={(o) => {
-                if (o.disabled) return;
-                if (o.key === props.choice!.current) return;
+                if (o.disabled || o.key === props.choice!.current) return;
                 const settle = (refused: string | CellRefusal | null | void) =>
                   setRefusal(
                     refused == null
@@ -481,7 +480,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
                   content={`${t.reason ?? TRANSITION[t.kind].says} (${TRANSITION[t.kind].key})`}
                   key={t.kind}
                 >
-                  <Verdict
+                  <CellVerdict
                     kind={t.kind}
                     disabled={pending}
                     tabIndex={-1}
@@ -586,9 +585,9 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
           ) : null}
           {transitions.map((t) => (
             <TooltipHint content={t.reason ?? TRANSITION[t.kind].says} key={t.kind}>
-              <Verdict kind={t.kind} disabled={pending} onClick={() => fire(t)}>
+              <CellVerdict kind={t.kind} disabled={pending} onClick={() => fire(t)}>
                 {t.kind}
-              </Verdict>
+              </CellVerdict>
             </TooltipHint>
           ))}
           {refusalNote != null ? (
@@ -616,114 +615,64 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
   );
 }
 
-/**
- * The cell-state key: grouped by axis, ordered by the cell's precedence. Every specimen is a real
- * `StateCell`, so the key cannot teach a treatment the table does not use. Mount it inside the
- * artifact frame of the thing it describes.
- */
-
-export const cellStateKeyRecipe = tv({
-  slots: {
-    base: "grid grid-cols-[repeat(auto-fit,minmax(168px,1fr))] gap-x-[18px] gap-y-[9px] border-t border-line on-recess px-2.5 pt-2 pb-[9px]",
-    axis: "flex min-w-0 flex-col gap-[3px]",
-    head: "flex items-baseline gap-[5px] border-b border-line pb-0.5",
-    name: "t-small t-upper",
-    asks: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap t-small face-mono text-ink-mute italic",
-    item: "cell-key-values grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] items-baseline gap-[7px] t-small t-upper text-ink-2 [&_.dl-sq]:text-ink [&_.dl-cite]:text-ink",
-  },
-});
-
-interface KeyAxis {
-  axis: string;
-  /** The question the axis answers, in the reader's words. */
-  asks: string;
-  items: { label: string; specimen: React.ReactNode }[];
-}
-
-/** In the order the eye needs them: who acted ▸ does the model agree ▸ how old ▸ can it be written. */
-const AXES: readonly KeyAxis[] = [
-  {
-    axis: "event",
-    asks: "who is holding an unsaved change?",
-    items: [
-      {
-        label: "Pea staged — Pea's square",
-        specimen: <StateCell value="2 hr" stage="edit" author="pea" />,
-      },
-      {
-        label: "you staged — bold + your square",
-        specimen: <StateCell value="36 in" stage="edit" author="human" />,
-      },
-    ],
-  },
-  {
-    axis: "agreement",
-    asks: "does the model hold the same value?",
-    items: [
-      {
-        label: "the model disagrees",
-        specimen: <StateCell value="1.75 in" agree="drift" modelValue="1.375 in" />,
-      },
-    ],
-  },
-  {
-    axis: "freshness",
-    asks: "how much do we know about it?",
-    items: [
-      { label: "stale read", specimen: <StateCell value="5.5 in" fresh="stale" /> },
-      {
-        label: "unverified — value never checked",
-        specimen: <StateCell value="26 in" fresh="unverified" />,
-      },
-      { label: "never — nothing attempted yet", specimen: <StateCell value="—" fresh="never" /> },
-    ],
-  },
-  {
-    axis: "capability",
-    asks: "can it be written at all?",
-    items: [
-      // One refusal rendering: `locked`, with `capReason` saying which refusal it is.
-      {
-        label: "locked — the reason says which refusal",
-        specimen: <StateCell value="84 in" cap="locked" />,
-      },
-      {
-        label: "seam — no element behind it",
-        specimen: <StateCell value="412 sf" cap="nohome" />,
-      },
-    ],
-  },
-  {
-    axis: "grounding",
-    asks: "where did the number come from?",
-    items: [
-      {
-        label: "citation — plain underline, on the footline",
-        specimen: <StateCell value="2 hr" grounding={{ doc: "RFI-217", page: 2 }} />,
-      },
-    ],
-  },
-];
-
-export function CellStateKey() {
-  const slots = cellStateKeyRecipe();
+function CellChoicePopover({
+  trigger,
+  triggerLabel,
+  disabled,
+  options,
+  current,
+  onPick,
+}: {
+  trigger: ReactNode;
+  triggerLabel?: string;
+  disabled?: boolean;
+  options: readonly CellOption[];
+  current?: string | null;
+  onPick: (option: CellOption) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  type Item = CommandItem & { option: CellOption };
+  const items: Item[] = options.map((o) => {
+    const sub = o.disabled ?? o.description;
+    return {
+      value: o.key,
+      option: o,
+      label: o.label,
+      keywords: o.description ? [o.description] : undefined,
+      selected: o.key === current,
+      ...(sub ? { sub, lines: 2 as const } : {}),
+      ...(o.disabled ? { refusal: o.disabled } : {}),
+    };
+  });
   return (
-    <div className={slots.base()}>
-      {AXES.map((a) => (
-        <div key={a.axis} className={slots.axis()}>
-          <div className={slots.head()}>
-            <span className={slots.name()}>{a.axis}</span>
-            <span className={slots.asks()}>{a.asks}</span>
-          </div>
-          {a.items.map((it) => (
-            <span key={it.label} className={slots.item()}>
-              {it.specimen}
-              <span>{it.label}</span>
-            </span>
-          ))}
-        </div>
-      ))}
-    </div>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-label={triggerLabel}
+        className="inline-flex min-w-0 cursor-pointer items-center gap-1 t-small"
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-1">{trigger}</span>
+        <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="options"
+        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
+        <Command<Item>
+          label="options"
+          searchable={options.length > 7}
+          autoFocus
+          groups={[{ key: "options", label: "", items }]}
+          empty="No options"
+          onEscape={() => setOpen(false)}
+          onPick={({ option }) => {
+            onPick(option);
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

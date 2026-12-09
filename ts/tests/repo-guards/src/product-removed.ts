@@ -6,8 +6,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./import-census.ts";
 import { productAssemblyPaths } from "../../../apps/web/scripts/product-assembly.ts";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
 
 const registration = resolve(ROOT, productAssemblyPaths.executors.slice("ts/".length));
 const config = resolve(dirname(registration), "../tsconfig.json");

@@ -4,7 +4,7 @@
  * EXCEPTION to SURFACE-PHILOSOPHY P1: native range/colour controls have no kit primitive.
  * The deliberately separate dev skin remains bounded to this floater; production never loads it.
  */
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 import {
   useEffect,
   useMemo,

@@ -9,7 +9,7 @@ import {
   useAttention,
   type Ref,
 } from "@pe/kit/lang/attention";
-import { declutter, type Box } from "@pe/kit/lang/declutter";
+import { declutter, type Box } from "@pe/web-kernel/declutter";
 import { SvgTip } from "@pe/kit/lang/tooltip";
 import { token } from "@pe/kit/lib/token";
 type Point = { x: number; y: number };

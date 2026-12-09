@@ -30,9 +30,9 @@ public sealed record ScopeRestore(string DocumentKey, string UniqueId, long View
 ///     tested without Revit. <see cref="Own" /> holds the names of the set and undo transactions of the scope's
 ///     temporaries: expected commits, not writes.
 /// </summary>
-public sealed record ScopeFacts(bool Used, bool Posted, IReadOnlyCollection<string> Own, IReadOnlyList<ScopeRestore> Restores,
+public sealed record ScopeFacts(bool Used, IReadOnlyCollection<string> Own, IReadOnlyList<ScopeRestore> Restores,
     bool Undiscarded = false) {
-    public static readonly ScopeFacts None = new(false, false, [], []);
+    public static readonly ScopeFacts None = new(false, [], []);
 }
 
 /// <summary>What the runner hands a handler, whatever its effect. <see cref="Document" /> is null for an op that needs none.</summary>
@@ -46,15 +46,13 @@ public abstract class OperationScope(Document? document) {
     /// <summary>Names of the set and undo transactions of the scope's temporaries: expected commits, not writes.</summary>
     public HashSet<string> Own { get; } = new(StringComparer.Ordinal);
     public List<ScopeRestore> Restores { get; } = [];
-    /// <summary>The handler posted a ribbon command: Revit runs it after the call returns, where nothing here can see it.</summary>
-    public bool Posted { get; protected set; }
     /// <summary>A rollback that did not roll back, or a disposable document still open when the handler returned.</summary>
     protected bool RollbackFailed { get; set; }
     protected List<Document> Disposables { get; } = [];
     protected bool IsOpDocument(Document other) => document is not null && document.Equals(other);
     /// <summary>True when <paramref name="changed" /> is the op's own document; false once that document is closed.</summary>
     public bool IsFor(Document changed) => document is { IsValidObject: true } && document.Equals(changed);
-    public ScopeFacts Facts() => new(this.Used, this.Posted, this.Own.ToList(), this.Restores.ToList(),
+    public ScopeFacts Facts() => new(this.Used, this.Own.ToList(), this.Restores.ToList(),
         this.RollbackFailed || this.Disposables.Any(owned => owned.IsValidObject));
     /// <summary>
     ///     True while the scope is discarding what is committed in <paramref name="changed" />. Read by the change
@@ -69,16 +67,6 @@ public abstract class OperationScope(Document? document) {
         try { return work(); } finally { _ = this._discarding.Remove(document); }
     }
 
-    protected void Commit(string name, Action apply) {
-        this.Used = true;
-        using var transaction = new Transaction(this.Document, name);
-        if (transaction.Start() != TransactionStatus.Started)
-            throw new InvalidOperationException($"'{name}' transaction could not start.");
-        apply();
-        if (transaction.Commit() != TransactionStatus.Committed)
-            throw new InvalidOperationException(
-                $"'{name}' transaction did not commit (a Revit failure/warning likely rolled it back).");
-    }
 }
 
 public sealed class TransactRead(Document? document) : OperationScope(document) {
@@ -105,6 +93,17 @@ public sealed class TransactRead(Document? document) : OperationScope(document) 
 }
 
 public sealed class SessionWrite(Document? document) : OperationScope(document) {
+    private void Commit(string name, Action apply) {
+        this.Used = true;
+        using var transaction = new Transaction(this.Document, name);
+        if (transaction.Start() != TransactionStatus.Started)
+            throw new InvalidOperationException($"'{name}' transaction could not start.");
+        apply();
+        if (transaction.Commit() != TransactionStatus.Committed)
+            throw new InvalidOperationException(
+                $"'{name}' transaction did not commit (a Revit failure/warning likely rolled it back).");
+    }
+
     /// <summary>Commits one transaction. Views and session state only.</summary>
     public T Commit<T>(string name, Func<T> work) {
         T result = default!;
@@ -159,11 +158,16 @@ public sealed class ModelWrite(Document? document) : OperationScope(document) {
         return result;
     }
 
-    /// <summary>Posts a ribbon command. What it then does is outside the call.</summary>
-    public T Post<T>(Func<T> post) {
+}
+
+/// <summary>Changes the active view or selection without a transaction.</summary>
+public sealed class Navigate(Document? document) : OperationScope(document);
+
+/// <summary>Hands control to Revit. The posted command runs after the operation returns.</summary>
+public sealed class Handoff(Document? document) : OperationScope(document) {
+    public void Post(Action post) {
+        post();
         this.Used = true;
-        this.Posted = true;
-        return post();
     }
 }
 

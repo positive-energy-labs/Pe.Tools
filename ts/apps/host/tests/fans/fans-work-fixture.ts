@@ -1,3 +1,4 @@
+import { workStoreFixture } from "../storage.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
@@ -27,24 +28,22 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RouteWorkspace } from "@pe/runtime";
-import type { ResourceObserver } from "@pe/runtime/resource-stream";
+import { createRouteRegistrations } from "@pe/mcps";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { settle } from "../effect-test.ts";
 import { TestSdkBridge, TestSdkBridgeLive } from "../sdk-test-bridge.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
-import { admittedBuiltinsLayer } from "../../src/admitted-builtins.ts";
 import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../../src/control.ts";
-import { hostResourceObserver } from "../../src/resource-adapters.ts";
+import { hostResourceObserver, type ResourceObserver } from "../../src/resource-adapters.ts";
 import type { ReadSources } from "../../src/reads/inputs.ts";
 import { Publications } from "../../src/reads/publications.ts";
 import { graphRoute } from "../../src/reads/routes.ts";
 import { calcPort } from "../ducts/ducts-read.fixture.ts";
-import { fileRouteDocumentStore } from "../../src/route-document-store.ts";
 import { createPeRoutes } from "../../src/pe-routes.ts";
-import { CaptureStore } from "../../src/observation-store.ts";
+import { CaptureStore } from "@pe/host-internal/sqlite";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSessionScope, SdkSession, SdkDriver } from "../../src/sdk-session.ts";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
@@ -80,13 +79,12 @@ export async function nativeFixture(
   try {
     const saved = new RouteWorkspace({
       publicationActor: () => workActorOf(currentCaller()),
-      registrations: [],
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      registrations: createRouteRegistrations(),
+      store: workStoreFixture(join(dir, "work")),
     });
     const context = await settle(
       Layer.buildWithScope(
         Layer.mergeAll(
-          admittedBuiltinsLayer(saved),
           RunRegistry.layer,
           TestSdkBridgeLive.pipe(
             Layer.provide(
@@ -367,7 +365,7 @@ export async function nativeFixture(
       journal,
       workspace: saved,
       registrations: [],
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
       navigation: {
         documents: async () => [
           {

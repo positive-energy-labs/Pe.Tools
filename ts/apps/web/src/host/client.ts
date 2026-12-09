@@ -1,4 +1,4 @@
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
@@ -24,7 +24,11 @@ export async function callHostRpc<K extends OpKey>(
   key: K,
   ...args: OpCallArgs<K, HostCallOptions>
 ): Promise<OpResponseOf<K>> {
-  const [request, options] = args;
+  return callHostOp(key, ...args);
+}
+
+/** The same call for a key known only at run time (One Find's `runOp`); the caller types the result. */
+export async function callHostOp(key: string, request?: unknown, options?: HostCallOptions) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (options?.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
   if (options?.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;

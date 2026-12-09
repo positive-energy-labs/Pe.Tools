@@ -1,6 +1,6 @@
 import type { FinalUpdateOutcome } from "@pe/agent-contracts";
 import { z } from "zod";
-import type { updateAdmissionKind } from "./update-record.ts";
+import type { Receipt, updateAdmissionKind } from "./update-record.ts";
 import type { UpdateRunner } from "./update-sdk.ts";
 
 export class UpdateLaunchFailure extends Error {}
@@ -28,6 +28,12 @@ export type UpdateFact =
       readonly requestId: string;
       readonly state: FinalUpdateOutcome["status"];
       readonly version: string | null;
+      /** The installed version this update replaced, from the plan it was admitted against. */
+      readonly fromVersion: string | null;
+      /** Admission to the last observed leg, the same window `UpdateResult` reports; null when unreadable. */
+      readonly elapsedMs: number | null;
+      /** The terminal SDK receipt: the source of phase timings, read for them on demand. */
+      readonly receipt: Receipt | null;
       readonly detail: string | null;
       readonly automatic: boolean;
       /** The first leg that did not finish ok, and its exit code: the remote-safe failure reason. */

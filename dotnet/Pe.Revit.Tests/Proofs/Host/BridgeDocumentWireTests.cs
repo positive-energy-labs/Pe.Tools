@@ -1,12 +1,16 @@
+using Newtonsoft.Json;
 using NUnit.Framework;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
+using Pe.Revit.Scripting.Transport;
+using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using System.Reflection;
-using Pe.Revit.Ui.Core;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -19,32 +23,24 @@ public sealed class BridgeDocumentWireTests {
     }
 
     [Test]
-    public void Parameter_callback_refuses_the_admitted_fence_after_Save_As(UIApplication ui) {
+    public void Sdk_dispatch_refuses_a_parameter_write_at_the_pre_Save_As_fence(UIApplication ui) {
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
-        var runAsync = RevitTaskAccessor.RunAsync;
         try {
-            var run = new TaskCompletionSource<bool>();
-            Action? callback = null;
-            RevitTaskAccessor.RunAsync = action => {
-                callback = action;
-                return run.Task;
-            };
-            var apply = typeof(Pe.App.AppCore).Assembly.GetType("Pe.App.Host.ParameterBridgeOps")!
-                .GetMethod("Apply", BindingFlags.Static | BindingFlags.NonPublic)!;
-            var result = (Task)apply.Invoke(null,
-                [new ParameterValueApplyRequest([], DryRun: true), new RevitDocument(document), new ModelWrite(document), CancellationToken.None])!;
-            Assert.That(callback, Is.Not.Null);
+            Assert.That(document.TryGetOpenLifetime(out var key, out var fence), Is.True);
+            var target = JsonConvert.SerializeObject(new SdkOperationTarget(key.Value, ProductOpDispatcher.ProjectFence(fence)!), SdkOperations.Json);
             document.SaveAs(Path.Combine(folder, "Successor.rvt"));
-            try {
-                callback!();
-                run.SetResult(true);
-            } catch (Exception exception) {
-                run.SetException(exception);
-            }
-            AssertRefusal(() => result.GetAwaiter().GetResult(), "stale-fence");
+            var op = OpRegistry.All.Single(op => op.Key == "revit.apply.parameter-values");
+            var body = JsonConvert.SerializeObject(new ParameterValueApplyRequest([], DryRun: true), SdkOperations.Json);
+            using var queue = new RevitTaskQueue(ui);
+            using var scripting = new ScriptingBridgeMessageHandler(() => ui);
+            var reply = ProductOpDispatcher.RunSdkAsync(op, ui, Guid.NewGuid().ToString(), body,
+                target, "test-parameter-write", (_, _, _, _, _, _) => { }, CancellationToken.None, queue, scripting);
+            Assert.That(reply.IsCompleted, Is.True, "The SDK must dispatch inline in this Revit API context.");
+            var result = reply.GetAwaiter().GetResult();
+            Assert.That(result.Verdict, Is.EqualTo(BridgeWire.Verdicts.Refused));
+            Assert.That(result.Code, Is.EqualTo("stale-fence"));
         } finally {
-            RevitTaskAccessor.RunAsync = runAsync;
             document.Close(false);
             Directory.Delete(folder, recursive: true);
         }

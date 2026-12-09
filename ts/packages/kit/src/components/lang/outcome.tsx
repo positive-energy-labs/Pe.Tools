@@ -21,7 +21,7 @@ import { tv } from "../../lib/tv";
 
 import "./lang.css";
 
-export const outcomeLineRecipe = tv({
+const outcomeLineRecipe = tv({
   slots: {
     base: "grid grid-cols-[14px_minmax(0,auto)_minmax(0,1fr)] items-baseline gap-[7px] py-0.5 t-small [&>svg]:size-[11px] [&>svg]:self-center",
     icon: "",
@@ -88,7 +88,7 @@ export function OutcomeLine({ kind, label, says, detail }: OutcomeLineProps) {
   );
 }
 
-export const stepMarkRecipe = tv({
+const stepMarkRecipe = tv({
   base: "size-[11px] shrink-0",
   variants: {
     state: {
@@ -102,7 +102,7 @@ export const stepMarkRecipe = tv({
   },
 });
 
-export type StepMarkState = "queued" | OutcomeKind;
+type StepMarkState = "queued" | OutcomeKind;
 
 /**
  * One step's state in a list of steps (an install, a setup walk, a tool call), drawn in the outcome
@@ -110,7 +110,7 @@ export type StepMarkState = "queued" | OutcomeKind;
  * timetable's "not yet", never a ring that reads as a radio) that
  * holds the glyph's place, so a step that starts, lands or fails moves nothing beside it.
  */
-export function StepMark({ state }: { state: StepMarkState }) {
+function StepMark({ state }: { state: StepMarkState }) {
   const Icon = state === "queued" ? Minus : OUTCOME_ICON[state];
   return (
     <Icon
@@ -182,3 +182,5 @@ export function OutcomeDetails({ detail }: { detail?: string | null }) {
     </details>
   );
 }
+
+export * from "./value-diff";

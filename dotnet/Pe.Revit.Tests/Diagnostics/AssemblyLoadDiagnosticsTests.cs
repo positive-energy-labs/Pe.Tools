@@ -1,4 +1,4 @@
-using Pe.App.Commands.FamilyFoundry;
+using Pe.App;
 using System.Diagnostics;
 using System.Reflection;
 
@@ -39,7 +39,7 @@ public sealed class AssemblyLoadDiagnosticsTests {
             });
 
         var anchorAssemblies = new[] {
-            typeof(AssemblyLoadDiagnosticsTests).Assembly, typeof(CmdFFManager).Assembly,
+            typeof(AssemblyLoadDiagnosticsTests).Assembly, typeof(AppCore).Assembly,
             typeof(Pe.Revit.FamilyFoundry.OperationProcessor).Assembly
         };
 

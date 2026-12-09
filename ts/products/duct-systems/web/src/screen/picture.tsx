@@ -8,7 +8,7 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
 
-import { VisibleRouteResource } from "@pe/web-kernel/route/activity";
+import { VisibleRouteResource } from "@pe/web-kernel/shell/activity";
 import { damageLayers } from "@pe/web-kernel/scene/damage";
 import {
   layersOn,
@@ -22,17 +22,17 @@ import type { Neighbour } from "@pe/ducts-domain/neighbours";
 import { noRunBranches } from "@pe/duct-systems-domain/no-runs";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { scopeOf, systemScope } from "@pe/ducts-domain/system-scope";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
-import { SubjectText } from "@pe/kit/lang/subject-text";
-import type { PictureParts } from "@pe/web-kernel/route/slots/picture/overlay";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectText } from "@pe/kit/lang/revit-target";
+import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/duct-systems-domain/equivalent-length";
 import type { Priced } from "@pe/ducts-web/priced";
 import { fanFacts } from "./fan-sections.tsx";
-import type { DuctsDrawContext } from "../../route.ts";
-import { network } from "../../route.ts";
+import type { DuctsDrawContext } from "../context.ts";
+import { network } from "../context.ts";
 import type { Ruling } from "@pe/ducts-web/annotations";
 import { elementNamer } from "@pe/ducts-web/element-names";
 import { coloursOf } from "@pe/ducts-web/colours";

@@ -2,7 +2,7 @@
  * A pod's run receipts on the one List. Scoped to the open member, or to the whole pod: a run made
  * from a draft (origin `SuppliedDraft`) belongs to no member, so only the pod scope can show it.
  */
-import type { ListRowParts } from "@pe/kit/lang/list-view";
+import type { ListRowParts } from "@pe/kit/lang/list";
 import type { Immutable } from "@pe/agent-contracts";
 import type { Run } from "#/route/pods";
 

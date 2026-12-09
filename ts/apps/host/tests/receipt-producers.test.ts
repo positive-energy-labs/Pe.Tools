@@ -3,12 +3,13 @@ import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
+import { peDbFixture } from "./storage.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { Deferred, Effect, Layer } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,12 +82,6 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
             requestIdentityLayer({
               port,
               frontendOrigin: Effect.succeed(undefined),
-              share: {
-                read: async () => {
-                  throw Error("local only");
-                },
-                observe: () => {},
-              },
             }),
             HttpRouter.add("*", "/pe/*", HttpEffect.fromWebHandler(routes.fetch)),
           ),
@@ -134,7 +129,11 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
     const receipt = receipts[0]!;
     expect(receipt.body.kind).toBe("feedback");
     if (receipt.body.kind !== "feedback") throw Error("missing note");
-    expect(JSON.parse(readFileSync(receipt.body.localRef.path, "utf8")).feedback).toEqual(feedback);
+    const saved = peDbFixture(dir)
+      .raw.prepare("SELECT value FROM kv WHERE ns = 'feedback' AND key = ?")
+      .get(receipt.body.localRef.feedbackId) as { value: string };
+    expect(receipt.body.localRef.path).toBe(`pe.db#feedback/${receipt.body.localRef.feedbackId}`);
+    expect(JSON.parse(saved.value)).toEqual(feedback);
     refuse = false;
     expect(
       await (await post(`/pe/feedback/${reply.feedbackId}/deliver`, undefined, human)).json(),
@@ -229,12 +228,6 @@ test("real HTTP refusals, from admission and from a door, export refusal_count w
               port,
               frontendOrigin: Effect.succeed(undefined),
               telemetry,
-              share: {
-                read: async () => {
-                  throw Error("local only");
-                },
-                observe: () => {},
-              },
             }),
             HttpRouter.add("GET", "/door/grant", door("grant.required")),
             HttpRouter.add("GET", "/door/odd", door("private.made-up")),

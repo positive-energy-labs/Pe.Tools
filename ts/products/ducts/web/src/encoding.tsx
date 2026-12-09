@@ -7,12 +7,12 @@
  * inks come only from `ISSUE_KINDS` (`issues.tsx`) by their `blocks` class; everything else is a
  * house token.
  */
-import { legendWord, type LegendWord } from "@pe/kit/lang/legend";
+import { legendWord, type LegendWord } from "./legend";
 import type { Blocks } from "@pe/ducts-domain/issues";
 import type { DuctInferenceGrade } from "@pe/duct-systems-contract/ducts-pricing-read";
 import type { DashRole } from "@pe/kit/lib/token";
 import { token } from "@pe/kit/lib/token";
-import { verdictInk } from "@pe/kit/table/cells";
+import { verdictInk } from "@pe/kit/table";
 import { ISSUE_KINDS } from "./issues.tsx";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { Leg } from "./legs.ts";

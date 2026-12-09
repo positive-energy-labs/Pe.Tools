@@ -103,7 +103,7 @@ public static class LoadedFamiliesCatalogCollector {
         return symbolIds
             .Select(id => family.Document.GetElement(id) as FamilySymbol)
             .Where(symbol => symbol != null)
-            .Select(symbol => new CollectedLoadedFamilyTypeRecord(symbol!.Name))
+            .Select(symbol => new CollectedLoadedFamilyTypeRecord(symbol!.Name, symbol.Id.Value()))
             .OrderBy(type => type.TypeName, StringComparer.Ordinal)
             .ToList();
     }
@@ -134,7 +134,7 @@ public static class LoadedFamiliesCatalogCollector {
             family.CategoryName,
             family.Types.Count,
             family.PlacedInstanceCount,
-            types.Select(type => new LoadedFamilyTypeEntry(type.TypeName)).ToList()
+            types.Select(type => new LoadedFamilyTypeEntry(type.TypeName, type.TypeId)).ToList()
         );
     }
 }

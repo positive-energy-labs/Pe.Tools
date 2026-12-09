@@ -30,7 +30,6 @@ export {
   writeRunOutput,
   publishStateArtifact,
   readLines,
-  scanLines,
   appendLine,
   appendStateLine,
   appendLinesBounded,
@@ -85,8 +84,6 @@ export type StateRoot = {
   readonly podlessRuns: StatePath;
   readonly t3: StatePath;
   readonly agent: StatePath;
-  readonly apsCredentials: StatePath;
-  readonly apsTokens: StatePath;
   readonly peaWork: StatePath;
   readonly homesConfig: StatePath;
   readonly pluginDecisions: StatePath;

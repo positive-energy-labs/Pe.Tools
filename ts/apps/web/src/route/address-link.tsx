@@ -1,7 +1,6 @@
 import { createLink, useRouter } from "@tanstack/react-router";
 import type { ComponentPropsWithRef } from "react";
-import { requestAddress } from "@pe/web-kernel/shell/browser-address";
-import { browserAddress, captureVisit, historyOf } from "./address-transport";
+import { browserAddress, captureVisit, historyOf, requestAddress } from "./url";
 
 /** Keep router hrefs and preloading, and give same-window navigation its own visit. */
 function VisitAnchor({ onClick, ...props }: ComponentPropsWithRef<"a">) {

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./route": "./route.ts",
+    "./context": "./src/context.ts",
     "./bindings": "./src/bindings.ts",
     "./design-calc": "./src/design-calc.ts",
     "./inbox-rows": "./src/inbox-rows.ts",

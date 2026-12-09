@@ -44,7 +44,7 @@ export interface HandleCellProps extends Omit<
   current?: string | null;
 }
 
-export const cellSource = (cell: CellHandle, source = "model") =>
+const cellSource = (cell: CellHandle, source = "model") =>
   cell.value.edit ? cell.owner.label : source;
 
 /** The same projection feeds StateCell and table state/facets/readouts. */

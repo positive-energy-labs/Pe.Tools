@@ -156,11 +156,73 @@ The default feed is `%USERPROFILE%\source\feeds\pe-revit-sdk`, with each release
 
 ## Node pin
 
-The root [mise.toml](../mise.toml) `[tools] node` entry is the one Node version, exact `26.14.0`; mise owns Node on every machine. `mise run setup` installs it and `mise run doctor` blocks on any other version. CI reads the same entry through `actions/setup-node` `node-version-file: mise.toml` (v7.1+), and the offload workflow runs `mise install` directly. No workflow, `package.json`, or `.node-version` file carries a second Node version.
+The root [mise.toml](../mise.toml) `[tools] node` entry is the one Node version, exact `26.14.0`; mise owns Node on every machine. `mise run setup` installs it and `mise run doctor` blocks on any other version. CI reads the same entry through `actions/setup-node` `node-version-file: mise.toml` (v7.1+), and the offload and `main-check` Linux workflows run `mise install` directly. No workflow, `package.json`, or `.node-version` file carries a second Node version.
 
 Installers ship this Node: the `pack` verb builds `pea.exe` and `Pe.Host.exe` as Node SEAs from the `node` first on PATH, and `CreateInstallerModule` refuses to pack when that Node differs from the pin. The real floor is the SEA build: tsdown's `exe` option refuses Node below 25.7.0, and the installer rebuild calls Node's own `--build-sea`. Moving the pin changes what installers ship, so it gets a non-author review.
 
 Known Node 26 hazard: from 26.12.0 (26.8.0 is clean), a CommonJS require cycle loaded under an async `module.register()` load hook aborts the process in V8 (`Check failed: module_status == kLinked ...`). `jiti/register` 2.7.0 installs that hook, so `json-schema-to-typescript` crashes under it; `host-typegen.ts` therefore runs on Node's built-in type stripping. Prefer plain `node` for erasable-only scripts until jiti moves to `module.registerHooks()` (unjs/jiti#481).
+
+## Blank Linux machine
+
+Order that worked on a fresh Ubuntu 24.04 (2026-12-09). The mise pin is read from
+`.github/workflows/main-check.yml`, its only home besides `place.yml`.
+
+```bash
+sudo apt-get update && sudo apt-get install -y libatomic1 gh xvfb   # libatomic1: mise's Node; xvfb: browser tests on a machine with no display
+gh auth login -s read:packages          # read:packages (or write:packages) reaches the private SDK feed
+gh auth setup-git
+gh repo clone positive-energy-labs/Pe.Tools ~/src/Pe.Tools && cd ~/src/Pe.Tools
+git config --global user.name "<name>"; git config --global user.email "<email>"
+
+wf=.github/workflows/main-check.yml
+v=$(sed -n 's/^ *version=\(v[0-9.]*\)$/\1/p' $wf); h=$(sed -n 's/^ *hash=\([0-9a-f]\{64\}\)$/\1/p' $wf)
+a=mise-$v-linux-x64.tar.xz; d=$(mktemp -d)
+curl -fsSL https://github.com/jdx/mise/releases/download/$v/$a -o $d/$a && echo "$h  $d/$a" | sha256sum -c
+tar -xJf $d/$a -C $d && install -D -m755 "$(find $d -type f -name mise)" ~/.local/bin/mise
+export PATH="$HOME/.local/bin:$PATH"
+echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && eval "$(~/.local/bin/mise activate bash)"
+
+mise trust && mise run setup
+# If doctor's Chromium row warns, run the root commands it prints (system libraries, sandbox).
+```
+
+`node` and `pnpm` resolve only inside the checkout: mise pins them in its `mise.toml`.
+
+### Always-on agent server
+
+A Linux box that runs T3 and its agents while every laptop and phone is closed. Proven on a Hetzner
+dedicated server (2026-12-09): `pnpm verify` green in 17 minutes, and after a reboot with nobody
+logged in, T3 came back and was reachable. A turn running during a reboot stops; it does not resume.
+
+Before the block above:
+- Hetzner rescue `installimage` is a shell alias; scripts call `/root/.oldroot/nfs/install/installimage -a -c <config>`.
+  UEFI machines need `PART /boot/efi esp 256M` in that config.
+- Work as a non-root user with sudo, key-only SSH, and `ufw` allowing only OpenSSH. SSH in as that
+  user (not `su`): `t3 service install` needs the login's user-service environment.
+- `sudo loginctl enable-linger <user>` keeps user services running with nobody logged in.
+
+After `mise run setup`, install the agents first so T3 finds them when it starts: Claude Code from
+`https://claude.ai/install.sh`, and Codex as the `codex` binary from its GitHub release, both in
+`~/.local/bin`. Then:
+
+```bash
+d=$(mktemp -d) && curl -fsSL https://t3.codes/install.sh -o $d/t3.sh && T3CODE_VERSION=<desktop's version> sh $d/t3.sh; rm -rf $d
+sudo -v && t3 service install && t3 service protect --yes < /dev/null   # closed stdin stops protect waiting on a prompt
+t3 up --connect --headless --yes     # prints a device code: approve it before going on
+```
+
+```bash
+t3 connect link                      # `up` can report success with the tunnel unlinked
+# With no desktop app, nothing turns on Linked environments:
+python3 -c 'import json,pathlib; f=pathlib.Path.home()/".t3/userdata/settings.json"; d=json.loads(f.read_text()) if f.exists() else {}; d["linkedEnvironmentsEnabled"]=True; f.write_text(json.dumps(d,indent=2))'
+t3 service restart
+t3 connect status --json             # want "linked": true and "status": "reachable"
+t3 project add ~/src/Pe.Tools
+```
+
+Then link the machine from the desktop app and sign in to Claude and Codex through T3.
+Antigravity does not run on a T3 server with no desktop app: its sign-in check needs T3's program to run
+as a script runner (`-e`), and the standalone `t3` rejects that flag.
 
 ## Session launch decision
 
@@ -211,8 +273,12 @@ files alone are not sufficient. The default suite excludes browser fixtures.
 
 Before handing off a landing candidate, run `pnpm exec node scripts/gate.ts --fast` from `ts`.
 It checks formatting, syntax lint, Knip and the catalog source hash. The full `pnpm gate`
-also runs type-aware lint, package compiler checks, projection checks and repo guards.
+also runs type-aware lint, package compiler checks, projection checks and repo guards; the
+product-removal guard runs only inside `pnpm verify`, which sets `PE_VERIFY=1`.
 The full host suite is a separate check.
+
+The Linux `main-check` skips tests gated on `process.platform !== "win32"`. The Windows installer
+candidate runs those files whole with `node scripts/windows-tests.ts` (from `ts`; `--list` prints the set).
 
 ## Revit proof decisions
 
@@ -286,18 +352,30 @@ dotnet run --project .\build\Build.csproj -c Release -- pack all
 
 `pack` with no explicit target is equivalent to `pack all`. `pack pea` builds only the installed Pea payload package so it can be proved without compiling Revit add-ins or creating an MSI. `pack installer` also creates the Pea payload because the MSI embeds it.
 
-`pack installer` stages the pinned stable T3 Windows x64 release as the `t3` payload in
-[`product.payloads.json`](../product.payloads.json). The stage script checks the ZIP against
-both the published `SHA256SUMS` and Pe's pinned SHA-256, checks the executable version and
-hash, and keeps the runtime files and T3 license beside `t3.exe`. The workspace install
-runs the same staging command for source hosts. To stage an existing checkout after a pin changes, run
-`node ts/apps/host/scripts/stage-t3.mjs` from the repo root.
+`pack installer` packages the single-server `Pe.Host.exe` (`t3-pe`) together with the bundled
+`@pe/host` server plugin (`pe-plugin.mjs`, built via `pnpm --dir ts --filter @pe/host build:plugin`).
+T3 loads `pe-plugin.mjs` in-process over the frozen `T3PluginHost` contract: Pe registers explicit
+HTTP prefixes and `WS /pe/bridge`, delegates remote authentication to `authenticateRequest` (owner
+role required for remote/forwarded traffic; direct loopback callbacks work for local Pe.App/CLI/MCP),
+writes the `schemaVersion 3` service receipt on `onListening`, and closes `pe.db`, `cache.db`, the
+Revit bridge, and MCP sessions cleanly on `onShutdown` or `requestShutdown`.
 
-The installed host starts `bin/t3/t3.exe` directly. The source host starts the verified
-executable from the manifest's staging directory. T3 startup has no launcher download or
-external Node dependency. The host uses T3's service IPC stop on Windows and reserves the
-fallback process-tree kill for a timeout. Pe's T3 bearer omits the update scope, and the host
-rejects service update handoffs so the installer controls the executable version.
+There is no separate T3 sidecar executable or staging script (`bin/t3/t3.exe` / `stage-t3.mjs` are
+retired). `Pe.Host.Tray.exe` attaches to the single server's service receipt and uses
+`POST /admin/shutdown` to request graceful process exit and update handoff.
+
+To run the single server from a checkout, build the plugin and a web app that names this checkout's
+host, then start T3 with both loaded:
+
+```bash
+pnpm --dir ts --filter @pe/host build:plugin
+PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build   # PowerShell: $env:PE_WEB_CHECKOUT_HOST = "1" first
+node ts/apps/host/scripts/run-t3-pe.ts --t3-dir <t3code-pe checkout> [--port <n>] [--base-dir <dir>] [--dev <url>]
+```
+
+A built web app names the one host it talks to (`dist/client/pe-web-build.json`), and that host
+refuses any other name. A plain `@pe/web` build names the installed host; `PE_WEB_CHECKOUT_HOST=1` names the
+checkout's. The launcher builds nothing and refuses a web build made for another host.
 
 Package outputs:
 
@@ -550,9 +628,8 @@ installer/package lane or `pea --installed ...`.
 C# operation metadata owns the contract. `GET /ops` serves the selected bridge catalog, including request/response JSON Schemas. If bridge acquisition fails, it serves the generated `hostOpCatalog` and reports availability separately in `bridgeCatalogError`; it does not claim a selected `bridgeSessionId`. Host-local operations take precedence in both cases. Typegen runs two lanes (`7af1eba`):
 
 ```powershell
-# Offline projection, from ts/
+# Offline projection, from ts/ (the gate and `mise run setup` run the no-op-when-current build)
 pnpm codegen
-pnpm codegen:check
 # live lane: session-targeted parity check against a running host
 pnpm --filter @pe/host-contracts codegen:verify-live -- --host <loopbackOrigin> --session <bridgeSessionId> --context-file <service.context>
 ```
@@ -563,12 +640,12 @@ the credential from the file and sends it only to a loopback address.
 
 The offline exporter, `dotnet/Pe.Dev.Catalog`, runs on the .NET runtime. The codegen scripts build `Pe.App` for Revit 2025 and supply the compiled add-in and its resolved references, including the Windows Desktop reference assemblies, as metadata inputs. Request, response and artifact schemas use portable DTOs and shared field-option descriptors. Embedded schema text uses LF on both systems.
 
-The generator is `packages/host-contracts/scripts/host-typegen.ts`; `pnpm verify` guards drift through `src/generated/ops-catalog.sha`, a hash of every non-test C# source that `pnpm codegen` records; a dotnet edit without a regen reddens the ops-catalog guard in milliseconds. Regenerate after changing a C# request/response DTO or adding an op, and commit the result like a lockfile. Schema required-ness is honest per direction: response properties are required exactly when non-nullable in C#; request properties are required only when non-nullable _and_ their constructor parameter has no default (`BridgeOpSchemaGenerator`).
+The projections are build output in ignored `packages/host-contracts/generated/`, never checked in. `packages/host-contracts/scripts/ops-catalog-hash.ts` builds them: it digests every non-test C# source and re-runs the dotnet exporter only when that digest moves, then runs the generator `packages/host-contracts/scripts/host-typegen.ts` when the exported catalog or a generator input moves (a warm no-op takes well under a second). `mise run setup`, the first step of `pnpm gate`, `place.py setup` (offload runners and the `main-check` Linux job) and the `build` script of every package that resolves the projections run it, so a fresh checkout, a C# op edit and a bare package build all reach the TypeScript current. Runs do not serialize, so start parallel cold builds after one run. The exporter needs the pinned SDK in the NuGet cache and the .NET 8 runtime; CI jobs that build TypeScript restore `Pe.Dev.Catalog` for `Debug.R25`. The one checked-in derivative is `agent-contracts/src/generated/command-axes.generated.ts`: `semantic-actions.ts` validates every command row at load and the generator loads it, so the table cannot be rebuilt from nothing; the gate's command table step (`scripts/refresh-command-table.ts --check`) fails on its drift and `pnpm codegen` rewrites it. Schema required-ness is honest per direction: response properties are required exactly when non-nullable in C#; request properties are required only when non-nullable _and_ their constructor parameter has no default (`BridgeOpSchemaGenerator`).
 
 What lives in `@pe/host-contracts`:
 
-- `src/generated/host-ops.generated.ts` — browser-safe operation interfaces, the `HostOps` map, `hostOpKeys`, and `hostOpSafety`.
-- `src/generated/host-catalog.generated.ts` — the complete host-only C# metadata projection `hostOpCatalog`, exported as `@pe/host-contracts/catalog`.
+- `generated/host-ops.generated.ts` (build output) — browser-safe operation interfaces, the `HostOps` map, `hostOpKeys`, and `hostOpSafety`.
+- `generated/host-catalog.generated.ts` (build output) — the complete host-only C# metadata projection `hostOpCatalog`, exported as `@pe/host-contracts/catalog`.
 - `src/operation-types.ts` — hand-authored TS-only op schemas (settings runtime, APS auth, logs), key guards, `OpKey`/`OpRequestOf`/`OpResponseOf`.
 - `src/contracts/` — hand-authored bridge protocol, product constants, and operation vocabulary.
 

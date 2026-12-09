@@ -1,15 +1,16 @@
 import { pane, split } from "@pe/agent-contracts";
-import { routeRegistry } from "#/route/registry";
 
-const pea = Object.values(routeRegistry).find((row) => row.dock);
-if (!pea?.dock) throw Error("The shell requires a registered Pea dock");
-const { floor, size, upTo } = pea.dock;
+/** The embedded conversation's pane (frame/t3-embed.tsx): the narrowest width T3's embed lays out
+ *  at, the width the dock opens at, and the width it stops growing toward. T3 owns everything
+ *  inside the pane; the dock only sizes it. */
+const floor = 380;
+const size = 440;
+const upTo = 720;
 
 /** The window the dock opens at exactly its size; wider, it keeps that share of the window. */
 const OPENING_WINDOW = 1366;
 
-/** The shell's two sheets: tools beside the Pea dock. The dock's floor is its route's one pane at
- *  the route's floor beside every other pane folded to its lip, at the frame's measured tokens. */
+/** The shell's two sheets: tools beside the Pea dock. */
 export const SHEETS = split(
   "route-dock",
   {
@@ -18,7 +19,7 @@ export const SHEETS = split(
     size,
     grow: { share: size / OPENING_WINDOW, upTo },
     minSize: floor,
-    lips: Object.keys(pea.module.spec.panes).length - 1,
+    lips: 1,
     minOtherSize: 420,
     rails: {
       start: { title: "tools", collapseBelow: 420 },

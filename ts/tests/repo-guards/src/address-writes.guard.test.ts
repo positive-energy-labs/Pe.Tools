@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
-import { ROOT } from "./import-census.ts";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
 
 const repo = join(ROOT, "..");
 const adapters = new Set([
   "ts/packages/web-kernel/src/shell/browser-address.ts",
-  "ts/apps/web/src/route/address-transport.ts",
+  "ts/apps/web/src/route/url.ts",
   "ts/apps/web/src/route/address-link.tsx",
 ]);
 const directRouterImports = new Set(["Link", "useNavigate", "useLinkProps", "createLink"]);

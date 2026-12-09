@@ -1,5 +1,5 @@
-import { HostLog } from "../src/host-log.ts";
-import { HostLogService } from "../src/receipt-services.ts";
+import { hostFactsFixture, removeTestRoot, workStoreFixture } from "./storage.ts";
+import { HostFactsService } from "../src/receipt-services.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -14,11 +14,11 @@ const RevitBridgeLive = RevitBridgeDetached();
 import { nativeReadRoot } from "../src/app.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { NodeServices, NodeHttpClient } from "@effect/platform-node";
-import { CaptureStore } from "../src/observation-store.ts";
+import { CaptureStore, RetainedReadings } from "@pe/host-internal/sqlite";
 import type { NativeReadInput } from "@pe/host-internal/native-read";
 import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { unavailableFieldOptions, journalAt, callRouteOver } from "./effect-test.ts";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
@@ -42,12 +42,9 @@ import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
 import { settle } from "./effect-test.ts";
-export { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
 export const path = address("C:/Models/Chadds.rvt");
 /** The fixture document: one stable key, whatever session or open holds it. */
 export const ref = fixtureDocumentKey(path);
@@ -77,7 +74,7 @@ export const snapshot = nativeResponseSchema("ducts.snapshot.walk").parse({
 export async function fixture(
   capture = false,
   recorded: {
-    resourceObserver?: import("@pe/runtime").ResourceObserver;
+    resourceObserver?: import("../src/resource-adapters.ts").ResourceObserver;
     /** The Machine's InputClock a fake machine resource stamps. */
     machine?: (stamped: (clock: import("@pe/runtime").ClockStamp) => void) => () => void;
     actions?: boolean;
@@ -122,7 +119,7 @@ export async function fixture(
   let mark = 10,
     generation = 0,
     nativeCalls = 0;
-  const markListeners = new Set<() => void>();
+  const markListeners = new Set<(changed: readonly []) => void>();
   const holds = new Map<string, ReturnType<typeof gate>>();
   let nativeHold: ReturnType<typeof gate> | undefined;
   const owner = new RetainedReadings();
@@ -151,7 +148,7 @@ export async function fixture(
       ),
     ),
   );
-  const timelineLog = new HostLog(stateFixture(join(dir, "timeline-log")), Date.now);
+  const timelineLog = hostFactsFixture(join(dir, "timeline-log"));
   const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
   let reads!: Effect.Success<ReturnType<typeof makeReadOwner>>;
   const fixtureRoutes = (options: Parameters<typeof makeReadOwner>[1]) =>
@@ -200,7 +197,7 @@ export async function fixture(
   const web = HttpRouter.toWebHandler(
     fixtureRoutes({
       machine: recorded.machine,
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
       initialize: async (current) => {
         workspace = current;
       },
@@ -292,7 +289,7 @@ export async function fixture(
       Layer.provide(
         Layer.mergeAll(
           CaptureStore.layer(stateFixture(join(dir, "captures"))),
-          Layer.succeed(HostLogService, timelineLog),
+          Layer.succeed(HostFactsService, timelineLog),
         ),
       ),
     ),
@@ -302,11 +299,11 @@ export async function fixture(
   // publications directly; publication-connections.test.ts exercises real stream cleanup.
   const ready = await actAs(who, () =>
     web.handler(
-      new Request("http://host/pe/resources?connection=fixture"),
+      new Request("http://host/feed"),
       Context.make(RequestIdentity, admittedRequestIdentity(who, scope)),
     ),
   );
-  await ready.body!.cancel();
+  await ready.body?.cancel();
   const holders = new Map<string, () => void>();
   const holdPublication = (subscription: string) => {
     if (holders.has(subscription)) return;
@@ -371,30 +368,19 @@ export async function fixture(
         web.handler(request, Context.make(RequestIdentity, admittedRequestIdentity(who, scope))),
       ),
     publicationEvent: async (generation: number, subscription = "sheet") => {
-      const url = new URL(peRouteUrl("resources.stream", {}), "http://host");
-      url.searchParams.set(
-        "keys",
-        JSON.stringify([{ kind: "publication", subscription, generation }]),
-      );
+      const url = new URL(peRouteUrl("reading.get", {}), "http://host");
       const response = await actAs(who, () =>
         web.handler(
-          new Request(url),
+          new Request(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ kind: "publication", subscription, generation }),
+          }),
           Context.make(RequestIdentity, admittedRequestIdentity(who, scope)),
         ),
       );
       expect(response.status).toBe(200);
-      const reader = response.body!.getReader();
-      try {
-        let text = "";
-        while (!text.includes("data: ")) {
-          const chunk = await reader.read();
-          if (chunk.done) throw Error("Publication stream closed without a state");
-          text += new TextDecoder().decode(chunk.value);
-        }
-        return JSON.parse(text.split("data: ")[1]!.split("\n")[0]!).value;
-      } finally {
-        await reader.cancel();
-      }
+      return ((await response.json()) as { value: unknown }).value;
     },
     probe: async (body: unknown) => {
       const parsed = z.object({ subscription: z.string() }).safeParse(body);
@@ -439,7 +425,7 @@ export async function fixture(
     changed(sameMillisecond = false) {
       if (!sameMillisecond) mark++;
       generation++;
-      for (const notify of markListeners) notify();
+      for (const notify of markListeners) notify([]);
     },
     documentChanged() {
       owner.changed({
@@ -460,7 +446,7 @@ export async function fixture(
       nativeHold?.release.resolve();
       for (const hold of holds.values()) hold.release.resolve();
       await web.dispose();
-      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      await removeTestRoot(dir);
     },
   };
 }

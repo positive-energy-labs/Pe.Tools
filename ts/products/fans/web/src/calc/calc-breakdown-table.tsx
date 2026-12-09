@@ -13,7 +13,7 @@ import type { CalcInputs } from "@pe/ducts-web/calc/model";
 import type { FansCalcEdits } from "@pe/fans-contract/product";
 import { delivers } from "@pe/fans-domain/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/kit/lang/attention";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 import { useContext, useState } from "react";
 import { pressure, type Detail } from "@pe/ducts-web/calc/model";
 import { CalcCell } from "./calc-cell.tsx";

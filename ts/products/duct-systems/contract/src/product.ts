@@ -10,7 +10,7 @@ import {
   targetSubject,
 } from "@pe/agent-contracts/route";
 import { fanRoster } from "@pe/fans-contract/fans-host-reads";
-import type { Many } from "@pe/agent-contracts/route-kernel-page";
+import type { Many } from "@pe/agent-contracts";
 import { subjectOf, type SubjectRefCode } from "@pe/agent-contracts/subject-ref";
 import { workIntent, workWriteCommands } from "@pe/agent-contracts/write-intent";
 import {

@@ -1,10 +1,10 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/address-transport";
+import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/url";
 import { navigationSnapshotSchema, withoutWindowKeys } from "@pe/agent-contracts";
 import { shellWorkSchema } from "../../../../packages/agent-contracts/src/shell-state.ts";
 import { useShellCut } from "./notice-feed";
-import { peReadings } from "#/host/resource-stream";
+import { dirty } from "#/work/host-reading";
 import { admittedDestination } from "./model";
 import { useSurfaceHost } from "./surface-host";
 
@@ -36,7 +36,7 @@ export function useNavigation() {
     snapshot,
     loading: !cut,
     error: work?.kind === "failure" ? work.error : null,
-    refresh: () => peReadings.dirty({ kind: "shell" }, "subject"),
+    refresh: () => dirty({ kind: "shell" }, "subject"),
   };
 }
 export function useDestination() {

@@ -18,7 +18,8 @@ test("borrowed host mode changes only web identity and permits Ducts reads, neve
     vi.stubEnv("PE_WEB_READ_HOST_CHECKOUT", checkoutRoot);
     vi.stubEnv("PE_TOOLS_HOST_BASE_URL", "http://127.0.0.1:12345");
     expect(checkoutServiceName()).toBe(sourceHostServiceName(checkoutRoot));
-    expect(readHostRequest("GET", '/pe/resources?keys=[{"kind":"inventory"}]')).toBe(true);
+    expect(readHostRequest("POST", "/pe/reading", { kind: "inventory" })).toBe(true);
+    expect(readHostRequest("GET", "/pe/resources?keys=[]")).toBe(false);
     expect(readHostRequest("POST", "/call", { key: "ducts.snapshot.roster", request: {} })).toBe(
       true,
     );
@@ -49,9 +50,10 @@ test("borrowed calls follow generated safety metadata, including rolled-back tra
     "toString",
   ])
     expect(readHostRequest("POST", "/call", { key }), key).toBe(false);
-  for (const path of ["/captures", `/captures/${"a".repeat(64)}.png`])
+  for (const path of ["/captures", `/captures/${"a".repeat(64)}.png`, "/feed", "/feed?after=7"])
     expect(readHostRequest("GET", path)).toBe(true);
   expect(readHostRequest("POST", "/captures")).toBe(false);
+  expect(readHostRequest("POST", "/feed")).toBe(false);
   expect(readHostRequest("POST", "/schedules/readings", { key: "schedule.grid.snapshot" })).toBe(
     true,
   );
@@ -65,38 +67,23 @@ test("borrowed calls follow generated safety metadata, including rolled-back tra
     }),
   ).toBe(false);
   expect(
-    readHostRequest(
-      "GET",
-      '/pe/resources?keys=[{"kind":"families-matrix","target":"C:/x.rvt","filter":{"categoryNames":["Mechanical Equipment"],"familyNames":[],"placementScope":"AllLoaded"}}]',
-    ),
+    readHostRequest("POST", "/pe/reading", {
+      kind: "families-matrix",
+      target: "C:/x.rvt",
+      filter: {
+        categoryNames: ["Mechanical Equipment"],
+        familyNames: [],
+        placementScope: "AllLoaded",
+      },
+    }),
   ).toBe(false);
-  expect(readHostRequest("GET", "/pe/resources?keys=bad")).toBe(false);
-  expect(readHostRequest("GET", "/pe/resources?connection=owned")).toBe(true);
-  expect(readHostRequest("GET", "/pe/resources?keys=[]&connection=owned")).toBe(false);
-  const update = { add: [{ kind: "inventory" }], remove: [] };
-  expect(readHostRequest("POST", "/pe/resource-subscriptions", update)).toBe(true);
-  for (const body of [
-    undefined,
-    {},
-    { add: [], remove: [1] },
-    { ...update, add: Array(33).fill(update.add[0]) },
-    {
-      add: [
-        {
-          kind: "families-matrix",
-          target: { session: "x", openId: "y" },
-          filter: {
-            categoryNames: ["Mechanical Equipment"],
-            familyNames: [],
-            placementScope: "AllLoaded",
-          },
-        },
-      ],
-      remove: [],
-    },
-    " ".repeat(16385) + JSON.stringify(update),
-  ])
-    expect(readHostRequest("POST", "/pe/resource-subscriptions", body)).toBe(false);
+  expect(readHostRequest("POST", "/pe/reading", { kind: "inventory" })).toBe(true);
+  for (const body of [undefined, {}, { kind: "unknown" }])
+    expect(readHostRequest("POST", "/pe/reading", body)).toBe(false);
+  expect(readHostRequest("GET", "/pe/resources?connection=owned")).toBe(false);
+  expect(readHostRequest("POST", "/pe/resource-subscriptions", { add: [], remove: [] })).toBe(
+    false,
+  );
 });
 
 test("document requests reach the app before API routing, without turning API doors into documents", () => {
@@ -105,6 +92,7 @@ test("document requests reach the app before API routing, without turning API do
       expect(isAppNavigation({ method: "GET", url, headers }), url).toBe(true);
   for (const url of [
     "/call",
+    "/feed?after=7",
     "/host/shutdown",
     "/pages/probe/",
     "/captures",
@@ -192,10 +180,10 @@ test("borrowed frontend forwards reads with host origin and refuses mutations be
     for (const path of ["/admin/shutdown", "/pe/route-state/duct-systems/apply"])
       expect((await fetch(`${origin}${path}`, { method: "POST", headers })).status).toBe(403);
     expect(forwarded).toHaveLength(1);
-    const body = JSON.stringify({ add: [{ kind: "inventory" }], remove: [] });
+    const body = JSON.stringify({ kind: "inventory" });
     expect(
       (
-        await fetch(`${origin}/pe/resource-subscriptions?connection=owned`, {
+        await fetch(`${origin}/pe/reading`, {
           method: "POST",
           headers,
           body,
@@ -203,7 +191,7 @@ test("borrowed frontend forwards reads with host origin and refuses mutations be
       ).status,
     ).toBe(200);
     expect(forwarded.at(-1)).toMatchObject({
-      url: "/pe/resource-subscriptions?connection=owned",
+      url: "/pe/reading",
       body,
     });
     // A Page's read keeps its opaque origin: the host names a Page only by `Origin: null` and its
@@ -305,7 +293,11 @@ test("same-checkout no-Revit host is distinct; foreign configured owner refuses"
 
 test("every HTTP and websocket proxy request binds this checkout", () => {
   const proxy = new EventEmitter();
-  const config = Object.values(devHostProxy("http://127.0.0.1:5180"))[0]!;
+  const [pattern, config] = Object.entries(devHostProxy("http://127.0.0.1:5180"))[0]!;
+  // The change stream is a host door, never a document Vite serves.
+  for (const url of ["/feed", "/feed?after=7"])
+    expect(new RegExp(pattern).test(url), url).toBe(true);
+  expect(new RegExp(pattern).test("/feedback")).toBe(false);
   config.configure?.(proxy as never, {} as never);
   const outgoing = { setHeader: vi.fn(), destroy: vi.fn() };
   const request = {

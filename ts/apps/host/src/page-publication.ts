@@ -2,7 +2,7 @@ import { z } from "zod";
 import { pageKeyOf, pageOpenUrl } from "@pe/agent-contracts";
 import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/command-executor";
 import { Effect } from "effect";
-import { engineDiagnostics } from "./engine/diagnostic.ts";
+import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";

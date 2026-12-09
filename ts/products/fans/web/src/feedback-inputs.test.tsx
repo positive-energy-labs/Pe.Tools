@@ -50,7 +50,7 @@ test.each([0, 112])(
         />
       </SubjectDoor>,
     );
-    expect(screen.getByRole("combobox", { name: "Search fans" })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Search fans" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "All fans" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear fans" }));
     expect(door.all).toHaveBeenCalledOnce();

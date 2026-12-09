@@ -88,7 +88,7 @@ afterEach(() => {
 });
 
 test("skill reads exact admitted bytes, members refuse execution, and old keys refuse before dispatch", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const paths: string[] = [];
   let returnedHash = sha256;
@@ -132,7 +132,7 @@ test("skill reads exact admitted bytes, members refuse execution, and old keys r
 // Owner ruling 2: Pea targets a Page wherever it wants. Mutant, run red once (review 2952551f): the
 // append sent no target.
 test("Pea stamps a Page event with the document it names", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const appended: string[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -156,7 +156,7 @@ test("Pea stamps a Page event with the document it names", async () => {
 // `declaredScriptRun` (the write is sent); spread the whole payload there (scriptContent crosses);
 // drop `input` from what it passes.
 test("a ReadOnly entrypoint is a read Pea runs with pe_read, with its input, and never as a write", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const check = "script:@snowdon-ducts/pages/tour/checks/census.csx";
   const withCheck: PackageProjection = {
@@ -221,7 +221,7 @@ test("a ReadOnly entrypoint is a read Pea runs with pe_read, with its input, and
 });
 
 test("Page shelf derives its slug from the canonical key and uses the event and binding doors", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const paths: string[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {

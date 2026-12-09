@@ -5,36 +5,49 @@ import { Button } from "@pe/kit/lang/button";
 import { Code, stringify } from "@pe/kit/lang/code";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
-import type { DocumentKey } from "@pe/agent-contracts";
-import { nameOf, refusalOf } from "@pe/web-kernel/route/typed-route";
-import type { OpsContext } from "./route";
-import { requestOf } from "./form";
-import { OpForm, seedValues, type FormValues } from "./form";
-import { isMutation } from "./manifest";
+import { documentKeySchema, type ExecutionTarget } from "@pe/agent-contracts";
+import { z } from "zod";
+import { submitCommand, useCommand } from "#/work/use-command";
+import { OpForm, requestOf, seedJson } from "./form";
+import { isMutation, type HostOperationCatalogEntry } from "./manifest";
 import { outputRenderers } from "./renderers";
 
-type Value = {
+/** What `ops.read` answers: the native read's value with what was asked and how long it took. */
+const readValue = z.object({
+  op: z.string(),
+  request: z.unknown(),
+  value: z.unknown(),
+  elapsedMs: z.number(),
+  document: documentKeySchema.nullable(),
+});
+type Value = z.infer<typeof readValue>;
+export function Operation({
+  catalog,
+  op,
+  target,
+  refusal,
+  onRan,
+}: {
+  catalog: { operations?: readonly HostOperationCatalogEntry[]; bridgeCatalogError?: string };
+  /** The chosen operation's key, or "" with none chosen. */
   op: string;
-  request: unknown;
-  value: unknown;
-  elapsedMs: number;
-  document: DocumentKey | null;
-};
-export function Operation({ ctx }: { ctx: OpsContext }) {
-  const page = ctx.page.read(),
-    observed = ctx.value.value?.catalog;
-  const [values, setValues] = useState<FormValues>({}),
+  target: ExecutionTarget;
+  refusal: string | null;
+  onRan: () => void;
+}) {
+  const [text, setText] = useState("{}"),
     [value, setValue] = useState<Value | null>(null),
     [failure, setFailure] = useState<string | null>(null);
-  const operations = observed?.operations ?? [];
-  const selected = operations.find((entry) => entry.key === nameOf(page.op));
-  const note = observed?.bridgeCatalogError;
+  // `ops.read` is a native read, not a journaled command: the send door picks its transport from the handle.
+  const read = useCommand(submitCommand);
+  const selected = (catalog.operations ?? []).find((entry) => entry.key === op);
+  const note = catalog.bridgeCatalogError;
 
   const Output = value ? outputRenderers[value.op] : undefined;
   useEffect(() => {
     if (selected)
-      setValues(
-        seedValues(
+      setText(
+        seedJson(
           selected.requestSchemaJson,
           selected.requestExamples?.[0]?.json ?? selected.safeDefaultRequestJson ?? undefined,
         ),
@@ -43,7 +56,7 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
   }, [selected?.key]);
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
-      {/* The kernel draws the op chooser from the subject slot (pane head); a route draws no second one. */}
+      {/* The band holds the op chooser (OpsRoute); this pane draws no second one. */}
       {note ? <p role="status">{note}</p> : null}
       {selected ? (
         <section className="flex flex-col gap-4">
@@ -73,7 +86,7 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
                     key={example.name}
                     label={example.name}
                     reason={example.description}
-                    onClick={() => setValues(seedValues(selected.requestSchemaJson, example.json))}
+                    onClick={() => setText(seedJson(selected.requestSchemaJson, example.json))}
                   >
                     {example.name}
                   </Button>
@@ -82,9 +95,9 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
             </div>
             <OpForm
               schemaJson={selected.requestSchemaJson}
-              values={values}
-              onChange={setValues}
-              target={ctx.target ?? { kind: "host" }}
+              text={text}
+              onChange={setText}
+              target={target}
             />
           </section>
           <Button
@@ -92,15 +105,27 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
             refusal={
               isMutation(selected)
                 ? "Use a semantic command with Plan and Apply for mutations"
-                : refusalOf(ctx.value)
+                : refusal
             }
+            busy={read.pending}
             onClick={() =>
-              void ctx
-                .verb("run")
-                .run({ op: selected, request: requestOf(values) })
-                .then((result) => {
-                  setValue(result as Value);
+              void Promise.resolve()
+                // `requestOf` is the request's only parser: text that is not JSON is refused here.
+                .then(() =>
+                  read.run({ key: "ops.read" }, target, { op: selected, request: requestOf(text) }),
+                )
+                .then((outcome) => {
+                  if (outcome.kind !== "done")
+                    throw Error(
+                      outcome.kind === "failed"
+                        ? outcome.error
+                        : outcome.kind === "held"
+                          ? outcome.notice
+                          : "This tab stopped waiting for the read",
+                    );
+                  setValue(readValue.parse(outcome.result));
                   setFailure(null);
+                  onRan();
                 })
                 .catch((error) =>
                   setFailure(error instanceof Error ? error.message : String(error)),

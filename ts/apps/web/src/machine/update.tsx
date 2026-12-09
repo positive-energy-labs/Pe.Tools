@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
-import { SwitchRow } from "@pe/kit/lang/switch-row";
-import { dirty } from "#/host/resource-stream";
+import { SwitchRow } from "@pe/kit/lang/switch";
+import { dirty } from "#/work/host-reading";
 import { useAction } from "#/actions/use-action";
 import {
   readSavedUpdateTimings,

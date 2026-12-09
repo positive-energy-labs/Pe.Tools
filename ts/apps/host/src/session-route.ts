@@ -75,8 +75,8 @@ function docRecentsArgs(year?: string | null): string[] {
   return docListArgv({ recent: true, year: readOptionalString(year) });
 }
 
-/** Open documents in the SDK-resolved session; omission runs its default ladder. */
-function docListArgs(session?: SdkSessionSelection, doc?: string | null): string[] {
+/** Open documents in the named SDK session. */
+function docListArgs(session: SdkSessionSelection, doc?: string | null): string[] {
   return docListArgv({ ...session, doc: readOptionalString(doc) });
 }
 

@@ -2,7 +2,7 @@
 
 ## Scope
 
-Owns the Revit add-in entrypoint, ribbon/command exposure, command palettes, and the Revit-side bootstrap for host
+Owns the Revit add-in entrypoint, ribbon/command exposure, the One Find overlay, and the Revit-side bootstrap for host
 bridge/runtime services.
 
 ## Purpose
@@ -17,7 +17,6 @@ itself.
 - `ButtonRegistry.cs` - single source of truth for ribbon buttons and top-level command visibility.
 - `Commands/FamilyFoundry/` - Family Foundry, migrator, and schedule-manager command entrypoints.
 - `Commands/PeTools/` - Revit-side host bridge/connect UX and browser launch into the external Pe Tools frontend.
-- `Services/` - add-in-local services such as AutoTag and explorer helpers.
 
 ## Shared Language
 

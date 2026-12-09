@@ -1,0 +1,171 @@
+name: main check
+
+# The cloud check runs on landings to main and by hand; branch pushes are free.
+# Agents push branches only to move work between machines, so a wildcard here bills every handoff.
+# This file name is a new workflow identity: branches cut before it still carry the retired
+# Compile.yml, whose disabled identity stays inert. Fork pull requests never get the SDK feed.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Landings each deserve a verdict: finish the running check and keep only the newest waiting one.
+  cancel-in-progress: false
+
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+
+jobs:
+  build:
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Test offload placement and transport
+        run: python .agents/skills/execute/place.py selftest
+
+      # Includes the junction tests: deleting a worktree must never empty the shared pnpm store.
+      - name: Test worktree cleanup on this runner's Git
+        working-directory: tools
+        run: |
+          git --version
+          python test_clean.py -v
+
+      # Includes the skills-link junction and the saved-PATH decision; the registry reader stays untested here.
+      - name: Test workstation setup and doctor
+        working-directory: tools
+        run: python test_workstation.py -v
+
+      - name: Configure SDK feed
+        run: python .agents/skills/execute/place.py sdk-feed
+
+      - name: Restore SDK and solution packages
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool restore
+          dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
+          dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
+          dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
+
+      # CI runs the same verbs a human runs: plain isolated builds per matrix slice
+      # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
+      - name: Compile Debug.R25
+        run: dotnet build Pe.Tools.slnx -c Debug.R25 --no-restore -v:q -nologo
+
+      - name: Compile Debug.R23 (net48)
+        run: dotnet build Pe.Tools.slnx -c Debug.R23 --no-restore -v:q -nologo
+
+      - name: Compile Release.R25
+        run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
+
+  # Portable checkpoint on Linux. Tests that branch on Windows run in installer-candidate.yml instead.
+  verify:
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      MISE_YES: "1"
+      MISE_JOBS: "1" # Parallel installs race on the shared .NET install script.
+      PE_TLA_USE_JAVA_HOME: "1"
+      DOTNET_NOLOGO: "1"
+      EnableWindowsTargeting: "true"
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Same pinned mise install as place.yml's offload runner.
+      - name: Install pinned mise
+        run: |
+          version=v2026.11.14
+          asset="mise-$version-linux-x64.tar.xz"
+          hash=fdf945a962cd4a3217f8f6bc8d6bbbbd1c600d0b252cbd05f87652887e020baa
+          install="$RUNNER_TEMP/verify-mise"
+          mkdir -p "$install/bin" "$install/unpacked"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/jdx/mise/releases/download/$version/$asset" -o "$install/$asset"
+          printf '%s  %s\n' "$hash" "$install/$asset" | sha256sum --check
+          tar -xJf "$install/$asset" -C "$install/unpacked"
+          mise="$(find "$install/unpacked" -type f -name mise -print -quit)"
+          install -m 755 "$mise" "$install/bin/mise"
+          echo "$install/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned toolchains
+        run: mise trust && mise install
+
+      - name: Install Node dependencies
+        run: |
+          git update-index --assume-unchanged nuget.config
+          mise exec -- pnpm --dir ts install --frozen-lockfile
+
+      # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
+      - name: Restore SDK and the add-in packages, and build the native op catalog
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: mise exec -- python .agents/skills/execute/place.py setup
+
+      # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
+      # virtual display: four @pe/browser tests launch a visible Chrome window.
+      - name: Install Chromium and a virtual display
+        run: |
+          mise exec -- node ts/packages/browser/node_modules/playwright-core/cli.js install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends xvfb
+          # Ubuntu 24.04 AppArmor blocks the unprivileged user namespaces Chrome's sandbox needs.
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # The TLA+ stage runs only when its exact inputs have no recorded pass. The key is a content hash
+      # from ts/scripts/model-check-inputs.ts, the list verify.ts also reads, so the two cannot drift.
+      # The cached path is only a marker. actions/cache saves in its post step under
+      # `post-if: success()` (its action.yml; README: a new cache is created "provided the job completes
+      # successfully"), so a key exists only after a green verify ran those inputs.
+      - name: Hash the model-check inputs
+        id: model-inputs
+        run: |
+          # Assigned first so a failing hash fails the step; a file so the cache has something to save.
+          hash=$(mise exec -- node ts/scripts/model-check-inputs.ts)
+          mkdir -p .artifacts/model-checks-passed
+          echo "$hash" > .artifacts/model-checks-passed/hash
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Look up a passing model check for these inputs
+        id: model-pass
+        uses: actions/cache@v6
+        with:
+          path: .artifacts/model-checks-passed
+          key: model-checks-passed-${{ steps.model-inputs.outputs.hash }}
+
+      - name: verify
+        working-directory: ts
+        env:
+          PE_MODEL_CHECKS_PASSED: ${{ steps.model-pass.outputs.cache-hit == 'true' && steps.model-inputs.outputs.hash || '' }}
+        run: PATH="$PWD/node_modules/.bin:$PATH" mise exec -- pnpm verify --no-restore

@@ -3,8 +3,8 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 
-// Replays the PE_WORK_TRACE capture that route-document-store.test.ts,
-// journal-recovery-continuation.test.ts and work-lifetime.test.ts append (one JSON event per line)
+// Replays the PE_WORK_TRACE capture that journal-recovery-continuation.test.ts and
+// work-lifetime.test.ts append (one JSON event per line)
 // against TraceWorkCommit. Shell lineage windows and shell commits stay in, for ShellFollowsStore.
 function tla(value: unknown): string {
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
@@ -20,9 +20,8 @@ if (!input || !process.env.PE_TLA_LOG) throw Error("Provide a capture and set PE
 const event = z.union([
   z.object({
     kind: z.literal("work-move"),
-    phase: z.enum(["commit", "replay", "drained"]),
-    routes: z.array(z.string()).optional(),
-    route: z.string().optional(),
+    phase: z.literal("commit"),
+    routes: z.array(z.string()),
   }),
   z.object({ kind: z.literal("shell-lineage"), applying: z.literal(true) }),
   z.object({
@@ -63,8 +62,6 @@ const at = (test: (e: (typeof events)[number], i: number) => boolean, what: stri
   return index + 1;
 };
 const commit = at((e) => e.kind === "work-move" && e.phase === "commit", "commit");
-const replay = at((e) => e.kind === "work-move" && e.phase === "replay", "replay");
-const drained = at((e) => e.kind === "work-move" && e.phase === "drained", "drained record");
 const recovery = at((e) => e.kind === "work-retire" && e.via === "recovery", "recovery retirement");
 at((e) => e.kind === "work-retire" && e.via === "attempt", "attempt retirement");
 // The first lineage window that moves Work, and the shell commit its install makes after it.
@@ -79,21 +76,16 @@ const installed = at(
   (e, i) => i >= opened && e.kind === "shell-commit",
   "shell commit after a Work-moving window",
 );
-// The last replay before the first drain, so dropping it leaves a route unmoved.
-const lastReplay = events.slice(0, drained - 1).findLastIndex((e) => e.phase === "replay") + 1;
+
+// The move inside that window: one Save As, one move.
+const moved = at((e, i) => i >= opened && e.kind === "work-move", "move inside the window");
 
 const name = "TraceWorkCommitWitness";
-const without = (i: number) =>
-  `SubSeq(Events, 1, ${i - 1}) \\o SubSeq(Events, ${i + 1}, Len(Events))`;
 const mutants: Record<string, string> = {
-  // A drain with one route never moved: a split Save As.
-  DropReplay: without(lastReplay),
-  // A replay of a route the record does not name.
-  PhantomReplay: `[Events EXCEPT ![${replay}].route = "phantom"]`,
-  // A second record committed over a pending one.
-  SecondCommit: `SubSeq(Events, 1, ${commit}) \\o <<Events[${commit}]>> \\o SubSeq(Events, ${commit + 1}, Len(Events))`,
-  // A committed record that never drains.
-  NoDrain: without(drained),
+  // A move that names no route.
+  EmptyMove: `[Events EXCEPT ![${commit}].routes = <<>>]`,
+  // A second move inside one Save As window.
+  SecondCommit: `SubSeq(Events, 1, ${moved}) \\o <<Events[${moved}]>> \\o SubSeq(Events, ${moved + 1}, Len(Events))`,
   // A recovery that retires more than it asked.
   OverRetire: `[Events EXCEPT ![${recovery}].retired = @ + Events[${recovery}].paths]`,
   // The shell publishes the successor before the store moved Work (ShellFollowsStore).

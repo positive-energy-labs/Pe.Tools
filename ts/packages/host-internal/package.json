@@ -31,24 +31,29 @@
     "./input-occurrence": "./src/input-occurrence.ts",
     "./product": "./src/product.ts",
     "./local-files": "./src/local-files.ts",
-    "./observation-files": "./src/observation-files.ts",
     "./kept-captures": "./src/kept-captures.ts",
     "./write-artifact": "./src/write-artifact.ts",
     "./local-error": "./src/local-error.ts",
     "./host-child": "./src/host-child.ts",
     "./home-files": "./src/home-files.ts",
-    "./retained-readings": "./src/retained-readings.ts",
-    "./retained-basis": "./src/retained-basis.ts"
+    "./cas": "./src/cas/index.ts",
+    "./queue": "./src/queue/index.ts",
+    "./sqlite": "./src/sqlite/index.ts"
+  },
+  "scripts": {
+    "test": "vp test"
   },
   "dependencies": {
     "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "drizzle-orm": "catalog:",
     "effect": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

@@ -1,10 +1,8 @@
 using Pe.Revit.Extensions.ProjDocument;
 using Newtonsoft.Json.Linq;
-using Pe.App.Services.AutoTag;
 using Pe.Revit.Global.Lib.Mep;
 using Pe.Revit.Global.Services.ParameterLinks;
 using Pe.Revit.Partition;
-using Pe.Revit.SettingsRuntime.Modules.AutoTag;
 using Pe.Revit.Takeoff;
 using Pe.Shared.Product;
 using System.Text;
@@ -26,7 +24,7 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public sealed class OwnerBlobRoundTripTests {
     private static readonly OwnerDescriptor[] ProjectOwners = [
-        AutoTagSettings.Owner, ParameterLinkProfile.Owner, DuctLossStore.Owner, SystemRegistry.Owner,
+        ParameterLinkProfile.Owner, DuctLossStore.Owner, SystemRegistry.Owner,
         EnclosureDeclaration.Owner, ProjectHomePointer.Owner
     ];
 
@@ -245,7 +243,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(OwnerBlobStore.Write(document, ProjectHomePointer.Owner, pointer.ToData()), Is.False, "an unchanged value is a no-op");
                 _ = transaction.Commit();
             }
-            AutoTagService.Instance.SaveSettingsForDocument(document, new AutoTagSettings { Enabled = false, Configurations = [] });
 
             void Check(Document doc) {
                 Assert.Multiple(() => {
@@ -262,7 +259,6 @@ public sealed class OwnerBlobRoundTripTests {
                     Assert.That(TakeoffRecords.ReadRegistry(doc).Systems.Single().Guid, Is.EqualTo(system));
                     Assert.That(EnclosureDeclaration.Read(doc).Source, Does.StartWith("declared"));
                     Assert.That(ProjectHomePointer.FromData(OwnerBlobStore.Read(doc, ProjectHomePointer.Owner).Data!).Pointer!.Path, Is.EqualTo(pointer.Path));
-                    Assert.That(AutoTagService.Instance.HasSettingsInDocument(doc), Is.True);
                 });
             }
 
@@ -319,8 +315,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(TakeoffRecords.ReadRegistry(document).Systems, Is.Empty);
                 Assert.That(TakeoffAtlas.Snapshot(document, new TakeoffReadRequest()).Unreadable, Is.Empty, "an old shape is not listed as unreadable");
                 Assert.That(EnclosureDeclaration.Read(document).Source, Does.StartWith("default:"));
-                Assert.That(AutoTagService.Instance.HasSettingsInDocument(document), Is.False);
-                Assert.That(AutoTagService.Instance.GetStatus(document).StoredSettingsRefusal, Is.Null);
             });
 
             // The first write through each owner's own door replaces the old bytes with an envelope.
@@ -333,7 +327,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(OwnerBlobStore.Write(document, ProjectHomePointer.Owner, ProjectHomePointer.Create("Projects/Chadds").Pointer!.ToData()), Is.True);
                 _ = transaction.Commit();
             }
-            AutoTagService.Instance.SaveSettingsForDocument(document, new AutoTagSettings { Enabled = false, Configurations = [] });
 
             Assert.Multiple(() => {
                 foreach (var owner in ProjectOwners) {
@@ -467,46 +460,51 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     [Test]
-    public void AutoTag_save_recovers_once_and_element_writes_enforce_the_seal(UIApplication uiApplication) {
+    public void A_save_without_preview_recovers_once_and_element_writes_enforce_the_seal(UIApplication uiApplication) {
         // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         using var isolated = new OwnerBlobRecoveryFixture();
         try {
-            var owner = AutoTagSettings.Owner;
+            // The enclosure declaration is a live owner that saves without a preview (WriteWithoutPreview).
+            var owner = EnclosureDeclaration.Owner;
             var anchor = document.ProjectInformation;
-            const string raw = """{"owner":"autotag","version":1,"data":{"unknownAutoTagField":true}}""";
-            var settings = new AutoTagSettings { Enabled = false };
+            var raw = $$$"""{"owner":"{{{owner.Owner}}}","version":{{{owner.Version}}},"data":{"unknownEnclosureField":true}}""";
             OwnerBlobReplacement evidence;
-            using (var transaction = new Transaction(document, "Plant unreadable AutoTag settings")) {
+            using (var transaction = new Transaction(document, "Plant an unreadable enclosure declaration")) {
                 _ = transaction.Start();
                 _ = SharedParameterBinder.EnsureProjectBinding(document, OwnerBlobStore.Spec(owner), [BuiltInCategory.OST_ProjectInformation]);
                 document.Regenerate();
                 Assert.That(anchor.get_Parameter(owner.Guid).Set(raw), Is.True);
                 evidence = OwnerBlobStore.Read(anchor, owner).Replacement!;
                 Assert.That(evidence, Is.Not.Null);
-                Assert.That(() => OwnerBlobStore.Write(anchor, owner, settings.ToData()),
+                Assert.That(() => OwnerBlobStore.Write(anchor, owner, new JObject()),
                     Throws.InvalidOperationException.With.Message.Contains("Preview before"));
                 Assert.That(Raw(document, owner), Is.EqualTo(raw));
                 Assert.That(Directory.GetFileSystemEntries(isolated.Root), Is.Empty);
                 _ = transaction.Commit();
             }
 
-            AutoTagService.Instance.SaveSettingsForDocument(document, settings);
-            AutoTagService.Instance.SaveSettingsForDocument(document, settings);
-            var recovery = Path.Combine(isolated.Root, "model-recovery", "owner-autotag");
+            foreach (var attempt in new[] { "first", "second" }) {
+                using var save = new Transaction(document, $"Save the enclosure declaration ({attempt})");
+                _ = save.Start();
+                EnclosureDeclaration.Write(document, Enclosure.Default);
+                _ = save.Commit();
+            }
+            var recovery = Path.Combine(isolated.Root, "model-recovery", $"owner-{owner.Owner}");
             Assert.That(File.ReadAllBytes(Directory.GetFiles(recovery).Single()), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
             var readable = OwnerBlobStore.Read(anchor, owner);
             Assert.That(readable.Status, Is.EqualTo(OwnerBlobStatus.Ok));
-            Assert.That(AutoTagSettings.Read(readable).Value?.Enabled, Is.False);
+            Assert.That(EnclosureDeclaration.Read(document).Source, Does.StartWith("declared"));
+            var data = readable.Data!;
 
             using var edit = new Transaction(document, "Check the sealed element writer");
             _ = edit.Start();
-            Assert.That(() => OwnerBlobStore.Write(anchor, owner, settings.ToData(),
+            Assert.That(() => OwnerBlobStore.Write(anchor, owner, data,
                     OwnerBlob.Decode(owner with { Version = owner.Version + 1 }, readable.Raw).Replacement!),
                 Throws.InvalidOperationException.With.Message.Contains("is readable"));
             Assert.That(anchor.get_Parameter(owner.Guid).Set(raw), Is.True);
-            Assert.That(OwnerBlobStore.Write(anchor, owner, settings.ToData(), evidence), Is.True);
+            Assert.That(OwnerBlobStore.Write(anchor, owner, data, evidence), Is.True);
             _ = edit.RollBack();
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);
@@ -542,7 +540,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(EnclosureDeclaration.Read(document).Source, Does.StartWith("default:").And.Contain("unreadable"));
                 // The keep policy for reads (ADR 0039): the refusal is a value, so a listing goes on.
                 Assert.That(TakeoffRecords.TryReadRegistry(document).Refusal, Does.Contain("unreadable"));
-                Assert.That(AutoTagService.Instance.GetStatus(document).StoredSettingsRefusal, Does.Contain("unreadable"));
                 Assert.That(() => TakeoffAtlas.Snapshot(document, new TakeoffReadRequest()).Unreadable!.Select(blob => blob.ElementId),
                     Is.EqualTo(new long?[] { null }), "the roster read reports the registry and does not throw");
             });

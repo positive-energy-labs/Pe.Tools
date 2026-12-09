@@ -1,9 +1,9 @@
 /** Chrome reads the same mounted seed as its route. No independent fixture maps. */
 import { useEffect, useMemo, useState } from "react";
 import type { Reading, ReadingRequest } from "@pe/agent-contracts";
-import { useRouteSearchSlice } from "@pe/web-kernel/route/activity";
+import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { useReadingSlice } from "./resource-state";
+import { useReadingSlice } from "#/work/host-reading";
 
 export function useEnvironmentAccess() {
   const name = useRouteSearchSlice(fixtureName);
@@ -29,7 +29,7 @@ export function useEnvironmentReadingSlice<T, S>(
     if (name === null) return;
     let active = true;
     void (async () => {
-      const { environmentExample } = await import("../design-system/environment-examples");
+      const { environmentExample } = await import("./environment-examples.fixture");
       const reading = environmentExample(name, slot);
       if (active) setSaved({ key: identity, reading: reading as Reading<T> });
     })().catch((error: unknown) => {

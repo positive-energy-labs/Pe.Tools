@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { SceneSection, PlaneViewport } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
-import { ButtonGroup } from "@pe/kit/lang/button-group";
+import { ButtonGroup } from "@pe/kit/lang/button";
 import { StateCell, type CellHandle } from "@pe/kit/lang/cell";
 import { PaneOverlay } from "@pe/kit/lang/pane";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

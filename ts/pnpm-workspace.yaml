@@ -28,8 +28,6 @@ catalog:
   "@modelcontextprotocol/server": 2.4.0
   react-grab: ^0.2.0
   modern-screenshot: ^4.7.0
-  qrcode: ^1.5.4
-  "@types/qrcode": ^1.5.6
   three: ^0.186.1
   "@types/three": ^0.186.0
   "@types/node": ^25.9.2
@@ -44,10 +42,27 @@ catalog:
   "@types/pngjs": 6.0.5
   fast-check: 4.11.0
   "@lucide/icons": 1.21.0
+  cmdk: 1.1.1
+  # CodeMirror 6: the one code/JSON editor (`@pe/kit/lang/editor`).
+  "@codemirror/view": ^6.44.2
+  "@codemirror/state": ^6.7.6
+  "@codemirror/lang-json": ^6.0.2
+  "@codemirror/lint": ^6.9.8
+  "@codemirror/language": ^6.13.1
+  "@codemirror/commands": ^6.11.2
+  "@codemirror/autocomplete": ^6.20.4
+  "@lezer/highlight": ^1.2.5
+  "@lezer/common": ^1.5.0
+  "@tanstack/react-table": 9.1.2
+  drizzle-orm: 1.0.0-rc.6
 overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3
 patchedDependencies:
+  # cmdk 1.1.1 caches the selected row id only on its own value writes, so a controlled `value`,
+  # a same-value reselect, or a row re-mounting by filter leaves `aria-activedescendant` stale.
+  # The patch re-derives it after every store emit. Drop when upstream ships the fix.
+  cmdk@1.1.1: patches/cmdk@1.1.1.patch
   vite-plus@0.2.1: patches/vite-plus@0.2.1.patch
 peerDependencyRules:
   allowAny:

@@ -106,36 +106,17 @@ public sealed class ElementDigestComparisonTests {
         Assert.That(Assert.Throws<InvalidDataException>(() => ElementVersionDigests.ReadBounded(bytes, 10_000, 1))!.Message, Does.Contain("row limit"));
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task Base_and_latest_are_read_after_the_compaction_writer_releases_its_lock(bool aliasLatest) {
-        if (aliasLatest && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
+    [Test]
+    public void Source_reference_resolves_earliest_and_latest_immutable_spool_files_without_locks() {
         var store = Directory.CreateDirectory(Path.Combine(this._root, "store")).FullName;
-        var folder = Directory.CreateDirectory(Path.Combine(store, "source")).FullName;
-        var alias = Path.Combine(store, "alias");
-        if (aliasLatest) TestJunctions.Create(alias, folder);
-        var @base = Path.Combine(folder, "base.json.gz");
-        var latest = Path.Combine(aliasLatest ? alias : folder, "latest.json.gz");
-        using var started = new ManualResetEventSlim();
-        using var read = new ManualResetEventSlim();
-        Task<(string Before, string After)> pair;
-        bool readWhileCompacting;
-        using (new FileStream(Path.Combine(folder, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
-            File.WriteAllText(@base, "after compaction");
-            File.WriteAllText(latest, "before compaction");
-            pair = Task.Run(() => {
-                started.Set();
-                return SyncDigestStore.ReadPair(@base, latest, store, path => {
-                    read.Set();
-                    return File.ReadAllText(path);
-                });
-            });
-            Assert.That(started.Wait(TimeSpan.FromSeconds(1)), Is.True);
-            readWhileCompacting = read.Wait(TimeSpan.FromMilliseconds(200));
-            File.WriteAllText(latest, "after compaction");
-        }
-        Assert.That(await pair, Is.EqualTo(("after compaction", "after compaction")));
-        Assert.That(readWhileCompacting, Is.False);
+        var source = "project:file:c:/central.rvt";
+        var folder = SyncDigestStore.DirectoryOf(source, store);
+        var entry = new SyncDigestStore.JournalEntry(DateTimeOffset.UtcNow, "k", source, new SyncDigestPolicy(), 1, [1], null, true);
+        var first = SyncDigestStore.Store(folder, Snapshot(source, Guid.Empty, 1), entry);
+        var latest = SyncDigestStore.Store(folder, Snapshot(source, Guid.NewGuid(), 1, 2), entry);
+        Assert.That(SyncDigestStore.ResolveSpoolFile(source, store, earliest: true), Is.EqualTo(first));
+        Assert.That(SyncDigestStore.ResolveSpoolFile(source, store, earliest: false), Is.EqualTo(latest));
+        Assert.That(File.Exists(Path.Combine(folder, ".lock")), Is.False);
     }
 
     private static ElementVersionDigest Snapshot(string source, Guid version, params int[] ids) =>

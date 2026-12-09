@@ -1,6 +1,6 @@
 ---- MODULE WorkLineage ----
-\* Save As lineage identity (route-workspace.ts applyDocumentLineage, route-document-store.ts
-\* landedMoves). Two native events: e2 names e1's pair again (a later Save As of a reopened a) or
+\* Save As lineage identity (route-workspace.ts applyDocumentLineage, pe-db-work.ts landedMoves
+\* over pe.db document_lineage). Two native events: e2 names e1's pair again (a later Save As of a reopened a) or
 \* chains b->c, and may arrive while e1's install is unsettled. A landed event's retry only
 \* installs; every event moves its own source Work exactly once. Separate from WorkCommit, whose
 \* state space it would multiply without sharing a variable.

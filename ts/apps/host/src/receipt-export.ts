@@ -9,17 +9,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
-import {
-  read as readStoredFile,
-  updateState,
-  appendLine,
-  appendStateLine,
-  readLines,
-  readState,
-  stateKind,
-  stateLog,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/kinds";
+import { sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
+import { join as joinPath } from "node:path";
 import {
   receiptSchema,
   receiptStampSchema,
@@ -38,6 +30,8 @@ import { ActionJournal } from "./action-journal.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import type { UpdateFact } from "./update-reader.ts";
+import type { Receipt as UpdateRecordReceipt } from "./update-record.ts";
+import type { readUpdateTimings } from "./update-timings.ts";
 
 const mcpFields = [
   "$session_id",
@@ -54,7 +48,15 @@ const mcpFields = [
   "$mcp_server_build",
 ] as const;
 const eventFields = {
-  app_boot: ["revit_version", "foreign_addin_count", "foreign_addin_years"],
+  app_boot: [
+    "revit_version",
+    "foreign_addin_count",
+    "foreign_addin_years",
+    "boot_to_listen_ms",
+    "claim_ms",
+    "claim_attempts",
+    "post_update",
+  ],
   version_mismatch: ["host_version"],
   host_op: ["op", "origin_class", "ts_only", "outcome", "fault_code", "duration_ms", "status"],
   bridge_queue: ["op", "phase", "queue_depth", "wait_ms"],
@@ -63,7 +65,7 @@ const eventFields = {
   reading_timeout: ["reading_kind", "reading_leg", "elapsed_ms"],
   reading_failure: ["reading_kind", "reading_leg", "fault_code"],
   stream_fault: ["stream_kind", "fault_code", "elapsed_ms"],
-  host_fault: ["route_code", "fault_code", "status"],
+  host_fault: ["route_code", "fault_code", "status", "claim_ms", "claim_attempts"],
   telemetry_dropped: ["producer", "count"],
   refusal_count: ["reason_code", "count"],
   update_outcome: [
@@ -72,6 +74,15 @@ const eventFields = {
     "fault_code",
     "duration_ms",
     "candidate_version",
+    "from_version",
+    "download_ms",
+    "handoff_wait_ms",
+    "install_ms",
+    "package_verification_ms",
+    "file_removal_ms",
+    "file_copy_ms",
+    "host_start_ms",
+    "tray_ready_ms",
     "mode",
     "failed_leg",
     "exit_code",
@@ -146,7 +157,8 @@ const elapsed = (from: string, to: string) => {
   const ms = Date.parse(to) - Date.parse(from);
   return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
 };
-const validVersion = (v: string) => /^(dev|\d{4}|\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?)$/.test(v);
+const validVersion = (v: string) =>
+  v.length <= 128 && /^(dev|\d{4}|\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?)$/.test(v);
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const exception = (code: string, component: string, handled: boolean) => ({
   fault_code: code,
@@ -254,7 +266,8 @@ export function projectReceipt(
       if (
         (c.revitVersion && !validVersion(c.revitVersion)) ||
         (c.hostVersion && !validVersion(c.hostVersion)) ||
-        (c.candidateVersion && !validVersion(c.candidateVersion))
+        (c.candidateVersion && !validVersion(c.candidateVersion)) ||
+        (c.fromVersion && !validVersion(c.fromVersion))
       )
         return null;
       if (
@@ -341,14 +354,11 @@ function stamped(
 export type AgentReportContext = { turnId: string | null; provider: string; model: string | null };
 
 const feedbackSchema = peRoutes["feedback.submit"].body;
-const savedFeedbackKind = stateKind({
-  schema: z.object({ feedback: feedbackSchema }),
-  place: (_id: string) => "Saved feedback",
-  segments: (id: string) => ["feedback", `${id}.json`],
-});
+/** Saved feedback is a `pe.db` `kv` row (ns `feedback`); its receipt names it by this ref. */
+const feedbackRef = (id: string) => `pe.db#feedback/${id}`;
 const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
 const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
-/** One kept agent-feedback JSONL row: the report plus the host's stamps and local joins. */
+/** One kept agent-feedback row: the report plus the host's stamps and local joins. */
 const agentFeedbackRowSchema = agentFeedbackSchema.extend({
   feedbackId: z.uuid(),
   at: z.iso.datetime(),
@@ -362,16 +372,6 @@ const agentFeedbackRowSchema = agentFeedbackSchema.extend({
   harnessModel: z.string().nullable(),
 });
 type AgentFeedbackRow = z.infer<typeof agentFeedbackRowSchema>;
-const agentFeedbackKind = stateLog({
-  schema: agentFeedbackRowSchema,
-  place: () => "Agent feedback",
-  segments: () => ["agent-feedback.jsonl"],
-});
-const deliveryKind = stateKind({
-  schema: z.unknown(),
-  place: () => "Agent feedback delivery",
-  segments: () => ["agent-feedback.delivered"],
-});
 type ProducerStamps = { host: ReceiptStamp | null; web: ReceiptStamp | null };
 
 const DEADLINE_MS = 2000;
@@ -416,6 +416,14 @@ export function createReceiptExport(options: {
   deadlineMs?: number;
 }) {
   const { journal, stamps } = options;
+  // Opened on each use, so a `pe.db` that cannot open fails that use and the next retries.
+  const db = (): PeDb => sharedPeDb(joinPath(options.root.path, "pe.db"));
+  const putKv = (ns: string, key: string, value: unknown, label: string) =>
+    db().write(label, (raw) =>
+      raw
+        .prepare("INSERT INTO kv (ns, key, value) VALUES (?, ?, ?)")
+        .run(ns, key, JSON.stringify(value)),
+    );
   const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
@@ -484,7 +492,7 @@ export function createReceiptExport(options: {
     if (event) enqueue(event);
   });
   /** The one bounded export queue: at 64 pending, an event is dropped and counted, never awaited. */
-  function enqueue(event: ExportEvent, delivered?: () => void) {
+  function enqueue(event: ExportEvent, delivered?: () => Promise<unknown>) {
     if (!send) return;
     if (remotePending === 64) {
       dropped++;
@@ -521,12 +529,13 @@ export function createReceiptExport(options: {
     if (!r || r.body.kind !== "feedback") return null;
     let event: ExportEvent | null;
     try {
-      const file = savedFeedbackKind.in(options.root, id);
-      if (file.path !== r.body.localRef.path)
+      if (feedbackRef(id) !== r.body.localRef.path)
         throw Error("Saved feedback identity does not match its address");
-      const saved = readStoredFile(file);
-      if (saved.kind !== "ok") throw Error("The saved feedback is missing");
-      const { component: ui_component, ...content } = saved.value.feedback;
+      const saved = db()
+        .raw.prepare("SELECT value FROM kv WHERE ns = 'feedback' AND key = ?")
+        .get(id) as { readonly value: string } | undefined;
+      if (!saved) throw Error("The saved feedback is missing");
+      const { component: ui_component, ...content } = feedbackSchema.parse(JSON.parse(saved.value));
       event = projectReceipt(r, { ...content, ui_component });
       if (!event || !send)
         throw Error("Telemetry export is not configured with verified web identity");
@@ -564,11 +573,9 @@ export function createReceiptExport(options: {
     stamp: ReceiptStamp | null = stamps.host,
     source?: { id: string; at: string },
   ) => journal.recordFact(body, join, stamp, source);
-  // Agent feedback is kept in its JSONL first; a delivered id is appended beside it only after
-  // PostHog took the event. Every undelivered row is replayed at the next start under its
-  // feedbackId as the event uuid, so a resend is the same event.
-  const agentFeedbackLog = agentFeedbackKind.in(options.root);
-  const deliveredLog = deliveryKind.in(options.root).path;
+  // Agent feedback is kept in pe.db first (ns `agent-feedback`); its id is marked delivered
+  // (ns `agent-feedback.delivered`) only after PostHog took the event. Every undelivered row is
+  // replayed at the next start under its feedbackId as the event uuid, so a resend is the same event.
   const exportAgentFeedback = (row: AgentFeedbackRow) => {
     const host = stamps.host;
     if (!host || !send) return;
@@ -596,30 +603,32 @@ export function createReceiptExport(options: {
           host,
         );
         enqueue({ ...event, uuid: row.feedbackId }, () =>
-          appendStateLine(deliveredLog, row.feedbackId),
+          putKv(
+            "agent-feedback.delivered",
+            row.feedbackId,
+            new Date().toISOString(),
+            "feedback.delivered",
+          ),
         );
       })(),
     );
   };
   if (stamps.host && send) {
-    const delivered = readState(deliveredLog, (bytes) => {
-      const ids = new Set<string>();
-      const id = z.uuid();
-      let invalid = false;
-      for (const line of bytes.toString("utf8").split("\n")) {
-        if (!line.trim()) continue;
-        const decoded = id.safeParse(line.trim());
-        if (decoded.success) ids.add(decoded.data);
-        else invalid = true;
-      }
-      if (invalid && !ids.size) throw Error("No current-format feedback delivery records");
-      return ids;
-    });
-    const feedback = readLines(agentFeedbackLog);
-    if (feedback.kind === "ok" && delivered.kind !== "unavailable")
-      for (const row of feedback.values)
-        if (!(delivered.kind === "ok" && delivered.value.has(row.feedbackId)))
-          exportAgentFeedback(row);
+    let undelivered: { readonly value: string }[] = [];
+    try {
+      undelivered = db()
+        .raw.prepare(
+          `SELECT value FROM kv WHERE ns = 'agent-feedback' AND key NOT IN
+             (SELECT key FROM kv WHERE ns = 'agent-feedback.delivered') ORDER BY key`,
+        )
+        .all() as unknown as { readonly value: string }[];
+    } catch (error) {
+      local(error);
+    }
+    for (const { value } of undelivered) {
+      const row = agentFeedbackRowSchema.safeParse(JSON.parse(value));
+      if (row.success) exportAgentFeedback(row.data);
+    }
   }
   return {
     journal,
@@ -629,14 +638,13 @@ export function createReceiptExport(options: {
     record,
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
       const id = randomUUID();
-      const file = savedFeedbackKind.in(options.root, id);
-      const { path } = file;
-      updateState(file, (current) => {
-        if (current) throw Error("Feedback ID is already in use");
-        return { feedback };
-      });
+      await putKv("feedback", id, feedback, "feedback.save");
       await record(
-        { kind: "feedback", explicitHumanSubmit: true, localRef: { feedbackId: id, path } },
+        {
+          kind: "feedback",
+          explicitHumanSubmit: true,
+          localRef: { feedbackId: id, path: feedbackRef(id) },
+        },
         undefined,
         webStamp(browserBuild),
       );
@@ -668,7 +676,7 @@ export function createReceiptExport(options: {
         harnessProvider: context?.provider ?? null,
         harnessModel: context?.model ?? null,
       };
-      appendLine(agentFeedbackLog, row);
+      await putKv("agent-feedback", feedbackId, row, "agent-feedback.save");
       exportAgentFeedback(row);
       return { feedbackId };
     },
@@ -883,13 +891,72 @@ export async function acceptNativeProducer(
       : null;
   await exporter.record(fact.body, join, stamp, { id: fact.id, at: fact.at });
 }
-export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
+type UsageCounters = Extract<ReceiptFact, { kind: "usage" }>["counters"];
+/** Measured update phases the field cares about, by the SDK's phase name. */
+const updatePhaseCounters = {
+  download: "downloadMs",
+  "handoff-wait": "handoffWaitMs",
+  "windows-installer": "installMs",
+  "package-verification": "packageVerificationMs",
+  "file-removal": "fileRemovalMs",
+  "file-copy": "fileCopyMs",
+  "host-start": "hostStartMs",
+  "tray-window-ready": "trayReadyMs",
+} as const satisfies Record<string, keyof UsageCounters>;
+const isUpdatePhase = (phase: string): phase is keyof typeof updatePhaseCounters =>
+  Object.hasOwn(updatePhaseCounters, phase);
+
+/** Reads a settled update's saved timing sidecar and the successor's witnesses; `null` when absent. */
+export type UpdateTimingsReader = (
+  receipt: UpdateRecordReceipt,
+) => ReturnType<typeof readUpdateTimings>;
+
+/**
+ * Whole-millisecond durations of a settled update. The successor's saved timings (with its tray
+ * witness) are preferred; the receipt's own published phases stand in when they are absent. Only
+ * `measured` rows count. Timing is best-effort evidence: a missing or malformed sidecar yields
+ * less, never a failure, and never holds the outcome back.
+ */
+async function updateDurations(
+  fact: Extract<UpdateFact, { kind: "settled" }>,
+  readTimings: UpdateTimingsReader | undefined,
+): Promise<UsageCounters> {
+  const counters: Record<string, number> = {};
+  try {
+    const saved = fact.receipt && readTimings ? await readTimings(fact.receipt) : null;
+    for (const row of saved?.timings ?? fact.receipt?.timings?.phases ?? []) {
+      if (row.status !== "measured" || row.durationMs === null || !isUpdatePhase(row.phase))
+        continue;
+      const key = updatePhaseCounters[row.phase];
+      if (counters[key] === undefined && Number.isFinite(row.durationMs) && row.durationMs >= 0)
+        counters[key] = Math.round(row.durationMs);
+    }
+  } catch (error) {
+    console.warn("ts/apps/host/src/receipt-export.ts: update timings unreadable", error);
+  }
+  return {
+    ...counters,
+    ...(fact.elapsedMs === null ? {} : { durationMs: fact.elapsedMs }),
+  };
+}
+
+/** `readTimings` supplies the saved timing sidecar; without it only the receipt's own phases count. */
+export function recordUpdateFact(
+  exporter: ReceiptExporter,
+  fact: UpdateFact,
+  readTimings?: UpdateTimingsReader,
+) {
   exporter.track(
     (async () => {
       const requestId =
         fact.kind === "settled"
           ? fact.requestId
           : await exporter.journal.opaqueId("request", `update-available:${fact.version}`);
+      // A successor rereads the same update id. The first committed emitter/time owns the fact.
+      const existing = (await exporter.journal.read({ kinds: ["usage"], requestId })).find(
+        (r) => r.body.kind === "usage" && r.body.event === "update_outcome",
+      );
+      if (existing) return;
       const body: ReceiptFact = {
         kind: "usage",
         event: "update_outcome",
@@ -903,6 +970,9 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
             : {
                 phase: fact.state === "ok" || fact.state === "warning" ? "finished" : "failed",
                 ...(fact.version ? { candidateVersion: fact.version } : {}),
+                ...(fact.fromVersion && validVersion(fact.fromVersion)
+                  ? { fromVersion: fact.fromVersion }
+                  : {}),
                 outcome:
                   fact.state === "ok"
                     ? "succeeded"
@@ -913,17 +983,13 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
                 mode: fact.automatic ? "automatic" : "manual",
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
                 ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
+                ...(await updateDurations(fact, readTimings)),
               },
       };
-      // A successor rereads the same update id. The first committed emitter/time owns the fact.
-      const existing = (await exporter.journal.read({ kinds: ["usage"], requestId })).find(
-        (r) => r.body.kind === "usage" && r.body.event === "update_outcome",
-      );
-      if (!existing)
-        await exporter.record(body, { requestId }, exporter.stamps.host, {
-          id: requestId,
-          at: new Date().toISOString(),
-        });
+      await exporter.record(body, { requestId }, exporter.stamps.host, {
+        id: requestId,
+        at: new Date().toISOString(),
+      });
     })(),
   );
 }

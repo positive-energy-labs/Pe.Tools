@@ -1,13 +1,5 @@
-import {
-  captureAdmittedHostBindings,
-  focusSelectionSchema,
-  placeField,
-  spellingCodec,
-  type AdmittedFields,
-  type AdmittedRoute,
-  type PlaceFieldTable,
-} from "@pe/agent-contracts";
-import type { HostAdmittedRoute, HostWorkRegistration } from "@pe/agent-contracts";
+import type { HostWorkRegistration } from "@pe/agent-contracts";
+import type { SheetSlotData } from "@pe/agent-contracts/slots";
 import {
   bindWork,
   workCounts,
@@ -38,10 +30,7 @@ import {
   type HistoryMetaRefusalCode,
 } from "@pe/agent-contracts";
 import type { RouteStateSpec } from "@pe/agent-contracts";
-import { INVALID } from "@pe/agent-contracts/page-keys";
-
 import { z } from "zod";
-import type { RouteFingerprint } from "../../agent-contracts/src/route-kernel-admission.ts";
 import type {
   WorkAdmission,
   WorkFeedFailure,
@@ -59,6 +48,8 @@ import type { ActionStatus, StepRef } from "@pe/agent-contracts";
 export interface RouteWorkspaceRegistration extends HostWorkRegistration {
   /** Captured neutral schema; presentation decoding belongs at the host write boundary. */
   readonly historyDetail?: z.ZodType;
+  /** Optional sheet slot metadata for `sheet.plan` / `sheet.apply`. */
+  readonly sheet?: SheetSlotData;
 }
 
 /** One native Save As event: `id` is its lineage identity (lineageId#seq), never the key pair. */
@@ -113,9 +104,6 @@ export interface RouteDocumentStore {
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
-    unreadable: number;
-    /** The store's own names for the unreadable files, so a caller holding a link can match it. */
-    unreadableFiles?: string[];
     truncated: boolean;
   }>;
 }
@@ -227,64 +215,17 @@ export function memoryLanding() {
 /** A Save As refused whole because a successor key already holds Work; typed through to Inventory. */
 export class SaveAsOccupied extends Error {
   readonly code = "save-as.occupied";
-  constructor(readonly routes: readonly string[]) {
+  readonly routes: readonly string[];
+  constructor(routes: readonly string[]) {
     super(`Save As Work destination is occupied for '${routes.join("', '")}'.`);
+    this.routes = routes;
   }
 }
 
 type WorkActor = Extract<ShellTimelineActor, { kind: WorkAuthor }>;
 
-/**
- * An admitted route's Place fields: each declared field's admitted schema, default, owner and the
- * link spelling its declaration recorded (`link`), so the host reads a Pod's links as its page does.
- */
-// ponytail: a Pod field that declares its own codec records no spelling; the host then refuses a
-// link naming it. Carry the codec through admission if a Pod ever needs one.
-/** A field the host has no spelling for: its link text never reads. Its values compare as JSON. */
-const unread = { encode: JSON.stringify, decode: () => INVALID };
-function placeTable(fields: AdmittedFields, schemas: Readonly<Record<string, z.ZodType>>) {
-  return Object.fromEntries(
-    Object.entries(fields).map(([name, field]) => {
-      if (field.role === "selection")
-        return [name, placeField({ schema: focusSelectionSchema, document: true })];
-      const schema = schemas[field.schema];
-      if (!schema) throw Error(`${name} names no admitted schema '${field.schema}'`);
-      const codec = "link" in field && field.link ? spellingCodec(field.link, schema) : unread;
-      return [
-        name,
-        placeField({
-          schema,
-          codec,
-          initial: field.initial,
-          share: field.share,
-          document: field.document,
-        }),
-      ];
-    }),
-  ) satisfies PlaceFieldTable;
-}
-
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
-  readonly #admissionListeners = new Map<string, Set<() => void>>();
-  readonly #admissions = new Map<
-    string,
-    {
-      fingerprint: RouteFingerprint;
-      workRoute: string;
-      readings: import("@pe/agent-contracts").RouteGraphJson["readings"];
-      /** The admitted graph's fields: the host's attention fence reads their agent policy, never a codec. */
-      fields: import("@pe/agent-contracts").AdmittedFields;
-      /** Its Place fields, from the same declaration with the admitted schemas (`canonicalPlace`). */
-      place: import("@pe/agent-contracts").PlaceFieldTable;
-      /** The admitted sheet slot: `sheet.plan` derives Revit writes from it (ADR 0035 rule 3). */
-      sheet: import("@pe/agent-contracts").RouteGraphJson["sheet"];
-      title: string;
-      address: string;
-      ready: Promise<WorkFeedFailure | null>;
-      close(): void;
-    }
-  >();
   // ponytail: serialize this host workspace; use store transactions if parallel writes become necessary.
   #tail = Promise.resolve();
   #lineageBlocked = false;
@@ -321,7 +262,9 @@ export class RouteWorkspace {
     return value;
   }
 
-  constructor(private readonly options: RouteWorkspaceOptions) {
+  private readonly options: RouteWorkspaceOptions;
+  constructor(options: RouteWorkspaceOptions) {
+    this.options = options;
     const limits = options.workHistoryLimits ?? DEFAULT_WORK_HISTORY_LIMITS;
     if (![limits.maxCount, limits.maxBytes].every((n) => Number.isSafeInteger(n) && n >= 0))
       throw Error("Invalid Work history limits");
@@ -357,108 +300,8 @@ export class RouteWorkspace {
     };
   }
 
-  /** Host admission owns Work schemas. No browser body or schema crosses the wire. */
-  registerAdmitted(route: AdmittedRoute | HostAdmittedRoute): {
-    ready: Promise<WorkFeedFailure | null>;
-    close(): void;
-  } {
-    const receipt = captureAdmittedHostBindings(route);
-    const bindings = receipt.bindings;
-    const work = route.data.work;
-    if (!work) {
-      receipt.deactivate();
-      throw Error("Route declares no Work");
-    }
-    // Presenters never install a second registry.
-    // Their feeds carry the fingerprint captured in their verified link evidence.
-    if (work.route !== route.data.key) {
-      receipt.deactivate();
-      return { ready: Promise.resolve(null), close() {} };
-    }
-    if (!work.schema) throw Error("Work owner has no schema");
-    const prior = this.#admissions.get(route.data.key);
-    if (prior?.fingerprint === route.workFingerprint) {
-      receipt.deactivate();
-      return { ready: prior.ready, close() {} };
-    }
-    // Built before anything registers: a table that cannot build leaves no half-admitted route.
-    const place = placeTable(route.data.fields, bindings.schemas);
-    prior?.close();
-    const spec: RouteStateSpec<z.ZodType> =
-      "workState" in bindings && bindings.workState
-        ? bindings.workState
-        : {
-            route: work.route,
-            title: route.data.name,
-            description: route.data.directory.summary,
-            schema: bindings.schemas[work.schema]!,
-            schemaVersion: work.version,
-          };
-    let remove: () => void;
-    try {
-      remove = this.register({
-        spec,
-        ...(route.data.historyDetail && {
-          historyDetail: bindings.schemas[route.data.historyDetail]!,
-        }),
-        ...("admit" in bindings ? { admit: bindings.admit } : {}),
-      });
-    } catch (error) {
-      receipt.deactivate();
-      throw error;
-    }
-    const ready: Promise<WorkFeedFailure | null> = this.ready
-      .then(() => this.#retireRoutes([spec]))
-      .then(() => null);
-    const record = {
-      fingerprint: route.workFingerprint,
-      workRoute: work.route,
-      readings: route.data.readings,
-      fields: route.data.fields,
-      place,
-      sheet: route.data.sheet,
-      title: route.data.name,
-      address: route.data.address,
-      ready,
-      close: () => {
-        if (this.#admissions.get(route.data.key) !== record) return;
-        this.#admissions.delete(route.data.key);
-        remove();
-        receipt.deactivate();
-        this.#admissionChanged(route.data.key);
-      },
-    };
-    this.#admissions.set(route.data.key, record);
-    this.#admissionChanged(route.data.key);
-    return record;
-  }
-
-  #admissionChanged(routeKey: string) {
-    // Replacement is synchronous; observers see the replacement, not an intermediate removal.
-    queueMicrotask(() => {
-      for (const notify of this.#admissionListeners.get(routeKey) ?? []) notify();
-    });
-  }
-
-  observeAdmission(routeKey: string, notify: () => void): () => void {
-    const listeners = this.#admissionListeners.get(routeKey) ?? new Set();
-    this.#admissionListeners.set(routeKey, listeners);
-    listeners.add(notify);
-    return () => {
-      listeners.delete(notify);
-      if (!listeners.size) this.#admissionListeners.delete(routeKey);
-    };
-  }
-
-  /**
-   * Read-only projection of the live admissions, the one registration owner: identity, name,
-   * address and agent policy (ADR 0030 rule 10). Withdrawal removes the row; nothing is cached.
-   */
   admittedRoutes(): import("@pe/agent-contracts").AdmittedView[] {
-    return [...this.#admissions].map(([key, { title, address, fields, place, workRoute }]) => {
-      const work = this.#registry.get(workRoute)?.spec;
-      return { key, title, address, fields, place, ...(work ? { work } : {}) };
-    });
+    return [];
   }
 
   /** The Work spec registered for a route: a door every route shares (the sheet pair) resolves its owner here. */
@@ -466,53 +309,17 @@ export class RouteWorkspace {
     return this.#registry.get(workRoute)?.spec;
   }
 
-  /** The sheet slot of the admitted route that owns this Work, if it declares one. */
-  sheet(workRoute: string): import("@pe/agent-contracts").RouteGraphJson["sheet"] {
-    return [...this.#admissions.values()].find((value) => value.workRoute === workRoute)?.sheet;
+  /** The sheet slot of the route that owns this Work, if it declares one. */
+  sheet(workRoute: string): SheetSlotData | undefined {
+    return this.#registry.get(workRoute)?.sheet;
   }
 
-  requiresAdmission(workRoute: string): boolean {
-    return [...this.#admissions.values()].some((value) => value.workRoute === workRoute);
+  requiresAdmission(_workRoute: string): boolean {
+    return false;
   }
 
-  /** Check host admission before acquiring either snapshot or ack feed. */
-  async admitFeed(key: WorkKey, admission: WorkAdmission): Promise<WorkFeedFailure | null> {
-    const registered = this.#admissions.get(admission.routeKey);
-    if (!registered)
-      return {
-        kind: "failed",
-        code: "WorkRouteUnregistered",
-        message: "Host has not admitted this route",
-      };
-    // Compare the exact fingerprint envelope, source plus digest. A builtin-closure fingerprint
-    // never matches pod-bytes, even when their digest text is identical.
-    if (registered.fingerprint !== admission.fingerprint)
-      return {
-        kind: "registration-mismatch",
-        routeKey: admission.routeKey,
-        expected: registered.fingerprint,
-        received: admission.fingerprint,
-      };
-    const reading = admission.reading ? registered.readings[admission.reading] : undefined;
-    const workRoute = admission.reading
-      ? reading?.kind === "work"
-        ? reading.route
-        : null
-      : registered.workRoute;
-    if (key.route !== workRoute)
-      return {
-        kind: "failed",
-        code: "WorkRouteMismatch",
-        message: "Work belongs to another route",
-      };
-    const failure = await registered.ready;
-    if (this.#admissions.get(admission.routeKey) !== registered)
-      return {
-        kind: "failed",
-        code: "WorkRegistrationRetired",
-        message: "Host admission retired during acquisition; reload this tab",
-      };
-    return failure;
+  async admitFeed(_key: WorkKey, _admission: WorkAdmission): Promise<WorkFeedFailure | null> {
+    return null;
   }
 
   settingsOwners(works: readonly WorkKey[]): readonly string[] {
@@ -539,7 +346,6 @@ export class RouteWorkspace {
         return {
           works: [],
           unreadable: 0,
-          unreadableFiles: [],
           truncated: false,
           available: false,
         };
@@ -600,8 +406,7 @@ export class RouteWorkspace {
       ).flat();
       return {
         works,
-        unreadable: census.unreadable + invalidIdentities,
-        unreadableFiles: census.unreadableFiles ?? [],
+        unreadable: invalidIdentities,
         truncated: census.truncated,
         available: true,
       };
@@ -1596,7 +1401,7 @@ export class RouteWorkspace {
       await this.ready;
       const store = this.#store;
       const saved = await store.listState?.();
-      if (saved?.truncated || saved?.unreadable)
+      if (saved?.truncated)
         throw Error(
           "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
         );

@@ -3,10 +3,10 @@ import { requireHostMount } from "./command-registry.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Context, Deferred, Effect, Layer, Schedule } from "effect";
+import { Clock, Context, Deferred, Effect, Exit, Layer, Schedule } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
@@ -23,6 +23,8 @@ import {
   type ServiceHostHandle,
 } from "@pe/host-contracts/pe-service-host";
 import { hostOwnership, type HostOwnership } from "./host-ownership.ts";
+import { trayExecutable } from "./installed-tray.ts";
+import { ListenedAt, type ClaimTelemetry } from "./claim-telemetry.ts";
 import { runtimeOwnerRejection, trayOwnerArguments } from "@pe/host-contracts/service-identity";
 import { currentCaller, writeTerminalContext } from "./control.ts";
 
@@ -294,8 +296,15 @@ export class HostLifecycle extends Context.Service<
   {
     readonly latch: Deferred.Deferred<void>;
     readonly handle: Deferred.Deferred<ServiceHostHandle>;
-    readonly onBound?: (port: number) => void;
+    readonly onBound?: (port: number, claim: ClaimTelemetry) => void;
+    /**
+     * Records a refused claim before the host dies. `ServiceFileLive` bounds it and swallows its
+     * failure, so shutdown never waits on telemetry.
+     */
+    readonly onClaimRefused?: (reason: string, claim: ClaimTelemetry) => Promise<void>;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
+    /** When mounted inside T3 (`T3PluginHost`), asks the outer host server process to shut down. */
+    readonly requestShutdown?: () => void;
   }
 >()("pe/HostLifecycle") {}
 
@@ -359,12 +368,20 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
  * A10 discovery is file-based), and on `HostLifecycle` to publish the claim handle for the shutdown
  * route. A source host can wait out another supervisor's startup lease.
  */
-export const ServiceFileLive = Layer.effectDiscard(
+/**
+ * Acquires the SDK service claim for `port` inside the current Scope, writes the exact
+ * `schemaVersion 3` service receipt file, restores env vars on release, starts the installed tray
+ * when configured, and resolves `HostLifecycle.handle`.
+ * Shared verbatim by both standalone `ServiceFileLive` and the T3 server plugin `onListening`.
+ */
+export const acquireHostServiceClaim = (port: number) =>
   Effect.gen(function* () {
-    const server = yield* HttpServer.HttpServer;
-    const { handle: handleDeferred, startTray, onBound } = yield* HostLifecycle;
-    const address = server.address;
-    const port = address._tag === "UnixPathAddress" ? 0 : address.port;
+    const { handle: handleDeferred, startTray, onBound, onClaimRefused } = yield* HostLifecycle;
+    // The bind time is captured when the listener binds, before the routes build. Uptime now is
+    // only the fallback for graphs that provide no server layer (standalone unit tests).
+    const listenedAt = yield* Effect.serviceOption(ListenedAt);
+    const bootToListenMs =
+      listenedAt._tag === "Some" ? listenedAt.value.ms : Math.round(process.uptime() * 1000);
     const appBase = hostOwnership.rootPath;
     // Both variables describe a host that is RUNNING — a spawned child reads them to call back
     // into this process. They become lies the moment the claim releases, so they are scoped to it
@@ -405,8 +422,20 @@ export const ServiceFileLive = Layer.effectDiscard(
           return yield* Effect.die(new Error(`Dev host service claim refused: ${rejection}`));
       }
     }
+    const claimStartedAt = yield* Clock.currentTimeMillis;
+    let claimAttempts = 0;
+    const measuredClaim = Effect.gen(function* () {
+      return {
+        bootToListenMs,
+        claimMs: Math.max(0, (yield* Clock.currentTimeMillis) - claimStartedAt),
+        claimAttempts: Math.max(1, claimAttempts),
+      } satisfies ClaimTelemetry;
+    });
     const acquireClaim = Effect.acquireRelease(
-      Effect.promise(() => claimServiceHost(appBase, buildHostDescriptor(port))).pipe(
+      Effect.promise(() => {
+        claimAttempts++;
+        return claimServiceHost(appBase, buildHostDescriptor(port));
+      }).pipe(
         Effect.flatMap((result) =>
           result.claimed ? Effect.succeed(result.handle) : Effect.fail(result.reason),
         ),
@@ -438,10 +467,19 @@ export const ServiceFileLive = Layer.effectDiscard(
       Effect.catch((reason) =>
         Effect.sync(() => console.error(`pe-host service claim refused: ${reason}`)).pipe(
           // The refusal reaches host.log.txt before the unwind starts the finalizers.
+          Effect.andThen(measuredClaim),
+          // The fault is evidence, never a gate: bounded and swallowed so the die below is prompt.
+          Effect.flatMap((claim) =>
+            Effect.tryPromise({
+              try: async () => onClaimRefused?.(reason, claim),
+              catch: String,
+            }).pipe(Effect.timeout("2 seconds"), Effect.ignore),
+          ),
           Effect.andThen(Effect.die(new Error(`host service claim refused: ${reason}`))),
         ),
       ),
     );
+    const claim = yield* measuredClaim;
     // The owner's terminal context belongs to the claim holder alone: written after the claim,
     // removed with it. A host that loses the claim never touches the holder's file.
     yield* Effect.acquireRelease(
@@ -462,13 +500,22 @@ export const ServiceFileLive = Layer.effectDiscard(
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
-    onBound?.(port);
+    onBound?.(port, claim);
     if (hostOwnership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),
         (dispose) => Effect.promise(dispose),
       );
     yield* Deferred.succeed(handleDeferred, handle);
+    return handle;
+  });
+
+export const ServiceFileLive = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const server = yield* HttpServer.HttpServer;
+    const address = server.address;
+    const port = address._tag === "UnixPathAddress" ? 0 : address.port;
+    yield* acquireHostServiceClaim(port);
   }),
 );
 
@@ -486,9 +533,14 @@ export const adminShutdownRoute = HttpRouter.add(
     return Effect.gen(function* () {
       if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-      const { latch } = yield* HostLifecycle;
+      const { latch, requestShutdown } = yield* HostLifecycle;
 
-      yield* Effect.forkDetach(Deferred.succeed(latch, undefined));
+      yield* Effect.forkDetach(
+        Deferred.succeed(latch, undefined).pipe(
+          Effect.andThen(Effect.yieldNow),
+          Effect.andThen(Effect.sync(() => requestShutdown?.())),
+        ),
+      );
       return yield* Response.json({ shuttingDown: true, lane: hostOwnership.lane });
     });
   },
@@ -514,17 +566,7 @@ export async function openWindow(port: number): Promise<void> {
   )
     throw Error("Window page is not this local frontend.");
   await response.body?.cancel();
-  const executable =
-    hostOwnership.lane === "installed"
-      ? join(dirname(hostOwnership.executablePath), "tray", "Pe.Host.Tray.exe")
-      : join(
-          hostOwnership.sourceRoot!,
-          ".artifacts",
-          "build",
-          "Pe.Host.Tray",
-          "Debug.R25",
-          "Pe.Host.Tray.exe",
-        );
+  const executable = trayExecutable();
   if (!existsSync(executable)) throw Error("Native PWA launcher is not built for this runtime.");
   await execHostFile(
     executable,
@@ -544,7 +586,13 @@ export const adminWindowRoute = HttpRouter.add(
     return Effect.gen(function* () {
       if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-      const handle = yield* Deferred.await((yield* HostLifecycle).handle);
+      const polled = yield* Deferred.poll((yield* HostLifecycle).handle);
+      if (polled._tag === "None")
+        return yield* Response.json({ error: "Host service claim is not ready." }, { status: 503 });
+      const handleExit = yield* Effect.exit(polled.value);
+      if (!Exit.isSuccess(handleExit))
+        return yield* Response.json({ error: "Host service claim failed." }, { status: 503 });
+      const handle = handleExit.value;
       const opened = yield* Effect.tryPromise(() => openWindow(handle.serviceFile.port)).pipe(
         Effect.map(() => true),
         Effect.catch(() => Effect.succeed(false)),

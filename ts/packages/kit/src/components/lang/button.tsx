@@ -240,23 +240,5 @@ function GlyphOf({ icon: Glyph }: { icon: LucideIcon }) {
   return <Glyph strokeWidth={1.75} aria-hidden />;
 }
 
-/** A labelled lane of buttons; blast radius is a label, never a hue. */
-export function ActionGroup({
-  title,
-  radius,
-  children,
-}: {
-  title: string;
-  radius?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div>
-      <div className="mb-1.5 flex items-baseline gap-1.5 border-b border-line pb-[3px]">
-        <span className="t-small t-upper text-ink">{title}</span>
-        {radius != null ? <span className="t-small face-mono text-ink-2">{radius}</span> : null}
-      </div>
-      <div className="flex flex-wrap items-start gap-1.5">{children}</div>
-    </div>
-  );
-}
+export * from "./button-group";
+export * from "../anatomy/press-content";

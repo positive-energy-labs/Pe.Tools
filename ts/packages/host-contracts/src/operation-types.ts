@@ -3,7 +3,7 @@ import {
   hostRuntimeAssemblyDataSchema,
   type HostOperationDefinition,
 } from "./contracts/index.ts";
-import { hostOpKeys, type HostOps } from "./generated/host-ops.generated.ts";
+import { hostOpKeys, type HostOps } from "../generated/host-ops.generated.ts";
 import { Schema } from "effect";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 
@@ -57,7 +57,6 @@ export const apsTokenResultSchema = Schema.Struct({
   accessToken: Schema.String,
   expiresAtUtc: Schema.String,
   flowKind: apsAuthFlowKindSchema,
-  refreshToken: Schema.optional(Schema.NullOr(Schema.String)),
   scopeProfile: apsScopeProfileSchema,
 });
 export type ApsTokenResult = Schema.Schema.Type<typeof apsTokenResultSchema>;
@@ -709,6 +708,7 @@ export const builtinLocalSchemas = {
     response: apsPersistedTokenStatusSchema,
   },
   "aps.auth.logout": {
+    request: Schema.Struct({}),
     response: apsLogoutResultSchema,
   },
   "aps.auth.status": {

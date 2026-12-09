@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { hostOpCatalog } from "../src/generated/host-catalog.generated.ts";
-import type { RevitDetailSpaceScene } from "../src/generated/host-ops.generated.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
+import type { RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 
 test("scene receipt and full artifact have separate generated contracts", () => {
   const operation = hostOpCatalog.find((entry) => entry.key === "revit.detail.space-scene")!;

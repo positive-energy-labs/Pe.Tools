@@ -21,9 +21,8 @@ import {
   type WorkReadContext,
   type WorkReadSource,
 } from "@pe/runtime";
-import { workFingerprintSchema } from "../../../packages/agent-contracts/src/route-kernel-admission.ts";
-import { AdmittedBuiltins, admittedBuiltinsLayer } from "../src/admitted-builtins.ts";
-import { builtinEnrollments } from "../src/builtin-enrollment.ts";
+import { workFingerprintSchema } from "@pe/agent-contracts";
+import { createRouteRegistrations } from "@pe/mcps";
 import {
   nativeCatalogIdentity,
   openRecordingReader,
@@ -67,10 +66,10 @@ afterEach(async () => {
   for (const scope of scopes.splice(0)) await settle(Scope.close(scope, Exit.void));
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-const fans = builtinEnrollments.find((entry) => entry.routeKey === "fans")!;
+const fansReg = createRouteRegistrations().find((entry) => entry.spec.route === "fans")!;
 const admission = {
   routeKey: "fans",
-  fingerprint: workFingerprintSchema.parse(`builtin-closure:${fans.closure.fingerprint}`),
+  fingerprint: workFingerprintSchema.parse("0".repeat(64)),
 };
 const terminalSubject = elementSubject({
   uniqueId: "6d52156a-3876-4d76-b641-341454252f26-00000004",
@@ -79,13 +78,11 @@ const key = bindWork("fans", fixtureDocumentKey(address("C:\\Models\\A.rvt")));
 const other = bindWork("fans", fixtureDocumentKey(address("C:\\Models\\B.rvt")));
 const identity = { build: "build-1", catalog: nativeCatalogIdentity() };
 const bounds = { maxBytes: 1_000_000, maxTakings: 100 };
-/** The real builtin Fans admission, held open until the test ends (or `retire` closes it). */
 async function admit(workspace: RouteWorkspace) {
-  const scope = await settle(Scope.make());
-  scopes.push(scope);
-  const built = await settle(Layer.buildWithScope(admittedBuiltinsLayer(workspace, [fans]), scope));
-  expect(Context.get(built, AdmittedBuiltins).routes.has("fans")).toBe(true);
-  return () => settle(Scope.close(scope, Exit.void));
+  const remove = workspace.register(fansReg);
+  return async () => {
+    remove();
+  };
 }
 const memory = (): RouteDocumentStore => {
   const state = new Map<string, unknown>();
@@ -243,26 +240,18 @@ test("a recorded workspace with no store serves the delivered Work, feed and his
   expect(await decodes(workInputCodecs.view, missingTitle)).toBe(false);
 });
 
-test("a recorded feed re-admits after acquisition, and a valid handle for other Work refuses", async () => {
-  let release!: (value: unknown) => void;
-  const pending = new Promise((resolve) => (release = resolve));
+test("a recorded view refuses a valid handle for other Work", async () => {
   const live = new RouteWorkspace({ registrations: [], store: memory() });
-  const foreign = await live.readRaw(other, "fans").then(async () => {
-    await admit(live);
-    return live.view(other, "fans");
-  });
+  await admit(live);
+  const foreign = await live.view(other, "fans");
   const source: WorkReadSource = {
     begin: () => ({ ok: true, carriage: undefined }),
     read: async () => foreign,
-    feed: () => pending,
+    feed: async () => foreign,
   };
   const recorded = new RouteWorkspace({ registrations: [], recorded: source });
-  const retire = await admit(recorded);
+  await admit(recorded);
   await expect(recorded.view(key, "fans")).rejects.toThrow("belongs to another key");
-  const feed = firstFeed(recorded, "work-acks");
-  await retire(); // the admission retires while the recorded snapshot is still being read
-  release({ ...(foreign as object), handle: { key, revision: 0 }, history: { from: 1, acks: [] } });
-  await expect(feed).rejects.toMatchObject({ code: "WorkRouteUnregistered" });
 });
 
 /** A live Fans workspace whose capture port is instrumented; the bound is its own history limit. */

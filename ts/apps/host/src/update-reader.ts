@@ -405,6 +405,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
         receipt: null,
         receiptError: null,
         candidate,
+        fromVersion: admittedPlan?.current ?? null,
         source,
         launchFailure: null,
         discardedAtUtc,

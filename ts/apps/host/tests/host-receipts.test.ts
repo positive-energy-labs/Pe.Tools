@@ -9,7 +9,7 @@ import { Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { ReceiptStamp } from "@pe/agent-contracts";
-import { ActionJournalService, HostLogService } from "../src/receipt-services.ts";
+import { ActionJournalService, HostFactsService } from "../src/receipt-services.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -28,7 +28,7 @@ const stamp = (component: ReceiptStamp["component"]): ReceiptStamp => ({
 const runtime = <A>(
   dir: string,
   admitted: ReceiptStamp | null,
-  program: Effect.Effect<A, never, ActionJournalService | HostLogService>,
+  program: Effect.Effect<A, never, ActionJournalService | HostFactsService>,
 ) =>
   settle(
     Effect.scoped(program).pipe(
@@ -45,7 +45,7 @@ test("each runtime scope owns its journal; the log mirrors commits in order and 
     host,
     Effect.gen(function* () {
       const journal = yield* ActionJournalService;
-      const log = yield* HostLogService;
+      const log = yield* HostFactsService;
       yield* Effect.promise(() => journal.recordQueue("test.a", "a", "s", "queued", 1));
       yield* Effect.promise(() => journal.recordQueue("test.b", "b", "s", "queued", 2));
       return { journal, entries: log.read(0).entries.map(({ event }) => event) };
@@ -64,7 +64,7 @@ test("each runtime scope owns its journal; the log mirrors commits in order and 
     null,
     Effect.gen(function* () {
       const journal = yield* ActionJournalService;
-      const log = yield* HostLogService;
+      const log = yield* HostFactsService;
       return {
         journal,
         stamps: (yield* Effect.promise(() => journal.read({ kinds: ["queue"] }))).map(
@@ -101,7 +101,7 @@ test("journal facts and their mirrored log entries take the runtime Clock; advan
     Effect.scoped(
       Effect.gen(function* () {
         const journal = yield* ActionJournalService;
-        const log = yield* HostLogService;
+        const log = yield* HostFactsService;
         yield* TestClock.setTime(Date.parse(first));
         yield* Effect.promise(() => journal.recordQueue("test.a", "a", "s", "queued", 1));
         yield* TestClock.adjust("1 hour");

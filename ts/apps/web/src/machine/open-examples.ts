@@ -92,7 +92,7 @@ const SHELL = doc("project-a Shell.rvt", "C:\\Models\\project-a Shell.rvt", {
 });
 
 /** A checkout Revit this checkout's dev session controls, hot reload, one unsaved cloud model. */
-export const CHECKOUT_HOT = {
+const CHECKOUT_HOT = {
   whose: "you",
   row: {
     case: "controlled-active",
@@ -142,7 +142,7 @@ export const CHECKOUT_HOT = {
 } satisfies MachineSession;
 
 /** A Revit someone started from its icon: observed, addressed by pid, documents from doc list. */
-export const OBSERVED_ICON: MachineSession = {
+const OBSERVED_ICON: MachineSession = {
   whose: "you",
   row: {
     case: "observed-active",
@@ -175,7 +175,7 @@ export const OBSERVED_ICON: MachineSession = {
 };
 
 /** A background Revit with add-ins quarantined, still inside its startup window. */
-export const BACKGROUND_BOOTING: MachineSession = {
+const BACKGROUND_BOOTING: MachineSession = {
   whose: "you",
   row: {
     case: "controlled-pending",
@@ -335,21 +335,11 @@ const base = (over: Partial<Machine> = {}): Machine => ({
     planLeg: read,
     receiptLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
   },
-  share: {
-    allowRemoteAdministration: true,
-    desired: "off",
-    state: "off",
-    url: "https://office-pc.tail1234.ts.net",
-    refusal: null,
-    callers: [],
-    refused: [],
-  },
   legs: {
     sessions: read,
     attachments: read,
     host: read,
     years: read,
-    share: read,
   },
   ...over,
 });
@@ -657,5 +647,3 @@ export const MACHINE_SEEDS = {
     base({ revit: { years: [2024, 2025, 2026], sessions: [], unclassifiedAttachments: [] } }),
   ),
 } satisfies Record<string, Reading<Machine>>;
-
-export type MachineSeed = keyof typeof MACHINE_SEEDS;

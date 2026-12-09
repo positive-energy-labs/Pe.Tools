@@ -222,7 +222,7 @@ export type PopoverContentProps = Omit<Primitive.Popup.Props, "className"> &
 
 type Side = NonNullable<FloatingPosition["side"]>;
 /** Choosing a separating half-plane keeps any popup size off an exterior subject. */
-export function sideAwayFrom(anchor: DOMRect, subject: DOMRect): Side {
+function sideAwayFrom(anchor: DOMRect, subject: DOMRect): Side {
   const gaps = [
     anchor.top - subject.bottom,
     subject.top - anchor.bottom,

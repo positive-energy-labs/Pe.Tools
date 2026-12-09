@@ -1,11 +1,6 @@
 import { memoryLanding } from "../src/route-workspace.ts";
 import { bindWork, workWriteAckSchema } from "@pe/agent-contracts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
-import {
-  observeResources,
-  resourceResponse,
-  updateResourceSubscriptions,
-} from "../src/resource-stream.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { isDeepStrictEqual } from "node:util";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -288,126 +283,6 @@ test("stale Work edits never reach semantic admission; success returns its lande
 });
 
 // Command recovery and durable results belong to ActionJournal, exercised in host command-dependencies.test.ts.
-
-test("resource stream publishes absent Work, an applied revision, and ends on abort", async () => {
-  const module = workspace(memoryStore().store);
-  const abort = new AbortController();
-  const observe = observeResources(module);
-  const url = "http://host/pe/resources?connection=work-bootstrap";
-  const response = resourceResponse(new Request(url, { signal: abort.signal }), observe);
-  const reader = response.body!.getReader();
-  expect(new TextDecoder().decode((await reader.read()).value)).toBe(": open\n\n");
-  const add = () =>
-    updateResourceSubscriptions(
-      new Request(url, {
-        method: "POST",
-        body: JSON.stringify({ add: [{ kind: "work", ...documentA }], remove: [] }),
-      }),
-      observe,
-    );
-  expect((await add()).status).toBe(200);
-  expect(await readSse(reader)).toMatchObject({ kind: "snapshot", value: null });
-  await bind(module).apply("human", [{ path: ["values", "sse"], value: "landed" }], 0);
-  expect(await readSse(reader)).toMatchObject({
-    kind: "snapshot",
-    value: { revision: 1, doc: { values: { sse: "landed" } } },
-  });
-  abort.abort();
-  await expect(reader.read()).rejects.toThrow("closed");
-  expect((await add()).status).toBe(409);
-});
-
-function acksStream(module: RouteWorkspace, signal?: AbortSignal) {
-  const url = `http://host/pe/resources?${new URLSearchParams({ keys: JSON.stringify([{ kind: "work-acks", work: documentA }]) })}`;
-  const reader = resourceResponse(
-    new Request(url, { signal }),
-    observeResources(module),
-  ).body!.getReader();
-  return reader;
-}
-
-test("accepted writes reach a stream subscriber with the host's stamps; a Pea write is a distinct author", async () => {
-  const module = workspace(memoryStore().store);
-  const abort = new AbortController();
-  const reader = acksStream(module, abort.signal);
-  const write = bind(module);
-  await write.apply("human", [{ path: ["values", "a"], value: "1" }], 0);
-  await write.apply("pea", [{ path: ["values", "a"], value: "2" }], 1);
-  const first = await readSse(reader);
-  const second = await readSse(reader);
-  expect(first).toMatchObject({
-    kind: "event",
-    value: {
-      by: "human",
-      base: 0,
-      revision: 1,
-      // Keyed Work history retains the entry footprint, including insertion/deletion.
-      patches: [{ path: ["values", "a"], value: "1" }],
-      inverse: [{ path: ["values", "a"] }],
-    },
-  });
-  expect(second).toMatchObject({
-    kind: "event",
-    value: { by: "pea", press: null, base: 1, revision: 2 },
-  });
-  abort.abort();
-});
-
-test("a resubscription replays durable history beyond 100 accepted writes", async () => {
-  const module = workspace(memoryStore().store);
-  const write = bind(module);
-  for (let revision = 0; revision < 3; revision++)
-    await write.apply("pea", [{ path: ["count"], value: revision + 1 }], revision);
-  const replay = acksStream(module);
-  const revisions = [];
-  for (let i = 0; i < 3; i++) revisions.push((await readSse(replay)).value as { revision: number });
-  expect(revisions.map((value) => value.revision)).toEqual([1, 2, 3]);
-  await replay.cancel();
-
-  // Durable replay keeps the beginning even after more than 100 writes.
-  for (let revision = 3; revision < 130; revision++)
-    await write.apply("pea", [{ path: ["count"], value: revision + 1 }], revision);
-  const late = acksStream(module);
-  const first = (await readSse(late)).value as { revision: number; base: number };
-  expect(first).toMatchObject({ base: 0, revision: 1 });
-  await late.cancel();
-});
-
-test("a tail that overflows says gap with the count it dropped, then delivers what it kept", async () => {
-  const module = workspace(memoryStore().store);
-  const write = bind(module);
-  for (let revision = 0; revision < 5; revision++)
-    await write.apply("pea", [{ path: ["count"], value: revision + 1 }], revision);
-  const url = `http://host/pe/resources?${new URLSearchParams({ keys: JSON.stringify([{ kind: "work-acks", work: documentA }]) })}`;
-  const reader = resourceResponse(new Request(url), observeResources(module), {
-    frameBytes: 1 << 20,
-    worldEvents: 64,
-    workAckEvents: 2,
-    stallMs: 10_000,
-    logFrames: 8,
-  }).body!.getReader();
-  await module.view(documentA, documentA.route); // let durable hydration fill the mailbox
-  expect(await readSse(reader)).toMatchObject({ kind: "gap", dropped: 3 });
-  const kept = [(await readSse(reader)).value, (await readSse(reader)).value] as {
-    revision: number;
-  }[];
-  expect(kept.map((value) => value.revision)).toEqual([4, 5]);
-  await reader.cancel();
-});
-
-async function readSse(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<Record<string, unknown>> {
-  const { value, done } = await reader.read();
-  if (done || !value) throw new Error("Expected an SSE frame.");
-  const data = new TextDecoder()
-    .decode(value)
-    .split("\n")
-    .find((line) => line.startsWith("data: "))
-    ?.slice(6);
-  if (!data) throw new Error("Expected SSE data.");
-  return JSON.parse(data) as Record<string, unknown>;
-}
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -772,17 +647,6 @@ test("caller seeds, edits and trusted publication cannot forge invalid cells", a
     });
     expect(await routes.publish(documentA, "test-route", [patch], 0)).toMatchObject({ ok: false });
   }
-});
-
-test("typed caller cell patches admit a value without by and refuse host metadata", () => {
-  type Patch = import("../../agent-contracts/src/route-kernel-bodies.ts").WorkPatch<
-    typeof cellSpec.schema
-  >;
-  const patch = { path: ["esp", "a", "edit"], value: { value: { inWg: 1 } } } satisfies Patch;
-  // @ts-expect-error Caller patches cannot choose the host stamp.
-  const forged: Patch = { path: ["esp", "a", "edit"], value: { value: { inWg: 1 }, by: "human" } };
-  expect(patch.value).not.toHaveProperty("by");
-  expect(forged.value).toHaveProperty("by");
 });
 
 test("old Work reports the format error once without listing its staged data", async () => {

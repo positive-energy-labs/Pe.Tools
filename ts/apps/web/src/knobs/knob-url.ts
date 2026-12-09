@@ -1,5 +1,5 @@
 import { replayKnobs, serializeKnobs } from "@pe/web-kernel/knobs/knobs";
-import { browserAddress, replaceStartupAddress } from "#/route/address-transport";
+import { browserAddress, replaceStartupAddress } from "#/route/url";
 
 const knobParam = "knobs";
 

@@ -25,14 +25,6 @@ public static class FamilyParameterParameterInfo {
     // }
 
     /// <summary>
-    ///     Gets the type/instance designation as a string ("Type" or "Instance")
-    /// </summary>
-    /// <param name="param">The family parameter</param>
-    /// <returns>"Instance" if the parameter is an instance parameter, "Type" otherwise</returns>
-    public static string GetTypeInstanceDesignation(this FamilyParameter param) =>
-        param.IsInstance ? "Instance" : "Type";
-
-    /// <summary>
     ///     Alias for Definition.Name, simply a convenience method to get the parameter name with less verbosity
     /// </summary>
     /// <param name="param">The family parameter</param>

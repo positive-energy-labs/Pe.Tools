@@ -25,10 +25,8 @@
     "./diagnostic-redaction": "./src/diagnostic-redaction.ts",
     "./pea-session": "./src/pea-session.ts",
     "./route": "./src/route.ts",
-    "./route-kernel-codecs": {
-      "types": "./src/route-kernel-codecs.ts",
-      "import": "./src/route-kernel-codecs.ts"
-    },
+    "./route-manifest": "./src/route-manifest.ts",
+    "./route-types": "./src/route-types.ts",
     "./subject-ref": {
       "types": "./src/subject-ref.ts",
       "import": "./src/subject-ref.ts"
@@ -58,9 +56,6 @@
     "./setting-owners": "./src/setting-owners.ts",
     "./draft": "./src/draft.ts",
     "./slots/sheet": "./src/slots/sheet.ts",
-    "./route-kernel-data": "./src/route-kernel-data.ts",
-    "./route-kernel-bodies": "./src/route-kernel-bodies.ts",
-    "./route-kernel-page": "./src/route-kernel-page.ts",
     "./command-handle": "./src/command-handle.ts",
     "./list-search": "./src/list-search.ts",
     "./page-keys": "./src/page-keys.ts",
@@ -71,7 +66,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "vp pack",
+    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
     "test": "vp test",
     "check": "vp check",

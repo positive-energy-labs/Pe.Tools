@@ -7,7 +7,7 @@ import "./lang.css";
 import { TooltipHint } from "./tooltip";
 import { teachText, useTeach } from "./use-teach";
 
-export const switcherRecipe = tv({
+const switcherRecipe = tv({
   slots: {
     base: "dl-control inline-flex max-w-full shrink-0 items-stretch overflow-hidden",
     // A squeezed switcher ellipsizes its options; the frame's overflow-hidden alone clipped

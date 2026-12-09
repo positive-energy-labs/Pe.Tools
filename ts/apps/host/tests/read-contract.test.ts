@@ -100,13 +100,6 @@ test("declared reads are served by the host with their original schemas", () => 
   }
   const axes = Object.fromEntries(handles.map((h) => [h.key, h.axes]));
   // Joined, not the one hand constant: a read that walks the model no longer says Cheap Metadata.
-  expect(axes["chat.context"]).toEqual({
-    subject: "None",
-    touches: ["Metadata"],
-    effect: "Read",
-    cost: "Cheap",
-    cardinality: "One",
-  });
   expect(axes["fans.calc"]!.cost).toBe(native("ducts.snapshot.walk").axes.cost);
   expect(axes["fans.calc"]!.touches).toEqual(
     expect.arrayContaining([...native("ducts.snapshot.walk").axes.touches]),

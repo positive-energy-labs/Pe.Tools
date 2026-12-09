@@ -1,7 +1,7 @@
 /** The orbit globe with the camera's own verbs: one projection control and wiggle, in one place. */
 import { Button } from "@pe/kit/lang/button";
-import type { LiveOrbit } from "@pe/kit/lang/live-orbit";
-import { OrbitMinimap } from "@pe/kit/lang/minimap";
+import type { LiveOrbit } from "#/scene/live-orbit";
+import { OrbitMinimap } from "#/scene/minimap";
 import { useStage } from "./stage-controller";
 
 type Lines = readonly (readonly (readonly number[])[])[];

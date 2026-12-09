@@ -20,7 +20,11 @@ const suiteDir = dirname(fileURLToPath(import.meta.url));
 const modelsDir = join(suiteDir, "models");
 const repoDir = resolve(suiteDir, "../../..");
 const artifactsDir = join(repoDir, ".artifacts");
-const budgetSeconds = 180;
+// The budget catches a model whose state space blew up. It counts distinct states, which no machine
+// changes: a 180 s wall-clock budget failed PlaceStore (14.0 M states) at 180.6 s on a loaded box
+// that passed it in 175 s the run before. The timeout only stops a runaway search.
+const maxDistinctStates = 20_000_000;
+const runawaySeconds = 900;
 const minimumBaselineStates = 25;
 
 function resolveSdkModelsDir(): string {
@@ -59,6 +63,7 @@ interface Run extends Omit<Check, "dir" | "target" | "soleTemporalProperty"> {
     | "INVARIANT"
     | "DEADLOCK"
     | "TIMEOUT"
+    | "OVER_BUDGET"
     | "ERROR";
   killer: string | null;
 }
@@ -208,7 +213,7 @@ function invokeTlc(
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
       windowsHide: true,
-      timeout: budgetSeconds * 1_000,
+      timeout: runawaySeconds * 1_000,
     });
   } finally {
     rmSync(metaDir, { recursive: true, force: true, maxRetries: 3 });
@@ -235,7 +240,10 @@ function invokeTlc(
     verdict = "TIMEOUT";
   else if (result.error || result.signal) verdict = "ERROR";
   else if (/^Error:\s+Deadlock reached\./m.test(output)) verdict = "DEADLOCK";
-  else if (passed) verdict = check.target ? "SURVIVED" : "PASS";
+  else if (passed && check.target) verdict = "SURVIVED";
+  // A count that did not parse is over budget too: an unread state space is not a proven one.
+  else if (passed)
+    verdict = Number(states?.replaceAll(",", "")) <= maxDistinctStates ? "PASS" : "OVER_BUDGET";
   else if (result.status && killer) {
     verdict = check.target ? (killer === check.target ? "KILLED" : "WRONG_KILL") : "INVARIANT";
   }
@@ -357,7 +365,12 @@ async function main() {
       if (run.verdict !== "PASS" && run.verdict !== "KILLED" && run.verdict !== "SUSPECT") {
         process.exitCode = 1;
         const target = check.target ? ` (target ${check.target})` : "";
-        const budget = run.verdict === "TIMEOUT" ? ` exceeded the ${budgetSeconds} s budget` : "";
+        const budget =
+          run.verdict === "OVER_BUDGET"
+            ? ` exceeded the ${maxDistinctStates} distinct-state budget`
+            : run.verdict === "TIMEOUT"
+              ? ` ran past the ${runawaySeconds} s runaway limit`
+              : "";
         console.error(`${run.cfg}${budget}${target}. TLC output: ${raw}`);
       }
     }

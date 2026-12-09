@@ -12,6 +12,12 @@ namespace Pe.Shared.HostContracts.Transport;
 ///     manifest's business, not this type's.
 /// </summary>
 public static class HostEndpoint {
+    private static readonly HttpClient ProbeClient = new() {
+        Timeout = TimeSpan.FromMilliseconds(HostRuntimeDefaults.DefaultHostProbeTimeoutMs)
+    };
+
+    private static VerifiedHost? _verified;
+
     /// <summary>Set by the process's dev supervisor before scheduling its first launch.</summary>
     public static HostStartupReadiness? DevHostStartup { get; set; }
 
@@ -36,7 +42,7 @@ public static class HostEndpoint {
     public static string ResolveHostBaseUrl(string? overrideValue = null) =>
         ResolveHostBaseUrl(ProductRuntimeLayout.Current, InstalledExecutablePath, overrideValue);
 
-    /// <summary>The configured runtime's host, verified against its receipt and its live status.</summary>
+    /// <summary>The configured runtime's host, verified against its receipt and live status once per receipt incarnation.</summary>
     public static string ResolveHostBaseUrl(ProductRuntimeLayout runtime, string? installedExecutable, string? overrideValue) {
         if (runtime.Lane == ProductLane.Dev && DevHostStartup is { } startup && startup.Runtime == runtime)
             startup.Wait();
@@ -54,10 +60,14 @@ public static class HostEndpoint {
         var configured = FirstNonBlank(overrideValue, Environment.GetEnvironmentVariable(HostBaseUrlVariable));
         if (configured is not null && !string.Equals(configured.TrimEnd('/'), baseUrl, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Host override '{configured}' does not address this payload's host '{baseUrl}'.");
-        using var client = new HttpClient { Timeout = TimeSpan.FromMilliseconds(HostRuntimeDefaults.DefaultHostProbeTimeoutMs) };
+
+        var candidate = VerifiedHost.Create(runtime, serviceName, installedExecutable, discovered, baseUrl);
+        if (Volatile.Read(ref _verified) is { } cached && cached == candidate)
+            return cached.BaseUrl;
+
         using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + HealthPath);
         request.Headers.Add(RuntimeServiceHeader, serviceName);
-        using var response = client.SendAsync(request).GetAwaiter().GetResult();
+        using var response = ProbeClient.SendAsync(request).GetAwaiter().GetResult();
         response.EnsureSuccessStatusCode();
         var status = JObject.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
         if ((string?)status["lane"] != runtime.LaneName || (string?)status["serviceName"] != serviceName || (int?)status["processId"] != discovered.Pid
@@ -65,7 +75,44 @@ public static class HostEndpoint {
                 ? !string.IsNullOrWhiteSpace((string?)status["sourceRoot"]) || !SameSourceRoot((string?)status["installedRoot"], runtime.InstallRoot) || !SameSourceRoot((string?)status["executablePath"], installedExecutable)
                 : !SameSourceRoot((string?)status["sourceRoot"], runtime.SourceRoot)))
             throw new InvalidOperationException("The host listener does not match the loaded payload's runtime owner.");
+
+        Volatile.Write(ref _verified, candidate);
         return baseUrl;
+    }
+
+    private sealed record VerifiedHost(
+        string Lane,
+        string ServiceName,
+        string RootPath,
+        string? SourceRoot,
+        string? InstallRoot,
+        string? InstalledExecutable,
+        string InstanceId,
+        string ProcessStartUtc,
+        int Pid,
+        int Port,
+        string BaseUrl) {
+        internal static VerifiedHost Create(
+            ProductRuntimeLayout runtime,
+            string serviceName,
+            string? installedExecutable,
+            DiscoveredService discovered,
+            string baseUrl) =>
+            new(
+                runtime.LaneName,
+                serviceName,
+                NormalizePath(runtime.RootPath) ?? string.Empty,
+                NormalizePath(runtime.SourceRoot),
+                NormalizePath(runtime.InstallRoot),
+                NormalizePath(installedExecutable),
+                discovered.InstanceId ?? string.Empty,
+                discovered.ProcessStartUtc ?? string.Empty,
+                discovered.Pid,
+                discovered.Port,
+                baseUrl);
+
+        private static string? NormalizePath(string? value) =>
+            string.IsNullOrWhiteSpace(value) ? null : PeServiceDiscovery.NormalizeSourceRoot(value!);
     }
 
     /// <summary>The installed host executable the SDK manifest resolves; Pe.App sets it once in Startup, null in dev.</summary>

@@ -13,6 +13,29 @@ test("served web binds checkout identity while distributable web binds installed
   );
 });
 
+test("a bundle built for the checkout's own host binds and declares the checkout identity", async () => {
+  try {
+    vi.stubEnv("PE_WEB_CHECKOUT_HOST", "1");
+    const built = await (config as Function)({ command: "build", mode: "production" });
+    expect(built.define["import.meta.env.PE_RUNTIME_SERVICE"]).toBe(
+      JSON.stringify(checkoutServiceName()),
+    );
+    // The same name is written beside the bundle for whoever serves it (run-t3-pe.ts checks it).
+    const emitted: { fileName: string; source: string }[] = [];
+    built.plugins
+      .find((plugin: { name?: string }) => plugin?.name === "pe:web-build-owner")
+      .generateBundle.call({
+        environment: { name: "client" },
+        emitFile: (file: { fileName: string; source: string }) => void emitted.push(file),
+      });
+    expect(emitted.map((file) => [file.fileName, JSON.parse(file.source)])).toEqual([
+      ["pe-web-build.json", { service: checkoutServiceName() }],
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test("borrowed production bundles retain the explicit host owner for preview", async () => {
   const { checkoutRoot } = await import("./checkout-paths");
   try {

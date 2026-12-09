@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Lane, Lanes, SendInput, SetModelInput } from "./pea-session.ts";
+import { Lane, Lanes } from "./pea-session.ts";
 import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,13 +25,13 @@ describe("the declared host door", () => {
   it("derives the client, validates input, and preserves structured errors", async () => {
     const client = createPeClient("http://host", async (url, init) =>
       servePeRoute(new Request(url, init), async () =>
-        Response.json({ error: "Fork after the running turn ends" }, { status: 409 }),
+        Response.json({ error: "That Pod is busy" }, { status: 409 }),
       ),
     );
     await expect(
-      client.call("agent-session.fork", { body: { session: "t" } }),
-    ).rejects.toMatchObject({ status: 409, message: "Fork after the running turn ends" });
-    expect(matchPeRoute("POST", "/pe/agent-sessions/fork")?.id).toBe("agent-session.fork");
+      client.call("plugin.update", { params: { id: "pod:sample" }, body: { enabled: false } }),
+    ).rejects.toMatchObject({ status: 409, message: "That Pod is busy" });
+    expect(matchPeRoute("PUT", "/pe/plugins/pod:sample")?.id).toBe("plugin.update");
   });
   it("access-085: every route has schemas, principal, permission and a unique method/path", () => {
     const signatures = Object.values(peRoutes).map((r) => `${r.method} ${r.path}`);
@@ -45,13 +45,11 @@ describe("the declared host door", () => {
     }
   });
   it("access-084: administration and grant policy are declared on the route", () => {
-    expect(peRoutes["agent-settings.act"].permission).toBe("admin");
     expect(peRoutes["plugin.update"].permission).toBe("admin");
     // One capability, one path: turning a Pod off is plugin.update; there is no DELETE door.
     expect("plugin.remove" in peRoutes).toBe(false);
     expect(matchPeRoute("DELETE", "/pe/plugins/pod:sample")).toBeUndefined();
     expect(peRoutes["plugins.list"].permission).toBe("read");
-    expect(peRoutes["thread.export"].permission).toBe("read");
     expect(peRoutes["page.act"]).toMatchObject({ principal: "caller", permission: "operation" });
   });
 });
@@ -75,34 +73,32 @@ it("Pages executes the same serialized client with encoded path parameters", asy
 
 it("host registrations cannot add a Pe route outside the table", () => {
   const host = join(import.meta.dirname, "../../../apps/host/src");
-  for (const file of ["app.ts", "pe-routes.ts", "share.ts", "pages-route.ts"]) {
+  for (const file of ["app.ts", "pe-routes.ts", "pages-route.ts"]) {
     const source = readFileSync(join(host, file), "utf8");
     expect(source).not.toMatch(/(?:router\.add|HttpRouter\.add)\([^\n]*["']\/pe\//);
   }
-  for (const file of ["pe-services.ts", "engine/host.ts"]) {
-    const source = readFileSync(join(host, file), "utf8");
-    for (const match of source.matchAll(
-      /(?:case |route\?\.id === )"((?:agent-session|thread|threads|scope)\.[^"]+)"/g,
-    )) {
-      expect(Object.hasOwn(peRoutes, match[1]!)).toBe(true);
-    }
+  const source = readFileSync(join(host, "pe-services.ts"), "utf8");
+  for (const match of source.matchAll(
+    /(?:case |route\?\.id === )"((?:agent-session|thread|threads|scope)\.[^"]+)"/g,
+  )) {
+    expect(Object.hasOwn(peRoutes, match[1]!)).toBe(true);
   }
 });
 
-it("dynamic callers can consume declared streams and assets without JSON decoding", async () => {
+it("dynamic callers can consume declared assets without JSON decoding", async () => {
   const client = createPeClient(
     "http://host",
-    async () => new Response("data: []\n\n", { headers: { "content-type": "text/event-stream" } }),
+    async () => new Response("binary", { headers: { "content-type": "application/octet-stream" } }),
   );
-  const result = await client.invoke("resources.stream", {});
+  const result = await client.invoke("space.scene-artifact", { params: { id: "s1" } });
   expect(result).toBeInstanceOf(Response);
-  expect(await (result as Response).text()).toBe("data: []\n\n");
+  expect(await (result as Response).text()).toBe("binary");
 });
 
 it("the server refuses invalid input before dispatch and invalid output before publication", async () => {
   let called = false;
   const invalid = await servePeRoute(
-    new Request("http://host/pe/agent-sessions/send", { method: "POST", body: "{}" }),
+    new Request("http://host/pe/plugins/pod:sample", { method: "PUT", body: "{}" }),
     async () => {
       called = true;
       return Response.json({ ok: true });
@@ -117,41 +113,6 @@ it("the server refuses invalid input before dispatch and invalid output before p
   expect(await output.json()).toMatchObject({ error: { code: "route.output" } });
 });
 
-it("the send door requires a delivery choice and a destination", async () => {
-  const fields = { draftRevision: "draft", text: "hello", attachments: [], context: {} };
-  const model = { lane: "codex-lane", model: "fixture" };
-  const handle = async () => Response.json({ ok: true, value: { session: "thread" } });
-  for (const [destination, status] of [
-    [{ delivery: { kind: "send" } }, 400],
-    [{ session: "thread", model, delivery: { kind: "send" } }, 400],
-    [{ model }, 400],
-    [{ model, delivery: { kind: "queue" } }, 400],
-    [{ model, delivery: { kind: "send" } }, 200],
-    [{ model: { instanceId: "codex", model: "fixture" }, delivery: { kind: "send" } }, 400],
-    [{ session: "thread" }, 400],
-    [{ session: "thread", delivery: { kind: "send" } }, 200],
-    [{ session: "thread", delivery: { kind: "queue" } }, 200],
-    [{ session: "thread", delivery: { kind: "interrupt" } }, 400],
-    [
-      {
-        session: "thread",
-        delivery: {
-          kind: "interrupt",
-          run: { thread: "thread", turn: "turn" },
-          attempt: "attempt",
-        },
-      },
-      200,
-    ],
-  ] as const) {
-    const request = new Request("http://host/pe/agent-sessions/send", {
-      method: "POST",
-      body: JSON.stringify({ ...fields, ...destination }),
-    });
-    expect((await servePeRoute(request, handle)).status).toBe(status);
-  }
-});
-
 it("every action control is in the HTTP contract", async () => {
   const { actionControls } = await import("./semantic-actions.ts");
   for (const key of Object.keys(actionControls).filter((key) => key !== "action.read"))
@@ -162,7 +123,6 @@ it("route consumers cannot recreate Pe paths beside the contract", () => {
   const root = join(import.meta.dirname, "../../../apps/host");
   for (const file of [
     "src/plugins-handler.ts",
-    "src/thread-export.ts",
     "src/resource-adapters.ts",
     "src/demo-owner.ts",
     "src/pages-route.ts",
@@ -171,26 +131,12 @@ it("route consumers cannot recreate Pe paths beside the contract", () => {
   }
 });
 
-it("admission metadata: one explicit permission per route, and share stays local", () => {
+it("admission metadata: one explicit permission per route", () => {
   for (const route of Object.values(peRoutes)) {
     expect(typeof route.permission).toBe("string");
-    expect(typeof route.localOnly).toBe("boolean");
   }
-  expect(peRoutes["agent-settings.act"]).toMatchObject({
-    principal: "human",
-    permission: "admin",
-    localOnly: false,
-  });
-  expect(peRoutes["share.set"]).toMatchObject({
-    principal: "human",
-    permission: "admin",
-    localOnly: true,
-  });
-  expect(peRoutes["page.act"]).toMatchObject({
-    principal: "caller",
-    permission: "operation",
-    localOnly: false,
-  });
+  expect(peRoutes["plugin.update"]).toMatchObject({ principal: "human", permission: "admin" });
+  expect(peRoutes["page.act"]).toMatchObject({ principal: "caller", permission: "operation" });
   // ADR 0021: removal from the target set is the only revoke; there is no separate door.
   expect(Object.hasOwn(peRoutes, "scope.revoke")).toBe(false);
 });
@@ -236,23 +182,6 @@ it("rejects the retired flat model catalog and rejects models on an unavailable 
       state: { is: "ready", models: [{ model: "fixture", label: "Fixture", enabled: true }] },
     }),
   ).toThrow();
-  expect(() =>
-    Schema.decodeUnknownSync(SetModelInput)({
-      session: "existing-thread",
-      lane: "host-lane",
-      model: "fixture",
-    }),
-  ).toThrow();
-  expect(() =>
-    Schema.decodeUnknownSync(SendInput)({
-      text: "Hello",
-      draftRevision: "1",
-      delivery: { kind: "send" },
-      context: {},
-      attachments: [],
-      model: { instanceId: "codex", model: "fixture" },
-    }),
-  ).toThrow();
 });
 
 it("keeps same-engine models and defaults addressed by lane", () => {
@@ -271,8 +200,4 @@ it("keeps same-engine models and defaults addressed by lane", () => {
   });
   expect(catalog.lanes).toEqual([direct, firm]);
   expect(catalog.default).toEqual(choice);
-  expect(Schema.decodeUnknownSync(SetModelInput)({ ...choice, lane: firm.id })).toEqual({
-    ...choice,
-    lane: firm.id,
-  });
 });

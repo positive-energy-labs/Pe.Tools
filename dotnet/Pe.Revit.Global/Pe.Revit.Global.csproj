@@ -9,6 +9,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Pe.App"/>
         <InternalsVisibleTo Include="Pe.Revit.Tests"/>
         <!-- The wire serializer settings, read without Revit (WireDateTimeTests). -->
         <InternalsVisibleTo Include="Pe.Shared.Tests"/>

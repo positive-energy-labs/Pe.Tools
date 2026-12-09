@@ -1,20 +1,14 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
-import type { HostRouteModule } from "@pe/agent-contracts";
-import {
-  browserAgentPath,
-  browserHandbackPath,
-  browserHandoffPath,
-  browserSignOutPath,
-} from "@pe/agent-contracts/browser";
+import { FEED_PATH } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { recordRead } from "./read-fences.ts";
 import { readsOnly } from "./control.ts";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import type { ActionJournal } from "./action-journal.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
 import {
@@ -32,6 +26,7 @@ import { refused } from "@pe/host-internal/command-executor";
 import type { GatewayLocal } from "./gateway-actions.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
+import { podsExecutors } from "./pods-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { lifetime } from "./document-lifetime.ts";
 import { productExecutors } from "./product-executors.generated.ts";
@@ -65,10 +60,7 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "work.apply": "Act",
   "work.history": "Act",
   "view.open": "Act",
-  "view.mount": "Act",
-  "view.publish": "Act",
   "view.set": "Act",
-  "view.remove": "Act",
   "notices.presence": "Act",
   "work.list": "Reading",
   "work.get": "Reading",
@@ -111,6 +103,7 @@ export function hostDoor(id: string, kind: HostDoorKind) {
 // Host-only mounts have no generated Pe policy. File is an explicit exemption from v1.
 function localMounts() {
   return [
+    { method: "GET", path: FEED_PATH, kind: "Reading" },
     { method: "GET", path: "/pe/history", kind: "Reading" },
     { method: "POST", path: "/pe/history", kind: "Act" },
     { method: "GET", path: "/families/readings", kind: "Reading" },
@@ -139,12 +132,10 @@ function localMounts() {
     { method: "POST", path: "/admin/window", kind: "Act" },
     { method: "POST", path: "/api/revit/receipts", kind: "Act" },
     { method: "GET", path: "/ops", kind: "Reading" },
+    { method: "GET", path: "/find", kind: "Reading" },
     { method: "*", path: "/mcp", kind: "Command" },
-    { method: "POST", path: browserAgentPath, kind: "Command" },
-    { method: "GET", path: browserHandoffPath, kind: "Reading" },
-    { method: "POST", path: browserHandoffPath, kind: "Act" },
-    { method: "POST", path: browserHandbackPath, kind: "Act" },
-    { method: "POST", path: browserSignOutPath, kind: "Act" },
+    { method: "*", path: "/pe/mcp", kind: "Command" },
+    { method: "GET", path: "/pe/bridge", kind: "Reading" },
     { method: "*", path: "/demo/instances/*", kind: "Act" },
   ] as const;
 }
@@ -196,18 +187,26 @@ export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration"
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 
+interface HostReadDefinition {
+  readonly name: string;
+  readonly input: import("zod").ZodType;
+  readonly output: import("zod").ZodType;
+  readonly run: (context: any, args: any) => unknown;
+  readonly contract?: import("@pe/agent-contracts/handle").AnyReadHandle;
+}
+export interface HostReadModule {
+  readonly reads?: Readonly<Record<string, HostReadDefinition>>;
+  readonly leaves?: Readonly<Record<string, (raw: any, port: any) => unknown>>;
+}
 export interface HostReadRegistry {
-  readonly reads: Map<string, NonNullable<HostRouteModule["reads"]>[string]>;
-  readonly leaves: Record<string, NonNullable<HostRouteModule["leaves"]>[string]>;
-  register(definitions?: HostRouteModule["reads"], inputs?: HostRouteModule["leaves"]): () => void;
+  readonly reads: Map<string, HostReadDefinition>;
+  readonly leaves: Record<string, (raw: any, port: any) => unknown>;
+  register(definitions?: HostReadModule["reads"], inputs?: HostReadModule["leaves"]): () => void;
 }
 /** Trusted host modules extend the graph without an endpoint or port branch. */
-export function readRegistry(
-  modules: readonly Pick<HostRouteModule, "reads" | "leaves">[],
-): HostReadRegistry {
+export function readRegistry(modules: readonly HostReadModule[]): HostReadRegistry {
   const reads: HostReadRegistry["reads"] = new Map();
-  const leaves: Record<string, NonNullable<HostRouteModule["leaves"]>[string]> =
-    Object.create(null);
+  const leaves: Record<string, (raw: any, port: any) => unknown> = Object.create(null);
   const serviceInputs = new Set([
     "native",
     "resource",
@@ -217,8 +216,8 @@ export function readRegistry(
     "document-mark",
   ]);
   const register = (
-    definitions: HostRouteModule["reads"] = {},
-    inputs: HostRouteModule["leaves"] = {},
+    definitions: HostReadModule["reads"] = {},
+    inputs: HostReadModule["leaves"] = {},
   ) => {
     const incoming = Object.values(definitions),
       names = new Set<string>();
@@ -266,7 +265,7 @@ type CommandDependencies = FamilyActionDependencies &
     nativeRead?: HostNativeRead["Service"];
   };
 /** The offer as this host's own executors take it: the capture store whole. */
-export type Offer = ReturnType<typeof hostOffer<ObservationFiles>>;
+export type Offer = ReturnType<typeof hostOffer<CacheReadings>>;
 /** Composed once for this exact runtime. Invocation-local facts live only in bind/prepare. */
 export function commandRegistry(
   bridge: RevitBridge["Service"],
@@ -299,6 +298,7 @@ export function commandRegistry(
   });
   for (const group of [
     familyExecutors(offer.captures, bridge, deps),
+    podsExecutors(bridge, deps),
     instancesExecutors(deps),
     products.executors,
     sheetExecutors(bridge, deps, products.sheets),

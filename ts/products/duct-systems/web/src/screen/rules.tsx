@@ -6,7 +6,7 @@ import { fanWriteSegments } from "@pe/fans-contract/product";
 import { LOSS_RULES, ruleByKey } from "@pe/ducts-domain/loss-rules";
 import { Button } from "@pe/kit/lang/button";
 import { cellFromDraft, StateCell } from "@pe/kit/lang/cell";
-import { ValueDiff } from "@pe/kit/lang/value-diff";
+import { ValueDiff } from "@pe/kit/lang/outcome";
 import type { LossesWork } from "@pe/ducts-web/work";
 import { PressureEquivalent } from "./pressure-equivalent.tsx";
 

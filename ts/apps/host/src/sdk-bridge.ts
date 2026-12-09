@@ -14,12 +14,7 @@ import {
 } from "@pe/host-internal/dispatch";
 import { Clock, Deferred, Effect, FiberMap, Ref, Stream } from "effect";
 import { z } from "zod";
-import {
-  dispatchRefusal,
-  markDispatched,
-  recordDecodedTerminal,
-  recordNotDispatched,
-} from "./action-dispatch.ts";
+import { dispatchRefusal, markDispatched, recordDecodedTerminal } from "./action-dispatch.ts";
 import {
   applySdkInventory,
   projectHomeCacheKey,
@@ -220,44 +215,18 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
           ops,
           requestId,
           Effect.gen(function* () {
-            // Stamp before the first possible POST. If the final admission check refuses,
-            // clear the stamp before answering so recovery keeps the proven no-send outcome.
-            const stamp = yield* Effect.result(
-              Effect.tryPromise({
-                try: () => markDispatched(requestId, "bridge"),
-                catch: () => refuse("The action journal could not record native dispatch", 503),
-              }),
-            );
-            if (stamp._tag === "Failure") {
-              yield* fail(stamp.failure);
-              return;
-            }
-            const refuseBeforePost = (error: BridgeError) =>
-              (stamp.success === true
-                ? Effect.tryPromise(() => recordNotDispatched(requestId))
-                : Effect.void
-              ).pipe(
-                Effect.matchEffect({
-                  onSuccess: () => fail(error),
-                  onFailure: () =>
-                    fail(
-                      new BridgeError(
-                        "The journal could not record that the SDK POST was withheld",
-                        503,
-                      ),
-                    ),
-                }),
-              );
+            // The final admission checks run before the dispatch stamp, so a refusal never has a
+            // stamp to withdraw: once recorded, dispatch stays recorded (ADR 0050).
             const refusal = yield* Effect.tryPromise({
               try: () => dispatchRefusal(requestId),
               catch: () => refuse("The action journal could not confirm native dispatch", 503),
             }).pipe(Effect.result);
             if (refusal._tag === "Failure") {
-              yield* refuseBeforePost(refusal.failure);
+              yield* fail(refusal.failure);
               return;
             }
             if (refusal.success) {
-              yield* refuseBeforePost(
+              yield* fail(
                 refuse(refusal.success.message, refusal.success.kind === "cancelled" ? 499 : 409),
               );
               return;
@@ -271,7 +240,18 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 }
             }
             if (!online.has(sessionId) || !targetMatched) {
-              yield* refuseBeforePost(refuse("The SDK document inventory changed before dispatch"));
+              yield* fail(refuse("The SDK document inventory changed before dispatch"));
+              return;
+            }
+            // Stamp before the first possible POST.
+            const stamp = yield* Effect.result(
+              Effect.tryPromise({
+                try: () => markDispatched(requestId, "bridge"),
+                catch: () => refuse("The action journal could not record native dispatch", 503),
+              }),
+            );
+            if (stamp._tag === "Failure") {
+              yield* fail(stamp.failure);
               return;
             }
             sent = true;

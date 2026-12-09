@@ -1,83 +1,31 @@
-import {
-  graphRouteIds,
-  nativeDispatchDeclaration,
-  readRegistry,
-  type HostReadRegistry,
-} from "../command-registry.ts";
+import { graphRouteIds, readRegistry, type HostReadRegistry } from "../command-registry.ts";
 import { productReads } from "../product-executors.generated.ts";
-import { routeRegistry } from "../routes.generated.ts";
-import { valueReadRequest, type DocumentKey, type HostRouteModule } from "@pe/agent-contracts";
+import * as familiesHost from "../../../web/src/families/host.ts";
+import * as controlsHost from "../../../web/src/machine/routes/controls/host.ts";
+import * as opsHost from "../../../web/src/ops/host.ts";
+import * as pageHost from "../../../web/src/page/host.ts";
+import * as podsHost from "../../../web/src/pods/host.ts";
+import * as settingsHost from "../../../web/src/settings/host.ts";
+import {
+  SHELL_TIMELINE_READ,
+  WORK_TIMELINE_READ,
+  valueReadRequest,
+  type DocumentKey,
+  type WorkAuthor,
+} from "@pe/agent-contracts";
 import {
   evaluate,
   fingerprint,
   type InputPort,
   type Read,
 } from "@pe/host-internal/reads/evaluator";
-import { SHELL_TIMELINE_READ } from "@pe/agent-contracts";
+import { z } from "zod";
 import { shellTimelineRead } from "./shell-timeline.ts";
 import type { Publication, Publications } from "./publications.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
-import { WORK_TIMELINE_READ, admittedRouteEntries, type WorkAuthor } from "@pe/agent-contracts";
-import { z } from "zod";
-import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { read } from "@pe/host-internal/read-graph";
-import { FINDINGS_DOORS, findingsGuide, findingsCommands } from "@pe/agent-contracts/slots";
-
-/** The host joins the wire's entry keys; no executable route code reaches Pea. */
-function projectRouteRead(module: Pick<HostRouteModule, "data" | "schemas">) {
-  const { data, schemas } = module;
-  const catalog = linkedCatalog().entries;
-  return {
-    ...data,
-    // Kernel doors are available on every route, never declared or placed by the route.
-    findings: Object.fromEntries(
-      Object.values(FINDINGS_DOORS).map((entry) => {
-        const command = findingsCommands[entry];
-        return [
-          entry,
-          {
-            entry,
-            description: findingsGuide[entry],
-            input: z.toJSONSchema(command.input),
-            effect: command.catalogEffect,
-          },
-        ];
-      }),
-    ),
-    fields: Object.fromEntries(
-      Object.entries(data.fields).map(([id, field]) => {
-        if (!("schema" in field)) return [id, field];
-        const schema = schemas[field.schema];
-        if (!schema) throw Error(`Route ${data.key}: missing field schema ${field.schema}`);
-        return [id, { ...field, schema: z.toJSONSchema(schema, { io: "input" }) }];
-      }),
-    ),
-    verbs: Object.fromEntries(
-      Object.entries(data.verbs).map(([id, verb]) => {
-        const entry = catalog.get(`command:${verb.entry}`) ?? catalog.get(verb.entry);
-        const native = nativeDispatchDeclaration(verb.entry);
-        const admitted = [...admittedRouteEntries.values()]
-          .filter((row) => row.available())
-          .map((row) => row.entries[verb.entry])
-          .find(Boolean);
-        const input = admitted
-          ? z.toJSONSchema(admitted.input)
-          : (entry?.discovery?.input ??
-            (native?.requestSchemaJson ? JSON.parse(native.requestSchemaJson) : undefined));
-        if (!input) throw Error(`Route ${data.key}: missing catalog input for ${verb.entry}`);
-        return [id, { ...verb, input }];
-      }),
-    ),
-  };
-}
-const routeDeclarationRead = (module: Pick<HostRouteModule, "data" | "schemas">) =>
-  read(`route:${module.data.key}`, {
-    input: z.strictObject({}),
-    output: z.unknown(),
-    run: () => projectRouteRead(module),
-  });
 
 export { graphRouteIds } from "../command-registry.ts";
+
 function bind<I, O>(
   definition: Read<I, O>,
   args: I,
@@ -105,22 +53,19 @@ function bind<I, O>(
     ) => owner.publish(id, generation, definition, args, port, keep, admitted),
   };
 }
-// The Timeline is the kernel's read, not a route's: it is registered beside the route modules.
+
 export const registeredReads: HostReadRegistry = readRegistry([
   ...productReads,
-  ...Object.values(routeRegistry).map((route) => route.host),
+  familiesHost,
+  controlsHost,
+  opsHost,
+  pageHost,
+  podsHost,
+  settingsHost,
   { reads: { [WORK_TIMELINE_READ]: workTimelineRead, [SHELL_TIMELINE_READ]: shellTimelineRead } },
 ]);
-registeredReads.register(
-  Object.fromEntries(
-    Object.values(routeRegistry).map(({ key, host }) => [
-      `route:${key}`,
-      routeDeclarationRead(host),
-    ]),
-  ),
-);
+
 /** HTTP adapters select a read; composition and freshness belong to the evaluator. */
-/** `by` is the request's author: the one per-caller read (`work.timeline`) is stamped with it here. */
 export function graphRoute(
   id: string,
   raw: unknown,

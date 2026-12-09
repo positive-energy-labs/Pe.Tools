@@ -3,7 +3,7 @@ import { z } from "zod";
 import { decode } from "@pe/agent-contracts";
 import type { FansCalcEdits } from "@pe/fans-contract/product";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
-import type { WorkHistoryEntry } from "@pe/agent-contracts/route-kernel-bodies";
+import type { WorkHistoryEntry } from "@pe/agent-contracts";
 import { CRITERION_WORDS } from "@pe/ducts-contract/criterion-words.neutral";
 
 export const editMetaSchema = z.strictObject({

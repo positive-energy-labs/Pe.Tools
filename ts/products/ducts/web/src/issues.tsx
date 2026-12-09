@@ -1,4 +1,4 @@
-import { legendWord, type LegendWord } from "@pe/kit/lang/legend";
+import { legendWord, type LegendWord } from "./legend";
 import type { Tone } from "@pe/kit/lib/token";
 /**
  * The one duct-issue taxonomy: every view, the tables, the legend and Chat read it from here.
@@ -10,7 +10,7 @@ import type { Tone } from "@pe/kit/lib/token";
 import type { DuctFinding } from "@pe/duct-systems-contract/ducts-pricing-read";
 import { ISSUE_BLOCKS, type Blocks, type IssueKind } from "@pe/ducts-domain/issues";
 import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 export interface IssueKindInfo {
   /** One to four words; explanation stays in `what`. */
   label: LegendWord;

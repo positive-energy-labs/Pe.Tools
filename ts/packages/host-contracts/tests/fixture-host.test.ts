@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { hostOpCatalog } from "../src/generated/host-catalog.generated.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import { createFixtureHost } from "../src/fixture-host.ts";
 
 const catalog = ["one.read", "two.read"].map((key) => ({

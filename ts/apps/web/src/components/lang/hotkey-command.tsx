@@ -76,20 +76,6 @@ function ChordFaces({ hotkey, tone }: { hotkey: Chord; tone?: string }) {
     </>
   );
 }
-/** A noninteractive chord face; the owning control provides activation and key registration. */
-export function HotkeyHint({
-  hotkey,
-  face = "responsive",
-}: {
-  hotkey: Chord;
-  face?: Props["face"];
-}) {
-  return (
-    <span className="dl-hotkey-command" data-command-face={face} aria-label={chordLabel(hotkey)}>
-      <ChordFaces hotkey={hotkey} />
-    </span>
-  );
-}
 function Face({
   hotkey,
   invoke,

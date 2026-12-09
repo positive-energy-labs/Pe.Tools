@@ -1,4 +1,4 @@
-import { useAddressVisit } from "#/route/address-transport";
+import { useAddressVisit } from "#/route/url";
 import { Button } from "@pe/kit/lang/button";
 import { useDestination } from "#/navigation/state";
 import { chipText, runtimeIdentity, settingsDestination } from "./model";

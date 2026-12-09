@@ -3,7 +3,7 @@ import type { useElementAttention } from "@pe/web-kernel/attention";
 import { revitTarget } from "@pe/kit/lang/revit-target";
 import { viewportCodec } from "@pe/agent-contracts";
 import type { NativeObservation } from "@pe/web-kernel/revit/observation";
-import type { LiveOrbit, OrbitGesture } from "@pe/kit/lang/live-orbit";
+import type { LiveOrbit, OrbitGesture } from "#/scene/live-orbit";
 import { fitDistance, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import { isClick, pickAt } from "./picking";
 import { samePlane, type PlaneViewport } from "@pe/web-kernel/scene/plane";

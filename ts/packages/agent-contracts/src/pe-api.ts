@@ -1,5 +1,6 @@
 import { callPolicies, type CallPolicy } from "./call-policy.ts";
 import { commandCatalogAxes, commandTable, type CommandKey } from "./command-axes.ts";
+import { effects } from "./command-handle.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import type { LocalCatalog } from "./semantic-actions.ts";
@@ -369,33 +370,9 @@ function hostRouteAxes(
       commands,
     ),
     "actions.read": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
-    "agent-settings.get": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
-    "agent-settings.act": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "plugins.list": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
     "plugin.update": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "threads.history": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
-    "thread.items": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
-    "thread.export": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.send": axes(
-      "Session",
-      "One",
-      ["Metadata", "Topology", "Geometry"],
-      "ModelWrite",
-      "Mutation",
-      ["route:actions.admit", "route:operation.call"],
-    ),
-    "agent-session.cancel": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.fork": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.set-model": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.organize": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.stage-asset": axes(
-      "Session",
-      "One",
-      ["Metadata"],
-      "SessionWrite",
-      "Bounded",
-      [],
-    ),
     "thread-work.get": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
     "work.resume": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "turn.element-names": axes("Elements", "One", ["Metadata"], "SessionWrite", "Bounded", [
@@ -416,23 +393,8 @@ function hostRouteAxes(
     "feedback.deliver": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "agent-feedback.submit": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "diagnostics.submit": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    // Resource streams dispatch by Reading kind, including native acquisitions and captures.
-    "resources.stream": axes(
-      "Session",
-      "One",
-      ["Metadata", "Topology", "Geometry"],
-      "SessionWrite",
-      "Expensive",
-      [
-        "route:capabilities.find",
-        ...resourceReads,
-        "revit.catalog.field-options",
-        "families.capture",
-        "family.capture",
-        "revit.detail.schedules",
-      ],
-    ),
-    "resources.subscriptions": axes(
+    // One-shot host reading endpoint (invalidated via /feed).
+    "reading.get": axes(
       "Session",
       "One",
       ["Metadata", "Topology", "Geometry"],
@@ -455,16 +417,7 @@ function hostRouteAxes(
     "space.scene-artifact": axes("None", "One", ["Geometry"], "Read", "Bounded", []),
     "view.get": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "view.open": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.mount": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.publish": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.remove": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "share.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Mutation", []),
-    "device.list": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
-    "device.pair": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "device.revoke": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "device.claim": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "device.environment": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.native-view.register": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.native-view.read": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.native-view.retire": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
@@ -534,7 +487,6 @@ function routedCommandAxes(route: PeRouteId): Declaration {
   if (!rows.length) throw Error(`No commands declare route ${route}`);
   const axes = rows.map(([, row]) => row.axes);
   const [subject, ...others] = new Set(axes.map((row) => row.subject));
-  const effects = ["Read", "TransactRead", "SessionWrite", "WorkWrite", "ModelWrite"];
   const costs = ["Cheap", "Bounded", "Expensive", "Mutation"];
   const effect = axes
     .map((row) => row.effect)

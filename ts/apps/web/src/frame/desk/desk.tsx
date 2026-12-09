@@ -11,12 +11,12 @@ import {
 } from "react";
 import { LayoutPanelLeft, PanelLeft, X as Close } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
-import { move, piece } from "@pe/kit/lang/move";
+import { move, piece } from "@pe/kit/lang/pane";
 import { Scroll } from "@pe/kit/lang/scroll";
-import { reachOf, useDeskAddress, type Reach } from "#/shell/desk";
-import { chordOf } from "#/shell/line";
-import { useShellLine } from "#/shell/line-scope";
-import { useShellNavigation } from "#/shell/places-navigation";
+import { reachOf, useDeskAddress, type Reach } from "../desk";
+import { chordOf } from "../line";
+import { useShellLine } from "../line-scope";
+import { useShellNavigation } from "#/frame/navigation";
 import { useFold } from "../pose";
 import { DESK, deskRoom } from "../solve";
 import { useDeskPlaces, type DeskDoc, type DeskPlace } from "./model";
@@ -287,7 +287,7 @@ function PlaceObject({
   const where = doc?.title ?? "no document";
   return (
     <div
-      data-place={place.id}
+      data-desk-place={place.id}
       data-shape={shape}
       data-active={up || undefined}
       {...piece(`place:${place.id}`, { shape })}

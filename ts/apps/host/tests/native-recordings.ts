@@ -61,9 +61,3 @@ export function nativeRecordings(...names: string[]) {
   }
   return { responses, sources };
 }
-
-export function nativeRecordingRequest(name: string): Record<string, any> {
-  const file = provenance[name]?.requestFile;
-  if (!file) throw Error(`UNPROVEN[no recorded request]: ${name}`);
-  return JSON.parse(readFileSync(recordingFile(file), "utf8"));
-}

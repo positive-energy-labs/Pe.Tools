@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 test.skipIf(process.platform !== "win32")(
-  "SDK verified discovery loses a live claimed incumbent when its identity query times out",
+  "SDK verified discovery finds a live claimed incumbent via its owner lock without spawning PowerShell",
   async () => {
     const root = temp();
     const claimed = await claimServiceHost(root, {
@@ -51,20 +51,18 @@ test.skipIf(process.platform !== "win32")(
     // The packaged SDK reads Node's named export even when Vitest externalizes it.
     syncBuiltinESMExports();
     try {
+      expect(claimed.handle.serviceFile.lockIdentity).toBeTruthy();
       expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
-      execFile.mockImplementationOnce(((...args: unknown[]) => {
+      execFile.mockImplementation(((...args: unknown[]) => {
         const callback = args.at(-1) as (error: Error, stdout: string, stderr: string) => void;
         callback(Error("identity query timed out"), "", "");
         return {} as ReturnType<typeof execFile>;
       }) as typeof childProcess.execFile);
-      // SDK pe-service.ts recordedProcessAlive treats an unreadable identity as no live owner.
-      expect(await discoverService(root, "host", { verifyOwner: true })).toBeNull();
-      expect(execFile).toHaveBeenLastCalledWith(
-        "powershell",
-        expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
-        { timeout: 3_000, windowsHide: true },
-        expect.any(Function),
+      // SDK beta.242 probes the kernel-released SQLite owner lock rather than spawning PowerShell.
+      expect(await discoverService(root, "host", { verifyOwner: true })).toEqual(
+        claimed.handle.serviceFile,
       );
+      expect(execFile).not.toHaveBeenCalled();
       expect(await readServiceFile(root, "host")).toEqual(claimed.handle.serviceFile);
       expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
     } finally {

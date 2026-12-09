@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,8 @@ AUTH_HINT = (
     f"`{CREDENTIAL_ENV}`, or set `PE_SDK_FEED` to a local SDK feed."
 )
 BROWSER = ROOT / "ts/packages/browser/node_modules/playwright-core"
+USERNS_RESTRICT_KEY = "kernel.apparmor_restrict_unprivileged_userns"
+USERNS_RESTRICT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 WSL_WINDOWS_FS = {"9p", "drvfs", "ntfs", "ntfs3", "fuseblk"}
 
 WINDOWS_INVENTORY = r"""
@@ -163,18 +166,24 @@ def parse_nuget_env_credential(raw):
     return (login, token) if (login and token) else (None, None)
 
 
+def grants_package_read(scopes):
+    # GitHub's write:packages includes read; a token listing only the write scope still reads the feed.
+    return bool(re.search(r"\b(?:read|write):packages\b", scopes))
+
+
 def gh_credential():
-    status = probe("gh", "auth", "status", "--active", "--hostname", "github.com")
-    if status.returncode:
-        return None, None, "GitHub CLI is not authenticated. Run `gh auth login`."
+    # The active account's token and the scopes GitHub reports for it. `gh auth status --active`
+    # would also do, but distro packages ship gh older than that flag (Ubuntu 24.04: 2.45).
     token = probe("gh", "auth", "token", "--hostname", "github.com").stdout.strip()
-    scopes = re.search(r"Token scopes:\s*([^\r\n]+)", status.stdout + status.stderr)
-    if not scopes and token:
-        headers = probe("gh", "api", "--include", "--method", "HEAD", "user")
-        scopes = re.search(r"^x-oauth-scopes:\s*([^\r\n]+)", headers.stdout, re.I | re.M)
-    if not token or not scopes or not re.search(r"\bread:packages\b", scopes[1]):
+    if not token:
+        return None, None, "GitHub CLI is not authenticated. Run `gh auth login`."
+    headers = probe("gh", "api", "--hostname", "github.com", "--include", "--method", "HEAD", "user")
+    if headers.returncode:
+        return None, None, "GitHub rejected the stored sign-in or is unreachable. Run `gh auth login`, or check the network."
+    scopes = re.search(r"^x-oauth-scopes:[ \t]*([^\r\n]+)", headers.stdout, re.I | re.M)
+    if not scopes or not grants_package_read(scopes[1]):
         return None, None, AUTH_HINT
-    login = probe("gh", "api", "user", "--jq", ".login").stdout.strip()
+    login = probe("gh", "api", "--hostname", "github.com", "user", "--jq", ".login").stdout.strip()
     return login or None, token, "" if login else "Could not read the authenticated GitHub login."
 
 
@@ -480,11 +489,44 @@ def chromium_launches():
         probe(
             "node",
             "-e",
-            "const {chromium}=require('./'); chromium.launch({executablePath:chromium.executablePath()})"
+            # Sandbox on, as the product launches it: Playwright's default (off) passes on a Linux
+            # whose AppArmor blocks the sandbox, where the product's browser cannot start.
+            "const {chromium}=require('./'); chromium.launch({executablePath:chromium.executablePath(),chromiumSandbox:true})"
             ".then(b=>b.close()).catch(()=>process.exit(1))",
             cwd=BROWSER,
         ).returncode
         == 0
+    )
+
+
+def chromium_deps_hint():
+    """On Linux, the root commands that let Chromium start with its sandbox, as the product launches it."""
+    if platform.system() != "Linux" or not BROWSER.is_dir():
+        return ""
+    # The real node, not a mise shim: root has no mise config, so a shim would find no version.
+    node = probe("node", "-p", "process.execPath", cwd=ROOT / "ts").stdout.strip() or "node"
+    hints = [f"system libraries: sudo {shlex.join([node, str(BROWSER / 'cli.js')])} install-deps chromium"]
+    if USERNS_RESTRICT.is_file() and USERNS_RESTRICT.read_text().strip() == "1":
+        # Ubuntu 24.04+ AppArmor blocks the user namespaces Chrome's sandbox needs; CI lifts it too.
+        hints.append(f"sandbox: echo {USERNS_RESTRICT_KEY}=0 | sudo tee /etc/sysctl.d/60-pe-chrome-sandbox.conf && sudo sysctl --system")
+    return "; ".join(hints)
+
+
+def display_row(env=os.environ, which=shutil.which):
+    """Browser tests open visible windows; a Linux machine with no display runs them under Xvfb."""
+    if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"):
+        return "ok", "present"
+    if which("xvfb-run"):
+        return "ok", "none; pnpm verify runs itself under xvfb-run"
+    return "warn", "none and no xvfb-run, so browser tests fail: sudo apt-get install -y xvfb"
+
+
+def git_identity_row():
+    missing = [key for key in ("user.name", "user.email") if not probe("git", "config", key).stdout.strip()]
+    if not missing:
+        return "ok", "author name and email set"
+    return "warn", "commits refuse without " + " and ".join(missing) + ": " + "; ".join(
+        f'git config --global {key} "..."' for key in missing
     )
 
 
@@ -625,7 +667,14 @@ def doctor(as_json=False):
             f"HTTP {status}" if status else "unreachable",
         )
 
-    row("Chromium", "ok" if chromium_launches() else "warn", "Playwright launch check")
+    row("Git identity", *git_identity_row())
+    if chromium_launches():
+        row("Chromium", "ok", "Playwright launch check")
+    else:
+        deps = chromium_deps_hint()
+        row("Chromium", "warn", f"does not launch with its sandbox; as root, {deps}" if deps else "does not launch")
+    if platform.system() == "Linux":
+        row("Display", *display_row())
     model = sdk_model()
     row(
         "TLA+ SDK module",
@@ -694,6 +743,20 @@ def setup():
                     "-p:Configuration=Debug.R25",
                     env=env,
                 )
+                # The full check's r24 stage (ts/scripts/verify.ts) builds this; restore it while the feed is reachable.
+                failed |= run(
+                    "dotnet",
+                    "restore",
+                    "dotnet/Pe.App/Pe.App.csproj",
+                    "--configfile",
+                    str(config),
+                    "-p:Configuration=Debug.R24",
+                    env=env,
+                )
+
+    if not failed:
+        # Every TypeScript check resolves the native catalog projections, ignored build output of C#.
+        failed |= run("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=ROOT / "ts")
 
     model = sdk_model()
     if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):

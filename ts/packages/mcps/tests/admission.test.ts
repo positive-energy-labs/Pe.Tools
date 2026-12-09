@@ -300,6 +300,17 @@ test("pe_do admits native and semantic commands with exact Work intent and no ac
   for (const post of posts) expect(post).not.toHaveProperty("actor");
 });
 
+test("pe_do never takes a session from the catalog echo: a session op without a named session refuses", async () => {
+  // The /ops stub answers bridgeSessionId "A", as a host with one attached Revit once did.
+  const { posts } = host();
+  const result = await call(peDo, { key: "op:scripting.workspace.bootstrap" }, randomUUID());
+  expect(result, JSON.stringify(result)).toMatchObject({
+    isError: true,
+    refusal: { reason: "'scripting.workspace.bootstrap' requires an exact Revit session" },
+  });
+  expect(posts).toEqual([]);
+});
+
 test("pe_read refuses mutations; pe_do refuses unknown and missing or closed targets before admission", async () => {
   const { posts } = host();
   expect(await call(peRead, { key: "op:scripting.execute", target })).toMatchObject({
@@ -682,7 +693,9 @@ test("native and host-local ops select the write door by effect, regardless of i
   const read = { ...native, effect: "TransactRead", intent: "Mutate" } as const;
   expect(opWrites(read)).toBe(false);
   for (const op of hostOpCatalog)
-    expect(opWrites(op), op.key).toBe(op.effect === "SessionWrite" || op.effect === "ModelWrite");
+    expect(opWrites(op), op.key).toBe(
+      ["Navigate", "Handoff", "SessionWrite", "ModelWrite"].includes(op.effect),
+    );
   for (const op of tsOnlyOperationCatalog) {
     expect(opWrites(op), op.key).toBe(op.effect === "SessionWrite" || op.effect === "ModelWrite");
   }

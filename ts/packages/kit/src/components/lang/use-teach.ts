@@ -10,13 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  readTeaching,
-  registerTeaching,
-  subscribeTeaching,
-  type TeachDescriptor,
-  type Teaching,
-} from "./teach";
+import { readTeaching, registerTeaching, type TeachDescriptor, type Teaching } from "./teach";
 import {
   registerTeachingMeasure,
   subscribeMeasuredTeaching,
@@ -155,5 +149,3 @@ export function useTeaching() {
         : [...all.filter((fact) => fact.page == null && fact.kind === "keys"), ...facts];
   }, [all, page, reference]);
 }
-export const useTeachingFacts = () =>
-  useSyncExternalStore(subscribeTeaching, readTeaching, serverTeaching);

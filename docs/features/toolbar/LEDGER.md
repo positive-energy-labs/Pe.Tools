@@ -4,7 +4,11 @@ The Revit-side surfaces for Pe items: the web strip (WebView2 in a ribbon panel)
 
 ## Decided
 
-- 2026-11-27, kaitpw ("yes to 1 and 2 for sure"): build the native Pod buttons and the startup-registered WebView2 pane. Revit's shipped WebView2 is used; Revit 2023 and 2024 are dropped; the WPF palette stays beside the pane.
+- 2026-12-08 (one-surface-20261208), retired `Pe.Revit.Ui`, all five WPF palettes, and the Schedule and Family Foundry WPF windows to zero lines. `Pe.Revit.WebView` ships One Find as a pre-warmed WebView2 overlay on Revit 2025/2026. Revit 2023/2024 use the browser on `net48` with zero WebView2.
+- 2026-12-08 (one-surface-20261208), the owner kept the roughly 900-line ribbon WebView strips and ratified the One Find latency targets of <50 ms median warm show, <5 ms C# admission, and <15 ms including WebView2 IPC.
+- 2026-12-08 (one-surface-20261208), the owner chose `QQ` as the default One Find shortcut, seeded safely once per Revit year. Click-outside `LostFocus` dismisses the overlay without stealing focus. `Esc` returns focus to `AfxFrameOrView`.
+
+- 2026-11-27, kaitpw ("yes to 1 and 2 for sure"): build the native Pod buttons and the startup-registered WebView2 pane. The original version and WPF decisions were superseded by One Find on 2026-12-08.
 - 2026-11-27, kaitpw ("beautiful ... but yes!"): one ribbon panel per tier, Firm, Project and Mine. Tiers are never merged into one list.
 - 2026-11-27, the web strip is the main toolbar surface, and native buttons exist only for keyboard shortcuts and the Quick Access Toolbar. kaitpw: "i genuinely cannot see any reason that makes the native slots better than the webview in ribbon".
 - 2026-11-29, kaitpw: a tier's toolbar is one Page, named by a pointer in that tier's settings. "a usre can ask pea to make it whatever they want ... editor ui seems like to much ceremonial machinery".
@@ -30,6 +34,11 @@ The Revit-side surfaces for Pe items: the web strip (WebView2 in a ribbon panel)
 - 2026-11-30, round 3: `ShortcutsService` as written (`dotnet/Pe.Revit.Global/Ui/ShortcutsService.cs`). Writing the full command dictionary through `applyShortcutChanges` dropped other in-session bindings (the built-in `VG#VV`), and assignments did not survive a restart: `KeyboardShortcuts.xml` stayed byte-identical. `ShortcutEditorPanel` was never wired into the palette.
 
 ## Owed
+
+- `O-FIND-UX` — Improve the awkward Elements facet toggle and restore the preview pane and right-click context menu lost in the cutover.
+- `F-QQ-1` — Prove the `KeyboardShortcuts.xml` write on a live unbound profile. Preservation on an already-bound profile was proven across 192 bindings.
+- `F-QQ-4` — Make `ShortcutsService.SetShortcuts` and add, remove, and clear share the atomic XML writer. They currently rely on in-memory-only `applyShortcutChanges`.
+- `D-WC-24` — Run a controlled Revit 2024 smoke check once local bootstrap aligns. The Revit 2024 `net48` compile and zero WebView2 were proven.
 
 - Per-item shortcuts (W2-D/J5) remain owner-held for SDK release and adoption. Round 4 proved persistence through Revit's `KeyboardShortcuts.xml` with `SaveShortcuts`. Verify on the production path that two keys run their own items after restart and preserve unrelated bindings.
 - Drive the Do palette and shared catalog in Revit (J4), including Page and tool opens from the strip into the pane.

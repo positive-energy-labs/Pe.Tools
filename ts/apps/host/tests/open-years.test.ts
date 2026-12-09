@@ -1,6 +1,11 @@
-import { createJiti } from "jiti";
-import { canonicalRouteInput, type Machine, type MachineSession } from "@pe/agent-contracts";
-import type { ResourceObserver } from "@pe/runtime";
+import {
+  canonicalRouteInput,
+  documentKeySchema,
+  type Machine,
+  type MachineSession,
+} from "@pe/agent-contracts";
+import type { DocumentInfo, SessionShape } from "@pe/host-contracts/pe-revit-contract";
+import type { ResourceObserver } from "../src/resource-adapters.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { read } from "@pe/host-internal/reads/evaluator";
@@ -9,11 +14,141 @@ import { unreadLeg } from "../src/update-reader.ts";
 import { machineClock } from "../src/machine.ts";
 import { fixture, who } from "./host-read-graph.test-support.ts";
 
-// Run the web's launch plan without pulling its JSX project into the host's type check.
-const { BACKGROUND_BOOTING, CHECKOUT_HOT } = await createJiti(import.meta.url).import<{
-  BACKGROUND_BOOTING: MachineSession;
-  CHECKOUT_HOT: MachineSession;
-}>("../../web/src/machine/open-examples.ts");
+const AT = "2026-10-08T17:12:00.000Z";
+const STARTED = "2026-10-08T14:10:00.000Z";
+const REGISTRY = "C:\\Users\\demo\\AppData\\Local\\pe-revit";
+const exe = (year: number) => `C:\\Program Files\\Autodesk\\Revit ${year}\\Revit.exe`;
+const readLeg = { observedAtUtc: AT, attemptedAtUtc: AT, error: null };
+const shape = (over: Partial<SessionShape>): SessionShape => ({
+  payload: "installed",
+  posture: "foreground",
+  purpose: "interactive",
+  quarantine: false,
+  reload: "none",
+  ...over,
+});
+const doc = (
+  title: string,
+  path: string,
+  over: Partial<DocumentInfo> & { openId: string },
+): DocumentInfo => ({
+  changeRevision: null,
+  fence: null,
+  key: documentKeySchema.parse(`fixture:${over.openId}`),
+  kind: null,
+  centralFreshnessAtObservation: null,
+  centralPath: null,
+  isActive: false,
+  isCloud: false,
+  isDetached: false,
+  isFamily: false,
+  stamp: { saves: 0, isModified: false },
+  source: null,
+  hosts: null,
+  isWorkshared: false,
+  modelGuid: null,
+  observedAtUtc: AT,
+  path,
+  persistence: "local",
+  projectGuid: null,
+  region: null,
+  supportedActions: null,
+  title,
+  window: null,
+  ...over,
+});
+const TOWER = doc("project-a Tower.rvt", "cld://US/{p-a}/{tower}project-a Tower.rvt", {
+  openId: "2501-tower",
+  isActive: true,
+  isCloud: true,
+  stamp: { saves: 0, isModified: true },
+  isWorkshared: true,
+  persistence: "cloud",
+});
+const SHELL = doc("project-a Shell.rvt", "C:\\Models\\project-a Shell.rvt", {
+  openId: "2501-shell",
+});
+
+const CHECKOUT_HOT: MachineSession = {
+  whose: "you",
+  row: {
+    case: "controlled-active",
+    custody: "controlled",
+    execution: { allowed: true, code: null, detail: null },
+    id: "pe-app-25-main",
+    year: 2025,
+    detail: "",
+    dialogs: null,
+    observedAtUtc: AT,
+    origin: "pe-revit session start",
+    project: "Pe.App",
+    worktree: "C:\\Users\\demo\\source\\repos\\Pe.Tools",
+    shape: shape({ payload: "checkout", reload: "hot" }),
+    process: { executable: exe(2025), pid: 2501, processStartUtc: STARTED },
+    receipt: {
+      payload: "checkout",
+      buildStamp: "main@5470e8c3",
+      generationId: "g-0042",
+      generationRoot: `${REGISTRY}\\generations\\g-0042`,
+      overridePath: null,
+      receiptPath: `${REGISTRY}\\sessions\\pe-app-25-main.json`,
+    },
+    bridge: {
+      bridge: "ready",
+      phase: "ready",
+      lineage: [],
+      documents: [TOWER, SHELL],
+      modal: null,
+      privateBytes: null,
+      queue: null,
+      sessionDescriptor: null,
+      unresponsive: false,
+    },
+  },
+  attachment: {
+    session: "bridge-2501",
+    pid: 2501,
+    processStartUtcUnixMs: Date.parse(STARTED),
+    documentIdentity: "sdk-open-v1",
+    documents: null,
+  },
+  documents: [TOWER, SHELL],
+  holdings: null,
+  holdingsLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
+  documentsLeg: readLeg,
+};
+
+const BACKGROUND_BOOTING: MachineSession = {
+  whose: "you",
+  row: {
+    case: "controlled-pending",
+    execution: { allowed: true, code: null, detail: null },
+    id: "pe-app-26-installed",
+    year: 2026,
+    detail: "Revit is inside its startup window.",
+    observedAtUtc: AT,
+    origin: "Pe.Tools Open",
+    project: null,
+    worktree: "",
+    shape: shape({ posture: "background", quarantine: true }),
+    receipt: {
+      payload: "installed",
+      generationRoot: `${REGISTRY}\\installed`,
+      receiptPath: `${REGISTRY}\\sessions\\pe-app-26-installed.json`,
+    },
+    attempt: {
+      attempt: "launched",
+      custody: "controlled",
+      bridge: { bridge: "missing-endpoint" },
+      process: { executable: exe(2026), pid: 2603, processStartUtc: AT },
+    },
+  },
+  attachment: null,
+  documents: null,
+  holdings: null,
+  holdingsLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
+  documentsLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
+};
 
 async function openYears(years: Machine["revit"]["years"], error: string | null) {
   const leg = unreadLeg();
@@ -32,7 +167,6 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       showUpdateResult: false,
       automatic: false,
     },
-    share: null,
     legs: { years: { ...leg, error } },
   };
   const listeners = new Set<() => void>();
@@ -67,14 +201,19 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
     },
   });
   const subscription = "open-years";
-  const url = new URL("http://host/pe/resources");
-  url.searchParams.set(
-    "keys",
-    JSON.stringify([{ kind: "publication", subscription, generation: 0 }]),
+  const events: Array<{ state: string; version: number; retry?: number }> = [];
+  const waiters: Array<() => void> = [];
+  const stop = host.reads.publications.observe(
+    canonicalRouteInput([who, subscription]),
+    (event, retry) => {
+      events.push({
+        state: event.state,
+        version: event.version,
+        ...(retry === undefined ? {} : { retry }),
+      });
+      for (const wake of waiters.splice(0)) wake();
+    },
   );
-  const response = await host.request(new Request(url));
-  const stream = response.body!.getReader();
-  await stream.read();
   return {
     async read(recipe = "open.documents") {
       const response = await host.request(
@@ -99,20 +238,9 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       beforeRecents = change;
     },
     async nextEvent(state: string, { version, retry }: { version?: number; retry?: number } = {}) {
-      const decoder = new TextDecoder();
-      const metadata = z.object({
-        value: z.object({ state: z.string(), version: z.number(), retry: z.number().optional() }),
-      });
-      let text = "";
       for (;;) {
-        const chunk = await stream.read();
-        if (chunk.done) throw Error(`Publication stream closed before ${state}`);
-        text += decoder.decode(chunk.value, { stream: true });
-        const lines = text.split("\n");
-        text = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          const frame = metadata.parse(JSON.parse(line.slice(6))).value;
+        while (events.length) {
+          const frame = events.shift()!;
           if (
             frame.state === state &&
             frame.retry === retry &&
@@ -120,6 +248,7 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
           )
             return frame;
         }
+        await new Promise<void>((resolve) => waiters.push(resolve));
       }
     },
     pass(
@@ -143,7 +272,7 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       for (const stamped of clocks) stamped(clock);
     },
     async close() {
-      await stream.cancel();
+      stop();
       await host.close();
       expect(listeners.size).toBe(0);
     },

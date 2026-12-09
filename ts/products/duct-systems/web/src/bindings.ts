@@ -1,4 +1,4 @@
-import { pricing, type DuctsReads } from "../route.ts";
+import { pricing, type DuctsReads } from "./context.ts";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
 import { ductElements } from "@pe/ducts-web/identity";
 export function bindings(ctx: DuctsReads) {

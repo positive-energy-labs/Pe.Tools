@@ -26,7 +26,7 @@ import {
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
 import { RevitBridge, rosterRow, type BridgeSessionView } from "@pe/host-internal/bridge";
-import type { HostLog } from "./host-log.ts";
+import type { HostFacts } from "./host-facts.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
@@ -244,7 +244,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     moves: ReturnType<typeof lineageWorkMoves>,
     commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
-  log: HostLog,
+  log: HostFacts,
 ) {
   const release = bridge.subscribe((event) => {
     if (event.kind !== "event") inventoryInput.current = event;

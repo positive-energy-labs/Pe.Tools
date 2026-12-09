@@ -172,6 +172,7 @@ internal static class PeRoutes {
             public const string ThreadSearch = "threadSearch";
             public const string ThreadSort = "threadSort";
             public const string Runs = "runs";
+            public const string View = "view";
             public const string Member = "member";
             public const string Selected = "selected";
         }

@@ -89,7 +89,7 @@ import {
   withinLifecycleCensus,
 } from "./machine.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
-import { downloadCloudVersion } from "./cloud-version.ts";
+import type { CloudVersionDownloader } from "./cloud-version.ts";
 import {
   readSdk,
   sdkEnvelope,
@@ -105,7 +105,7 @@ export type InstancesActionDependencies = {
   sdk?: SdkReceiptReader;
   /** Where Pea's copies go; the product's pea-work folder by default. */
   peaWork?: string;
-  downloadVersion?: typeof downloadCloudVersion;
+  downloadVersion?: CloudVersionDownloader;
 };
 
 type Incarnation = {
@@ -745,13 +745,10 @@ function allocateDocument(
         "acquisition.baseline",
         { to: origin.baseline, source: origin.source, version: origin.version },
         () =>
-          io(() =>
-            (deps.downloadVersion ?? downloadCloudVersion)(
-              origin.source,
-              origin.version,
-              origin.baseline,
-            ),
-          ),
+          io(() => {
+            if (!deps.downloadVersion) throw Error("Cloud version acquisition is unavailable.");
+            return deps.downloadVersion(origin.source, origin.version, origin.baseline);
+          }),
       );
     for (const [key, from, to] of [
       ...(origin.kind === "file-copy"

@@ -87,7 +87,7 @@ const hasContent = (node: ReactNode): boolean =>
 
 // A pane is a header, a scrolling body and an error boundary; it is also a key scope, so a child's
 // `useScopeKeys` binds while focus is inside it. Empty chrome draws no header.
-export const paneRecipe = tv({
+const paneRecipe = tv({
   slots: {
     // Pane overflow belongs to its body; an ancestor scrollbar would steal a sibling's floor.
     root: "relative flex size-full min-h-0 min-w-0 flex-col overflow-clip",
@@ -414,4 +414,8 @@ export function Pane({
   );
 }
 
-export { PaneSplit, type PaneRail, type PaneSide } from "./pane-resize";
+export * from "./pane-resize";
+export * from "./layout-graph";
+export * from "./floater";
+export * from "./move";
+export * from "./work";

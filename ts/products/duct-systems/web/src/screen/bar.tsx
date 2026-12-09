@@ -1,12 +1,12 @@
 import { AttentionDocument, useMembers, useMention, type SubjectKey } from "@pe/kit/lang/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { SystemNote } from "../system-list-search.ts";
-import { useList } from "@pe/kit/lang/collection";
-import { PlainList, ListView, listColumns } from "@pe/kit/lang/list-view";
-import { LeaderDiagram } from "@pe/kit/lang/leader-diagram";
-import { Table } from "@pe/kit/table/table";
+import { useList } from "@pe/kit/lang/list";
+import { PlainList, ListView, listColumns } from "@pe/kit/lang/list";
+import { LeaderDiagram } from "../leader-diagram";
+import { Table } from "@pe/kit/table";
 import type { Column } from "@pe/kit/table/model";
-import { ReadCell } from "@pe/kit/table/cells";
+import { ReadCell } from "@pe/kit/table";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 /**
  * The loss bar the tree draws, and its one-line legend.
@@ -39,7 +39,7 @@ import {
   usePopoverSide,
 } from "@pe/kit/lang/popover";
 import { revitTarget } from "@pe/kit/lang/revit-target";
-import type { ListRowParts } from "@pe/kit/lang/list-view";
+import type { ListRowParts } from "@pe/kit/lang/list";
 import { tokenRef } from "@pe/kit/lib/token";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 

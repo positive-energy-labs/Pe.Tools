@@ -1,6 +1,5 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { workStoreFixture } from "./storage.ts";
 import { hostState } from "../src/host-ownership.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
 import { Context, Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
@@ -17,8 +16,7 @@ import { HostNativeRead } from "@pe/host-internal/native-read";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { RetainedReadings } from "@pe/host-internal/sqlite";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import { settle } from "./effect-test.ts";
 
@@ -43,7 +41,7 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
   );
   const web = HttpRouter.toWebHandler(
     readInputRoutes(inputs, {
-      store: fileRouteDocumentStore(stateFixture(join(f.dir, "file-work"))),
+      store: workStoreFixture(join(f.dir, "file-work")),
       live: {
         owner: new RetainedReadings(),
         files: HomeFiles.layer(hostState().home),
