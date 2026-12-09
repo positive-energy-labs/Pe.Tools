@@ -1,5 +1,6 @@
 using Build.Options;
 using System.Diagnostics;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -80,8 +81,8 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             cancellationToken
         );
         await Task.WhenAll(
-            PublishAppAsync(context, rootDirectory, ReadPayload(sourceManifestPath, "host"), "Pe.Host.Launcher", signing, cancellationToken),
-            PublishAppAsync(context, rootDirectory, ReadPayload(sourceManifestPath, "pea"), "Pea.Launcher", signing, cancellationToken),
+            PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "host"), "Pe.Host.Launcher", signing, cancellationToken),
+            PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "pea"), "Pea.Launcher", signing, cancellationToken),
             StageT3Async(context, rootDirectory, ReadPayload(sourceManifestPath, "t3"), cancellationToken)
         );
         await StageNodeAsync(rootDirectory, ReadPayload(sourceManifestPath, "runtime"), signing, cancellationToken);
@@ -155,6 +156,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
     private static async Task PublishAppAsync(
         IModuleContext context,
         Folder rootDirectory,
+        string publishRoot,
         Payload payload,
         string project,
         PackageSigningResult signing,
@@ -163,16 +165,16 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         await RunPayloadBuildAsync(context, rootDirectory, payload, cancellationToken);
         var output = Path.Combine(rootDirectory.Path, payload.Source);
         var launcher = Path.Combine(rootDirectory.Path, "dotnet", "Pe.Host.Launcher", project + ".csproj");
-        var publish = Path.Combine(rootDirectory.Path, ".artifacts", "publish", "installer", "launchers", payload.Name);
+        var publish = Path.Combine(publishRoot, "installer", "launchers", payload.Name);
         await context.Shell.Command.ExecuteCommandLineTool(
             new GenericCommandLineToolOptions("dotnet") {
-                Arguments = ["publish", launcher, "-c", "Release", "-o", publish]
+                Arguments = ["publish", launcher, "-c", "Release", "-r", "win-x64", "-o", publish]
             },
             new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path }, cancellationToken
         );
         var exe = Path.Combine(output, payload.Required("entry"));
         System.IO.File.Copy(Path.Combine(publish, Path.GetFileName(exe)), exe, true);
-        new FileInfo(exe).Length.ShouldBeLessThan(1_000_000L, $"Launcher is too large: {exe}");
+        ValidateLauncher(exe, payload.Name == "host" ? Subsystem.WindowsGui : Subsystem.WindowsCui);
         signing.SignAndVerifyFile(exe);
 
         var files = new Folder(output);
@@ -193,6 +195,15 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             System.IO.File.Copy(examples, Path.Combine(output, "examples.json"), true);
         else
             context.Logger.LogWarning("No usage index at {Path}; the installed Host ships without API examples.", examples);
+    }
+
+    private static void ValidateLauncher(string path, Subsystem expectedSubsystem) {
+        using var stream = System.IO.File.OpenRead(path);
+        stream.Length.ShouldBeLessThan(1_000_000L, $"Launcher is too large: {path}");
+        using var pe = new PEReader(stream);
+        pe.PEHeaders.CoffHeader.Machine.ShouldBe(Machine.Amd64, $"Expected a Windows x64 launcher: {path}");
+        var header = pe.PEHeaders.PEHeader ?? throw new InvalidDataException($"Missing PE header: {path}");
+        header.Subsystem.ShouldBe(expectedSubsystem, $"Wrong launcher subsystem: {path}");
     }
 
     private static Task StageT3Async(IModuleContext context, Folder root, Payload payload, CancellationToken cancellationToken) =>

@@ -35,7 +35,16 @@ test(
       const output = join(root, "publish", name);
       execFileSync(
         "dotnet",
-        ["publish", join(projects, project + ".csproj"), "-c", "Release", "-o", output],
+        [
+          "publish",
+          join(projects, project + ".csproj"),
+          "-c",
+          "Release",
+          "-r",
+          "win-x64",
+          "-o",
+          output,
+        ],
         { cwd: repo },
       );
       const exe = join(root, directory, name);

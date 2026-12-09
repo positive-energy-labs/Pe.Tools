@@ -27,6 +27,7 @@ test("the checkout and its hash-pinned archive stage the same complete tree", as
     '{"dependencies":{"native-child":"1"}}',
   );
   write(join(server, "node_modules/node-pty/prebuilds/win32-x64/conpty.node"), "native");
+  write(join(server, "node_modules/node-pty/prebuilds/linux-x64/pty.node"), "foreign native");
   write(join(server, "node_modules/native-child/package.json"), "{}");
   write(
     join(checkout, "scripts/lib/cli-external-packages.ts"),

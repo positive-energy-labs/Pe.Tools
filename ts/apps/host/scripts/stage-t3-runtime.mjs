@@ -27,6 +27,7 @@ const required = [
   "dist/client/index.html",
   `resource-monitor/${monitor}`,
   "node_modules/node-pty/package.json",
+  "node_modules/node-pty/prebuilds/win32-x64/conpty.node",
 ];
 
 function ancestors(directory) {
@@ -34,6 +35,11 @@ function ancestors(directory) {
   while (directory !== dirname(directory)) dirs.push((directory = dirname(directory)));
   return dirs;
 }
+
+const matchesPlatform = (values, target) =>
+  !values ||
+  (!values.includes(`!${target}`) &&
+    (values.includes(target) || values.every((value) => value.startsWith("!"))));
 
 // Copy the checkout's exact locked external dependency graph into regular files for MSI.
 // The fork decides which direct dependencies are external, and Node resolves their transitive versions.
@@ -62,6 +68,8 @@ function stageExternals(server, destination, names) {
       const dependency = packageAt(source, name);
       if (!dependency && optional) continue;
       assert(dependency, `${manifest.name} needs ${name}; install the fork's pinned dependencies`);
+      const { os, cpu } = readJson(join(dependency, "package.json"));
+      if (optional && (!matchesPlatform(os, "win32") || !matchesPlatform(cpu, "x64"))) continue;
       const topLevel = join(destination, "node_modules", name);
       const current = packageAt(target, name, true);
       if (current && installed.get(current) === realpathSync(dependency)) continue;
@@ -119,6 +127,9 @@ async function stageCheckout(checkout, destination) {
     selectCliRuntimeExternalDependencies(readJson(join(server, "package.json")).dependencies),
   );
   stageExternals(server, destination, names.sort());
+  const ptyPrebuilds = join(destination, "node_modules", "node-pty", "prebuilds");
+  for (const name of readdirSync(ptyPrebuilds))
+    if (name !== "win32-x64") rmSync(join(ptyPrebuilds, name), { recursive: true, force: true });
 }
 
 async function stageArchive(input, sha256, scratch, destination) {
