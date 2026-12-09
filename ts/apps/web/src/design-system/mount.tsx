@@ -9,7 +9,7 @@ import { Code, JsonEditor, stringify, type Problem } from "@pe/ui/editor";
 import * as ground from "@pe/ui/ground";
 import { colorOf, setTheme, useScheme, useTheme, type Theme, type Token } from "@pe/ui/ground";
 import * as list from "@pe/ui/list";
-import { List, Menu, Palette, Table, useCollection, type Node } from "@pe/ui/list";
+import { List, Menu, Palette, Scroll, Table, useCollection, type Node } from "@pe/ui/list";
 import * as overlay from "@pe/ui/overlay";
 import { Dialog, Floater, Popover, Subject, useHint } from "@pe/ui/overlay";
 import * as pane from "@pe/ui/pane";
@@ -310,21 +310,22 @@ function List_() {
   return (
     <Family name="list" says="one collection, four faces: list, table, menu, palette">
       <Section label="list · heads, many, refused, damage">
-        <div className="h-64">
+        <Scroll className="h-64">
           <List of={tree} label="Exports by family" row={row} search />
-        </div>
+        </Scroll>
       </Section>
       <Section label="table · press a head to sort">
-        <div className="h-64">
+        <Scroll className="h-64">
           <Table
             of={table}
             label="Every export"
             columns={[
               { field: "family", cell: (e) => e.family },
               { field: "name", cell: (e) => e.name },
+              { field: "letters", cell: (e) => e.name.length, align: "end" },
             ]}
           />
-        </div>
+        </Scroll>
       </Section>
       <Section label="menu · palette">
         <Row>
@@ -379,8 +380,11 @@ function Pane_() {
           />
         </div>
       </Section>
-      <Section label="artifact frame">
-        <ArtifactFrame label="artifact" head={<Chip>head</Chip>}>
+      <Section label="artifact frame · a long head truncates">
+        <ArtifactFrame
+          label="artifact"
+          head={<span>1 problem · a long head names the first one</span>}
+        >
           <p className="p-gutter">a machine-operated object</p>
         </ArtifactFrame>
       </Section>

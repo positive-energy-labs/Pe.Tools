@@ -38,7 +38,8 @@ export async function settle(fn: () => unknown, by?: Presser): Promise<Outcome |
 export async function run(name: CommandName, by: Presser, fn: () => unknown) {
   const e = entries.get(name);
   const why = !e ? `${name} is not on screen` : e.state.busy ? "running" : e.live.current.refusal;
-  if (why || !e) return { kind: "refused", text: why, by } as Outcome;
+  const no = { kind: "refused", text: why, by } as Outcome; // a key's refusal lands like a press's
+  if (why || !e) return (e && !e.state.busy && put(e, { busy: null, outcome: no }), no);
   put(e, { busy: by, outcome: null });
   const outcome = await settle(fn, by);
   put(e, { busy: null, outcome });

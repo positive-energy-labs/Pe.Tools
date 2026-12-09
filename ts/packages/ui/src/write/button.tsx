@@ -45,12 +45,8 @@ function Face(p: Look & Local & { ref?: Ref<HTMLButtonElement>; name?: CommandNa
       {...Object.fromEntries(Object.entries(p).filter(([k]) => !own.test(k)))}
       {...t}
       {...(p.name && { commandfor: "pe-commands", command: p.name })}
-      {...{
-        ref: p.ref,
-        type: p.type ?? "button",
-        "aria-label": p.label,
-        "aria-pressed": p.pressed,
-      }}
+      {...{ ref: p.ref, type: p.type ?? "button", "aria-label": p.label }}
+      aria-pressed={p.pressed}
       {...{ "aria-busy": p.busy || undefined, "aria-disabled": inert || undefined }}
       data-control={p.kind ?? "framed"}
       className="relative"
@@ -78,15 +74,10 @@ export const OutcomeDetails = (p: { detail?: string | null }) =>
   ) : null;
 
 const blank = { kind: "advisory", text: "" } as const;
-const tone = {
-  ok: "done",
-  refused: "caution",
-  error: "caution",
-  advisory: undefined,
-  busy: undefined,
-};
+const tone: Record<string, string> = { ok: "done", refused: "caution", error: "caution" };
 
-/** The one outcome line: inline, never a toast; Pea's presses wear the pea word. */
+/** The one outcome line: inline, never a toast; Pea's presses wear the pea word. Cut, its whole
+ *  text is its hint on hover and on focus (RW2). */
 export function OutcomeLine(
   p: Outcome | { kind: "busy"; text: string; detail?: never; by?: never },
 ) {
@@ -97,7 +88,10 @@ export function OutcomeLine(
       className="inline-flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1"
     >
       {p.by === "pea" && <span data-tone="pea">pea</span>}
-      <span className={p.kind === "error" ? "truncate underline decoration-wavy" : "truncate"}>
+      <span
+        {...{ "data-cut": "", tabIndex: p.text ? 0 : undefined }}
+        className={p.kind === "error" ? "truncate underline decoration-wavy" : "truncate"}
+      >
         {p.text}
       </span>
       <OutcomeDetails detail={p.detail} />

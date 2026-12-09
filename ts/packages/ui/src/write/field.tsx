@@ -95,7 +95,9 @@ export function Cell(p: CellProps) {
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (draft === null && e.key === "Enter") return edit();
-            if (draft === null) return e.key.startsWith("Arrow") && p.onNavigate?.(e.key);
+            // An arrow handed to the table moves no caret, so the selection never leaves the cell (G5).
+            if (draft === null)
+              return e.key.startsWith("Arrow") && p.onNavigate?.((e.preventDefault(), e.key));
             if (e.key === "Escape") setDraft(null);
             if (e.key === "Enter" && !p.pick)
               void commit(draft).then(() => p.onNavigate?.("Enter"));

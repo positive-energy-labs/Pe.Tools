@@ -8,7 +8,7 @@ const useAnchorName = () => `--pe${useId()}`;
 
 /** The one floating face: ground's paint, and placement that flips before it shrinks (#1, L99). */
 export const face =
-  "text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-float) inset-auto min-w-min [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline] max-h-screen overscroll-contain";
+  "text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-float) inset-auto min-w-min [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline] max-h-full [min-block-size:calc-size(max-content,min(size,50dvh))] overscroll-contain";
 
 const mid = (el: Element, r = el.getBoundingClientRect()) => r.top + r.bottom;
 /** A box that opened with its middle above its source's opened flipped (#5): its rows reverse.
@@ -80,6 +80,8 @@ export function Dialog(p: {
   heading: string;
   dismiss?: "any" | "closerequest" | "none";
   onClose?: (returnValue: string) => void;
+  /** Controlled: open while true (an app state such as a blocking scrim), else opened by command. */
+  open?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -89,6 +91,7 @@ export function Dialog(p: {
         // One-owner rule (COHESION 9), not a safety fix: Chrome 159 keeps a nested dialog working.
         if (import.meta.env.DEV && d?.parentElement?.closest("[popover]"))
           throw new Error(`Dialog #${p.id} renders inside a [popover]; declare it at pane level.`);
+        if (d && p.open != null && d.open !== p.open) d[p.open ? "showModal" : "close"]();
       }}
       className="m-auto text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-modal) grid-cols-1 gap-gutter p-gutter max-w-128 overflow-x-hidden overscroll-contain open:grid backdrop:overscroll-contain"
       onBeforeToggle={(e) => e.newState === "open" && survivor()?.focus()}

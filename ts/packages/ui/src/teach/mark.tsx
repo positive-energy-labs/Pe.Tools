@@ -35,8 +35,10 @@ export const reachScope = (onReach: (key: string | null) => void) => (el: Elemen
 /** A subject named in text; `connector` tells apart places on one subject. */
 export type Ref = { id: string; connector?: string };
 export type Part = string | Ref;
-/** What the kernel knows of a subject: its mark, name (null: unknown) and kind word, and go-to. */
-export type Word = { mark: Mark; name: string | null; kind: string; onGo?: () => void };
+/** What the kernel knows of a subject: its mark, name (null: unknown) and kind word, go-to, and the
+ *  Revit elements it stands for (the kernel's `revitTarget`), which the element menu reads. */
+export type Word = { mark: Mark; name: string | null; kind: string; onGo?: () => void } & Revit;
+type Revit = { revit?: Partial<Record<`data-revit-${string}`, string>> };
 
 /** One footnote number per subject across every line passed, in order of first mention. */
 export const footnotes = (...lines: readonly (readonly Part[])[]) => {
@@ -60,7 +62,7 @@ export function SubjectText(p: {
     if (typeof part === "string") return part;
     const w = p.word(part);
     return (
-      <button key={i} type="button" {...w.mark} className={WORD} onClick={w.onGo}>
+      <button key={i} type="button" {...w.mark} {...w.revit} className={WORD} onClick={w.onGo}>
         {(w.name ?? w.kind) + sup(notes.get(part.id))}
       </button>
     );

@@ -34,12 +34,8 @@ function Samples({
         parts={handles.flatMap((h, i) => [...(i ? [", "] : []), { id: String(h.elementId) }])}
         word={({ id }) => {
           const h = byId.get(id)!;
-          // The element menu's declaration rides the mark: teach's Word has no slot of its own for it.
-          const mark = {
-            ...mention({ doc, key: elementKey(h.uniqueId) }),
-            ...refProps(h.elementId),
-          };
-          return { mark, name: h.displayName, kind: "element" };
+          const mark = mention({ doc, key: elementKey(h.uniqueId) });
+          return { mark, revit: refProps(h.elementId), name: h.displayName, kind: "element" };
         }}
       />
     </Provenance>

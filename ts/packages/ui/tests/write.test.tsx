@@ -149,6 +149,19 @@ describe("audit rulings (COHESION, write loss audit)", () => {
     );
     expect(input.closest("[data-control]")!.hasAttribute("data-damage")).toBe(false);
   });
+
+  // G5: the families grid prevents arrows itself, so no shipped surface shows a Cell letting one through.
+  it("a cell's arrow at rest, handed to its table, moves no caret", () => {
+    const moved: string[] = [];
+    render(<Cell label="n" value="ab" commit={() => null} onNavigate={(k) => moved.push(k)} />);
+    const key = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => void screen.getByRole("textbox").dispatchEvent(key));
+    expect([moved, key.defaultPrevented]).toEqual([["ArrowRight"], true]);
+  });
 });
 
 describe("chordLabel", () => {

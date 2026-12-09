@@ -16,8 +16,7 @@ export function useKeys(target: RefObject<HTMLElement | null>, map: Bindings) {
     const t = e.target as Element; // IME confirmation never acts (L154)
     const pressed = t !== target.current && /^(Enter| )$/.test(e.key) && t.matches(CONTROL);
     if (e.isComposing || pressed || run(e) === false) return;
-    e.preventDefault();
-    e.stopPropagation();
+    (e.preventDefault(), e.stopPropagation());
   };
   useHotkeys(
     Object.entries(map).map(([hotkey, run]) => ({

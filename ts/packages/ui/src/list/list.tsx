@@ -9,7 +9,6 @@ import {
   type ComponentProps,
   type CSSProperties,
   type FocusEvent,
-  type PointerEvent,
   type ReactNode,
 } from "react";
 import { Dialog, Popover } from "../overlay/index.tsx";
@@ -25,6 +24,8 @@ export type Column<T> = {
   field: string;
   cell: (item: T) => ReactNode;
   width?: string;
+  /** `end` aligns the head with the cells (numbers). */
+  align?: "end";
   damage?: (item: T) => string | null;
 };
 /** `search` words name the box and hint it; a table's box always shows, so it takes words only. */
@@ -36,22 +37,21 @@ type ListProps<T> = Base<T> & {
 };
 type TableProps<T> = Base<T> & { columns: readonly Column<T>[]; search?: Words };
 const CUT = "min-w-0 truncate";
+const cell = (align?: "end") => `${CUT} px-gutter ${align ? "text-end" : ""}`;
 const ARIA = { asc: "ascending", desc: "descending", none: undefined } as const;
 const ROW = "pe-row min-h-row items-center gap-2 border-b border-line whitespace-nowrap";
 const HEAD = `${ROW} flex group pe-head pointer-events-auto sticky bg-(--on) font-strong`;
 const BODY_ROW = `${ROW} absolute inset-x-0 top-0`;
+const RIDE = "pointer-events-none absolute inset-x-0 top-0"; // the block a sticky head rides in
 const BAR =
   "pe-bar sticky top-0 flex min-h-row items-center gap-1 bg-(--recess) px-gutter shadow-(--shadow-well)";
 const SUB = "line-clamp-2 whitespace-normal text-ink-2";
 const FOLD = (
-  <i data-fold className="group-aria-expanded:rotate-90">
+  <i data-fold className="inline-block group-aria-expanded:rotate-90">
     ›
   </i>
 );
 const still = (el?: HTMLElement | null) => el?.focus({ preventScroll: true });
-/** A cut title carries its full text in the hint `HintHost` opens, attached on reach (row 25, L812). */
-const reach = ({ currentTarget: t }: PointerEvent<HTMLElement>) =>
-  t.scrollWidth > t.clientWidth ? (t.dataset.hint = t.innerText) : delete t.dataset.hint;
 
 /** A face mounts its own `Scroll` when no ancestor owns scrolling. */
 function Owned<T>(p: ListProps<T> | TableProps<T>) {
@@ -146,12 +146,12 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
             role="row"
             className="pe-cols sticky top-row grid h-row grid-cols-(--cols) bg-(--on)"
           >
-            {cols.map(({ field }) => (
+            {cols.map(({ field, align }) => (
               <div
                 key={field}
                 role="columnheader"
                 aria-sort={ARIA[dir(field) ?? "none"]}
-                className={`${CUT} px-gutter`}
+                className={cell(align)}
               >
                 <button
                   {...{ type: "button", onClick: () => press(field) }}
@@ -212,7 +212,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
                 {parts ? (
                   <>
                     {parts.lead && <span className="flex-none">{parts.lead}</span>}
-                    <span className={`pe-title ${CUT} flex-auto`} onPointerEnter={reach}>
+                    <span className={`pe-title ${CUT} flex-auto`} data-cut>
                       {parts.title}
                       {parts.sub && <span className={SUB}>{parts.sub}</span>}
                     </span>
@@ -223,7 +223,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
                   </>
                 ) : (
                   cols?.map((c) => (
-                    <div key={c.field} role="gridcell" className={`${CUT} px-gutter`}>
+                    <div key={c.field} role="gridcell" className={cell(c.align)}>
                       {c.cell(item)}
                     </div>
                   ))
@@ -231,11 +231,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
               </div>
             );
             return head ? (
-              <div
-                key={key}
-                className="pointer-events-none absolute inset-x-0"
-                style={f.place(i, start)}
-              >
+              <div key={key} className={RIDE} style={f.place(i, start)}>
                 {el}
               </div>
             ) : (
@@ -308,8 +304,11 @@ export function Menu<T>(p: ListProps<T> & Shut & { search?: true; trigger?: Trig
   };
   return (
     <Popover id={p.id} label={p.label} trigger={p.trigger ?? (() => null)} onToggle={enter}>
-      <div ref={root} className={`${p.search ? "w-80" : "w-56"} max-w-screen`}>
-        <List of={{ ...of, pick }} label={p.label} row={p.row} search={p.search} />
+      <div
+        ref={root}
+        className={`flex min-h-0 flex-col ${p.search ? "w-80" : "w-56"} max-w-screen`}
+      >
+        <List {...p} of={{ ...of, pick }} />
       </div>
     </Popover>
   );

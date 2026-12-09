@@ -64,7 +64,7 @@ export function Floater(p: {
       <div
         {...{ id, popover: "auto", "aria-label": p.label }}
         style={{ inlineSize: fit("w", "cqi"), blockSize: fit("h", "cqb") }}
-        className={`${face} not-open:relative not-open:block not-open:opacity-100 [@container_field_(inline-size<30rem)_or_(block-size<20rem)]:not-open:hidden`}
+        className={`${face} min-h-0! not-open:relative not-open:block not-open:opacity-100 [@container_field_(inline-size<30rem)_or_(block-size<20rem)]:not-open:hidden`}
       >
         {p.children}
       </div>
