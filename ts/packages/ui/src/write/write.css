@@ -1,0 +1,92 @@
+/* Every framed control is one family (row 20): one hairline, the row height, ground's radius. Hover
+   paints a fill only, so nothing moves. Ground's layer order holds: utilities still win. */
+@layer components {
+  [data-control] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-block-size: var(--spacing-row);
+    padding-inline: 6px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background-color: var(--on);
+    white-space: nowrap;
+  }
+  button[data-control] {
+    cursor: pointer;
+  }
+  [data-control="framed"] {
+    box-shadow: var(--shadow-raised);
+  }
+  [data-control="framed"]:active {
+    box-shadow: var(--shadow-sunk);
+  }
+  [data-control="quiet"] {
+    border-color: transparent;
+    background-color: transparent;
+  }
+  [data-control="commit"] {
+    border-color: transparent;
+    background-color: var(--commit);
+    color: var(--page);
+  }
+  :is(button, label)[data-control]:not([data-control="commit"], [aria-disabled="true"]):hover {
+    background-color: var(--hover);
+  }
+  [aria-disabled="true"] {
+    color: var(--ink-mute);
+    cursor: default;
+  }
+  /* Busy keeps the label in flow (width and focus hold) and lays a glyph over it. */
+  button[aria-busy="true"] > * {
+    visibility: hidden;
+  }
+  button[aria-busy="true"]::after {
+    content: "···";
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+  }
+
+  /* A text field's ring belongs to its frame (row 19). */
+  label[data-control] {
+    display: flex;
+    cursor: text;
+  }
+  label[data-control]:has(:focus-visible) {
+    outline: 2px solid var(--ink);
+    outline-offset: -2px;
+  }
+  [data-control] :is(input, textarea) {
+    all: unset;
+    flex: 1;
+    min-inline-size: 0;
+  }
+  [data-control] textarea {
+    field-sizing: content;
+    min-block-size: 3lh;
+  }
+  [data-control] ::placeholder,
+  input[aria-busy="true"] {
+    color: var(--ink-mute);
+  }
+  [data-staged] {
+    font-weight: var(--font-weight-strong);
+  }
+
+  input[role="switch"] {
+    appearance: none;
+    inline-size: 24px;
+    block-size: 14px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: linear-gradient(var(--ink-2), var(--ink-2)) 1px 50% / 10px 10px no-repeat;
+    transition: background-position var(--motion-control) var(--ease-settle);
+  }
+  input[role="switch"]:checked {
+    background-color: var(--commit);
+    background-image: linear-gradient(var(--page), var(--page));
+    background-position: calc(100% - 1px) 50%;
+  }
+}
