@@ -220,12 +220,14 @@ def branch_rows(tip, base, threads):
     return rows
 
 
-def pulse(previous, tip, map_path):
+def pulse(previous, tip, map_path, run_base=None):
     if previous == tip:
         return 'no new commits'
     args = [sys.executable, str(Path(__file__).with_name('pulse.py')), previous, tip]
     if map_path:
         args += ['--map', str(map_path)]
+    if run_base and run_base != previous:
+        args += ['--run-base', run_base]
     p = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
     # Exit 1 is pulse's normal signal for a rising ratchet, not a failed measurement.
     if p.returncode not in (0, 1) or p.stderr.strip():
@@ -285,7 +287,8 @@ def main(argv=None):
             kinds = row_kinds(text) if name == 'ROWS.md' else {}
             return '\n'.join([fmt(count(text))] + ['- %s rows: %s' % (k, fmt(v)) for k, v in sorted(kinds.items())])
         lines += ['', '## ' + title, '', optional(counted)]
-    lines += ['', '## Pulse', '', optional(lambda: pulse(previous, tip, args.map)), '', '## Partners', '']
+    run_base = whole if not whole.startswith('unknown:') else None
+    lines += ['', '## Pulse', '', optional(lambda: pulse(previous, tip, args.map, run_base)), '', '## Partners', '']
     snapshot = optional(lambda: thread_snapshot(args.root, now))
     threads, waiting = snapshot if isinstance(snapshot, tuple) else (snapshot, snapshot)
     partners = partner_rows(threads, args.run_dir, tip) if isinstance(threads, list) else []

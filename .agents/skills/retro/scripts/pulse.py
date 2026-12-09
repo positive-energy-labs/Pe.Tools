@@ -1,6 +1,6 @@
 """One screen on a run's code and schedule between two commits, from git alone. Read-only.
 
-usage: python pulse.py <base> <tip> [--map <MAP.md>] [--all]
+usage: python pulse.py <base> <tip> [--map <MAP.md>] [--run-base <ref>] [--all]
 
 Prints pace (production lines added, deleted and moved per wall hour), every ratchet baseline that
 changed, the four health counts that changed (escape casts, suppressions, TODO marks, files over
@@ -9,8 +9,9 @@ merge conflicts, each slice whose actual time left its estimate, and the slices 
 figure inside its band is not printed unless --all, so a quiet run prints the pace line and nothing
 else. Exit 1 when a ratchet or a health count rose. `--map` names the file whose
 `Estimate: <branch> <hours>h [<lines>L [<sign>]]` lines it scores; a slice whose branch does not exist
-is "not started". A slice at twice its lines, or whose net runs against its sign (`-` shrinks, `+`
-grows, `0` holds), prints a `lines` row whether or not it has merged.
+and has not merged (in `<base>..<tip>` or earlier since `--run-base`) is "not started". A slice at
+twice its lines, or whose net runs against its sign (`-` shrinks, `+` grows, `0` holds), prints a
+`lines` row whether or not it has merged.
 
 Hours are the time between the two commits, so pace is comparable only between ranges that each
 start where a run started.
@@ -124,10 +125,59 @@ def merges(base, tip):
     return rows
 
 
+def matches_slice(name, subject):
+    """True when a merge subject names this slice (exact or prefixed, never a prefix of another slice)."""
+    return bool(re.search(r'(?:^|[\s/\'"-])' + re.escape(name) + r'(?![\w-])', subject))
+
+
+def resolve_ref(name, head_refs):
+    """Resolve a map slice name (`wa-foo`) to its git branch ref (`crusade/run-wa-foo`), or None."""
+    if name in head_refs:
+        return name
+    hits = [r for r in head_refs if re.search(r'[/-]' + re.escape(name) + '$', r)]
+    if len(hits) == 1:
+        return hits[0]
+    if not subprocess.run(['git', 'rev-parse', '-q', '--verify', name + '^{commit}'], capture_output=True).returncode:
+        return name
+    return None
+
+
+def prior_merges(base, run_base=None):
+    """First-parent merges already in `base` before this pulse window: [(sha, subject), ...]."""
+    base_sha = git('rev-parse', '--verify', base + '^{commit}').strip()
+    spec = None
+    if run_base:
+        rb_sha = git('rev-parse', '--verify', run_base + '^{commit}').strip()
+        if rb_sha == base_sha:
+            return []
+        spec = '%s..%s' % (rb_sha, base_sha)
+    else:
+        for anchor in ('main', 'origin/main', 'master', 'origin/master'):
+            p = subprocess.run(['git', 'merge-base', base_sha, anchor], capture_output=True, text=True)
+            if p.returncode == 0:
+                mb = p.stdout.strip()
+                if mb and mb != base_sha:
+                    spec = '%s..%s' % (mb, base_sha)
+                    break
+        if spec is None:
+            spec = base_sha
+    rows = []
+    for line in git('log', '--first-parent', '--merges', '--format=%H|%s', spec).splitlines():
+        if '|' in line:
+            sha, subj = line.split('|', 1)
+            rows.append((sha, subj))
+    return rows
+
+
 def main(argv):
     show_all = '--all' in argv
     map_path = argv[argv.index('--map') + 1] if '--map' in argv else None
-    refs = [a for a in argv if not a.startswith('--') and a != map_path]
+    run_base = argv[argv.index('--run-base') + 1] if '--run-base' in argv else None
+    skip = {i for i, a in enumerate(argv) if a.startswith('--')}
+    for flag in ('--map', '--run-base'):
+        if flag in argv:
+            skip.add(argv.index(flag) + 1)
+    refs = [a for i, a in enumerate(argv) if i not in skip]
     if len(refs) != 2 or '--help' in argv: raise SystemExit(__doc__)
     base, tip = refs
     red = False
@@ -157,32 +207,42 @@ def main(argv):
             print('  %s %d lines: %s' % (m[0][:8], m[4], ', '.join(m[3][:4])))
 
     if map_path:
-        estimates = re.findall(ESTIMATE, open(map_path, encoding='utf-8').read())
+        with open(map_path, encoding='utf-8') as f:
+            estimates = re.findall(ESTIMATE, f.read())
         if not estimates: print('estimates: %s has no `Estimate: <branch> <hours>h` line, so none is scored' % map_path)
+        head_refs = git('for-each-ref', '--format=%(refname:short)', 'refs/heads').splitlines()
+        spine = set(git('rev-list', '--first-parent', '%s..%s' % (base, tip)).split())
+        prior = prior_merges(base, run_base)
         idle = []
         for branch, est, planned, sign in estimates:
-            if planned or sign:
-                exists = not subprocess.run(['git', 'rev-parse', '-q', '--verify', branch], capture_output=True).returncode
+            resolved = resolve_ref(branch, head_refs)
+            unmerged_commits = bool(resolved and git('rev-list', '--count', '%s..%s' % (tip, resolved)).strip() != '0')
+            hits = [m for m in ms if matches_slice(branch, m[1])]  # k2/store must not match k2/store-sweeps
+            prior_hits = [p for p in prior if matches_slice(branch, p[1])]
+            merged_earlier = not hits and bool(prior_hits)
+            if (planned or sign) and (not merged_earlier or unmerged_commits):
                 # every merge of the slice into the branch counts, fix rounds included, and each counts what it
                 # brought (first parent to merge): a branch that carried another slice's merge counts it once, not twice
-                spine = set(git('rev-list', '--first-parent', '%s..%s' % (base, tip)).split())
-                done = [m for m in ms if m[0] in spine and re.search(re.escape(branch) + r'(?![\w-])', m[1])]
+                done = [m for m in ms if m[0] in spine and matches_slice(branch, m[1])]
                 spans = [(m[2][0], m[0]) for m in done]
-                if exists: spans.append((git('merge-base', tip, branch).strip(), branch))
+                if unmerged_commits: spans.append((git('merge-base', tip, resolved).strip(), resolved))
                 a = d = 0
                 for x, y in spans:
                     da, dd = prod_lines(x, y); a += da; d += dd
                 why = line_verdict(int(planned or 0), sign, a, d)
                 if why or show_all:
                     print('lines %s: %sL %s planned, moved %d (+%d -%d, net %+d)%s' % (branch, planned or '?', sign or '?', a + d, a, d, a - d, ' = ' + why if why else ''))
-            hits = [m for m in ms if re.search(re.escape(branch) + r'(?![\w-])', m[1])]  # k2/store must not match k2/store-sweeps
             m = min(hits, key=lambda m: when(m[0])) if hits else None  # the first merge is when the slice became drivable
             if not m:
-                if subprocess.run(['git', 'rev-parse', '-q', '--verify', branch], capture_output=True).returncode: idle.append(branch)
-                elif show_all: print('estimate %s %sh: not merged' % (branch, est))
+                if merged_earlier:
+                    if show_all: print('estimate %s %sh: merged (prior %s)' % (branch, est, prior_hits[-1][0][:8]))
+                elif not resolved:
+                    idle.append(branch)
+                elif show_all:
+                    print('estimate %s %sh: not merged' % (branch, est))
                 continue
             # a writer commits just before it merges, so the branch's creation in the reflog is the start; first commit when the reflog is gone
-            born = subprocess.run(['git', 'reflog', 'show', '--date=iso-strict', '--format=%gd', branch], capture_output=True, text=True).stdout.split()
+            born = subprocess.run(['git', 'reflog', 'show', '--date=iso-strict', '--format=%gd', resolved], capture_output=True, text=True).stdout.split() if resolved else []
             first = [born[-1].split('{')[1].rstrip('}')] if born else git('log', '--reverse', '--format=%cI', '%s..%s' % (m[2][0], m[2][1])).splitlines()
             actual = (when(m[0]) - datetime.datetime.fromisoformat(first[0])).total_seconds() / 3600 if first else 0
             ratio = actual / float(est)

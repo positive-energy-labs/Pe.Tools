@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cycle import (backlog_counts, branch_rows, merged_name, next_n, pending_requests, read_tip, resolve,
-                   row_counts, three_counts, wave_rows)
+from cycle import (backlog_counts, branch_rows, merged_name, next_n, pending_requests, pulse as run_cycle_pulse,
+                   read_tip, resolve, row_counts, three_counts, wave_rows)
 import datetime as dt
 import sqlite3
 from pulse import ESTIMATE, line_verdict
@@ -87,6 +87,18 @@ class CycleTests(unittest.TestCase):
                                             'Merge pp/done\nMerge old/a\nMerge old/b']):
             rows = branch_rows('tip', 'tip', [])
         self.assertEqual([r['name'] for r in rows], ['pp/open'])
+
+    def test_pulse_passes_run_base_when_distinct(self):
+        fake = type('P', (), {'returncode': 0, 'stdout': 'pace: ok\n', 'stderr': ''})()
+        with patch('cycle.subprocess.run', return_value=fake) as mock_run:
+            self.assertEqual(run_cycle_pulse('prev', 'tip', Path('PLAN.md'), run_base='whole'), 'pace: ok')
+            argv = mock_run.call_args[0][0]
+            self.assertIn('--run-base', argv)
+            self.assertEqual(argv[argv.index('--run-base') + 1], 'whole')
+
+            mock_run.reset_mock()
+            self.assertEqual(run_cycle_pulse('whole', 'tip', Path('PLAN.md'), run_base='whole'), 'pace: ok')
+            self.assertNotIn('--run-base', mock_run.call_args[0][0])
 
 
 if __name__ == '__main__':
