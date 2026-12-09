@@ -169,6 +169,33 @@ test("native evidence mint stays private inside I/O functions (P29-CONTRACT.md V
     "verifiedEvidenceSha",
   ]);
 
+  // V3-A (R1b): pin the I/O entry-point parameter signatures so no optional trailing
+  // callerStdout / bytes / reader parameter can ever be added.
+  const spawnDecl = wireSource.statements.find(
+    (stmt): stmt is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(stmt) && stmt.name?.text === "spawnPeRevit",
+  );
+  expect(spawnDecl).toBeDefined();
+  expect(
+    spawnDecl!.parameters.map((param) =>
+      ts.isIdentifier(param.name) ? param.name.text : param.name.getText(wireSource),
+    ),
+  ).toEqual(["args", "limit"]);
+
+  const fetchOpDecl = wireSource.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((stmt) => stmt.declarationList.declarations)
+    .find((decl) => ts.isIdentifier(decl.name) && decl.name.text === "fetchBridgeOp");
+  expect(fetchOpDecl?.initializer && ts.isCallExpression(fetchOpDecl.initializer)).toBe(true);
+  const fetchOpCall = fetchOpDecl!.initializer as ts.CallExpression;
+  const fetchOpBody = fetchOpCall.arguments[0];
+  expect(fetchOpBody && ts.isFunctionExpression(fetchOpBody)).toBe(true);
+  expect(
+    (fetchOpBody as ts.FunctionExpression).parameters.map((param) =>
+      ts.isIdentifier(param.name) ? param.name.text : param.name.getText(wireSource),
+    ),
+  ).toEqual(["endpoint", "path", "options"]);
+
   const ioTransportCallers = new Set([
     "apps/host/src/sdk-bridge-transport.ts",
     "apps/host/src/sdk-dispatch.ts",
