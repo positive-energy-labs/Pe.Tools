@@ -1,0 +1,57 @@
+/* list/: what Tailwind utilities cannot say. Fills, focus of controls and damage paint are ground's (COHESION 4, 5). */
+[data-scroll] {
+  --item-h: var(--spacing-row, 24px);
+  --item-pad-x: 8px;
+  --row-meta-min: 6ch;
+  position: relative;
+  overflow: auto;
+  container: scroll / inline-size;
+}
+[role="listbox"] .pe-row,
+.pe-head {
+  padding-inline: calc(
+      var(--item-pad-x) + min(max(attr(data-depth type(<number>), 0) - 1, 0), 4) * 12px
+    )
+    var(--item-pad-x);
+}
+.pe-head {
+  inset-block-start: calc((var(--chrome, 0) + attr(data-depth type(<number>), 0)) * var(--item-h));
+}
+[data-stick] > .pe-head {
+  inset-block: auto 0;
+}
+:is([role="listbox"], [role="grid"]):focus-visible [data-cursor] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.pe-title {
+  min-inline-size: min(12ch, 100% - var(--row-meta-min) - 2em);
+}
+.pe-meta {
+  min-inline-size: calc-size(max-content, min(size, var(--row-meta-min)));
+}
+[role="gridcell"][data-lock]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 100%;
+  inline-size: 6px;
+  background: linear-gradient(to right, var(--shade), transparent);
+  animation: pe-shade linear both;
+  animation-timeline: scroll(nearest inline); /* shade only while scrolled sideways, no JS (L179) */
+  animation-range: 0 24px;
+}
+@keyframes pe-shade {
+  from {
+    opacity: 0;
+  }
+}
+@container scroll (width < 36rem) {
+  [role="grid"] .pe-row {
+    grid-template-columns: 1fr;
+    block-size: auto;
+  }
+  [role="gridcell"]::before {
+    content: attr(data-label) " ";
+    color: var(--ink-2);
+  }
+}
