@@ -14,7 +14,17 @@ public static class Probe
         }
         string wireSize = null, material = null;
         try { wireSize = circuit.WireSizeString; } catch (Exception e) { missing.Add("wireSize: " + e.Message); }
-        try { material = circuit.WireType?.WireMaterial?.Name; } catch (Exception e) { missing.Add("material: " + e.Message); }
+        try
+        {
+            // Revit 2026 exposes the wire material as an ElementId. Earlier releases return the element.
+            material = (object)circuit.WireType?.WireMaterial switch
+            {
+                ElementId id when id != ElementId.InvalidElementId => circuit.Document.GetElement(id)?.Name,
+                Element element => element.Name,
+                _ => null
+            };
+        }
+        catch (Exception e) { missing.Add("material: " + e.Message); }
         var p = circuit.get_Parameter(BuiltInParameter.RBS_ELEC_CIRCUIT_WIRE_SIZE_PARAM);
         string raw = null;
         if (p != null && p.HasValue)

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   instancesActions,
+  type InstancesStart,
   type MachineSession,
   placeSearch,
   type Place,
@@ -13,7 +14,7 @@ import { previousOf } from "#/work/host-reading";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
-import { selectionOf } from "#/machine/session";
+import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
 import { useMachine } from "#/machine/use-machine";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { useShellLine, type ShellLine } from "../line-scope";
@@ -27,12 +28,13 @@ export function useDeskReadings() {
     (row) => row.openIn === null,
   );
   const { revits } = useShellLine();
-  const idle = (machine?.revit.years ?? []).filter(
+  const years = machine?.revit.years ?? [];
+  const idle = years.filter(
     (year) =>
       !revits.some((revit) => revit.year === String(year)) &&
       !sessions.some((session) => session.row.year === year),
   );
-  return { recents, sessions, idle };
+  return { recents, sessions, idle, years };
 }
 
 export const recentRefusal = (recent: { cloud: boolean }) =>
@@ -40,32 +42,66 @@ export const recentRefusal = (recent: { cloud: boolean }) =>
     ? "Reopen this cloud document in Revit. Recent files lack its cloud identity."
     : undefined;
 
-export function useRevitLaunch(sessions: readonly MachineSession[]) {
+const newRevit = (year: number): InstancesStart => ({
+  year: String(year),
+  owner: "you",
+  addins: "on",
+});
+
+type RevitDestination =
+  | { session: ReturnType<typeof selectionOf> }
+  | { start: ReturnType<typeof newRevit> };
+
+export function recentRevitTargets(
+  recent: { lastYear: number | null },
+  sessions: readonly MachineSession[],
+  years: readonly number[],
+) {
+  return [
+    ...sessions
+      .filter(
+        ({ row }) =>
+          !executionRefusal(row) && (recent.lastYear === null || recent.lastYear === row.year),
+      )
+      .map(({ row }) => ({
+        label: `Revit ${row.year} · ${row.case === "observed-active" ? `PID ${pidOf(row)}` : nameOf(row)}`,
+        into: { session: selectionOf(row) } satisfies RevitDestination,
+      })),
+    ...years
+      .filter((year) => recent.lastYear === null || recent.lastYear === year)
+      .map((year) => ({
+        label: `New Revit ${year}`,
+        into: { start: newRevit(year) } satisfies RevitDestination,
+      })),
+  ];
+}
+
+export function useRevitLaunch() {
   const owner = useOpenOwner();
   const [outcome, say] = useState<{ kind: OutcomeKind; label: string } | null>(null);
-  const run = (kind: "open" | "start", year: number | null, source?: string) => {
-    const matches = sessions.filter((session) => year === null || session.row.year === year);
-    const into = kind === "open" && matches.length === 1 ? matches[0] : null;
-    if (kind === "open" && (matches.length > 1 || (!into && year === null))) {
-      say({ kind: "refused", label: "Choose a Revit session to open this document." });
-      return;
-    }
-    const start = { year: String(year), owner: "you", addins: "on" };
-    const request =
-      kind === "open"
-        ? instancesActions["instances.open"].input.parse({
-            source,
-            into: into ? { session: selectionOf(into.row) } : { start },
-          })
-        : start;
-    say({ kind: "busy", label: kind === "open" ? "Opening document…" : `Starting Revit ${year}…` });
+  const run = (
+    kind: "open" | "start",
+    request: Readonly<Record<string, unknown>>,
+    label: string,
+  ) => {
+    say({ kind: "busy", label });
     void owner
       .control(kind, { request, refusal: null })
       .run()
       .then((result) => say(outcomeOf(result)))
       .catch((error: unknown) => say({ kind: "error", label: String(error) }));
   };
-  return { run, outcome, say };
+  return {
+    start: (year: number) => run("start", newRevit(year), `Starting Revit ${year}…`),
+    open: (source: string, into: RevitDestination) =>
+      run(
+        "open",
+        instancesActions["instances.open"].input.parse({ source, into }),
+        "Opening document…",
+      ),
+    outcome,
+    say,
+  };
 }
 
 /** One open Place as the desk draws it: its tool, what tells it apart, and its document. */

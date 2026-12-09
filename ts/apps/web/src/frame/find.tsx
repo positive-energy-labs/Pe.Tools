@@ -12,7 +12,7 @@ import { useDestination } from "#/navigation/state";
 import { useDeskDoor, useFace } from "./desk";
 import { useShellLine, type ShellLine } from "./line-scope";
 import { groupedRuns, runTitle } from "./register";
-import { recentRefusal, useDeskReadings, useRevitLaunch } from "./desk/model";
+import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./desk/model";
 import { RowState, useOpenRegisterRow } from "./register-rows";
 import { OneFind, type FindRow } from "./one-find";
 
@@ -40,8 +40,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const face = useFace();
   const desk = useDeskDoor();
   const openRun = useOpenRegisterRow(line.closeFind);
-  const { sessions, idle, recents } = useDeskReadings();
-  const { run, outcome, say } = useRevitLaunch(sessions);
+  const { sessions, idle, recents, years } = useDeskReadings();
+  const { start, open, outcome, say } = useRevitLaunch();
   const { href: here, origin, pathname, search, hash } = browserAddress();
   const text = query.trim();
   const link = !/\s/.test(text) && /^(\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(text);
@@ -142,22 +142,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         }),
       ),
     ),
-    ...line.directory
-      .filter((thread) => !line.register?.rows.some((row) => row.key === `thread:${thread.id}`))
-      .map((thread): FindRow => {
-        const url = thread.url;
-        return {
-          key: `thread:${thread.id}`,
-          group: "Pea",
-          title: thread.label,
-          sub: thread.context,
-          words: "thread",
-          refusal: url ? null : (thread.reason ?? "This thread has no address"),
-          open: () => {
-            if (url) opening(() => go(url, visit()));
-          },
-        };
-      }),
     ...line.revits.map(
       (revit): FindRow => ({
         key: `revit:${revit.id}`,
@@ -185,20 +169,34 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         key: `start:${year}`,
         group: "Desk and session",
         title: `Start Revit ${year}`,
-        open: () => run("start", year),
+        open: () => start(year),
       }),
     ),
-    ...recents.map(
-      (recent): FindRow => ({
-        key: `recent:${recent.path}`,
+    ...recents.flatMap((recent): FindRow[] => {
+      const row = {
         group: "Documents",
-        title: recent.title,
-        sub: recent.path,
         words: "recent document",
-        refusal: recentRefusal(recent),
-        open: () => run("open", recent.lastYear, recent.selector),
-      }),
-    ),
+        sub: recent.path,
+      };
+      const refusal = recentRefusal(recent);
+      const targets = recentRevitTargets(recent, sessions, years);
+      if (refusal || targets.length === 0)
+        return [
+          {
+            ...row,
+            key: `recent:${recent.path}`,
+            title: recent.title,
+            refusal: refusal ?? "No available Revit for this document",
+            open: () => {},
+          },
+        ];
+      return targets.map(({ into, label }) => ({
+        ...row,
+        key: `recent:${recent.path}:${JSON.stringify(into)}`,
+        title: `${recent.title} · ${label}`,
+        open: () => open(recent.selector, into),
+      }));
+    }),
   ];
   const held = destination === currentLink;
   const linkRow: FindRow = {

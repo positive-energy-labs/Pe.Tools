@@ -99,7 +99,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "route-boundaries",
   ],
   "host-door-bypass": [
-    "apps/web/src/open/bad-door.ts",
+    "apps/web/src/shell/bad-door.ts",
     `import { hostFetch } from "@pe/web-kernel/host/runtime";\nexport { hostFetch };\n`,
     "route-boundaries",
   ],
@@ -124,7 +124,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "route-boundaries",
   ],
   "react-selection-state": [
-    "apps/web/src/families/bad-sel.tsx",
+    "apps/web/src/routes/bad-sel.tsx",
     `declare function useState<T>(x: T): [T, (v: T) => void];\nexport function C() { const [selectedIds, setSelectedIds] = useState<string[]>([]); return [selectedIds, setSelectedIds]; }\n`,
     "route-boundaries",
   ],

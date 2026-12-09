@@ -15,7 +15,7 @@ import { HELP_CHORD, TutorialFace } from "#/route/help";
 import { useFace } from "../desk";
 import { useShellLine, type ShellLine } from "../line-scope";
 import { RegisterRows } from "../register-rows";
-import { recentRefusal, useDeskReadings, useRevitLaunch } from "./model";
+import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
 
 /** The whole desk: the open documents' boards, the running Revits, Work without a Place, the
  *  Register, and the way to open a document in Revit. At Home it is the front surface, so the
@@ -48,8 +48,8 @@ function Body({
   const line = useShellLine();
   const { face, toggle } = useFace();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const { sessions, idle, recents } = useDeskReadings();
-  const { run, outcome } = useRevitLaunch(sessions);
+  const { sessions, idle, recents, years } = useDeskReadings();
+  const { start, open, outcome } = useRevitLaunch();
   useEffect(() => {
     if (!revealed) return;
     const row = table.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(revealed)}"]`);
@@ -105,28 +105,35 @@ function Body({
                 <h2>Open in Revit</h2>
                 {idle.map((year) => (
                   <div key={year} data-desk-recent="">
-                    <Button
-                      kind="quiet"
-                      label={`Start Revit ${year}`}
-                      onClick={() => run("start", year)}
-                    >
+                    <Button kind="quiet" label={`Start Revit ${year}`} onClick={() => start(year)}>
                       Start Revit {year}
                     </Button>
                   </div>
                 ))}
-                {recents.map((recent) => (
-                  <div key={recent.path} data-desk-recent="">
-                    <Button
-                      kind="quiet"
-                      label={`Open ${recent.title}`}
-                      refusal={recentRefusal(recent)}
-                      onClick={() => run("open", recent.lastYear, recent.selector)}
-                    >
-                      {recent.title}
-                    </Button>
-                    <span data-mono="">{recent.path}</span>
-                  </div>
-                ))}
+                {recents.map((recent) => {
+                  const refusal = recentRefusal(recent);
+                  const targets = recentRevitTargets(recent, sessions, years);
+                  return (
+                    <div key={recent.path} data-desk-recent="" className="flex-wrap">
+                      <b>{recent.title}</b>
+                      <span data-mono="">{recent.path}</span>
+                      {targets.map(({ into, label }) => (
+                        <Button
+                          key={JSON.stringify(into)}
+                          kind="quiet"
+                          label={`Open ${recent.title} in ${label}`}
+                          refusal={refusal}
+                          onClick={() => open(recent.selector, into)}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                      {!targets.length && (
+                        <span>{refusal ?? "No available Revit for this document"}</span>
+                      )}
+                    </div>
+                  );
+                })}
               </section>
             )}
           </div>

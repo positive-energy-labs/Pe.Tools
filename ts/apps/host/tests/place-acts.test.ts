@@ -43,9 +43,7 @@ function host() {
     initial: {
       places: { places: [] },
       lineage: {},
-      selected: null,
       seen: {},
-      replies: {},
     },
     persist: () => void persisted++,
     admittedRoutes: () => [{ key: "plans", address: "/plans", place: plans }],

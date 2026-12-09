@@ -98,13 +98,24 @@ export class PeaCliCommands {
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,
-        actionId: commonArgs.actionId,
+        json: {
+          type: "boolean",
+          description: "Print the host and session inventory as JSON.",
+          default: false,
+        },
       },
-      run: async (ctx) => {
-        const client = this.createHostRpcCaller(ctx.values);
-        const probe = await client.call("host.status");
-        const session = await client.call("bridge.sessions.summary");
-        writeHostStatus(session, probe);
+      run: async ({ values }) => {
+        const topology = await this.createHostRpcCaller({ host: values.host }).call(
+          "host.topology",
+        );
+        const selected = values.bridgeSessionId;
+        const sessions = selected
+          ? topology.sessions.filter(({ sessionId }) => sessionId === selected)
+          : topology.sessions;
+        if (selected && !sessions.length) throw Error(`Revit session ${selected} is not connected`);
+        const status = { ...topology, sessions };
+        if (values.json) console.log(JSON.stringify(status));
+        else writeHostStatus(status);
       },
     });
   }
@@ -585,16 +596,16 @@ function asOptionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function writeHostStatus(
-  session: HostOpResponse<"bridge.sessions.summary">,
-  probe: HostOpResponse<"host.status">,
-) {
-  console.log(`host      ${probe.runtimeIdentity}`);
-  console.log(`bridge    ${probe.bridgeIsConnected ? "connected" : "disconnected"}`);
-  console.log(`session   ${session.sessionId ?? "none"}`);
-  console.log(`revit     ${session.revitVersion ?? "unknown"}`);
-  console.log(`documents ${session.openDocumentCount}`);
-  if (session.activeDocument) console.log(`active    ${session.activeDocument.title}`);
+function writeHostStatus({ host, sessions }: HostOpResponse<"host.topology">) {
+  console.log(`host      ${host.runtimeIdentity}`);
+  console.log(`bridge    ${host.bridgeIsConnected ? "connected" : "disconnected"}`);
+  if (!sessions.length) console.log("session   none");
+  for (const session of sessions) {
+    console.log(`session   ${session.sessionId}`);
+    console.log(`revit     ${session.revitVersion ?? "unknown"}`);
+    console.log(`documents ${session.openDocumentCount}`);
+    if (session.activeDocumentTitle) console.log(`active    ${session.activeDocumentTitle}`);
+  }
 }
 
 function writeLogs(logs: HostOpResponse<"logs.tail">) {

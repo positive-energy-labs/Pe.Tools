@@ -22,9 +22,12 @@ test("a scoped browser navigation opens the Page's Place even with a claimed str
   const f = await projectFixture(false);
   const page = join(f.project, "Pages", "strip-test");
   await mkdir(page, { recursive: true });
-  await writeFile(join(page, "index.html"), "<title>Scoped strip Page</title>");
+  await writeFile(
+    join(page, "index.html"),
+    '<title>Scoped strip Page</title><meta name="pe-needs" content="document">',
+  );
   const server = await serveRoutes(
-    pagesRoute().pipe(Layer.provide(ActionJournalService.live(null))),
+    pagesRoute(() => join(f.project, "Pages")).pipe(Layer.provide(ActionJournalService.live(null))),
     detachedBridge({
       list: Effect.succeed([
         sessionView({
@@ -40,10 +43,10 @@ test("a scoped browser navigation opens the Page's Place even with a claimed str
     }),
   );
   onTestFinished(() => server.close());
-  const navigate = (path: string, surface?: string) =>
+  const navigate = (path: string, surface?: string, target: string | null = f.target.key) =>
     fetch(
       // A Page's address names its document, never a session (ADR 0062).
-      `${server.base}${path}?${new URLSearchParams({ target: f.target.key })}`,
+      `${server.base}${path}${target ? `?${new URLSearchParams({ target })}` : ""}`,
       {
         redirect: "manual",
         headers: {
@@ -60,6 +63,12 @@ test("a scoped browser navigation opens the Page's Place even with a claimed str
   const browser = await navigate("/pages/strip-test/");
   expect(browser.status).toBe(302);
   expect(browser.headers.get("location")).toMatch(/^\/page\?/);
+  const address = (response: Response) =>
+    new URL(response.headers.get("location")!, server.base).searchParams;
+  expect(address(browser).has("target")).toBe(true);
+  const unbound = await navigate("/pages/strip-test/", undefined, null);
+  expect(unbound.status).toBe(302);
+  expect(address(unbound).has("target")).toBe(false);
   expect((await navigate("/pages/strip-test/index.html", "revit-strip")).status).toBe(302);
   expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(302);
 });

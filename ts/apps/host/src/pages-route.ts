@@ -53,7 +53,6 @@ import {
   type Refusal,
   type TargetInventory,
   type TargetResolution,
-  soleOpening,
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { lucideSvg } from "./lucide-svg.ts";
@@ -87,7 +86,6 @@ import {
   productPagesRoots,
   scratchPageDirectory,
   type PagesRoots,
-  needsOf,
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { exportPage } from "./page-export.ts";
@@ -1277,29 +1275,11 @@ export function createPagesHandler(
     });
   /**
    * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
-   * itself. The redirect carries the authored query and chooses a sole document only at open time.
+   * itself. The redirect carries the authored query and the explicitly named document.
    */
-  async function pagePlace(
-    slug: string,
-    dir: string,
-    url: URL,
-    named: DocumentKey | null,
-    kept?: { prefix: string; members: readonly PackageMember[] },
-  ) {
+  function pagePlace(slug: string, url: URL, target: DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
-    const open = (await live.sessions()).flatMap((session) =>
-      (session.documents ?? []).flatMap((doc) =>
-        doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
-      ),
-    );
-    const index = kept?.members.find((one) => one.path === `${kept.prefix}/index.html`);
-    const needs = needsOf(
-      kept
-        ? Buffer.from(index?.bytes ?? []).toString("utf8")
-        : await readFile(join(dir, "index.html"), "utf8").catch(() => ""),
-    );
-    const target = named ?? soleOpening(needs, open);
     const address = routeAddress("page");
     return new Response(null, {
       status: 302,
@@ -1536,7 +1516,7 @@ export function createPagesHandler(
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     const fileTarget = documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
-      return pagePlace(slug, where.dir, url, fileTarget, where.kept);
+      return pagePlace(slug, url, fileTarget);
     return file(
       slug,
       where.dir,

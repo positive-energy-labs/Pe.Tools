@@ -9,7 +9,6 @@ import {
   workKey,
   READING_MAX_FRAME_BYTES,
   type ThreadWorkSnapshot,
-  type WorkResume,
   type WorkKey,
 } from "@pe/agent-contracts";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -124,18 +123,6 @@ export async function readThreadWork(
     return true;
   });
   return snapshot;
-}
-
-export async function resumeWork(
-  workspace: RouteWorkspace,
-  id: string,
-  _sources?: NavigationSources,
-): Promise<WorkResume | null> {
-  const census = await workspace.instances();
-  if (!census.available) throw new Error("Persisted Work discovery is unavailable");
-  const work = census.works.find((item) => item.id === id);
-  if (!work) return null;
-  return { id, key: work.scope, ...destination(work.scope, work.state) };
 }
 
 const documentRoutes: Readonly<Record<string, string | undefined>> = Object.fromEntries(

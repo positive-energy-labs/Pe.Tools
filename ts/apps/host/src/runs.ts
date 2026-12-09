@@ -1,7 +1,6 @@
 import {
   attention,
   invocationOutcome,
-  replyPreview,
   routeAddress,
   scriptHoldResultSchema,
   type ActionReceipt,
@@ -10,26 +9,16 @@ import {
   type NoticeRow,
   type RegisterRow,
 } from "@pe/agent-contracts";
-import { DateTime } from "effect";
-import {
-  sessionLaneEngine,
-  type SessionRef,
-  type SessionRow,
-  type SessionView,
-} from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
-import type { ChatReplyView } from "./replies.ts";
 
 /**
- * A row as built. Its revision is its source's own durable counter (a thread's last seq, a
+ * A row as built. Its revision is its source's own durable counter (a
  * receipt's revision, a Work's revision), so a host restart moves no revision and raises no card.
  */
 type NoticeDraft = Omit<NoticeRow, "act"> & Partial<Pick<NoticeRow, "act">>;
 
 export interface NoticeSources {
-  readonly threads: readonly SessionRow[];
-  readonly views?: ReadonlyMap<SessionRef, SessionView>;
   /** Action receipts with their envelope's revision. */
   readonly receipts: readonly { readonly revision: number; readonly action: ActionReceipt }[];
   readonly works: readonly NavigationWork[];
@@ -37,95 +26,8 @@ export interface NoticeSources {
   readonly outwardSends?: readonly OutwardSend[];
 }
 
-/** A host-restart death leaves the feed after this long; Pea's thread list still holds it. */
-const INTERRUPTED_FOR_MS = 24 * 3_600_000;
 /** A held act leaves the feed after this long; its receipt still holds it. */
 const HELD_FOR_MS = 24 * 3_600_000;
-
-function threadRow(
-  session: SessionRow,
-  view: SessionView | undefined,
-  now: number,
-): NoticeDraft | null {
-  const run = view?.runs.at(-1);
-  const at = DateTime.formatIso(session.updatedAt);
-  // One key per chat. A finished run's revision is its own end, so a rename or any other update to
-  // the chat moves nothing and a read run stays read; a live run follows the chat's updates.
-  const ended = run?.endedAt ?? run?.startedAt;
-  const live = ["queued", "starting", "running", "waiting"].includes(session.phase);
-  const revision = DateTime.toEpochMillis(!live && ended ? ended : session.updatedAt);
-  const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
-    key: `thread:${session.ref}`,
-    group,
-    revision,
-    verb,
-    what: session.title,
-    where: view ? (sessionLaneEngine(view.model.lane) ?? "") : "",
-    says,
-    at,
-    url: routeAddress("chat").link({}, { thread: session.ref }),
-  });
-  if (["queued", "starting", "running"].includes(session.phase))
-    return row("working", session.phase, null);
-  if (session.phase === "waiting") return row("waits", "waiting", run?.reason ?? null);
-  if (session.phase === "interrupted")
-    return now - revision > INTERRUPTED_FOR_MS
-      ? null
-      : {
-          ...row("interrupted", "interrupted", run?.reason ?? null),
-          act: { kind: "resume", threadId: session.ref },
-        };
-  if (session.phase === "failed") {
-    const failure = summarizeFailure(run?.reason ?? "The run failed.");
-    return {
-      ...row("failed", "failed", failure.summary),
-      ...(failure.detail ? { detail: failure.detail } : {}),
-    };
-  }
-  if (!view || run?.phase !== "completed") return null;
-  return {
-    ...row("unread", "done", replyText(view, run.ref.turn)),
-    act: { kind: "reply", threadId: session.ref },
-  };
-}
-
-/** The opening of one run's reply (`replyPreview`): what Pea said in it, or null. */
-const replyText = (view: SessionView, turn: string) =>
-  replyPreview(
-    view.items
-      .flatMap((item) => (item.kind === "assistant" && item.run.turn === turn ? [item.text] : []))
-      .join("\n"),
-  ) || null;
-
-/**
- * The chat roster with each chat's runs as the host can see them now, for what is unread of it
- * (`replies.ts`). A chat whose view the host has not read has no runs, so it keeps what it had. A
- * run with none of Pea's words is not a reply.
- */
-export function chatReplies(
-  threads: readonly SessionRow[],
-  views: ReadonlyMap<SessionRef, SessionView>,
-): ChatReplyView[] {
-  return threads.flatMap((session) => {
-    const view = views.get(session.ref);
-    return [
-      {
-        threadId: session.ref,
-        what: session.title.slice(0, 300),
-        url: routeAddress("chat").link({}, { thread: session.ref }),
-        runs:
-          view?.runs.map(({ ref, ordinal, phase, endedAt }) => {
-            const says = phase === "completed" && endedAt ? replyText(view, ref.turn) : null;
-            return {
-              id: ref.turn,
-              ordinal,
-              reply: says && endedAt ? { at: DateTime.toEpochMillis(endedAt), says } : null,
-            };
-          }) ?? null,
-      },
-    ];
-  });
-}
 
 /** Outward sends stay visible for seven days. */
 const OUTWARD_SEND_FOR_MS = 7 * 24 * 3_600_000;
@@ -335,17 +237,6 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
         url: routeAddress("settings").link(),
       }),
     ),
-    ...sources.threads
-      .filter((thread) => !thread.archived)
-      .flatMap((thread) => {
-        const row = threadRow(thread, sources.views?.get(thread.ref), now);
-        if (!row) return [];
-        const identified = identify(row, undefined, thread.ref);
-        // A finished chat's notice is its unread reply (`chatReplies`), never this row.
-        return [
-          row.group === "unread" ? { ...identified, delivery: "quiet" as const } : identified,
-        ];
-      }),
     ...sources.receipts.flatMap((receipt) => {
       const hold = receiptHold(receipt.action);
       const caller = receipt.action.caller;

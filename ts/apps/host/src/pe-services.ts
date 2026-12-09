@@ -187,7 +187,6 @@ function* hostPeRoutes(
     const work = works && shell.matches(works.inputs) ? works.value : undefined;
     const rows = buildRuns(
       {
-        threads: [],
         receipts: [...receipts.values()],
         works: work?.works ?? [],
         machine:
@@ -203,7 +202,6 @@ function* hostPeRoutes(
     );
     shell.project({
       rows,
-      directory: [],
       delivery: {
         tray: [...beats.values()].some((beat) => beat.thread === null),
         looking: [...new Set([...beats.values()].flatMap((beat) => beat.thread ?? []))].sort(),

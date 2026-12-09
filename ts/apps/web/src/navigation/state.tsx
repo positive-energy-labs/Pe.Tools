@@ -1,8 +1,7 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/url";
-import { navigationSnapshotSchema, withoutWindowKeys } from "@pe/agent-contracts";
-import { shellWorkSchema } from "../../../../packages/agent-contracts/src/shell-state.ts";
+import { shellWorkSchema, withoutWindowKeys } from "@pe/agent-contracts";
 import { useShellCut } from "./notice-feed";
 import { dirty } from "#/work/host-reading";
 import { admittedDestination } from "./model";
@@ -17,23 +16,8 @@ declare module "@tanstack/react-router" {
 export function useNavigation() {
   const cut = useShellCut();
   const work = cut?.Work.outcome;
-  const threads = cut?.Threads.outcome;
-  const census = work?.kind === "success" ? shellWorkSchema.parse(work.value) : null;
-  const directory =
-    threads?.kind === "success" &&
-    threads.value &&
-    typeof threads.value === "object" &&
-    "directory" in threads.value
-      ? threads.value.directory
-      : [];
-  const snapshot = census
-    ? {
-        ...census,
-        threads: navigationSnapshotSchema.shape.threads.parse(directory),
-      }
-    : null;
   return {
-    snapshot,
+    snapshot: work?.kind === "success" ? shellWorkSchema.parse(work.value) : null,
     loading: !cut,
     error: work?.kind === "failure" ? work.error : null,
     refresh: () => dirty({ kind: "shell" }, "subject"),

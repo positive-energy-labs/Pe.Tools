@@ -284,7 +284,6 @@ test.each(["firm", "project"] as const)(
       expect(readFileSync(path)).toEqual(beforeRefusal);
       const rows = buildRuns(
         {
-          threads: [],
           works: [],
           machine: null,
           receipts: [{ revision: 1, action: refused }],

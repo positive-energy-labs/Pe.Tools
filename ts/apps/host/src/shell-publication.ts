@@ -1,10 +1,4 @@
-import type {
-  DocumentKey,
-  DocumentLineageEvent,
-  NavigationThread,
-  OpenFence,
-  PlacesFile,
-} from "@pe/agent-contracts";
+import type { DocumentKey, DocumentLineageEvent, OpenFence, PlacesFile } from "@pe/agent-contracts";
 import type { ReadingOutcome } from "@pe/runtime/basis";
 import type { z } from "zod";
 import type {
@@ -20,10 +14,6 @@ export type ShellRoster = Readonly<{
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
 }>;
-type Threads = {
-  selected: string | null;
-  directory: readonly NavigationThread[];
-};
 export type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
   Inventory: ReadingOutcome<
@@ -33,7 +23,6 @@ export type Update = Partial<{
   Places: ReadingOutcome<PlacesFile, string>;
   Work: ReadingOutcome<z.infer<typeof shellWorkSchema>, string>;
   Runs: ReadingOutcome<ShellRuns, string>;
-  Threads: ReadingOutcome<Threads, string>;
 }>;
 export type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outcome"> & {
   domain: D;
@@ -46,7 +35,6 @@ export const entries = <T>(read: (domain: ShellDomain) => T) => ({
   Places: read("Places"),
   Work: read("Work"),
   Runs: read("Runs"),
-  Threads: read("Threads"),
 });
 
 export function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostCut {
@@ -56,7 +44,6 @@ export function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>)
     Places: frame("Places"),
     Work: frame("Work"),
     Runs: frame("Runs"),
-    Threads: frame("Threads"),
   });
 }
 
