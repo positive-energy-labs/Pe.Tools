@@ -9,10 +9,8 @@ import { Sse } from "effect/encoding";
 import { z } from "zod";
 import { sdkInventoryFrame, type SdkInventory } from "./bridge-inventory.ts";
 import type { BridgeNativeTerminalFields } from "./action-dispatch.ts";
-import {
-  mintVerifiedNativeEvidence,
-  type VerifiedNativeEvidence,
-} from "@pe/host-internal/native-evidence";
+import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
+import { mintTransportEvidence } from "./native-evidence-seal.ts";
 
 export type SdkEndpoint = { readonly port: number; readonly token: string };
 export type SdkOpAvailability = "reached" | "not-sent" | "uncertain";
@@ -72,21 +70,25 @@ const fetchBridge = (endpoint: SdkEndpoint, path: string, init: RequestInit) =>
     headers: { ...init.headers, [BridgeWireRoutes.TokenHeader]: endpoint.token },
   });
 
-const sdkBridgeText = Effect.fn("RevitBridge.exchangeText")(function* (
+const utf8Decoder = new TextDecoder("utf-8");
+
+const parseUtf8Json = (raw: Uint8Array): unknown => JSON.parse(utf8Decoder.decode(raw));
+
+const sdkBridgeBytes = Effect.fn("RevitBridge.exchangeBytes")(function* (
   endpoint: SdkEndpoint,
   path: string,
   method = "GET",
   body?: string,
 ) {
   return yield* Effect.tryPromise({
-    try: async (signal): Promise<string> => {
+    try: async (signal): Promise<Uint8Array> => {
       const response = await fetchBridge(endpoint, path, {
         method,
         body,
         headers: body === undefined ? {} : { "Content-Type": "application/json" },
         signal,
       });
-      return response.text();
+      return new Uint8Array(await response.arrayBuffer());
     },
     catch: (cause) => new SdkBridgeExchange({ path, cause }),
   }).pipe(Effect.timeout("7 seconds"));
@@ -98,9 +100,9 @@ export const sdkBridgeJson = Effect.fn("RevitBridge.exchange")(function* (
   method = "GET",
   body?: string,
 ) {
-  const raw = yield* sdkBridgeText(endpoint, path, method, body);
+  const raw = yield* sdkBridgeBytes(endpoint, path, method, body);
   return yield* Effect.try({
-    try: (): unknown => JSON.parse(raw),
+    try: (): unknown => parseUtf8Json(raw),
     catch: (cause) => new SdkBridgeExchange({ path, cause }),
   });
 });
@@ -110,7 +112,12 @@ export const sdkOpPath = (requestId: string) =>
 
 interface SdkBridgeOpWireReply {
   readonly frame: SdkOpFrame;
-  readonly raw: string;
+  readonly raw: Uint8Array;
+}
+
+interface FollowedSdkBridgeReply extends SdkBridgeOpWireReply {
+  readonly terminal: BridgeNativeTerminalFields | undefined;
+  readonly wireEvidence: VerifiedNativeEvidence | undefined;
 }
 
 export const sdkBridgeOp = Effect.fn("RevitBridge.op")(function* (
@@ -119,9 +126,9 @@ export const sdkBridgeOp = Effect.fn("RevitBridge.op")(function* (
   method?: string,
   body?: string,
 ) {
-  const raw = yield* sdkBridgeText(endpoint, path, method, body);
+  const raw = yield* sdkBridgeBytes(endpoint, path, method, body);
   const decoded = yield* Effect.try({
-    try: (): unknown => JSON.parse(raw),
+    try: (): unknown => parseUtf8Json(raw),
     catch: (cause) => new SdkBridgeExchange({ path, cause }),
   });
   const parsed = sdkOpFrame.safeParse(decoded);
@@ -130,36 +137,33 @@ export const sdkBridgeOp = Effect.fn("RevitBridge.op")(function* (
 });
 
 /**
- * The single bridge wire decoder that mints `VerifiedNativeEvidence` from raw HTTP response bytes.
- * Requires matching `(requestId, key)`, a terminal (non-unresolved) frame, and valid touched/evidence.
+ * Module-private bridge wire decoder: mints `VerifiedNativeEvidence` strictly from the untouched
+ * raw HTTP response bytes (`Uint8Array`, preserving any UTF-8 BOM) received by `sdkBridgeOp`.
  */
-export function decodeBridgeWireReply(
-  rawBody: string,
+function decodeBridgeWireReply(
+  rawBody: Uint8Array,
   requestId: string,
   key: string,
-):
-  | {
-      readonly frame: SdkOpFrame;
-      readonly terminal: BridgeNativeTerminalFields | undefined;
-      readonly wireEvidence: VerifiedNativeEvidence | undefined;
-    }
-  | undefined {
+): {
+  readonly terminal: BridgeNativeTerminalFields | undefined;
+  readonly wireEvidence: VerifiedNativeEvidence | undefined;
+} {
   let json: unknown;
   try {
-    json = JSON.parse(rawBody);
+    json = parseUtf8Json(rawBody);
   } catch {
-    return undefined;
+    return { terminal: undefined, wireEvidence: undefined };
   }
   const parsed = sdkOpFrame.safeParse(json);
-  if (!parsed.success) return undefined;
+  if (!parsed.success) return { terminal: undefined, wireEvidence: undefined };
   const matched = matchingSdkFrame(parsed.data, requestId, key);
-  if (!matched || isUnresolvedSdkFrame(matched)) return undefined;
+  if (!matched || isUnresolvedSdkFrame(matched))
+    return { terminal: undefined, wireEvidence: undefined };
   const terminal = decodeSdkTerminal(matched);
-  if (!terminal) return { frame: matched, terminal: undefined, wireEvidence: undefined };
+  if (!terminal) return { terminal: undefined, wireEvidence: undefined };
   return {
-    frame: matched,
     terminal,
-    wireEvidence: mintVerifiedNativeEvidence(requestId, "bridge", rawBody),
+    wireEvidence: mintTransportEvidence(requestId, "bridge", rawBody),
   };
 }
 
@@ -242,12 +246,26 @@ export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
           // names the route, not this op. No receipt can ever exist under that id: never sent.
           const refusal = { ...frame, key };
           yield* Deferred.succeed(available, "not-sent");
-          return { frame: refusal, raw } satisfies SdkBridgeOpWireReply;
+          return {
+            frame: refusal,
+            raw,
+            terminal: decodeSdkTerminal(refusal),
+            wireEvidence: undefined,
+          } satisfies FollowedSdkBridgeReply;
         }
         if (terminal) {
           yield* Deferred.succeed(available, sdkNotDispatched(terminal) ? "not-sent" : "reached");
-          if (!awaitsSdkSettlement(terminal))
-            return { frame: terminal, raw } satisfies SdkBridgeOpWireReply;
+          if (!awaitsSdkSettlement(terminal)) {
+            const decoded = decodeBridgeWireReply(raw, requestId, key);
+            return {
+              frame: terminal,
+              raw,
+              terminal:
+                decoded.terminal ??
+                (sdkNotDispatched(terminal) ? decodeSdkTerminal(terminal) : undefined),
+              wireEvidence: decoded.wireEvidence,
+            } satisfies FollowedSdkBridgeReply;
+          }
           admitted = true;
           if (!reportedWait && terminal.verdict !== "started") {
             reportedWait = true;
@@ -263,8 +281,15 @@ export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
             path === BridgeWireRoutes.OpRun &&
             !admitted &&
             frame.code === BridgeWireCodes.RequestTooLarge
-          )
-            return { frame: { ...frame, requestId, key }, raw } satisfies SdkBridgeOpWireReply;
+          ) {
+            const refusal = { ...frame, requestId, key };
+            return {
+              frame: refusal,
+              raw,
+              terminal: decodeSdkTerminal(refusal),
+              wireEvidence: undefined,
+            } satisfies FollowedSdkBridgeReply;
+          }
         }
       }
     }

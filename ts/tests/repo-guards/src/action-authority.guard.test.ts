@@ -111,3 +111,44 @@ test("production workspace acquisitions carry context", () => {
   // without changing verdicts). Test wall: 15-19 s quiet (6 runs), 29 s with sibling writers running
   // (observed worst). 90 s = 3x that worst, the 3-4x slowdown this machine shows when busy.
 }, 90_000);
+
+test("native evidence mint stays private to the two transport decoders (P29-CONTRACT.md A3/A4)", () => {
+  const root = resolve(import.meta.dirname, "../../..");
+  const publicNativeEvidence = readFileSync(
+    resolve(root, "packages/host-internal/src/native-evidence.ts"),
+    "utf8",
+  );
+  expect(publicNativeEvidence).not.toMatch(/export\s+(?:async\s+)?function\s+(?:mint|combine)/);
+
+  const bridgeTransport = readFileSync(
+    resolve(root, "apps/host/src/sdk-bridge-transport.ts"),
+    "utf8",
+  );
+  expect(bridgeTransport).not.toMatch(/export\s+(?:async\s+)?function\s+decodeBridgeWireReply\b/);
+
+  const allowedMintCallers = new Set([
+    "apps/host/src/native-evidence-seal.ts",
+    "apps/host/src/sdk-bridge-transport.ts",
+    "apps/host/src/sdk-dispatch.ts",
+    "apps/host/src/native-receipts.ts",
+  ]);
+  const paths = execFileSync(
+    "git",
+    ["ls-files", "-co", "--exclude-standard", "--", "apps", "packages"],
+    { cwd: root, encoding: "utf8" },
+  )
+    .trim()
+    .split(/\r?\n/)
+    .filter((path) => /\.tsx?$/.test(path) && !allowedMintCallers.has(path));
+
+  const offenders = paths.flatMap((path) => {
+    const source = readFileSync(resolve(root, path), "utf8");
+    const matches = [
+      ...source.matchAll(
+        /\b(?:mintTransportEvidence|combineTransportEvidence|mintVerifiedNativeEvidence|combineVerifiedEvidence)\b/g,
+      ),
+    ];
+    return matches.map((m) => `${path}:${source.slice(0, m.index).split("\n").length} ${m[0]}`);
+  });
+  expect(offenders).toEqual([]);
+});

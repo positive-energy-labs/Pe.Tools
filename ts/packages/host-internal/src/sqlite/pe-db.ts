@@ -96,6 +96,16 @@ const readFence = (path: string): Fence => {
   }
 };
 
+const fsyncParentDir = (path: string, fsOps: FenceFs): void => {
+  if (process.platform === "win32") return;
+  const dirFd = fsOps.openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    fsOps.fsyncSync(dirFd);
+  } finally {
+    fsOps.closeSync(dirFd);
+  }
+};
+
 const writeFence = (
   path: string,
   record: { epoch: string } | { blocked: string },
@@ -108,14 +118,7 @@ const writeFence = (
       flush: true,
     });
     fsOps.renameSync(temp, path);
-    if (process.platform !== "win32") {
-      const dirFd = fsOps.openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
-      try {
-        fsOps.fsyncSync(dirFd);
-      } finally {
-        fsOps.closeSync(dirFd);
-      }
-    }
+    fsyncParentDir(path, fsOps);
   } finally {
     try {
       fsOps.rmSync(temp, { force: true });
@@ -178,6 +181,7 @@ function recoverFence(
     reason: `Command admission is closed: ${reason} An operator must reset the discard fence at ${fencePath}.`,
   });
   let fence = readFence(fencePath);
+  let wroteFence = false;
   if (fence.kind === "missing") {
     let record: Exclude<Fence, { kind: "missing" }>;
     if (fencePending) {
@@ -209,15 +213,31 @@ function recoverFence(
       return closed(String(error));
     }
     fence = record;
+    wroteFence = true;
+  }
+  if (fence.kind === "unreadable") {
+    if (!migrated && wroteFence)
+      syncTransaction(db, "fence-external", (tx) => {
+        setMeta(tx, "fence_external", "1");
+      });
+    return closed(fence.reason);
+  }
+  if (fence.epoch !== epoch)
+    return closed("The database its fence names was replaced. Earlier commands may have run.");
+  // If a prior boot renamed the fence file before its parent-dir fsync failed, fence_pending
+  // (or !migrated) is still set: re-run the parent-dir fsync on THIS open before clearing it.
+  if (!wroteFence && (!migrated || fencePending)) {
+    try {
+      fsyncParentDir(fencePath, fsOps);
+    } catch (error) {
+      return closed(String(error));
+    }
   }
   if (!migrated || fencePending)
     syncTransaction(db, "fence-external", (tx) => {
       setMeta(tx, "fence_external", "1");
       if (fencePending) deleteMeta(tx, "fence_pending");
     });
-  if (fence.kind === "unreadable") return closed(fence.reason);
-  if (fence.epoch !== epoch)
-    return closed("The database its fence names was replaced. Earlier commands may have run.");
   return admitted;
 }
 

@@ -8,10 +8,8 @@ import {
   type Receipt,
 } from "@pe/agent-contracts";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
-import {
-  verifiedEvidenceSha,
-  type VerifiedNativeEvidence,
-} from "@pe/host-internal/native-evidence";
+import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
+import { verifiedEvidenceSha } from "./native-evidence-seal.ts";
 import {
   peDbSchema,
   type OpAttemptState,

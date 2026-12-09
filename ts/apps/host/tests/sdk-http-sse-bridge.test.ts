@@ -478,6 +478,14 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
       touched: wrote,
     });
     expect(requests).toContain(`GET /op/${abandonedId}`);
+    // Q1a (P29-CONTRACT.md A1/A2): a late valid terminal bridge reply settles the journal step.
+    expect((await journal.list(undefined, "abandoned"))[0]?.steps[0]).toMatchObject({
+      id: abandonedId,
+      state: "succeeded",
+      result: { value: 42 },
+      touched: wrote,
+      nativeEvidence: observation,
+    });
     const settled: unknown = await (
       await fetch(`http://127.0.0.1:${address.port}/op/${abandonedId}`, {
         headers: { "x-pe-revit-token": token },

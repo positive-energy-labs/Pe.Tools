@@ -24,11 +24,12 @@ import { ActionJournal } from "../src/action-journal.ts";
 import { journalRows, writeJournal } from "../src/journal-rows.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import {
-  decodeBridgeWireReply,
   followSdkOp,
   isUnresolvedSdkFrame,
   type SdkOpAvailability,
 } from "../src/sdk-bridge-transport.ts";
+import * as nativeEvidencePublic from "@pe/host-internal/native-evidence";
+import * as bridgeTransportModule from "../src/sdk-bridge-transport.ts";
 import { recoverSdkStep, runSdk, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { settle } from "./effect-test.ts";
 import { replay } from "./sdk-replay.ts";
@@ -291,6 +292,23 @@ test("C2: live SDK terminals (session failed, session refused with legs, doc fai
                 return raw;
               },
             );
+          case "c2e.check-throws-unknown":
+            return runSdk(
+              execution,
+              "doc.save",
+              { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
+              async (args) => {
+                const reqId = args[args.indexOf("--request-id") + 1]!;
+                const raw = replay("doc-save", { result: { state: "ok", requestId: reqId } });
+                rawById.set(key, raw);
+                return raw;
+              },
+              {
+                check: () => {
+                  throw new StepFailure("post-reply check rejected the SDK result", 503, "unknown");
+                },
+              },
+            );
           default:
             return runSdk(
               execution,
@@ -320,6 +338,7 @@ test("C2: live SDK terminals (session failed, session refused with legs, doc fai
       ["c2c.doc-cancelled", "cancelled"],
       ["c2d.bootstrap-fail", "failed"],
       ["c2e.check-throws", "failed"],
+      ["c2e.check-throws-unknown", "failed"],
     ] as const;
     for (const [id, expectedAttemptState] of cases) {
       await f.journal.invoke(
@@ -416,7 +435,7 @@ test("C3: wrong or null requestId settles unknown/open with NULL evidence; pre-d
 
 test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody); invalid-touched settles unknown/open with NULL evidence", async () => {
   const rawBodies = new Map<string, string>();
-  let mode: "ok" | "failed" | "cancelled" | "invalid-touched" = "ok";
+  let mode: "ok" | "ok-bom" | "failed" | "cancelled" | "invalid-touched" = "ok";
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -427,7 +446,7 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
         key: string;
       };
       const payload =
-        mode === "ok"
+        mode === "ok" || mode === "ok-bom"
           ? {
               verdict: "ok",
               requestId: body.requestId,
@@ -458,7 +477,7 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
                   result: { applied: true },
                   touched: { kind: "not-a-valid-touched-kind" },
                 };
-      const raw = JSON.stringify(payload);
+      const raw = (mode === "ok-bom" ? "\uFEFF" : "") + JSON.stringify(payload);
       rawBodies.set(body.requestId, raw);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(raw);
@@ -477,7 +496,7 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
           Effect.gen(function* () {
             yield* Effect.promise(() => markDispatched(requestId, "bridge"));
             const available = yield* Deferred.make<SdkOpAvailability>();
-            const { frame, raw } = yield* followSdkOp(
+            const { frame, terminal, wireEvidence } = yield* followSdkOp(
               endpoint,
               requestId,
               "fans.apply",
@@ -488,15 +507,14 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
             if (isUnresolvedSdkFrame(frame)) {
               return yield* Effect.fail(new StepFailure("unresolved", 503, "unknown"));
             }
-            const decoded = decodeBridgeWireReply(raw, requestId, "fans.apply");
             yield* Effect.promise(() =>
               recordDecodedTerminal(requestId, {
                 transport: "bridge",
-                ...(decoded?.terminal ?? { bridgeReply: "invalid-touched" }),
-                ...(decoded?.wireEvidence ? { wireEvidence: decoded.wireEvidence } : {}),
+                ...(terminal ?? { bridgeReply: "invalid-touched" }),
+                ...(wireEvidence ? { wireEvidence } : {}),
               }),
             );
-            if (!decoded?.terminal) {
+            if (!terminal) {
               return yield* Effect.fail(new StepFailure("invalid touched", 502, "unknown"));
             }
             if (frame.verdict === "ok") return frame.result;
@@ -512,7 +530,7 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
   );
 
   try {
-    for (const nextMode of ["ok", "failed", "cancelled", "invalid-touched"] as const) {
+    for (const nextMode of ["ok", "ok-bom", "failed", "cancelled", "invalid-touched"] as const) {
       mode = nextMode;
       const id = `c4-${nextMode}`;
       await f.journal.invoke(
@@ -530,7 +548,7 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
           evidenceSha: null,
         });
       } else {
-        const expected = nextMode === "ok" ? "succeeded" : nextMode;
+        const expected = nextMode === "ok" || nextMode === "ok-bom" ? "succeeded" : nextMode;
         expect(settled.state).toBe(expected);
         expect(f.attemptRow(id, stepId)).toMatchObject({
           state: expected,
@@ -546,6 +564,10 @@ test("C4: bridge live HTTP SdkOpFrame (ok/failed/cancelled) commits sha(rawBody)
 });
 
 test("C5: uncorroborated terminal (executor, forged token, and recover path) aborts writeJournal on CHECK/trigger and leaves command unknown (503), op_attempt(open, NULL)", async () => {
+  // Q2: No public mint in @pe/host-internal/native-evidence, and no exported decodeBridgeWireReply.
+  expect(Object.keys(nativeEvidencePublic).sort()).toEqual(["sha256WireBytes", "sha256WirePair"]);
+  expect("decodeBridgeWireReply" in bridgeTransportModule).toBe(false);
+
   // 1. Direct writeJournal with a forged plain object cast as VerifiedNativeEvidence MUST abort.
   const directDir = await mkdtemp(join(tmpdir(), "p29-c5-direct-"));
   const directDb = openPeDb(join(directDir, "pe.db"));
@@ -907,14 +929,50 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
     3,
   );
   insertStep.run("hist-2step", step1.id, step1.key, "succeeded", 1003, oldStep1Sha);
+
+  // 4. Q3 partial: legacy dispatched cancelled native step with NULL evidence_sha + pending retirement.
+  const cancelledSiblingStep = {
+    id: "hist-2step-cancel-native",
+    key: "fans.apply",
+    kind: "native",
+    transport: "bridge",
+    bridgeReply: "touched",
+    touched: { kind: "wrote", transactions: ["apply"], added: 1, modified: 0, deleted: 0 },
+    input: {},
+    dispatchedAt: "2026-12-08T12:00:04Z",
+    state: "cancelled",
+    error: "Revit cancelled",
+    status: 499,
+  };
+  insertCmd.run(
+    "hist-2step-cancel",
+    uuid(704),
+    "fans.apply",
+    "d".repeat(64),
+    "incomplete",
+    1004,
+    mkPersisted("hist-2step-cancel", uuid(704), "incomplete", [cancelledSiblingStep], {
+      retirements: [],
+    }),
+    4,
+  );
+  insertStep.run(
+    "hist-2step-cancel",
+    cancelledSiblingStep.id,
+    cancelledSiblingStep.key,
+    "cancelled",
+    1004,
+    null,
+  );
   raw.close();
 
   const scope = Scope.makeUnsafe();
+  let step1EvidenceAfterUpgrade: string | null = null;
   try {
     const db = openPeDb(dbPath);
     try {
       expect(db.admission()).toEqual({ open: true });
-      // SQL rows untouched by migration 0003:
+      // SQL rows preserved across 0003 + 0004:
       expect(
         db.db
           .select({ state: commandTable.state })
@@ -922,6 +980,13 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
           .where(eq(commandTable.id, "hist-sdk"))
           .get(),
       ).toEqual({ state: "succeeded" });
+      expect(
+        db.db
+          .select({ state: opAttempt.state, evidenceSha: opAttempt.evidenceSha })
+          .from(opAttempt)
+          .where(eq(opAttempt.id, "hist-sdk-step"))
+          .get(),
+      ).toEqual({ state: "succeeded", evidenceSha: oldSdkSha });
       expect(
         db.db
           .select({ state: commandTable.state })
@@ -932,6 +997,13 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
       expect(
         db.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-cancel-step")).get(),
       ).toMatchObject({ state: "cancelled", evidenceSha: null });
+      step1EvidenceAfterUpgrade =
+        db.db
+          .select({ evidenceSha: opAttempt.evidenceSha })
+          .from(opAttempt)
+          .where(and(eq(opAttempt.commandId, "hist-2step"), eq(opAttempt.id, "hist-2step-native")))
+          .get()?.evidenceSha ?? null;
+      expect(step1EvidenceAfterUpgrade).toMatch(/^[0-9a-f]{64}$/);
 
       // journalRows returns stored outcomes, NEVER unknown/503:
       const byId = new Map(
@@ -942,6 +1014,7 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
       expect(byId.get("hist-sdk")?.state).toBe("succeeded");
       expect(byId.get("hist-cancel")?.state).toBe("cancelled");
       expect(byId.get("hist-2step")?.state).toBe("incomplete");
+      expect(byId.get("hist-2step-cancel")?.state).toBe("incomplete");
     } finally {
       db.close();
     }
@@ -965,6 +1038,7 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
     expect(listed.get("hist-sdk")?.state).toBe("succeeded");
     expect(listed.get("hist-cancel")?.state).toBe("cancelled");
     expect(listed.get("hist-2step")?.state).toBe("incomplete");
+    expect(listed.get("hist-2step-cancel")?.state).toBe("incomplete");
 
     // Step 2 (work.retire) commits after upgrade via recover():
     const retired = await journal.recover("hist-2step");
@@ -973,7 +1047,7 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
       "work.retire:succeeded",
     ]);
 
-    // Step 1's historical evidence_sha MUST be preserved in SQLite!
+    // Step 1's evidence_sha MUST be preserved verbatim across the sibling step 2 upsert!
     const step1After = peDbFixture(dir)
       .db.select()
       .from(opAttempt)
@@ -982,7 +1056,30 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
     expect(step1After).toMatchObject({
       state: "succeeded",
       dispatchedMs: 1003,
-      evidenceSha: oldStep1Sha,
+      evidenceSha: step1EvidenceAfterUpgrade,
+    });
+
+    // Q3 partial: legacy dispatched cancelled sibling with NULL evidence_sha allows step 2
+    // retirement without rewriting the legacy row!
+    const retiredCancel = await journal.recover("hist-2step-cancel");
+    expect(retiredCancel.steps.map((s) => `${s.key}:${s.state}`)).toEqual([
+      "fans.apply:cancelled",
+      "work.retire:succeeded",
+    ]);
+    const cancelSiblingAfter = peDbFixture(dir)
+      .db.select()
+      .from(opAttempt)
+      .where(
+        and(
+          eq(opAttempt.commandId, "hist-2step-cancel"),
+          eq(opAttempt.id, "hist-2step-cancel-native"),
+        ),
+      )
+      .get();
+    expect(cancelSiblingAfter).toMatchObject({
+      state: "cancelled",
+      dispatchedMs: 1004,
+      evidenceSha: null,
     });
   } finally {
     await settle(Scope.close(scope, Exit.void));

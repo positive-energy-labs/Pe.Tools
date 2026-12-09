@@ -14,7 +14,12 @@ import {
 } from "@pe/host-internal/dispatch";
 import { Clock, Deferred, Effect, FiberMap, Ref, Stream } from "effect";
 import { z } from "zod";
-import { dispatchRefusal, markDispatched, recordDecodedTerminal } from "./action-dispatch.ts";
+import {
+  dispatchRefusal,
+  markDispatched,
+  recordDecodedTerminal,
+  type BridgeLateOutcome,
+} from "./action-dispatch.ts";
 import {
   applySdkInventory,
   projectHomeCacheKey,
@@ -27,7 +32,6 @@ import {
 import { hostOwnership } from "./host-ownership.ts";
 import { SdkBridgeDiscovery, type SdkBridgeSession } from "./sdk-bridge-discovery.ts";
 import {
-  decodeBridgeWireReply,
   decodeSdkTerminal,
   followSdkOp,
   isUnresolvedSdkFrame,
@@ -257,30 +261,28 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             }
             sent = true;
             let reconciling = false;
-            const { frame: answer, raw } = yield* followSdkOp(
-              endpoint,
-              requestId,
-              operationKey,
-              body,
-              available,
-              (frame) =>
-                Effect.gen(function* () {
-                  reconciling = true;
-                  const message = frame.detail ?? "The SDK still owes the final native outcome";
-                  const observation = decodeSdkTerminal(frame);
-                  if (observation)
-                    yield* Effect.tryPromise(() =>
-                      recordDecodedTerminal(requestId, {
-                        transport: "bridge",
-                        ...observation,
-                      }),
-                    ).pipe(Effect.ignore);
-                  yield* completeSdkOp(live.requests, requestId, {
-                    kind: "unsettled",
-                    message,
-                    code: frame.code ?? frame.verdict,
-                  });
-                }),
+            const {
+              frame: answer,
+              terminal: receipt,
+              wireEvidence,
+            } = yield* followSdkOp(endpoint, requestId, operationKey, body, available, (frame) =>
+              Effect.gen(function* () {
+                reconciling = true;
+                const message = frame.detail ?? "The SDK still owes the final native outcome";
+                const observation = decodeSdkTerminal(frame);
+                if (observation)
+                  yield* Effect.tryPromise(() =>
+                    recordDecodedTerminal(requestId, {
+                      transport: "bridge",
+                      ...observation,
+                    }),
+                  ).pipe(Effect.ignore);
+                yield* completeSdkOp(live.requests, requestId, {
+                  kind: "unsettled",
+                  message,
+                  code: frame.code ?? frame.verdict,
+                });
+              }),
             );
             if (isUnresolvedSdkFrame(answer)) {
               if (reconciling) return;
@@ -296,14 +298,25 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               );
               return;
             }
-            const decoded = decodeBridgeWireReply(raw, requestId, operationKey);
-            const receipt =
-              decoded !== undefined
-                ? decoded.terminal
-                : sdkNotDispatched(answer)
-                  ? decodeSdkTerminal(answer)
-                  : undefined;
-            const wireEvidence = decoded?.wireEvidence;
+            const lateOutcome: BridgeLateOutcome | undefined =
+              reconciling && receipt && wireEvidence
+                ? answer.verdict === "ok"
+                  ? { state: "succeeded", result: answer.result ?? null }
+                  : answer.verdict === "cancelled"
+                    ? {
+                        state: "cancelled",
+                        error: answer.detail ?? "Revit answered cancelled",
+                        status: 499,
+                        ...(sdkNotDispatched(answer) ? { notDispatched: true as const } : {}),
+                      }
+                    : {
+                        state: "failed",
+                        error: answer.detail ?? `Revit answered ${answer.verdict}`,
+                        status: sdkFailureStatus(answer),
+                        ...(answer.code ? { nativeOutcome: answer.code } : {}),
+                        ...(sdkNotDispatched(answer) ? { notDispatched: true as const } : {}),
+                      }
+                : undefined;
             const recorded = yield* Effect.result(
               Effect.tryPromise({
                 try: () =>
@@ -311,6 +324,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                     transport: "bridge",
                     ...(receipt ?? { bridgeReply: "invalid-touched" }),
                     ...(wireEvidence ? { wireEvidence } : {}),
+                    ...(lateOutcome ? { outcome: lateOutcome } : {}),
                   }),
                 catch: () =>
                   new BridgeError("The action journal could not record the SDK result", 503, {

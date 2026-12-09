@@ -4,7 +4,7 @@ import { hostFactsFixture, journalReader, peDbFixture, removeTestRoot } from "./
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { RequestIdentityData } from "@pe/host-internal/request-contracts";
@@ -110,12 +110,34 @@ async function fixture(
                     const row = (yield* Effect.promise(() => journal.list()))
                       .flatMap((row) => row.steps)
                       .find((step) => step.id === requestId);
-                    if (row?.transport === "bridge" && row.bridgeReply !== "touched")
-                      yield* Effect.promise(() =>
-                        recordBridgeWireReply(requestId, stepRequest.key, {
-                          touched: { kind: "none" },
-                        }),
-                      );
+                    if (row?.transport === "bridge" && row.bridgeReply !== "touched") {
+                      if (Exit.isSuccess(answer)) {
+                        yield* Effect.promise(() =>
+                          recordBridgeWireReply(requestId, stepRequest.key, {
+                            verdict: "ok",
+                            result: answer.value,
+                            touched: { kind: "none" },
+                          }),
+                        );
+                      } else {
+                        const err = Cause.squash(answer.cause);
+                        if (err instanceof StepFailure && err.outcome !== "unknown") {
+                          const verdict =
+                            err.outcome === "cancelled" || err.status === 499
+                              ? "cancelled"
+                              : err.outcome === "refused"
+                                ? "refused"
+                                : "failed";
+                          yield* Effect.promise(() =>
+                            recordBridgeWireReply(requestId, stepRequest.key, {
+                              verdict,
+                              detail: err.message,
+                              touched: { kind: "none" },
+                            }),
+                          );
+                        }
+                      }
+                    }
                     return yield* answer;
                   }).pipe(
                     Effect.onInterrupt(() => Effect.sync(() => void (seen.interrupted = true))),

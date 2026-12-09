@@ -4,11 +4,13 @@
  * independently checks the latest receipt, dispatch row and external effect witness.
  * Run from ts: node --import jiti/register apps/host/scripts/pe-db-crash-loop.ts <kills> <new scratch directory>
  */
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { and, count, eq, max, sql } from "drizzle-orm";
-import { Effect, FiberMap } from "effect";
+import { Deferred, Effect, FiberMap } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { z } from "zod";
@@ -19,7 +21,7 @@ import { openPeDb, peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-i
 import { sha256WireBytes } from "@pe/host-internal/native-evidence";
 import type { FiberOwner } from "../src/action-journal.ts";
 import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
-import { decodeBridgeWireReply } from "../src/sdk-bridge-transport.ts";
+import { followSdkOp, type SdkOpAvailability } from "../src/sdk-bridge-transport.ts";
 
 const { command: commandRow, hostFact, opAttempt } = peDbSchema;
 const phases = ["admission", "dispatch", "landed", "terminal-write", "committed"] as const;
@@ -90,19 +92,42 @@ async function writer(root: string, id: string, phase: Phase) {
       run: (_ctx, execution) =>
         execution
           .step("native", key, {}, (stepId) =>
-            Effect.promise(async () => {
-              await markDispatched(stepId, "bridge");
+            Effect.gen(function* () {
+              yield* Effect.promise(() => markDispatched(stepId, "bridge"));
               // This durable witness models an external effect that has already landed.
               writeFileSync(witness(root, id), stepId, { flag: "wx", flush: true });
               if (phase === "landed") park(phase);
-              const decoded = decodeBridgeWireReply(bridgeWireReply(stepId, id), stepId, key);
-              if (!decoded?.terminal || !decoded.wireEvidence)
-                throw Error("Expected decoded bridge wire evidence");
-              await recordDecodedTerminal(stepId, {
-                transport: "bridge",
-                ...decoded.terminal,
-                wireEvidence: decoded.wireEvidence,
+              const raw = bridgeWireReply(stepId, id);
+              const token = `crash-${stepId}`;
+              const srv = createServer((_req, res) => {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(raw);
               });
+              yield* Effect.promise(() => new Promise<void>((r) => srv.listen(0, "127.0.0.1", r)));
+              try {
+                const { port } = srv.address() as AddressInfo;
+                const available = yield* Deferred.make<SdkOpAvailability>();
+                const decoded = yield* followSdkOp(
+                  { port, token },
+                  stepId,
+                  key,
+                  JSON.stringify({ requestId: stepId, key, body: {} }),
+                  available,
+                  () => Effect.void,
+                );
+                if (!decoded.terminal || !decoded.wireEvidence)
+                  throw Error("Expected decoded bridge wire evidence");
+                yield* Effect.promise(() =>
+                  recordDecodedTerminal(stepId, {
+                    transport: "bridge",
+                    ...decoded.terminal!,
+                    wireEvidence: decoded.wireEvidence!,
+                  }),
+                );
+              } finally {
+                srv.closeAllConnections();
+                yield* Effect.promise(() => new Promise<void>((r) => srv.close(() => r())));
+              }
               return { id };
             }),
           )

@@ -10,9 +10,26 @@ export type BridgeNativeTerminalFields = { readonly nativeEvidence?: Observed } 
     }
   | { readonly bridgeReply: "missing-touched" | "invalid-touched" }
 );
+export type BridgeLateOutcome =
+  | { readonly state: "succeeded"; readonly result: unknown }
+  | {
+      readonly state: "failed";
+      readonly error: string;
+      readonly status: number;
+      readonly nativeOutcome?: string;
+      readonly notDispatched?: true;
+    }
+  | {
+      readonly state: "cancelled";
+      readonly error: string;
+      readonly status: number;
+      readonly notDispatched?: true;
+    };
 type BridgeNativeTerminal = BridgeNativeTerminalFields & {
   readonly transport: "bridge";
   readonly wireEvidence?: VerifiedNativeEvidence;
+  /** Present when a reconciling bridge GET delivers a late valid terminal reply after the live attempt exited unknown. */
+  readonly outcome?: BridgeLateOutcome;
 };
 type SdkNativeTerminal = {
   readonly transport: "sdk";

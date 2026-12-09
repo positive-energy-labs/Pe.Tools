@@ -13,11 +13,8 @@ import {
   type OpReceiptResult,
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
-import {
-  combineVerifiedEvidence,
-  mintVerifiedNativeEvidence,
-  type VerifiedNativeEvidence,
-} from "@pe/host-internal/native-evidence";
+import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
+import { combineTransportEvidence, mintTransportEvidence } from "./native-evidence-seal.ts";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
 import { runPeRevitCli } from "./session-route.ts";
 import { io, refused, StepFailure } from "@pe/host-internal/command-executor";
@@ -198,7 +195,7 @@ function classifySdkReply(
         dispatched: true,
       };
     }
-    const wireEvidence = mintVerifiedNativeEvidence(requestId, "sdk", wire);
+    const wireEvidence = mintTransportEvidence(requestId, "sdk", wire);
     if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
       return {
         kind: "terminal-error",
@@ -228,7 +225,7 @@ function classifySdkReply(
       status: 409,
       message: said,
       payload: envelope,
-      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
     };
   }
 
@@ -281,7 +278,7 @@ function classifySdkReply(
     return {
       kind: "ok",
       value: keepEnvelope ? envelope : envelope.result,
-      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
     };
   }
 
@@ -292,7 +289,7 @@ function classifySdkReply(
       status: 502,
       message: said,
       payload: result,
-      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
     };
   }
 
@@ -303,7 +300,7 @@ function classifySdkReply(
       status: 499,
       message: said,
       payload: result,
-      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
     };
   }
 
@@ -314,7 +311,7 @@ function classifySdkReply(
       status: 409,
       message: said,
       payload: result,
-      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
     };
   }
 
@@ -415,7 +412,7 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     input: step.input,
     transport: "sdk" as const,
   };
-  const singleWireEvidence = () => mintVerifiedNativeEvidence(step.id, "sdk", opResultWire);
+  const singleWireEvidence = () => mintTransportEvidence(step.id, "sdk", opResultWire);
   const answered = "response" in result && result.response != null;
   const unknownRequest = evidence.diagnostics.some((d) => d.code === "op.unknown-request");
   // The process the SDK recorded running it is gone: it never completes (W2 20). A document op
@@ -430,7 +427,7 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     if (named) {
       const { session: row, wire: sessionListWire } = await readNamedSdkSession(named, read);
       if (row?.case === "controlled-pending") return { step, evidence };
-      const wireEvidence = combineVerifiedEvidence(step.id, "sdk", opResultWire, sessionListWire);
+      const wireEvidence = combineTransportEvidence(step.id, "sdk", opResultWire, sessionListWire);
       if (row?.case === "controlled-active")
         return {
           step: {
