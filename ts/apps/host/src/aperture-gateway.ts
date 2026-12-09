@@ -345,7 +345,23 @@ const t3Unavailable = (error: unknown): ApertureRefusal => ({
   message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,
 });
 
-/** Probe, then (only if it answered) keep the URL at the user tier and provision T3 from it. */
+// One in-process mutex so concurrent saves and start-up refresh retries never interleave.
+let apertureQueue: Promise<void> = Promise.resolve();
+async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
+  const previous = apertureQueue;
+  let release!: () => void;
+  apertureQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/** Probe, provision T3 first, and only after apply succeeds keep the URL at the user tier. */
 export async function saveApertureGateway(
   body: unknown,
   fetchImpl?: typeof fetch,
@@ -354,55 +370,74 @@ export async function saveApertureGateway(
   if (!parsed.success)
     return { refused: true, status: 400, message: "Enter an http(s) address with no path." };
   const gateway = parsed.data.gateway.replace(/\/$/, "");
-  const seam = t3;
-  if (!seam)
+  if (!t3)
     return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
   const reading = await readGatewayModels(gateway, fetchImpl);
   if (!reading.ok) return { refused: true, status: 502, message: reading.problem };
-  const saved = savedGateway();
-  if (saved.gateway !== gateway) {
-    const user = readTier("user", "aperture", null);
-    const wrote = writeSettingTier({
-      owner: "aperture",
-      tier: "user",
-      path: ["gateway"],
-      value: gateway,
-      expectedSha256: user.sha256,
-    });
-    if (!wrote.ok)
-      return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
-  }
-  try {
-    const mutations = planAperture(gateway, reading.models, await seam.read(), {
-      remove: saved.gateway !== gateway ? "all" : "other-gateways",
-    });
-    const current = mutations.length ? await seam.apply(mutations) : await seam.read();
+  return withApertureLock(async () => {
+    const seam = t3;
+    if (!seam)
+      return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+    const saved = savedGateway();
+    let current: Readonly<Record<string, unknown>>;
+    try {
+      const mutations = planAperture(gateway, reading.models, await seam.read(), {
+        remove: saved.gateway !== gateway ? "all" : "other-gateways",
+      });
+      current = mutations.length ? await seam.apply(mutations) : await seam.read();
+    } catch (error) {
+      return t3Unavailable(error);
+    }
+    if (saved.gateway !== gateway) {
+      const user = readTier("user", "aperture", null);
+      const wrote = writeSettingTier({
+        owner: "aperture",
+        tier: "user",
+        path: ["gateway"],
+        value: gateway,
+        expectedSha256: user.sha256,
+      });
+      if (!wrote.ok)
+        return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
+    }
     return statusOf(savedGateway(), reading, current);
-  } catch (error) {
-    return t3Unavailable(error);
-  }
+  });
 }
 
 /**
  * On plugin start: bring T3 in line with the saved gateway (a firm default provisions without a
  * click). T3's settings come up after the plugin loads, so a not-ready seam is retried briefly.
- * Boot refresh only upserts and never removes, so an empty reading during an outage or key
- * rotation cannot strip existing lanes.
+ * Boot refresh only upserts and never removes, and re-reads the saved gateway on every retry so
+ * a newer save in the boot window is never undone.
  */
 export async function refreshApertureOnStart(log: (line: string) => void) {
-  const { gateway } = savedGateway();
-  const seam = t3;
-  if (!gateway || !seam) return;
-  const reading = await readGatewayModels(gateway);
-  if (!reading.ok) return log(`aperture: ${gateway} unreachable at start: ${reading.problem}`);
+  let cached: { gateway: string; models: GatewayModel[] } | null = null;
   for (let attempt = 0; attempt < 30; attempt++) {
-    try {
-      const mutations = planAperture(gateway, reading.models, await seam.read(), {
-        remove: "none",
-      });
-      if (mutations.length) await seam.apply(mutations);
-      return log(`aperture: ${mutations.length} lane change(s) for ${gateway}`);
-    } catch {
+    const { gateway } = savedGateway();
+    if (!gateway || !t3) return;
+    if (!cached || cached.gateway !== gateway) {
+      const reading = await readGatewayModels(gateway);
+      if (!reading.ok) return log(`aperture: ${gateway} unreachable at start: ${reading.problem}`);
+      cached = { gateway, models: reading.models };
+    }
+    const step = await withApertureLock(async () => {
+      const currentSaved = savedGateway();
+      const seam = t3;
+      if (!currentSaved.gateway || !seam) return "done" as const;
+      if (currentSaved.gateway !== cached!.gateway) return "reread" as const;
+      try {
+        const mutations = planAperture(currentSaved.gateway, cached!.models, await seam.read(), {
+          remove: "none",
+        });
+        if (mutations.length) await seam.apply(mutations);
+        log(`aperture: ${mutations.length} lane change(s) for ${currentSaved.gateway}`);
+        return "done" as const;
+      } catch {
+        return "retry" as const;
+      }
+    });
+    if (step === "done") return;
+    if (step === "retry" && attempt + 1 < 30) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }

@@ -168,16 +168,31 @@ test("outside T3 the lane refuses instead of writing", async () => {
 
 test("T3 settings not loaded yet answer 503 and write nothing", async () => {
   const t3 = fakeProviderInstances();
+  const beforeSha = readTier("user", "aperture", null).sha256;
+  const freshGateway = "https://brand-new.example.ts.net";
   unbind = bindT3ProviderInstances({
     read: () => Promise.reject(new Error("T3 settings are not ready yet.")),
     apply: t3.apply,
   });
   expect(await apertureStatus(answering(listing))).toMatchObject({ refused: true, status: 503 });
-  expect(await saveApertureGateway({ gateway }, answering(listing))).toMatchObject({
+  expect(await saveApertureGateway({ gateway: freshGateway }, answering(listing))).toMatchObject({
     refused: true,
     status: 503,
   });
   expect(await t3.read()).toEqual({});
+  expect(readTier("user", "aperture", null).sha256).toBe(beforeSha);
+
+  // An apply failure must also leave Settings/aperture.json untouched.
+  unbind();
+  unbind = bindT3ProviderInstances({
+    read: () => t3.read(),
+    apply: () => Promise.reject(new Error("T3 apply failed")),
+  });
+  expect(await saveApertureGateway({ gateway: freshGateway }, answering(listing))).toMatchObject({
+    refused: true,
+    status: 503,
+  });
+  expect(readTier("user", "aperture", null).sha256).toBe(beforeSha);
 });
 
 test("start-up refresh never removes owned lanes when the gateway answers an empty model list", async () => {
@@ -263,4 +278,51 @@ test("gateway schema restricts host characters, arg builder encodes safely, and 
   );
   if (!reading.ok) throw new Error(reading.problem);
   expect(laneModels(reading.models, "messages")).toEqual(["claude-sonnet-5-5"]);
+});
+
+test("start-up refresh re-reads the saved gateway across retries and does not undo a newer save", async () => {
+  const oldGateway = "https://old.example.ts.net";
+  const newGateway = "https://new.example.ts.net";
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  let ready = true;
+  let firstReadRejected!: () => void;
+  const sawFirstReadFailure = new Promise<void>((resolve) => {
+    firstReadRejected = resolve;
+  });
+  unbind = bindT3ProviderInstances({
+    read: () => {
+      if (!ready) {
+        ready = true;
+        firstReadRejected();
+        return Promise.reject(new Error("T3 settings are not ready yet."));
+      }
+      return t3.read();
+    },
+    apply: (mutations) => t3.apply(mutations),
+  });
+
+  // Start with oldGateway saved, then simulate T3 booting (first read fails).
+  const initial = await saveApertureGateway({ gateway: oldGateway }, answering(listing));
+  if ("refused" in initial) throw new Error(initial.message);
+  ready = false;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    const refreshPromise = refreshApertureOnStart(() => {});
+    await sawFirstReadFailure;
+    // While refresh waits to retry, the user saves newGateway.
+    const savedNew = await saveApertureGateway({ gateway: newGateway }, answering(listing));
+    if ("refused" in savedNew) throw new Error(savedNew.message);
+    await refreshPromise;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(readTier("user", "aperture", null).json).toMatchObject({ gateway: newGateway });
+  const finalInstances = await t3.read();
+  expect(Object.keys(finalInstances)).toContain(apertureInstanceId(newGateway, "messages"));
+  expect(Object.keys(finalInstances)).toContain(apertureInstanceId(newGateway, "responses"));
+  expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "messages"));
+  expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "responses"));
 });
