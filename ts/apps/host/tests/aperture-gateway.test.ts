@@ -389,3 +389,24 @@ test("PUT /pe/aperture answers 400 on malformed JSON instead of throwing", async
   );
   expect(response.status).toBe(400);
 });
+
+test("clearing the gateway removes all owned Aperture lanes and leaves other instances intact", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const saved = await saveApertureGateway({ gateway }, answering(listing));
+  if ("refused" in saved) throw new Error(saved.message);
+  expect(Object.keys(await t3.read())).toContain(apertureInstanceId(gateway, "messages"));
+
+  const cleared = await saveApertureGateway({ gateway: null });
+  expect(cleared).toEqual({
+    gateway: null,
+    from: null,
+    t3: true,
+    reading: { state: "unconfigured" },
+    lanes: [],
+  });
+  expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
+  expect((readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway).toBe(
+    undefined,
+  );
+});

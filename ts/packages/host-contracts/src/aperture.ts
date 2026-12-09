@@ -70,5 +70,5 @@ export const apertureStatusSchema = z.strictObject({
 });
 export type ApertureStatus = z.infer<typeof apertureStatusSchema>;
 
-/** Saving the gateway probes it first; a gateway that does not answer changes nothing. */
-export const apertureSaveSchema = z.strictObject({ gateway: apertureGatewaySchema });
+/** Saving the gateway probes it first; `null` clears the user tier and removes Pe-owned lanes. */
+export const apertureSaveSchema = z.strictObject({ gateway: apertureGatewaySchema.nullable() });

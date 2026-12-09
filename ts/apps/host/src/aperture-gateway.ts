@@ -386,7 +386,8 @@ async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Probe, provision T3 first, and only after apply succeeds keep the URL at the user tier. */
+/** Probe, provision T3 first, and only after apply succeeds keep the URL at the user tier.
+ * Passing `gateway: null` is an explicit clear: removes all Pe-owned lanes and clears the user tier. */
 export async function saveApertureGateway(
   body: unknown,
   fetchImpl?: typeof fetch,
@@ -394,9 +395,49 @@ export async function saveApertureGateway(
   const parsed = apertureSaveSchema.safeParse(body);
   if (!parsed.success)
     return { refused: true, status: 400, message: "Enter an http(s) address with no path." };
-  const gateway = parsed.data.gateway.replace(/\/$/, "");
   if (!t3)
     return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+  if (parsed.data.gateway === null) {
+    return withApertureLock(async () => {
+      const seam = t3;
+      if (!seam)
+        return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+      let current: Readonly<Record<string, unknown>>;
+      try {
+        const existing = await seam.read();
+        const removals = Object.keys(existing)
+          .filter((id) => ownedId.test(id))
+          .toSorted()
+          .map((instanceId) => ({ operation: "remove", instanceId }));
+        current = removals.length ? await seam.apply(removals) : existing;
+      } catch (error) {
+        return t3Unavailable(error);
+      }
+      const user = readTier("user", "aperture", null);
+      const hadUserGateway =
+        user.json !== null &&
+        typeof user.json === "object" &&
+        "gateway" in user.json &&
+        user.json.gateway != null;
+      if (hadUserGateway) {
+        const wrote = writeSettingTier({
+          owner: "aperture",
+          tier: "user",
+          path: ["gateway"],
+          value: null,
+          expectedSha256: user.sha256,
+        });
+        if (!wrote.ok)
+          return {
+            refused: true,
+            status: wrote.status === 409 ? 409 : 422,
+            message: wrote.message,
+          };
+      }
+      return statusOf(savedGateway(), null, current);
+    });
+  }
+  const gateway = parsed.data.gateway.replace(/\/$/, "");
   const reading = await readGatewayModels(gateway, fetchImpl);
   if (!reading.ok) return { refused: true, status: 502, message: reading.problem };
   return withApertureLock(async () => {
