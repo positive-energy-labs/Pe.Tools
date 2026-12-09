@@ -58,7 +58,7 @@ public final class TlcStepper {
 
   private static final Set<String> EXHIBIT_MODELS = Set.of(
       "HostWorld", "DocumentIdentity", "DocumentIdentityConsumer", "SdkQueueLadder",
-      "WorkCommit", "WorkLineage", "ShellReadings");
+      "WorkCommit", "WorkLineage");
   private static final Pattern AUDIENCE_TAG =
       Pattern.compile("^\\s*\\\\\\*\\s*@audience\\s+(exhibit|dev-internal)\\s*$");
   private static final Pattern MODULE_NAME = Pattern.compile("[A-Za-z0-9_-]+");
@@ -986,13 +986,6 @@ public final class TlcStepper {
       out.put("state", f.stateJson);
       var module = tool.getSpecProcessor().getRootModule();
       switch (module.getName().toString()) {
-        case "ShellReadings" -> {
-          for (var constant : module.getConstantDecls()) {
-            if (constant.getName().toString().equals("Cap")) {
-              out.put("shellQueueCapacity", valueToJava((IValue) tool.lookup(constant, Context.Empty, false)));
-            }
-          }
-        }
         case "DocumentIdentity" -> out.put("openTokenKeys",
             valueToJava(tool.eval(module.getOpDef("OpenTokenKeys").getBody(), Context.Empty, f.state)));
         case "WorkCommit" -> out.put("workBarrier",

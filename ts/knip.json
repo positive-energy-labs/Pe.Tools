@@ -5,12 +5,7 @@
   "ignoreDependencies": ["@typescript/native-preview", "bumpp", "@opentui/solid"],
   "workspaces": {
     ".": {
-      "entry": [
-        "scripts/*.ts",
-        "tools/kernel-tla/models/*-view.mjs",
-        "tools/kernel-tla/models/TraceShellReadingsReplay.ts",
-        "tools/kernel-tla/models/TraceWorkCommitReplay.ts"
-      ]
+      "entry": ["scripts/*.ts", "tools/kernel-tla/models/TraceWorkCommitReplay.ts"]
     },
     "tools/host-world": {
       "entry": ["dev.ts", "start-stepper.ts"]

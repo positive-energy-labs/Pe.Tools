@@ -151,8 +151,7 @@ InstallFails ==
     /\ UNCHANGED <<store, revitKey, shell, cursor, hop, landed>>
 
 \* A writer reaches the retired key before the retry installs. The shell refuses it (A is no
-\* longer open, ShellReadings ExactActAdmission); a direct workspace write does not, before or
-\* after a crash.
+\* longer open). A direct workspace write can still reach it before or after a crash.
 LateWrite(r) ==
     /\ landed /\ shell = "from" /\ StoreQuiet
     /\ store[r].from = NONE

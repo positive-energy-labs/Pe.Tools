@@ -4,9 +4,9 @@ Run from `ts/` before implementing a slice with ordering or concurrency.
 
 ```sh
 pnpm tla
-pnpm tla check ShellReadings
+pnpm tla check HostWorldRefinesCut
 pnpm tla check PlaceStore --mutants
-pnpm tla check KernelComposition --json
+pnpm tla check PlaceStoreTwoWindows --json
 ```
 
 The runner discovers configs in [models](models). It resolves imported SDK
@@ -81,12 +81,6 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   are held and then run. `PlaceStoreTwoWindows` checks two windows at a smaller scope.
 - `TransitionAdmission` and `TransitionMonitor` retired with per-history-entry field memory: a
   field change is no history entry, and Back or Forward only changes which Place is shown.
-- `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
-  gap recovery, and the cold review's convergence property. Its native send reads Inventory only and
-  checks the published and the live open fence; a pending Save As refuses acts and sends. Place
-  acts and fields are `PlaceStore`'s. `TraceShellReadings` replays
-  the capture that `PE_SHELL_TRACE=<file>` writes from `apps/host/tests/shell-state.test.ts`:
-  `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceShellReadingsReplay.ts <file>`.
 - `WorkCommit` checks the two Work seams a host crash splits: one Save As record moves every
   route's Work or none, and a Work command retires its consumed edit from the row's stored data
   after a crash, without re-running the executor, while Work stays editable during the Revit write.
@@ -94,7 +88,7 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   appends from the `journal-recovery-continuation` and `work-lifetime` tests (one `pe.db` transaction
   per Save As move):
   `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceWorkCommitReplay.ts <file>`.
-- `ShellReadingsColdChain` retired. [Save As preserves the same two-hop postimage](../../apps/host/tests/thread-readings.test.ts#L126) witnesses `ColdLineageAtomic`. `ShellReadings` retains the inherited laws.
+- `ShellReadingsColdChain` retired. [Save As preserves the same two-hop postimage](../../apps/host/tests/thread-readings.test.ts#L126) witnesses `ColdLineageAtomic`.
 - `Churn` retired. `TypeOK`, `PromotesAvailableCut`, `PromotesForever`, and `HostChurns` have no production counterpart. The web consumes [sequenced shell transfers](../../apps/web/src/host/resource-stream.ts#L607).
 
 The experiment at `b919f122` records nine false-green trace-driver holes

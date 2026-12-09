@@ -20,11 +20,13 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     safetyNet:
       "If any Revit window freezes or crashes, Pe.Host stays alive, preserves your staged edits, and keeps other Revit sessions and calculations moving.",
     mechanics:
-      "Publishes closed cross-domain snapshot cuts (ShellReadings), enforces DocumentKey/OpenFence admission (ADR 0060), and reconciles durable journal rows against SDK receipts.",
+      "Publishes closed cross-domain snapshot cuts, enforces DocumentKey/OpenFence admission (ADR 0060), and reconciles durable journal rows against SDK receipts.",
     anchors: [
       { label: "HostWorld.tla", path: "ts/tools/host-world/models/HostWorld.tla" },
-      { label: "ShellReadings.tla", path: "ts/tools/kernel-tla/models/ShellReadings.tla" },
-      { label: "KernelComposition.tla", path: "ts/tools/kernel-tla/models/KernelComposition.tla" },
+      {
+        label: "HostWorldRefinesCut.tla",
+        path: "ts/tools/kernel-tla/models/HostWorldRefinesCut.tla",
+      },
     ],
   },
   "fence-gate": {

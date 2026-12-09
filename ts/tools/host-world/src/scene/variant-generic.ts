@@ -15,7 +15,7 @@ interface VarNode {
 
 /**
  * Generic live-TLA+ 3D instrument for any arbitrary .tla specification
- * (WorkCommit, DocumentIdentity, ShellReadings, KernelComposition, etc.).
+ * (WorkCommit, DocumentIdentity, HostWorldRefinesCut, etc.).
  * Arranges every TLA+ state variable as an architectural block around a central
  * invariant beacon, pulsing whenever a variable mutates or an invariant breaks.
  */
