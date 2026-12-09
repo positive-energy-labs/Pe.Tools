@@ -1,9 +1,6 @@
 import { useContext, useRef, type ReactNode } from "react";
 import type { DocumentKey } from "@pe/agent-contracts";
 import { AttentionDocument } from "@pe/web-kernel/attention";
-// Dated exception (ADR 0069, closes at ub-routes): the seven unported routes still declare their
-// panes as a kit layout. The manual reads `data-teach` from the DOM, so nothing here reads it.
-import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { OutcomeLine, press, useKeys } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { SubjectDoor, type AdmittedSubject } from "@pe/web-kernel/shell/subject";
@@ -31,8 +28,6 @@ export function WorkRoute({
   children,
 }: {
   readonly route: string;
-  /** Optional since ub-frame: a ported route declares its regions as `Pane` `id`/`help` instead. */
-  readonly teaching?: TeachingLayout;
   readonly documentKey: DocumentKey | null;
   readonly revision?: number;
   readonly context?: ReactNode;

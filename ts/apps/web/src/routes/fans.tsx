@@ -45,30 +45,6 @@ const FanPicture = lazy(() =>
 type FansCalcData = NonNullable<z.output<typeof calcRead.output>["value"]>["data"];
 type FansWorkDoc = z.infer<typeof fansDocumentSchema>;
 
-const FANS_TEACHING: ComponentProps<typeof WorkRoute>["teaching"] = {
-  id: "fans-root",
-  axis: "horizontal",
-  target: "start",
-  size: 420,
-  minSize: 280,
-  start: {
-    id: "fans-left",
-    axis: "vertical",
-    target: "end",
-    size: 360,
-    start: { id: "calc-roster", label: "Fans", purpose: "Open fan ports" },
-    end: { id: "calc-inputs", label: "Inputs", purpose: "Edit fan inputs" },
-  },
-  end: {
-    id: "fans-right",
-    axis: "vertical",
-    target: "start",
-    size: 360,
-    start: { id: "calc-picture", label: "Picture", purpose: "Inspect fan paths" },
-    end: { id: "calc-ledger", label: "Ledger", purpose: "Inspect ESP and provenance" },
-  },
-};
-
 function parseListSearch(raw: string | null) {
   if (!raw) return emptyListSearch();
   try {
@@ -286,7 +262,6 @@ function FansScreen({
   return (
     <WorkRoute
       route="fans"
-      teaching={FANS_TEACHING}
       documentKey={documentKey}
       revision={work.revision}
       status={{
@@ -327,7 +302,13 @@ function FansScreen({
             startSide={{ floor: 160 }}
             endSide={{ floor: 180 }}
             start={
-              <Pane title="Fans" scroll="auto" busy={rosterRead.loading}>
+              <Pane
+                id="calc-roster"
+                title="Fans"
+                help="Open fan ports"
+                scroll="auto"
+                busy={rosterRead.loading}
+              >
                 <ProductPaneScope
                   route="fans"
                   documentKey={documentKey}
@@ -341,7 +322,13 @@ function FansScreen({
               </Pane>
             }
             end={
-              <Pane title="Inputs" scroll="auto" busy={calc.loading}>
+              <Pane
+                id="calc-inputs"
+                title="Inputs"
+                help="Edit fan inputs"
+                scroll="auto"
+                busy={calc.loading}
+              >
                 <ProductPaneScope
                   route="fans"
                   documentKey={documentKey}
@@ -401,7 +388,13 @@ function FansScreen({
               </ProductPaneScope>
             }
             end={
-              <Pane title="Ledger" scroll="auto" busy={calc.loading}>
+              <Pane
+                id="calc-ledger"
+                title="Ledger"
+                help="Inspect ESP and provenance"
+                scroll="auto"
+                busy={calc.loading}
+              >
                 <ProductPaneScope
                   route="fans"
                   documentKey={documentKey}

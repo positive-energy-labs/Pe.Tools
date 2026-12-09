@@ -1,13 +1,9 @@
 import * as Atom from "effect/reactivity/Atom";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import type { DocumentKey, PicturePage } from "@pe/agent-contracts";
 import type { Finding, Mark, PlanPicture, XY } from "@pe/agent-contracts/slots";
 import { type SubjectKey, useMention } from "@pe/web-kernel/attention";
-// Dated exception (ADR 0069, closes when the scene ports): the model `Picture` hands its furniture
-// (modes, layers, floaters, legend, readout, subject box) as kit `Pane` props, so its frame stays kit.
-import { Pane } from "@pe/kit/lang/pane";
-import type { TeachingPaneRender } from "@pe/kit/lang/teaching-layout";
-import { ArtifactFrame } from "@pe/ui/pane";
+import { ArtifactFrame, Pane } from "@pe/ui/pane";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { boundsOf } from "@pe/web-kernel/lib/affine-frame";
@@ -20,7 +16,7 @@ import {
 } from "@pe/web-kernel/scene/picture/content";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { PLAN_CLICK_PX, usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
-import { Picture } from "#/scene/picture/picture";
+import { Picture, type PicturePane } from "#/scene/picture/picture";
 import { PlanImageLayer, planCorners } from "#/scene/plan-image";
 import { subjectName } from "../../../../packages/agent-contracts/src/subject-ref.ts";
 import "#/ui.css";
@@ -298,37 +294,16 @@ export function ModelPictureView({
   );
 }
 
-const renderPane: TeachingPaneRender = (body, furniture) => (
-  <PictureFrame furniture={furniture}>{body}</PictureFrame>
+/** The picture's frame: pane's `Pane` wearing the head the picture declares; its help is its manual region's. */
+const renderPane: PicturePane = (body, head) => (
+  <Pane
+    id="picture"
+    title={typeof head.title === "string" ? head.title : "Picture"}
+    help={head.help}
+    actions={head.actions}
+    scroll="clip"
+    body="flush"
+  >
+    {body}
+  </Pane>
 );
-
-function PictureFrame({
-  furniture,
-  children,
-}: {
-  furniture: Parameters<TeachingPaneRender>[1];
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(true);
-  const { legend, floaters = [], ...rest } = furniture ?? {};
-  const all =
-    legend == null || legend === false
-      ? floaters
-      : [
-          ...floaters,
-          {
-            key: "legend",
-            kind: "legend" as const,
-            label: "legend",
-            place: "bl" as const,
-            open,
-            onOpenChange: setOpen,
-            render: () => legend,
-          },
-        ];
-  return (
-    <Pane picture scroll="clip" flush {...rest} floaters={all} legend={null}>
-      {children}
-    </Pane>
-  );
-}

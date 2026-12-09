@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { bindWork, writeSettingTier, type Machine, type Reading } from "@pe/agent-contracts";
@@ -23,25 +23,6 @@ import { WorkRoute } from "#/work/work-route";
 const loaded = hostRead(machine);
 type SettingsData = NonNullable<z.output<typeof loaded.output>["value"]>["data"];
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-
-const SETTINGS_TEACHING: ComponentProps<typeof WorkRoute>["teaching"] = {
-  id: "settings-root",
-  axis: "horizontal",
-  target: "end",
-  size: 320,
-  minSize: 280,
-  minOtherSize: 360,
-  start: {
-    id: "settings",
-    label: "This machine",
-    purpose: "Revit, updates, the host and appearance on this machine",
-  },
-  end: {
-    id: "sheet",
-    label: "Settings",
-    purpose: "Read and change settings at their saved home",
-  },
-};
 
 export const Route = createFileRoute("/settings")({
   component: SettingsRoute,
@@ -84,7 +65,6 @@ export function SettingsRoute() {
   return (
     <WorkRoute
       route="settings"
-      teaching={SETTINGS_TEACHING}
       documentKey={documentKey}
       status={{
         says:
@@ -107,7 +87,13 @@ export function SettingsRoute() {
         startSide={{ floor: 360 }}
         endSide={{ floor: 280 }}
         start={
-          <Pane title="This machine" scroll="auto" busy={core.loading}>
+          <Pane
+            id="settings"
+            title="This machine"
+            help="Revit, updates, the host and appearance on this machine"
+            scroll="auto"
+            busy={core.loading}
+          >
             <main aria-label="settings" className="mx-auto w-full max-w-3xl">
               <SettingsBody
                 reading={reading}
@@ -121,7 +107,13 @@ export function SettingsRoute() {
           </Pane>
         }
         end={
-          <Pane title="Settings" scroll="auto" busy={core.loading}>
+          <Pane
+            id="sheet"
+            title="Settings"
+            help="Read and change settings at their saved home"
+            scroll="auto"
+            busy={core.loading}
+          >
             <div className="flex flex-col gap-3">
               <Sheet
                 slot={settingsSheet}

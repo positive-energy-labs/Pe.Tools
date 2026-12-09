@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -77,23 +77,6 @@ const roomsSheetSlot: SheetSlot = {
       ];
     }),
   ),
-};
-
-const ROOMS_TEACHING: ComponentProps<typeof WorkRoute>["teaching"] = {
-  id: "rooms-root",
-  axis: "horizontal",
-  target: "start",
-  size: 520,
-  minSize: 320,
-  start: {
-    id: "rooms-left",
-    axis: "vertical",
-    target: "end",
-    size: 320,
-    start: { id: "roster", label: "Rooms", purpose: "Choose a plan and its rooms" },
-    end: { id: "fields", label: "Fields", purpose: "State each room's fields" },
-  },
-  end: { id: "plan", label: "Plan", purpose: "See the plan with its zones and rooms" },
 };
 
 const replacementSchema = z.object({ owner: z.string(), reason: z.string() }).nullish();
@@ -275,7 +258,6 @@ function RoomsScreen({
   return (
     <WorkRoute
       route="rooms"
-      teaching={ROOMS_TEACHING}
       documentKey={documentKey}
       revision={work.revision}
       status={{
@@ -313,7 +295,13 @@ function RoomsScreen({
             startSide={{ floor: 160 }}
             endSide={{ floor: 160 }}
             start={
-              <Pane title="Rooms" scroll="auto" busy={core.loading}>
+              <Pane
+                id="roster"
+                title="Rooms"
+                help="Choose a plan and its rooms"
+                scroll="auto"
+                busy={core.loading}
+              >
                 <section aria-label="Rooms" className="flex flex-col gap-1 whitespace-normal">
                   <label>
                     Plan{" "}
@@ -448,7 +436,7 @@ function RoomsScreen({
               </Pane>
             }
             end={
-              <Pane title="Fields" scroll="auto">
+              <Pane id="fields" title="Fields" help="State each room's fields" scroll="auto">
                 <Sheet
                   slot={roomsSheetSlot}
                   work={work}
