@@ -61,10 +61,12 @@
     outline: 2px solid var(--ink);
     outline-offset: -2px;
   }
+  /* A percentage width gives a field no min-content of its own, so a frame fits a narrow track;
+     the 3ch basis keeps a value visible beside a long unit. */
   [data-control] :is(input, textarea) {
     all: unset;
-    flex: 1;
-    min-inline-size: 0;
+    flex: 1 0 3ch;
+    inline-size: 100%;
   }
   [data-control] textarea {
     field-sizing: content;

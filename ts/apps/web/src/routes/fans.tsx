@@ -149,6 +149,7 @@ function FansScreen({
     command: handle("sheet.apply"),
     label: "Write to Revit",
     target,
+    work,
     refusal: readOnly ?? (target ? null : "Open a Revit project document"),
     prepare: async () => {
       if (work.doc?.writeIntent.edit?.value?.walk) return {};
@@ -172,7 +173,7 @@ function FansScreen({
         setNotice(outcome.error);
         throw Error(outcome.error);
       }
-      return {};
+      return { work: { key: work.key, revision: outcome.revision } };
     },
     present: (result) =>
       presentLosses(result as never, {

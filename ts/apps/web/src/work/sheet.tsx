@@ -162,7 +162,7 @@ function SheetRow(p: {
           `${layerWord(cell)}${setting && draft ? ` · saved ${cell.value ?? "—"}` : ""}`
         )}
       </span>
-      <span>
+      <span className="flex">
         {setting?.tiers.map((tier) => (
           <Button
             key={tier.tier}
@@ -261,7 +261,7 @@ export function Sheet({
           No typed cells
         </Empty>
       ) : (
-        <div className="grid w-full grid-cols-[minmax(min(10rem,45%),1fr)_minmax(0,9rem)_fit-content(6rem)_auto] items-center gap-x-2 gap-y-1">
+        <div className="grid w-full grid-cols-[minmax(min(10rem,33%),1fr)_minmax(4.5rem,9rem)_fit-content(6rem)_auto] items-center gap-x-1.5 gap-y-1">
           {shown.map((cell) => (
             <SheetRow
               key={`${cell.binding}:${cell.row ?? ""}`}

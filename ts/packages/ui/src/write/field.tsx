@@ -18,9 +18,9 @@ export function useSettle<B>() {
 
 /** The one framed field: the frame shows at rest, carries the focus mark for its input, and holds the unit (pressing it edits). */
 const Field = (p: { unit?: string; damage?: boolean; children: ReactNode }) => (
-  <label data-control data-damage={p.damage || undefined}>
+  <label data-control data-damage={p.damage || undefined} className="min-w-0">
     {p.children}
-    {p.unit && <span className="text-ink-2">{p.unit}</span>}
+    {p.unit && <span className="truncate text-ink-2">{p.unit}</span>}
   </label>
 );
 

@@ -76,9 +76,6 @@ export function AutomaticUpdates({
           {resume.error ? <OutcomeLine kind="error" label={resume.error.message} /> : null}
         </div>
       ) : null}
-      {toggle.error ? (
-        <OutcomeLine kind="error" label="The automatic update setting couldn’t be saved." />
-      ) : null}
     </>
   );
 }

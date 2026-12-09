@@ -35,6 +35,7 @@
 .pe-rows :is([aria-selected], [aria-expanded]),
 [data-control][aria-pressed] {
   background-color: revert-layer;
+  background-image: revert-layer;
 }
 .pe-rows [data-damage],
 [data-control][data-damage] {

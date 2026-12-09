@@ -216,6 +216,7 @@ function RoomsScreen({
         setWorkNotice(outcome.error);
         throw Error(outcome.error);
       }
+      return { work: { key: work.key, revision: outcome.revision } };
     }
     return {};
   };
@@ -262,6 +263,7 @@ function RoomsScreen({
       command={handle("sheet.apply")}
       label="Write to Revit"
       target={target}
+      work={work}
       refusal={readOnly ?? (target ? null : "Open a Revit project document")}
       onDone={() => {
         core.refresh();
@@ -302,11 +304,13 @@ function RoomsScreen({
         axis="row"
         sized={{ side: "start", px: 520 }}
         startSide={{ floor: 320 }}
+        endSide={{ floor: 320 }}
         start={
           <Split
             id="rooms-left-split"
             axis="column"
             sized={{ side: "end", px: 320 }}
+            startSide={{ floor: 160 }}
             endSide={{ floor: 160 }}
             start={
               <Pane title="Rooms" scroll="auto" busy={core.loading}>
@@ -360,12 +364,14 @@ function RoomsScreen({
                       })}
                     </div>
                   ))}
-                  <div className="flex flex-col items-start gap-1">
+                  {/* Each named button and its outcome slot share a grid row, so a landing outcome moves nothing. */}
+                  <div className="grid grid-cols-[auto_1fr] items-center gap-1">
                     <ReviewedCommandButton
                       name="--pe.rooms.partition"
                       command={handle("rooms.partition")}
                       label="Partition"
                       target={target}
+                      work={work}
                       refusal={readOnly ?? (view && !core.value?.missing ? null : "Choose a plan")}
                       prepare={async () => {
                         if (!view || core.value?.missing) throw Error("Choose a plan");
@@ -387,6 +393,7 @@ function RoomsScreen({
                       command={handle("rooms.merge")}
                       label="Merge"
                       target={target}
+                      work={work}
                       refusal={
                         readOnly ??
                         (merging.length >= 2 ? null : "Pick two or more rooms on the plan")
