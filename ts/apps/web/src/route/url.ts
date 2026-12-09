@@ -60,10 +60,6 @@ export function captureVisit(history: AddressHistory): Visit {
   return makeVisit(history, gen);
 }
 
-export function currentVisit(history: AddressHistory): Visit {
-  return captureVisit(history);
-}
-
 export function requestAddress<T>(
   _history: AddressHistory,
   visit: Visit,
@@ -103,18 +99,9 @@ export function navigateAddress(visit: Visit, router: AnyRouter, options: Addres
   );
 }
 
-function pressAddress(router: AnyRouter, options: AddressOptions) {
-  return navigateAddress(captureVisit(historyOf(router)), router, options);
-}
-
 export function useAddressVisit() {
   const router = useRouter();
   return () => captureVisit(historyOf(router));
-}
-
-export function useAddressPress() {
-  const router = useRouter();
-  return (options: AddressOptions) => pressAddress(router, options);
 }
 
 export function commitAddress(
@@ -135,12 +122,6 @@ function commit(
 ) {
   return router.commitLocation(
     rawLocation(router, addressHref(pathname, query, hash), { state, replace, ignoreBlocker }),
-  );
-}
-
-export function commitHref(visit: Visit, router: AnyRouter, href: string) {
-  return requestAddress(historyOf(router), visit, () =>
-    router.commitLocation(rawLocation(router, href)),
   );
 }
 

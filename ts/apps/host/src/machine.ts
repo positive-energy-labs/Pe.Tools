@@ -315,7 +315,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     host: null,
     revit: { years, sessions: null, unclassifiedAttachments: [] },
     update: sources.update.current(),
-    share: null,
     legs: { ...legs },
   };
   const stamp = machineClock();
@@ -691,7 +690,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           .map((attachment) => withAccess(attachment, new Map())),
       },
       update: sources.update.current(),
-      share: null,
       legs: { ...legs },
     });
     lastPublishShell = publishShell;
@@ -791,7 +789,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     }),
   );
 
-  // Callback sources (the bridge and the share owner) cannot yield: they offer a
+  // Callback sources (the bridge) cannot yield: they offer a
   // kick that one worker fiber drains into a refresh. A kick while a pass runs coalesces.
   const kick = yield* Queue.dropping<void>(1);
   const notify = () => {

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { GraduationCap, Plus, Settings2 } from "lucide-react";
+import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
@@ -10,20 +10,17 @@ import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
 import { Pane, PaneFloorBoundary, PaneSplit, piece } from "@pe/kit/lang/pane";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { ChatDrawing, ThreadsDrawing } from "#/chat/chat-drawing";
-import { newThreadAddress } from "#/chat/session-address";
 import { useShellNavigation } from "#/frame/navigation";
 import { ShellLineScope, useShellLine } from "./line-scope";
 import { noRunningRevit } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
-import { useThreadWorks } from "#/workbench/thread-work";
+import { useThreadWorks } from "#/work/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
 import { HELP_CHORD, TutorialFace } from "#/route/help";
 import { SettingsProjection, useSettingsProjection } from "#/navigation/options";
 import { useScopeKeys } from "@pe/kit/keys";
-import { useAddressPress } from "#/route/url";
 import { DeskDoors, useDeskDoor, useFace } from "./desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
@@ -32,6 +29,7 @@ import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
 import { RegisterFind } from "./find";
 import { TrayChrome } from "#/navigation/window-chrome";
 import { SHEETS } from "./sheets";
+import { T3Embed } from "./t3-embed";
 import "./frame.css";
 import "./r4.css";
 
@@ -207,42 +205,6 @@ function Page(props: FrameProps) {
   );
 }
 
-function ChatDock() {
-  const press = useAddressPress();
-  return (
-    <PaneSplit
-      id="pea-dock"
-      axis="horizontal"
-      grow
-      resize={{ target: "start", defaultSize: 260, minSize: 180 }}
-      start={
-        <Pane
-          id="threads"
-          title="Threads"
-          help="Your conversations with Pea."
-          scroll="clip"
-          flush
-          actions={
-            <Button
-              kind="quiet"
-              icon={Plus}
-              label="New chat"
-              onClick={() => void press(newThreadAddress)}
-            />
-          }
-        >
-          <ThreadsDrawing />
-        </Pane>
-      }
-      end={
-        <Pane id="chat" title="Chat" help="Talk to Pea." scroll="clip" flush>
-          <ChatDrawing />
-        </Pane>
-      }
-    />
-  );
-}
-
 function useDockParts({ children, renderRoute }: FrameProps) {
   const tabs = useShellNavigation();
   if (!tabs) throw Error("The dock requires the shell root");
@@ -282,7 +244,7 @@ function useDockParts({ children, renderRoute }: FrameProps) {
       tabs.route || pea ? (
         <PaneFloorBoundary>
           <BandDestination value={{ node: peaHead }}>
-            <ChatDock />
+            <T3Embed />
           </BandDestination>
         </PaneFloorBoundary>
       ) : (

@@ -16,8 +16,7 @@ test.each(
     ([, route]) =>
       route.method !== "GET" &&
       route.permission !== "read" &&
-      route.permission !== "operation" &&
-      route.permission !== "pair",
+      route.permission !== "operation",
   ),
 )("access-041/085: anonymous declared write %s is refused before routing", async (_id, route) => {
   const path = route.path.replace(/:[\w]+/g, "fixture");

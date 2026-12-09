@@ -2,8 +2,6 @@
 export const SETTINGS_SECTIONS = [
   "revit",
   "update",
-  "share",
-  "pea",
   "host",
   "notices",
   "appearance",

@@ -37,7 +37,6 @@ export * from "./work-timeline.ts";
 
 export * from "./page-read.ts";
 export type { CaptureDisclosure } from "./capture.ts";
-export * from "./chat-read.ts";
 export * from "./native-output-read.ts";
 export * from "./families-read.ts";
 export * from "./open-read.ts";

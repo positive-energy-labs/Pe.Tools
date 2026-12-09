@@ -35,7 +35,7 @@ const SETTINGS_TEACHING: TeachingLayout = {
   start: {
     id: "settings",
     label: "This machine",
-    purpose: "Revit, updates, sharing, providers and appearance on this machine",
+    purpose: "Revit, updates, the host and appearance on this machine",
   },
   end: {
     id: "sheet",
@@ -58,7 +58,6 @@ export function SettingsRoute() {
       ? "none"
       : SETTINGS_SECTIONS.find((candidate) => candidate === sectionRaw);
   const session = params.get("session") ?? "";
-  const lane = params.get("lane") ?? undefined;
 
   const core = useHostRead<SettingsData>(loaded, {}, { target, fixture });
 
@@ -121,7 +120,6 @@ export function SettingsRoute() {
                   shell={host.surface}
                   group={section === "none" ? null : section}
                   session={session || undefined}
-                  providerLane={lane}
                   onGroup={(next) => setParams({ section: next ?? "none" })}
                 />
               </div>

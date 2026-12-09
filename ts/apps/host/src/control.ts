@@ -382,7 +382,6 @@ export function admitRequest(caller: Caller, permission: RoutePermission, door: 
       "human-or-pea",
       "service",
       "mcp",
-      "pair",
     ].includes(permission)
   )
     throw refuse(
@@ -390,7 +389,7 @@ export function admitRequest(caller: Caller, permission: RoutePermission, door: 
       door,
       `Refused at ${door}: this route declares no permission.`,
     );
-  if (permission === "read" || permission === "mcp" || permission === "pair") return;
+  if (permission === "read" || permission === "mcp") return;
   // The add-in's context-free callbacks reach /call; its door admits them by key (`admitAnonymousCall`).
   if (permission === "operation" && caller.kind === "anonymous") return;
   if (caller.kind === "anonymous")

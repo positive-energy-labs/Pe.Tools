@@ -5,7 +5,6 @@ import { ShellNavigationProvider } from "../frame/navigation";
 import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/pane";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
-import { TutorialWorld } from "#/route/help";
 import { referenceTeaching, STARTUP_TEACHING } from "#/route/teaching";
 import { PaneFaultProvider } from "@pe/kit/lang/pane";
 import { reportFault } from "#/host/diagnostics";
@@ -28,12 +27,12 @@ import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/naviga
 import { SettingsProvider } from "../navigation/options";
 import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
-import { RemoteDeviceGate } from "#/machine/devices";
 
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
 import { R4Frame } from "#/frame/r4";
+import { T3Absent } from "#/frame/t3-embed";
 import { useRouteActivity } from "@pe/web-kernel/shell/activity";
 import { bindActionFeed } from "#/work/action-feed";
 
@@ -62,6 +61,9 @@ const routeSearch = (search: Record<string, unknown>): RootSearch => ({
   ...(typeof search.compare === "string" ? { compare: search.compare } : {}),
   ...(search.shell === "tray" || search.shell === "card" ? { shell: search.shell } : {}),
 });
+
+/** T3's own address space. Pe only ever draws here when no T3 server is in front of this host. */
+const isT3Path = (pathname: string) => pathname === "/_t3" || pathname.startsWith("/_t3/");
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
@@ -112,7 +114,9 @@ export function RootComponent() {
   useEffect(() => bindActionFeed(), []);
   const shell = useRouterState({ select: (state) => state.location.search.shell });
   const find = useRouterState({ select: (state) => state.location.pathname === "/find" });
+  const t3 = useRouterState({ select: (state) => isT3Path(state.location.pathname) });
   if (shell === "card") return <NoticeShell />;
+  if (t3) return <T3Absent />;
   // One Find's overlay page: no frame chrome around it (frame/find.tsx).
   if (find) return <Outlet />;
   return (
@@ -169,9 +173,12 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     window.dispatchEvent(new Event("pe:hydrated"));
   }, []);
   const reference = hydrated ? referenceTeaching(pathname) : STARTUP_TEACHING;
-  // The notice card and One Find's overlay page mount without the app shell around them.
+  // The notice card, One Find's overlay page and the absent-T3 note mount without the app shell.
   const bare = useRouterState({
-    select: ({ location }) => location.search.shell === "card" || location.pathname === "/find",
+    select: ({ location }) =>
+      location.search.shell === "card" ||
+      location.pathname === "/find" ||
+      isT3Path(location.pathname),
   });
   return (
     <html lang="en" data-pe data-pe-app suppressHydrationWarning>
@@ -193,18 +200,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                       <TooltipProvider>
                         <TeachTarget value={pathname}>
                           <TeachReference value={reference}>
-                            <RemoteDeviceGate
-                              name="Positive Energy Tools"
-                              guidance={
-                                <TutorialWorld
-                                  facts={reference}
-                                  pathname={hydrated ? pathname : undefined}
-                                />
-                              }
-                            >
-                              {children}
-                              <AppUtilities />
-                            </RemoteDeviceGate>
+                            {children}
+                            <AppUtilities />
                           </TeachReference>
                         </TeachTarget>
                       </TooltipProvider>

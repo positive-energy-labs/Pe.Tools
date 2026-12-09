@@ -1,7 +1,7 @@
 import { actionReceiptSchema } from "@pe/agent-contracts";
 import { bindActionObserver } from "@pe/mcps/actions";
 import { peClient } from "#/host/pe-client";
-import { resolveWorkbenchConfig } from "#/workbench/config";
+import { browserAddress } from "#/route/url";
 import { feed, type FeedClient } from "./feed-client";
 
 /**
@@ -14,7 +14,7 @@ export function bindActionFeed(
   client: Pick<typeof peClient, "response"> = peClient,
 ): () => void {
   return bindActionObserver((id, base, accept, fail) => {
-    const owner = new URL(resolveWorkbenchConfig().origin);
+    const owner = new URL(browserAddress().origin);
     const requested = new URL(base || "/", owner);
     if (requested.origin !== owner.origin || requested.pathname !== "/") {
       fail(Error("This receipt stream belongs to a different host"));

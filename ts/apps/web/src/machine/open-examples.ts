@@ -92,7 +92,7 @@ const SHELL = doc("project-a Shell.rvt", "C:\\Models\\project-a Shell.rvt", {
 });
 
 /** A checkout Revit this checkout's dev session controls, hot reload, one unsaved cloud model. */
-export const CHECKOUT_HOT = {
+const CHECKOUT_HOT = {
   whose: "you",
   row: {
     case: "controlled-active",
@@ -335,21 +335,11 @@ const base = (over: Partial<Machine> = {}): Machine => ({
     planLeg: read,
     receiptLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
   },
-  share: {
-    allowRemoteAdministration: true,
-    desired: "off",
-    state: "off",
-    url: "https://office-pc.tail1234.ts.net",
-    refusal: null,
-    callers: [],
-    refused: [],
-  },
   legs: {
     sessions: read,
     attachments: read,
     host: read,
     years: read,
-    share: read,
   },
   ...over,
 });

@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { discoveryMachine } from "../src/discovery-machine.ts";
 import { settingsValue } from "../src/settings-read.ts";
-import { chatValue } from "../src/chat-read.ts";
+import { capabilityCatalogSchema } from "../src/capability.ts";
 import { machineSchema } from "../src/machine.ts";
 import { machineFixture } from "./machine-fixture.ts";
 
@@ -97,7 +97,7 @@ test("bounded discovery evidence validates its counts and detail request", () =>
   expect(settingsValue.safeParse({ machine: invalid, settings: {} }).success).toBe(false);
 });
 
-test("Chat validates Machine evidence inside its capability catalog through the same authority", () => {
+test("the capability catalog validates its Machine evidence through the same authority", () => {
   const value = machine();
   const capabilities = {
     at: value.observedAtUtc,
@@ -106,13 +106,11 @@ test("Chat validates Machine evidence inside its capability catalog through the 
     diagnostics: [],
     capabilities: [],
   };
-  expect(chatValue.safeParse({ capabilities }).success).toBe(true);
+  expect(capabilityCatalogSchema.safeParse(capabilities).success).toBe(true);
   expect(
-    chatValue.safeParse({
-      capabilities: {
-        ...capabilities,
-        machine: { ...value, update: { ...value.update, automatic: "yes" } },
-      },
+    capabilityCatalogSchema.safeParse({
+      ...capabilities,
+      machine: { ...value, update: { ...value.update, automatic: "yes" } },
     }).success,
   ).toBe(false);
 });

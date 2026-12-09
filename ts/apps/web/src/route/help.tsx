@@ -268,7 +268,7 @@ function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
     </div>
   );
 }
-export function TutorialWorld({
+function TutorialWorld({
   facts,
   pathname,
 }: {

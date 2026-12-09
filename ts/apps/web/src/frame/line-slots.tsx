@@ -14,7 +14,6 @@ import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/comma
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { piece } from "@pe/kit/lang/pane";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
-import { RecordedSourceChip } from "#/machine/devices";
 import { useOpenRegisterRow } from "./register-rows";
 import { RouteControlsOutlet } from "#/navigation/route-controls";
 import { SettingsHelpTrigger } from "#/machine/navigation";
@@ -407,7 +406,6 @@ export function LineActions() {
   return (
     <div data-line-doors="">
       <RouteControlsOutlet />
-      <RecordedSourceChip />
       <span id="pe-feedback-cancel" />
       <SettingsHelpTrigger />
     </div>

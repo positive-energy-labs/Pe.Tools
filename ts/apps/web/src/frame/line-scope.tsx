@@ -25,7 +25,7 @@ import { rawQuery } from "#/route/url";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "#/frame/navigation";
 import { stagesOf, tabTitle } from "#/shell/places";
-import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
+import { chordOf, line, lineMove, LINE_START, type LineChord, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 
 const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
@@ -225,6 +225,24 @@ function useLineValue(compact: boolean) {
   const hasSubject = sentence.parts.some(
     (part) => part.kind === "slot" && part.slot.name === "subject",
   );
+  /** One owner for the line's chords, whoever sends them: a key here, or the embedded conversation
+   *  forwarding one it caught (frame/t3-embed.tsx). */
+  const runChord = (chord: Exclude<LineChord, "desk">) => {
+    if (chord === "link") {
+      // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
+      const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
+      const link = shown && linkOf(shown);
+      const url = link ? new URL(link, browserAddress().origin) : browserAddress();
+      // A fixture window's link opens the same fixture, never the host.
+      const fixture = currentFixture();
+      if (link && fixture !== null) url.searchParams.set("fixture", fixture);
+      const href = url.href;
+      void navigator.clipboard?.writeText(href).catch(() => {});
+      act({ kind: "find-open", text: href });
+    } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
+    else if (chord === "subject" && hasSubject) openPicker("subject");
+    else act({ kind: "find-open" });
+  };
   useEffect(() => {
     const onChord = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -232,20 +250,7 @@ function useLineValue(compact: boolean) {
       if (!chord || chord === "desk") return;
       event.preventDefault();
       event.stopPropagation();
-      if (chord === "link") {
-        // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
-        const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
-        const link = shown && linkOf(shown);
-        const url = link ? new URL(link, browserAddress().origin) : browserAddress();
-        // A fixture window's link opens the same fixture, never the host.
-        const fixture = currentFixture();
-        if (link && fixture !== null) url.searchParams.set("fixture", fixture);
-        const href = url.href;
-        void navigator.clipboard?.writeText(href).catch(() => {});
-        act({ kind: "find-open", text: href });
-      } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
-      else if (chord === "subject" && hasSubject) openPicker("subject");
-      else if (chord === "subject") act({ kind: "find-open" });
+      runChord(chord);
     };
     const onEscape = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "Escape") return;
@@ -279,6 +284,7 @@ function useLineValue(compact: boolean) {
     document: picked,
     allDocuments: documents.map((doc) => ({ ...doc, here: doc.key === key })),
     closeFind: () => act({ kind: "find-close" }),
+    chord: runChord,
     sentence,
     places,
     tools,

@@ -117,8 +117,8 @@ export function bootstrapBlockers(rows: readonly SessionObservation[]): string[]
 const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
 type Principal = "read" | "caller" | "human" | "human-or-pea";
-export type PeRoutePermission = Principal | "admin" | "grant" | "operation" | "pair";
-type Owner = "history" | "pe" | "threads" | "share" | "pages" | "gateway" | "plugins";
+export type PeRoutePermission = Principal | "admin" | "grant" | "operation";
+type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
 
 export function route<const P extends string, B extends z.ZodType, O extends z.ZodType>(
   method: "GET" | "POST" | "PUT" | "DELETE",
@@ -148,8 +148,6 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
     error: peErrorSchema,
     principal,
     permission,
-    // Share is the one door a remote caller may never reach, whatever its principal.
-    localOnly: owner === "share",
     owner,
     format,
     encoding,
@@ -158,32 +156,17 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
 
 /** The schemas a route table names; each domain owner supplies its own. */
 export type PeApiSchemas = Record<
-  | "agentSettingsActSchema"
-  | "agentSettingsSnapshotSchema"
   | "placesReadingSchema"
   | "placeOpenIdentitySchema"
   | "shellActSchema"
   | "shellActResultSchema"
   | "pluginStatusSchema"
-  | "threadExportSchema"
   | "capabilityCatalogSchema"
   | "capabilitySearchSchema"
   | "capabilityFindQuerySchema"
   | "capabilityActRequestSchema"
   | "capabilityActOutcomeSchema"
   | "threadWorkSnapshotSchema"
-  | "sessionSendInput"
-  | "sessionCancelInput"
-  | "sessionForkInput"
-  | "sessionSetModelInput"
-  | "sessionSetModelOutcome"
-  | "sessionSendOutcome"
-  | "sessionCancelOutcome"
-  | "sessionForkOutcome"
-  | "sessionOrganizeInput"
-  | "sessionOrganizeOutcome"
-  | "sessionStageAssetInput"
-  | "sessionStageAssetOutcome"
   | "workResumeSchema"
   | "turnElementNamesRequestSchema"
   | "turnElementNamesObservationSchema"
@@ -413,24 +396,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "gateway",
       "caller",
     ),
-    "agent-settings.get": route(
-      "GET",
-      "/pe/agent-settings",
-      none,
-      schema("agentSettingsSnapshotSchema").nullable(),
-      "human",
-      "pe",
-      "admin",
-    ),
-    "agent-settings.act": route(
-      "POST",
-      "/pe/agent-settings",
-      schema("agentSettingsActSchema"),
-      schema("agentSettingsSnapshotSchema"),
-      "human",
-      "pe",
-      "admin",
-    ),
     // The Pod inventory read survives the route tier (ADR 0045): the lifecycle answers it, plugin.update toggles it.
     "plugins.list": route(
       "GET",
@@ -458,71 +423,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "history",
       "read",
-    ),
-    "agent-session.send": route(
-      "POST",
-      "/pe/agent-sessions/send",
-      schemas.sessionSendInput,
-      schemas.sessionSendOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.cancel": route(
-      "POST",
-      "/pe/agent-sessions/cancel",
-      schemas.sessionCancelInput,
-      schemas.sessionCancelOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.fork": route(
-      "POST",
-      "/pe/agent-sessions/fork",
-      schemas.sessionForkInput,
-      schemas.sessionForkOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.set-model": route(
-      "POST",
-      "/pe/agent-sessions/set-model",
-      schemas.sessionSetModelInput,
-      schemas.sessionSetModelOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.organize": route(
-      "POST",
-      "/pe/agent-sessions/organize",
-      schemas.sessionOrganizeInput,
-      schemas.sessionOrganizeOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.stage-asset": route(
-      "POST",
-      "/pe/agent-sessions/stage-asset",
-      schemas.sessionStageAssetInput,
-      schemas.sessionStageAssetOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "thread.items": route("GET", "/pe/threads/:id/items", none, object, "read", "threads", "read"),
-    "thread.export": route(
-      "GET",
-      "/pe/threads/:id/export",
-      none,
-      schemas.threadExportSchema,
-      "read",
-      "threads",
-      "read",
-      "asset",
     ),
     "thread-work.get": route(
       "GET",

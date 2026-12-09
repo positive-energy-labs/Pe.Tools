@@ -282,12 +282,7 @@ export async function readRequestIdentity(
   if ("refusal" in result) return result;
 
   if (!directLoopback) {
-    if (
-      pathname === "/admin/shutdown" ||
-      pathname === "/admin/window" ||
-      pathname.startsWith("/admin/") ||
-      matchPeRoute(method, pathname)?.route.localOnly
-    )
+    if (pathname.startsWith("/admin/"))
       return refuse(
         "identity.local-only",
         "This control is available only on the local loopback authority.",

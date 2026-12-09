@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Lane, Lanes, SendInput, SetModelInput } from "./pea-session.ts";
+import { Lane, Lanes } from "./pea-session.ts";
 import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,13 +25,13 @@ describe("the declared host door", () => {
   it("derives the client, validates input, and preserves structured errors", async () => {
     const client = createPeClient("http://host", async (url, init) =>
       servePeRoute(new Request(url, init), async () =>
-        Response.json({ error: "Fork after the running turn ends" }, { status: 409 }),
+        Response.json({ error: "That Pod is busy" }, { status: 409 }),
       ),
     );
     await expect(
-      client.call("agent-session.fork", { body: { session: "t" } }),
-    ).rejects.toMatchObject({ status: 409, message: "Fork after the running turn ends" });
-    expect(matchPeRoute("POST", "/pe/agent-sessions/fork")?.id).toBe("agent-session.fork");
+      client.call("plugin.update", { params: { id: "pod:sample" }, body: { enabled: false } }),
+    ).rejects.toMatchObject({ status: 409, message: "That Pod is busy" });
+    expect(matchPeRoute("PUT", "/pe/plugins/pod:sample")?.id).toBe("plugin.update");
   });
   it("access-085: every route has schemas, principal, permission and a unique method/path", () => {
     const signatures = Object.values(peRoutes).map((r) => `${r.method} ${r.path}`);
@@ -45,13 +45,11 @@ describe("the declared host door", () => {
     }
   });
   it("access-084: administration and grant policy are declared on the route", () => {
-    expect(peRoutes["agent-settings.act"].permission).toBe("admin");
     expect(peRoutes["plugin.update"].permission).toBe("admin");
     // One capability, one path: turning a Pod off is plugin.update; there is no DELETE door.
     expect("plugin.remove" in peRoutes).toBe(false);
     expect(matchPeRoute("DELETE", "/pe/plugins/pod:sample")).toBeUndefined();
     expect(peRoutes["plugins.list"].permission).toBe("read");
-    expect(peRoutes["thread.export"].permission).toBe("read");
     expect(peRoutes["page.act"]).toMatchObject({ principal: "caller", permission: "operation" });
   });
 });
@@ -171,18 +169,9 @@ it("route consumers cannot recreate Pe paths beside the contract", () => {
 it("admission metadata: one explicit permission per route", () => {
   for (const route of Object.values(peRoutes)) {
     expect(typeof route.permission).toBe("string");
-    expect(typeof route.localOnly).toBe("boolean");
   }
-  expect(peRoutes["agent-settings.act"]).toMatchObject({
-    principal: "human",
-    permission: "admin",
-    localOnly: false,
-  });
-  expect(peRoutes["page.act"]).toMatchObject({
-    principal: "caller",
-    permission: "operation",
-    localOnly: false,
-  });
+  expect(peRoutes["plugin.update"]).toMatchObject({ principal: "human", permission: "admin" });
+  expect(peRoutes["page.act"]).toMatchObject({ principal: "caller", permission: "operation" });
   // ADR 0021: removal from the target set is the only revoke; there is no separate door.
   expect(Object.hasOwn(peRoutes, "scope.revoke")).toBe(false);
 });
@@ -228,23 +217,6 @@ it("rejects the retired flat model catalog and rejects models on an unavailable 
       state: { is: "ready", models: [{ model: "fixture", label: "Fixture", enabled: true }] },
     }),
   ).toThrow();
-  expect(() =>
-    Schema.decodeUnknownSync(SetModelInput)({
-      session: "existing-thread",
-      lane: "host-lane",
-      model: "fixture",
-    }),
-  ).toThrow();
-  expect(() =>
-    Schema.decodeUnknownSync(SendInput)({
-      text: "Hello",
-      draftRevision: "1",
-      delivery: { kind: "send" },
-      context: {},
-      attachments: [],
-      model: { instanceId: "codex", model: "fixture" },
-    }),
-  ).toThrow();
 });
 
 it("keeps same-engine models and defaults addressed by lane", () => {
@@ -263,8 +235,4 @@ it("keeps same-engine models and defaults addressed by lane", () => {
   });
   expect(catalog.lanes).toEqual([direct, firm]);
   expect(catalog.default).toEqual(choice);
-  expect(Schema.decodeUnknownSync(SetModelInput)({ ...choice, lane: firm.id })).toEqual({
-    ...choice,
-    lane: firm.id,
-  });
 });
