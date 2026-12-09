@@ -6,7 +6,7 @@ import {
   type PaneSlots,
   type PaneSide,
   type PaneSolved,
-} from "./pane-resize";
+} from "./pane-split";
 import { declaredTeaching, registerTeaching, type Teaching, type TeachingLayout } from "./teach";
 import { registerTeachingMeasure, teachingBox, teachingTitle } from "./teach-measure";
 import { TeachInstance, TeachLive, TeachPage, TeachPane } from "./use-teach";

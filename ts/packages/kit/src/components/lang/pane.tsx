@@ -1,55 +1,93 @@
-import { RegistryContext } from "@effect/atom-react";
-import { AttentionDocument, picture as pictureAtom } from "./attention";
-import { TooltipHint } from "./tooltip";
 import {
-  Children,
   Component,
-  Fragment,
-  Suspense,
   createContext,
-  isValidElement,
+  Suspense,
+  useCallback,
   useContext,
   useEffect,
-  useCallback,
   useRef,
   useState,
+  type Context,
   type Key,
+  type PointerEvent,
   type ReactNode,
 } from "react";
-
 import { createPortal } from "react-dom";
-import { ButtonGroup } from "./button-group";
-
-import { Floater, type FloaterSpec } from "./floater";
-import { PaneStrip, type PaneStripProps } from "./pane-strip";
-import { KeyScope } from "../../keys";
-import { Button } from "./button";
-import { OutcomeDetails } from "./outcome";
-import { tv, type VariantProps } from "../../lib/tv";
-
-import { Rail } from "./rail";
-import { PaneSlot, type Ground, type PaneSlots } from "./pane-resize";
-import { Scroll } from "./scroll";
+import { RegistryContext } from "@effect/atom-react";
+import { KeyScope } from "@pe/kit/keys";
 import { cn } from "../../lib/utils";
-import { PaneCrumb } from "./pane-crumb";
+import { AttentionDocument, picture as pictureAtom } from "./attention";
+import { Button } from "./button";
+import { ButtonGroup } from "./button-group";
+import { Floater, type FloaterSpec } from "./floater";
+import { OutcomeDetails } from "./outcome";
+import { PaneCrumb, type CrumbSegment } from "./pane-crumb";
+import { PaneSlot, type Ground, type PaneSlots } from "./pane-split";
+import { PaneStrip, type PaneStripProps } from "./pane-strip";
 import { SubjectBox } from "./popover";
-import "./lang.css";
-import "./pane.css";
+import { Rail } from "./rail";
+import { Scroll } from "./scroll";
+import { TooltipHint } from "./tooltip";
 import { TeachPane, TeachRegion, teachText, useTeach } from "./use-teach";
 import { Work, WorkContext, useWorkOwner, workAttributes } from "./work";
 
-/** The renderer supplies geometry; the pane never knows a camera or a domain identity. */
-export const PictureContext = createContext<{
-  selected: boolean;
-  box: () => DOMRect | null;
-} | null>(null);
-type ReadoutIdentity = { subject?: ReactNode; title?: ReactNode; onClear?: () => void };
-export const PictureReadoutContext = createContext<
-  ((identity: ReadoutIdentity) => () => void) | null
->(null);
+import "./lang.css";
+import "./pane.css";
 
-const PaneFaultContext = createContext<((error: unknown) => void) | undefined>(undefined);
-/** The application supplies its diagnostics sink once; kit has no host dependency. */
+export * from "./layout-graph";
+export * from "./move";
+export * from "./work";
+export { PANE_OBSTACLES, type FloaterSpec } from "./floater";
+export {
+  PaneFloorBoundary,
+  PaneRailTitle,
+  PaneSplit,
+  type Ground,
+  type PaneCollapseSpec,
+  type PaneItem,
+  type PaneRail,
+  type PaneSide,
+  type PaneSizeSpec,
+  type PaneSlots,
+  type PaneSolved,
+  type PaneSplitProps,
+} from "./pane-split";
+export { type PaneStripProps, type StripOption } from "./pane-strip";
+
+export type PaneProps = {
+  id?: string;
+  title?: ReactNode;
+  name?: boolean;
+  meta?: ReactNode;
+  help?: ReactNode;
+  actions?: ReactNode;
+  fit?: "line" | "wrap";
+  leadingActions?: ReactNode;
+  titleAlign?: "start" | "center";
+  tabs?: ReactNode;
+  scroll?: "auto" | "clip" | "visible";
+  flush?: boolean;
+  ground?: Ground;
+  head?: boolean;
+  boundaryKey?: Key;
+  onRetry?: () => void;
+  busy?: boolean;
+  overlay?: ReactNode;
+  slots?: PaneSlots;
+  children: ReactNode;
+} & PaneStripProps &
+  ({ picture: true; legend: ReactNode } | { picture?: false; legend?: never });
+
+type ReadoutIdentity = { subject?: ReactNode; title?: ReactNode; onClear?: () => void };
+export const PictureContext: Context<{ selected: boolean; box: () => DOMRect | null } | null> =
+  createContext<{ selected: boolean; box: () => DOMRect | null } | null>(null);
+export const PictureReadoutContext: Context<((identity: ReadoutIdentity) => () => void) | null> =
+  createContext<((identity: ReadoutIdentity) => () => void) | null>(null);
+
+const PaneFaultContext = createContext<((error: unknown) => void) | null>(null);
+const PaneOverlayContext = createContext<HTMLDivElement | null>(null);
+const INTERACTIVE = "a,button,input,select,textarea,[contenteditable='true'],[tabindex]";
+
 export function PaneFaultProvider({
   onFault,
   children,
@@ -59,123 +97,77 @@ export function PaneFaultProvider({
 }) {
   return <PaneFaultContext value={onFault}>{children}</PaneFaultContext>;
 }
-const PaneOverlayContext = createContext<HTMLElement | null | undefined>(undefined);
-/** Nested furniture joins the pane field so floaters yield in one DOM order. */
+
 export function PaneOverlay({
   label,
-  place = "tl",
+  place = "tr",
   children,
 }: {
   label: string;
   place?: FloaterSpec["place"];
   children: ReactNode;
 }) {
-  const field = useContext(PaneOverlayContext);
-  const overlay = (
+  const host = useContext(PaneOverlayContext);
+  const node = (
     <Floater
-      spec={{ key: label, kind: "legend", label, place, open: true, render: () => children }}
+      spec={{
+        key: label,
+        kind: "legend",
+        label,
+        place,
+        open: true,
+        onOpenChange: () => {},
+        render: () => children,
+      }}
     />
   );
-  return field === undefined ? overlay : field ? createPortal(overlay, field) : null;
-}
-const hasContent = (node: ReactNode): boolean =>
-  Children.toArray(node).some((child) =>
-    isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment
-      ? hasContent(child.props.children)
-      : child !== "",
-  );
-
-// A pane is a header, a scrolling body and an error boundary; it is also a key scope, so a child's
-// `useScopeKeys` binds while focus is inside it. Empty chrome draws no header.
-const paneRecipe = tv({
-  slots: {
-    // Pane overflow belongs to its body; an ancestor scrollbar would steal a sibling's floor.
-    root: "relative flex size-full min-h-0 min-w-0 flex-col overflow-clip",
-    // A column, so a call site docks a region under a scroller without a second scroller.
-    body: "relative flex min-h-0 min-w-0 flex-1 flex-col",
-    // The padded field inside the scroller, so the scrollbar strip runs the body's full height.
-    field: "",
-  },
-  variants: {
-    scroll: {
-      auto: {},
-      clip: { body: "overflow-hidden" },
-      visible: { body: "overflow-visible" },
-    },
-    flush: {
-      false: { field: "p-(--gutter)" },
-      true: { field: "p-0" },
-    },
-  },
-  defaultVariants: { scroll: "auto", flush: false },
-});
-
-interface PaneProps extends VariantProps<typeof paneRecipe>, PaneStripProps {
-  /** Corner furniture shares drag, shrink and yield with the pane floaters. */
-  overlay?: ReactNode;
-  id?: string;
-  title?: ReactNode;
-  /** The title is the thing shown (a thread, a schedule), drawn as the page heading. */
-  name?: boolean;
-  /** A short machine fact (a count, a mode word), truncated beside the title. Prose is `help`. */
-  meta?: ReactNode;
-  help?: ReactNode;
-  actions?: ReactNode;
-  /** `wrap` drops the actions under the title and flows them at their own width (a header of chips). */
-  fit?: "line" | "wrap";
-  leadingActions?: ReactNode;
-  titleAlign?: "start" | "center";
-  /** Pane-view tabs replace the title line; the title stays the accessible name. */
-  tabs?: ReactNode;
-  /** The pane's ground, a frame's choice (a desk lays sheets); the artifact plane draws its own
-   * hairline. Default: the page. */
-  ground?: Ground;
-  /** `false` draws no head row (a frame that names the pane elsewhere); the title stays the
-   * accessible name, and a fold corner owed to this head still draws it. */
-  head?: boolean;
-  /** Change it when the child changes target, so an old error cannot mask the new one. */
-  boundaryKey?: Key;
-  onRetry?: () => void;
-  /** The body's reading is unsettled: the kernel's own Work, drawn in this render, not after an effect. */
-  busy?: boolean;
-  /** What the pane draws outside its body: head items in its head's trail, foot items across its
-   * foot. Its split draws the same slots on its folded rail. */
-  slots?: PaneSlots;
-  children: ReactNode;
+  return host ? createPortal(node, host) : node;
 }
 
-type PicturePaneProps = PaneProps &
-  ({ picture: true; legend: ReactNode } | { picture?: false; legend?: never });
+export function PaneLoading({ what }: { what?: ReactNode }) {
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setTimedOut(true), 15_000);
+    return () => clearTimeout(t);
+  }, []);
+  if (timedOut)
+    throw new Error("The page module or data did not load after 15s. Retry to load it again.");
+  return <Work label={typeof what === "string" ? `loading ${what}…` : "loading…"} />;
+}
 
-export class PaneErrorBoundary extends Component<
-  { children: ReactNode; what?: ReactNode; onRetry?: () => void },
-  { failed: boolean; message: string }
+class PaneErrorBoundary extends Component<
+  {
+    what?: ReactNode;
+    onRetry?: () => void;
+    onFault?: ((error: unknown) => void) | null;
+    children: ReactNode;
+  },
+  { error: unknown }
 > {
-  static contextType = PaneFaultContext;
-  declare context: React.ContextType<typeof PaneFaultContext>;
-  state = { failed: false, message: "" };
-
+  state: { error: unknown } = { error: null };
   static getDerivedStateFromError(error: unknown) {
-    return { failed: true, message: error instanceof Error ? error.message : String(error) };
+    return { error };
   }
-
-  // The pane boundary owns its fault; an inner boundary that caught first owns its own.
   componentDidCatch(error: unknown) {
-    this.context?.(error);
+    this.props.onFault?.(error);
   }
-
   render() {
-    if (!this.state.failed) return this.props.children;
+    if (this.state.error == null) return this.props.children;
+    const detail =
+      this.state.error instanceof Error
+        ? this.state.error.message
+        : typeof this.state.error === "string"
+          ? this.state.error
+          : JSON.stringify(this.state.error);
     return (
-      <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 p-2">
-        <span className="t-small" data-tone="caution">
-          {this.props.what ?? "This pane"} didn’t load.
-        </span>
-        <OutcomeDetails detail={this.state.message} />
+      <div role="alert" className="flex flex-col items-start gap-2 p-(--gutter) t-small text-ink">
+        <p className="m-0 font-semibold">{this.props.what ?? "This pane"} didn’t load.</p>
+        <OutcomeDetails detail={detail} />
         <Button
+          kind="framed"
           label="retry"
-          onClick={() => {
-            this.setState({ failed: false, message: "" });
+          onPress={() => {
+            this.setState({ error: null });
             this.props.onRetry?.();
           }}
         >
@@ -186,223 +178,225 @@ export class PaneErrorBoundary extends Component<
   }
 }
 
-/** A suspended body must either resolve or fail into its enclosing pane boundary. */
-export function PaneLoading({ what = "pane" }: { what?: ReactNode }) {
-  const [expired, setExpired] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setExpired(true), 15_000);
-    return () => clearTimeout(timer);
-  }, []);
-  if (expired)
-    throw Error("The page module or data did not load after 15s. Retry to load it again.");
-  return <Work label={typeof what === "string" ? `loading ${what}…` : "loading…"} />;
-}
-
 export function Pane({
   id,
   title,
-  name = false,
+  name,
   meta,
   help,
   actions,
-  fit,
+  fit = "line",
   leadingActions,
   titleAlign = "start",
   tabs,
-  scroll,
-  flush,
+  scroll = "auto",
+  flush = false,
   ground,
   head = true,
   boundaryKey,
   onRetry,
-  busy = false,
+  busy,
+  overlay,
+  slots,
   modes,
   floaters,
+  layers,
   picture,
   legend,
-  overlay,
-  layers,
-  slots,
   children,
-}: PicturePaneProps) {
-  const teachId = useTeach({
-    kind: "region",
-    // Machine ids address panes; only the displayed title names them in Tutorial.
-    label: teachText(title) || "Contents",
-    purpose: teachText(help) || undefined,
-  });
-  const { root, body, field: fieldClass } = paneRecipe({ scroll, flush });
-  const rootRef = useRef<HTMLElement>(null);
-  const { register: registerWork, labels: registered } = useWorkOwner();
-  const work = busy && !registered.includes("reading…") ? [...registered, "reading…"] : registered;
+}: PaneProps) {
+  const rootRef = useRef<HTMLElement | null>(null);
+  const [fieldEl, setFieldEl] = useState<HTMLDivElement | null>(null);
+  const [readout, setReadout] = useState<ReadoutIdentity | null>(null);
+  const onFault = useContext(PaneFaultContext);
   const stage = useContext(PictureContext);
-  const attentionDoc = useContext(AttentionDocument) ?? "";
+  const attentionDoc = useContext(AttentionDocument);
   const registry = useContext(RegistryContext);
-  const [identity, setIdentity] = useState<ReadoutIdentity>({});
-  const register = useCallback((next: ReadoutIdentity) => {
-    setIdentity(next);
-    return () => setIdentity((was) => (was === next ? {} : was));
+  const { register: registerWork, labels: registered } = useWorkOwner();
+
+  const teachId = useTeach(
+    { kind: "region", label: typeof title === "string" ? title : teachText(title) || id || "" },
+    true,
+    rootRef,
+  );
+  const registerReadout = useCallback((identity: ReadoutIdentity) => {
+    setReadout(identity);
+    return () => setReadout((cur) => (cur === identity ? null : cur));
   }, []);
-  const stageRef = useRef(stage);
-  stageRef.current = stage;
   const pictureBox = useCallback(
-    () => stageRef.current?.box() ?? rootRef.current?.getBoundingClientRect() ?? null,
-    [],
+    () => stage?.box() ?? rootRef.current?.getBoundingClientRect() ?? null,
+    [stage],
   );
-  // The channel also reaches sibling panes, whose popovers must clear this picture.
+
   useEffect(() => {
-    if (!picture) return;
-    registry.set(pictureAtom(attentionDoc), { box: pictureBox });
-    return () => {
-      if (registry.get(pictureAtom(attentionDoc)).box === pictureBox)
-        registry.set(pictureAtom(attentionDoc), { box: null });
-    };
-  }, [picture, registry, attentionDoc, pictureBox]);
-  const crumb = picture ? (
-    <PaneCrumb
-      segments={[
-        ...(hasContent(title) ? [{ label: title }] : []),
-        ...(hasContent(identity.subject)
-          ? [{ label: identity.subject, onPress: identity.onClear }]
-          : []),
-        ...((stage?.selected ?? true) && hasContent(identity.title)
-          ? [{ label: identity.title }]
-          : []),
-      ]}
-    />
-  ) : (
-    title
-  );
-  const [field, setField] = useState<HTMLDivElement | null>(null);
-  const strip =
+    if (!picture || !attentionDoc) return;
+    const atom = pictureAtom(attentionDoc);
+    registry.set(atom, { box: pictureBox });
+    return () => registry.set(atom, { box: null });
+  }, [picture, attentionDoc, registry, pictureBox]);
+
+  const work = busy ? ["reading…", ...registered] : registered;
+  const hasStrip =
     (modes?.options.length ?? 0) > 0 ||
     (floaters?.length ?? 0) > 0 ||
-    (layers?.options.length ?? 0) > 0 ? (
-      <PaneStrip modes={modes} floaters={floaters} layers={layers} />
-    ) : null;
-  const heading = (
+    (layers?.options.length ?? 0) > 0;
+  const hasTrail = (slots?.head?.length ?? 0) > 0 || actions != null || hasStrip;
+  const showHeader =
+    head && (title != null || meta != null || leadingActions != null || tabs != null || hasTrail);
+
+  const crumbs: CrumbSegment[] = [];
+  if (picture) {
+    if (title != null) crumbs.push({ kind: "scope", label: title });
+    if (readout?.subject != null)
+      crumbs.push({ kind: "subject", label: readout.subject, onPress: readout.onClear });
+    if (readout?.title != null && (stage?.selected ?? true))
+      crumbs.push({ kind: "selection", label: readout.title });
+  }
+
+  const titleBlock = tabs ?? (
     <>
-      {hasContent(tabs) ? (
-        tabs
-      ) : hasContent(title) ? (
-        // Help is the title's own hint, never a floating "?" beside it; Tutorial (Alt+/) teaches
-        // the same `purpose` for keyboard readers and for tabbed heads, which carry no title.
-        <TooltipHint content={hasContent(help) ? help : ""}>
+      {title != null || crumbs.length > 0 ? (
+        <TooltipHint content={help}>
           <h2
             data-slot="pane-title"
             data-heading={name ? "name" : undefined}
-            data-help={hasContent(help) || undefined}
+            data-help={help != null ? "" : undefined}
+            className={cn(
+              "m-0 min-w-0 truncate leading-(--type-title-line-height) font-semibold text-ink",
+              name
+                ? "face-display text-[length:var(--type-title-size)] tracking-[-0.01em]"
+                : "t-small",
+              help != null &&
+                "cursor-help underline decoration-line-2 decoration-dotted underline-offset-[0.2em]",
+            )}
           >
-            {crumb}
+            {picture ? <PaneCrumb segments={crumbs} /> : title}
           </h2>
         </TooltipHint>
       ) : null}
-      {!hasContent(tabs) && hasContent(meta) && (
+      {meta != null ? (
         <TooltipHint content={typeof meta === "string" ? meta : undefined}>
-          <span className="face-mono t-small min-w-0 truncate text-ink-mute">{meta}</span>
+          <span className="min-w-0 truncate face-mono t-small text-ink-mute">{meta}</span>
         </TooltipHint>
-      )}
+      ) : null}
     </>
   );
-  const guarded = (
-    <PaneErrorBoundary key={boundaryKey} what={title} onRetry={onRetry}>
+
+  const trailEl = hasTrail ? (
+    <div
+      data-slot="pane-actions"
+      className="flex min-w-0 items-center gap-2 [&>*+*]:border-l [&>*+*]:border-line [&>*+*]:pl-2"
+    >
+      <PaneSlot at="head" items={slots?.head} />
+      {actions != null ? <ButtonGroup>{actions}</ButtonGroup> : null}
+      {hasStrip ? <PaneStrip modes={modes} floaters={floaters} layers={layers} /> : null}
+    </div>
+  ) : null;
+
+  const content = (
+    <PaneErrorBoundary key={boundaryKey} what={title} onRetry={onRetry} onFault={onFault}>
       <Suspense fallback={<PaneLoading what={title} />}>{children}</Suspense>
     </PaneErrorBoundary>
   );
-  const paneBody =
-    (scroll ?? "auto") === "auto" ? (
-      <Scroll data-slot="pane-body" className={body()} fieldClassName={fieldClass()}>
-        {guarded}
-      </Scroll>
-    ) : (
-      <div data-slot="pane-body" className={cn(body(), fieldClass())}>
-        {guarded}
-      </div>
-    );
+
+  const onPointerDownCapture = (e: PointerEvent<HTMLElement>) => {
+    const hit = (e.target as Element | null)?.closest(INTERACTIVE);
+    if (!hit || hit === rootRef.current) rootRef.current?.focus({ preventScroll: true });
+  };
+
   return (
     <TeachPane value={undefined}>
       <TeachRegion value={teachId}>
         <WorkContext value={registerWork}>
-          <PictureReadoutContext value={picture ? register : null}>
+          <PictureReadoutContext value={picture ? registerReadout : null}>
             <SubjectBox box={picture ? pictureBox : null}>
               <KeyScope id={id ?? "pane"} element={rootRef}>
                 <section
                   ref={rootRef}
+                  tabIndex={-1}
+                  aria-label={typeof title === "string" ? title : undefined}
                   data-slot="pane"
-                  data-teach-id={teachId}
-                  data-picture={picture || undefined}
                   data-pane-id={id}
                   data-surface={ground}
+                  data-picture={picture || undefined}
+                  data-teach-id={teachId}
+                  onPointerDownCapture={onPointerDownCapture}
+                  className="relative flex size-full min-h-0 min-w-0 flex-col overflow-clip"
                   {...workAttributes("pane", work)}
-                  aria-label={typeof title === "string" ? title : undefined}
-                  tabIndex={-1}
-                  // A click on inert content focuses the pane, so its scope's keys bind.
-                  onPointerDownCapture={(event) => {
-                    const focusable = (event.target as HTMLElement).closest<HTMLElement>(
-                      "a,button,input,select,textarea,[contenteditable='true'],[tabindex]",
-                    );
-                    if (!focusable || focusable === event.currentTarget)
-                      event.currentTarget.focus({ preventScroll: true });
-                  }}
-                  className={root()}
                 >
-                  {head &&
-                    ([title, meta, actions, leadingActions, tabs, strip].some(hasContent) ||
-                      !!slots?.head?.length) && (
-                      <div
-                        data-slot="pane-header"
-                        data-title-align={titleAlign}
-                        data-fit={fit}
-                        className="shrink-0"
-                      >
-                        <Rail
-                          fit={fit}
-                          lead={
+                  {showHeader ? (
+                    <div
+                      data-slot="pane-header"
+                      data-title-align={titleAlign}
+                      data-fit={fit}
+                      className="shrink-0"
+                    >
+                      <Rail
+                        size="control"
+                        fit={fit}
+                        lead={
+                          titleAlign === "center" ? (
+                            leadingActions
+                          ) : (
                             <>
                               {leadingActions}
-                              {titleAlign === "start" ? heading : null}
+                              {titleBlock}
                             </>
-                          }
-                          center={titleAlign === "center" ? heading : undefined}
-                          trail={
-                            hasContent(actions) || strip != null || !!slots?.head?.length ? (
-                              <div data-slot="pane-actions" className="flex min-w-0 items-center">
-                                <PaneSlot at="head" items={slots?.head} />
-                                {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
-                                {strip}
-                              </div>
-                            ) : undefined
-                          }
-                        />
-                      </div>
-                    )}
-                  <PaneOverlayContext value={field}>
-                    <div
-                      ref={setField}
-                      data-slot="pane-field"
-                      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-                    >
-                      {paneBody}
-                      {hasContent(overlay) ? (
+                          )
+                        }
+                        center={titleAlign === "center" ? titleBlock : undefined}
+                        trail={trailEl}
+                      />
+                    </div>
+                  ) : null}
+                  <div
+                    ref={setFieldEl}
+                    data-slot="pane-field"
+                    className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+                  >
+                    <PaneOverlayContext value={fieldEl}>
+                      {scroll === "auto" ? (
+                        <Scroll
+                          data-slot="pane-body"
+                          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+                          fieldClassName={flush ? "p-0" : "p-(--gutter)"}
+                        >
+                          {content}
+                        </Scroll>
+                      ) : (
+                        <div
+                          data-slot="pane-body"
+                          className={cn(
+                            "relative flex min-h-0 min-w-0 flex-1 flex-col",
+                            scroll === "clip" ? "overflow-hidden" : "overflow-visible",
+                            !flush && "p-(--gutter)",
+                          )}
+                        >
+                          {content}
+                        </div>
+                      )}
+                      {overlay != null ? (
                         <PaneOverlay label="pane overlay" place="tr">
                           {overlay}
                         </PaneOverlay>
                       ) : null}
-                      {floaters?.map((spec) =>
-                        spec.open ? <Floater key={spec.key} spec={spec} /> : null,
-                      )}
-                      {hasContent(legend) ? (
+                      {floaters
+                        ?.filter((s) => s.open)
+                        .map((s) => (
+                          <Floater key={s.key} spec={s} />
+                        ))}
+                      {picture && legend != null ? (
                         <PaneOverlay label="picture legend" place="bl">
                           <div data-slot="pane-legend">{legend}</div>
                         </PaneOverlay>
                       ) : null}
-                      {registered.length > 0 && !busy && (
+                      {registered.length > 0 && !busy ? (
                         <div data-slot="pane-work" role="status" className="t-small">
                           {registered.join(" · ")}
                         </div>
-                      )}
-                    </div>
-                  </PaneOverlayContext>
+                      ) : null}
+                    </PaneOverlayContext>
+                  </div>
                   <PaneSlot at="foot" items={slots?.foot} />
                 </section>
               </KeyScope>
@@ -413,9 +407,3 @@ export function Pane({
     </TeachPane>
   );
 }
-
-export * from "./pane-resize";
-export * from "./layout-graph";
-export * from "./floater";
-export * from "./move";
-export * from "./work";
