@@ -62,7 +62,7 @@ export const historyListSchema = z.object({
   points: z.array(historyPointSchema),
   unavailable: z.array(z.object({ point: z.string(), instance: z.string(), reason: z.string() })),
   problem: z.string().nullable(),
-  capturing: z.boolean().default(true),
+  capturing: z.boolean(),
 });
 export type HistoryPose = z.infer<typeof historyPoseSchema>;
 export type HistoryBinding = z.infer<typeof historyBindingSchema>;
