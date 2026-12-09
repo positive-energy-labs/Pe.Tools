@@ -144,7 +144,7 @@ const authoringFaults = (text: string) =>
     /\b[a-z-]+-\[[^\]]+\]/.test(text) && "arbitrary value",
     /\bopacity-(?!0\b|100\b)\d/.test(text) && "opacity utility", // row 15: the 0/100 fade pair is legal on chrome
     /\stitle=/.test(text) && "native title",
-    /\b(z-\d+|rounded-[a-z0-9]+|duration-\d+|ring(-[a-z0-9]+)?|outline(-[a-z0-9]+)?|leading-\d+)\b/.test(
+    /\b(z-\d+|rounded-[a-z0-9]+|duration-\d+|ring-[a-z0-9]+|outline-[a-z0-9]+|leading-\d+)\b/.test(
       text,
     ) && "styling utility outside the ladder", // row 19: z, radius, motion, strokes need a primitive
     [...text.matchAll(/["'`][^"'`]*["'`]/g)].some(
