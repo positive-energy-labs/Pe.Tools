@@ -54,7 +54,6 @@
     "@effect/atom-react": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/kit": "workspace:*",
     "@pe/ui": "workspace:*",
     "@tanstack/react-router": "1.170.31",
     "effect": "catalog:",

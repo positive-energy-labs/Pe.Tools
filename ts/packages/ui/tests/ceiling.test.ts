@@ -60,11 +60,4 @@ describe("LOC ceilings", () => {
     const total = Object.keys(CEILINGS).reduce((sum, family) => sum + familyLines(family), 0);
     expect(total).toBeLessThanOrEqual(TOTAL);
   });
-  it("no family imports @pe/kit or @base-ui", () => {
-    for (const path of files(src)) {
-      const text = readFileSync(path, "utf8");
-      expect(text, path).not.toMatch(/from ["']@pe\/kit/);
-      expect(text, path).not.toMatch(/from ["']@base-ui/);
-    }
-  });
 });
