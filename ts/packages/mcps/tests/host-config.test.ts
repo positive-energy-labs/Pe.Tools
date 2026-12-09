@@ -54,9 +54,9 @@ function sdkInstall(): string {
 
 function enterInstalledApp(installed: string, role: "host" | "pea") {
   vi.stubEnv("PE_LANE", "installed");
-  process.execPath = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
+  process.execPath = join(installed, productInstallLayout["VersionedApp:runtime"]);
   if (role === "host") {
-    process.argv[1] = join(installed, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+    process.argv[1] = join(installed, productInstallLayout["VersionedApp:t3"]);
     vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
   } else {
     process.argv[1] = join(installed, "bin", "pea", "main.mjs");
@@ -88,7 +88,7 @@ test("copied node.exe outside an SDK install never authorizes installed context"
 test("installed shared Node executing a copied script outside its SDK install refuses", () => {
   const installed = sdkInstall();
   vi.stubEnv("PE_LANE", "installed");
-  process.execPath = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
+  process.execPath = join(installed, productInstallLayout["VersionedApp:runtime"]);
   process.argv[1] = join(appBase, "copied", "main.mjs");
   expect(() => resolveLaneAndRoot()).toThrow(/must execute an app from its SDK install/i);
 });
@@ -97,7 +97,7 @@ test("dev Node cannot claim installed even with canonical installed script and p
   const installed = sdkInstall();
   vi.stubEnv("PE_LANE", "installed");
   process.execPath = executable;
-  process.argv[1] = join(installed, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+  process.argv[1] = join(installed, productInstallLayout["VersionedApp:t3"]);
   vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
   expect(() => resolveLaneAndRoot()).toThrow(/requires the shared Node from its SDK install/i);
 });

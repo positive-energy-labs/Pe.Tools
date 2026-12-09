@@ -8,11 +8,10 @@ function Assert-GateInstalledClosure([string]$Release = 'candidate') {
             $archiveManifestEntry=$archive.GetEntry('product.payloads.json')
             if (!$archiveManifest) {$reader=New-Object IO.StreamReader($archiveManifestEntry.Open());try {$archiveManifest=$reader.ReadToEnd() | ConvertFrom-Json}finally{$reader.Dispose()};Check 'Archive manifest version' ($archiveManifest.version -eq $spec.candidateVersion) $archiveManifest.version}
             $mapped=$null
-            foreach ($payload in @($archiveManifest.payloads | Where-Object {($_.type -eq 'VersionedApp' -and $_.name -in 'host','pea') -or ($_.type -eq 'LooseFiles' -and $_.name -in 'runtime','t3')})) {
+            foreach ($payload in @($archiveManifest.payloads | Where-Object {$_.type -eq 'VersionedApp' -and $_.name -in 'host','pea','runtime','t3'})) {
                 $prefix=$payload.source.TrimEnd('/')+'/'
                 if ($entry.FullName.StartsWith($prefix,[StringComparison]::Ordinal)) {
-                    $target=if($payload.type -eq 'LooseFiles'){$payload.target}else{'bin/'+$payload.name}
-                    $mapped=$target.TrimEnd('/')+'/'+$entry.FullName.Substring($prefix.Length);break
+                    $mapped='bin/'+$payload.name+'/'+$entry.FullName.Substring($prefix.Length);break
                 }
             }
             if (!$mapped -or $entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('.pdb',[StringComparison]::OrdinalIgnoreCase)) {continue}

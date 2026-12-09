@@ -60,8 +60,8 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
 
   vi.resetModules();
   const installed = createSdkInstall();
-  process.execPath = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
-  process.argv[1] = join(installed, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+  process.execPath = join(installed, productInstallLayout["VersionedApp:runtime"]);
+  process.argv[1] = join(installed, productInstallLayout["VersionedApp:t3"]);
   vi.stubEnv("PE_LANE", "installed");
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", "");
   vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
@@ -136,8 +136,8 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
   // (c) Installed host with plugin entry and unset PE_LANE resolves installed root from shared Node + bin.mjs.
   vi.resetModules();
   const installed = createSdkInstall();
-  process.execPath = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
-  process.argv[1] = join(installed, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+  process.execPath = join(installed, productInstallLayout["VersionedApp:runtime"]);
+  process.argv[1] = join(installed, productInstallLayout["VersionedApp:t3"]);
   vi.stubEnv("PE_LANE", "");
   vi.stubEnv("PE_HOST_LANE", "");
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", "");

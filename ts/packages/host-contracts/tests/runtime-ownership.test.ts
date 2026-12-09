@@ -193,16 +193,16 @@ const writeManifest = (at: string, product = "Pe.Tools") => {
 test("shared Node derives the SDK install from its own image path", () => {
   const sdkRoot = join(root, "Profile", "Positive Energy", "Pe.Tools");
   writeManifest(sdkRoot);
-  expect(
-    installedNodeRoot(join(sdkRoot, productInstallLayout["LooseFiles:runtime"], "node.exe")),
-  ).toBe(sdkRoot);
+  expect(installedNodeRoot(join(sdkRoot, productInstallLayout["VersionedApp:runtime"]))).toBe(
+    sdkRoot,
+  );
   expect(productRoot({ lane: "installed", sourceRoot: null, installedRoot: sdkRoot })).toBe(
     sdkRoot,
   );
 });
 
 test("shared Node requires the Pe.Tools SDK manifest", () => {
-  const node = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
+  const node = join(installed, productInstallLayout["VersionedApp:runtime"]);
   expect(() => installedNodeRoot(node)).toThrow("SDK install");
   writeManifest(installed, "Other.Product");
   expect(() => installedNodeRoot(node)).toThrow("another product");
