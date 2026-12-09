@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { recordRead } from "../src/read-fences.ts";
 import { selectedAct } from "./effect-test.ts";
@@ -27,7 +28,6 @@ import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { testRegistry } from "./effect-test.ts";
 import { bindControl } from "../src/control.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { nativeFixture } from "./fans/fans-native.fixture.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
@@ -50,7 +50,7 @@ async function fixture(withPage = false) {
     new RouteWorkspace({
       publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: catalogWorkSpecs["parameter-links"] }, { spec: roomsWork }],
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
     });
   let workspace = makeWorkspace();
   const key = {

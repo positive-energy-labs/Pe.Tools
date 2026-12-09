@@ -114,8 +114,6 @@ export interface RouteDocumentStore {
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
     unreadable: number;
-    /** The store's own names for the unreadable files, so a caller holding a link can match it. */
-    unreadableFiles?: string[];
     truncated: boolean;
   }>;
 }
@@ -539,7 +537,6 @@ export class RouteWorkspace {
         return {
           works: [],
           unreadable: 0,
-          unreadableFiles: [],
           truncated: false,
           available: false,
         };
@@ -601,7 +598,6 @@ export class RouteWorkspace {
       return {
         works,
         unreadable: census.unreadable + invalidIdentities,
-        unreadableFiles: census.unreadableFiles ?? [],
         truncated: census.truncated,
         available: true,
       };

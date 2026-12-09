@@ -10,7 +10,7 @@ import type { AdmittedRoutes } from "@pe/agent-contracts";
 import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { MAX_SAVED_BYTES } from "./route-document-store.ts";
+import { MAX_SAVED_BYTES } from "@pe/host-internal/sqlite";
 import {
   addressSchema,
   bindWork,

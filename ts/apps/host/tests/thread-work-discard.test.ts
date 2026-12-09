@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
@@ -11,7 +12,6 @@ import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, workKey } from "@pe/agent-contracts";
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 
 test("the thread-work Reading skips an unreadable record silently", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-discard-"));
@@ -43,7 +43,7 @@ test("the thread-work Reading skips an unreadable record silently", async () => 
       '{"format":"route-state-record-v2","targetKey":"x","value":{"trunc',
     );
     const app = createPeRoutes({
-      store: fileRouteDocumentStore(stateFixture(dir)),
+      store: workStoreFixture(dir),
       registrations: [{ spec }],
     });
     const frames: unknown[] = [];

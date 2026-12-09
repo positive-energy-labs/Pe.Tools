@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
@@ -10,7 +11,6 @@ import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, workKey } from "@pe/agent-contracts";
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { openThreadWork } from "../src/thread-work-context.ts";
 
 // Review 2026-12-01: a chat's Work gaps reach its row through the production readers: the Work
@@ -60,7 +60,7 @@ async function gapsFor(
       await writeFile(join(saved, "thread-work.json"), links.replace("$KEY", JSON.stringify(key)));
     const threadWork = openThreadWork(stateFixture(saved), () => []);
     const app = createPeRoutes({
-      store: fileRouteDocumentStore(stateFixture(work)),
+      store: workStoreFixture(work),
       registrations: [{ spec }],
       navigation: {
         contexts: () => [{ threadId: "chat-1", context: threadWork.context("chat-1") }],

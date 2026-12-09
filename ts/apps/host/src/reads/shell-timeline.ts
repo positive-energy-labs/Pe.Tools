@@ -8,7 +8,7 @@ import {
   workKey,
   type ActionReceipt,
   type DocumentKey,
-  type HostLogEntry,
+  type HostFactEntry,
   type ShellTimeline,
   type ShellTimelineEvent,
   type WorkWriteAck,
@@ -61,7 +61,7 @@ function receiptMatchesDocument(
 
 /** Refresh only for facts this Timeline projects. */
 export function shellTimelineLogFact(
-  { event }: HostLogEntry,
+  { event }: HostFactEntry,
   document: DocumentKey | null = null,
 ): boolean {
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
@@ -103,7 +103,7 @@ const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.th
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
-  entries: readonly HostLogEntry[],
+  entries: readonly HostFactEntry[],
   sessions: readonly PeaSession[] = [],
 ): ShellTimeline {
   const scope = { document };
@@ -184,7 +184,7 @@ export function projectShellTimeline(
         kind: event.action,
         lane: "machine",
         scope,
-        source: { owner: "machine", id: event.lifetime, revision: entry.id },
+        source: { owner: "machine", id: event.lifetime, revision: entry.seq },
         at: Date.parse(entry.at),
         actor: null,
         detail: null,

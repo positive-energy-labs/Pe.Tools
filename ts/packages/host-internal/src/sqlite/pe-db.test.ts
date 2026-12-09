@@ -36,8 +36,8 @@ afterEach(() => {
 const insertCommand = (db: PeDb, id: string, state = "running", dispatched: number | null = null) =>
   db.raw
     .prepare(
-      `INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, created_ms, updated_ms)
-       VALUES (?, ?, 1, 'op', ?, ?, ?, '{}', 0, 0)`,
+      `INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
+       VALUES (?, ?, 1, 'op', ?, ?, ?, '{}', 0, 0, 0)`,
     )
     .run(id, `r-${id}`, "a".repeat(64), state, dispatched);
 const insertAttempt = (
@@ -238,13 +238,14 @@ describe("pe.db Work and Save As", () => {
   test("Save As rekeys subject, place and document_lineage in one transaction; an abort moves nothing", async () => {
     const db = open(tempDb());
     const store = peDbRouteDocumentStore(db);
+    const at = (route: string, document: string) => `${route}/document:${document}`;
     for (const route of ["fans", "ducts"])
-      await store.setState({ targetKey: "from", route, value: envelope(1, { route }) });
-    recordPlace(db, { documentKey: "from", title: "Model.rvt", path: "C:/Model.rvt" }, 1);
+      await store.setState({ targetKey: at(route, "A"), route, value: envelope(1, { route }) });
+    recordPlace(db, { documentKey: "A", title: "Model.rvt", path: "C:/Model.rvt" }, 1);
     const moves = ["fans", "ducts"].map((route) => ({
       route,
-      fromTargetKey: "from",
-      toTargetKey: "to",
+      fromTargetKey: at(route, "A"),
+      toTargetKey: at(route, "B"),
       expectedSource: envelope(1, { route }),
     }));
 
@@ -257,29 +258,29 @@ describe("pe.db Work and Save As", () => {
     expect(
       db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all(),
     ).toEqual([
-      { kind: "ducts", scope_key: "from" },
-      { kind: "fans", scope_key: "from" },
+      { kind: "ducts", scope_key: at("ducts", "A") },
+      { kind: "fans", scope_key: at("fans", "A") },
     ]);
     expect(db.raw.prepare("SELECT document_key FROM place").all()).toEqual([
-      { document_key: "from" },
+      { document_key: "A" },
     ]);
     expect(await store.landedMoves()).toEqual([]);
 
     // An occupied destination refuses the whole move, nothing half-moved.
-    await store.setState({ targetKey: "to", route: "ducts", value: envelope(1, "other") });
+    await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: envelope(1, "x") });
     expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(false);
-    expect(readSubject(db.raw, "fans", "from")).toEqual(envelope(1, { route: "fans" }));
-    await store.setState({ targetKey: "to", route: "ducts", value: null });
+    expect(readSubject(db.raw, "fans", at("fans", "A"))).toEqual(envelope(1, { route: "fans" }));
+    await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: null });
 
     expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(true);
     expect(
       db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all(),
     ).toEqual([
-      { kind: "ducts", scope_key: "to" },
-      { kind: "fans", scope_key: "to" },
+      { kind: "ducts", scope_key: at("ducts", "B") },
+      { kind: "fans", scope_key: at("fans", "B") },
     ]);
     expect(db.raw.prepare("SELECT document_key, title FROM place").all()).toEqual([
-      { document_key: "to", title: "Model.rvt" },
+      { document_key: "B", title: "Model.rvt" },
     ]);
     expect(await store.landedMoves()).toEqual(["L#1"]);
     await store.settleMove("L#1");

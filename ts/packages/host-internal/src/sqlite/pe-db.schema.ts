@@ -76,6 +76,7 @@ export const command = sqliteTable(
     }).notNull(),
     dispatchedMs: integer("dispatched_ms"),
     receiptJson: text("receipt_json").notNull(),
+    firstSeq: integer("first_seq").notNull(),
     createdMs: integer("created_ms").notNull(),
     updatedMs: integer("updated_ms").notNull(),
   },

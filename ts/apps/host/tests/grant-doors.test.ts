@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import {
   mintPageLoad as registeredMintPageLoad,
@@ -20,7 +21,6 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import type { z } from "zod";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { testHostInputs, callRouteOver } from "./effect-test.ts";
 import { Layer } from "effect";
 import { rm } from "node:fs/promises";
@@ -46,7 +46,7 @@ beforeEach(async () => {
   journal = native.journal;
   const workspace = new RouteWorkspace({
     registrations: [{ spec: takeoffsWork }],
-    store: fileRouteDocumentStore(stateFixture(join(root, "work"))),
+    store: workStoreFixture(join(root, "work")),
   });
   server = await serveRoutes(
     callRouteOver(journal, undefined, { workspace }).pipe(Layer.provide(testHostInputs)),

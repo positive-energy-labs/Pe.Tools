@@ -1,5 +1,5 @@
-import { HostLog } from "../src/host-log.ts";
-import { HostLogService } from "../src/receipt-services.ts";
+import { hostFactsFixture, workStoreFixture } from "./storage.ts";
+import { HostFactsService } from "../src/receipt-services.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -43,7 +43,6 @@ import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
 import { RetainedReadings } from "@pe/host-internal/retained-readings";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
 import { settle } from "./effect-test.ts";
@@ -151,7 +150,7 @@ export async function fixture(
       ),
     ),
   );
-  const timelineLog = new HostLog(stateFixture(join(dir, "timeline-log")), Date.now);
+  const timelineLog = hostFactsFixture(join(dir, "timeline-log"));
   const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
   let reads!: Effect.Success<ReturnType<typeof makeReadOwner>>;
   const fixtureRoutes = (options: Parameters<typeof makeReadOwner>[1]) =>
@@ -200,7 +199,7 @@ export async function fixture(
   const web = HttpRouter.toWebHandler(
     fixtureRoutes({
       machine: recorded.machine,
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
       initialize: async (current) => {
         workspace = current;
       },
@@ -292,7 +291,7 @@ export async function fixture(
       Layer.provide(
         Layer.mergeAll(
           CaptureStore.layer(stateFixture(join(dir, "captures"))),
-          Layer.succeed(HostLogService, timelineLog),
+          Layer.succeed(HostFactsService, timelineLog),
         ),
       ),
     ),

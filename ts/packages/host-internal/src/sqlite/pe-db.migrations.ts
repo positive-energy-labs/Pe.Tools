@@ -64,6 +64,8 @@ CREATE TABLE command (
   ),
   dispatched_ms INTEGER,
   receipt_json TEXT NOT NULL CHECK (json_valid(receipt_json)),
+  -- The host_fact seq of the first revision: the journal's admission order.
+  first_seq INTEGER NOT NULL,
   created_ms INTEGER NOT NULL,
   updated_ms INTEGER NOT NULL,
   -- ADR 0050: a refusal proves nothing ran, so it can never follow a dispatch.

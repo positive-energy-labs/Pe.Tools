@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -8,7 +9,6 @@ import { nativeRecordings } from "./native-recordings.ts";
 import { z } from "zod";
 import { bindWork, draftCellSchema, type Caller } from "@pe/agent-contracts";
 import { RouteWorkspace } from "@pe/runtime";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { bindControl } from "../src/control.ts";
 import { testRegistry, journalAt, callRouteOver } from "./effect-test.ts";
 import { pictureCaptures } from "./effect-test.ts";
@@ -132,7 +132,7 @@ test.each([
   const dir = await mkdtemp(join(tmpdir(), "pe-work-start-"));
   const workspace = new RouteWorkspace({
     registrations: [],
-    store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+    store: workStoreFixture(join(dir, "work")),
   });
   workspace.register({
     spec: {

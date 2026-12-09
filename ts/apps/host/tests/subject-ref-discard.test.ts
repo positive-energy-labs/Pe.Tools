@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -15,7 +16,6 @@ import {
 } from "../../../packages/agent-contracts/src/subject-ref.ts";
 
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { actAs, human } from "./callers.ts";
 
 function workRequests<Doc>(app: () => ReturnType<typeof createPeRoutes>, route: string) {
@@ -73,7 +73,7 @@ test("Families Work with old tuple keys opens empty and the first canonical edit
   const { open, save } = workRequests<{ cells: unknown }>(
     () =>
       createPeRoutes({
-        store: fileRouteDocumentStore(stateFixture(dir)),
+        store: workStoreFixture(dir),
         registrations: [{ spec }],
       }),
     key.route,
@@ -136,7 +136,7 @@ test("fans Work with an ElementId cell opens empty and the first UniqueId port e
   const { open, save } = workRequests<{ terminalDrops: unknown }>(
     () =>
       createPeRoutes({
-        store: fileRouteDocumentStore(stateFixture(dir)),
+        store: workStoreFixture(dir),
         registrations: [{ spec }],
       }),
     key.route,

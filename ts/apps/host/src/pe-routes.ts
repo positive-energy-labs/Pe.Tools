@@ -105,7 +105,6 @@ import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
-export { fileRouteDocumentStore } from "./route-document-store.ts";
 
 export interface HostWork {
   workspace: RouteWorkspace;
@@ -147,7 +146,6 @@ export interface PeRoutesOptions {
   ) => void;
   /** The running turn and harness behind a thread, for an agent report's stamps. */
   reportContext?: (thread: string) => AgentReportContext | null;
-  /** The log from the composing HostLogService. */
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {

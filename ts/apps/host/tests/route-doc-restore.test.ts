@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -17,7 +18,6 @@ import {
 import type { RouteWorkspaceEvent } from "@pe/runtime";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { human, pea, actAs } from "./callers.ts";
 
 /** This fixture runs no command, so the journal the Timeline reads holds no receipt. */
@@ -50,7 +50,7 @@ const schema = z.object({
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-restore-"));
   directories.push(directory);
-  const store = fileRouteDocumentStore(stateFixture(directory));
+  const store = workStoreFixture(directory);
   const scope: WorkKey = { binding: "host", route: "restore-proof", target: null };
   const spec = {
     route: scope.route,
@@ -139,7 +139,7 @@ test("HTTP apply stamps the principal, and restore preserves the Pea preimage", 
   });
   expect(restored.doc.cells.a.edit.by).toBe("pea");
   expect(JSON.stringify(restored.doc)).toBe(JSON.stringify((before as { doc: unknown }).doc));
-  const reopened = fileRouteDocumentStore(stateFixture(directories.at(-1)!));
+  const reopened = workStoreFixture(directories.at(-1)!);
   expect(
     await reopened.getState({ targetKey: workKey(h.scope), route: h.scope.route }),
   ).toMatchObject({ revision: 3, doc: restored.doc });

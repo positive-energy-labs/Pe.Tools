@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -9,7 +10,6 @@ import { z } from "zod";
 import { bindWork, workKey } from "@pe/agent-contracts";
 
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { human, actAs } from "./callers.ts";
 
 test("D rule 5 opens discarded disk Work empty and saves the first edit without retaining old bytes", async () => {
@@ -25,7 +25,7 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
     schemaVersion: 2,
     schema: z.object({ note: z.string().default("") }),
   };
-  const store = fileRouteDocumentStore(stateFixture(dir));
+  const store = workStoreFixture(dir);
   const request = (method: string, suffix = "", body?: unknown) =>
     new Request(`http://host/pe/route-state/${key.route}${suffix}`, {
       method,

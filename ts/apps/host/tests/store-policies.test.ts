@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { updateFixture } from "./storage.ts";
@@ -12,7 +13,6 @@ import { hostInputs } from "../src/host-program.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { createDevices, devicesKind } from "../src/remote-device.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { shareIntentFile, shareKind } from "../src/share.ts";
 import { admitBuild } from "../src/receipt-export.ts";
 import { createUpdateReader } from "../src/update-reader.ts";
@@ -85,7 +85,7 @@ describe("corrupt saved files read as empty", () => {
 
   test("Work listing and its addressed read both skip malformed records", async () => {
     const dir = join(root, "Work");
-    const store = fileRouteDocumentStore(stateFixture(dir));
+    const store = workStoreFixture(dir);
     const filename = (route: string, key: string) =>
       createHash("sha256")
         .update(route + ":" + key)

@@ -129,6 +129,9 @@ export function writeSubject(
   });
 }
 
+/** The document key a document-bound Work address (`workKey`: `<route>/document:<key>`) names. */
+const documentOf = (targetKey: string) => /^[^/]+\/document:(.+)$/.exec(targetKey)?.[1] ?? null;
+
 export type WorkMove = {
   readonly route: string;
   readonly fromTargetKey: string;
@@ -161,7 +164,9 @@ export function moveSubjects(
     const places = new Map<string, string>();
     for (const { route, fromTargetKey, toTargetKey } of input.moves) {
       rekey.run(toTargetKey, now, route, fromTargetKey);
-      places.set(fromTargetKey, toTargetKey);
+      const from = documentOf(fromTargetKey);
+      const to = documentOf(toTargetKey);
+      if (from !== null && to !== null) places.set(from, to);
     }
     const movePlace = raw.prepare(
       `INSERT INTO place (document_key, title, path, lifetime, updated_ms)

@@ -2,6 +2,7 @@ import { toldHome } from "@pe/host-contracts/product-paths";
 import { join } from "node:path";
 import { stateTree, type HostLane } from "@pe/host-contracts/service-identity";
 import type { HomeFiles } from "@pe/host-internal/home-files";
+import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import type { HostOffer } from "@pe/host-internal/product";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
@@ -54,6 +55,11 @@ export const hostOffer = <C extends HostOffer["captures"]>(
  * minted from (`kind.in(hostState(), ...)`; `hostState().home(home)` binds a home to this machine).
  */
 export const hostState = () => stateTree(hostOwnership.rootPath);
+/** This host's one `pe.db` (ADR 0067): the host process is its only writer. */
+export const hostPeDb = () =>
+  sharedPeDb(join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"));
+/** Work over `pe.db`: every route's documents and retained undo, Save As in one transaction. */
+export const hostWorkStore = () => peDbRouteDocumentStore(hostPeDb());
 
 function resolveHostCapabilities(argv: readonly string[] = process.argv): PeaRuntimeCapabilities {
   return { revit: !argv.includes(NO_REVIT_ARGUMENT) };

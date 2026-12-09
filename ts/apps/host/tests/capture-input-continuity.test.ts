@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -28,7 +29,6 @@ import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { RetainedReadings } from "@pe/host-internal/retained-readings";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { mintBrowserContext } from "../src/control.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
@@ -153,7 +153,7 @@ async function setup(mode = "normal") {
   const web = HttpRouter.toWebHandler(
     readInputRoutes(inputs, {
       live,
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
     }).pipe(Layer.provide(admission)),
     { disableLogger: true },
   );

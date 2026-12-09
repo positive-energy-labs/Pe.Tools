@@ -6,12 +6,12 @@ import { documentKeySchema } from "@pe/agent-contracts";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
-import { ActionJournal, journalKind } from "../src/action-journal.ts";
-import { readJournalSnapshot } from "../src/journal-snapshot.ts";
+import { ActionJournal } from "../src/action-journal.ts";
+import { journalRows, writeJournal } from "../src/journal-rows.ts";
+import { peDbFixture } from "./storage.ts";
 import {
   actionAdmissionSchema,
   actionReceiptSchema,
@@ -20,6 +20,7 @@ import {
   persistActionReceipt,
   persistReceipt,
   projectActionReceipt,
+  projectReceipt,
   retainedWorkKeySchema,
   projectRetainedWork,
   sameReceiptWork,
@@ -163,25 +164,35 @@ const envelope = (value: ReturnType<typeof action>) =>
     join: { actionId: uuid(1), requestId: uuid(2) },
     body: { kind: "action", value },
   });
-const bytes = (value: ReturnType<typeof action>) =>
-  Buffer.from(
-    [
-      JSON.stringify({ version: 8 }),
-      JSON.stringify({ mapping: [JSON.stringify(["action", id]), uuid(1)] }),
-      JSON.stringify({ mapping: [JSON.stringify(["action-request", id]), uuid(2)] }),
-      JSON.stringify({ receipt: envelope(value) }),
-      "",
-    ].join("\n"),
-  );
+/** Seed a `pe.db` with one stored receipt and its identity mappings, as a past host left it. */
+const seed = async (dir: string, stored: ReturnType<typeof envelope>[]) => {
+  const db = peDbFixture(dir);
+  await writeJournal(db, {
+    mappings: [
+      [JSON.stringify(["action", id]), uuid(1)],
+      [JSON.stringify(["action-request", id]), uuid(2)],
+    ],
+    receipts: stored.map((value) => ({ receipt: projectReceipt(value), stored: value })),
+    incarnation: "past-host",
+    now: Date.parse("2026-11-16T18:00:00Z"),
+  });
+  return db;
+};
+const storedJson = (dir: string) =>
+  (
+    peDbFixture(dir).raw.prepare("SELECT receipt_json FROM command WHERE id = ?").get(id) as {
+      receipt_json: string;
+    }
+  ).receipt_json;
 async function journal(value: ReturnType<typeof action>) {
   const dir = await mkdtemp(join(tmpdir(), "retained-receipt-"));
-  const file = journalKind.in(stateFixture(dir), "journal.jsonl");
-  const original = bytes(value);
-  await writeFile(file.path, original);
+  await seed(dir, [envelope(value)]);
   return {
-    owner: new ActionJournal(file, () => Date.parse("2026-11-16T18:01:00Z")),
-    file,
-    original,
+    owner: new ActionJournal(peDbFixture(dir), stateFixture(dir), () =>
+      Date.parse("2026-11-16T18:01:00Z"),
+    ),
+    dir,
+    original: storedJson(dir),
   };
 }
 
@@ -218,10 +229,7 @@ test("v8 retained target and nested Work evidence roundtrip without an epoch cha
         },
       ],
     });
-    const snapshot = readJournalSnapshot(bytes(original))!;
-    expect(snapshot.discarded).toBeNull();
-    expect(snapshot.receipts).toHaveLength(1);
-    const row = snapshot.receipts[0]!;
+    const row = projectReceipt(persistedReceiptSchema.parse(envelope(original)));
     expect(persistReceipt(row)).toEqual({
       ...envelope(original),
       body: {
@@ -241,21 +249,27 @@ test("v8 retained target and nested Work evidence roundtrip without an epoch cha
   }
 });
 
-test("malformed receipt rows grant no authority and readable rows retain their identity", () => {
-  const valid = bytes(action());
+test("malformed receipt rows grant no authority and readable rows retain their identity", async () => {
   for (const target of [
     { kind: "document", key: { session: "pe.app-25" } },
     { kind: "session", session: "pe.app-25", processIncarnation: { pid: 82836 } },
     { kind: "unavailable-original", original: broker },
   ]) {
-    const lines = valid.toString("utf8").trimEnd().split("\n");
-    const row = JSON.parse(lines.at(-1)!);
-    row.receipt.id = uuid(5);
-    row.receipt.body.value = { ...row.receipt.body.value, id: "malformed-action", target };
-    lines.splice(lines.length - 1, 0, JSON.stringify(row));
-    const snapshot = readJournalSnapshot(Buffer.from(`${lines.join("\n")}\n`));
-    expect(snapshot).toMatchObject({ discarded: null, dropped: 1, receipts: [{ id: uuid(3) }] });
-    expect(snapshot?.receipts).toEqual(readJournalSnapshot(valid)?.receipts);
+    const dir = await mkdtemp(join(tmpdir(), "retained-receipt-"));
+    const db = await seed(dir, [envelope(action())]);
+    const valid = journalRows(db).receipts;
+    // A row an older host stored that today's decoder refuses: it is skipped, never admitted.
+    const malformed = structuredClone(envelope(action())) as Record<string, any>;
+    malformed.id = uuid(5);
+    malformed.body.value = { ...malformed.body.value, id: "malformed-action", target };
+    db.raw
+      .prepare(
+        `INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, receipt_json, first_seq, created_ms, updated_ms)
+         VALUES ('malformed-action', ?, 1, 'k', ?, 'succeeded', ?, 0, 0, 0)`,
+      )
+      .run(uuid(5), "0".repeat(64), JSON.stringify(malformed));
+    expect(journalRows(db).receipts.map((receipt) => receipt.id)).toEqual([uuid(3)]);
+    expect(journalRows(db).receipts).toEqual(valid);
   }
 });
 
@@ -314,7 +328,7 @@ test("retained original-id observation and retry preserve disk identity and do n
     await expect(
       f.owner.invoke({ ...retry, input: {} }, { caller, basis: null }),
     ).rejects.toThrow();
-    expect(await readFile(f.file.path)).toEqual(f.original);
+    expect(storedJson(f.dir)).toEqual(f.original);
     expect((await f.owner.list(undefined, id))[0]?.steps[0]?.id).toBe(uuid(4));
   } finally {
     await f.owner.close();
@@ -368,9 +382,7 @@ test("historical unknown recovery queries only original native evidence and cann
     });
     expect(observed.target).toEqual({ kind: "unavailable-original", original: original.target });
     expect(observed.prepared).toEqual(original.prepared);
-    const stored = readJournalSnapshot(await readFile(f.file.path))!;
-    expect(stored.discarded).toBeNull();
-    const latest = stored.receipts.at(-1)!;
+    const latest = journalRows(peDbFixture(f.dir)).receipts.at(-1)!;
     expect(latest.body.kind).toBe("action");
     if (latest.body.kind === "action")
       expect(persistActionReceipt(latest.body.value).target).toEqual(original.target);

@@ -1,22 +1,29 @@
-import { stateDirectory } from "@pe/host-contracts/service-identity";
+import { join } from "node:path";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
+import { sharedPeDb } from "@pe/host-internal/sqlite";
 import { Clock, Context, Effect, FiberMap, Layer, Option } from "effect";
 import { NodeFileSystem, NodeHttpClient, NodePath } from "@effect/platform-node";
 import type { HttpClient } from "effect/http";
 import { receiptStampSchema, type ReceiptStamp } from "@pe/agent-contracts";
-import { ActionJournal, journalKind, type FiberOwner } from "./action-journal.ts";
+import { ActionJournal, type FiberOwner } from "./action-journal.ts";
 import { type AttemptHost } from "@pe/host-internal/action-execution";
-import { HostLog } from "./host-log.ts";
+import { HostFacts } from "./host-facts.ts";
 import { hostState, hostOwnership } from "./host-ownership.ts";
 
-/** The host's one HostLog, opened under the state directory with the runtime Clock. */
-export class HostLogService extends Context.Service<HostLogService, HostLog>()("pe/HostLog") {
-  static layer(dir: StateDirectory = hostState().directory("host", hostOwnership.serviceName)) {
+/** The `pe.db` a host state directory holds: the host's one, or a test's own. */
+const peDbIn = (dir: StateDirectory) => sharedPeDb(join(dir.path, "pe.db"));
+const hostDirectory = () => hostState().directory("host", hostOwnership.serviceName);
+
+/** The host's publication order (`host_fact`), read with the runtime Clock. */
+export class HostFactsService extends Context.Service<HostFactsService, HostFacts>()(
+  "pe/HostFacts",
+) {
+  static layer(dir: StateDirectory = hostDirectory()) {
     return Layer.effect(
-      HostLogService,
+      HostFactsService,
       Effect.gen(function* () {
         const clock = yield* Clock.clockWith(Effect.succeed);
-        return new HostLog(stateDirectory(dir, "log"), () => clock.currentTimeMillisUnsafe());
+        return new HostFacts(peDbIn(dir), () => clock.currentTimeMillisUnsafe());
       }),
     );
   }
@@ -41,13 +48,13 @@ const fiberOwner = Effect.fnUntraced(function* () {
  * scope never interrupts an attempt.
  */
 const makeActionJournal = Effect.fn("ActionJournal.make")(function* (
-  path: ReturnType<typeof journalKind.in>,
+  dir: StateDirectory,
   now: () => number,
   stamp?: () => ReceiptStamp | null,
   retain?: number,
 ) {
   const owners = { attempts: yield* fiberOwner(), cancels: yield* fiberOwner() };
-  const journal = new ActionJournal(path, now, stamp, retain, owners);
+  const journal = new ActionJournal(peDbIn(dir), dir, now, stamp, retain, owners);
   // Registered after the maps, so it runs before their interrupting finalizers.
   yield* Effect.addFinalizer(() => Effect.promise(() => journal.close()));
   return journal;
@@ -61,14 +68,14 @@ export class ActionJournalService extends Context.Service<ActionJournalService, 
   "pe/ActionJournal",
 ) {
   /**
-   * Admit the stamp once, open the journal, and append every committed receipt revision to the
-   * log in commit order. Provide it outermost: its finalizer joins every attempt fiber and flushes
-   * after the bridge and threads close (the log, acquired first, is released after), so a
-   * successor runtime never borrows this journal.
+   * Admit the stamp once, open the journal, and publish every committed receipt revision (the
+   * journal's own `host_fact` rows) in commit order. Provide it outermost: its finalizer joins every
+   * attempt fiber and flushes after the bridge and threads close, so a successor runtime never
+   * borrows this journal.
    */
   static layer(
     stamp: ReceiptStamp | null,
-    dir: StateDirectory = hostState().directory("host", hostOwnership.serviceName),
+    dir: StateDirectory = hostDirectory(),
     http: Layer.Layer<HttpClient.HttpClient> = NodeHttpClient.layerUndici,
   ) {
     return Layer.effect(
@@ -77,41 +84,41 @@ export class ActionJournalService extends Context.Service<ActionJournalService, 
         const admitted = stamp && receiptStampSchema.parse(stamp);
         if (admitted && admitted.component !== "host")
           return yield* Effect.die(Error("The host receipt owner requires a host stamp"));
-        const log = yield* HostLogService;
+        const facts = yield* HostFactsService;
         const clock = yield* Clock.clockWith(Effect.succeed);
-        // Released after the journal's own close, so receipts its join commits still reach the log.
+        // Released after the journal's own close, so receipts its join commits are still published.
         let stop = () => {};
         yield* Effect.addFinalizer(() => Effect.sync(() => stop()));
         const journal = yield* makeActionJournal(
-          journalKind.in(dir, "partition-operations.json"),
+          dir,
           () => clock.currentTimeMillisUnsafe(),
           () => admitted,
         );
-        stop = journal.subscribe({}, (receipt) => log.append({ kind: "receipt", receipt }));
+        stop = journal.subscribe({}, () => facts.publish());
         return journal;
       }),
     ).pipe(Layer.provide(attemptHost(http)));
   }
-  /** The same journal over an exact file, without the log: what tests and tools own directly. */
+  /** The same journal over a state directory's `pe.db`, unpublished: what tests and tools own. */
   static at(
-    path: ReturnType<typeof journalKind.in>,
+    dir: StateDirectory,
     now: () => number,
     stamp: (() => ReceiptStamp | null) | undefined,
     retain: number | undefined,
     http: Layer.Layer<HttpClient.HttpClient>,
   ) {
-    return Layer.effect(ActionJournalService, makeActionJournal(path, now, stamp, retain)).pipe(
+    return Layer.effect(ActionJournalService, makeActionJournal(dir, now, stamp, retain)).pipe(
       Layer.provide(attemptHost(http)),
     );
   }
-  /** The journal with its log: both services, for a runtime that owns them. */
+  /** The journal with its publication order: both services, for a runtime that owns them. */
   static live(
     stamp: ReceiptStamp | null,
-    dir: StateDirectory = hostState().directory("host", hostOwnership.serviceName),
+    dir: StateDirectory = hostDirectory(),
     http?: Layer.Layer<HttpClient.HttpClient>,
   ) {
     return ActionJournalService.layer(stamp, dir, http).pipe(
-      Layer.provideMerge(HostLogService.layer(dir)),
+      Layer.provideMerge(HostFactsService.layer(dir)),
     );
   }
 }

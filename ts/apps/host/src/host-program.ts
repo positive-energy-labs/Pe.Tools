@@ -51,7 +51,7 @@ import { makeHttpLive, resolveWebRoot } from "./app.ts";
 import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
 import { installedTrayArguments, trayExecutable, startInstalledTray } from "./installed-tray.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
-import { ActionJournalService, HostLogService } from "./receipt-services.ts";
+import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
 import { readUpdateTimings } from "./update-timings.ts";
 
@@ -481,7 +481,7 @@ export const peRoutesLayer = (
           refusal: (fence) => shell.dispatch(fence, () => undefined),
         });
         if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
-        const log = yield* HostLogService;
+        const log = yield* HostFactsService;
         yield* bindShellInventory(
           bridge,
           shell,

@@ -15,7 +15,6 @@ import {
   io,
   refused,
 } from "@pe/host-internal/command-executor";
-import { journalSnapshotSchema, readJournalSnapshot } from "./journal-snapshot.ts";
 import { recordRead, writeAct } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
@@ -115,34 +114,15 @@ const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = comma
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
-import { open, readdir } from "node:fs/promises";
-import { stateDirectory } from "@pe/host-contracts/service-identity";
+import { readdir } from "node:fs/promises";
 import {
   stateKind,
   read as readStoredFile,
-  StateRejected,
-  createStateCache,
-  fenceKind,
-  updateFence,
   updateState,
+  type StateDirectory,
 } from "@pe/host-contracts/kinds";
-const decodeJournal = (bytes: Buffer) => {
-  const snapshot = readJournalSnapshot(bytes);
-  if (!snapshot || (snapshot.dropped && !snapshot.receipts.length && !snapshot.mappings.length))
-    throw Error("Action journal contains no current-format rows");
-  return { snapshot, size: bytes.length, needsNewline: bytes.at(-1) !== 0x0a };
-};
-class JournalChanged extends Error {}
-export const journalKind = fenceKind({
-  schema: z.strictObject({
-    snapshot: journalSnapshotSchema,
-    size: z.int().nonnegative(),
-    needsNewline: z.boolean(),
-  }),
-  parseBytes: decodeJournal,
-  place: (_name: string) => "Action journal",
-  segments: (name: string) => [name],
-});
+import type { PeDb } from "@pe/host-internal/sqlite";
+import { journalRows, writeJournal, pruneJournal } from "./journal-rows.ts";
 const outputKind = stateKind({
   schema: z.unknown(),
   place: (_id: string, ..._parts: string[]) => "Action outputs",
@@ -176,9 +156,7 @@ const actionIntentHash = ({
   target,
   input,
 }: Pick<ActionReceipt, "key" | "target" | "input">) => canonicalHash({ key, target, input });
-/** Compaction runs once the file holds twice what its last compaction wrote, and at least this. */
-const COMPACT_BYTES = 1 << 20;
-import { dirname, join, relative, win32 } from "node:path";
+import { join, win32 } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Demand, type DemandValue } from "@pe/runtime";
 import { withInvocationContext } from "@pe/runtime/context";
@@ -702,19 +680,9 @@ const unsettled = (row: ActionReceipt) => {
   return attempt;
 };
 
-/** Telemetry facts kept by compaction; command identities and outcomes never expire. */
+/** Telemetry facts kept by pruning; command identities and outcomes never expire. */
 const RETAIN_RECEIPTS = 10_000;
 
-/**
- * One host journal. Execution never holds the authored Work lock or the journal write tail.
- *
- * Storage is append-only lines: a `{"version":8}` header (`"discarded":"<at>"` beside it once a
- * journal at this path was discarded), then one `{receipt}` per committed
- * revision and one `{mapping}` per minted opaque id; the last revision of an id wins. A commit
- * appends only what it changed, and compaction rewrites the newest {@link RETAIN_RECEIPTS} telemetry
- * facts plus every command once the file holds twice what is live, counted in lines or, past
- * {@link COMPACT_BYTES}, in bytes against what the last compaction wrote.
- */
 /** Every Work selection is fenced by the current SDK document key. */
 function admitWorkTarget(
   target: ExecutionTarget,
@@ -728,6 +696,13 @@ function admitWorkTarget(
     throw refused("Work belongs to another document", "work.target");
 }
 
+/**
+ * One host journal over `pe.db` (ADR 0067). Execution never holds the authored Work lock or the
+ * journal write tail. Each commit is one transaction: an action's newest receipt is its `command`
+ * row (steps as `op_attempt` rows, claims and consumes beside it), every receipt revision and fact
+ * is one `host_fact` row in publication order, and each minted opaque id is one `kv` row. Only
+ * telemetry facts past {@link RETAIN_RECEIPTS} are pruned; command identities and outcomes never are.
+ */
 export class ActionJournal implements ReceiptReader {
   private readonly rows = new Map<string, ActionReceipt>();
   private readonly receipts = new Map<string, Receipt>();
@@ -737,24 +712,14 @@ export class ActionJournal implements ReceiptReader {
   private readonly stepAction = new Map<string, string>();
   /** Rows this load found running and interrupted: each asks for its answers once (K1b). */
   private readonly interrupted = new Set<string>();
-  /** Mapping keys minted since the last append, and since the last compaction. */
+  /** Mapping keys minted since the last commit, and since this journal loaded. */
   private fresh: string[] = [];
   private minted = new Set<string>();
-  private lines = 0;
-  /** The committed byte boundary, and what the last compaction wrote (0 until one runs). */
-  private bytes = 0;
-  private compacted = 0;
   private factCount = 0;
-  private header = false;
-  private needsNewline = false;
+  private loading?: Promise<void>;
   private pendingRecovery: readonly ActionReceipt[] = [];
   private committed: Receipt[] = [];
   private readonly subscribers = new Set<(receipt: Receipt) => void>();
-  private readonly saved: ReturnType<
-    typeof createStateCache<ReturnType<typeof decodeJournal>, true>
-  >;
-  private diskWrite?: Promise<void>;
-  private verificationBuffer?: Buffer;
   private tail: Promise<unknown> = Promise.resolve();
   /** `closing` refuses admission; `flushed` refuses every write after the final flush. */
   private closing = false;
@@ -771,43 +736,20 @@ export class ActionJournal implements ReceiptReader {
   private readonly listeners = new Set<() => void>();
   private readonly reads = new Demand();
   constructor(
-    private readonly file: ReturnType<typeof journalKind.in>,
+    private readonly db: PeDb,
+    /** The host state directory that holds each action's exported inputs (`action-outputs/`). */
+    private readonly storage: StateDirectory,
     /** The host runtime's clock: every event time this journal produces reads it. */
     private readonly now: () => number,
     private readonly stamp: () => ReceiptStamp | null = () => null,
     private readonly retain = RETAIN_RECEIPTS,
     /** Absent only on a read-side journal (a restart reader); such a journal admits nothing. */
     private readonly owners?: Owners,
-  ) {
-    this.saved = createStateCache(file, (decoded) => this.install(decoded));
-  }
-  private get path() {
-    return this.file.path;
-  }
-  private get storage() {
-    return stateDirectory(
-      this.file.machine,
-      ...relative(this.file.machine.state, dirname(this.path))
-        .split(/[\\\\/]/)
-        .filter(Boolean),
-    );
-  }
+  ) {}
   /** Bound once when the host/demo/test runtime acquires its exact bridge and Work owner. */
   bindCommands(environment: CommandEnvironment): void {
     if (this.environment) throw Error("This journal already has its command environment");
     this.environment = Object.freeze(environment);
-  }
-
-  /**
-   * When a journal at this path was last discarded, or null. It is the replay guard's only record,
-   * so it rides the journal itself: the header carries it, and every write of the header (the
-   * reset, a first commit, a compaction) writes it again.
-   */
-  private discarded: string | null = null;
-  private unreadable = false;
-  private blockedActions = new Set<string>();
-  private headerLine(): string {
-    return `${JSON.stringify({ version: 8, ...(this.discarded ? { discarded: this.discarded } : {}), ...(this.blockedActions.size ? { blocked: [...this.blockedActions] } : {}) })}\n`;
   }
 
   async read(query: ReceiptQuery): Promise<Receipt[]> {
@@ -965,10 +907,7 @@ export class ActionJournal implements ReceiptReader {
     const identity = source
       ? { id: z.uuid().parse(source.id), at: z.iso.datetime().parse(source.at) }
       : undefined;
-    return this.serial(
-      () => this.appendFact(admitted, identity),
-      this.header && !identity ? "owned" : "refresh",
-    );
+    return this.serial(() => this.appendFact(admitted, identity));
   }
   private async appendFact(
     fact: Pick<Receipt, "body" | "join" | "stamp">,
@@ -1014,7 +953,6 @@ export class ActionJournal implements ReceiptReader {
           join: this.joinForRequest(requestId),
           stamp: this.stamp(),
         }),
-      this.header ? "owned" : "refresh",
     );
   }
 
@@ -1055,7 +993,7 @@ export class ActionJournal implements ReceiptReader {
       ]);
       this.notify();
       return true;
-    }, "owned");
+    });
   }
   async dispatchRefusal(requestId: string): Promise<DispatchRefusal | null> {
     const action = this.stepAction.get(requestId);
@@ -1125,7 +1063,7 @@ export class ActionJournal implements ReceiptReader {
     // install the file again before the first install finished. Nothing is told before the first
     // load settles, so a listener is never called before its subscriber holds the release.
     const emit = () => {
-      if (live && loaded) listener(this.unreadable ? undefined : this.projected(project));
+      if (live && loaded) listener(this.projected(project));
     };
     this.listeners.add(emit);
     void this.load()
@@ -1231,11 +1169,7 @@ export class ActionJournal implements ReceiptReader {
   }
   /** One output home per action ID; hashed because IDs are caller text, not safe path segments. */
   private home(id: string) {
-    return join(
-      dirname(this.path),
-      "action-outputs",
-      createHash("sha256").update(id).digest("hex"),
-    );
+    return join(this.storage.path, "action-outputs", createHash("sha256").update(id).digest("hex"));
   }
   private async export(id: string, name: string, value: unknown) {
     updateState(
@@ -1277,11 +1211,10 @@ export class ActionJournal implements ReceiptReader {
         : bundle;
     });
   }
-  private line(receipt: Receipt) {
+  /** The stored form of a receipt: its persisted target, and each captured bundle by hash. */
+  private persisted(receipt: Receipt): unknown {
     const stored = persistReceipt(receipt);
-    return {
-      receipt: stored.body.kind === "action" ? this.seal(stored.body.value.id, stored) : stored,
-    };
+    return stored.body.kind === "action" ? this.seal(stored.body.value.id, stored) : stored;
   }
   private async waitForTurn(id: string) {
     for (;;) {
@@ -1637,20 +1570,7 @@ export class ActionJournal implements ReceiptReader {
     const request = z.object({ id: z.string().min(1), key: z.string().min(1) }).parse(raw);
     const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
     if (inputRefusal) throw inputRefusal;
-    // A warm new admission verifies the committed base through the handle it will append to.
-    // Replay-only decisions and cold starts still read before interpreting the retained intent.
-    if (
-      !this.header ||
-      crossing.resent ||
-      this.rows.has(request.id) ||
-      this.blockedActions.has(request.id)
-    )
-      await this.load();
-    if (this.blockedActions.has(request.id))
-      throw refused(
-        "The saved journal has conflicting records for this action. Check its result before submitting a new action.",
-        "journal.discarded",
-      );
+    await this.load();
     const retained = this.rows.get(request.id);
     const press = pagePressOf(crossing.caller);
     if (retained?.target.kind === "unavailable-original") {
@@ -1684,13 +1604,18 @@ export class ActionJournal implements ReceiptReader {
     if (portable)
       admission.input = portable.input.parse(admission.input) as Record<string, unknown>;
     const prior = this.rows.get(admission.id);
+    // The discard-epoch fence (pe.db.epoch): a discarded database cannot say what already ran, so
+    // nothing new is admitted until an operator resets the fence. Retained rows still answer.
+    const fence = this.db.admission();
+    if (!prior && !fence.open) throw refused(fence.reason, "journal.discarded");
+    const discarded = this.db.discardedAt();
     // A retry predating the discard may already have run. Missing or malformed first-send times
     // cannot establish that it is new, so they refuse on the safe side; so does a discard time that does not parse (NaN).
     const sentAt = z.iso.datetime().safeParse(crossing.sentAt);
     if (
       !prior &&
       crossing.resent &&
-      this.discarded &&
+      discarded &&
       sentAt.success &&
       Date.parse(sentAt.data) > this.now() + 5 * 60_000
     )
@@ -1701,8 +1626,8 @@ export class ActionJournal implements ReceiptReader {
     if (
       !prior &&
       crossing.resent &&
-      this.discarded &&
-      (!sentAt.success || !(Date.parse(sentAt.data) > Date.parse(this.discarded)))
+      discarded &&
+      (!sentAt.success || !(Date.parse(sentAt.data) > Date.parse(discarded)))
     )
       throw refused(
         `The host cannot verify whether action '${admission.id}' already ran. Check its result before submitting a new action.`,
@@ -1938,7 +1863,7 @@ export class ActionJournal implements ReceiptReader {
           await this.commit([next]);
           this.notify();
           row = next;
-        }, "owned");
+        });
       const releaseDispatch: (() => void)[] = [];
       const journal = this;
       const execution: ActionExecution = {
@@ -2249,7 +2174,6 @@ export class ActionJournal implements ReceiptReader {
           try {
             await this.commit([next]);
           } catch (error) {
-            if (error instanceof JournalChanged) throw error;
             this.index({
               ...row,
               state: "unknown",
@@ -2263,7 +2187,7 @@ export class ActionJournal implements ReceiptReader {
           const committed = structuredClone(this.rows.get(requestId)!);
           this.notify();
           return committed;
-        }, "owned").finally(() => {
+        }).finally(() => {
           this.activeCallers.delete(row.id);
           this.readOwners.delete(row.id);
           releaseRun();
@@ -2305,12 +2229,6 @@ export class ActionJournal implements ReceiptReader {
         ).pipe(Effect.provideService(RequestIdentity, identity)),
       );
       return structuredClone(row);
-    }, "admission").catch(async (error) => {
-      if (error instanceof JournalChanged) {
-        await this.load();
-        return undefined;
-      }
-      throw error;
     });
     return admitted ?? this.invoke(raw, crossing, authorize);
   }
@@ -2708,10 +2626,7 @@ export class ActionJournal implements ReceiptReader {
     });
   }
   /** The journal's one write lock. Never await the bridge inside it: the bridge journals through it. */
-  private serial<A>(
-    work: () => Promise<A>,
-    mode: "refresh" | "owned" | "admission" = "refresh",
-  ): Promise<A> {
+  private serial<A>(work: () => Promise<A>): Promise<A> {
     if (this.flushed) return Promise.reject(Error("The action journal closed with its host"));
     const next = this.tail
       .catch((error) => {
@@ -2719,15 +2634,8 @@ export class ActionJournal implements ReceiptReader {
         return undefined;
       })
       .then(async () => {
-        if (mode === "refresh") await this.load();
-        for (;;) {
-          try {
-            return await work();
-          } catch (error) {
-            if (!(error instanceof JournalChanged) || mode === "admission") throw error;
-            await this.load();
-          }
-        }
+        await this.load();
+        return work();
       });
     this.tail = next.then(
       () => undefined,
@@ -2735,154 +2643,32 @@ export class ActionJournal implements ReceiptReader {
     );
     return next;
   }
-  private async load(): Promise<void> {
-    if (this.diskWrite) await this.diskWrite.catch(() => {});
-    const read = this.saved.read();
-    if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) {
-      this.readable(false);
-      throw read.error;
-    }
-    this.readable(true);
-    if (read.kind === "ok") return;
-    if (this.header || (read.kind === "unavailable" && !this.discarded))
-      this.discarded = new Date(this.now()).toISOString();
-    // A journal that is gone takes its rows with it: readers hear so, as they hear any change.
-    const held = this.rows.size > 0;
-    this.clearProjection();
-    if (held) this.notify();
+  /** Read `pe.db` once: the host is its only writer, so the projection stays current after. */
+  private load(): Promise<void> {
+    this.loading ??= Promise.resolve().then(() => this.install());
+    return this.loading;
   }
 
-  /** Whether the journal on disk could be read at its last load; projection readers hear a change. */
-  private readable(now: boolean): void {
-    if (this.unreadable !== now) return;
-    this.unreadable = !now;
-    this.notify();
-  }
-
-  private clearProjection(): void {
-    this.rows.clear();
-    this.receipts.clear();
-    this.mappings.clear();
-    this.actionReceipt.clear();
-    this.stepAction.clear();
-    this.interrupted.clear();
-    this.fresh = [];
-    this.minted.clear();
-    this.pendingRecovery = [];
-    this.blockedActions.clear();
-    this.factCount = this.lines = this.bytes = this.compacted = 0;
-    this.header = this.needsNewline = false;
-  }
-
-  private install({ snapshot, size, needsNewline }: ReturnType<typeof decodeJournal>): true {
-    const folded = this.fold(snapshot);
-    // Publish the recovered indexes together, after every decode and validation succeeded.
-    this.clearProjection();
+  private install(): void {
+    const folded = this.fold(journalRows(this.db));
     for (const [key, id] of folded.mappings) this.mappings.set(key, id);
     for (const receipt of folded.receipts.values()) this.keep(receipt);
     for (const row of folded.rows) this.index(row);
     for (const id of folded.interrupted) this.interrupted.add(id);
-    this.blockedActions = folded.blocked;
-    this.fresh = folded.fresh;
-    this.minted = new Set(folded.fresh);
     this.pendingRecovery = folded.changed;
-    this.discarded =
-      snapshot.discarded ?? (snapshot.dropped ? new Date(this.now()).toISOString() : null);
-    this.lines = snapshot.lines;
-    this.bytes = size;
-    this.header = true;
-    this.needsNewline = needsNewline;
     this.notify();
-    return true;
   }
 
-  /** Build a complete cold projection without changing the journal or its live indexes. */
-  private fold(snapshot: NonNullable<ReturnType<typeof readJournalSnapshot>>) {
-    const blocked = new Set(snapshot.blocked);
-    const byKey = new Map<string, Set<string>>();
-    const byId = new Map<string, Set<string>>();
-    const link = (key: string, id: string) => {
-      if (!byKey.has(key)) byKey.set(key, new Set());
-      if (!byId.has(id)) byId.set(id, new Set());
-      byKey.get(key)!.add(id);
-      byId.get(id)!.add(key);
-    };
-    for (const [key, id] of snapshot.mappings) link(key, id);
+  /** Build the cold projection: unseal each action's bundles and settle what this load interrupted. */
+  private fold(stored: ReturnType<typeof journalRows>) {
     const receipts = new Map<string, Receipt>();
-    const actionIds = new Map<string, string>();
-    const conflictingReceipts = new Set<string>();
-    const joins = new Map<string, [string, string][]>();
-    for (const receipt of snapshot.receipts) {
-      const previous = receipts.get(receipt.id);
-      const action = receipt.body.kind === "action" ? receipt.body.value : undefined;
-      const priorAction = previous?.body.kind === "action" ? previous.body.value.id : undefined;
-      if (
-        previous &&
-        (priorAction !== action?.id ||
-          (previous.revision === receipt.revision &&
-            canonicalRouteInput(previous) !== canonicalRouteInput(receipt)))
-      ) {
-        conflictingReceipts.add(receipt.id);
-        if (priorAction) blocked.add(priorAction);
-        if (action) blocked.add(action.id);
-      }
-      if (action) {
-        const existing = actionIds.get(action.id);
-        if (existing && existing !== receipt.id) blocked.add(action.id);
-        actionIds.set(action.id, receipt.id);
-        const pairs = joins.get(action.id) ?? [];
-        const join = this.rootJoin(
-          action.id,
-          receipt.join.threadId ? action.caller : undefined,
-          receipt.join,
-          (kind, localId, id) => {
-            if (!id) return "";
-            const key = JSON.stringify([kind, localId]);
-            pairs.push([key, id]);
-            link(key, id);
-            return id;
-          },
-        );
-        joins.set(action.id, pairs);
-        if (canonicalRouteInput(join) !== canonicalRouteInput(receipt.join)) blocked.add(action.id);
-      }
-      if (!previous || receipt.revision > previous.revision) receipts.set(receipt.id, receipt);
-    }
-    const conflicts = (key: string, id: string) =>
-      (byKey.get(key)?.size ?? 0) > 1 || (byId.get(id)?.size ?? 0) > 1;
-    for (const [id, pairs] of joins)
-      if (pairs.some(([key, value]) => conflicts(key, value))) blocked.add(id);
-    for (const [key, id] of snapshot.mappings) {
-      if (!conflicts(key, id)) continue;
-      try {
-        const pair = z
-          .tuple([z.enum(["action", "action-request"]), z.string()])
-          .safeParse(JSON.parse(key));
-        if (pair.success) blocked.add(pair.data[1]);
-      } catch {
-        /* An opaque key need not carry an action ID. */
-      }
-    }
-    const mappings = new Map(snapshot.mappings.filter(([key, id]) => !conflicts(key, id)));
-    const fresh: string[] = [];
-    for (const [id, receipt] of receipts) {
-      if (conflictingReceipts.has(id)) {
-        receipts.delete(id);
+    for (const receipt of stored.receipts) {
+      if (receipt.body.kind !== "action") {
+        receipts.set(receipt.id, receipt);
         continue;
       }
-      if (receipt.body.kind !== "action") continue;
-      const action = receipt.body.value.id;
-      if (blocked.has(action)) {
-        receipts.delete(id);
-        continue;
-      }
-      for (const [key, value] of joins.get(action) ?? []) {
-        if (mappings.has(key)) continue;
-        mappings.set(key, value);
-        fresh.push(key);
-      }
-      const unsealed = receiptSchema.safeParse(this.unseal(action, receipt));
-      if (unsealed.success) receipts.set(id, unsealed.data);
+      const unsealed = receiptSchema.safeParse(this.unseal(receipt.body.value.id, receipt));
+      if (unsealed.success) receipts.set(receipt.id, unsealed.data);
     }
     const interrupted = new Set<string>();
     const rows: ActionReceipt[] = [];
@@ -2922,77 +2708,16 @@ export class ActionJournal implements ReceiptReader {
       rows.push(next);
       if (canonicalRouteInput(next) !== canonicalRouteInput(row)) changed.push(next);
     }
-    return { mappings, receipts, blocked, fresh, interrupted, rows, changed };
-  }
-
-  private async append(text: string) {
-    // On Windows an append-only handle cannot truncate. Use positional writes on this handle.
-    const file = await open(this.path, "r+").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") throw new JournalChanged("The action journal disappeared");
-      throw error;
-    });
-    const attempted = Buffer.from(text);
-    try {
-      const hash = createHash("sha256");
-      // Reuse a bounded buffer across serialized writes. The hash still reads to EOF.
-      const capacity = Math.min(4 << 20, Math.max(4096, 2 ** Math.ceil(Math.log2(this.bytes + 1))));
-      if (!this.verificationBuffer || this.verificationBuffer.length < capacity)
-        this.verificationBuffer = Buffer.allocUnsafe(capacity);
-      const buffer = this.verificationBuffer;
-      for (let position = 0; ; ) {
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, position);
-        if (!bytesRead) break;
-        hash.update(buffer.subarray(0, bytesRead));
-        position += bytesRead;
-      }
-      if (!this.saved.matchesDigest(hash.digest("hex")))
-        throw new JournalChanged("The action journal changed before append");
-      try {
-        for (let offset = 0; offset < attempted.length; ) {
-          const { bytesWritten } = await file.write(
-            attempted,
-            offset,
-            attempted.length - offset,
-            this.bytes + offset,
-          );
-          if (!bytesWritten) throw Error("The action journal append made no progress");
-          offset += bytesWritten;
-        }
-      } catch (error) {
-        // Only undo bytes from this attempt, through the handle we actually appended to.
-        const suffix = Buffer.alloc(attempted.length);
-        const { bytesRead } = await file.read(suffix, 0, suffix.length, this.bytes);
-        if (
-          bytesRead > 0 &&
-          attempted.subarray(0, bytesRead).equals(suffix.subarray(0, bytesRead)) &&
-          (await file.stat()).size === this.bytes + bytesRead
-        )
-          await file.truncate(this.bytes);
-        throw error;
-      }
-    } finally {
-      await file.close();
-    }
+    return { mappings: new Map(stored.mappings), receipts, interrupted, rows, changed };
   }
 
   private async commit(rows: readonly ActionReceipt[] = [], facts: readonly Receipt[] = []) {
-    const writing = this.commitRows(rows, facts);
-    this.diskWrite = writing;
-    try {
-      await writing;
-    } finally {
-      this.diskWrite = undefined;
-    }
-  }
-
-  /** Append the revisions these rows and facts make, and any freshly minted mappings. */
-  private async commitRows(rows: readonly ActionReceipt[], facts: readonly Receipt[]) {
     if (this.pendingRecovery.length) {
       const changes = new Map(this.pendingRecovery.map((row) => [row.id, row]));
       for (const row of rows) changes.set(row.id, row);
       rows = [...changes.values()];
     }
-    // File checkpoints in the same append as the confirmed receipt, including recovery.
+    // File checkpoints in the same commit as the confirmed receipt, including recovery.
     rows = rows.map((row) => {
       if (row.state !== "succeeded" || !row.steps.some((step) => step.state === "succeeded"))
         return row;
@@ -3048,46 +2773,20 @@ export class ActionJournal implements ReceiptReader {
       ];
     });
     receipts.push(...facts);
-    const lines = [
-      ...this.fresh.map((key) => ({ mapping: [key, this.mappings.get(key)] })),
-      ...receipts.map((receipt) => this.line(receipt)),
-    ];
-    const append = this.header;
-    let written: string | undefined;
-    if (lines.length) {
-      const text = `${this.header ? (this.needsNewline ? "\n" : "") : this.headerLine()}${lines
-        .map((line) => `${JSON.stringify(line)}\n`)
-        .join("")}`;
-      if (append) await this.append(text);
-      else
-        updateFence(
-          this.file,
-          (current) => {
-            if (current.kind === "ok")
-              throw new JournalChanged("Journal appeared after its last read");
-            if (current.kind === "unavailable" && !this.discarded) throw current.error;
-            return text;
-          },
-          (bytes) => bytes,
-        );
-      written = text;
-      this.header = true;
-      this.needsNewline = false;
-      this.lines += lines.length;
-      this.bytes += Buffer.byteLength(text);
-    }
+    const mappings = this.fresh.map((key): [string, string] => [key, this.mappings.get(key)!]);
+    if (mappings.length || receipts.length)
+      await writeJournal(this.db, {
+        mappings,
+        receipts: receipts.map((receipt) => ({ receipt, stored: this.persisted(receipt) })),
+        incarnation: this.db.incarnation,
+        now: this.now(),
+      });
     this.pendingRecovery = [];
     this.fresh = [];
     for (const row of rows) this.index(row);
     for (const receipt of receipts) this.keep(receipt);
     this.committed.push(...receipts);
-    if (written) this.saved.committed(true, written, append);
-    if (
-      this.lines > 2 * Math.max(this.receipts.size, 1000) ||
-      this.bytes > Math.max(2 * this.compacted, COMPACT_BYTES) ||
-      this.factCount > this.retain + Math.max(this.retain / 10, 1)
-    )
-      await this.compact();
+    if (this.factCount > this.retain + Math.max(this.retain / 10, 1)) await this.prune();
   }
 
   private index(row: ActionReceipt) {
@@ -3101,9 +2800,10 @@ export class ActionJournal implements ReceiptReader {
   }
 
   /** Commands keep their immutable identity and outcome forever; only telemetry facts expire. */
-  private async compact(keepMappings = false) {
+  private async prune() {
     const facts = [...this.receipts.values()].filter((receipt) => receipt.body.kind !== "action");
-    for (const receipt of facts.slice(0, Math.max(0, facts.length - this.retain))) {
+    const expired = facts.slice(0, Math.max(0, facts.length - this.retain));
+    for (const receipt of expired) {
       this.receipts.delete(receipt.id);
       this.factCount--;
     }
@@ -3113,24 +2813,11 @@ export class ActionJournal implements ReceiptReader {
         ...(r.body.kind === "queue" ? [r.body.processSessionId] : []),
       ]),
     );
-    if (!keepMappings)
-      for (const [key, id] of this.mappings)
-        if (!named.has(id) && !this.minted.has(key)) this.mappings.delete(key);
-    const lines = [
-      ...[...this.mappings].map((mapping) => ({ mapping })),
-      ...[...this.receipts.values()].map((receipt) => this.line(receipt)),
-    ];
-    const text = `${this.headerLine()}${lines.map((line) => `${JSON.stringify(line)}\n`).join("")}`;
-    updateState(
-      this.file,
-      () => text,
-      (bytes) => bytes,
-    );
-    this.saved.committed(true, text);
-    this.bytes = this.compacted = Buffer.byteLength(text);
-    this.header = true;
-    this.fresh = [];
-    this.minted = new Set();
-    this.lines = lines.length;
+    const unnamed = [...this.mappings].filter(([key, id]) => !named.has(id) && !this.minted.has(key));
+    for (const [key] of unnamed) this.mappings.delete(key);
+    await pruneJournal(this.db, {
+      facts: expired.map(({ id }) => id),
+      mappings: unnamed.map(([key]) => key),
+    });
   }
 }

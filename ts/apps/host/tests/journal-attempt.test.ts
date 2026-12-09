@@ -3,19 +3,18 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { journalFixture } from "./storage.ts";
+import { hostFactsFixture, journalReader, peDbFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { RequestIdentityData } from "@pe/host-internal/request-contracts";
-import { ActionJournal } from "../src/action-journal.ts";
+import type { ActionJournal } from "../src/action-journal.ts";
 import { command, StepFailure, refused } from "@pe/host-internal/command-executor";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { HostLog } from "../src/host-log.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { settle } from "./effect-test.ts";
 import type { ReadOwnership } from "../src/reads/read-ownership.ts";
@@ -164,11 +163,10 @@ async function fixture(
     submit,
     answer: (value: Effect.Effect<unknown, StepFailure>) => Deferred.doneUnsafe(native, value),
     closeHost: () => settle(Scope.close(host, Exit.void)),
-    reopen: () =>
-      new ActionJournal(journalFixture(join(dir, "partition-operations.json")), Date.now),
-    /** Receipt revisions the host log holds, as JSON text. */
+    reopen: () => journalReader(dir),
+    /** Receipt revisions `host_fact` holds, as JSON text. */
     logged: () =>
-      new HostLog(stateFixture(join(dir, "log")), Date.now)
+      hostFactsFixture(dir)
         .read(0, (entry) => entry.event.kind === "receipt")
         .entries.map((entry) => JSON.stringify(entry.event)),
     async dispose() {
@@ -508,13 +506,13 @@ test("a succeeded action links the picture its result names; a line without the 
     f.answer(Effect.succeed({ capture: { sha256 } }));
     const row = await f.journal.wait("pictured");
     expect(row.emitted).toEqual([{ store: "picture", sha: sha256 }]);
-    // The reopened journal decodes the linked line and, written before the field, a bare one.
-    const path = join(f.dir, "partition-operations.json");
-    const lines = (await readFile(path, "utf8")).trimEnd().split("\n");
-    const bare = lines.map((line) => line.replace(/,?"emitted":\[[^\]]*\]/, ""));
-    expect(bare.join("\n")).not.toContain("emitted");
+    // The reopened journal decodes the linked row and, written before the field, a bare one.
     expect((await f.reopen().list(undefined, "pictured"))[0]?.emitted).toEqual(row.emitted);
-    await writeFile(path, bare.join("\n") + "\n");
+    peDbFixture(f.dir)
+      .raw.prepare(
+        "UPDATE command SET receipt_json = json_remove(receipt_json, '$.body.value.emitted') WHERE id = 'pictured'",
+      )
+      .run();
     const old = (await f.reopen().list(undefined, "pictured"))[0];
     expect(old).toMatchObject({ id: "pictured", state: "succeeded" });
     expect(old).not.toHaveProperty("emitted");
