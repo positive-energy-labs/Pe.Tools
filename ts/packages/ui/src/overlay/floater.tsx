@@ -2,15 +2,20 @@ import { face } from "./popover.tsx";
 import { useEffect, useId, useRef, type PointerEvent, type ReactNode } from "react";
 
 type Size = [number, number];
-const side = { t: "top", b: "bottom", l: "left", r: "right" } as const;
+const flip: Record<string, string> = { top: "bottom", bottom: "top", left: "right", right: "left" };
+// A side's name, typed as one fixed side so the object still reads as CSS properties.
+const at = (y: string, x: string, v: string | number) => ({ [y as "top"]: v, [x as "left"]: v });
 // Fit the chosen size to the field without overwriting it (#22). A legend has no --min-w, so its
 // size is invalid at computed time and falls back to auto.
 const fit = (a: string, u: string) =>
   `clamp(var(--min-${a}), var(--${a}, var(--min-${a})), 100${u} - 2 * var(--spacing-gutter))`;
-const at = (c: string, inset: string) => ({
-  [side[c[0] as "t"]]: inset,
-  [side[c[1] as "l"]]: inset,
-});
+// No resize, nothing stored, or storage refused: CSS keeps the minimum size, and a dragged size
+// still holds for this session.
+const quiet = (f: () => unknown) => {
+  try {
+    f();
+  } catch {}
+};
 
 /**
  * Pane-corner furniture, absolute in the pane's `field` container: not the top layer, so it stays
@@ -27,13 +32,10 @@ export function Floater(p: {
   const [id, ref, r] = [useId(), useRef<HTMLDivElement>(null), p.resize];
   const size = ([w, h]: Size) =>
     (ref.current!.style.cssText += `--w:${Math.min(w, r!.max[0])}px;--h:${Math.min(h, r!.max[1])}px`);
-  useEffect(() => {
-    try {
-      size(JSON.parse(localStorage.getItem(r!.key)!));
-    } catch {} // no resize, nothing stored, or storage refused: CSS keeps the minimum size
-  }, [r?.key]);
-  const grip = `${p.corner[0] === "t" ? "b" : "t"}${p.corner[1] === "l" ? "r" : "l"}`;
-  const [sx, sy] = [grip[1] === "l" ? -1 : 1, grip[0] === "t" ? -1 : 1];
+  useEffect(() => quiet(() => size(JSON.parse(localStorage.getItem(r!.key)!))), [r?.key]);
+  // The floater's two sides; the grip sits across both, its glyph and drag mirrored to match.
+  const [y, x] = [p.corner[0] === "t" ? "top" : "bottom", p.corner[1] === "l" ? "left" : "right"];
+  const [sx, sy] = [x === "left" ? 1 : -1, y === "top" ? 1 : -1];
   const drag = (e: PointerEvent<HTMLElement>) => {
     const [g, f] = [e.currentTarget, ref.current!];
     const [w, h] = [f.offsetWidth, f.offsetHeight];
@@ -42,17 +44,15 @@ export function Floater(p: {
       size([w + sx * (m.clientX - e.clientX), h + sy * (m.clientY - e.clientY)]);
     g.onlostpointercapture = () => {
       g.onpointermove = null;
-      try {
-        localStorage.setItem(r!.key, JSON.stringify([f.offsetWidth, f.offsetHeight]));
-      } catch {} // the size still holds for this session
+      quiet(() => localStorage.setItem(r!.key, JSON.stringify([f.offsetWidth, f.offsetHeight])));
     };
   };
   const [mw, mh] = r?.min.map((v) => `${v}px`) ?? [];
-  const style = { ...at(p.corner, "var(--spacing-gutter)"), "--min-w": mw, "--min-h": mh };
-  // The grip glyph: a bottom-right corner of two ink strokes, mirrored into the grip's corner.
+  const style = { ...at(y, x, "var(--spacing-gutter)"), "--min-w": mw, "--min-h": mh };
+  // The grip glyph: a bottom-right corner of two ink strokes.
   const glyph = "absolute size-3 touch-none border-r-2 border-b-2";
-  const flip = `${sx} ${sy}`;
-  const gs = { ...at(grip, "0"), scale: flip, cursor: sx === sy ? "nwse-resize" : "nesw-resize" };
+  const [scale, cursor] = [`${sx} ${sy}`, sx === sy ? "nwse-resize" : "nesw-resize"];
+  const gs = { ...at(flip[y], flip[x], 0), scale, cursor };
   return (
     <div ref={ref} className="absolute" style={style}>
       <button
