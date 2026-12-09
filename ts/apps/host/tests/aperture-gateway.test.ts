@@ -331,6 +331,97 @@ test("start-up refresh re-reads the saved gateway across retries and does not un
   expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "responses"));
 });
 
+test("start-up refresh skips stale cached models when gateway B is saved during a two-rejection boot retry window", async () => {
+  const gatewayA = "https://boot-a.example.ts.net";
+  const gatewayB = "https://boot-b.example.ts.net";
+  const listingA = {
+    object: "list",
+    data: [row("claude-boot-a", ["/v1/messages"], { requires_client_auth: false })],
+  };
+  const listingB = {
+    object: "list",
+    data: [row("claude-boot-b", ["/v1/messages"], { requires_client_auth: false })],
+  };
+  const byGateway: typeof fetch = async (input) => {
+    const url = String(input);
+    const body = url.startsWith(gatewayB) ? listingB : listingA;
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+
+  // Seed gateway A on disk, then simulate a fresh T3 boot with no Aperture lanes yet.
+  const seedT3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(seedT3);
+  const seeded = await saveApertureGateway({ gateway: gatewayA }, byGateway);
+  if ("refused" in seeded) throw new Error(seeded.message);
+  unbind();
+
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  const applied: Array<{ operation?: string; instanceId?: string }> = [];
+  let readCalls = 0;
+  let markSecondRejection!: () => void;
+  const sawSecondRejection = new Promise<void>((resolve) => {
+    markSecondRejection = resolve;
+  });
+  let markSaveInLock!: () => void;
+  const saveInLock = new Promise<void>((resolve) => {
+    markSaveInLock = resolve;
+  });
+  let releaseSave!: () => void;
+  const holdSave = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+
+  unbind = bindT3ProviderInstances({
+    read: async () => {
+      readCalls += 1;
+      if (readCalls <= 2) {
+        if (readCalls === 2) markSecondRejection();
+        throw new Error("T3 settings are not ready yet.");
+      }
+      if (readCalls === 3) {
+        markSaveInLock();
+        await holdSave;
+      }
+      return t3.read();
+    },
+    apply: (mutations) => {
+      applied.push(...(mutations as Array<{ operation?: string; instanceId?: string }>));
+      return t3.apply(mutations);
+    },
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = byGateway;
+  try {
+    const refreshPromise = refreshApertureOnStart(() => {});
+    await sawSecondRejection;
+    // Gateway B save starts during the retry window and holds the lock across retry #2's wake-up
+    // so boot enters the lock with gateway A's cached reading while disk now holds gateway B.
+    const savePromise = saveApertureGateway({ gateway: gatewayB }, byGateway);
+    await saveInLock;
+    await new Promise((resolve) => setTimeout(resolve, 1150));
+    releaseSave();
+    const savedB = await savePromise;
+    if ("refused" in savedB) throw new Error(savedB.message);
+    await refreshPromise;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(applied.some((m) => m.instanceId === apertureInstanceId(gatewayA, "messages"))).toBe(
+    false,
+  );
+  expect(applied.some((m) => m.instanceId === apertureInstanceId(gatewayA, "responses"))).toBe(
+    false,
+  );
+  expect(readTier("user", "aperture", null).json).toMatchObject({ gateway: gatewayB });
+  const finalInstances = await t3.read();
+  expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(gatewayA, "messages"));
+  expect(finalInstances[apertureInstanceId(gatewayB, "messages")]).toMatchObject({
+    config: { customModels: ["claude-boot-b"] },
+  });
+});
+
 test("a 302 redirect to another origin is refused 502 with no write and only one request", async () => {
   const redirectGateway = "https://redirect-check.example.ts.net";
   const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
