@@ -1,4 +1,4 @@
-import { Gauge, MessageCircle } from "lucide-react";
+import { Gauge } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { HotkeyCommand } from "../components/lang/hotkey-command";
 import { startFeedback } from "../components/feedback-picker";
@@ -27,15 +27,7 @@ export function SettingsActions({ close }: { close?: () => void }) {
         </span>
       )}
       <span>
-        <HotkeyCommand
-          bind={false}
-          label="Feedback"
-          word="Feedback"
-          face="full"
-          hotkey={{ key: ".", mod: true, shift: true }}
-          icon={MessageCircle}
-          invoke={feedback}
-        />
+        <HotkeyCommand label="Feedback" hotkey="Mod+Shift+." invoke={feedback} />
       </span>
     </div>
   );

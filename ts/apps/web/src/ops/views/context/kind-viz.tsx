@@ -1,7 +1,6 @@
-import { token } from "@pe/kit/lib/token";
-import { FactChip } from "@pe/kit/lang/chip";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance, Section } from "@pe/kit/lang/section";
+import { useHint } from "@pe/ui/overlay";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Chip, Empty } from "@pe/ui/write";
 import { KVGrid } from "#/ops/primitives";
 import {
   type OpViewProps,
@@ -12,7 +11,6 @@ import {
   asString,
   text,
 } from "#/ops/registry";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 export function handleId(handle: Record<string, unknown> | undefined): string {
   if (!handle) return "∅";
@@ -27,7 +25,7 @@ function handleLabel(handle: Record<string, unknown> | undefined): string {
 
 export function HandleChip({ handle }: { handle: Record<string, unknown> }) {
   const kind = asString(handle.kind);
-  return <FactChip title={`${kind ?? "?"} · ${handleId(handle)}`}>{handleLabel(handle)}</FactChip>;
+  return <Chip hint={`${kind ?? "?"} · ${handleId(handle)}`}>{handleLabel(handle)}</Chip>;
 }
 
 function truncateMiddle(value: string, max = 64): string {
@@ -41,44 +39,22 @@ function docKind(doc: Record<string, unknown>): string {
   return doc.isFamilyDocument === true ? "rfa" : "rvt";
 }
 
-export function IssueLines({ issues }: { issues: unknown }) {
-  const rows = asRecords(issues);
-  if (rows.length === 0) return null;
-  return (
-    <div className="mt-1.5 flex flex-col gap-0.5">
-      {rows.map((issue, i) => (
-        <span
-          key={i}
-          className=""
-          style={{
-            color: issue.severity === "Info" ? token("ink-2") : token("caution"),
-          }}
-        >
-          {text(issue.severity)} {text(issue.code)}: {text(issue.message)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function DocFactChips({ doc }: { doc: Record<string, unknown> }) {
   return (
     <>
       {doc.isWorkshared === true && (
-        <FactChip title="worksharing is enabled on this document">workshared</FactChip>
+        <Chip hint="worksharing is enabled on this document">workshared</Chip>
       )}
-      {doc.isModelInCloud === true && (
-        <FactChip title="this model lives in the cloud">cloud</FactChip>
-      )}
+      {doc.isModelInCloud === true && <Chip hint="this model lives in the cloud">cloud</Chip>}
       {doc.isReadOnly === true && (
-        <FactChip tone="caution" title="document is read-only — no write can land">
+        <Chip tone="caution" hint="document is read-only — no write can land">
           read-only
-        </FactChip>
+        </Chip>
       )}
       {doc.isModifiable === false && doc.isReadOnly !== true && (
-        <FactChip tone="caution" title="document is not modifiable right now">
+        <Chip tone="caution" hint="document is not modifiable right now">
           not modifiable
-        </FactChip>
+        </Chip>
       )}
     </>
   );
@@ -103,20 +79,21 @@ export function ContextSummaryView({ data }: OpViewProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="min-w-0 px-4 py-3">
-        <div className="">DOCUMENT</div>
+      <div className="min-w-0">
+        <div className="caps text-ink-2">document</div>
         <div className="mt-0.5 flex min-w-0 items-baseline gap-2">
-          <TooltipHint content={activeDoc ? text(activeDoc.title) : undefined}>
-            <span className="min-w-0 truncate">
-              {activeDoc ? text(activeDoc.title) : "no active document"}
-            </span>
-          </TooltipHint>
-          {activeDoc && <span className="shrink-0">{docKind(activeDoc)}</span>}
+          <span
+            {...useHint(activeDoc && text(activeDoc.title))}
+            className="min-w-0 truncate text-title"
+          >
+            {activeDoc ? text(activeDoc.title) : "no active document"}
+          </span>
+          {activeDoc && <span className="shrink-0 font-mono text-ink-2">{docKind(activeDoc)}</span>}
         </div>
         {docPath && (
-          <TooltipHint content={docPath}>
-            <div className="mt-0.5">{truncateMiddle(docPath, 72)}</div>
-          </TooltipHint>
+          <div {...useHint(docPath)} className="mt-0.5 font-mono text-ink-2">
+            {truncateMiddle(docPath, 72)}
+          </div>
         )}
         {activeDoc && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -126,34 +103,28 @@ export function ContextSummaryView({ data }: OpViewProps) {
 
         {activeView && (
           <div className="mt-2.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 pt-2">
-            <span className="">ON STAGE</span>
-            <FactChip title="view kind">{text(activeView.viewType)}</FactChip>
-            <TooltipHint content={text(activeView.title)}>
-              <span className="min-w-0 truncate">{text(activeView.title)}</span>
-            </TooltipHint>
-            <span className="">1:{text(activeView.scale)}</span>
+            <span className="caps text-ink-2">on stage</span>
+            <Chip hint="view kind">{text(activeView.viewType)}</Chip>
+            <span {...useHint(text(activeView.title))} className="min-w-0 truncate">
+              {text(activeView.title)}
+            </span>
+            <span className="font-mono">1:{text(activeView.scale)}</span>
             {asString(activeView.levelName) && (
-              <FactChip title="level of the active view">{text(activeView.levelName)}</FactChip>
+              <Chip hint="level of the active view">{text(activeView.levelName)}</Chip>
             )}
             {asString(activeView.viewTemplateName) && (
-              <FactChip title="view template applied to the active view">
+              <Chip hint="view template applied to the active view">
                 {text(activeView.viewTemplateName)}
-              </FactChip>
+              </Chip>
             )}
             {sheetPlacements.map((p, i) => (
-              <TooltipHint
-                content={p.isActiveSheet === true ? "this is the active sheet" : undefined}
+              <span
                 key={i}
+                {...useHint(p.isActiveSheet === true ? "this is the active sheet" : null)}
+                className={p.isActiveSheet === true ? undefined : "text-ink-2"}
               >
-                <span
-                  className=""
-                  style={{
-                    color: p.isActiveSheet === true ? token("ink") : token("ink-2"),
-                  }}
-                >
-                  on {text(p.sheetNumber)} {text(p.sheetName)}
-                </span>
-              </TooltipHint>
+                on {text(p.sheetNumber)} {text(p.sheetName)}
+              </span>
             ))}
           </div>
         )}
@@ -183,17 +154,17 @@ export function ContextSummaryView({ data }: OpViewProps) {
         aside={<span>{visibleCategories.length} categories</span>}
       >
         {visibleCategories.length === 0 ? (
-          <EmptyState story="scope" exit="open a view with model elements and re-run">
+          <Empty story="scope" exit="open a view with model elements and re-run">
             no visible categories reported
-          </EmptyState>
+          </Empty>
         ) : (
           <div className="flex flex-wrap gap-1">
             {visibleCategories.map((cat, i) => {
               const handle = asRecord(cat.handle);
               return (
-                <FactChip key={i} title={handle ? handleId(handle) : "no handle"}>
+                <Chip key={i} hint={handle ? handleId(handle) : "no handle"}>
                   {handle ? handleLabel(handle) : "?"} {text(cat.elementCount)}
-                </FactChip>
+                </Chip>
               );
             })}
           </div>

@@ -6,11 +6,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { DocumentKey, ExecutionTarget } from "@pe/agent-contracts";
 
-import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
-import { CodeEditor, jsonTextProblems, type JsonProblem } from "@pe/kit/lang/editor";
+import { JsonEditor, problemsOf, type Problem } from "@pe/ui/editor";
+import { useHint } from "@pe/ui/overlay";
+import { ArtifactFrame } from "@pe/ui/pane";
 import { useFieldOptionsReading, previousOf } from "#/work/host-reading";
-
-export { seedJson } from "@pe/kit/lang/editor";
 
 /** Every `x-options.key` a schema names, in first-seen order. */
 function optionKeys(schemaJson: string | undefined): readonly string[] {
@@ -48,9 +47,7 @@ export function OpForm({
   onChange: (next: string) => void;
   target: ExecutionTarget;
 }) {
-  const [problems, setProblems] = useState<readonly JsonProblem[]>(() =>
-    jsonTextProblems(text, schemaJson),
-  );
+  const [problems, setProblems] = useState<readonly Problem[]>(() => problemsOf(text, schemaJson));
   const domains = useRef(new Map<string, readonly string[]>()).current;
   const keys = useMemo(() => optionKeys(schemaJson), [schemaJson]);
   const options = useCallback((key: string) => domains.get(key), [domains]);
@@ -61,14 +58,12 @@ export function OpForm({
     <ArtifactFrame
       head={
         <>
-          <span className="t-small t-upper text-ink-2">request</span>
-          <span className="t-small face-mono text-ink-mute">
-            {schemaJson ? "schema" : "no schema"}
-          </span>
+          <span className="caps text-ink-2">request</span>
+          <span className="text-ink-2">{schemaJson ? "schema" : "no schema"}</span>
           <span
-            className="ml-auto truncate t-small face-mono"
+            {...useHint(first?.message)}
+            className="ml-auto truncate font-mono"
             data-tone={first ? "alarm" : undefined}
-            title={first?.message}
           >
             {first
               ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"} · ${first.path || "/"} ${first.message}`
@@ -80,9 +75,9 @@ export function OpForm({
       {from
         ? keys.map((key) => <OptionDomain key={key} from={from} name={key} into={domains} />)
         : null}
-      <CodeEditor
+      <JsonEditor
         aria-label="Operation request JSON"
-        className="max-h-[28rem] min-h-40 overflow-auto"
+        className="max-h-112 min-h-40 overflow-auto"
         value={text}
         schema={schemaJson}
         options={options}

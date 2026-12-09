@@ -14,6 +14,14 @@
 @source "./work/sheet.tsx";
 @source "./work/command-button.tsx";
 @source "../../../products/fans/web/src/calc/{view,calc-cell,blocker-row,fitting-readouts,calc-breakdown-table}.tsx";
+@source "./ops/{mount,workspace,form,primitives,coverage-bar,registry}.tsx";
+@source "./ops/views";
+@source "./components/{failure-note,feedback-picker}.tsx";
+@source "./components/lang/{hotkey-command,process}.tsx";
+@source "./design-system/mount.tsx";
+@source "./route/{plain-route,loading-context}.tsx";
+@source "./router.tsx";
+@source "./routes/{change-picture,design-system_.revit}.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
    second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */

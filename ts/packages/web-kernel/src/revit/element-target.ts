@@ -3,6 +3,8 @@ import { documentKeySchema, type ActionReceipt, type DocumentKey } from "@pe/age
 import { revitTarget, type RevitElementReference } from "@pe/kit/lang/revit-target";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 
+export { revitTarget };
+
 type RevitTargetSource = "native" | "fixture" | "saved" | "dry-run";
 /** Construct from the displayed observation, never the current route selector or thread head. */
 export type RevitObservationScope = {

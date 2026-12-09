@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { MeasuredDisplayUnit, MeasuredValue } from "@pe/agent-contracts";
 
-import { unitWord } from "@pe/kit/lang/cell";
 import { callHostRpc, type HostCallOptions } from "#/host/client";
 
 export type MeasuredAnswer = MeasuredValue | { refusal: string } | null;
@@ -26,7 +25,8 @@ export function useMeasuredParse(basis: unknown, scope?: HostCallOptions) {
       text: string,
     ): Promise<MeasuredAnswer> => {
       if (displayUnit?.refusal) return { refusal: displayUnit.refusal };
-      const word = displayUnit?.typeId ? unitWord(displayUnit) : null;
+      // The word a display unit is drawn and edited under: its symbol, else its label.
+      const word = displayUnit?.typeId ? displayUnit.symbol || displayUnit.label || null : null;
       if (!displayUnit?.typeId || word === null)
         return {
           refusal:

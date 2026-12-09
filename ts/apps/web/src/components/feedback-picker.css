@@ -1,0 +1,16 @@
+/* What the guard keeps out of TSX: z-order, outline and a fill. The pick mark is the element a note
+   is about: the hover fill (the select fill would hide it) and a full-ink outline. */
+.pe-pick-mark,
+.pe-feedback-float {
+  position: fixed;
+  z-index: 50;
+}
+.pe-pick-mark {
+  pointer-events: none;
+  background-color: var(--hover);
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.pe-feedback-float {
+  inset: auto auto var(--spacing-gutter) var(--spacing-gutter);
+}

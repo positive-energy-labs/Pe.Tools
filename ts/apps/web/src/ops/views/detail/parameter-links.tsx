@@ -1,17 +1,13 @@
-import { token } from "@pe/kit/lib/token";
 import type {
   RevitDetailParameterLinks,
   RevitMatrixLoadedFamilies,
 } from "@pe/host-contracts/generated";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance } from "@pe/kit/lang/section";
-import { type Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table";
-import { KVGrid } from "#/ops/primitives";
-import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
-import { issueLine } from "./schedules";
+import { useHint } from "@pe/ui/overlay";
+import { Provenance } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
+import { KVGrid, OpTable, type OpColumn } from "#/ops/primitives";
+import { Issues, type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { linkValueText } from "./sheets";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 export function ParameterLinksView({ data }: OpViewProps) {
   const rec = asRecord(data);
@@ -25,57 +21,50 @@ export function ParameterLinksView({ data }: OpViewProps) {
     if (issue.targetElementUniqueId) issueByTarget.set(issue.targetElementUniqueId, issue);
   }
 
-  const columns: Column<RevitDetailParameterLinks.Res.ParameterLinkWrite>[] = [
+  const columns: OpColumn<RevitDetailParameterLinks.Res.ParameterLinkWrite>[] = [
     {
-      key: "target",
+      field: "target",
       label: "target",
+      value: (w) => `${w.targetElementName ?? w.targetElementId} ${w.targetElementId}`,
       cell: (w) => (
-        <TooltipHint content={w.targetElementUniqueId}>
-          <span>
-            {w.targetElementName ?? w.targetElementId} <span className="">{w.targetElementId}</span>
-          </span>
-        </TooltipHint>
+        <span {...useHint(w.targetElementUniqueId)}>
+          {w.targetElementName ?? w.targetElementId}{" "}
+          <span className="text-ink-2">{w.targetElementId}</span>
+        </span>
       ),
     },
-    { key: "parameter", label: "target parameter", cell: (w) => w.targetParameter.name },
+    { field: "parameter", label: "target parameter", value: (w) => w.targetParameter.name },
     {
-      key: "source",
+      field: "source",
       label: "source",
-      cell: (w) => {
+      value: (w) => {
         const def = defs.get(w.definitionId);
-        if (!def) return <span className="">{w.definitionId}</span>;
+        if (!def) return w.definitionId;
         return `${def.sourceParameter.name ?? def.sourceParameter.identity?.name ?? "?"} (${def.relationship}, ${def.reducer})`;
       },
     },
     {
-      key: "current",
+      field: "current",
       label: "current",
-      right: true,
-      cell: (w) => linkValueText(w.currentValue),
+      numeric: true,
+      value: (w) => linkValueText(w.currentValue),
     },
     {
-      key: "proposed",
+      field: "proposed",
       label: "proposed",
-      right: true,
+      numeric: true,
+      value: (w) => linkValueText(w.proposedValue),
       cell: (w) => (
-        <span style={{ color: w.changed ? token("caution") : undefined }}>
-          {linkValueText(w.proposedValue)}
-        </span>
+        <span data-tone={w.changed ? "caution" : undefined}>{linkValueText(w.proposedValue)}</span>
       ),
     },
     {
-      key: "issue",
+      field: "issue",
       label: "issue",
-      cell: (w) => {
-        const issue = issueByTarget.get(w.targetElementUniqueId);
-        return issue ? (
-          <span className="" style={{ color: token("caution") }}>
-            {issue.code}
-          </span>
-        ) : (
-          ""
-        );
-      },
+      value: (w) => issueByTarget.get(w.targetElementUniqueId)?.code ?? "",
+      cell: (w) => (
+        <span data-tone="caution">{issueByTarget.get(w.targetElementUniqueId)?.code}</span>
+      ),
     },
   ];
 
@@ -101,30 +90,23 @@ export function ParameterLinksView({ data }: OpViewProps) {
         ]}
       />
       {writes.length > 0 ? (
-        <Table
+        <OpTable
           label="proposed writes"
           caption="proposed writes (nothing applied)"
-          maxHeight="28rem"
           columns={columns}
           rows={writes}
           rowKey={(w) => `${w.assignmentId}:${w.targetElementUniqueId}:${w.targetParameter.key}`}
         />
       ) : res.evaluation ? (
-        <EmptyState story="scope" exit="every link target already matches its source">
+        <Empty story="scope" exit="every link target already matches its source">
           no proposed writes
-        </EmptyState>
+        </Empty>
       ) : (
-        <EmptyState story="scope" exit="request evaluation to see what would be written">
+        <Empty story="scope" exit="request evaluation to see what would be written">
           evaluation not requested
-        </EmptyState>
+        </Empty>
       )}
-      {issues
-        .filter((i) => !i.targetElementUniqueId)
-        .map((issue, i) => (
-          <span key={i} className="" style={{ color: token("caution") }}>
-            {issue.severity} {issue.code}: {issue.message}
-          </span>
-        ))}
+      <Issues issues={issues.filter((i) => !i.targetElementUniqueId)} />
       {res.evaluation && (
         <Provenance>
           {res.evaluation.sourceElementCount} source · {res.evaluation.targetElementCount} target
@@ -140,41 +122,37 @@ const MAX_TYPE_COLUMNS = 8;
 function FamilyMatrix({ family }: { family: RevitMatrixLoadedFamilies.Res.FamilySnapshotRecord }) {
   const typeNames = family.typeNames.slice(0, MAX_TYPE_COLUMNS);
   const overflow = family.typeNames.length - typeNames.length;
-  const columns: Column<RevitMatrixLoadedFamilies.Res.FamilyParameterSnapshot>[] = [
+  const columns: OpColumn<RevitMatrixLoadedFamilies.Res.FamilyParameterSnapshot>[] = [
     {
-      key: "parameter",
+      field: "parameter",
       label: "parameter",
+      value: (p) => p.definition.identity.name,
       cell: (p) => (
-        <TooltipHint content={p.definition.identity.key}>
-          <span>
-            {p.definition.identity.name}{" "}
-            <span className="">
-              {p.definition.isInstance == null ? "" : p.definition.isInstance ? "inst" : "type"}
-            </span>
+        <span {...useHint(p.definition.identity.key)}>
+          {p.definition.identity.name}{" "}
+          <span className="text-ink-2">
+            {p.definition.isInstance == null ? "" : p.definition.isInstance ? "inst" : "type"}
           </span>
-        </TooltipHint>
+        </span>
       ),
     },
     ...typeNames.map((typeName) => ({
-      key: `t:${typeName}`,
+      field: `t:${typeName}`,
       label: typeName,
-      right: true,
-      cell: (p: RevitMatrixLoadedFamilies.Res.FamilyParameterSnapshot) => {
-        const value = p.valuesPerType[typeName];
-        const hasFormula = p.formulaState === "Present";
-        return (
-          <TooltipHint content={hasFormula && p.formula ? `= ${p.formula}` : undefined}>
-            <span className={hasFormula ? "" : undefined}>{value ?? "∅"}</span>
-          </TooltipHint>
-        );
-      },
+      numeric: true,
+      value: (p: RevitMatrixLoadedFamilies.Res.FamilyParameterSnapshot) =>
+        p.valuesPerType[typeName] ?? "∅",
+      cell: (p: RevitMatrixLoadedFamilies.Res.FamilyParameterSnapshot) => (
+        <span {...useHint(p.formulaState === "Present" && p.formula ? `= ${p.formula}` : null)}>
+          {p.valuesPerType[typeName] ?? "∅"}
+        </span>
+      ),
     })),
   ];
   return (
     <div>
-      <Table
+      <OpTable
         label={family.familyName}
-        maxHeight="28rem"
         caption={`${family.familyName}${family.categoryName ? ` — ${family.categoryName}` : ""}`}
         columns={columns}
         rows={family.parameters}
@@ -187,9 +165,7 @@ function FamilyMatrix({ family }: { family: RevitMatrixLoadedFamilies.Res.Family
         {family.isPartial ? " · partial snapshot" : ""}
         {family.scheduleNames?.length ? ` · in schedules: ${family.scheduleNames.join(", ")}` : ""}
       </Provenance>
-      {family.issues.map((issue, i) => (
-        <div key={i}>{issueLine(issue)}</div>
-      ))}
+      <Issues issues={family.issues} />
     </div>
   );
 }
@@ -200,9 +176,9 @@ export function LoadedFamiliesView({ data }: OpViewProps) {
   const res = rec as unknown as RevitMatrixLoadedFamilies.Res.Response;
   if (res.families.length === 0)
     return (
-      <EmptyState story="filter" exit="widen the family filter">
+      <Empty story="filter" exit="widen the family filter">
         no families matched
-      </EmptyState>
+      </Empty>
     );
 
   return (
@@ -211,9 +187,7 @@ export function LoadedFamiliesView({ data }: OpViewProps) {
         <FamilyMatrix key={family.familyUniqueId} family={family} />
       ))}
 
-      {res.issues.slice(0, 5).map((issue, i) => (
-        <div key={i}>{issueLine(issue)}</div>
-      ))}
+      <Issues issues={res.issues.slice(0, 5)} />
       {res.issues.length > 5 && (
         <Provenance>+{res.issues.length - 5} more issues — see raw response</Provenance>
       )}

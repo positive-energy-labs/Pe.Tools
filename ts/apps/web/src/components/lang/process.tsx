@@ -1,9 +1,5 @@
-import { FactChip } from "@pe/kit/lang/chip";
+import { Chip } from "@pe/ui/write";
 
-export function PidChip({ pid, title }: { pid: number; title?: string }) {
-  return (
-    <FactChip title={title ?? "process id; the SDK addresses a Revit with no session name by it"}>
-      pid {pid}
-    </FactChip>
-  );
-}
+export const PidChip = ({ pid }: { pid: number }) => (
+  <Chip hint="process id; the SDK addresses a Revit with no session name by it">pid {pid}</Chip>
+);
