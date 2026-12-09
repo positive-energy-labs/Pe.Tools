@@ -20,3 +20,6 @@ if (typeof document !== "undefined")
 /* jsdom has no layout, so no scrollIntoView. A rail lane scrolls its focused control into view on
  * focus; the call has nothing to move in jsdom, but it must exist. */
 if (typeof Element !== "undefined") Element.prototype.scrollIntoView ??= () => {};
+
+// A module (it lost its imports with kit's token projection), so the top-level await above is legal.
+export {};
