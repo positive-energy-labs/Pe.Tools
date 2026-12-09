@@ -6,6 +6,10 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-08 (one-surface-20261208), removed the 727-line `aps-auth.ts` duplicate and unified external APS OAuth in `Pe.Aps` through `Pe.Host.Tray`. Revit retains its internal `RevitAutodeskAuth` SSO token.
+- 2026-12-08 (one-surface-20261208), adopted packed `@t3tools/contracts` for Phase A. Defer a `t3.exe` binary fork until more than two harnesses need it.
+- 2026-12-08 (one-surface-20261208), `sdk-bridge-transport.ts` settles `op.request-id-unusable` as a refusal.
+
 - 2026-12-08, owner ([ADR 0067](../../adr/0067-sqlite-substrate-and-t3-plugin-host.md)): adopt local `drizzle-orm/node-sqlite` (Node 26 SQLite 3.54.1 with verified R-Tree + FTS5, wrapped in one thin Effect service) split into `pe.db` (authority, `synchronous=FULL`, SQL `CHECK`s enforcing ADR 0050) and `cache.db` (derived, `synchronous=NORMAL`, rebuildable) plus transport-agnostic immutable SHA-256 CAS objects for Git-like branching/sidings, 3D geometry digests, and 4-predicate smart script-queue eviction; zero SQLite inside `Revit.exe` (C# writes immutable local spools via `StoredFile`); defer `@alchemy.run/domain` and `EffectUI`.
 - 2026-12-08, owner ([ADR 0067](../../adr/0067-sqlite-substrate-and-t3-plugin-host.md)): collapse `Pe.Host` into a compiled `@pe/host-plugin` runtime-loaded by a thin (~100 LOC) additive `t3-pe` server fork over Node `http`/`ws` (zero Effect `4.1.5 ↔ 4.2.0` lockstep, T3 keeps its own `t3.db`), keeping Pe's Edge PWA, MSI installer, slim `Pe.Host.Tray`, bare `/find` WebView2, and `@pe/browser`; gated on Gate 0 spikes proving feasibility and DX niceness.
 - 2026-12-08, owner ([ADR 0067](../../adr/0067-sqlite-substrate-and-t3-plugin-host.md)): retire parked Design Automation (`Pe.Dev.RevitAutomation`, `Pe.Dev.Cli`, `.Worker`, `Pe.Shared.RevitAutomation`, `Pe.Aps/{DesignAutomation,DataManagement}` — record deletion commit here when landed), copy `CmdTapMaker`/`Benchmarks` to `G:\Shared drives\PE Team Folder\04 PE Software Files\Pe.Tools\Pods` with port notes, delete `AutoTag`/`CmdMep2040`/`Pe.Revit.SettingsRuntime` duplicate schema generator, drop dead `native-effect.generated.ts` (emit op catalogs to `dist/` at build), and fold mechanical ratchet `repo-guards` into oxlint rules.
@@ -312,6 +316,10 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-12-07, blaming unsigned MSIs for the 120 s SRP stall before an install starts. Measured across Windows Sandbox logs, Microsoft's own signed Visual C++ runtime and .NET 8.0.31 installers stall 120.3 to 120.5 s too; real desktops show 0.00 to 0.01 s, including Hap's `MSI51526.LOG` at 0.007 s. The stall belongs to Windows Sandbox alone, so signing buys no install time and sandbox timings carry an extra 120 s.
 
 ## Owed
+
+- `FFP-1` — Delete the unused `requestId?` on `readBridge` in `bridge.ts:56`.
+- `FFP-2` — Settle any unrecognized `refused` frame for the matching request ID and add a loop deadline in `followSdkOp`.
+- `J-E1-APS` — Verify interactive Autodesk OAuth browser sign-in through `Pe.Aps` and `Pe.Host.Tray` with a human login.
 
 - 2026-12-07, move `t3` (3,731 files) from `VersionedApp` to the SDK `ArchiveApp`; deferred past 0.7.42. First fix `data/payload-archive.ps1` in `Pe.Revit.Sdk`, which runs `Get-FileHash` as a PowerShell loop per file, and `PayloadArchive.cs`, which compresses at `CompressionLevel.Optimal` over an already compressed archive. Then prove installed fresh install, upgrade, rollback and uninstall.
 - 2026-12-01, SDK beta.227 needs an exclusive recent-files source shared by `doc list --recent` and `DocSelector.ResolveDocSelector`, which bypass redirected `APPDATA` on Windows. Isolated homes use `Revit/recents.json` until the SDK exposes that source.

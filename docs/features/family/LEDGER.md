@@ -4,6 +4,9 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 
 ## Decided
 
+- 2026-12-08 (one-surface-20261208), fixed `D-FF-READY` by holding Read families while scope saves and binding `takenAt` without overwriting cell edits made during the read.
+- 2026-12-08 (one-surface-20261208), fixed `D-FF-PLAN` by removing the custom request ID `<actionId>:prepare:<hex>`. `Pe.Revit.Bridge` rejected the colons with `op.request-id-unusable`, and `followSdkOp` polled indefinitely.
+
 - 2026-11-23, `family.build` is a Pea-callable op with request `{ specPath, modelDirectory? }` (owner: a coworker's Pea must build a family from a spec file on the shared drive). It was `Internal` only because its deriving TS command was deleted with the `/family` route (a44b634e); it writes a new `.rfa` and touches no open document, so the ADR 0028 and ADR 0038 guards do not apply. `family.apply` and `families.apply` stay `Internal`.
 - 2026-11-23, CAP air handlers (owner): the family must come 100% from its spec, with no post-build script and no generator, because the spec is the product that coworkers edit. The pod is `Pods/cap-air-handlers` on the shared drive (version 0.5.0; the earlier scripted build is in its `archive/v0.4.0-pea-build`). The two 208 V types stay: the Chadds model copy of 2026-10-19 is a 120/208 V three-phase wye building with FC-1 and FC-13 on 2-pole 208 V circuits (`.artifacts/runs/chadds-voltage-20261123/census.json`, not in git).
 - 2026-11-18, kaitpw: the /family doc pane has one PDF entry, attach PDF. The read-without-attach surface is deleted. The hover-to-cited-region view on an attached sheet is the piece that is kept. This reverses the 2026-11-17 ruling "yes to doc lab upload" (the old Q14), which was built at 1044a28a and removed at 26d03497.
@@ -103,6 +106,9 @@ Recentered 2026-09-08 from the operator stories, source history, and native test
 - 2026-08-16 — An absent per-type override is not an empty resolved value; family-table cells must retain that distinction.
 
 ## Owed
+
+- `FFP-3` — After native `families.plan` succeeds in live Revit 2026, `reviewCurrent` and `staleReview` in `typed-mount.ts` can retire the attempt with “Review is stale; prepare it again (attempt retired)”. Merge the checks to report the exact basis or freshness cause, then limit invalidation to sealed Work, target, and native reads per [ADR 0033](../../adr/0033-one-host-read-graph-history-is-host-publication.md).
+- `DWB2-1` — Close project snapshot parameter gaps when `includeTempPlacement: false`.
 
 - 2026-11-23, FF engine, next wave (owner phase 2, validation and tools): the convergence check of a build reads one type and does not flex. Wave 1 reported `Converged` on a family whose connectors stayed frozen on a type change. Flex at least two types inside `ReconcileFamily` and measure connectors and type cells again; `.artifacts/runs/ff-cap-20261123/scripts/flex.cs` (engine worktree, not in git) is the prototype.
 - 2026-11-23, FF engine, next wave: an omitted `flowConfiguration` or `lossMethod` on a Duct or Pipe connector reads back as the Revit default and counts as residue, so the build does not converge. The `build-revit-family` skill tells Pea to state both; fix it in capture or in the diff and remove that sentence.

@@ -8,6 +8,9 @@ The one-system design cluster: the design LANGUAGE (raw values in `apps/web/src/
 
 ## Decided
 
+- 2026-12-08 (one-surface-20261208), cut `@pe/kit` from 86 to 35 exports and locked `CORE = 20`, keeping the `cmdk` command primitive, native scrollbars, and `teach*`. Moved 15 product widgets to their owning apps, folded 7, replaced 13 with `cmdk` or plain search, and removed 5. The owner approved all deletions in the Before/After gallery.
+- 2026-12-08 (one-surface-20261208), fixed the commit button border and focus styling and renamed `[data-place]` to `[data-desk-place]` in `desk.css` to resolve a floater border collision.
+
 - 2026-12-08, owner ([ADR 0067](../../adr/0067-sqlite-substrate-and-t3-plugin-host.md)): collapse `@pe/kit`'s custom layout/cell/`master-table` (`tanstack-adapter.ts`, `pane-resize`, `lang.css`) wrappers onto Base UI + `cmdk` + TanStack Table/Virtual + Tailwind directly while keeping `teach*` (`1.3K`) and `apps/web/src/revit/` (Revit UI facsimile); replace the 50 fake-world `/design-system` specimens/demos/fixtures and `schema-core`/`schema-to-field-render` with an elegantly simple, easy-to-browse `/design-system` swatch route; adopt **CodeMirror 6** (`@codemirror/view` + JSON/JS/C# + JSON Schema diagnostics) as the shared JSON/code editor primitive.
 - 2026-11-29, kaitpw (composer round 1: a strip of capture and file thumbnails under the box), implementation sub-agent pea-composer: kit `Thumb` (`@pe/kit/lang/thumb`) is a square press as tall as its row: the picture, or a glyph where there is none, on a hairline. What the person added wears the commit underline; what a machine captured does not. Consumer: Pea's capture strip. Next candidates: a transcript's attached images, a family browser's thumbnails. Specimen on the swatch (`lang-chat.tsx`).
 - 2026-11-29, kaitpw (round 2: the model name cut to "Claud…" and "GP…" says nothing), implementation sub-agent pea-composer: kit `ShedWords` (`@pe/kit/lang/shed-words`) holds ranked words on one line and drops whole words, last first, when the line is short; a word is never cut. Pure layout (the words wrap onto a clipped second line), so it costs no measuring and moves nothing. Consumer: Pea's provider control (model, then reasoning). Next candidate: a pane head's title and phase. The owner's tooltip or accessible name carries the full words. Specimen on the swatch (`lang-verbs.tsx`).
@@ -693,6 +696,8 @@ These rows are byte-for-byte text from `34bd5e17`. The searchable comment preser
 - 2026-11-30, note rows, from the owner's "buttons should b proper buttons" on the lanes list: a list row with `note: true` (`List`, `ListPopup`) reads beside its own buttons and is not a choice. It has no option role, is never cursored or picked, and is never refused, because a refused row is aria-disabled and that disables every button inside it. A sentence with its fix (a section that cannot answer) is a note, not a refusal. Specimen: `/design-system` list frame, "a note row".
 
 ## Tried & rejected
+
+- 2026-12-08 (one-surface-20261208), Gate 0 Spike S3 rejected `dockview` pane docking. It added about 18–25% chrome overhead and broke keyboard focus and the retractable pane lip.
 
 - 2026-10-27, retire the original prerender spike branch at `a06ce43a`, preserved as `archive/2026-10-27/prerender-progressive-loading`. Its useful early-guide behavior was adapted in `40b09346` and superseded by `HelpWorld` ([TUTORIAL-PRELOAD.md](TUTORIAL-PRELOAD.md)); it never implemented progressive native geometry acquisition. Do not merge the old experiment again.
 

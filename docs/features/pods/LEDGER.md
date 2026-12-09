@@ -6,6 +6,8 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 
 ## Decided
 
+- 2026-12-08 (one-surface-20261208), `/pods` gained Schedule Capture and single or batch schedule Run. A batch uses one Revit turn and reports partial outcomes as `uncertain` or `notRun`. Revit ribbon buttons open `/pods` directly.
+
 - 2026-12-07, Background discovery allows 45 s per Pod and 60 s per home for cloud-drive hydration. `scanPersonal` ignores unchanged failures and `pod-disk-signature` skips unparseable paths.
 
 - 2026-12-01, Pod discovery assumes manifest edits advance timestamps. A same-size rewrite that preserves timestamps can stay cached.
@@ -99,6 +101,10 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 - 2026-11-13, the owner said, “frozen fixture idea is cool but i dont want it right now at least.” Defer frozen release fixtures.
 
 ## Owed
+
+- `O-PODS-UX` — The owner flagged poor discoverability in `/pods`. Schedule specs and capture are hidden behind a member click, `/pods` lacks a family-to-JSON capture button, and both `/pods` and One Find lack a manual script-run button.
+- `D-WB-2-patch` — Stage an authored Pod JSON patch directly into `/families` on handoff.
+- `DWB1-1` — Add negative tests for invalid staged `writeIntent`.
 
 - Redesign cloud-drive discovery around manifest-only scanning and a local index to avoid hydrating Pod members during discovery.
 
