@@ -240,9 +240,10 @@ function invokeTlc(
     verdict = "TIMEOUT";
   else if (result.error || result.signal) verdict = "ERROR";
   else if (/^Error:\s+Deadlock reached\./m.test(output)) verdict = "DEADLOCK";
-  else if (passed && Number(states?.replaceAll(",", "")) > maxDistinctStates)
-    verdict = "OVER_BUDGET";
-  else if (passed) verdict = check.target ? "SURVIVED" : "PASS";
+  else if (passed && check.target) verdict = "SURVIVED";
+  // A count that did not parse is over budget too: an unread state space is not a proven one.
+  else if (passed)
+    verdict = Number(states?.replaceAll(",", "")) <= maxDistinctStates ? "PASS" : "OVER_BUDGET";
   else if (result.status && killer) {
     verdict = check.target ? (killer === check.target ? "KILLED" : "WRONG_KILL") : "INVARIANT";
   }

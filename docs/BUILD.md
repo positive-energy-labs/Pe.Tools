@@ -168,7 +168,7 @@ Order that worked on a fresh Ubuntu 24.04 (2026-12-09). The mise pin is read fro
 `.github/workflows/main-check.yml`, its only home besides `place.yml`.
 
 ```bash
-sudo apt-get install -y libatomic1 gh   # libatomic1: mise's Node will not start without it
+sudo apt-get update && sudo apt-get install -y libatomic1 gh   # libatomic1: mise's Node will not start without it
 gh auth login -s read:packages          # read:packages (or write:packages) reaches the private SDK feed
 gh auth setup-git
 gh repo clone positive-energy-labs/Pe.Tools ~/src/Pe.Tools && cd ~/src/Pe.Tools
@@ -179,6 +179,7 @@ v=$(sed -n 's/^ *version=\(v[0-9.]*\)$/\1/p' $wf); h=$(sed -n 's/^ *hash=\([0-9a
 a=mise-$v-linux-x64.tar.xz; d=$(mktemp -d)
 curl -fsSL https://github.com/jdx/mise/releases/download/$v/$a -o $d/$a && echo "$h  $d/$a" | sha256sum -c
 tar -xJf $d/$a -C $d && install -D -m755 "$(find $d -type f -name mise)" ~/.local/bin/mise
+export PATH="$HOME/.local/bin:$PATH"
 echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && eval "$(~/.local/bin/mise activate bash)"
 
 mise run setup
