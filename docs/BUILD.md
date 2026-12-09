@@ -197,24 +197,30 @@ logged in, T3 came back and was reachable. A turn running during a reboot stops;
 Before the block above:
 - Hetzner rescue `installimage` is a shell alias; scripts call `/root/.oldroot/nfs/install/installimage -a -c <config>`.
   UEFI machines need `PART /boot/efi esp 256M` in that config.
-- Run as a non-root user with key-only SSH and `ufw` allowing only OpenSSH.
+- Work as a non-root user with sudo, key-only SSH, and `ufw` allowing only OpenSSH. SSH in as that
+  user (not `su`): `t3 service install` needs the login's user-service environment.
 - `sudo loginctl enable-linger <user>` keeps user services running with nobody logged in.
 
-After `mise run setup`, as that user:
+After `mise run setup`, install the agents first so T3 finds them when it starts: Claude Code from
+`https://claude.ai/install.sh`, and Codex as the `codex` binary from its GitHub release, both in
+`~/.local/bin`. Then:
 
 ```bash
-curl -fsSL https://t3.codes/install.sh -o /tmp/t3.sh && T3CODE_VERSION=<desktop's version> sh /tmp/t3.sh
-t3 service install && t3 service protect --yes < /dev/null    # protect uses sudo; closed stdin stops it waiting on a prompt
-t3 up --connect --headless --yes      # prints a device code to approve
-t3 connect link && t3 service restart # `up` can report success with the tunnel unlinked
-t3 connect status --json              # want "linked": true and "status": "reachable"
-# With no desktop app, nothing turns on Linked environments; set it, then restart:
-#   "linkedEnvironmentsEnabled": true in ~/.t3/userdata/settings.json
+d=$(mktemp -d) && curl -fsSL https://t3.codes/install.sh -o $d/t3.sh && T3CODE_VERSION=<desktop's version> sh $d/t3.sh; rm -rf $d
+sudo -v && t3 service install && t3 service protect --yes < /dev/null   # closed stdin stops protect waiting on a prompt
+t3 up --connect --headless --yes     # prints a device code: approve it before going on
+```
+
+```bash
+t3 connect link                      # `up` can report success with the tunnel unlinked
+# With no desktop app, nothing turns on Linked environments:
+python3 -c 'import json,pathlib; f=pathlib.Path.home()/".t3/userdata/settings.json"; d=json.loads(f.read_text()) if f.exists() else {}; d["linkedEnvironmentsEnabled"]=True; f.write_text(json.dumps(d,indent=2))'
+t3 service restart
+t3 connect status --json             # want "linked": true and "status": "reachable"
 t3 project add ~/src/Pe.Tools
 ```
 
-Then link the machine from the desktop app. Agents: Claude Code from `https://claude.ai/install.sh`;
-Codex as the `codex` binary from its GitHub release, in `~/.local/bin`. Sign in to both through T3.
+Then link the machine from the desktop app and sign in to Claude and Codex through T3.
 Antigravity does not run on a T3 server with no desktop app: its sign-in check needs T3's program to run
 as a script runner (`-e`), and the standalone `t3` rejects that flag.
 
