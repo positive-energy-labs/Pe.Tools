@@ -28,21 +28,24 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, expectTypeOf, test, vi } from "vite-plus/test";
 import { ActionJournal } from "../src/action-journal.ts";
 import { serveRoutes } from "./real-server.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 import * as receipts from "../src/receipt-export.ts";
 
 let root: string, journal: ActionJournal, server: Awaited<ReturnType<typeof serveRoutes>>;
 let native: Awaited<ReturnType<typeof fixtureNative>>;
+let t3: ReturnType<typeof fakeT3RunSource>;
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(`${server.base}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
-const pea = () => contextHeaders({ kind: "pea", thread: "foreign" });
+const pea = () => t3.bearerHeaders({ thread: "foreign", turn: null });
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "pe-refusal-doors-"));
   native = await fixtureNative(join(root, "native"));
   journal = native.journal;
+  t3 = fakeT3RunSource();
   const workspace = new RouteWorkspace({
     registrations: [{ spec: takeoffsWork }],
     store: workStoreFixture(join(root, "work")),
@@ -50,6 +53,9 @@ beforeEach(async () => {
   server = await serveRoutes(
     callRouteOver(journal, undefined, { workspace }).pipe(Layer.provide(testHostInputs)),
     native.bridge,
+    undefined,
+    undefined,
+    t3.resolve,
   );
   const response = await post(
     "/actions",

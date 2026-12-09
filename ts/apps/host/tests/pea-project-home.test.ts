@@ -16,7 +16,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { contextHeaders } from "./callers.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 import {
   callRouteOver,
   detachedBridge,
@@ -61,9 +61,13 @@ test("Pea resolves an open document's project home through the host, and none fo
       }),
     ]),
   });
+  const t3 = fakeT3RunSource();
   const server = await serveRoutes(
     callRouteOver(journal).pipe(Layer.provide(testHostInputs)),
     bridge,
+    undefined,
+    undefined,
+    t3.resolve,
   );
   onTestFinished(async () => {
     await server.close();
@@ -71,7 +75,7 @@ test("Pea resolves an open document's project home through the host, and none fo
   });
   const asPea = <T>(run: () => Promise<T>) =>
     withInvocationContext(
-      { hostBaseUrl: server.base, headers: contextHeaders({ kind: "pea", thread: "thread-1" }) },
+      { hostBaseUrl: server.base, headers: t3.bearerHeaders({ thread: "thread-1", turn: null }) },
       run,
     );
 

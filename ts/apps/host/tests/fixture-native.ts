@@ -23,10 +23,11 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { serveRoutes } from "./real-server.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_ENGINE_CALL_HEADER } from "@pe/host-contracts/contracts";
 import type { Caller, ReceiptStamp, Touched } from "@pe/agent-contracts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { join } from "node:path";
@@ -236,6 +237,7 @@ export async function fixtureNative(
           return JSON.stringify(envelope);
         },
       };
+      const t3 = fakeT3RunSource();
       const web = serveRoutes(
         Layer.mergeAll(routes, callRouteOver(journal, captures, dependencies, composition)).pipe(
           Layer.provide(peApiErrorsLayer),
@@ -245,6 +247,7 @@ export async function fixtureNative(
         bridge,
         Layer.succeed(SdkDriver, (args) => Effect.promise(() => dependencies.sdk(args))),
         admittedCaller,
+        t3.resolve,
       );
       handlers.push(web);
       const request = async (req: Request, caller: Caller = { kind: "human", via: "local" }) => {
@@ -252,14 +255,36 @@ export async function fixtureNative(
         const headers = new Headers(req.headers);
         const identity = JSON.stringify(caller);
         if (caller.kind !== "anonymous") {
-          if (caller.kind !== "human" && caller.kind !== "pea" && caller.kind !== "external-mcp")
-            throw Error(`Fixture needs a real browser identity for ${caller.kind}`);
-          if (!tokens.has(identity))
-            tokens.set(
-              identity,
-              mintContext(caller.kind === "human" ? { ...caller, via: "cli" } : caller),
-            );
-          headers.set(HOST_CONTEXT_HEADER, tokens.get(identity)!);
+          if (caller.kind === "pea") {
+            let auth = tokens.get(identity);
+            if (!auth) {
+              const ancestors =
+                caller.root &&
+                (!caller.run ||
+                  caller.root.thread !== caller.run.thread ||
+                  caller.root.turn !== caller.run.turn)
+                  ? [caller.root]
+                  : [];
+              auth = t3.bearerHeaders({
+                thread: caller.thread,
+                turn: caller.run?.turn ?? null,
+                ancestors,
+              }).authorization;
+              tokens.set(identity, auth);
+            }
+            headers.set("authorization", auth);
+            if (caller.run?.engineCallId)
+              headers.set(HOST_ENGINE_CALL_HEADER, caller.run.engineCallId);
+          } else {
+            if (caller.kind !== "human" && caller.kind !== "external-mcp")
+              throw Error(`Fixture needs a real browser identity for ${caller.kind}`);
+            if (!tokens.has(identity))
+              tokens.set(
+                identity,
+                mintContext(caller.kind === "human" ? { ...caller, via: "cli" } : caller),
+              );
+            headers.set(HOST_CONTEXT_HEADER, tokens.get(identity)!);
+          }
         }
         const url = new URL(req.url);
         return fetchRecorded(

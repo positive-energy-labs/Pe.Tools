@@ -9,7 +9,6 @@ import type {
   Origin,
   Refusal,
   RefusalCode,
-  RunRef,
 } from "@pe/agent-contracts";
 import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
 import {
@@ -52,7 +51,6 @@ const refuse = (
 /* ── Contexts ─────────────────────────────────────────────────────────────────────────── */
 
 type MintSpec =
-  | { kind: "pea"; thread: string; run?: RunRef; root?: RunRef }
   | { kind: "external-mcp"; label: string; device?: string }
   | { kind: "human"; via: "cli" };
 const hostCredentials = new WeakMap<Secret, { slot: string; cleanup?: () => void }>();
@@ -151,10 +149,6 @@ function browserCaller(
 export function mintContext(spec: MintSpec): Secret {
   const token = mintHostCredential("caller-context");
   const bound = structuredClone(spec);
-  if (bound.kind === "pea") {
-    if (bound.run) Object.freeze(bound.run);
-    if (bound.root) Object.freeze(bound.root);
-  }
   contexts.set(
     token,
     Object.freeze(bound.kind === "human" ? bound : { ...bound, context: randomUUID() }),

@@ -18,6 +18,7 @@ const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
 const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
   reveal(registeredMintPageLoad(...args));
 import { bootHost } from "./real-server.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
@@ -112,7 +113,8 @@ test("no door reads its caller after a suspension", () => {
  * a real Node server reproduces that; `toWebHandler` and direct `admit()` calls do not.
  */
 test("/actions sees each principal's real carriage through the real HTTP server", async () => {
-  const host = await bootHost();
+  const t3 = fakeT3RunSource();
+  const host = await bootHost({ resolvePeaBearer: t3.resolve });
   try {
     const post = async (headers: Record<string, string>) => {
       const answer = await send(`${host.base}/actions`, "POST", headers, {
@@ -126,7 +128,7 @@ test("/actions sees each principal's real carriage through the real HTTP server"
     // Control: nobody stays nobody.
     expect(await post({})).toBe("context.missing");
     expect(await post(token(host.terminal))).not.toBe("context.missing");
-    expect(await post(token(mintContext({ kind: "pea", thread: "t-carriage" })))).toBe("run.none");
+    expect(await post(t3.bearerHeaders({ thread: "t-carriage", turn: null }))).toBe("run.none");
     expect(await post(token(mintContext({ kind: "external-mcp", label: "ext" })))).toBe(
       "grant.context-cannot-hold",
     );
@@ -143,7 +145,8 @@ test("/actions sees each principal's real carriage through the real HTTP server"
  * before the door runs; the owner's terminal and browser pass.
  */
 test("administration doors refuse every principal except a human", async () => {
-  const host = await bootHost();
+  const t3 = fakeT3RunSource();
+  const host = await bootHost({ resolvePeaBearer: t3.resolve });
   try {
     const doors: [string, string, unknown][] = [
       ["POST", "/host/update/automatic", { enabled: "not-a-boolean" }],
@@ -155,7 +158,7 @@ test("administration doors refuse every principal except a human", async () => {
       const door = `${method} ${path}`;
       expect((await at({})).code, door).toBe("context.missing");
       for (const headers of [
-        token(mintContext({ kind: "pea", thread: "t-admin" })),
+        t3.bearerHeaders({ thread: "t-admin", turn: null }),
         token(mintContext({ kind: "external-mcp", label: "ext" })),
       ]) {
         const refused = await at(headers);
@@ -179,8 +182,9 @@ test("administration doors refuse every principal except a human", async () => {
  * socket. A lost caller would show as `context.missing` for the human.
  */
 test("the scope, Page and route-state doors carry their caller through the real HTTP server", async () => {
-  const host = await bootHost();
-  const pea = token(mintContext({ kind: "pea", thread: "t-doors" }));
+  const t3 = fakeT3RunSource();
+  const host = await bootHost({ resolvePeaBearer: t3.resolve });
+  const pea = t3.bearerHeaders({ thread: "t-doors", turn: null });
   const human = token(host.terminal);
   const page = fromPage("page:@pages/carriage");
   const at = (method: string, path: string, headers: Record<string, string>, body?: unknown) =>

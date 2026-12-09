@@ -15,7 +15,7 @@ import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { nativeReadRoot, makeHttpLive } from "../src/app.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership } from "../src/host-ownership.ts";
-import { requestIdentityLayer } from "../src/request-identity.ts";
+import { requestIdentityLayer, type IdentityOptions } from "../src/request-identity.ts";
 import { SdkBridgeDiscovery } from "../src/sdk-bridge-discovery.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import type { Caller } from "@pe/agent-contracts";
@@ -31,6 +31,7 @@ export async function serveRoutes<E, R>(
   bridge: RevitBridge["Service"],
   driver?: Parameters<typeof nativeReadRoot>[0],
   admittedCaller?: Caller,
+  resolvePeaBearer?: IdentityOptions["resolvePeaBearer"],
 ) {
   const nodeServer = createServer();
   const port = () => {
@@ -56,6 +57,7 @@ export async function serveRoutes<E, R>(
         : requestIdentityLayer({
             port,
             frontendOrigin: Effect.succeed(undefined),
+            resolvePeaBearer,
           }),
       routes,
     ).pipe(nativeReadRoot(driver)),
@@ -93,6 +95,7 @@ export async function bootHost(
     | "revitCompositionFactory"
     | "capabilities"
     | "routeRegistrations"
+    | "resolvePeaBearer"
   > & {
     clock?: number;
     productHome?: null;
@@ -129,6 +132,7 @@ export async function bootHost(
           revitCompositionFactory: options.revitCompositionFactory,
           capabilities: options.capabilities ?? { revit: true },
           routeRegistrations: options.routeRegistrations,
+          resolvePeaBearer: options.resolvePeaBearer,
           port: 0,
           lifecycle: { latch, handle },
           webRoot: options.webRoot === undefined ? webDir : options.webRoot,

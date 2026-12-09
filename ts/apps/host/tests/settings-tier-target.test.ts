@@ -25,6 +25,7 @@ import {
 } from "./effect-test.ts";
 import { contextHeaders } from "./callers.ts";
 import { serveRoutes } from "./real-server.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 import { bindWork } from "@pe/agent-contracts";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { RouteWorkspace } from "@pe/runtime";
@@ -177,16 +178,28 @@ test("Pea's first home write records its caller and refuses undo with a reason, 
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   mkdirSync(firm, { recursive: true });
   const owner = journalAt(join(root, "actions.json"), Date.now);
+  const t3 = fakeT3RunSource();
   const server = await serveRoutes(
     callRouteOver(owner, captureStore(join(root, "captures"))).pipe(Layer.provide(testHostInputs)),
     detachedBridge(),
+    undefined,
+    undefined,
+    t3.resolve,
   );
   const caller = approvedPea("tier-first");
-  if (caller.kind !== "pea") throw Error("Expected a Pea fixture caller");
+  if (caller.kind !== "pea" || !caller.run) throw Error("Expected a Pea fixture caller");
   try {
     const headers = {
       "content-type": "application/json",
-      ...contextHeaders({ kind: "pea", thread: caller.thread, run: caller.run, root: caller.root }),
+      ...t3.bearerHeaders({
+        thread: caller.thread,
+        turn: caller.run.turn,
+        ancestors:
+          caller.root &&
+          (caller.root.thread !== caller.run.thread || caller.root.turn !== caller.run.turn)
+            ? [caller.root]
+            : [],
+      }),
     };
     const id = randomUUID();
     const posted = await fetch(`${server.base}/actions`, {

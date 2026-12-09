@@ -22,6 +22,7 @@ const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 
 test("real HTTP feedback retains content and caller before body; diagnostics cannot claim the exception", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-feedback-http-"));
@@ -66,6 +67,7 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
     },
     telemetry,
   });
+  const t3 = fakeT3RunSource();
   const server = createServer();
   const port = () => {
     const a = server.address();
@@ -82,6 +84,7 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
             requestIdentityLayer({
               port,
               frontendOrigin: Effect.succeed(undefined),
+              resolvePeaBearer: t3.resolve,
             }),
             HttpRouter.add("*", "/pe/*", HttpEffect.fromWebHandler(routes.fetch)),
           ),
@@ -93,13 +96,13 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
   );
   try {
     for (let i = 0; !port() && i < 200; i++) await new Promise((r) => setTimeout(r, 10));
-    const post = (path: string, body?: unknown, token?: string) =>
+    const post = (path: string, body?: unknown, auth?: string | Record<string, string>) =>
       fetch(`http://127.0.0.1:${port()}${path}`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-pe-web-build": webStamp.build,
-          ...(token ? { [HOST_CONTEXT_HEADER]: token } : {}),
+          ...(typeof auth === "string" ? { [HOST_CONTEXT_HEADER]: auth } : auth),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
@@ -118,7 +121,7 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
     };
     expect((await post("/pe/feedback", feedback)).status).toBe(403);
     expect(
-      (await post("/pe/feedback", feedback, mintContext({ kind: "pea", thread: "t" }))).status,
+      (await post("/pe/feedback", feedback, t3.bearerHeaders({ thread: "t", turn: null }))).status,
     ).toBe(403);
     const kept = await post("/pe/feedback", feedback, human);
     expect(kept.status).toBe(200);
