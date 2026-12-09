@@ -23,7 +23,7 @@ export function normalizePePath(rawUrl: string | undefined): string | null {
 }
 
 /** Where Pe's sign-in door (plugin.ts) lands when `next` names nothing: T3's embedded conversation. */
-export const T3_EMBED_PATH = "/_t3/?embed=pea";
+const T3_EMBED_PATH = "/_t3/?embed=pea";
 
 /** Where the door lands: only a same-origin path, never a URL another site chose. */
 export function signInNext(rawNext: string | null): string {

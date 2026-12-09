@@ -22,7 +22,6 @@ import {
   admitScript,
   assertRunAdmission,
   bindControl,
-  bindT3Runs,
   callerOf,
   mintBrowserContext,
   mintPageDoor,
@@ -31,12 +30,11 @@ import {
   originOf,
   pageLoadOf,
   readsOnly,
-  type T3McpSession,
-  type T3RunLifecycleEvent,
   validateFootprintCaller,
   writeTerminalContext,
 } from "../src/control.ts";
 import { testRegistry } from "./effect-test.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
 const docA: DocumentActTarget = {
@@ -196,23 +194,13 @@ test("a T3 turn's Pea caller is built per request, and Pe mints no token for it"
   expect(originOf(caller)).toMatchObject({ run, root });
 });
 
-/** The T3 seam as Pe sees it: a bearer names a thread's live turn; Stop and turn end arrive. */
-const t3Seam = () => {
-  const sessions = new Map<string, T3McpSession>();
-  let emit: (event: T3RunLifecycleEvent) => void = () => {};
-  const resolve = bindT3Runs({
-    resolveMcpSession: async (bearer) => sessions.get(bearer),
-    onRunLifecycle: (cb) => void (emit = cb),
-  });
-  return { sessions, emit: (event: T3RunLifecycleEvent) => emit(event), resolve };
-};
 const admission = (caller: Caller | undefined) =>
   refusal(() => assertRunAdmission(originOf(caller!)));
 
 test("a T3 Stop closes the turn's run before a racing write, and a subagent stops with its root", async () => {
   const runs = testRegistry();
   bindControl({ runs });
-  const { sessions, emit, resolve } = t3Seam();
+  const { sessions, emit, resolve } = fakeT3RunSource();
   const root = { thread: "T", turn: "R1" };
   const child = { thread: "S", turn: "C1" };
   sessions.set("root-bearer", { ...root, stopRequested: false, ancestors: [] });
@@ -236,7 +224,7 @@ test("a T3 Stop closes the turn's run before a racing write, and a subagent stop
 test("a T3 turn that ends closes its run; between turns Pea has no run to write under", async () => {
   const runs = testRegistry();
   bindControl({ runs });
-  const { sessions, emit, resolve } = t3Seam();
+  const { sessions, emit, resolve } = fakeT3RunSource();
   const turn = { thread: "T", turn: "R1" };
   sessions.set("bearer", { ...turn, stopRequested: false, ancestors: [] });
   const live = await resolve("bearer");

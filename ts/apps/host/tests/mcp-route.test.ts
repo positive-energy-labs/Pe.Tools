@@ -23,6 +23,7 @@ import { withInvocationContext } from "@pe/runtime/context";
 import { createServer, request as httpRequest } from "node:http";
 import { once } from "node:events";
 import { callerOf, mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+import { fakeT3RunSource } from "./t3-run-source.ts";
 function retireContextFromHeader(header: string) {
   const token = findCredential(header);
   if (token) retireContext(token);
@@ -65,7 +66,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function fixture(telemetry?: ReceiptExporter) {
+async function fixture(
+  telemetry?: ReceiptExporter,
+  resolvePeaBearer?: IdentityOptions["resolvePeaBearer"],
+) {
   if (!telemetry) {
     const root = mkdtempSync(join(tmpdir(), "pe-mcp-local-"));
     telemetry = createReceiptExport({
@@ -136,7 +140,12 @@ async function fixture(telemetry?: ReceiptExporter) {
       Layer.launch(
         HttpRouter.serve(
           Layer.mergeAll(
-            requestIdentityLayer({ ...options, port, frontendOrigin: Effect.succeed(undefined) }),
+            requestIdentityLayer({
+              ...options,
+              port,
+              frontendOrigin: Effect.succeed(undefined),
+              resolvePeaBearer,
+            }),
             mcpRoute(() => hostBase, telemetry),
           ),
           { disableLogger: true },
@@ -253,19 +262,34 @@ test("initialize ignores x-pe-thread and retains only a verified caller context"
     },
   );
   dispose.push(() => door.close());
-  const token = mintContext({ kind: "pea", thread: "own-thread" });
+  const t3 = fakeT3RunSource();
+  const bearer = t3.register({ thread: "own-thread", turn: "turn-1" });
+  const peaCaller = await t3.resolve(bearer);
+  if (!peaCaller) throw Error("Expected Pea caller from T3 bearer");
   const terminal = mintContext({ kind: "human", via: "cli" });
   try {
-    const initializeHeaders: Record<string, string>[] = [
-      { "x-pe-thread": "foreign-thread" },
-      { "x-pe-context": token, "x-pe-thread": "foreign-thread" },
-      { "x-pe-context": terminal },
+    const attempts: Array<{
+      caller: InvocationContext["caller"];
+      headers: Record<string, string>;
+    }> = [
+      {
+        caller: { kind: "anonymous" },
+        headers: { "x-pe-thread": "foreign-thread" },
+      },
+      {
+        caller: peaCaller,
+        headers: { authorization: `Bearer ${bearer}`, "x-pe-thread": "foreign-thread" },
+      },
+      (() => {
+        const headers = { "x-pe-context": terminal };
+        const identity = callerOf({ kind: "local" }, headers);
+        if ("refusal" in identity) throw Error(identity.refusal.detail);
+        return { caller: identity.caller, headers };
+      })(),
     ];
-    for (const headers of initializeHeaders) {
-      const identity = callerOf({ kind: "local" }, headers);
-      if ("refusal" in identity) throw Error(identity.refusal.detail);
+    for (const { caller, headers } of attempts) {
       const response = await withInvocationContext(
-        { principal: { kind: "local" }, caller: identity.caller, headers: {} },
+        { principal: { kind: "local" }, caller, headers: {} },
         () =>
           door.fetch(
             new Request(`${base}/pe/mcp`, {
@@ -297,33 +321,22 @@ test("initialize ignores x-pe-thread and retains only a verified caller context"
     expect(contexts[2]!.caller).toMatchObject({ kind: "external-mcp" });
     expect(contexts.every((context) => !("x-pe-thread" in context.headers!))).toBe(true);
     await door.close();
-    expect(callerOf({ kind: "local" }, { "x-pe-context": token })).toMatchObject({
-      caller: { kind: "pea", thread: "own-thread" },
-    });
+    expect(await t3.resolve(bearer)).toMatchObject({ kind: "pea", thread: "own-thread" });
   } finally {
-    retireContextFromHeader(token);
     retireContextFromHeader(terminal);
   }
 });
 
 test("an MCP session cannot borrow another thread's context on the same local principal", async () => {
-  const f = await fixture();
-  const first = mintContext({ kind: "pea", thread: "first" });
-  const second = mintContext({ kind: "pea", thread: "second" });
-  try {
-    const session = await f.init({ ...local, "x-pe-context": first });
-    expect(
-      (
-        await f.send(
-          { jsonrpc: "2.0", id: 2, method: "tools/list" },
-          { ...session, "x-pe-context": second },
-        )
-      ).status,
-    ).toBe(403);
-  } finally {
-    retireContextFromHeader(first);
-    retireContextFromHeader(second);
-  }
+  const t3 = fakeT3RunSource();
+  const f = await fixture(undefined, t3.resolve);
+  const first = t3.bearerHeaders({ thread: "first", turn: "t1" });
+  const second = t3.bearerHeaders({ thread: "second", turn: "t2" });
+  const session = await f.init({ ...local, ...first });
+  expect(
+    (await f.send({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { ...session, ...second }))
+      .status,
+  ).toBe(403);
 });
 
 test("real HTTP MCP schemas/results match off/on; the adapter never sends directly or exports sentinel content", async () => {
