@@ -66,3 +66,36 @@ test("P46 hold #5: feed refresh preserves a dirty gateway draft even when persis
   await waitFor(() => expect(harness.call).toHaveBeenCalledTimes(4));
   expect(input.value).toBe(draft);
 });
+
+test("typing before initial aperture.get resolves keeps the draft and enables save once status arrives", async () => {
+  let resolveInitial!: (value: unknown) => void;
+  harness.call.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveInitial = resolve;
+      }),
+  );
+
+  render(<ApertureCard refusal={null} />);
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  const typed = "https://typed-early.example.ts.net";
+  fireEvent.change(input, { target: { value: typed } });
+  expect(input.value).toBe(typed);
+
+  await act(async () => {
+    resolveInitial({
+      gateway: null,
+      from: null,
+      firmGateway: null,
+      t3: true,
+      reading: { state: "unconfigured" },
+      lanes: [],
+    });
+  });
+
+  await waitFor(() => {
+    const save = screen.getByRole("button", { name: /save and refresh/i }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+  });
+  expect(input.value).toBe(typed);
+});

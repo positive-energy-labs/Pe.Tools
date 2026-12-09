@@ -46,11 +46,11 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
     setStatus(null);
     if (refusal) return;
     let stopped = false;
-    const load = (syncInput: boolean) => {
+    const load = () => {
       const seq = ++requestSeq.current;
       void peClient.call("aperture.get", {}).then(
         (next) => {
-          if (!stopped && seq === requestSeq.current) show(next, syncInput);
+          if (!stopped && seq === requestSeq.current) show(next, false);
         },
         (error: unknown) => {
           if (!stopped && seq === requestSeq.current)
@@ -58,12 +58,12 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
         },
       );
     };
-    load(true);
+    load();
     const stopFeed = feed.subscribe({
       fact: ({ event }) => {
-        if (event.kind === "reading" && event.key === "settings.machine") load(false);
+        if (event.kind === "reading" && event.key === "settings.machine") load();
       },
-      gap: () => load(false),
+      gap: load,
     });
     return () => {
       stopped = true;
