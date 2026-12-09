@@ -1,6 +1,8 @@
+import { bindWork } from "@pe/agent-contracts";
 import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { RouteWorkspace, memoryLanding } from "@pe/runtime";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -15,6 +17,9 @@ import {
   saveApertureGateway,
 } from "../src/aperture-gateway.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
+import { hostTimeline } from "../src/reads/work-timeline.ts";
+import { homeWriteSource, writeSettingTier } from "../src/tiered-settings.ts";
+import { human } from "./callers.ts";
 import { fakeProviderInstances } from "./plugin-harness.ts";
 
 const gateway = "https://aperture.example.ts.net";
@@ -587,4 +592,120 @@ test("clearing with a firm default stores an explicit user off that survives res
     vi.unstubAllEnvs();
     rmSync(drive, { recursive: true, force: true });
   }
+});
+
+function settingsTimeline() {
+  const workspace = new RouteWorkspace({
+    registrations: [],
+    store: {
+      ...memoryLanding(),
+      getState: async () => null,
+      setState: async () => {},
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
+    },
+  });
+  return hostTimeline(workspace, async () => []);
+}
+
+test("P46 fallback: Save -> Clear -> generic Settings Undo is unavailable/refused and leaves aperture file and T3 in sync", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const works = [bindWork("settings", null)];
+  const timeline = settingsTimeline();
+
+  // Save provisions both Aperture lanes and writes the user gateway file.
+  const saved = await saveApertureGateway({ gateway }, answering(listing));
+  if ("refused" in saved) throw new Error(saved.message);
+  expect(Object.keys(await t3.read())).toContain(apertureInstanceId(gateway, "messages"));
+  expect(Object.keys(await t3.read())).toContain(apertureInstanceId(gateway, "responses"));
+
+  // Clear removes the Aperture lanes from T3 and writes explicit user-tier off.
+  const cleared = await saveApertureGateway({ gateway: null });
+  if ("refused" in cleared) throw new Error(cleared.message);
+  expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
+
+  const afterClear = readTier("user", "aperture", null);
+  expect(afterClear.path).not.toBeNull();
+  expect(afterClear.sha256).not.toBeNull();
+  const afterClearBytes = readFileSync(afterClear.path!);
+  expect(afterClear.json).toMatchObject({ gateway: false });
+
+  // Settings timeline must not offer Undo for the managed Aperture setting and must point to the Aperture card.
+  const shown = await timeline.read(works, "human");
+  expect(shown.undo).toBeNull();
+  expect(shown.refusal.undo).toBe("Change the Aperture gateway from its card in Settings › Host.");
+  const apertureRows = shown.rows.flatMap((entry) =>
+    entry.kind === "home-write" && entry.owner === "aperture" ? [entry] : [],
+  );
+  expect(apertureRows.length).toBeGreaterThanOrEqual(2);
+  expect(apertureRows.every((entry) => entry.undoable === false)).toBe(true);
+
+  // Direct generic Undo via the timeline door or homeWriteSource must refuse without touching disk or T3.
+  const apertureStepRef = {
+    home: afterClear.path!,
+    sha256: afterClear.sha256!,
+    label: "aperture gateway at user",
+  };
+  expect(
+    await timeline.step({ direction: "undo", works, expected: apertureStepRef }, human, "human"),
+  ).toMatchObject({
+    ok: false,
+    error: "Change the Aperture gateway from its card in Settings › Host.",
+  });
+  expect(() => homeWriteSource.step(apertureStepRef, human)).toThrow(
+    "Change the Aperture gateway from its card in Settings › Host.",
+  );
+
+  // File bytes and T3 provider instances remain unchanged and in sync.
+  expect(readFileSync(afterClear.path!)).toEqual(afterClearBytes);
+  expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
+});
+
+test("P46 fallback: generic Settings Undo for another setting (toolbar) still works unchanged", async () => {
+  const works = [bindWork("settings", null)];
+  const timeline = settingsTimeline();
+  const initial = readTier("user", "toolbar", null);
+  const first = writeSettingTier(
+    {
+      owner: "toolbar",
+      tier: "user",
+      path: ["ribbon"],
+      value: "page:@pages/ribbon-a",
+      expectedSha256: initial.sha256,
+    },
+    { caller: human },
+  );
+  expect(first).toMatchObject({ ok: true });
+  if (!first.ok) throw new Error(first.message);
+  const priorBytes = readFileSync(first.path);
+
+  const second = writeSettingTier(
+    {
+      owner: "toolbar",
+      tier: "user",
+      path: ["ribbon"],
+      value: "page:@pages/ribbon-b",
+      expectedSha256: first.sha256,
+    },
+    { caller: human },
+  );
+  expect(second).toMatchObject({ ok: true });
+  if (!second.ok) throw new Error(second.message);
+
+  const shown = await timeline.read(works, "human");
+  expect(shown.refusal.undo).toBeNull();
+  expect(shown.undo).toMatchObject({
+    home: second.path,
+    sha256: second.sha256,
+  });
+
+  const undone = await timeline.step(
+    { direction: "undo", works, expected: shown.undo! },
+    human,
+    "human",
+  );
+  expect(undone).toMatchObject({ ok: true });
+  expect(readFileSync(second.path)).toEqual(priorBytes);
 });
