@@ -24,7 +24,11 @@ const blocks = (text: string) =>
     sel: sel!.trim(),
     body: body!,
   }));
-const rootBlock = blocks(css).find((b) => b.sel === ":root")!.body;
+/** Every block `:root` heads, alone or with the planes that restore a root token (F4's hairline). */
+const rootBlock = blocks(css)
+  .filter((b) => b.sel.split(/\s*,\s*/).includes(":root"))
+  .map((b) => b.body)
+  .join("");
 const rootTokens = new Map(
   [...rootBlock.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [
     name!,

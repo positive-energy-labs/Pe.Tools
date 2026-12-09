@@ -76,13 +76,10 @@
     --recess: light-dark(#eae4d7, #14120e);
     --desk: light-dark(#d5cdbd, #090806);
     --scrim: rgb(0 0 0 / 80%);
-    --on: var(--page);
     --ink: light-dark(#211d18, #ede6d9);
     --ink-2: light-dark(#564e42, #ada393);
     --ink-mute: light-dark(#7c7365, #797063);
     --edge: light-dark(#b0a693, #3f392f);
-    --line: light-dark(#d3cab8, #2e2922);
-    --line-2: light-dark(#bdb39f, #433d33);
     --line-dim: light-dark(#c5bba8, #373129);
     --line-2-dim: light-dark(#a69c89, #4e473c);
     --select: color-mix(in srgb, var(--ink) 11%, transparent);
@@ -136,8 +133,13 @@
     font-size-adjust: 0.5;
   }
 
+  /* Every plane draws its own hairline: the dim below is the recess's and the desk's alone, so a
+     page or artifact nested on the desk restores its line (F4). The root is the page plane. */
+  :root,
   [data-ground] {
     --on: var(--page);
+    --line: light-dark(#d3cab8, #2e2922);
+    --line-2: light-dark(#bdb39f, #433d33);
     background-color: var(--on);
   }
   [data-ground="artifact"] {
