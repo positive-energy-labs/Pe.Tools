@@ -193,7 +193,7 @@ async function withCall(
       }),
   });
   const web = HttpRouter.toWebHandler(
-    callRouteOver(journal, undefined, { sdk: sdkSessions }, { captureHostOp: () => {} }).pipe(
+    callRouteOver(journal, undefined, {}, { captureHostOp: () => {} }).pipe(
       Layer.provide(testHostInputs),
       HttpRouter.provideRequest(Layer.succeed(RevitBridge, bridge)),
       nativeReadRoot(Layer.succeed(SdkDriver, (args) => Effect.promise(() => sdkSessions(args)))),

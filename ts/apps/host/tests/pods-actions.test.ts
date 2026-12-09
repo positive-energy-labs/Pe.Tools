@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, test } from "vite-plus/test";
 import {
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
@@ -29,6 +29,15 @@ import {
   testOffer,
 } from "./effect-test.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
+
+let releaseFakeSdk: (() => void) | undefined;
+beforeAll(async () => {
+  releaseFakeSdk = await installFakeSdkCli(sdkSessions);
+});
+afterAll(() => {
+  releaseFakeSdk?.();
+});
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -200,7 +209,6 @@ function podsHost(
     testOffer(),
     {
       podsRoot: root,
-      sdk: sdkSessions,
       marks: testDocumentMarks(bridge),
       workReads: () => ({ read: view, view }),
       workspace: { publish: () => Promise.reject(Error("unused")) },

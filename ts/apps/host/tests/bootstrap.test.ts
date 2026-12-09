@@ -1,6 +1,6 @@
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -11,12 +11,23 @@ import {
   readBootstrapIdle,
 } from "../src/bootstrap.ts";
 import { replay } from "./sdk-replay.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
 import { bootstrapAlignmentSchema } from "@pe/host-contracts/pe-api";
 import { actionReceiptSchema } from "@pe/agent-contracts";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 
+vi.mock("../src/host-ownership.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/host-ownership.ts")>();
+  return {
+    ...actual,
+    hostRevitState: { kind: "machine" as const },
+  };
+});
+
 const folders: string[] = [];
+const cleanups: (() => void)[] = [];
 afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   for (const dir of folders.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 const input = bootstrapAlignmentSchema.parse({
@@ -78,7 +89,8 @@ async function fixture() {
       },
     },
   );
-  const executor = bootstrapExecutor(sdk);
+  cleanups.push(await installFakeSdkCli(sdk));
+  const executor = bootstrapExecutor();
   owner.bindCommands({
     resolve: (key) => {
       if (key !== "machine.bootstrap") throw Error(`Unexpected command ${key}`);
@@ -86,8 +98,8 @@ async function fixture() {
     },
     probe: async (dependency) => {
       if (dependency.kind === "sdk-installation")
-        return readBootstrapInstallation(dependency.probe.year, sdk);
-      if (dependency.kind === "sdk-idle") return readBootstrapIdle(sdk);
+        return readBootstrapInstallation(dependency.probe.year);
+      if (dependency.kind === "sdk-idle") return readBootstrapIdle();
       throw Error(`Unexpected dependency ${dependency.kind}`);
     },
   });

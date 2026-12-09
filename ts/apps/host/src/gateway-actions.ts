@@ -36,12 +36,7 @@ import { scriptCallerEvidence } from "./guards.ts";
 import { hostState } from "./host-ownership.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
-import {
-  readNativeReceipt,
-  readOriginalProcess,
-  type NativeProcess,
-  type SdkReceiptReader,
-} from "./native-receipts.ts";
+import { readNativeReceipt, readOriginalProcess, type NativeProcess } from "./native-receipts.ts";
 import {
   freezeScript,
   runPodScript,
@@ -94,7 +89,6 @@ export function gatewayExecutor(
   bridge: RevitBridge["Service"],
   local: GatewayLocal,
   pictures: import("./captures-route.ts").PictureCaptures,
-  sdk?: SdkReceiptReader,
 ): CommandExecutor {
   const observe = async ({ admission }: CommandContext) => {
     if (
@@ -120,7 +114,6 @@ export function gatewayExecutor(
                     documentFence: "fence" in target ? target.fence : undefined,
                   }
                 : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
-              sdk,
             ),
           );
     return { session, metadata: await operationDefinition(key, bridge, session) };
@@ -193,7 +186,6 @@ export function gatewayExecutor(
         process = await readOriginalProcess(
           session.processId,
           session.processStartUtcUnixMs ?? NaN,
-          sdk,
         );
         consumes.push({
           kind: "incarnation",
@@ -567,7 +559,6 @@ export function gatewayExecutor(
       const read = await readNativeReceipt(
         step,
         prepared.process,
-        sdk,
         await successorOf(bridge, prepared.sdkSession),
       );
       if (read.step.state !== "succeeded") return read;

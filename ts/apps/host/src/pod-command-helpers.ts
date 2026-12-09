@@ -27,7 +27,7 @@ import type { RunPods } from "@pe/host-internal/pod-runner";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { readBridge } from "./bridge.ts";
 import { lifetime } from "./document-lifetime.ts";
-import type { NativeProcess, SdkReceiptReader } from "./native-receipts.ts";
+import type { NativeProcess } from "./native-receipts.ts";
 import { sdkSession } from "./sdk-session.ts";
 import {
   composedSpec,
@@ -183,7 +183,7 @@ export const writeCaptureRun = (
 export function createPodNativeRuntime(
   bridge: RevitBridge["Service"],
   run: RunPods,
-  deps: PodDependencies & { sdk?: SdkReceiptReader } = {},
+  deps: PodDependencies = {},
 ) {
   const podsForEffect = (ctx: CommandContext): Effect.Effect<PodContext> =>
     ctx.admission.target.kind === "document"
@@ -213,7 +213,6 @@ export function createPodNativeRuntime(
       bridge,
       selected.kind === "document" ? { ...act, session: selected.session } : act,
       requiredKind,
-      deps,
     );
     return {
       target: act.key,

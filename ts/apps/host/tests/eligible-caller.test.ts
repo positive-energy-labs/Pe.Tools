@@ -83,7 +83,7 @@ test.each(["/call", "/native"])("eligible caller witness at %s", async (door) =>
       callRouteOver(
         journal,
         undefined,
-        { sdk: sdkSessions },
+        {},
         {
           captureHostOp: () => {},
           // Isolate /call's gate: the second native-read gate must not rescue a deleted /call check.

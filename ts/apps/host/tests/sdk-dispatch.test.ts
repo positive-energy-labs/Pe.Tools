@@ -4,6 +4,7 @@ import { StepFailure } from "@pe/host-internal/command-executor";
 import { sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { dispatchSdk, namedSdkSession, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { replay } from "./sdk-replay.ts";
+import { withFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 test.each([
   {
@@ -78,9 +79,7 @@ test.each([
       },
     });
     try {
-      const error = await dispatchSdk(
-        { argv: [...argv, "--request-id", SDK_REQUEST_ID] },
-        id,
+      const error = await withFakeSdkCli(
         async (actual) => {
           expect(actual.at(-1)).toBe(id);
           return replay(argv[0] === "session" ? "session-stop" : "doc-save", {
@@ -89,6 +88,7 @@ test.each([
             diagnostics: [{ code, data: null, detail: "SDK outcome", fix: null }],
           });
         },
+        () => dispatchSdk({ argv: [...argv, "--request-id", SDK_REQUEST_ID] }, id),
       ).catch((error: unknown) => error);
       expect(error).toBeInstanceOf(StepFailure);
       expect(error).toMatchObject({ outcome, ...(status ? { status } : {}) });
@@ -110,12 +110,14 @@ test("lost SDK transport does not invent either dispatch or a no-effect refusal"
     },
   });
   try {
-    const lost = Error("SDK child completion was lost");
     await expect(
-      dispatchSdk({ argv: ["session", "start"] }, id, async () => {
-        throw lost;
-      }),
-    ).rejects.toBe(lost);
+      withFakeSdkCli(
+        async () => {
+          throw Error("SDK child completion was lost");
+        },
+        () => dispatchSdk({ argv: ["session", "start"] }, id),
+      ),
+    ).rejects.toThrow("SDK child completion was lost");
     expect(marked).toBe(0);
   } finally {
     release();
@@ -140,10 +142,13 @@ test.each([
     });
     try {
       await expect(
-        dispatchSdk({ argv: ["session", "start"] }, id, async () => {
-          entered = true;
-          throw Error("Must not enter the SDK");
-        }),
+        withFakeSdkCli(
+          async () => {
+            entered = true;
+            throw Error("Must not enter the SDK");
+          },
+          () => dispatchSdk({ argv: ["session", "start"] }, id),
+        ),
       ).rejects.toMatchObject({ outcome: "refused", status, message: reason });
       expect(entered).toBe(false);
     } finally {
@@ -161,33 +166,35 @@ test("start recovery reads one exact SDK session name and ignores document fence
     expect(args).toEqual(sessionListArgv({ id: "acc-r1" }));
     return JSON.stringify(valid);
   };
-  expect(await namedSdkSession("acc-r1", read)).toMatchObject({
-    case: "controlled-active",
-    id: "acc-r1",
-    process: row.process,
-    receipt: { receiptPath: row.receipt.receiptPath },
-  });
-  valid.result.sessions = [{ ...row, case: "stopped-receipt" }];
-  await expect(namedSdkSession("acc-r1", read)).resolves.toMatchObject({
-    case: "stopped-receipt",
-    receipt: { receiptPath: row.receipt.receiptPath },
-  });
-  for (const sessions of [[row, row], [{ ...row, id: "another" }], [{ ...row, process: {} }]]) {
-    valid.result.sessions = sessions;
-    await expect(namedSdkSession("acc-r1", read)).rejects.toThrow(
+  await withFakeSdkCli(read, async () => {
+    expect(await namedSdkSession("acc-r1")).toMatchObject({
+      case: "controlled-active",
+      id: "acc-r1",
+      process: row.process,
+      receipt: { receiptPath: row.receipt.receiptPath },
+    });
+    valid.result.sessions = [{ ...row, case: "stopped-receipt" }];
+    await expect(namedSdkSession("acc-r1")).resolves.toMatchObject({
+      case: "stopped-receipt",
+      receipt: { receiptPath: row.receipt.receiptPath },
+    });
+    for (const sessions of [[row, row], [{ ...row, id: "another" }], [{ ...row, process: {} }]]) {
+      valid.result.sessions = sessions;
+      await expect(namedSdkSession("acc-r1")).rejects.toThrow(
+        "The SDK does not name one session 'acc-r1'",
+      );
+    }
+    valid.result = null;
+    valid.diagnostics = [
+      { code: "session.row-unreadable", data: null, detail: "read failed", fix: null },
+    ];
+    await expect(namedSdkSession("acc-r1")).rejects.toThrow(
       "The SDK does not name one session 'acc-r1'",
     );
-  }
-  valid.result = null;
-  valid.diagnostics = [
-    { code: "session.row-unreadable", data: null, detail: "read failed", fix: null },
-  ];
-  await expect(namedSdkSession("acc-r1", read)).rejects.toThrow(
-    "The SDK does not name one session 'acc-r1'",
-  );
-  valid.exitCode = 3;
-  valid.diagnostics[0].code = "session.no-match";
-  await expect(namedSdkSession("acc-r1", read)).resolves.toBeNull();
+    valid.exitCode = 3;
+    valid.diagnostics[0].code = "session.no-match";
+    await expect(namedSdkSession("acc-r1")).resolves.toBeNull();
+  });
 });
 
 // K1c: the readable "already has a session" message answers only a start that expected no session row.
@@ -220,17 +227,28 @@ test.each([
       dispatched: async () => {},
     });
     try {
-      const error = await dispatchSdk(
-        {
-          ...input,
-          argv: ["session", "start", "--year", "2025", "--request-id", SDK_REQUEST_ID, "--json"],
-        },
-        id,
-        async () =>
+      const error = await withFakeSdkCli(
+        () =>
           replay("session-start", {
             result: { state: "refused", requestId: id, legs: [] },
             diagnostics: [{ code: "op.stale-expectation", data: null, detail, fix: null }],
           }),
+        () =>
+          dispatchSdk(
+            {
+              ...input,
+              argv: [
+                "session",
+                "start",
+                "--year",
+                "2025",
+                "--request-id",
+                SDK_REQUEST_ID,
+                "--json",
+              ],
+            },
+            id,
+          ),
       ).catch((error: unknown) => error);
       expect(error).toMatchObject({ outcome: "refused" });
       expect((error as Error).message).toBe(

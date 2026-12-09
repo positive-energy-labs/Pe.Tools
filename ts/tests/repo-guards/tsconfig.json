@@ -11,6 +11,7 @@
     "noEmit": true
   },
   "include": [
+    "src/action-authority.guard.test.ts",
     "src/schema-names.guard.test.ts",
     "src/route-closure*.ts",
     "src/route-declaration.guard.test.ts",

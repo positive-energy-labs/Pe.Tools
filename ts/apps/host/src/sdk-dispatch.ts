@@ -1,8 +1,5 @@
-import { runSdkBoundary } from "./sdk-session.ts";
-import { Effect } from "effect";
 import type { DocumentActTarget } from "@pe/agent-contracts";
 import { z } from "zod";
-import { NodeServices } from "@effect/platform-node";
 import { nativeProcessSchema, type ActionStep } from "@pe/agent-contracts";
 import {
   opCancelArgv,
@@ -14,13 +11,10 @@ import {
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
-import { combineTransportEvidence, mintTransportEvidence } from "./native-evidence-seal.ts";
-import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
-import { runPeRevitCli } from "./session-route.ts";
 import { io, refused, StepFailure } from "@pe/host-internal/command-executor";
 import { markDispatched, recordDecodedTerminal, validateDispatch } from "./action-dispatch.ts";
 import type { ActionExecution, StepOptions } from "@pe/host-internal/action-execution";
-import type { SdkReceiptReader } from "./native-receipts.ts";
+import { spawnPeRevit, type SpawnedPeRevitReply, type WireCapture } from "./native-wire.ts";
 
 /** SDK supervisor requests and Revit requests share one UUID, but have different refusal evidence. */
 export const SDK_REQUEST_ID = "<request-id>";
@@ -29,32 +23,12 @@ export type SdkStepInput = {
   readonly argv: readonly string[];
   readonly document?: DocumentActTarget;
 };
-export const readSdk = (
-  args: readonly string[],
-  limit: "2 minutes" | "15 minutes" | AbortSignal = "15 minutes",
-) =>
-  runSdkBoundary(
-    runPeRevitCli(args).pipe(
-      Effect.provide(NodeServices.layer),
-      Effect.timeout(typeof limit === "string" ? limit : "15 minutes"),
-    ),
-    { signal: typeof limit === "string" ? undefined : limit },
-  );
 
-/** The single SDK CLI stdout decoder returning both the parsed envelope and exact wire bytes. */
-export async function sdkWireEnvelope<T, R = unknown>(
-  args: readonly string[],
-  read: SdkReceiptReader = readSdk,
-) {
-  const wire = await read(args);
-  const envelope = parsePeRevitEnvelope<T, R>(wire, args, peRevitLauncher());
-  return { envelope, wire };
-}
-
+/** Spawn `pe-revit` and return its parsed envelope (never accepts caller-supplied bytes or readers). */
 export const sdkEnvelope = async <T, R = unknown>(
   args: readonly string[],
-  read: SdkReceiptReader = readSdk,
-) => (await sdkWireEnvelope<T, R>(args, read)).envelope;
+  limit: "2 minutes" | "15 minutes" | AbortSignal = "15 minutes",
+) => (await spawnPeRevit<T, R>(args, limit)).envelope;
 
 const NOT_DISPATCHED = new Set([
   "op.stale-expectation",
@@ -93,29 +67,28 @@ const namedSessionResult = z.object({
 });
 export type NamedSdkSessionRow = z.infer<typeof namedSessionResult>["sessions"][number];
 
-/** Start recovery reads the exact session row and keeps the raw `session list` wire stdout. */
+/** Start recovery reads the exact session row and keeps the opaque I/O capture for paired sealing. */
 async function readNamedSdkSession(
   id: string,
-  read: SdkReceiptReader,
-): Promise<{ readonly session: NamedSdkSessionRow | null; readonly wire: string }> {
+): Promise<{ readonly session: NamedSdkSessionRow | null; readonly capture: WireCapture }> {
   const args = sessionListArgv({ id });
-  const { envelope, wire } = await sdkWireEnvelope(args, read);
+  const { envelope, capture } = await spawnPeRevit(args);
   if (
     envelope.exitCode === 3 &&
     envelope.diagnostics.length === 1 &&
     envelope.diagnostics[0]?.code === "session.no-match"
   )
-    return { session: null, wire };
+    return { session: null, capture };
   const result = namedSessionResult.safeParse(envelope.result);
   const row = result.data?.sessions[0];
   if (envelope.exitCode !== 0 || envelope.diagnostics.length || !result.success || row?.id !== id)
     throw refused(`The SDK does not name one session '${id}'`);
-  return { session: row, wire };
+  return { session: row, capture };
 }
 
 /** Start recovery has a sealed session name even when the launch has yet to identify a PID. */
-export async function namedSdkSession(id: string, read: SdkReceiptReader) {
-  return (await readNamedSdkSession(id, read)).session;
+export async function namedSdkSession(id: string) {
+  return (await readNamedSdkSession(id)).session;
 }
 
 type SdkClassifiedReply =
@@ -144,16 +117,16 @@ type SdkClassifiedReply =
 
 /**
  * Unified SDK reply classifier for every verb (bootstrap, doc, session).
- * Mints `VerifiedNativeEvidence` strictly from raw CLI stdout when identity matches.
+ * Seals `VerifiedNativeEvidence` strictly through the spawned child process's stdout closure.
  */
 function classifySdkReply(
   input: SdkStepInput,
   args: readonly string[],
   requestId: string,
-  envelope: Awaited<ReturnType<typeof sdkEnvelope<unknown>>>,
-  wire: string,
+  spawned: SpawnedPeRevitReply<unknown>,
   keepEnvelope: boolean,
 ): SdkClassifiedReply {
+  const { envelope, sealForStep } = spawned;
   const result = envelope.result as {
     state?: string;
     requestId?: string | null;
@@ -195,7 +168,7 @@ function classifySdkReply(
         dispatched: true,
       };
     }
-    const wireEvidence = mintTransportEvidence(requestId, "sdk", wire);
+    const wireEvidence = sealForStep(requestId, "sdk");
     if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
       return {
         kind: "terminal-error",
@@ -225,7 +198,7 @@ function classifySdkReply(
       status: 409,
       message: said,
       payload: envelope,
-      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
+      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -278,7 +251,7 @@ function classifySdkReply(
     return {
       kind: "ok",
       value: keepEnvelope ? envelope : envelope.result,
-      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
+      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -289,7 +262,7 @@ function classifySdkReply(
       status: 502,
       message: said,
       payload: result,
-      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
+      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -300,7 +273,7 @@ function classifySdkReply(
       status: 499,
       message: said,
       payload: result,
-      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
+      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -311,7 +284,7 @@ function classifySdkReply(
       status: 409,
       message: said,
       payload: result,
-      wireEvidence: mintTransportEvidence(requestId, "sdk", wire),
+      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -328,17 +301,17 @@ function classifySdkReply(
 export async function dispatchSdk(
   input: SdkStepInput,
   requestId: string,
-  read: SdkReceiptReader = readSdk,
   keepEnvelope = false,
   beforeSend?: () => Promise<void>,
+  limit: "2 minutes" | "15 minutes" = "15 minutes",
 ) {
   const args = input.argv.map((arg) => (arg === SDK_REQUEST_ID ? requestId : arg));
   const invalid = await validateDispatch(requestId);
   if (invalid)
     throw new StepFailure(invalid.message, invalid.kind === "cancelled" ? 499 : 409, "refused");
   if (beforeSend) await beforeSend();
-  const { envelope, wire } = await sdkWireEnvelope<unknown>(args, read);
-  const classified = classifySdkReply(input, args, requestId, envelope, wire, keepEnvelope);
+  const spawned = await spawnPeRevit<unknown>(args, limit);
+  const classified = classifySdkReply(input, args, requestId, spawned, keepEnvelope);
   switch (classified.kind) {
     case "ok":
       await markDispatched(requestId, "sdk");
@@ -371,16 +344,16 @@ export const runSdk = <A = unknown>(
   execution: ActionExecution,
   key: string,
   input: SdkStepInput,
-  read: SdkReceiptReader = readSdk,
   options?: StepOptions<A>,
   keepEnvelope = false,
   beforeSend?: () => Promise<void>,
+  limit: "2 minutes" | "15 minutes" = "15 minutes",
 ) =>
   execution.step(
     "native",
     key,
     input,
-    (id) => io(() => dispatchSdk(input, id, read, keepEnvelope, beforeSend) as Promise<A>),
+    (id) => io(() => dispatchSdk(input, id, keepEnvelope, beforeSend, limit) as Promise<A>),
     options,
   );
 
@@ -396,13 +369,13 @@ type SupervisorResponse = {
  * Settle lost document and supervisor invocations from their durable SDK op receipts.
  * Reading a receipt never re-dispatches the original request.
  */
-export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = readSdk) {
+export async function recoverSdkStep(step: ActionStep) {
   if (step.state === "succeeded" && step.result && typeof step.result === "object")
     return { step, evidence: { recordedNativeOutcome: true } };
   const argv = (step.input as SdkStepInput).argv;
   const supervisor = argv[0] === "session";
   const args = opResultArgv({ requestId: step.id });
-  const { envelope: evidence, wire: opResultWire } = await sdkWireEnvelope<OpRead>(args, read);
+  const { envelope: evidence, sealForStep, sealWithPair } = await spawnPeRevit<OpRead>(args);
   const result = evidence.result;
   if (result.requestId !== step.id) return { step, evidence };
   const intent = {
@@ -412,7 +385,7 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     input: step.input,
     transport: "sdk" as const,
   };
-  const singleWireEvidence = () => mintTransportEvidence(step.id, "sdk", opResultWire);
+  const singleWireEvidence = () => sealForStep(step.id, "sdk");
   const answered = "response" in result && result.response != null;
   const unknownRequest = evidence.diagnostics.some((d) => d.code === "op.unknown-request");
   // The process the SDK recorded running it is gone: it never completes (W2 20). A document op
@@ -425,9 +398,9 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     const named = supervisor && argv[1] === "start" && at > 0 ? argv[at + 1]! : null;
     if (supervisor && !named) return { step, evidence };
     if (named) {
-      const { session: row, wire: sessionListWire } = await readNamedSdkSession(named, read);
+      const { session: row, capture: sessionListCapture } = await readNamedSdkSession(named);
       if (row?.case === "controlled-pending") return { step, evidence };
-      const wireEvidence = combineTransportEvidence(step.id, "sdk", opResultWire, sessionListWire);
+      const wireEvidence = sealWithPair(step.id, "sdk", sessionListCapture);
       if (row?.case === "controlled-active")
         return {
           step: {
@@ -539,9 +512,9 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
  * Cancel a running Instances action through the SDK: its native step id IS the SDK request id.
  * A supervisor op refuses (`op.supervisor-not-cancellable`) and the refusal is the answer.
  */
-export async function cancelSdkStep(requestId: string, read: SdkReceiptReader = readSdk) {
+export async function cancelSdkStep(requestId: string) {
   const args = opCancelArgv({ requestId });
-  const envelope = await sdkEnvelope(args, read);
+  const envelope = await sdkEnvelope(args);
   if (envelope.diagnostics.length)
     throw Error(envelope.diagnostics.map((d: Diagnostic) => `${d.code}: ${d.detail}`).join("; "));
 }

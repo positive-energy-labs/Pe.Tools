@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,8 +21,17 @@ import { crossingOf, ownedSession } from "./callers.ts";
 import { familyExecutors } from "../src/family-actions.ts";
 import { markDispatched } from "../src/action-dispatch.ts";
 import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
-import { sdkSessions } from "./native-receipt-fixture.ts";
 import { commandResources } from "../src/command-reads.ts";
+import { sdkSessions } from "./native-receipt-fixture.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
+
+let releaseFakeSdk: (() => void) | undefined;
+beforeAll(async () => {
+  releaseFakeSdk = await installFakeSdkCli(sdkSessions);
+});
+afterAll(() => {
+  releaseFakeSdk?.();
+});
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -334,12 +343,11 @@ async function makeReadToPlanHarness() {
     workspace,
     marks,
     families: reader,
-    sdk: sdkSessions,
   });
   journal.bindCommands({
     ...commandResources(
       bridge,
-      { workspace, marks, sdk: sdkSessions },
+      { workspace, marks },
       async (id) => (await journal.list(undefined, id))[0],
     ),
     resolve: (key) => {

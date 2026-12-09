@@ -1,11 +1,7 @@
 import { sameOpenFence, type DocumentActTarget, type DocumentKey } from "@pe/agent-contracts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
-import {
-  readOriginalProcess,
-  type NativeProcess,
-  type SdkReceiptReader,
-} from "./native-receipts.ts";
+import { readOriginalProcess, type NativeProcess } from "./native-receipts.ts";
 import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 
 type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
@@ -71,18 +67,11 @@ export async function lifetime(
   bridge: RevitBridge["Service"],
   target: DocumentSelection,
   requiredKind: boolean | "project",
-  deps: { sdk?: SdkReceiptReader },
 ) {
-  const session = await runSdkBoundary(
-    sdkSession(bridge, await documentScope(bridge, target), deps.sdk),
-  );
+  const session = await runSdkBoundary(sdkSession(bridge, await documentScope(bridge, target)));
   await currentDocument(bridge, target, requiredKind);
   if (!session.processId || session.processStartUtcUnixMs == null)
     throw refused("Original process identity unavailable");
-  const process = await readOriginalProcess(
-    session.processId,
-    session.processStartUtcUnixMs,
-    deps.sdk,
-  );
+  const process = await readOriginalProcess(session.processId, session.processStartUtcUnixMs);
   return { session: await currentDocument(bridge, target, requiredKind, process), process };
 }

@@ -3,6 +3,7 @@ import { actionReceiptSchema, actionStepSchema, type Touched } from "@pe/agent-c
 import { readNativeReceipt } from "../src/native-receipts.ts";
 import { buildRuns } from "../src/runs.ts";
 import { originalProcess, sdkEnvelope } from "./native-receipt-fixture.ts";
+import { withFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 const lost = {
   id: "capture-step",
@@ -46,10 +47,8 @@ test.each(
               evidence: { documentKey: "model", revision: 4, capture: "focus" },
             },
       });
-    const recovered = await readNativeReceipt(
-      actionStepSchema.parse({ ...lost, transport }),
-      originalProcess,
-      read,
+    const recovered = await withFakeSdkCli(read, () =>
+      readNativeReceipt(actionStepSchema.parse({ ...lost, transport }), originalProcess),
     );
     expect(recovered.step).toMatchObject({
       transport,
@@ -156,14 +155,17 @@ test("recovered restored capture is quiet; a bare payload cannot prove restorati
       response,
     });
   expect(
-    (await readNativeReceipt(lost, originalProcess, read({ image: "untrusted" }))).step,
+    (
+      await withFakeSdkCli(read({ image: "untrusted" }), () =>
+        readNativeReceipt(lost, originalProcess),
+      )
+    ).step,
   ).toEqual(lost);
   expect(
     (
-      await readNativeReceipt(
-        lost,
-        originalProcess,
+      await withFakeSdkCli(
         read({ payload: null, touched: { kind: "restored", views: [view] } }),
+        () => readNativeReceipt(lost, originalProcess),
       )
     ).step,
   ).toMatchObject({

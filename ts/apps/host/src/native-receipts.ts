@@ -19,23 +19,25 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import type { ActionStep } from "@pe/agent-contracts";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
-import { combineTransportEvidence, mintTransportEvidence } from "./native-evidence-seal.ts";
-import { readSdk, runSdkBoundary } from "./sdk-session.ts";
-import { sdkWireEnvelope } from "./sdk-dispatch.ts";
+import {
+  fetchBridgeOp,
+  spawnPeRevit,
+  type SpawnedPeRevitReply,
+  type WireCapture,
+} from "./native-wire.ts";
+import { runSdkBoundary } from "./sdk-session.ts";
 import { SdkBridgeDiscovery } from "./sdk-bridge-discovery.ts";
 import {
   decodeSdkTerminal,
   isUnresolvedSdkFrame,
   matchingSdkFrame,
-  sdkBridgeOp,
   sdkFailureStatus,
   sdkNotDispatched,
   sdkOpFrame,
   sdkOpPath,
-} from "./sdk-bridge-transport.ts";
+} from "./sdk-bridge-frame.ts";
 
 export type { NativeProcess } from "@pe/agent-contracts";
-export type SdkReceiptReader = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
 
 const sdkVerdictSchema = z.enum(OP_RESULT_STATES);
 const terminalVerdictSchema = z.enum(BridgeWireVerdictsTerminal);
@@ -60,7 +62,7 @@ async function recoverBridgeObservation(
   step: ActionStep,
   original: NativeProcess,
   raw: unknown,
-  opResultWire: string,
+  spawned: SpawnedPeRevitReply<OpReceiptResponseResult | OpReceiptResult | OpStateResult>,
 ) {
   const decoded = nativeObservation.safeParse(raw);
   if (!decoded.success) return null;
@@ -88,7 +90,7 @@ async function recoverBridgeObservation(
   if (saved.terminal !== "recorded") return unresolved("The SDK still owes a terminal receipt");
   const response = sdkOpFrame.safeParse(saved.response.value).data;
   let frame = response && matchingSdkFrame(response, step.id, step.key);
-  let liveWire: Uint8Array | undefined;
+  let liveCapture: WireCapture | undefined;
   // beta.239 op result reads the immutable original attempt. Its live GET attaches the eventual
   // receipt. Re-resolve only the exact original process, with the SDK's full-precision start time.
   if (
@@ -106,14 +108,14 @@ async function recoverBridgeObservation(
             session.processStartUtc === original.processStartUtc,
         );
         if (!endpoint) return undefined;
-        return yield* sdkBridgeOp(endpoint, sdkOpPath(step.id));
+        return yield* fetchBridgeOp(endpoint, sdkOpPath(step.id));
       }).pipe(Effect.orElseSucceed(() => undefined)),
     );
     if (live && live.frame.verdict === frame.verdict && live.frame.code === frame.code) {
       const matched = matchingSdkFrame(live.frame, step.id, step.key);
       if (matched) {
         frame = matched;
-        liveWire = live.raw;
+        liveCapture = live.capture;
       }
     }
   }
@@ -149,9 +151,9 @@ async function recoverBridgeObservation(
       observation: fact,
     };
   const wireEvidence =
-    liveWire !== undefined
-      ? combineTransportEvidence(step.id, "bridge", opResultWire, liveWire)
-      : mintTransportEvidence(step.id, "bridge", opResultWire);
+    liveCapture !== undefined
+      ? spawned.sealWithPair(step.id, "bridge", liveCapture, step.key)
+      : spawned.sealForStep(step.id, "bridge");
   if (frame.verdict === "ok")
     return {
       step: { ...intent, state: "succeeded" as const, result: frame.result ?? null },
@@ -202,9 +204,9 @@ const originalProcessResult = z.object({
 export async function readOriginalProcess(
   pid: number,
   start: number | string,
-  read: SdkReceiptReader = readSdk,
+  signal?: AbortSignal,
 ): Promise<NativeProcess> {
-  const { envelope } = await sdkWireEnvelope<unknown>(sessionListArgv({ pid }), read);
+  const { envelope } = await spawnPeRevit<unknown>(sessionListArgv({ pid }), signal ?? "2 minutes");
   if (envelope.diagnostics.length) throw Error("SDK process identity read reported diagnostics");
   const result = originalProcessResult.safeParse(envelope.result);
   const process = result.data?.sessions[0].process;
@@ -241,7 +243,6 @@ export type Successor = {
 export async function readNativeReceipt(
   step: ActionStep,
   original: NativeProcess,
-  read: SdkReceiptReader = readSdk,
   successor?: Successor,
 ): Promise<{
   step: ActionStep;
@@ -250,11 +251,13 @@ export async function readNativeReceipt(
   observation: Extract<ReceiptFact, { kind: "native" }>;
 }> {
   const args = nativeReceiptArgs(step.id, original, step.key);
-  const { envelope: evidence, wire: opResultWire } = await sdkWireEnvelope<
-    OpReceiptResponseResult | OpReceiptResult | OpStateResult
-  >(args, read);
+  const spawned = await spawnPeRevit<OpReceiptResponseResult | OpReceiptResult | OpStateResult>(
+    args,
+    "2 minutes",
+  );
+  const { envelope: evidence } = spawned;
   const result = evidence.result;
-  const originalAttempt = await recoverBridgeObservation(step, original, result, opResultWire);
+  const originalAttempt = await recoverBridgeObservation(step, original, result, spawned);
   if (originalAttempt) return originalAttempt;
   const receipt = receiptSchema.safeParse("receipt" in result ? result.receipt : undefined);
   const matches =
@@ -275,7 +278,7 @@ export async function readNativeReceipt(
   };
   const unchanged = () => ({ step, evidence, observation });
   const wireTransport = step.transport === "sdk" ? "sdk" : "bridge";
-  const singleWireEvidence = () => mintTransportEvidence(step.id, wireTransport, opResultWire);
+  const singleWireEvidence = () => spawned.sealForStep(step.id, wireTransport);
   const intent = {
     id: step.id,
     key: step.key,

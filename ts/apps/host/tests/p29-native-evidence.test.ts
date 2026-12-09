@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { and, eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { canonicalRouteInput, persistedReceiptSchema, type Receipt } from "@pe/agent-contracts";
 import {
@@ -22,7 +22,7 @@ import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { ActionJournal } from "../src/action-journal.ts";
 import { journalRows, writeJournal } from "../src/journal-rows.ts";
-import { verifiedEvidenceSha } from "../src/native-evidence-seal.ts";
+import { verifiedEvidenceSha } from "../src/native-wire.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import {
   followSdkOp,
@@ -34,7 +34,13 @@ import * as bridgeTransportModule from "../src/sdk-bridge-transport.ts";
 import { recoverSdkStep, runSdk, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { settle } from "./effect-test.ts";
 import { replay } from "./sdk-replay.ts";
+import { withFakeSdkCli } from "./sdk-cli-fixture.ts";
 import { peDbFixture } from "./storage.ts";
+
+vi.mock("../src/host-ownership.ts", async (original) => ({
+  ...(await original<typeof import("../src/host-ownership.ts")>()),
+  hostRevitState: { kind: "machine" as const },
+}));
 
 const human = { kind: "human", via: "local" } as const;
 const { command: commandTable, opAttempt } = peDbSchema;
@@ -98,88 +104,78 @@ const simpleDef = {
 
 test("C1: live SDK success (session start / doc save / bootstrap) commits evidence_sha=sha(rawStdout)", async () => {
   const rawByKey = new Map<string, string>();
+  let currentKey = "";
   const f = await withJournal("p29-c1-", (key) =>
     command(simpleDef, z.null(), {
       bind: async () => ({ effects: [] }),
       run: (_ctx, execution) => {
+        currentKey = key;
         if (key === "c1.session-start") {
-          return runSdk(
-            execution,
-            "instances.start",
-            {
-              argv: [
-                "session",
-                "start",
-                "--id",
-                "acc-r1",
-                "--request-id",
-                SDK_REQUEST_ID,
-                "--json",
-              ],
-            },
-            async (args) => {
-              const reqId = args[args.indexOf("--request-id") + 1]!;
-              const raw = replay("session-start", { result: { state: "ok", requestId: reqId } });
-              rawByKey.set(key, raw);
-              return raw;
-            },
-          );
+          return runSdk(execution, "instances.start", {
+            argv: ["session", "start", "--id", "acc-r1", "--request-id", SDK_REQUEST_ID, "--json"],
+          });
         }
         if (key === "c1.doc-save") {
-          return runSdk(
-            execution,
-            "doc.save",
-            { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-            async (args) => {
-              const reqId = args[args.indexOf("--request-id") + 1]!;
-              const raw = replay("doc-save", { result: { state: "ok", requestId: reqId } });
-              rawByKey.set(key, raw);
-              return raw;
-            },
-          );
+          return runSdk(execution, "doc.save", {
+            argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"],
+          });
         }
-        return runSdk(
-          execution,
-          "machine.bootstrap.install",
-          { argv: bootstrapInstallArgv({ year: "2025" }) },
-          async () => {
-            const raw = replay(
-              "bootstrap-verify",
-              {
-                result: {
-                  verb: "install",
-                  years: [2025],
-                  ok: true,
-                  actions: [{ year: 2025, op: "install", status: "ok", dest: "C:/addins/2025/b" }],
-                },
-                exitCode: 0,
-              },
-              "missing",
-            );
-            rawByKey.set(key, raw);
-            return raw;
-          },
-        );
+        return runSdk(execution, "machine.bootstrap.install", {
+          argv: bootstrapInstallArgv({ year: "2025" }),
+        });
       },
     }),
   );
   try {
-    for (const key of ["c1.session-start", "c1.doc-save", "c1.bootstrap"] as const) {
-      await f.journal.invoke(
-        { id: key, key, target: { kind: "host" }, input: {} },
-        { caller: human, basis: null },
-      );
-      const settled = await f.journal.wait(key);
-      expect(settled.state, key).toBe("succeeded");
-      expect(settled.steps[0]).not.toHaveProperty("sdkEnvelope");
-      const raw = rawByKey.get(key)!;
-      expect(f.commandRow(key)?.state, key).toBe("succeeded");
-      expect(f.attemptRow(key), key).toMatchObject({
-        state: "succeeded",
-        dispatchedMs: expect.any(Number),
-        evidenceSha: sha256WireBytes(raw),
-      });
-    }
+    await withFakeSdkCli(
+      (args) => {
+        if (args[0] === "session" && args[1] === "start") {
+          const reqId = args[args.indexOf("--request-id") + 1]!;
+          const raw = replay("session-start", { result: { state: "ok", requestId: reqId } });
+          rawByKey.set(currentKey, raw);
+          return raw;
+        }
+        if (args[0] === "doc" && args[1] === "save") {
+          const reqId = args[args.indexOf("--request-id") + 1]!;
+          const raw = replay("doc-save", { result: { state: "ok", requestId: reqId } });
+          rawByKey.set(currentKey, raw);
+          return raw;
+        }
+        const raw = replay(
+          "bootstrap-verify",
+          {
+            result: {
+              verb: "install",
+              years: [2025],
+              ok: true,
+              actions: [{ year: 2025, op: "install", status: "ok", dest: "C:/addins/2025/b" }],
+            },
+            exitCode: 0,
+          },
+          "missing",
+        );
+        rawByKey.set(currentKey, raw);
+        return raw;
+      },
+      async () => {
+        for (const key of ["c1.session-start", "c1.doc-save", "c1.bootstrap"] as const) {
+          await f.journal.invoke(
+            { id: key, key, target: { kind: "host" }, input: {} },
+            { caller: human, basis: null },
+          );
+          const settled = await f.journal.wait(key);
+          expect(settled.state, key).toBe("succeeded");
+          expect(settled.steps[0]).not.toHaveProperty("sdkEnvelope");
+          const raw = rawByKey.get(key)!;
+          expect(f.commandRow(key)?.state, key).toBe("succeeded");
+          expect(f.attemptRow(key), key).toMatchObject({
+            state: "succeeded",
+            dispatchedMs: expect.any(Number),
+            evidenceSha: sha256WireBytes(raw),
+          });
+        }
+      },
+    );
   } finally {
     await f.dispose();
   }
@@ -187,123 +183,32 @@ test("C1: live SDK success (session start / doc save / bootstrap) commits eviden
 
 test("C2: live SDK terminals (session failed, session refused with legs, doc failed/cancelled, bootstrap ok:false, options.check throw) commit failed|cancelled with sha(rawStdout)", async () => {
   const rawById = new Map<string, string>();
+  let currentCase = "";
   const f = await withJournal("p29-c2-", (key) =>
     command(simpleDef, z.null(), {
       bind: async () => ({ effects: [] }),
       run: (_ctx, execution) => {
+        currentCase = key;
         switch (key) {
           case "c2a.session-failed":
-            return runSdk(
-              execution,
-              "instances.stop",
-              { argv: ["session", "stop", "--request-id", SDK_REQUEST_ID, "--json"] },
-              async (args) => {
-                const reqId = args[args.indexOf("--request-id") + 1]!;
-                const raw = replay("session-stop", {
-                  result: { state: "failed", requestId: reqId, legs: [] },
-                  diagnostics: [
-                    { code: "op.failed", data: null, detail: "stop failed", fix: null },
-                  ],
-                  exitCode: 3,
-                });
-                rawById.set(key, raw);
-                return raw;
-              },
-            );
           case "c2b.session-refused-legs":
-            return runSdk(
-              execution,
-              "instances.stop",
-              { argv: ["session", "stop", "--request-id", SDK_REQUEST_ID, "--json"] },
-              async (args) => {
-                const reqId = args[args.indexOf("--request-id") + 1]!;
-                const raw = replay("session-stop", {
-                  result: {
-                    state: "refused",
-                    requestId: reqId,
-                    legs: [
-                      {
-                        name: "stop",
-                        status: "ok",
-                        detail: null,
-                        observedAtUtc: "2026-12-09T00:00:00Z",
-                      },
-                    ],
-                  },
-                  diagnostics: [
-                    {
-                      code: "op.stale-expectation",
-                      data: null,
-                      detail: "refused after leg",
-                      fix: null,
-                    },
-                  ],
-                  exitCode: 3,
-                });
-                rawById.set(key, raw);
-                return raw;
-              },
-            );
+            return runSdk(execution, "instances.stop", {
+              argv: ["session", "stop", "--request-id", SDK_REQUEST_ID, "--json"],
+            });
           case "c2c.doc-failed":
-            return runSdk(
-              execution,
-              "doc.save",
-              { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-              async (args) => {
-                const reqId = args[args.indexOf("--request-id") + 1]!;
-                const raw = replay("doc-save", {
-                  result: { state: "failed", requestId: reqId },
-                  diagnostics: [{ code: "op.failed", data: null, detail: "doc failed", fix: null }],
-                  exitCode: 3,
-                });
-                rawById.set(key, raw);
-                return raw;
-              },
-            );
           case "c2c.doc-cancelled":
-            return runSdk(
-              execution,
-              "doc.save",
-              { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-              async (args) => {
-                const reqId = args[args.indexOf("--request-id") + 1]!;
-                const raw = replay("doc-save", {
-                  result: { state: "cancelled", requestId: reqId },
-                  diagnostics: [
-                    { code: "op.cancelled", data: null, detail: "doc cancelled", fix: null },
-                  ],
-                  exitCode: 3,
-                });
-                rawById.set(key, raw);
-                return raw;
-              },
-            );
+            return runSdk(execution, "doc.save", {
+              argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"],
+            });
           case "c2d.bootstrap-fail":
-            return runSdk(
-              execution,
-              "machine.bootstrap.verify",
-              { argv: bootstrapVerifyArgv({ year: "2025" }) },
-              async () => {
-                const raw = replay(
-                  "bootstrap-verify",
-                  { result: { ok: false }, exitCode: 3 },
-                  "missing",
-                );
-                rawById.set(key, raw);
-                return raw;
-              },
-            );
+            return runSdk(execution, "machine.bootstrap.verify", {
+              argv: bootstrapVerifyArgv({ year: "2025" }),
+            });
           case "c2e.check-throws-unknown":
             return runSdk(
               execution,
               "doc.save",
               { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-              async (args) => {
-                const reqId = args[args.indexOf("--request-id") + 1]!;
-                const raw = replay("doc-save", { result: { state: "ok", requestId: reqId } });
-                rawById.set(key, raw);
-                return raw;
-              },
               {
                 check: () => {
                   throw new StepFailure("post-reply check rejected the SDK result", 503, "unknown");
@@ -315,12 +220,6 @@ test("C2: live SDK terminals (session failed, session refused with legs, doc fai
               execution,
               "doc.save",
               { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-              async (args) => {
-                const reqId = args[args.indexOf("--request-id") + 1]!;
-                const raw = replay("doc-save", { result: { state: "ok", requestId: reqId } });
-                rawById.set(key, raw);
-                return raw;
-              },
               {
                 check: () => {
                   throw Error("post-reply check rejected the SDK result");
@@ -332,103 +231,166 @@ test("C2: live SDK terminals (session failed, session refused with legs, doc fai
     }),
   );
   try {
-    const cases = [
-      ["c2a.session-failed", "failed"],
-      ["c2b.session-refused-legs", "failed"],
-      ["c2c.doc-failed", "failed"],
-      ["c2c.doc-cancelled", "cancelled"],
-      ["c2d.bootstrap-fail", "failed"],
-      ["c2e.check-throws", "failed"],
-      ["c2e.check-throws-unknown", "failed"],
-    ] as const;
-    for (const [id, expectedAttemptState] of cases) {
-      await f.journal.invoke(
-        { id, key: id, target: { kind: "host" }, input: {} },
-        { caller: human, basis: null },
-      );
-      const settled = await f.journal.wait(id);
-      expect(settled.state, id).not.toBe("unknown");
-      expect(settled.steps[0]?.state, id).toBe(expectedAttemptState);
-      const raw = rawById.get(id)!;
-      expect(f.attemptRow(id), id).toMatchObject({
-        state: expectedAttemptState,
-        dispatchedMs: expect.any(Number),
-        evidenceSha: sha256WireBytes(raw),
-      });
-    }
+    await withFakeSdkCli(
+      (args) => {
+        const reqId = args.includes("--request-id")
+          ? args[args.indexOf("--request-id") + 1]!
+          : null;
+        let raw: string;
+        switch (currentCase) {
+          case "c2a.session-failed":
+            raw = replay("session-stop", {
+              result: { state: "failed", requestId: reqId, legs: [] },
+              diagnostics: [{ code: "op.failed", data: null, detail: "stop failed", fix: null }],
+              exitCode: 3,
+            });
+            break;
+          case "c2b.session-refused-legs":
+            raw = replay("session-stop", {
+              result: {
+                state: "refused",
+                requestId: reqId,
+                legs: [
+                  {
+                    name: "stop",
+                    status: "ok",
+                    detail: null,
+                    observedAtUtc: "2026-12-09T00:00:00Z",
+                  },
+                ],
+              },
+              diagnostics: [
+                {
+                  code: "op.stale-expectation",
+                  data: null,
+                  detail: "refused after leg",
+                  fix: null,
+                },
+              ],
+              exitCode: 3,
+            });
+            break;
+          case "c2c.doc-failed":
+            raw = replay("doc-save", {
+              result: { state: "failed", requestId: reqId },
+              diagnostics: [{ code: "op.failed", data: null, detail: "doc failed", fix: null }],
+              exitCode: 3,
+            });
+            break;
+          case "c2c.doc-cancelled":
+            raw = replay("doc-save", {
+              result: { state: "cancelled", requestId: reqId },
+              diagnostics: [
+                { code: "op.cancelled", data: null, detail: "doc cancelled", fix: null },
+              ],
+              exitCode: 3,
+            });
+            break;
+          case "c2d.bootstrap-fail":
+            raw = replay("bootstrap-verify", { result: { ok: false }, exitCode: 3 }, "missing");
+            break;
+          default:
+            raw = replay("doc-save", { result: { state: "ok", requestId: reqId } });
+            break;
+        }
+        rawById.set(currentCase, raw);
+        return raw;
+      },
+      async () => {
+        const cases = [
+          ["c2a.session-failed", "failed"],
+          ["c2b.session-refused-legs", "failed"],
+          ["c2c.doc-failed", "failed"],
+          ["c2c.doc-cancelled", "cancelled"],
+          ["c2d.bootstrap-fail", "failed"],
+          ["c2e.check-throws", "failed"],
+          ["c2e.check-throws-unknown", "failed"],
+        ] as const;
+        for (const [id, expectedAttemptState] of cases) {
+          await f.journal.invoke(
+            { id, key: id, target: { kind: "host" }, input: {} },
+            { caller: human, basis: null },
+          );
+          const settled = await f.journal.wait(id);
+          expect(settled.state, id).not.toBe("unknown");
+          expect(settled.steps[0]?.state, id).toBe(expectedAttemptState);
+          const raw = rawById.get(id)!;
+          expect(f.attemptRow(id), id).toMatchObject({
+            state: expectedAttemptState,
+            dispatchedMs: expect.any(Number),
+            evidenceSha: sha256WireBytes(raw),
+          });
+        }
+      },
+    );
   } finally {
     await f.dispose();
   }
 });
 
 test("C3: wrong or null requestId settles unknown/open with NULL evidence; pre-dispatch refusal with legs:[] settles refused with NULL dispatched_ms & NULL evidence", async () => {
+  let currentCase = "";
   const f = await withJournal("p29-c3-", (key) =>
     command(simpleDef, z.null(), {
       bind: async () => ({ effects: [] }),
       run: (_ctx, execution) => {
-        if (key === "c3a.wrong-id") {
-          return runSdk(
-            execution,
-            "doc.save",
-            { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-            async () => replay("doc-save", { result: { state: "ok", requestId: "wrong-id" } }),
-          );
+        currentCase = key;
+        if (key === "c3a.wrong-id" || key === "c3a.null-id") {
+          return runSdk(execution, "doc.save", {
+            argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"],
+          });
         }
-        if (key === "c3a.null-id") {
-          return runSdk(
-            execution,
-            "doc.save",
-            { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-            async () => replay("doc-save", { result: { state: "ok", requestId: null } }),
-          );
-        }
-        return runSdk(
-          execution,
-          "instances.start",
-          {
-            expectSession: "absent",
-            argv: ["session", "start", "--year", "2025", "--request-id", SDK_REQUEST_ID, "--json"],
-          },
-          async (args) => {
-            const reqId = args[args.indexOf("--request-id") + 1]!;
-            return replay("session-start", {
-              result: { state: "refused", requestId: reqId, legs: [] },
-              diagnostics: [
-                { code: "op.stale-expectation", data: null, detail: "session exists", fix: null },
-              ],
-              exitCode: 3,
-            });
-          },
-        );
+        return runSdk(execution, "instances.start", {
+          expectSession: "absent",
+          argv: ["session", "start", "--year", "2025", "--request-id", SDK_REQUEST_ID, "--json"],
+        });
       },
     }),
   );
   try {
-    for (const id of ["c3a.wrong-id", "c3a.null-id"] as const) {
-      await f.journal.invoke(
-        { id, key: id, target: { kind: "host" }, input: {} },
-        { caller: human, basis: null },
-      );
-      const settled = await f.journal.wait(id);
-      expect(settled.state, id).toBe("unknown");
-      expect(f.commandRow(id)?.state, id).toBe("unknown");
-      const attempt = f.attemptRow(id);
-      expect(["open", "unknown"]).toContain(attempt?.state);
-      expect(attempt?.evidenceSha, id).toBeNull();
-    }
+    await withFakeSdkCli(
+      (args) => {
+        if (currentCase === "c3a.wrong-id")
+          return replay("doc-save", { result: { state: "ok", requestId: "wrong-id" } });
+        if (currentCase === "c3a.null-id")
+          return replay("doc-save", { result: { state: "ok", requestId: null } });
+        const reqId = args[args.indexOf("--request-id") + 1]!;
+        return replay("session-start", {
+          result: { state: "refused", requestId: reqId, legs: [] },
+          diagnostics: [
+            { code: "op.stale-expectation", data: null, detail: "session exists", fix: null },
+          ],
+          exitCode: 3,
+        });
+      },
+      async () => {
+        for (const id of ["c3a.wrong-id", "c3a.null-id"] as const) {
+          await f.journal.invoke(
+            { id, key: id, target: { kind: "host" }, input: {} },
+            { caller: human, basis: null },
+          );
+          const settled = await f.journal.wait(id);
+          expect(settled.state, id).toBe("unknown");
+          expect(f.commandRow(id)?.state, id).toBe("unknown");
+          const attempt = f.attemptRow(id);
+          expect(["open", "unknown"]).toContain(attempt?.state);
+          expect(attempt?.evidenceSha, id).toBeNull();
+        }
 
-    await f.journal.invoke(
-      { id: "c3b.refused", key: "c3b.refused", target: { kind: "host" }, input: {} },
-      { caller: human, basis: null },
+        await f.journal.invoke(
+          { id: "c3b.refused", key: "c3b.refused", target: { kind: "host" }, input: {} },
+          { caller: human, basis: null },
+        );
+        const refused = await f.journal.wait("c3b.refused");
+        expect(refused).toMatchObject({ state: "failed", notDispatched: true });
+        expect(f.commandRow("c3b.refused")?.state).toBe("refused");
+        expect(f.attemptRow("c3b.refused")).toMatchObject({
+          state: "refused",
+          dispatchedMs: null,
+          evidenceSha: null,
+        });
+      },
     );
-    const refused = await f.journal.wait("c3b.refused");
-    expect(refused).toMatchObject({ state: "failed", notDispatched: true });
-    expect(f.commandRow("c3b.refused")?.state).toBe("refused");
-    expect(f.attemptRow("c3b.refused")).toMatchObject({
-      state: "refused",
-      dispatchedMs: null,
-      evidenceSha: null,
-    });
   } finally {
     await f.dispose();
   }
@@ -734,11 +696,14 @@ test("C6: start-recovery hashes pair(rawOpResult, rawSessionList) for both contr
                 exitCode: 3,
               });
         wires.set(step.id, { op: opWire, list: listWire });
-        return recoverSdkStep(step, async (args) => {
-          if (args[0] === "op") return opWire;
-          expect(args).toEqual(sessionListArgv({ id: "acc-r1" }));
-          return listWire;
-        });
+        return withFakeSdkCli(
+          (args) => {
+            if (args[0] === "op") return opWire;
+            expect(args).toEqual(sessionListArgv({ id: "acc-r1" }));
+            return listWire;
+          },
+          () => recoverSdkStep(step),
+        );
       },
     }),
   );
@@ -1004,7 +969,7 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
           .from(opAttempt)
           .where(and(eq(opAttempt.commandId, "hist-2step"), eq(opAttempt.id, "hist-2step-native")))
           .get()?.evidenceSha ?? null;
-      expect(step1EvidenceAfterUpgrade).toMatch(/^[0-9a-f]{64}$/);
+      expect(step1EvidenceAfterUpgrade).toBe(oldStep1Sha);
 
       // journalRows returns stored outcomes, NEVER unknown/503:
       const byId = new Map(
@@ -1088,11 +1053,10 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
   }
 });
 
-test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle to a new terminal without a wire token", async () => {
+test("P58: pre-existing open attempt with NULL evidence cannot settle to a terminal state without a wire token", async () => {
   const dir = await mkdtemp(join(tmpdir(), "p29-p58-legacy-open-"));
   const dbPath = join(dir, "pe.db");
   const preEpoch = "pre-slice-p58-epoch";
-  const expectedLegacyDigest = "954e69e2a056d6e992c1d8642b44f7f765dc5e6d0925d3260afecbee068b0ffb";
   const openStepBase = {
     id: "legacy-open-step",
     key: "fans.apply",
@@ -1158,15 +1122,15 @@ test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle
   raw
     .prepare(
       `INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
-       VALUES ('legacy-open-cmd', 'legacy-open-step', 0, 'native', 'fans.apply', 'pre-slice-incarnation', 'open', 1005, ?)`,
+       VALUES ('legacy-open-cmd', 'legacy-open-step', 0, 'native', 'fans.apply', 'pre-slice-incarnation', 'open', 1005, NULL)`,
     )
-    .run("1".repeat(64));
+    .run();
   raw.close();
 
   const db = openPeDb(dbPath);
   try {
     expect(db.admission()).toEqual({ open: true });
-    // Restored 0003 recomputes the legacy receipt-JSON digest onto this open attempt.
+    // Collapsed 0002 migration never synthesizes or overwrites evidence on pre-existing rows.
     expect(
       db.db
         .select({ state: opAttempt.state, evidenceSha: opAttempt.evidenceSha })
@@ -1175,12 +1139,12 @@ test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle
           and(eq(opAttempt.commandId, "legacy-open-cmd"), eq(opAttempt.id, "legacy-open-step")),
         )
         .get(),
-    ).toEqual({ state: "open", evidenceSha: expectedLegacyDigest });
+    ).toEqual({ state: "open", evidenceSha: null });
 
-    for (const terminalState of ["succeeded", "failed"] as const) {
+    for (const terminalState of ["succeeded", "failed", "cancelled"] as const) {
       const terminalReceipt = {
         schema: 1 as const,
-        id: uuid(terminalState === "succeeded" ? 802 : 803),
+        id: uuid(terminalState === "succeeded" ? 802 : terminalState === "failed" ? 803 : 804),
         revision: 2,
         at: "2026-12-09T00:00:00Z",
         stamp: null,
@@ -1192,7 +1156,9 @@ test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle
             key: "fans.apply",
             ...(terminalState === "succeeded"
               ? { state: "succeeded" as const, result: { applied: true } }
-              : { state: "failed" as const, error: "forged fail", status: 502 }),
+              : terminalState === "failed"
+                ? { state: "failed" as const, error: "forged fail", status: 502 }
+                : { state: "cancelled" as const, error: "forged cancel", status: 499 }),
             caller: human,
             basis: null,
             effects: [],
@@ -1207,12 +1173,19 @@ test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle
                     state: "succeeded" as const,
                     result: { applied: true },
                   }
-                : {
-                    ...openStepBase,
-                    state: "failed" as const,
-                    error: "forged fail",
-                    status: 502,
-                  },
+                : terminalState === "failed"
+                  ? {
+                      ...openStepBase,
+                      state: "failed" as const,
+                      error: "forged fail",
+                      status: 502,
+                    }
+                  : {
+                      ...openStepBase,
+                      state: "cancelled" as const,
+                      error: "forged cancel",
+                      status: 499,
+                    },
             ],
             prepared: { state: "ready" as const, value: null },
             recovery: [],
@@ -1231,7 +1204,7 @@ test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle
         }),
         terminalState,
       ).rejects.toThrow(
-        /op_attempt_native_evidence|CHECK constraint failed:.*evidence_sha IS NOT NULL/,
+        /op_attempt_native_evidence|op_attempt_native_cancelled_evidence|CHECK constraint failed:.*evidence_sha IS NOT NULL/,
       );
 
       // Both op_attempt and command remain unchanged after the aborted transition.
@@ -1244,7 +1217,7 @@ test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle
           )
           .get(),
         terminalState,
-      ).toEqual({ state: "open", evidenceSha: expectedLegacyDigest });
+      ).toEqual({ state: "open", evidenceSha: null });
       expect(
         db.db
           .select({ state: commandTable.state })

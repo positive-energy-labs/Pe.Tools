@@ -275,7 +275,7 @@ export function commandRegistry(
 ): CommandRegistry {
   const implementations: Record<string, CommandExecutor> = {
     "work.start": workStartExecutor(deps.workspace),
-    "machine.bootstrap": bootstrapExecutor(deps.sdk),
+    "machine.bootstrap": bootstrapExecutor(),
     "page.publish": pagePublicationExecutor(
       // Every home's Pages, read at publish time: a Page is published where its folder is.
       productPagesRoots,
@@ -293,7 +293,7 @@ export function commandRegistry(
     ...deps,
     ...offer,
     runPods: (effect, options) => runPods(deps, effect, options),
-    projectLifetime: async (target) => (await lifetime(bridge, target, "project", deps)).process,
+    projectLifetime: async (target) => (await lifetime(bridge, target, "project")).process,
   });
   for (const group of [
     familyExecutors(offer.captures, bridge, deps),
@@ -313,7 +313,7 @@ export function commandRegistry(
     // A host file or publication step has no native receipt to read; it keeps its recorded state.
     if (step.kind !== "native") return { step, evidence: { reason: "No native step" } };
     if (!step.process) throw Error("No exact native process was captured for this step");
-    return readNativeReceipt(step, step.process, deps.sdk);
+    return readNativeReceipt(step, step.process);
   };
   // `cancelled: false` says only that Revit holds no in-flight request by this id (done, or not yet
   // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
@@ -407,7 +407,7 @@ export function commandRegistry(
     const declared = Object.hasOwn(implementations, key) ? implementations[key] : undefined;
     if (declared) return declared;
     if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
-    const executor = gatewayExecutor(key, bridge, local, deps.pictures!, deps.sdk);
+    const executor = gatewayExecutor(key, bridge, local, deps.pictures!);
     if (!linkedCatalog().entries.get(key)?.internal)
       return (implementations[key] = complete(executor, key));
     // A private leaf borrows only the catalog owner that actually submitted this admission.

@@ -127,7 +127,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import { PeSqliteError, type PeDb } from "@pe/host-internal/sqlite";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
-import { verifiedEvidenceSha } from "./native-evidence-seal.ts";
+import { verifiedEvidenceSha } from "./native-wire.ts";
 import { journalRows, writeJournal, pruneJournal } from "./journal-rows.ts";
 
 /** Whether a SQLite commit abort was caused by missing native terminal evidence (CHECK or trigger). */
@@ -807,6 +807,10 @@ export class ActionJournal implements ReceiptReader {
   private readonly stepAction = new Map<string, string>();
   /** Out-of-band verified wire evidence tokens keyed by step.id; never serialized into receipt JSON. */
   private readonly stepEvidence = new Map<string, VerifiedNativeEvidence>();
+  /** Post-reply checks retained per live step so live, late-bridge, and recovery share check semantics. */
+  private readonly stepChecks = new Map<string, (result: unknown) => void>();
+  /** Bridge steps whose background `followSdkOp` fiber entered reconciling and has not yet exited. */
+  private readonly activeReconciling = new Set<string>();
   /** Late-terminal dispatch hooks kept for steps that exited unknown while bridge GET reconciliation continues. */
   private readonly lateDispatches = new Map<string, () => void>();
   /** Rows this load found running and interrupted: each asks for its answers once (K1b). */
@@ -1967,7 +1971,10 @@ export class ActionJournal implements ReceiptReader {
           row = next;
         });
       const releaseDispatch: (() => void)[] = [];
-      const pendingLateTerminals = new Map<string, NativeTerminal>();
+      const pendingLateTerminals = new Map<
+        string,
+        Extract<NativeTerminal, { transport: "bridge" }>
+      >();
       const journal = this;
       const execution: ActionExecution = {
         get prepared() {
@@ -2031,12 +2038,20 @@ export class ActionJournal implements ReceiptReader {
                 state: "running",
               };
               await save((current) => ({ ...current, steps: [...current.steps, step] }));
+              if (options?.check)
+                journal.stepChecks.set(step.id, options.check as (result: unknown) => void);
               if (kind === "native")
                 releaseDispatch.push(
                   bindActionDispatch(step.id, {
                     refusal: () => journal.dispatchRefusal(step.id),
                     validate: () => journal.validateDispatch(step.id),
                     dispatched: (transport) => journal.markDispatched(step.id, transport),
+                    reconciling: () => {
+                      journal.activeReconciling.add(step.id);
+                    },
+                    ended: () => {
+                      journal.activeReconciling.delete(step.id);
+                    },
                     terminal: async (receipt) => {
                       if (receipt.transport === "sdk") {
                         if (verifiedEvidenceSha(step.id, receipt.wireEvidence, "sdk") !== null) {
@@ -2069,11 +2084,18 @@ export class ActionJournal implements ReceiptReader {
                         ...bridgeFields
                       } = receipt;
                       if (lateOutcome && receipt.wireEvidence) {
-                        const existing = journal.rows
-                          .get(row.id)
-                          ?.steps.find((held) => held.id === step.id);
-                        if (existing?.state === "unknown") {
-                          await journal.settleLateBridgeTerminal(row.id, step.id, receipt);
+                        const currentRow = journal.rows.get(row.id);
+                        const existing = currentRow?.steps.find((held) => held.id === step.id);
+                        if (
+                          existing?.state === "unknown" &&
+                          (currentRow?.state === "unknown" || currentRow?.state === "incomplete")
+                        ) {
+                          await journal.settleStep({
+                            source: "late-bridge",
+                            actionId: row.id,
+                            stepId: step.id,
+                            receipt,
+                          });
                           return;
                         }
                         pendingLateTerminals.set(step.id, receipt);
@@ -2110,9 +2132,8 @@ export class ActionJournal implements ReceiptReader {
               return step;
             });
             let result: unknown;
-            let returned = false;
             let entered = false;
-            // The native step runs on this owned attempt fiber; only its own exit settles it.
+            // The native step runs on this owned attempt fiber; its exit routes through the single settleStep owner.
             const attempt = yield* Effect.exit(
               Effect.gen(function* () {
                 yield* io(async () => {
@@ -2126,124 +2147,31 @@ export class ActionJournal implements ReceiptReader {
                 });
                 entered = true;
                 result = yield* effect(step.id);
-                returned = true;
-                options?.check?.(result as never);
               }),
             );
-            if (Exit.isFailure(attempt)) {
-              const error = Cause.squash(attempt.cause);
-              let evidenceFailure: StepFailure | undefined;
-              yield* io(async () => {
-                try {
-                  await save((current) => ({
-                    ...current,
-                    ...(error instanceof CommandRejected ? { refusal: error.refusal } : {}),
-                    steps: current.steps.map((held): ActionStep => {
-                      if (held.id !== step.id) return held;
-                      const outcome: DispatchFailure = !entered
-                        ? {
-                            state:
-                              error instanceof StepFailure && error.status === 499
-                                ? "cancelled"
-                                : "failed",
-                            error: messageOf(error),
-                            status: error instanceof StepFailure ? error.status : 409,
-                            notDispatched: true,
-                          }
-                        : returned
-                          ? checkFailure(error, result)
-                          : failure(error);
-                      // A verified native refusal can confirm the work never ran after the host sent it.
-                      const nativeDidNotTouch =
-                        held.transport === "bridge" &&
-                        held.bridgeReply === "touched" &&
-                        held.touched?.kind === "none";
-                      if (
-                        held.dispatchedAt &&
-                        "notDispatched" in outcome &&
-                        outcome.notDispatched &&
-                        !nativeDidNotTouch
-                      ) {
-                        const { notDispatched: _, ...uncertain } = outcome;
-                        return { ...held, ...uncertain, state: "unknown" };
-                      }
-                      return { ...held, ...outcome };
-                    }),
-                  }));
-                } catch (saveError) {
-                  if (!isNativeEvidenceConstraintError(saveError)) throw saveError;
-                  const message = `No terminal native evidence was recorded for '${step.key}'`;
-                  evidenceFailure = new StepFailure(message, 503, "unknown");
-                  await save((current) => ({
-                    ...current,
-                    steps: current.steps.map(
-                      (held): ActionStep =>
-                        held.id === step.id
-                          ? { ...held, state: "unknown", status: 503, error: message }
-                          : held,
-                    ),
-                  }));
-                }
-              });
-              if (evidenceFailure) return yield* Effect.fail(evidenceFailure);
-              return yield* Effect.failCause(attempt.cause);
-            }
-            yield* io(async () => {
-              // Persistence is outside the effect catch: a missing receipt never proves no dispatch.
-              let noNativeAnswer: StepFailure | undefined;
-              try {
-                await save((current) => {
-                  const steps = current.steps.map((held): ActionStep => {
-                    if (held.id !== step.id) return held;
-                    return {
-                      ...held,
-                      state: "succeeded",
-                      result: structuredClone(result ?? null),
-                    };
-                  });
-                  const answered = steps.filter(
-                    (held) =>
-                      held.id === step.id &&
-                      (held.kind !== "native" ||
-                        verifiedEvidenceSha(held.id, journal.stepEvidence.get(held.id)) !== null),
-                  );
-                  if (
-                    !executor.retire ||
-                    current.prepared.state !== "ready" ||
-                    !provenOutcomes(answered).length
-                  )
-                    return { ...current, steps };
-                  try {
-                    const retirements = declareRetirements(executor, current, steps);
-                    return { ...current, steps, retirements };
-                  } catch (error) {
-                    declarationFailure = { error };
-                    // One commit holds the answer, why no retirement was declared, and the verdict:
-                    // a crash before settle leaves no "undecided" row behind a landed write.
-                    return {
-                      ...current,
-                      ...(Array.isArray(current.retirements) ? {} : { retirements: "unrecorded" }),
-                      steps: [...steps, retirementDeclarationFailure({ stepId: step.id }, error)],
-                    };
-                  }
-                });
-              } catch (saveError) {
-                if (!isNativeEvidenceConstraintError(saveError)) throw saveError;
-                const message = `No terminal native evidence was recorded for '${step.key}'`;
-                noNativeAnswer = new StepFailure(message, 503, "unknown");
-                await save((current) => ({
-                  ...current,
-                  steps: current.steps.map(
-                    (held): ActionStep =>
-                      held.id === step.id
-                        ? { ...held, state: "unknown", status: 503, error: message }
-                        : held,
-                  ),
-                }));
-              }
-              if (noNativeAnswer) throw noNativeAnswer;
-              if (declarationFailure) throw declarationFailure.error;
-            });
+            const settled = yield* io(() =>
+              journal.settleStep({
+                source: "live",
+                actionId: row.id,
+                stepId: step.id,
+                stepKey: step.key,
+                entered,
+                outcome: Exit.isFailure(attempt)
+                  ? { kind: "threw", error: Cause.squash(attempt.cause) }
+                  : { kind: "returned", result },
+                executor,
+                onRow: (next) => {
+                  row = next;
+                },
+                onDeclarationFailure: (error) => {
+                  declarationFailure = { error };
+                },
+              }),
+            );
+            if (settled.evidenceFailure) return yield* Effect.fail(settled.evidenceFailure);
+            if (settled.checkError !== undefined) return yield* Effect.fail(settled.checkError);
+            if (Exit.isFailure(attempt)) return yield* Effect.failCause(attempt.cause);
+            if (declarationFailure) return yield* Effect.fail(declarationFailure.error);
             return result as never;
           }),
       };
@@ -2372,21 +2300,50 @@ export class ActionJournal implements ReceiptReader {
           const latest = this.rows.get(requestId);
           if (latest && !this.flushed && !this.closing) {
             for (const s of latest.steps) {
-              if (s.kind !== "native" || s.state !== "unknown" || s.transport !== "bridge")
+              if (
+                s.kind !== "native" ||
+                s.state !== "unknown" ||
+                s.transport !== "bridge" ||
+                s.bridgeReply === "invalid-touched"
+              ) {
+                this.unregisterStepHandler(s.id);
                 continue;
+              }
               const pending = pendingLateTerminals.get(s.id);
               if (pending) {
-                void this.settleLateBridgeTerminal(requestId, s.id, pending);
+                void this.settleStep({
+                  source: "late-bridge",
+                  actionId: requestId,
+                  stepId: s.id,
+                  receipt: pending,
+                });
+                continue;
+              }
+              if (!this.activeReconciling.has(s.id)) {
+                this.unregisterStepHandler(s.id);
                 continue;
               }
               const releaseLate = bindActionDispatch(s.id, {
                 refusal: () => null,
                 validate: async () => null,
                 dispatched: async () => false,
-                terminal: (receipt) => this.settleLateBridgeTerminal(requestId, s.id, receipt),
+                terminal: (receipt) =>
+                  receipt.transport === "bridge"
+                    ? this.settleStep({
+                        source: "late-bridge",
+                        actionId: requestId,
+                        stepId: s.id,
+                        receipt,
+                      }).then(() => undefined)
+                    : Promise.resolve(),
+                ended: () => {
+                  this.unregisterStepHandler(s.id);
+                },
               });
               this.lateDispatches.set(s.id, releaseLate);
             }
+          } else if (latest) {
+            for (const s of latest.steps) this.unregisterStepHandler(s.id);
           }
         });
       };
@@ -2578,176 +2535,359 @@ export class ActionJournal implements ReceiptReader {
     if (!publication.ok) throw new ActionIncomplete("Work retirement did not land", publication);
     return { retired, revision: publication.revision, patches, fulfilled: [...paths] };
   }
-  /**
-   * Settle an open native bridge step when the reconciling `GET /op/<id>` delivers a late valid
-   * terminal reply with wire-minted `VerifiedNativeEvidence` after the live attempt exited unknown.
-   */
-  private async settleLateBridgeTerminal(
-    actionId: string,
-    stepId: string,
-    receipt: NativeTerminal,
-  ): Promise<void> {
-    if (
-      this.flushed ||
-      receipt.transport !== "bridge" ||
-      !receipt.outcome ||
-      receipt.bridgeReply === "invalid-touched" ||
-      verifiedEvidenceSha(stepId, receipt.wireEvidence, "bridge") === null
-    )
-      return;
-    const wireEvidence = receipt.wireEvidence!;
-    const { transport: _transport, wireEvidence: _wire, outcome, ...bridgeFields } = receipt;
-    const settledRow = await this.serial(async () => {
-      const current = this.rows.get(actionId);
-      if (!current || (current.state !== "unknown" && current.state !== "incomplete"))
-        return undefined;
-      const held = current.steps.find((s) => s.id === stepId);
-      if (!held || held.kind !== "native" || held.state !== "unknown") return undefined;
-      const candidate = actionStepSchema.parse({
-        id: held.id,
-        key: held.key,
-        kind: held.kind,
-        input: held.input,
-        ...(held.process ? { process: held.process } : {}),
-        ...(held.dispatchedAt ? { dispatchedAt: held.dispatchedAt } : {}),
-        transport: "bridge",
-        ...bridgeFields,
-        ...outcome,
-      });
-      const nextStep = reconstructRecoveredStep(held, candidate);
-      let nextRow: ActionReceipt = {
-        ...current,
-        steps: current.steps.map((s) => (s.id === stepId ? nextStep : s)),
+  /** Unregister all transient per-step handlers/checks/evidence on every terminal or teardown exit. */
+  private unregisterStepHandler(stepId: string): void {
+    this.lateDispatches.get(stepId)?.();
+    this.lateDispatches.delete(stepId);
+    this.stepChecks.delete(stepId);
+    this.stepEvidence.delete(stepId);
+    this.activeReconciling.delete(stepId);
+  }
+
+  /** Run any retained post-reply check on a succeeded step, mapping throws via `checkFailure`. */
+  private applyStepCheck(step: ActionStep): {
+    readonly step: ActionStep;
+    readonly checkError?: unknown;
+  } {
+    if (step.state !== "succeeded") return { step };
+    const check = this.stepChecks.get(step.id);
+    if (!check) return { step };
+    try {
+      check(step.result);
+      return { step };
+    } catch (error) {
+      const { result, state: _state, ...intent } = step;
+      return {
+        step: actionStepSchema.parse({ ...intent, ...checkFailure(error, result) }),
+        checkError: error,
       };
-      const executor = this.environment?.resolve(current.key);
-      if (current.retirements !== "none" && provenOutcomes([nextStep]).length) {
-        const admitted = this.receipts.get(this.actionReceipt.get(actionId) ?? "")?.stamp;
-        const active = this.stamp();
-        let error: unknown = Error(noRetirementRecord);
-        if (
-          executor &&
-          active &&
-          admitted?.build === active.build &&
-          admitted.commit === active.commit
-        ) {
-          try {
-            nextRow.retirements = declareRetirements(executor, current, nextRow.steps);
-            error = undefined;
-          } catch (thrown) {
-            error = thrown ?? Error(noRetirementRecord);
-          }
-        }
-        if (error !== undefined) {
-          if (!Array.isArray(current.retirements)) nextRow.retirements = "unrecorded";
-          else nextRow.steps.push(retirementDeclarationFailure({ stepId }, error));
-        }
-      }
-      const allAnswered = nextRow.steps.length > 0 && !nextRow.steps.some(unanswered);
-      const settled =
-        (nextRow.retirements === "unrecorded"
-          ? { state: "incomplete" as const, error: noRetirementRecord, status: 503, result: null }
-          : settle(true, nextRow.steps, { kind: "recovered" })) ??
-        (allAnswered
-          ? {
-              state: "incomplete" as const,
-              error: nextRow.retirements === "undecided" ? noRetirementRecord : retirementPending,
-              status: 503,
-              result: null,
-            }
-          : null);
-      if (settled) nextRow = { ...unsettled(nextRow), ...settled } as ActionReceipt;
-      nextRow = actionReceiptSchema.parse(nextRow);
-      try {
-        await this.commit([nextRow], [], new Map([[stepId, wireEvidence]]));
-      } catch (error) {
-        if (!isNativeEvidenceConstraintError(error)) throw error;
-        return undefined;
-      }
-      this.lateDispatches.get(stepId)?.();
-      this.lateDispatches.delete(stepId);
-      this.notify();
-      return structuredClone(nextRow);
-    });
-    if (settledRow && this.owesRetirement(settledRow)) {
-      // effect-edge: als-crossing
-      await withInvocationContext({ caller: settledRow.caller }, () =>
-        this.retireDeclared(actionId, "recovery"),
-      );
     }
   }
-  /** One SDK read per row at a time: a second caller (boot beside a connect) awaits the first. */
-  private readonly recovering = new Map<string, Promise<ActionReceipt>>();
-  recover(id: string): Promise<ActionReceipt> {
-    const held = this.recovering.get(id);
-    if (held) return held;
-    const run = this.recoverOnce(id).finally(() => this.recovering.delete(id));
-    this.recovering.set(id, run);
-    return run;
-  }
-  private async recoverOnce(id: string): Promise<ActionReceipt> {
-    const original = (await this.list(undefined, id))[0];
-    if (!original) throw Error(`Action '${id}' has no admitted receipt`);
-    if (original.refusal?.kind === "domain" && original.refusal.code === "historical-schema")
-      return original;
-    if (original.state !== "unknown" && original.state !== "incomplete") return original;
-    if (original.retirements === "unrecorded") return original;
-    const asked = original.steps.filter(unanswered);
-    const executor = asked.length ? this.environment?.resolve(original.key) : undefined;
-    if (original.prepared.state !== "ready") return original;
-    const recover = executor?.recover;
-    if (asked.length && !recover) throw Error("This command has no recovery adapter");
-    executor?.prepared.parse(original.prepared.value);
-    // This boot's interruption, an answer this call reads, or a retirement the row still owes.
-    const interrupted = this.interrupted.delete(id);
-    if (!asked.length && !interrupted && !this.owesRetirement(original)) return original;
-    const updates: {
-      step: ActionStep;
-      evidence: unknown;
-      wireEvidence?: VerifiedNativeEvidence;
-      observation?: Extract<ReceiptFact, { kind: "native" }>;
-    }[] = [];
-    for (const step of asked)
-      try {
-        const update = await recover?.(
-          structuredClone(step),
-          structuredClone(original.prepared.value),
-          structuredClone(original.target),
-        );
-        if (!update) continue;
-        if (
-          update.step.id !== step.id ||
-          update.step.key !== step.key ||
-          update.step.kind !== step.kind ||
-          (step.transport !== undefined && update.step.transport !== step.transport) ||
-          canonicalRouteInput(update.step.input) !== canonicalRouteInput(step.input) ||
-          (step.process &&
-            update.step.process &&
-            canonicalRouteInput(step.process) !== canonicalRouteInput(update.step.process))
-        )
-          throw Error("Recovery cannot change a step's immutable intent or process");
-        // Recovery supplies a new outcome. Reconstruct explicitly so stale fields from the
-        // previous state are dropped while immutable intent and dispatch evidence stay intact.
-        update.step = reconstructRecoveredStep(step, update.step);
-        updates.push({
-          ...update,
-          evidence:
-            step.state !== update.step.state
-              ? { previous: step, receipt: update.evidence }
-              : update.evidence,
+
+  /**
+   * Single settlement owner (P29-CONTRACT.md V3-B): the ONLY path from a received step reply
+   * (live, late-bridge, or recovery) to a journal write.
+   * - Runs the step's post-reply check (`options.check` / `checkFailure` semantics);
+   * - No-op once the step is settled, idempotent under any live/late/recovery race;
+   * - Refuses post-attempt settlements once `close()` begins (zero writes after flush);
+   * - Always unregisters its handlers on every exit (settled, malformed, recovery-first, close).
+   */
+  private settleStep(received: {
+    readonly source: "live";
+    readonly actionId: string;
+    readonly stepId: string;
+    readonly stepKey: string;
+    readonly entered: boolean;
+    readonly outcome:
+      | { readonly kind: "returned"; readonly result: unknown }
+      | { readonly kind: "threw"; readonly error: unknown };
+    readonly executor: CommandExecutor;
+    readonly onRow: (row: ExecutableActionReceipt) => void;
+    readonly onDeclarationFailure: (error: unknown) => void;
+  }): Promise<{ readonly evidenceFailure?: StepFailure; readonly checkError?: unknown }>;
+  private settleStep(received: {
+    readonly source: "late-bridge";
+    readonly actionId: string;
+    readonly stepId: string;
+    readonly receipt: Extract<NativeTerminal, { transport: "bridge" }>;
+  }): Promise<ActionReceipt | undefined>;
+  private settleStep(received: {
+    readonly source: "recovery";
+    readonly actionId: string;
+    readonly original: ActionReceipt;
+    readonly updates: readonly {
+      readonly step: ActionStep;
+      readonly evidence: unknown;
+      readonly wireEvidence?: VerifiedNativeEvidence;
+      readonly observation?: Extract<ReceiptFact, { kind: "native" }>;
+    }[];
+    readonly interrupted: boolean;
+    readonly executor: CommandExecutor | undefined;
+  }): Promise<ActionReceipt>;
+  private async settleStep(
+    received:
+      | {
+          readonly source: "live";
+          readonly actionId: string;
+          readonly stepId: string;
+          readonly stepKey: string;
+          readonly entered: boolean;
+          readonly outcome:
+            | { readonly kind: "returned"; readonly result: unknown }
+            | { readonly kind: "threw"; readonly error: unknown };
+          readonly executor: CommandExecutor;
+          readonly onRow: (row: ExecutableActionReceipt) => void;
+          readonly onDeclarationFailure: (error: unknown) => void;
+        }
+      | {
+          readonly source: "late-bridge";
+          readonly actionId: string;
+          readonly stepId: string;
+          readonly receipt: Extract<NativeTerminal, { transport: "bridge" }>;
+        }
+      | {
+          readonly source: "recovery";
+          readonly actionId: string;
+          readonly original: ActionReceipt;
+          readonly updates: readonly {
+            readonly step: ActionStep;
+            readonly evidence: unknown;
+            readonly wireEvidence?: VerifiedNativeEvidence;
+            readonly observation?: Extract<ReceiptFact, { kind: "native" }>;
+          }[];
+          readonly interrupted: boolean;
+          readonly executor: CommandExecutor | undefined;
+        },
+  ): Promise<unknown> {
+    if (received.source === "live") {
+      const { actionId, stepId, stepKey, entered, outcome, executor, onRow, onDeclarationFailure } =
+        received;
+      let evidenceFailure: StepFailure | undefined;
+      let checkError: unknown;
+      const saveLive = async (
+        update: (current: ExecutableActionReceipt) => ExecutableActionReceipt,
+      ) =>
+        this.serial(async () => {
+          const current = executableActionReceiptSchema.parse(this.rows.get(actionId));
+          const changed = update(current);
+          if (changed === current) return;
+          const next = executableActionReceiptSchema.parse(actionReceiptSchema.parse(changed));
+          await this.commit([next]);
+          this.notify();
+          onRow(next);
         });
-      } catch (error) {
-        updates.push({ step, evidence: { error: String(error) } });
+      let settledTerminal = false;
+      try {
+        await saveLive((current) => {
+          const existing = current.steps.find((held) => held.id === stepId);
+          if (!existing || existing.state !== "running") return current;
+          if (outcome.kind === "threw") {
+            const error = outcome.error;
+            const steps = current.steps.map((held): ActionStep => {
+              if (held.id !== stepId) return held;
+              const dispatchOutcome: DispatchFailure = !entered
+                ? {
+                    state:
+                      error instanceof StepFailure && error.status === 499 ? "cancelled" : "failed",
+                    error: messageOf(error),
+                    status: error instanceof StepFailure ? error.status : 409,
+                    notDispatched: true,
+                  }
+                : failure(error);
+              // A verified native refusal can confirm the work never ran after the host sent it.
+              const nativeDidNotTouch =
+                held.transport === "bridge" &&
+                held.bridgeReply === "touched" &&
+                held.touched?.kind === "none";
+              if (
+                held.dispatchedAt &&
+                "notDispatched" in dispatchOutcome &&
+                dispatchOutcome.notDispatched &&
+                !nativeDidNotTouch
+              ) {
+                const { notDispatched: _, ...uncertain } = dispatchOutcome;
+                return { ...held, ...uncertain, state: "unknown" };
+              }
+              return { ...held, ...dispatchOutcome };
+            });
+            const updated = steps.find((s) => s.id === stepId);
+            settledTerminal =
+              updated !== undefined && updated.state !== "unknown" && updated.state !== "running";
+            return {
+              ...current,
+              ...(error instanceof CommandRejected ? { refusal: error.refusal } : {}),
+              steps,
+            };
+          }
+          const candidate: ActionStep = actionStepSchema.parse({
+            ...existing,
+            state: "succeeded",
+            result: structuredClone(outcome.result ?? null),
+          });
+          const checked = this.applyStepCheck(candidate);
+          checkError = checked.checkError;
+          const nextStep = checked.step;
+          settledTerminal = nextStep.state !== "unknown" && nextStep.state !== "running";
+          const steps = current.steps.map(
+            (held): ActionStep => (held.id === stepId ? nextStep : held),
+          );
+          if (checked.checkError !== undefined) return { ...current, steps };
+          const answered = steps.filter(
+            (held) =>
+              held.id === stepId &&
+              (held.kind !== "native" ||
+                verifiedEvidenceSha(held.id, this.stepEvidence.get(held.id)) !== null),
+          );
+          if (
+            !executor.retire ||
+            current.prepared.state !== "ready" ||
+            !provenOutcomes(answered).length
+          )
+            return { ...current, steps };
+          try {
+            const retirements = declareRetirements(executor, current, steps);
+            return { ...current, steps, retirements };
+          } catch (error) {
+            onDeclarationFailure(error);
+            return {
+              ...current,
+              ...(Array.isArray(current.retirements) ? {} : { retirements: "unrecorded" }),
+              steps: [...steps, retirementDeclarationFailure({ stepId }, error)],
+            };
+          }
+        });
+      } catch (saveError) {
+        if (!isNativeEvidenceConstraintError(saveError)) throw saveError;
+        const message = `No terminal native evidence was recorded for '${stepKey}'`;
+        evidenceFailure = new StepFailure(message, 503, "unknown");
+        checkError = undefined;
+        settledTerminal = false;
+        await saveLive((current) => ({
+          ...current,
+          steps: current.steps.map(
+            (held): ActionStep =>
+              held.id === stepId
+                ? { ...held, state: "unknown", status: 503, error: message }
+                : held,
+          ),
+        }));
       }
+      if (settledTerminal) this.unregisterStepHandler(stepId);
+      return { evidenceFailure, checkError };
+    }
+
+    if (received.source === "late-bridge") {
+      const { actionId, stepId, receipt } = received;
+      if (
+        this.closing ||
+        this.flushed ||
+        !receipt.outcome ||
+        receipt.bridgeReply === "invalid-touched" ||
+        verifiedEvidenceSha(stepId, receipt.wireEvidence, "bridge") === null
+      ) {
+        this.unregisterStepHandler(stepId);
+        return undefined;
+      }
+      const wireEvidence = receipt.wireEvidence!;
+      const { transport: _transport, wireEvidence: _wire, outcome, ...bridgeFields } = receipt;
+      let settledRow: ActionReceipt | undefined;
+      try {
+        settledRow = await this.serial(async () => {
+          if (this.closing || this.flushed) return undefined;
+          const current = this.rows.get(actionId);
+          if (!current || (current.state !== "unknown" && current.state !== "incomplete"))
+            return undefined;
+          const held = current.steps.find((s) => s.id === stepId);
+          if (!held || held.kind !== "native" || held.state !== "unknown") return undefined;
+          const candidate = actionStepSchema.parse({
+            id: held.id,
+            key: held.key,
+            kind: held.kind,
+            input: held.input,
+            ...(held.process ? { process: held.process } : {}),
+            ...(held.dispatchedAt ? { dispatchedAt: held.dispatchedAt } : {}),
+            transport: "bridge",
+            ...bridgeFields,
+            ...outcome,
+          });
+          const reconstructed = reconstructRecoveredStep(held, candidate);
+          const { step: nextStep } = this.applyStepCheck(reconstructed);
+          let nextRow: ActionReceipt = {
+            ...current,
+            steps: current.steps.map((s) => (s.id === stepId ? nextStep : s)),
+          };
+          const executor = this.environment?.resolve(current.key);
+          if (current.retirements !== "none" && provenOutcomes([nextStep]).length) {
+            const admitted = this.receipts.get(this.actionReceipt.get(actionId) ?? "")?.stamp;
+            const active = this.stamp();
+            let error: unknown = Error(noRetirementRecord);
+            if (
+              executor &&
+              active &&
+              admitted?.build === active.build &&
+              admitted.commit === active.commit
+            ) {
+              try {
+                nextRow.retirements = declareRetirements(executor, current, nextRow.steps);
+                error = undefined;
+              } catch (thrown) {
+                error = thrown ?? Error(noRetirementRecord);
+              }
+            }
+            if (error !== undefined) {
+              if (!Array.isArray(current.retirements)) nextRow.retirements = "unrecorded";
+              else nextRow.steps.push(retirementDeclarationFailure({ stepId }, error));
+            }
+          }
+          const allAnswered = nextRow.steps.length > 0 && !nextRow.steps.some(unanswered);
+          const settled =
+            (nextRow.retirements === "unrecorded"
+              ? {
+                  state: "incomplete" as const,
+                  error: noRetirementRecord,
+                  status: 503,
+                  result: null,
+                }
+              : settle(true, nextRow.steps, { kind: "recovered" })) ??
+            (allAnswered
+              ? {
+                  state: "incomplete" as const,
+                  error:
+                    nextRow.retirements === "undecided" ? noRetirementRecord : retirementPending,
+                  status: 503,
+                  result: null,
+                }
+              : null);
+          if (settled) nextRow = { ...unsettled(nextRow), ...settled } as ActionReceipt;
+          nextRow = actionReceiptSchema.parse(nextRow);
+          try {
+            await this.commit([nextRow], [], new Map([[stepId, wireEvidence]]));
+          } catch (error) {
+            if (!isNativeEvidenceConstraintError(error)) throw error;
+            return undefined;
+          }
+          this.notify();
+          return structuredClone(nextRow);
+        });
+      } finally {
+        this.unregisterStepHandler(stepId);
+      }
+      if (settledRow && !this.closing && !this.flushed && this.owesRetirement(settledRow)) {
+        // effect-edge: als-crossing
+        await withInvocationContext({ caller: settledRow.caller }, () =>
+          this.retireDeclared(actionId, "recovery"),
+        );
+      }
+      return settledRow;
+    }
+
+    // source === "recovery"
+    const { actionId, original, updates: rawUpdates, interrupted, executor } = received;
+    if (this.closing || this.flushed) {
+      for (const u of rawUpdates) this.unregisterStepHandler(u.step.id);
+      return structuredClone(this.rows.get(actionId) ?? original);
+    }
+    const updates = rawUpdates.map((u) => {
+      const checked = this.applyStepCheck(u.step);
+      return checked.step === u.step ? u : { ...u, step: checked.step };
+    });
     const recovered = await this.serial(async () => {
-      const current = this.rows.get(id)!;
+      const current = this.rows.get(actionId)!;
+      if (this.closing || this.flushed) {
+        for (const u of updates) this.unregisterStepHandler(u.step.id);
+        return structuredClone(current);
+      }
       // A read that changed no step proves nothing new and writes no revision.
       const changed = updates.some(
         ({ step }) =>
           canonicalRouteInput(step) !==
           canonicalRouteInput(original.steps.find((held) => held.id === step.id)),
       );
-      if (canonicalRouteInput(current) !== canonicalRouteInput(original))
+      if (canonicalRouteInput(current) !== canonicalRouteInput(original)) {
+        for (const s of current.steps)
+          if (s.state !== "unknown" && s.state !== "running") this.unregisterStepHandler(s.id);
         return structuredClone(current);
+      }
       let nextRow: ActionReceipt = {
         ...current,
         steps: current.steps.map(
@@ -2779,7 +2919,7 @@ export class ActionJournal implements ReceiptReader {
         provenOutcomes(updates.map(({ step }) => step)).length
       ) {
         // The action envelope already seals the command key and the host build through preparation.
-        const admitted = this.receipts.get(this.actionReceipt.get(id) ?? "")?.stamp;
+        const admitted = this.receipts.get(this.actionReceipt.get(actionId) ?? "")?.stamp;
         const active = this.stamp();
         let error: unknown = Error(noRetirementRecord);
         if (active && admitted?.build === active.build && admitted.commit === active.commit) {
@@ -2845,11 +2985,86 @@ export class ActionJournal implements ReceiptReader {
         if (!isNativeEvidenceConstraintError(error)) throw error;
         return structuredClone(current);
       }
+      for (const s of nextRow.steps)
+        if (s.state !== "unknown" && s.state !== "running") this.unregisterStepHandler(s.id);
       this.notify();
       return structuredClone(nextRow);
     });
+    return recovered;
+  }
+  /** One SDK read per row at a time: a second caller (boot beside a connect) awaits the first. */
+  private readonly recovering = new Map<string, Promise<ActionReceipt>>();
+  recover(id: string): Promise<ActionReceipt> {
+    const held = this.recovering.get(id);
+    if (held) return held;
+    const run = this.recoverOnce(id).finally(() => this.recovering.delete(id));
+    this.recovering.set(id, run);
+    return run;
+  }
+  private async recoverOnce(id: string): Promise<ActionReceipt> {
+    const original = (await this.list(undefined, id))[0];
+    if (!original) throw Error(`Action '${id}' has no admitted receipt`);
+    if (original.refusal?.kind === "domain" && original.refusal.code === "historical-schema")
+      return original;
+    if (original.state !== "unknown" && original.state !== "incomplete") return original;
+    if (original.retirements === "unrecorded") return original;
+    const asked = original.steps.filter(unanswered);
+    const executor = asked.length ? this.environment?.resolve(original.key) : undefined;
+    if (original.prepared.state !== "ready") return original;
+    const recover = executor?.recover;
+    if (asked.length && !recover) throw Error("This command has no recovery adapter");
+    executor?.prepared.parse(original.prepared.value);
+    // This boot's interruption, an answer this call reads, or a retirement the row still owes.
+    const interrupted = this.interrupted.delete(id);
+    if (!asked.length && !interrupted && !this.owesRetirement(original)) return original;
+    const updates: {
+      step: ActionStep;
+      evidence: unknown;
+      wireEvidence?: VerifiedNativeEvidence;
+      observation?: Extract<ReceiptFact, { kind: "native" }>;
+    }[] = [];
+    for (const step of asked)
+      try {
+        const update = await recover?.(
+          structuredClone(step),
+          structuredClone(original.prepared.value),
+          structuredClone(original.target),
+        );
+        if (!update) continue;
+        if (
+          update.step.id !== step.id ||
+          update.step.key !== step.key ||
+          update.step.kind !== step.kind ||
+          (step.transport !== undefined && update.step.transport !== step.transport) ||
+          canonicalRouteInput(update.step.input) !== canonicalRouteInput(step.input) ||
+          (step.process &&
+            update.step.process &&
+            canonicalRouteInput(step.process) !== canonicalRouteInput(update.step.process))
+        )
+          throw Error("Recovery cannot change a step's immutable intent or process");
+        // Recovery supplies a new outcome. Reconstruct explicitly so stale fields from the
+        // previous state are dropped while immutable intent and dispatch evidence stay intact.
+        update.step = reconstructRecoveredStep(step, update.step);
+        updates.push({
+          ...update,
+          evidence:
+            step.state !== update.step.state
+              ? { previous: step, receipt: update.evidence }
+              : update.evidence,
+        });
+      } catch (error) {
+        updates.push({ step, evidence: { error: String(error) } });
+      }
+    const recovered = await this.settleStep({
+      source: "recovery",
+      actionId: id,
+      original,
+      updates,
+      interrupted,
+      executor,
+    });
     // Retire only after every effect has a confirmed answer, from the row's stored data.
-    if (this.owesRetirement(recovered)) {
+    if (!this.closing && !this.flushed && this.owesRetirement(recovered)) {
       // Boot and connect run outside any request, so Work would read an anonymous author. The
       // retirement carries the row's own caller, as the live request did (drive 3 case 1).
       // effect-edge: als-crossing
@@ -2910,6 +3125,8 @@ export class ActionJournal implements ReceiptReader {
     // Idempotent: a runtime's scope finalizer may follow an explicit close.
     if (this.flushed) return;
     this.closing = true;
+    // Immediately unregister all post-attempt late handlers so no late reply can land after close begins.
+    for (const stepId of [...this.lateDispatches.keys()]) this.unregisterStepHandler(stepId);
     // Join, never interrupt: an admitted command settles from its own evidence (rule 10).
     const open = () =>
       this.owners ? [...this.owners.attempts.map, ...this.owners.cancels.map] : [];
@@ -2917,8 +3134,9 @@ export class ActionJournal implements ReceiptReader {
       await Promise.all(fibers.map(([, fiber]) => joined(fiber)));
     await this.serial(async () => {
       this.flushed = true;
-      for (const release of this.lateDispatches.values()) release();
-      this.lateDispatches.clear();
+      for (const stepId of [...this.lateDispatches.keys()]) this.unregisterStepHandler(stepId);
+      this.stepChecks.clear();
+      this.activeReconciling.clear();
     });
   }
   /** The journal's one write lock. Never await the bridge inside it: the bridge journals through it. */

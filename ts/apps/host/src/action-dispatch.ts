@@ -43,6 +43,8 @@ type Owner = {
   dispatched(transport: "bridge" | "sdk"): Promise<boolean | void>;
   terminal?(receipt: NativeTerminal): Promise<void>;
   uncertain?(reason: "lost-response" | "process-exit"): Promise<void>;
+  reconciling?(): void;
+  ended?(): void;
 };
 const owners = new Map<string, Owner>();
 export function bindActionDispatch(id: string, owner: Owner) {
@@ -60,3 +62,9 @@ export const recordDecodedTerminal = (id: string, receipt: NativeTerminal) =>
   owners.get(id)?.terminal?.(receipt) ?? Promise.resolve();
 export const recordNativeUncertainty = (id: string, reason: "lost-response" | "process-exit") =>
   owners.get(id)?.uncertain?.(reason) ?? Promise.resolve();
+export const recordNativeReconciling = (id: string) => {
+  owners.get(id)?.reconciling?.();
+};
+export const recordNativeEnded = (id: string) => {
+  owners.get(id)?.ended?.();
+};

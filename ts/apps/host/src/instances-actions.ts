@@ -63,7 +63,6 @@ import { type ActionExecution } from "@pe/host-internal/action-execution";
 import { guardDiscard, guardSave, guards, type GuardedDocument } from "./guards.ts";
 import { hostOwnership, hostRevitState } from "./host-ownership.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
-import type { SdkReceiptReader } from "./native-receipts.ts";
 import { worksharingHint } from "./pea-source.ts";
 import {
   acquisitionSessionId,
@@ -91,7 +90,6 @@ import {
 import { documentCensus } from "./sdk-document-identity.ts";
 import type { CloudVersionDownloader } from "./cloud-version.ts";
 import {
-  readSdk,
   sdkEnvelope,
   runSdk,
   namedSdkSession,
@@ -102,7 +100,6 @@ import {
 } from "./sdk-dispatch.ts";
 
 export type InstancesActionDependencies = {
-  sdk?: SdkReceiptReader;
   /** Where Pea's copies go; the product's pea-work folder by default. */
   peaWork?: string;
   downloadVersion?: CloudVersionDownloader;
@@ -243,20 +240,20 @@ function sessionReceiptPath(session: ControlledObservation) {
 async function readTarget(
   selection: SdkSessionSelection,
   expected: Pick<Target["process"], "pid" | "processStartUtc"> | undefined,
-  read: SdkReceiptReader,
+  signal?: AbortSignal,
 ): Promise<Target>;
 async function readTarget(
   selection: null,
   expected: Pick<Target["process"], "pid" | "processStartUtc">,
-  read: SdkReceiptReader,
+  signal?: AbortSignal,
 ): Promise<Target | null>;
 async function readTarget(
   selection: SdkSessionSelection | null,
   expected: Pick<Target["process"], "pid" | "processStartUtc"> | undefined,
-  read: SdkReceiptReader,
+  signal?: AbortSignal,
 ): Promise<Target | null> {
   const args = sessionListArgv(selection ?? {});
-  const envelope = await sdkEnvelope<SessionListResult>(args, read);
+  const envelope = await sdkEnvelope<SessionListResult>(args, signal);
   // A refused list (`session.no-match` for a gone name) answers `result: {}`, with no sessions.
   const observed = envelope.diagnostics.length ? [] : envelope.result.sessions;
   if (observed.some((row) => row.case === "unrecognised"))
@@ -293,7 +290,7 @@ async function readTarget(
 async function listDocuments(
   selection: SdkSessionSelection,
   process: { pid: number; processStartUtc: string },
-  read: SdkReceiptReader,
+  signal?: AbortSignal,
 ) {
   const argv = docListArgv(selection);
   // SDKs before the keyed census omit `key`. Pass the observed row through to the guard.
@@ -302,7 +299,7 @@ async function listDocuments(
       documents: readonly (DocListResult["documents"][number] & Pick<GuardedDocument, "key">)[];
     },
     Resolved | null
-  >(argv, read);
+  >(argv, signal);
   if (
     envelope.exitCode !== 0 ||
     envelope.result.state !== "ok" ||
@@ -402,13 +399,12 @@ const beforeDocumentSend =
 /** One complete census provides both resource aliases. The engine alone checks caller trust. */
 async function observeLifecycle(
   ctx: CommandContext,
-  read: SdkReceiptReader,
   selection?: SdkSessionSelection,
   expected?: Incarnation["process"],
   document?: DocumentActTarget,
   signal?: AbortSignal,
 ) {
-  const target = selection ? await readTarget(selection, expected, read) : null;
+  const target = selection ? await readTarget(selection, expected, signal) : null;
   const effects: Footprint = [];
   const consumes: Consumed[] = [];
   let basis = ctx.basis;
@@ -481,7 +477,7 @@ async function observeLifecycle(
     }
     if (document && selection) {
       // The SDK's own list names an open by the id the fence carries.
-      const listed = await listDocuments(selection, target.process, read);
+      const listed = await listDocuments(selection, target.process, signal);
       if (!listed.some((doc) => doc.openId === document.fence.openId))
         throw refused("The SDK document lifetime is not open in the original process");
     }
@@ -495,7 +491,6 @@ async function observeLifecycle(
  */
 async function bindControl(
   ctx: CommandContext,
-  read: SdkReceiptReader,
   session: Incarnation,
   document: DocumentActTarget | undefined,
   guard: (documents: readonly GuardedDocument[]) => void,
@@ -503,7 +498,6 @@ async function bindControl(
 ): Promise<CommandBinding> {
   const { target, ...facts } = await observeLifecycle(
     ctx,
-    read,
     session.selection,
     session.process,
     document,
@@ -514,7 +508,7 @@ async function bindControl(
   // A list that cannot be read stands as one unread document, so the act is held.
   if (guards(ctx.caller))
     guard(
-      await listDocuments(session.selection, target.process, read).then(
+      await listDocuments(session.selection, target.process, signal).then(
         (docs): GuardedDocument[] =>
           docs.filter((doc) => !document || doc.openId === document.fence.openId),
         (): GuardedDocument[] => [{}],
@@ -524,12 +518,7 @@ async function bindControl(
 }
 
 /** Adoption is the SDK's operation. Its exact response must keep the originally observed process. */
-function controlledRequest(
-  ctx: CommandContext,
-  execution: ActionExecution,
-  target: Target,
-  read: SdkReceiptReader,
-) {
+function controlledRequest(ctx: CommandContext, execution: ActionExecution, target: Target) {
   return Effect.gen(function* () {
     const key = ctx.admission.key;
     const prior = execution.recorded("native", key);
@@ -548,7 +537,6 @@ function controlledRequest(
         execution,
         `${key}.adopt`,
         input,
-        read,
         {
           process: target.process,
           check: (envelope) => {
@@ -594,18 +582,16 @@ function physicalEffects(execution: ActionExecution, native: unknown) {
 function controlRun(
   ctx: CommandContext,
   execution: ActionExecution,
-  read: SdkReceiptReader,
   argv: (session: Effect.Success<ReturnType<typeof controlledRequest>>) => readonly string[],
   document?: DocumentActTarget,
 ) {
   return Effect.gen(function* () {
     const { target } = execution.prepared as z.infer<typeof controlledPreparedSchema>;
-    const session = yield* controlledRequest(ctx, execution, target, read);
+    const session = yield* controlledRequest(ctx, execution, target);
     const result = yield* runSdk(
       execution,
       ctx.admission.key,
       { expectSession: session.expectSession, argv: argv(session), document },
-      read,
       { process: target.process },
       false,
       document && beforeDocumentSend(target.process, document),
@@ -671,7 +657,6 @@ async function prepareAcquisition(
 async function bindLaunch(
   ctx: CommandContext,
   deps: InstancesActionDependencies,
-  read: SdkReceiptReader,
   start: z.infer<typeof instancesStartSchema> | null,
   launch: z.infer<typeof instancesLaunchSchema> | null,
 ) {
@@ -690,13 +675,7 @@ async function bindLaunch(
   const selection = launch && "session" in launch.into ? launch.into.session : undefined;
   if (launch?.reload && !selection)
     throw refused("Reload requires an existing Revit session", "stale-fence");
-  const { target, ...facts } = await observeLifecycle(
-    ctx,
-    read,
-    selection,
-    undefined,
-    launch?.reload,
-  );
+  const { target, ...facts } = await observeLifecycle(ctx, selection, undefined, launch?.reload);
   if (!target && start) facts.effects.push({ kind: "session", session: `new:${ctx.admission.id}` });
   if (launch && isAbsolute(launch.source))
     facts.consumes.push({
@@ -773,7 +752,6 @@ function allocateDocument(
 function startSession(
   execution: ActionExecution,
   start: z.infer<typeof instancesStartSchema>,
-  read: SdkReceiptReader,
   key: string,
   check?: (result: SessionStartResult) => void,
 ) {
@@ -787,7 +765,7 @@ function startSession(
     const prior = execution.recorded("native", key);
     const expectSession =
       created && prior?.state === "failed"
-        ? ((yield* io(() => namedSdkSession(acquisitionSessionId(acquisition!.id), read)))?.receipt
+        ? ((yield* io(() => namedSdkSession(acquisitionSessionId(acquisition!.id))))?.receipt
             .receiptPath ?? "absent")
         : prior
           ? ((prior.input as StepInput).expectSession ?? "absent")
@@ -807,7 +785,7 @@ function startSession(
         expectSession,
       }),
     };
-    const result = yield* runSdk<SessionStartResult>(execution, key, input, read, {
+    const result = yield* runSdk<SessionStartResult>(execution, key, input, {
       process: target?.process,
       check,
     });
@@ -847,32 +825,31 @@ const releaseBasis = (ctx: CommandContext, id: string): Basis =>
     ? { kind: "human" }
     : { kind: "acquisition", id, scope: { kind: "release" } };
 
-async function releaseTarget(acquired: Acquisition, read: SdkReceiptReader) {
+async function releaseTarget(acquired: Acquisition) {
   const process = acquired.document?.process ?? acquired.process;
-  const target = process ? await readTarget(null, process, read) : null;
+  const target = process ? await readTarget(null, process) : null;
   if (target && !target.expectSession)
     throw refused("The acquired Revit is not a controlled SDK session");
   return target;
 }
 
 export function instancesExecutors(deps: InstancesActionDependencies = {}) {
-  const read = deps.sdk ?? readSdk;
   const entries = {
     "instances.restart": command(commands["instances.restart"], controlledPreparedSchema, {
       bind: (ctx) =>
-        bindControl(ctx, read, ctx.admission.input.session, undefined, (docs) =>
+        bindControl(ctx, ctx.admission.input.session, undefined, (docs) =>
           guardDiscard(ctx.caller, docs, "restart"),
         ),
       run: (ctx, execution) =>
-        controlRun(ctx, execution, read, (session) => sessionHrArgv({ ...session, restart: true })),
+        controlRun(ctx, execution, (session) => sessionHrArgv({ ...session, restart: true })),
     }),
     "instances.reset": command(commands["instances.reset"], controlledPreparedSchema, {
       bind: (ctx) =>
-        bindControl(ctx, read, ctx.admission.input.session, undefined, (docs) =>
+        bindControl(ctx, ctx.admission.input.session, undefined, (docs) =>
           guardDiscard(ctx.caller, docs, "reset"),
         ),
       run: (ctx, execution) =>
-        controlRun(ctx, execution, read, (session) =>
+        controlRun(ctx, execution, (session) =>
           sessionResetArgv({
             ...session,
             unsaved: ctx.admission.input.unsaved,
@@ -885,13 +862,11 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
       bind: (ctx) =>
         withinLifecycleCensus(async (signal) => {
           const { session } = ctx.admission.input;
-          const boundedRead: SdkReceiptReader = (args) => read(args, signal);
-          const census = await sdkEnvelope<SessionListResult>(stopCensus, boundedRead);
+          const census = await sdkEnvelope<SessionListResult>(stopCensus, signal);
           if (processGone(census, session.process))
             return { effects: [], prepare: async () => ({ gone: session.process }) };
           return bindControl(
             ctx,
-            boundedRead,
             session,
             undefined,
             (docs) => guardDiscard(ctx.caller, docs, "stop"),
@@ -905,7 +880,6 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             execution,
             "instances.stop.gone",
             { argv: stopCensus },
-            read,
             {
               check: (census) => {
                 if (!processGone(census, gone))
@@ -915,7 +889,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             true,
           ).pipe(Effect.as({ state: "ok", phase: "already-gone" }));
         }
-        return controlRun(ctx, execution, read, (session) =>
+        return controlRun(ctx, execution, (session) =>
           sessionStopArgv({
             ...session,
             unsaved: ctx.admission.input.unsaved,
@@ -926,14 +900,13 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
     }),
     "instances.close": command(commands["instances.close"], controlledPreparedSchema, {
       bind: (ctx) =>
-        bindControl(ctx, read, ctx.admission.input.session, ctx.admission.input.document, (docs) =>
+        bindControl(ctx, ctx.admission.input.session, ctx.admission.input.document, (docs) =>
           guardDiscard(ctx.caller, docs, "close"),
         ),
       run: (ctx, execution) =>
         controlRun(
           ctx,
           execution,
-          read,
           (session) =>
             docCloseArgv({
               ...session,
@@ -949,7 +922,6 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
       bind: async (ctx) => {
         const binding = await bindControl(
           ctx,
-          read,
           ctx.admission.input.session,
           ctx.admission.input.document,
           (docs) => guardSave(ctx.caller, ctx.admission.input.to.kind, docs[0]),
@@ -980,7 +952,6 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           const result = yield* controlRun(
             ctx,
             execution,
-            read,
             (session) =>
               docSaveArgv({
                 ...session,
@@ -1008,7 +979,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
       // "Save changes?" or "Synchronize?" prompt answers WM_CLOSE as Cancel, or ignores it when
       // it has no Cancel, so Pea cannot save or discard through it. A dismiss that named a
       // button would need `guardSave`/`guardDiscard` here.
-      bind: (ctx) => bindControl(ctx, read, ctx.admission.input.session, undefined, () => {}),
+      bind: (ctx) => bindControl(ctx, ctx.admission.input.session, undefined, () => {}),
       run: (ctx, execution) =>
         Effect.gen(function* () {
           const { target } = execution.prepared;
@@ -1017,7 +988,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             | undefined;
           if (!input) {
             const args = sessionDialogsArgv({ pid: target.process.pid });
-            const { result } = yield* io(() => sdkEnvelope<SessionDialogsResult>(args, read));
+            const { result } = yield* io(() => sdkEnvelope<SessionDialogsResult>(args));
             if (
               result.state !== "ok" ||
               result.pid !== target.process.pid ||
@@ -1038,22 +1009,20 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               }),
             };
           }
-          return yield* runSdk(execution, "instances.dialogs", input, read, {
+          return yield* runSdk(execution, "instances.dialogs", input, {
             process: target.process,
           });
         }),
     }),
     "instances.start": command(commands["instances.start"], preparedInstancesSchema, {
-      bind: (ctx) => bindLaunch(ctx, deps, read, ctx.admission.input, null),
-      run: (ctx, execution) =>
-        startSession(execution, ctx.admission.input, read, "instances.start"),
+      bind: (ctx) => bindLaunch(ctx, deps, ctx.admission.input, null),
+      run: (ctx, execution) => startSession(execution, ctx.admission.input, "instances.start"),
     }),
     "instances.open": command(commands["instances.open"], preparedInstancesSchema, {
       bind: (ctx) =>
         bindLaunch(
           ctx,
           deps,
-          read,
           "start" in ctx.admission.input.into ? ctx.admission.input.into.start : null,
           ctx.admission.input,
         ),
@@ -1073,7 +1042,6 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             started = yield* startSession(
               execution,
               spec.into.start,
-              read,
               "instances.open.start",
               (result) => {
                 if (result.session.case !== "controlled-active")
@@ -1093,7 +1061,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             process = nativeProcessSchema.parse(active.process);
           } else {
             if (!target) throw refused("Exact open destination process is unavailable");
-            selected = yield* controlledRequest(ctx, execution, target, read);
+            selected = yield* controlledRequest(ctx, execution, target);
             process = target.process;
           }
           const input = {
@@ -1119,7 +1087,6 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             execution,
             "instances.open",
             input,
-            read,
             { process },
             false,
             spec.reload && beforeDocumentSend(process, spec.reload),
@@ -1135,18 +1102,18 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           };
         }),
     }),
-    "instances.handover": handoverCommand(read),
-    "instances.cleanup": cleanupCommand(read, deps.peaWork ?? hostState().peaWork),
+    "instances.handover": handoverCommand(),
+    "instances.cleanup": cleanupCommand(deps.peaWork ?? hostState().peaWork),
   };
   const controls = {
-    recover: (step: ActionStep) => recoverSdkStep(step, read),
-    cancel: (id: string) => io(() => cancelSdkStep(id, read)),
+    recover: (step: ActionStep) => recoverSdkStep(step),
+    cancel: (id: string) => io(() => cancelSdkStep(id)),
   };
   for (const entry of Object.values(entries)) Object.assign(entry, controls);
   return entries;
 }
 
-function handoverCommand(read: SdkReceiptReader) {
+function handoverCommand() {
   return command(commands["instances.handover"], releasePreparedSchema, {
     bind: async (ctx) => {
       const id = ctx.admission.input.acquisition;
@@ -1198,7 +1165,7 @@ function handoverCommand(read: SdkReceiptReader) {
           { kind: "file", path: acquired.intent.document!.diffPlan },
         ],
         prepare: async () => {
-          const target = await releaseTarget(acquired, read);
+          const target = await releaseTarget(acquired);
           if (!target) throw refused("The acquired Revit is no longer running");
           if (existsSync(acquired.intent.document!.result))
             throw refused(
@@ -1239,7 +1206,6 @@ function handoverCommand(read: SdkReceiptReader) {
           execution,
           "instances.handover.save",
           save,
-          read,
           { process: target!.process },
           false,
           beforeDocumentSend(target!.process, document),
@@ -1281,7 +1247,7 @@ function handoverCommand(read: SdkReceiptReader) {
   });
 }
 
-function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
+function cleanupCommand(peaWork: string) {
   return command(commands["instances.cleanup"], releasePreparedSchema, {
     bind: async (ctx) => {
       const { acquisition: id, unsaved } = ctx.admission.input;
@@ -1290,9 +1256,9 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
       // Guard 2 (ADR 0038), read here so a held cleanup answers at once: discarding is the person's
       // act while the acquisition's open project document has unsaved changes.
       if (unsaved === "discard" && acquired.document && guards(ctx.caller)) {
-        const target = await releaseTarget(acquired, read);
+        const target = await releaseTarget(acquired);
         const open = target
-          ? (await listDocuments(target.selection, target.process, read)).find(
+          ? (await listDocuments(target.selection, target.process)).find(
               (doc) => doc.openId === acquired.document!.act.fence.openId,
             )
           : undefined;
@@ -1316,10 +1282,10 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
           ...removals.map((path) => ({ kind: "file" as const, path })),
         ],
         prepare: async () => {
-          const target = await releaseTarget(acquired, read);
+          const target = await releaseTarget(acquired);
           const listed =
             target && acquired.document
-              ? await listDocuments(target.selection, target.process, read)
+              ? await listDocuments(target.selection, target.process)
               : [];
           const act = acquired.document?.act;
           const held = listed.find((doc) => doc.openId === act?.fence.openId);
@@ -1385,7 +1351,6 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
             execution,
             "instances.cleanup.close",
             close,
-            read,
             { process: target.process },
             false,
             beforeDocumentSend(target.process, document),
@@ -1401,7 +1366,7 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
         outcome.kept = yield* io(() => removeEmptyAcquisitionRoot(peaWork, acquired.intent.root));
         if (acquired.process && target) {
           // Only the Revit this acquisition started, and only once nothing else is open there.
-          const left = yield* io(() => listDocuments(target.selection, target.process, read));
+          const left = yield* io(() => listDocuments(target.selection, target.process));
           if (left.length)
             throw new ActionIncomplete(
               `Kept the Revit acquisition '${id}' started: ${left.length} other document(s) are open there`,
@@ -1416,7 +1381,7 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
               expectSession,
             }),
           };
-          yield* runSdk(execution, "instances.cleanup.stop", stop, read, {
+          yield* runSdk(execution, "instances.cleanup.stop", stop, {
             process: target.process,
           });
           outcome.stopped = acquired.process;

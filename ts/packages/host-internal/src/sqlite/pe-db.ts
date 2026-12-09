@@ -14,7 +14,11 @@ import { DatabaseSync } from "node:sqlite";
 import { and, eq, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { PeSqliteError, toPeSqliteError } from "./error.ts";
-import { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
+import {
+  assertNoRetiredDevMigrations,
+  PE_DB_MIGRATIONS,
+  PE_DB_TRIGGERS,
+} from "./pe-db.migrations.ts";
 import { kv, opAttempt } from "./pe-db.schema.ts";
 import { applyEmbeddedMigrations } from "./migrate.ts";
 import { openSqliteDatabase, type DrizzleDb, type OpenedSqliteDatabase } from "./open.ts";
@@ -250,6 +254,7 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   try {
     const opened = (handle = openSqliteDatabase({ path }));
     const { db, raw } = opened;
+    assertNoRetiredDevMigrations(raw, path);
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
       const existing = getMeta(tx, "epoch");

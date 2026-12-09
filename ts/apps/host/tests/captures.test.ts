@@ -79,7 +79,7 @@ test.skipIf(
     let store!: PictureCaptureStore["Service"];
     const web = HttpRouter.toWebHandler(
       Layer.mergeAll(
-        callRouteOver(journal, undefined, { sdk: sdkSessions }),
+        callRouteOver(journal, undefined, {}),
         Layer.effectDiscard(
           Effect.map(PictureCaptureStore, (value) => {
             store = value;
@@ -156,7 +156,7 @@ test.each([
   const journal = journalAt(join(dir, "journal.jsonl"), Date.now, () => null, 1);
   const key = bindWork("sample", null, "one");
   const web = HttpRouter.toWebHandler(
-    callRouteOver(journal, undefined, { workspace, sdk: sdkSessions }).pipe(
+    callRouteOver(journal, undefined, { workspace }).pipe(
       nativeReadRoot(Layer.succeed(SdkDriver, (args) => Effect.promise(() => sdkSessions(args)))),
       Layer.provide(Layer.mergeAll(HomeFiles.layer(hostState().home), HostDocumentMarks.layer)),
       Layer.provideMerge(PictureCaptureStore.layer(stateFixture(join(dir, "pictures")))),
