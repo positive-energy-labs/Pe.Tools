@@ -739,4 +739,27 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
       await app.dispose();
     }
   });
+
+  test("single-decode route params preserve percent-encoded literals (%25b and %2541)", async () => {
+    const seenCallers: string[] = [];
+    const app = makeTestApp({
+      noticesPresence: (caller: string) => {
+        seenCallers.push(caller);
+      },
+    });
+    try {
+      const init = {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ thread: null, visible: true, focused: true }),
+      };
+      const pctB = await app.send("/pe/notices/presence/a%25b", init);
+      expect(pctB.status).toBe(200);
+      const pct41 = await app.send("/pe/notices/presence/a%2541", init);
+      expect(pct41.status).toBe(200);
+      expect(seenCallers).toEqual(["a%b", "a%41"]);
+    } finally {
+      await app.dispose();
+    }
+  });
 });

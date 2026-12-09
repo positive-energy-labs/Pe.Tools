@@ -1030,21 +1030,15 @@ export const addPeHttpRoutes = (
           if (denied) return yield* denied;
           let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
-            serveDeclaredRoute(
-              id,
-              route,
-              rawParams,
-              web,
-              (req, params) =>
-                handle(req, context, { id, params }).catch((error) => {
-                  if (error instanceof StateUnavailable)
-                    return json({ error: "Could not read saved state. Try again shortly." }, 503);
-                  if (!isDoorFailure(error)) throw error;
-                  // Return the typed failure to the surrounding Effect so `httpProblems` retains its status/evidence.
-                  failure = error;
-                  return new Response(null, { status: error.status });
-                }),
-              { decodeParams: true },
+            serveDeclaredRoute(id, route, rawParams, web, (req, params) =>
+              handle(req, context, { id, params }).catch((error) => {
+                if (error instanceof StateUnavailable)
+                  return json({ error: "Could not read saved state. Try again shortly." }, 503);
+                if (!isDoorFailure(error)) throw error;
+                // Return the typed failure to the surrounding Effect so `httpProblems` retains its status/evidence.
+                failure = error;
+                return new Response(null, { status: error.status });
+              }),
             ).then((res) => {
               if (inputs) res.headers.set("x-pe-source", JSON.stringify(inputs.source));
               return res;

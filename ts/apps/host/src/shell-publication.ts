@@ -6,7 +6,6 @@ import type {
   ShellDomain,
   ShellFrame,
   ShellRuns,
-  ShellVector,
   shellWorkSchema,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 
@@ -30,14 +29,6 @@ export type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outc
   outcome: Required<Update>[D];
 };
 export type HostCut = { readonly [D in ShellDomain]: HostFrame<D> };
-export const uniformVector = (stamp: ShellBasis): ShellVector =>
-  Object.freeze({
-    Machine: stamp,
-    Inventory: stamp,
-    Places: stamp,
-    Work: stamp,
-    Runs: stamp,
-  });
 
 export function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostCut {
   return Object.freeze({

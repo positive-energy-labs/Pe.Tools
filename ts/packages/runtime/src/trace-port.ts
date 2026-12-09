@@ -5,9 +5,9 @@ import type {
   ShellAct,
   ShellActRefusal,
   ShellActResult,
+  ShellBasis,
   ShellDispatchFence,
   ShellTransfer,
-  ShellVector,
 } from "@pe/agent-contracts";
 
 export type ShellLineageOutcome =
@@ -39,7 +39,7 @@ type RuntimeTraceInput =
   | {
       readonly kind: "shell-commit";
       readonly transfer: ShellTransfer;
-      readonly bases: ShellVector;
+      readonly bases: ShellBasis;
       readonly lineage: readonly DocumentLineageEvent[];
     }
   | {
@@ -50,13 +50,13 @@ type RuntimeTraceInput =
   | {
       readonly kind: "shell-act";
       readonly act: ShellAct;
-      readonly before: ShellVector;
+      readonly before: ShellBasis;
       readonly result: ShellActResult;
     }
   | {
       readonly kind: "shell-dispatch";
       readonly fence: ShellDispatchFence;
-      readonly bases: ShellVector;
+      readonly bases: ShellBasis;
       readonly outcome: ShellActRefusal | { readonly kind: "dispatched" };
     }
   /** shell-state.ts applyingLineage: a Save As store move began, then committed or aborted. */

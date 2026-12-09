@@ -28,7 +28,6 @@ import {
   immutable,
   inventoryIdentity,
   makeFrame,
-  uniformVector,
   value,
   type ShellRoster,
   type Update,
@@ -94,10 +93,8 @@ export function createShellState({
   const start = immutable(basis(incarnation, 0, 0));
   const cutBasis = (nextEpoch = epoch, nextSeq = sequence) =>
     immutable(basis(incarnation, nextEpoch, nextSeq));
-  /** Explicit fence/domain stamps: Inventory identity floor (Fence #1) + Inventory/Runs watermarks. */
+  /** Explicit Inventory identity floor (Fence #1); current per-domain stamps live in `cut[d].basis`. */
   let inventoryFloor = start;
-  let inventoryBasis = start;
-  let runsBasis = start;
   const outcomes: Required<Update> = {
     Machine: { kind: "failure", error: "Machine has not published" },
     Inventory: { kind: "failure", error: "Inventory has not published" },
@@ -187,8 +184,6 @@ export function createShellState({
     if (!changed.length) return stamp;
     if (roll || !isDeepStrictEqual(inventoryIdentity(nextCut), inventoryIdentity(cut)))
       inventoryFloor = stamp;
-    if (roll || changed.includes("Inventory")) inventoryBasis = stamp;
-    if (roll || changed.includes("Runs")) runsBasis = stamp;
     epoch = nextEpoch;
     sequence = nextSeq;
     cut = nextCut;
@@ -200,7 +195,7 @@ export function createShellState({
     emitRuntimeTrace(trace, () => ({
       kind: "shell-commit",
       transfer,
-      bases: uniformVector(stamp),
+      bases: stamp,
       lineage: events,
     }));
     publish(transfer);
@@ -267,7 +262,7 @@ export function createShellState({
       )
         return refuse("open-conflict");
     }
-    const before = uniformVector(cutBasis());
+    const before = cutBasis();
     const result = apply(request);
     if (result.kind !== "held") {
       if (request.kind === "open-place") {
@@ -293,8 +288,7 @@ export function createShellState({
     if (
       required.some((d) => {
         const stamp = reads[d];
-        const current =
-          d === "Inventory" ? inventoryBasis : d === "Runs" ? runsBasis : cut[d].basis;
+        const current = cut[d].basis;
         const floor = d === "Inventory" ? inventoryFloor : current;
         return !stamp || compareBasis(stamp, current) > 0 || compareBasis(stamp, floor) < 0;
       })
@@ -385,13 +379,7 @@ export function createShellState({
     matches(reads: Partial<ShellVector>) {
       return shellDomains.every((domain) => {
         const stamp = reads[domain];
-        const current =
-          domain === "Inventory"
-            ? inventoryBasis
-            : domain === "Runs"
-              ? runsBasis
-              : cut[domain].basis;
-        return !stamp || compareBasis(stamp, current) === 0;
+        return !stamp || compareBasis(stamp, cut[domain].basis) === 0;
       });
     },
     subscribe(send: Subscriber["send"]) {
@@ -549,7 +537,7 @@ export function createShellState({
       }
     },
     captureDispatch(target: DocumentActTarget): ShellDispatchFence {
-      return { target, reads: { Inventory: inventoryBasis } };
+      return { target, reads: { Inventory: cut.Inventory.basis } };
     },
     dispatch<T>(fence: ShellDispatchFence, send: () => T): T | ShellActRefusal {
       const refusal =
@@ -559,7 +547,7 @@ export function createShellState({
       emitRuntimeTrace(trace, () => ({
         kind: "shell-dispatch",
         fence,
-        bases: uniformVector(cutBasis()),
+        bases: cutBasis(),
         outcome: refusal ?? { kind: "dispatched" },
       }));
       return refusal ?? send();

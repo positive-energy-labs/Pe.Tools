@@ -1018,15 +1018,10 @@ export async function serveDeclaredRoute(
   rawParams: Readonly<Record<string, string | undefined>>,
   request: Request,
   handle: (request: Request, params: Record<string, string>) => Promise<Response>,
-  options?: { readonly decodeParams?: boolean },
 ): Promise<Response> {
   const params: Record<string, string> = {};
-  try {
-    for (const [k, v] of Object.entries(rawParams)) {
-      if (v !== undefined) params[k] = options?.decodeParams ? decodeURIComponent(v) : v;
-    }
-  } catch {
-    return peProblem(400, "route.input", "Invalid route parameter encoding");
+  for (const [k, v] of Object.entries(rawParams)) {
+    if (v !== undefined) params[k] = v;
   }
   const url = new URL(request.url);
   let body: unknown;
