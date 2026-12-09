@@ -38,6 +38,7 @@ import { demoRoutes } from "./demo-owner.ts";
 import { deviceRoutes } from "./device-routes.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { FamiliesReader } from "./families-reader.ts";
+import { feedRoute } from "./feed.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
@@ -435,6 +436,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         ...(revit && options.inputs.lane.kind === "live" ? [revitWindowCaptureRoute] : []),
         pagesRoute(undefined, undefined, frontendOrigin, views),
         historyRoutes(reads.history),
+        feedRoute,
         adminShutdownRoute,
         adminWindowRoute,
         ...(revit ? [nativeReceiptsRoute] : []),

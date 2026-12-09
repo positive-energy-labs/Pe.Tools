@@ -31,7 +31,8 @@ import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
 import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
-import { ActionJournalService } from "./receipt-services.ts";
+import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
+import { publishFeedSources } from "./feed.ts";
 
 import {
   isActiveRun,
@@ -98,6 +99,7 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
+  const facts = yield* HostFactsService;
   const pageCards = observePageCards(journal);
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
@@ -471,6 +473,7 @@ function* hostPeRoutes(
     workspace: hostWork?.workspace,
     registrations,
     ...(hostWork ? {} : { store: hostWorkStore() }),
+    seq: () => facts.last,
     turnElementNames: (request) =>
       readJournalTurnElementNames(journal, request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
@@ -545,6 +548,12 @@ function* hostPeRoutes(
         : null;
     },
   });
+  const stopFeedSources = publishFeedSources(facts, {
+    workspace: routes.workspace,
+    marks,
+    readings: captures,
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(stopFeedSources));
   const fetchRoute = routes.fetch;
   routes.fetch = async (request, invocation) => {
     const declared = matchPeRoute(request.method, new URL(request.url).pathname);

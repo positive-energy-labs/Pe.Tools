@@ -1,5 +1,5 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
-import { READING_MAX_KEYS } from "@pe/agent-contracts";
+import { FEED_PATH, READING_MAX_KEYS } from "@pe/agent-contracts";
 import { request, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { resolve } from "node:path";
@@ -85,6 +85,7 @@ export function readHostRequest(method: string, url: string, body?: unknown): bo
   return (
     matchPeRoute(method, path)?.route.permission === "read" ||
     [
+      FEED_PATH,
       "/host/status",
       "/ops",
       "/captures",
@@ -155,7 +156,7 @@ export function isAppNavigation(req: Pick<IncomingMessage, "method" | "headers" 
   return (
     req.method === "GET" &&
     (req.headers["sec-fetch-mode"] === "navigate" || req.headers.accept?.includes("text/html")) &&
-    !/^\/(?:call|events|schemas|host|pe|mcp|demo|captures|pages|api|admin|actions)(?:\/|\?|$)/.test(
+    !/^\/(?:call|events|feed|schemas|host|pe|mcp|demo|captures|pages|api|admin|actions)(?:\/|\?|$)/.test(
       req.url ?? "",
     )
   );
@@ -178,7 +179,7 @@ async function checkoutMiddleware(
   if (
     readOnly &&
     !navigation &&
-    /^\/(?:call|events|ops|schemas|host|pe|mcp|demo|captures|pages|api|admin|actions|family|families|schedules)(?:\/|\?|$)/.test(
+    /^\/(?:call|events|feed|ops|schemas|host|pe|mcp|demo|captures|pages|api|admin|actions|family|families|schedules)(?:\/|\?|$)/.test(
       req.url ?? "",
     )
   ) {
@@ -324,7 +325,7 @@ async function checkoutMiddleware(
 export function devHostProxy(target: string): Record<string, ProxyOptions> {
   const serviceName = checkoutServiceName();
   return {
-    "^/(?:call|events|ops|schemas|host|pe|mcp|demo|captures|pages)(?:/|\\?|$)|^/actions(?:/(?:recover|resume|cancel))?(?:\\?|$)|^/(?:family/readings|families/readings|schedules/readings)(?:\\?|$)":
+    "^/(?:call|events|feed|ops|schemas|host|pe|mcp|demo|captures|pages)(?:/|\\?|$)|^/actions(?:/(?:recover|resume|cancel))?(?:\\?|$)|^/(?:family/readings|families/readings|schedules/readings)(?:\\?|$)":
       {
         target,
         changeOrigin: true,

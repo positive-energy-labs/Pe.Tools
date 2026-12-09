@@ -120,7 +120,7 @@ export async function fixture(
   let mark = 10,
     generation = 0,
     nativeCalls = 0;
-  const markListeners = new Set<() => void>();
+  const markListeners = new Set<(changed: readonly []) => void>();
   const holds = new Map<string, ReturnType<typeof gate>>();
   let nativeHold: ReturnType<typeof gate> | undefined;
   const owner = new RetainedReadings();
@@ -437,7 +437,7 @@ export async function fixture(
     changed(sameMillisecond = false) {
       if (!sameMillisecond) mark++;
       generation++;
-      for (const notify of markListeners) notify();
+      for (const notify of markListeners) notify([]);
     },
     documentChanged() {
       owner.changed({

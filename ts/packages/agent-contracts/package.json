@@ -25,6 +25,7 @@
     "./diagnostic-redaction": "./src/diagnostic-redaction.ts",
     "./pea-session": "./src/pea-session.ts",
     "./route": "./src/route.ts",
+    "./route-manifest": "./src/route-manifest.ts",
     "./route-kernel-codecs": {
       "types": "./src/route-kernel-codecs.ts",
       "import": "./src/route-kernel-codecs.ts"

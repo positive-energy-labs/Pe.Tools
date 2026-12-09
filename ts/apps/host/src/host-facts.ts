@@ -100,11 +100,15 @@ export class HostFacts {
     return Math.max(row.watermark ?? 0, row.minSeq ?? this.last + 1);
   }
 
-  /** Commit one document lifecycle event (and where that document now is), then publish it. */
-  append(event: Extract<HostEvent, { kind: "document-lifecycle" }>): HostFactEntry {
+  /**
+   * Commit one host-authored event, then publish it: a document lifecycle event (and where that
+   * document now is) or a reading invalidation. Receipts and Work revisions are their own
+   * writers' rows.
+   */
+  append(event: Extract<HostEvent, { kind: "document-lifecycle" | "reading" }>): HostFactEntry {
     const now = this.now();
     const seq = this.db.transaction("host-fact.append", (raw) => {
-      if (event.next !== null)
+      if (event.kind === "document-lifecycle" && event.next !== null)
         raw
           .prepare(
             `INSERT INTO place (document_key, lifetime, updated_ms) VALUES (?, ?, ?)

@@ -662,7 +662,9 @@ const routeBoundariesRule = {
             return;
           report(node, `Web callers cannot use raw JSON transport "${node.name}".`);
         }
-        // One stream opener: EventSource as a value outside PeReadings in resource-stream.ts
+        // One stream opener: EventSource as a value outside PeReadings in resource-stream.ts.
+        // Exception while both stream clients exist: FeedClient opens the tab's one `/feed` stream
+        // (ADR 0067, Contract 3). Step B deletes resource-stream.ts and leaves FeedClient the only one.
         if (inWeb && node.name === "EventSource" && !insideType(node)) {
           const parent = node.parent;
           if (parent?.type === "MemberExpression" && parent.property === node && !parent.computed)
@@ -675,16 +677,13 @@ const routeBoundariesRule = {
           )
             return;
           const isNew = parent?.type === "NewExpression" && parent.callee === node;
-          if (
-            !(
-              isNew &&
-              file === "apps/web/src/host/resource-stream.ts" &&
-              insideClass(node, "PeReadings")
-            )
-          ) {
+          const opener =
+            (file === "apps/web/src/host/resource-stream.ts" && insideClass(node, "PeReadings")) ||
+            (file === "apps/web/src/work/feed-client.ts" && insideClass(node, "FeedClient"));
+          if (!(isNew && opener)) {
             report(
               node,
-              "EventSource may only be instantiated inside class PeReadings in apps/web/src/host/resource-stream.ts.",
+              "EventSource may only be instantiated inside class PeReadings in apps/web/src/host/resource-stream.ts or class FeedClient in apps/web/src/work/feed-client.ts.",
             );
           }
         }

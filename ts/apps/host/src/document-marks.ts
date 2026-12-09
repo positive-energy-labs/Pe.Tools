@@ -29,8 +29,8 @@ export interface DocumentMarks {
   readonly changedAt: (ref: DocumentKey) => number | null;
   /** Host-observed event generation; two changes in one clock millisecond remain distinct. */
   readonly generation?: (ref: DocumentKey) => number;
-  /** Fires whenever any mark moves. */
-  readonly subscribe: (listener: () => void) => () => void;
+  /** Fires whenever any mark moves, with the documents whose mark moved. */
+  readonly subscribe: (listener: (changed: readonly DocumentKey[]) => void) => () => void;
   /** Resolves once every event the host has received so far is reflected in the marks; a fake has none pending. */
   readonly settled?: () => Promise<void>;
 }
@@ -138,7 +138,7 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
       const marks = new Map<DocumentKey, number>();
       const generations = new Map<DocumentKey, number>();
       let generation = 0;
-      const listeners = new Set<() => void>();
+      const listeners = new Set<(changed: readonly DocumentKey[]) => void>();
       let tail = Promise.resolve();
       const unsubscribe = bridge.subscribe((event) => {
         const atMs = clock.currentTimeMillisUnsafe();
@@ -158,7 +158,7 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
             marks.set(key, atMs);
             generations.set(key, next);
           }
-          for (const listener of listeners) listener();
+          for (const listener of listeners) listener(keys);
         });
       });
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));

@@ -49,9 +49,10 @@ test("borrowed calls follow generated safety metadata, including rolled-back tra
     "toString",
   ])
     expect(readHostRequest("POST", "/call", { key }), key).toBe(false);
-  for (const path of ["/captures", `/captures/${"a".repeat(64)}.png`])
+  for (const path of ["/captures", `/captures/${"a".repeat(64)}.png`, "/feed", "/feed?after=7"])
     expect(readHostRequest("GET", path)).toBe(true);
   expect(readHostRequest("POST", "/captures")).toBe(false);
+  expect(readHostRequest("POST", "/feed")).toBe(false);
   expect(readHostRequest("POST", "/schedules/readings", { key: "schedule.grid.snapshot" })).toBe(
     true,
   );
@@ -105,6 +106,7 @@ test("document requests reach the app before API routing, without turning API do
       expect(isAppNavigation({ method: "GET", url, headers }), url).toBe(true);
   for (const url of [
     "/call",
+    "/feed?after=7",
     "/host/shutdown",
     "/pages/probe/",
     "/captures",
@@ -305,7 +307,11 @@ test("same-checkout no-Revit host is distinct; foreign configured owner refuses"
 
 test("every HTTP and websocket proxy request binds this checkout", () => {
   const proxy = new EventEmitter();
-  const config = Object.values(devHostProxy("http://127.0.0.1:5180"))[0]!;
+  const [pattern, config] = Object.entries(devHostProxy("http://127.0.0.1:5180"))[0]!;
+  // The change stream is a host door, never a document Vite serves.
+  for (const url of ["/feed", "/feed?after=7"])
+    expect(new RegExp(pattern).test(url), url).toBe(true);
+  expect(new RegExp(pattern).test("/feedback")).toBe(false);
   config.configure?.(proxy as never, {} as never);
   const outgoing = { setHeader: vi.fn(), destroy: vi.fn() };
   const request = {

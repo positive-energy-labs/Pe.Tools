@@ -206,14 +206,18 @@ export class CacheReadings {
     for (const listener of this.listeners) listener(key);
   }
 
-  private subscribe(key: string, notify: () => void) {
-    const accept = (changed: string) => {
-      if (changed === key) notify();
-    };
-    this.listeners.add(accept);
+  /** Every stored reading that changes, by its key (`family:…`, `families-reading:…`, `families-matrix:…`). */
+  watch(listener: (key: string) => void) {
+    this.listeners.add(listener);
     return () => {
-      this.listeners.delete(accept);
+      this.listeners.delete(listener);
     };
+  }
+
+  private subscribe(key: string, notify: () => void) {
+    return this.watch((changed) => {
+      if (changed === key) notify();
+    });
   }
 
   private getPointer(slot: string, scopeKey: string): string | null {
