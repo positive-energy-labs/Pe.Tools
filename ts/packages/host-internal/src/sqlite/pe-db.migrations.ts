@@ -82,6 +82,7 @@ function legacy0003StepEvidence(step: Record<string, unknown>): unknown {
   return null;
 }
 
+// legacy receipt-JSON digest for pre-native-evidence rows; append-only keeps this body; never treated as VerifiedNativeEvidence or re-judged (P29-CONTRACT)
 function legacy0003EvidenceSha(step: Record<string, unknown>): string | null {
   const evidence = legacy0003StepEvidence(step);
   return evidence === null
