@@ -16,17 +16,22 @@ const ROOTS = [
   "apps/web/src/frame",
   "apps/web/src/design-system",
   "apps/web/src/components",
+  "apps/web/src/routes",
+  "apps/web/src/work",
+  "apps/web/src/ui.css",
   "products/duct-systems/web/src",
   "products/ducts/web/src",
   "products/fans/web/src",
 ];
-// Strangler headroom: kit (ADR 0069 old base) and @pe/ui coexist until ub-delete-kit, so the
-// baseline carries ui's full ceiling total (tests/ceiling.test.ts TOTAL). Drop the + 2_541 and
-// re-measure when kit is deleted; never raise either number.
-const BASELINE = 40_214 + 2_541;
+// Re-baselined 2026-12-09 at the tracer (ub-tracer, b84651c38): the roots gained the app's routes,
+// work and the ui.css seam, which the strangler's glue lives in. Before that: 40_214 (main 12b020395)
+// + 2_541 (@pe/ui's ceiling total) as coexistence headroom. From here the sum only goes down;
+// re-measure once more when kit is deleted; never raise it.
+const BASELINE = 51_541;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];
+  if (!statSync(dir).isDirectory()) return [dir];
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory())
