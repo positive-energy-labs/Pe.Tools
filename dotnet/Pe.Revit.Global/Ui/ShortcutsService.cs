@@ -1,6 +1,4 @@
-#if REVIT2025_OR_GREATER
 using Pe.Shared.StorageRuntime;
-#endif
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using UIFramework;
@@ -367,7 +365,6 @@ public class ShortcutsService {
     #endregion
 }
 
-#if REVIT2025_OR_GREATER
 internal enum ShortcutSeedDecision { AlreadyDecided, PreserveBindings, Assign }
 
 internal static class ShortcutDefaultSeed {
@@ -398,7 +395,6 @@ internal static class ShortcutDefaultSeed {
         }
     }
 }
-#endif
 
 /// <summary>
 ///     Represents keyboard shortcut information for a command.
