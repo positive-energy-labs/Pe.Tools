@@ -164,3 +164,16 @@ The write spec was built around one module-scope registry with `press(name, by)`
 - **For `ub-routes` / `ub-delete-kit`:** the `/families` grids (`families/pivot-grid.tsx:16`, `families/matrix-columns.tsx:14`) import kit's table cell navigation; it needs a home (the app's own helper or list's `keys.ts`) before kit is deleted.
 - **Correction to "List spec cuts":** kit had no pill code; striking the pill UI cost nothing, and pill filtering is new behaviour, hence the ignore rule above.
 - **Process:** drives are testimony until their results survive the worktree. The list and write drives were lost when their worktrees were cleaned; every drive now writes to the main checkout at `/home/pe/src/Pe.Tools/.artifacts/handoffs/ui-cleanroom-20261209/<family>-drive/`, and the orchestrator copies a worktree's `.artifacts` out before `tools/clean.py`.
+
+## Write loss audit, rulings (2026-12-09, `audit-write.md`; fix round follows)
+
+- **`Button` passes native attributes through** (`commandfor`/`command`, `aria-keyshortcuts`, `aria-expanded`, `data-*`), so a write button can open an overlay popover or dialog; at least 4 triggers and 13 spread sites need it.
+- **`Cell.commit` and `Switch.act` return the `Act` result type**, never `unknown`, so a kit-style string refusal fails to compile at migration instead of drawing a blank caution line.
+- **Drift returns:** `Cell` takes an optional model value and alarms when Revit's value moved under a staged edit (4 consumer files pass one; no ruling struck it).
+- **Stop, undo/redo and "choose write scope" are named commands**, so their presses show busy and land an error line (and Pea can press them).
+- **Smaller:** a switch's refusal prints under its row as well as in the hint; refused and error outcomes differ in tone; the commit button's focus ring draws outside its fill and a refused commit button is not blue; rich button faces (thumbnail, key hint, two lines) come through `children`.
+- **Paid by deleting zero-consumer props:** `Input.unit`, `Label`, `Chip.label`, the `SwitchRow` alias, `ValueDiff.unit`, the textarea height rule. Write stays at 520.
+- **Question K ruled: keep the reserved outcome slot.** Kit's floating receipt would cover the row below under the "outcome stays until the next press" rule; named buttons go last in a row.
+- **Control state is ground's:** write's unscoped `[aria-disabled="true"]` rule scopes to `[data-control]` so list options are not greyed by write.
+- **Migration note for `ub-routes`:** `StateCell` has no one-to-one replacement; the app writes a small adapter from a cell handle to `value`, `staged`, `locked`, `commit`. The rename table is in `audit-write.md`.
+- **Drives:** the write drive was lost with its worktree; the fix round rebuilds W1–W7 into the main checkout.
