@@ -3,7 +3,6 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { createContext, useContext, useEffect } from "react";
 import { decode, subjectCode, type UniqueId } from "@pe/agent-contracts";
-import { HOVER_GRACE } from "./hover-grace";
 
 /**
  * `<kind>:<short id>`. Kinds are open: each feature declares its own in its module; kit owns only
@@ -33,6 +32,8 @@ const selection = Atom.family((doc: string) =>
 export const picture = Atom.family((doc: string) =>
   Atom.make<{ box: (() => DOMRect | null) | null }>({ box: null }).pipe(label(`${doc}/picture`)),
 );
+/** How long hover attention (a citation, a hover card) outlives the pointer leaving it. */
+export const HOVER_GRACE = 700;
 export const AttentionDocument = createContext<string | null>(null);
 export const sameRef = (a: Ref | null, b: Ref | null) => a?.doc === b?.doc && a?.key === b?.key;
 /** The attention key of a Revit element; refuses an integer-only ElementId. */

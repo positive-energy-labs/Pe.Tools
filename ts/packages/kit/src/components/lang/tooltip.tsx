@@ -5,84 +5,56 @@ import {
   use,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
   type ReactElement,
   type ReactNode,
-  type Ref,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
 import {
-  anchorVars,
-  ensureAnchorStyles,
-  hideAnchored,
-  makeDetails,
-  mergeElement,
+  anchorStyle,
+  lingering,
   mergeRefs,
-  showAnchored,
+  slot,
+  useOpenState,
+  useTopLayer,
   type Align,
   type OverlayChangeDetails,
+  type OverlayChangeReason,
   type Side,
-} from "./popover";
-
-export { HOVER_GRACE } from "./hover-grace";
-export { HoverCard, HoverCardTrigger, HoverCardContent } from "./hover-card";
+} from "./top-layer";
 
 const WARM_MS = 400;
 const LEAVE_MS = 180;
-let pointerStill = false;
-let guardsReady = false;
+const TIP =
+  "float-surface z-popup w-max max-w-[min(24rem,calc(100vw-16px))] px-2 py-1 t-small text-ink";
 
-function ensureGuards() {
-  if (guardsReady || !document.head) return;
-  guardsReady = true;
-  ensureAnchorStyles();
-  document.addEventListener(
-    "pointerdown",
-    () => {
-      pointerStill = true;
-    },
-    true,
-  );
-  document.addEventListener(
-    "pointermove",
-    (e) => {
-      if (e.movementX || e.movementY) pointerStill = false;
-    },
-    true,
-  );
-  const probe = document.createElement("div");
-  probe.popover = "hint";
-  if (probe.popover !== "hint") {
+// A press leaves the pointer resting on its target; only real movement may summon a tip again.
+let pointerStill = false;
+let watching = false;
+const still = () => {
+  if (!watching) {
+    watching = true;
+    document.addEventListener("pointerdown", () => void (pointerStill = true), true);
     document.addEventListener(
-      "beforetoggle",
+      "pointermove",
       (e) => {
-        const el = e.target as HTMLElement | null;
-        if (
-          el?.getAttribute("popover") === "hint" &&
-          (e as ToggleEvent).newState === "open" &&
-          el.id &&
-          document.querySelector(`[popovertarget="${CSS.escape(el.id)}"]`)
-        ) {
-          el.popover = "auto";
-        }
+        if (e.movementX || e.movementY) pointerStill = false;
       },
       true,
     );
   }
-}
-
-type GroupCtx = {
-  delay: number;
-  activeId: RefObject<string | null>;
-  warmUntil: RefObject<number>;
-  closeActive: RefObject<(() => void) | null>;
+  return pointerStill;
 };
+
+type Active = { id: string; close: () => void };
+type GroupCtx = { delay: number; active: RefObject<Active | null>; warmUntil: RefObject<number> };
 const GroupContext = createContext<GroupCtx | null>(null);
+
+/** Tips in one group share a delay; once one shows, its neighbours show at once (warm hand-off). */
 export function TooltipProvider({
   delay = 350,
   children,
@@ -90,12 +62,8 @@ export function TooltipProvider({
   delay?: number;
   children: ReactNode;
 }) {
-  const activeId = useRef<string | null>(null);
-  const warmUntil = useRef(0);
-  const closeActive = useRef<(() => void) | null>(null);
-  return (
-    <GroupContext value={{ delay, activeId, warmUntil, closeActive }}>{children}</GroupContext>
-  );
+  const group = { delay, active: useRef<Active | null>(null), warmUntil: useRef(0) };
+  return <GroupContext value={group}>{children}</GroupContext>;
 }
 
 type TipCtx = {
@@ -103,9 +71,9 @@ type TipCtx = {
   open: boolean;
   triggerRef: RefObject<HTMLElement | null>;
   popupRef: RefObject<HTMLDivElement | null>;
-  setOpen: (next: boolean, reason: OverlayChangeDetails["reason"], event?: Event) => void;
-  scheduleOpen: (immediate?: boolean, event?: Event) => void;
-  scheduleClose: (grace?: number) => void;
+  setOpen: (next: boolean, reason: OverlayChangeReason, event?: Event) => void;
+  show: (immediate: boolean, event?: Event) => void;
+  hide: (grace?: number) => void;
   cancel: () => void;
 };
 const TooltipContext = createContext<TipCtx | null>(null);
@@ -117,103 +85,73 @@ export interface TooltipProps {
   children: ReactNode;
 }
 
-export function Tooltip({
-  open: controlled,
-  defaultOpen = false,
-  onOpenChange,
-  children,
-}: TooltipProps) {
+export function Tooltip({ open, defaultOpen = false, onOpenChange, children }: TooltipProps) {
   const group = use(GroupContext);
   const id = useId();
-  const [uncontrolled, setUncontrolled] = useState(defaultOpen);
   const triggerRef = useRef<HTMLElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const open = controlled ?? uncontrolled;
+  const state = useOpenState(open, defaultOpen, onOpenChange, triggerRef);
 
-  const cancel = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-  };
-  useEffect(() => cancel, []);
-
-  const setOpen = (next: boolean, reason: OverlayChangeDetails["reason"], event?: Event) => {
-    cancel();
-    const d = makeDetails(reason, event, triggerRef.current);
-    onOpenChange?.(next, d);
-    if (d.isCanceled) return;
-    if (next && group) {
-      if (group.activeId.current && group.activeId.current !== id) group.closeActive.current?.();
-      group.activeId.current = id;
-      group.closeActive.current = () => {
-        if (controlled === undefined) setUncontrolled(false);
-        onOpenChange?.(false, makeDetails("sibling-open", undefined, triggerRef.current));
-      };
-    } else if (!next && group && group.activeId.current === id) {
-      group.activeId.current = null;
-      group.closeActive.current = null;
+  const setOpen = (next: boolean, reason: OverlayChangeReason, event?: Event) => {
+    if (!state.request(next, reason, event) || !group) return;
+    const active = group.active.current;
+    if (next) {
+      if (active?.id !== id) active?.close();
+      group.active.current = { id, close: () => state.request(false, "sibling-open") };
+    } else if (active?.id === id) {
+      group.active.current = null;
       group.warmUntil.current = Date.now() + WARM_MS;
     }
-    if (controlled === undefined) setUncontrolled(next);
   };
-
-  const scheduleOpen = (immediate = false, event?: Event) => {
-    ensureGuards();
-    cancel();
-    if (open) return;
-    const warm = group
-      ? group.activeId.current !== null || Date.now() < group.warmUntil.current
-      : false;
-    const wait = immediate || warm ? 0 : (group?.delay ?? 350);
-    if (wait === 0) setOpen(true, "trigger-hover", event);
-    else timer.current = setTimeout(() => setOpen(true, "trigger-hover", event), wait);
+  const show = (immediate: boolean, event?: Event) => {
+    state.cancel();
+    if (state.open) return;
+    const warm =
+      group != null && (group.active.current != null || Date.now() < group.warmUntil.current);
+    if (immediate || warm) setOpen(true, "trigger-hover", event);
+    else state.later(group?.delay ?? 350, () => setOpen(true, "trigger-hover", event));
   };
+  const hide = (grace = LEAVE_MS) =>
+    state.later(grace, () => {
+      if (!lingering(triggerRef.current, popupRef.current)) setOpen(false, "trigger-hover");
+    });
 
-  const scheduleClose = (grace = LEAVE_MS) => {
-    cancel();
-    timer.current = setTimeout(() => {
-      if (
-        !triggerRef.current?.matches(":hover, :focus-within") &&
-        !popupRef.current?.matches(":hover, :focus-within")
-      )
-        setOpen(false, "trigger-hover");
-    }, grace);
+  const ctx = {
+    id,
+    open: state.open,
+    triggerRef,
+    popupRef,
+    setOpen,
+    show,
+    hide,
+    cancel: state.cancel,
   };
-
-  return (
-    <TooltipContext
-      value={{ id, open, triggerRef, popupRef, setOpen, scheduleOpen, scheduleClose, cancel }}
-    >
-      {children}
-    </TooltipContext>
-  );
+  return <TooltipContext value={ctx}>{children}</TooltipContext>;
 }
 
 export interface TooltipTriggerProps extends ComponentProps<"button"> {
   render?: ReactElement<Record<string, unknown>>;
   closeOnClick?: boolean;
-  nativeButton?: boolean;
 }
 
 export function TooltipTrigger({
   render,
   closeOnClick = true,
-  nativeButton: _n,
   ref,
   ...props
 }: TooltipTriggerProps) {
   const ctx = use(TooltipContext);
-  const triggerProps: Record<string, unknown> = {
+  return slot(render, {
     ...props,
-    ref: mergeRefs(ctx?.triggerRef as Ref<HTMLElement>, ref as Ref<HTMLElement>),
+    ref: mergeRefs(ctx?.triggerRef, ref as RefObject<HTMLElement | null>),
     "aria-describedby": props["aria-describedby"] ?? (ctx?.open ? ctx.id : undefined),
     onPointerEnter: (e: React.PointerEvent<HTMLButtonElement>) => {
       props.onPointerEnter?.(e);
-      if (!pointerStill) ctx?.scheduleOpen(false, e.nativeEvent);
+      if (!still()) ctx?.show(false, e.nativeEvent);
     },
     onPointerLeave: (e: React.PointerEvent<HTMLButtonElement>) => {
       props.onPointerLeave?.(e);
-      ctx?.scheduleClose();
+      ctx?.hide();
     },
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       props.onPointerDown?.(e);
@@ -221,23 +159,19 @@ export function TooltipTrigger({
     },
     onFocus: (e: React.FocusEvent<HTMLButtonElement>) => {
       props.onFocus?.(e);
-      if (e.currentTarget.matches(":focus-visible")) ctx?.scheduleOpen(true, e.nativeEvent);
+      if (e.currentTarget.matches(":focus-visible")) ctx?.show(true, e.nativeEvent);
     },
     onBlur: (e: React.FocusEvent<HTMLButtonElement>) => {
       props.onBlur?.(e);
-      ctx?.scheduleClose(0);
+      ctx?.hide(0);
     },
-  };
-  if (render && isValidElement<Record<string, unknown>>(render))
-    return mergeElement(render, triggerProps);
-  return <button type="button" {...(triggerProps as ComponentProps<"button">)} />;
+  });
 }
 
 export interface TooltipContentProps extends Omit<ComponentProps<"div">, "className"> {
   side?: Side;
   align?: Align;
   sideOffset?: number;
-  alignOffset?: number;
   anchor?: Element | null;
   className?: string;
 }
@@ -246,7 +180,6 @@ export function TooltipContent({
   side = "top",
   align = "center",
   sideOffset = 6,
-  alignOffset: _ao,
   anchor,
   className,
   style,
@@ -259,45 +192,31 @@ export function TooltipContent({
   const ctx = use(TooltipContext);
   const localRef = useRef<HTMLDivElement | null>(null);
   const open = ctx?.open ?? false;
-
-  useLayoutEffect(() => {
-    if (open) {
-      ensureAnchorStyles();
-      showAnchored(localRef.current, anchor ?? ctx?.triggerRef.current ?? null);
-    } else hideAnchored(localRef.current);
-  }, [open, anchor, ctx]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        ctx?.setOpen(false, "escape-key", e);
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [open, ctx]);
-
-  if (!open) return null;
+  const present = useTopLayer(
+    localRef,
+    open,
+    () => anchor ?? ctx?.triggerRef.current ?? null,
+    // Escape or a press elsewhere light-dismisses a hint natively; the state follows.
+    (shown, event) => !shown && ctx?.open && ctx.setOpen(false, "outside-press", event),
+  );
+  if (!present) return null;
   return (
     <div
-      ref={mergeRefs(ctx?.popupRef as Ref<HTMLDivElement>, localRef, ref)}
+      ref={mergeRefs(ctx?.popupRef, localRef, ref)}
       id={ctx?.id}
       popover="hint"
       role="tooltip"
       data-slot="tooltip-content"
       data-surface="artifact"
-      data-pe-anchored=""
       data-side={side}
-      style={anchorVars(side, align, sideOffset, undefined, style)}
-      className={cn("float-surface z-popup t-small text-ink", className)}
+      style={{ ...anchorStyle(side, align, sideOffset), ...style }}
+      className={cn(TIP, className)}
       onPointerEnter={(e) => {
         ctx?.cancel();
         onPointerEnter?.(e);
       }}
       onPointerLeave={(e) => {
-        ctx?.scheduleClose();
+        ctx?.hide();
         onPointerLeave?.(e);
       }}
       {...props}
@@ -317,32 +236,32 @@ type TooltipHintProps =
     }
   | { content?: never; children: ReactNode; side?: Side; align?: Align; label?: string };
 
+/** With `content`: a hover/focus tip on the child, no wrapper DOM. Without: a `?` toggletip. */
 export function TooltipHint(props: TooltipHintProps) {
-  if ("content" in props) {
-    const { content, children, side, align, keep } = props;
-    const empty = content === null || content === undefined || content === "" || content === false;
-    if (empty && !keep) return children;
-    const el =
-      typeof content === "string" && isValidElement<Record<string, unknown>>(children)
-        ? cloneElement(children, {
-            "aria-description": children.props["aria-description"] ?? content,
-          })
-        : children;
+  if (!("content" in props))
     return (
-      <Tooltip>
-        <TooltipTrigger render={el} />
-        {!empty ? (
-          <TooltipContent side={side} align={align}>
-            {content}
-          </TooltipContent>
-        ) : null}
-      </Tooltip>
+      <Toggletip side={props.side ?? "bottom"} align={props.align ?? "start"} label={props.label}>
+        {props.children}
+      </Toggletip>
     );
-  }
+  const { content, children, side, align, keep } = props;
+  const empty = content == null || content === "" || content === false;
+  if (empty && !keep) return children;
+  const described =
+    typeof content === "string" && isValidElement<Record<string, unknown>>(children)
+      ? cloneElement(children, {
+          "aria-description": children.props["aria-description"] ?? content,
+        })
+      : children;
   return (
-    <Toggletip side={props.side ?? "bottom"} align={props.align ?? "start"} label={props.label}>
-      {props.children}
-    </Toggletip>
+    <Tooltip>
+      <TooltipTrigger render={described} />
+      {empty ? null : (
+        <TooltipContent side={side} align={align}>
+          {content}
+        </TooltipContent>
+      )}
+    </Tooltip>
   );
 }
 
@@ -361,35 +280,31 @@ function Toggletip({
   const [open, setOpen] = useState(false);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
-    ensureGuards();
     const el = popupRef.current;
-    if (!el) return;
     const onToggle = (e: Event) => setOpen((e as ToggleEvent).newState === "open");
-    el.addEventListener("toggle", onToggle);
+    el?.addEventListener("toggle", onToggle);
     return () => {
       clearTimeout(timer.current);
-      el.removeEventListener("toggle", onToggle);
+      el?.removeEventListener("toggle", onToggle);
     };
   }, []);
-
   const show = () => {
     clearTimeout(timer.current);
-    showAnchored(popupRef.current, triggerRef.current);
+    if (!popupRef.current?.matches(":popover-open"))
+      popupRef.current?.showPopover({ source: triggerRef.current ?? undefined });
   };
   const hideSoon = () => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       if (
-        !triggerRef.current?.matches(":hover, :focus-within") &&
-        !popupRef.current?.matches(":hover, :focus-within")
+        !lingering(triggerRef.current, popupRef.current) &&
+        popupRef.current?.matches(":popover-open")
       )
-        hideAnchored(popupRef.current);
+        popupRef.current.hidePopover();
     }, LEAVE_MS);
   };
-
   return (
     <>
       <button
@@ -401,7 +316,7 @@ function Toggletip({
         popoverTargetAction="show"
         className="inline-grid size-4 place-items-center rounded-full border border-line text-ink-2 t-small hover:text-ink"
         onPointerEnter={() => {
-          if (!pointerStill) timer.current = setTimeout(show, 350);
+          if (!still()) timer.current = setTimeout(show, 350);
         }}
         onPointerLeave={hideSoon}
         onFocus={(e) => e.currentTarget.matches(":focus-visible") && show()}
@@ -416,10 +331,9 @@ function Toggletip({
         role="tooltip"
         data-slot="tooltip-content"
         data-surface="artifact"
-        data-pe-anchored=""
         data-side={side}
-        style={anchorVars(side, align, 6)}
-        className="float-surface z-popup t-small text-ink"
+        style={anchorStyle(side, align, 6)}
+        className={TIP}
         onPointerEnter={() => clearTimeout(timer.current)}
         onPointerLeave={hideSoon}
       >
@@ -429,102 +343,65 @@ function Toggletip({
   );
 }
 
+const SVG_TIP_ATTRS = ["data-svg-tip", "tabindex", "aria-description", "data-reach"] as const;
+
+/** A tip for an SVG mark: decorates its parent element (focusable, described, reachable) in place. */
 export function SvgTip({ content }: { content: ReactNode }) {
   const metaRef = useRef<SVGMetadataElement | null>(null);
-  const [svgEl, setSvgEl] = useState<SVGElement | null>(null);
+  const [target, setTarget] = useState<SVGElement | null>(null);
   const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const after = (ms: number, next: boolean) => {
+    clearTimeout(timer.current);
+    if (ms) timer.current = setTimeout(() => setOpen(next), ms);
+    else setOpen(next);
+  };
 
   useEffect(() => {
-    ensureGuards();
-    const target = metaRef.current?.parentElement;
-    if (!(target instanceof SVGElement)) return;
-    setSvgEl(target);
-    const manageReach = !target.hasAttribute("data-subject");
-    const attrs = [
-      "data-svg-tip",
-      "tabindex",
-      "aria-description",
-      ...(manageReach ? ["data-reach"] : []),
-    ] as const;
-    const prev = attrs.map((a) => [a, target.getAttribute(a)] as const);
-    target.setAttribute("data-svg-tip", "");
-    if (target.getAttribute("tabindex") === null) target.setAttribute("tabindex", "0");
-    if (typeof content === "string") target.setAttribute("aria-description", content);
-    if (manageReach) target.setAttribute("data-reach", "rest");
-
-    const setReach = (v: string) => manageReach && target.setAttribute("data-reach", v);
-    const hide = () => {
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setOpen(false), LEAVE_MS);
+    const el = metaRef.current?.parentElement;
+    if (!(el instanceof SVGElement)) return;
+    setTarget(el);
+    const ownsReach = !el.hasAttribute("data-subject");
+    const prior = SVG_TIP_ATTRS.map((a) => [a, el.getAttribute(a)] as const);
+    const reach = (v: string) => ownsReach && el.setAttribute("data-reach", v);
+    el.setAttribute("data-svg-tip", "");
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    if (typeof content === "string") el.setAttribute("aria-description", content);
+    reach("rest");
+    const on: Record<string, () => void> = {
+      pointerenter: () => (reach("hover"), still() || after(350, true)),
+      pointerleave: () => (reach(el.matches(":focus") ? "focus" : "rest"), after(LEAVE_MS, false)),
+      focus: () => (reach("focus"), after(0, true)),
+      blur: () => (reach("rest"), after(LEAVE_MS, false)),
+      pointerdown: () => after(0, false),
     };
-    const evts: readonly [string, EventListener][] = [
-      [
-        "pointerenter",
-        () => {
-          setReach("hover");
-          if (!pointerStill) {
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => setOpen(true), 350);
-          }
-        },
-      ],
-      [
-        "pointerleave",
-        () => {
-          setReach(target.matches(":focus") ? "focus" : "rest");
-          hide();
-        },
-      ],
-      [
-        "focus",
-        () => {
-          setReach("focus");
-          clearTimeout(timer.current);
-          setOpen(true);
-        },
-      ],
-      [
-        "blur",
-        () => {
-          setReach("rest");
-          hide();
-        },
-      ],
-      [
-        "pointerdown",
-        () => {
-          clearTimeout(timer.current);
-          setOpen(false);
-        },
-      ],
-    ];
-    for (const [k, fn] of evts) target.addEventListener(k, fn);
+    for (const [k, fn] of Object.entries(on)) el.addEventListener(k, fn);
     return () => {
       clearTimeout(timer.current);
-      for (const [k, fn] of evts) target.removeEventListener(k, fn);
-      for (const [k, v] of prev) v === null ? target.removeAttribute(k) : target.setAttribute(k, v);
+      for (const [k, fn] of Object.entries(on)) el.removeEventListener(k, fn);
+      for (const [k, v] of prior) {
+        if (k === "data-reach" && !ownsReach) continue;
+        if (v === null) el.removeAttribute(k);
+        else el.setAttribute(k, v);
+      }
     };
   }, [content]);
 
   return (
     <>
       <metadata ref={metaRef} />
-      {open && svgEl?.ownerDocument.body
+      {target
         ? createPortal(
             <Tooltip open={open} onOpenChange={setOpen}>
               <TooltipContent
-                anchor={svgEl}
+                anchor={target}
                 onPointerEnter={() => clearTimeout(timer.current)}
-                onPointerLeave={() => {
-                  clearTimeout(timer.current);
-                  timer.current = setTimeout(() => setOpen(false), LEAVE_MS);
-                }}
+                onPointerLeave={() => after(LEAVE_MS, false)}
               >
                 {content}
               </TooltipContent>
             </Tooltip>,
-            svgEl.ownerDocument.body,
+            target.ownerDocument.body,
           )
         : null}
     </>

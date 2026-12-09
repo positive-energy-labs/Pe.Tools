@@ -77,3 +77,30 @@
     clip-path: inset(50%);
   }
 }
+/* A cramped field folds its floaters to a labelled chip in the bottom corner (floater.tsx reads
+   `--floater-folded`); a legend stays open but never outgrows the field. */
+[data-slot="pane-field"]:has(> [data-slot="floater"]) {
+  container: pane-field / size;
+}
+[data-slot="floater"] {
+  --floater-folded: 0;
+}
+[data-slot="floater"]:focus-within {
+  z-index: calc(var(--z-popup) + 1);
+}
+@container pane-field (max-width: 28rem) or (max-height: 22rem) {
+  [data-slot="floater"] {
+    --floater-folded: 1;
+    max-width: calc(100% - 2 * var(--gutter));
+  }
+  [data-slot="floater"]:has([data-slot="pane-legend"]) {
+    --floater-folded: 0;
+  }
+  [data-slot="floater"][data-folded] {
+    width: max-content;
+    height: auto;
+    max-height: var(--control-h);
+    border: 0;
+    box-shadow: none;
+  }
+}

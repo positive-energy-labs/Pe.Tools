@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type { LayoutNode } from "@pe/agent-contracts";
 
-export type GraphFrameAct =
+type GraphFrameAct =
   | { readonly kind: "size"; readonly split: string; readonly size: number }
   | { readonly kind: "fold"; readonly leaf: string }
   | { readonly kind: "expand"; readonly leaf: string }
@@ -68,17 +68,16 @@ function poses() {
   }
 }
 
-/** `initial` is the pose a key declares before the person has chosen one. */
-function readPose(key: string, initial: Pose = NO_POSE): Entry {
+function readPose(key: string): Entry {
   storage();
   let entry = entries.get(key);
-  if (!entry) entries.set(key, (entry = { pose: poses()[key] ?? initial, history: NO_HISTORY }));
+  if (!entry) entries.set(key, (entry = { pose: poses()[key] ?? NO_POSE, history: NO_HISTORY }));
   return entry;
 }
 
 /** Pointer drags, rail presses and focus land here; the solve renders what results. */
-function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
-  const observed = readPose(key, initial);
+function dispatchPose(key: string, act: GraphFrameAct) {
+  const observed = readPose(key);
   const { history } = observed;
   const local = storage();
   let current: Record<string, Pose> | undefined;
@@ -89,7 +88,7 @@ function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
       /* Keep the gesture local while storage is unavailable. */
     }
   }
-  const pose = current ? (current[key] ?? initial ?? NO_POSE) : observed.pose;
+  const pose = current ? (current[key] ?? NO_POSE) : observed.pose;
   const folded = new Set(pose.folded);
   if (act.kind === "focus" && history.focused === act.leaf) return;
   if (act.kind === "fold") folded.add(act.leaf);
@@ -137,25 +136,6 @@ function usePose(key: string) {
   );
   const dispatch = useCallback((act: GraphFrameAct) => dispatchPose(key, act), [key]);
   return { ...entry, dispatch };
-}
-
-/** One fold the person chose outside any solved tree (the desk's sidebar), with its first-run
- *  state. Only `set` writes it: no address move and no Pea act does. */
-export function useFold(key: string, leaf: string, initial: boolean) {
-  const start = useMemo<Pose>(
-    () => ({ sizes: {}, folded: initial ? [leaf] : [] }),
-    [leaf, initial],
-  );
-  const { pose } = useSyncExternalStore(
-    subscribe,
-    () => readPose(key, start),
-    () => readPose(key, start),
-  );
-  const set = useCallback(
-    (folded: boolean) => dispatchPose(key, { kind: folded ? "fold" : "expand", leaf }, start),
-    [key, leaf, start],
-  );
-  return { folded: pose.folded.includes(leaf), set };
 }
 
 /** One solved layout host: measure the host, read the pose at `key`, solve the reduced tree. */

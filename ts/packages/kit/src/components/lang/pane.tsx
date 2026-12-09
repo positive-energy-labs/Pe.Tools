@@ -391,7 +391,11 @@ export function Pane({
                         </PaneOverlay>
                       ) : null}
                       {registered.length > 0 && !busy ? (
-                        <div data-slot="pane-work" role="status" className="t-small">
+                        <div
+                          data-slot="pane-work"
+                          role="status"
+                          className="pointer-events-none absolute start-(--gutter) bottom-(--gutter) z-[calc(var(--z-popup)+1)] h-(--control-h) max-w-[calc(100%-var(--gutter)*2)] truncate bg-(--pe-artifact) px-(--space-unit) leading-(--control-h) t-small text-ink-2"
+                        >
                           {registered.join(" · ")}
                         </div>
                       ) : null}

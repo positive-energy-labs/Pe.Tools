@@ -45,16 +45,10 @@ const RESIZE_POS: Record<Corner, string> = {
   br: "top-0 left-0 cursor-nwse-resize",
 };
 
-const sizeKey = (el: HTMLElement | null, key: string) => {
-  const pane = el?.closest<HTMLElement>("[data-slot='pane']")?.dataset.teachId ?? "pane";
-  let path = "";
-  try {
-    path = new URL(document.URL).pathname;
-  } catch {
-    /* ignore */
-  }
-  return `pe:floater:${path}:${pane}:${key}`;
-};
+const sizeKey = (el: HTMLElement, key: string) =>
+  `pe:floater:${new URL(document.URL).pathname}:${el.closest<HTMLElement>("[data-slot='pane']")?.dataset.teachId ?? "pane"}:${key}`;
+const gutterOf = (field: Element) =>
+  parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
 
 const overlaps = (a: DOMRect, b: DOMRect) =>
   a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -65,7 +59,7 @@ function clearShift(
   userSlide: number,
   currentDy: number,
 ): number {
-  const gutter = parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
+  const gutter = gutterOf(field);
   const fRect = field.getBoundingClientRect();
   const cRect = el.getBoundingClientRect();
   const base = new DOMRect(cRect.left, cRect.top - currentDy, cRect.width, cRect.height);
@@ -119,15 +113,14 @@ export function Floater({
     const el = rootRef.current;
     if (!el) return;
     setField(el.closest<HTMLElement>("[data-slot='pane-field']"));
-    if (spec.kind === "picture") {
-      try {
-        const raw = window.localStorage.getItem(sizeKey(el, spec.key));
-        const parsed = raw ? (JSON.parse(raw) as Partial<Size>) : null;
-        if (typeof parsed?.width === "number" && typeof parsed?.height === "number")
-          setSize({ width: parsed.width, height: parsed.height });
-      } catch {
-        /* ignore */
-      }
+    if (spec.kind !== "picture") return;
+    try {
+      const saved = JSON.parse(
+        window.localStorage.getItem(sizeKey(el, spec.key)) ?? "null",
+      ) as Size | null;
+      if (typeof saved?.width === "number" && typeof saved.height === "number") setSize(saved);
+    } catch {
+      /* storage blocked or unreadable: keep the default size */
     }
   }, [spec.key, spec.kind]);
 
@@ -199,7 +192,7 @@ export function Floater({
 
   const onGripDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!field || !rootRef.current) return;
-    const gutter = parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
+    const gutter = gutterOf(field);
     const f = field.getBoundingClientRect();
     const r = rootRef.current.getBoundingClientRect();
     const startY = e.clientY;
@@ -219,7 +212,7 @@ export function Floater({
   const onResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!field || !rootRef.current) return;
     const el = rootRef.current;
-    const gutter = parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
+    const gutter = gutterOf(field);
     const f = field.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const availW = Math.max(64, f.width - gutter * 2);
@@ -230,19 +223,11 @@ export function Floater({
     trackDrag(
       e,
       (m) => {
+        const fit = (v: number, min: number, max: number) =>
+          Math.round(Math.max(Math.min(min, max), Math.min(max, v)));
         latest = {
-          width: Math.round(
-            Math.max(
-              Math.min(64, availW),
-              Math.min(availW, r.width + sx * (m.clientX - e.clientX)),
-            ),
-          ),
-          height: Math.round(
-            Math.max(
-              Math.min(40, availH),
-              Math.min(availH, r.height + sy * (m.clientY - e.clientY)),
-            ),
-          ),
+          width: fit(r.width + sx * (m.clientX - e.clientX), 64, availW),
+          height: fit(r.height + sy * (m.clientY - e.clientY), 40, availH),
         };
         setSize(latest);
       },
@@ -250,7 +235,7 @@ export function Floater({
         try {
           window.localStorage.setItem(sizeKey(el, spec.key), JSON.stringify(latest));
         } catch {
-          /* ignore */
+          /* storage blocked: the size lasts this session */
         }
       },
     );
@@ -309,7 +294,10 @@ export function Floater({
             <PopoverTrigger kind="framed" className="t-small">
               {spec.label}
             </PopoverTrigger>
-            <PopoverContent data-floater-popup="" collisionBoundary={field}>
+            <PopoverContent
+              collisionBoundary={field}
+              className="grid h-max w-max grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden p-0"
+            >
               <ButtonKind value="quiet">{spec.render()}</ButtonKind>
             </PopoverContent>
           </Popover>
@@ -321,7 +309,10 @@ export function Floater({
               className="h-2 shrink-0 cursor-grab touch-none active:cursor-grabbing"
               onPointerDown={onGripDown}
             />
-            <div data-slot="floater-content" className="min-h-0 min-w-0 flex-1">
+            <div
+              data-slot="floater-content"
+              className="h-(--floater-content-h,auto) min-h-0 w-(--floater-content-w,auto) min-w-0 flex-1 in-data-[floater-kind=picture]:[&>button]:size-full [&_:is(svg,canvas,[data-minimap=plane])]:max-h-full [&_:is(svg,canvas,[data-minimap=plane])]:max-w-full"
+            >
               <ButtonKind value="quiet">{spec.render()}</ButtonKind>
             </div>
             {spec.kind === "picture" ? (

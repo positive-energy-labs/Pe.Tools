@@ -15,8 +15,9 @@ import { ArrowLeft, ArrowRight, ExternalLink, type LucideIcon } from "lucide-rea
 import type { Tone } from "../../lib/token";
 import { tv } from "../../lib/tv";
 import { OutcomeLine, type OutcomeLineProps } from "./outcome";
-import { Popover, PopoverContent } from "./popover-internal";
+import { Popover, PopoverContent } from "./popover";
 import { reachProps } from "./reach";
+import { mergeRefs } from "./top-layer";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import { useWork } from "./work";
 
@@ -100,7 +101,6 @@ export function Button({
   const [outcome, setOutcome] = useState<OutcomeLineProps | null>(null);
   const shownOutcome = useContext(ButtonOutcome) ?? outcome;
   const anchor = useRef<HTMLElement | null>(null);
-  const [host, setHost] = useState<HTMLSpanElement | null>(null);
   const running = useRef(false);
   const busy = suppliedBusy || pending;
   useWork(busy, `${label}…`);
@@ -179,7 +179,7 @@ export function Button({
     "aria-busy": busy || undefined,
     onClick: press,
     ...(!tipped && id ? { id } : {}),
-    ref: (node: HTMLElement | null) => void (anchor.current = node),
+    ref: mergeRefs(anchor, props.ref as React.Ref<HTMLElement>),
   };
 
   const Icon = Glyph != null && !isValidElement(Glyph) ? (Glyph as LucideIcon) : null;
@@ -198,16 +198,7 @@ export function Button({
 
   const button =
     href == null ? (
-      <button
-        type={type ?? "button"}
-        {...attributes}
-        {...props}
-        ref={(node) => {
-          anchor.current = node;
-          if (typeof props.ref === "function") return props.ref(node);
-          if (props.ref) props.ref.current = node;
-        }}
-      >
+      <button type={type ?? "button"} {...attributes} {...props} ref={attributes.ref}>
         {content}
       </button>
     ) : (
@@ -217,11 +208,7 @@ export function Button({
     );
 
   return (
-    <span
-      className="contents [&>[data-base-ui-portal]]:absolute [&>[data-base-ui-portal]]:size-0"
-      data-slot="button-host"
-      ref={setHost}
-    >
+    <span className="contents" data-slot="button-host">
       {!tipped ? (
         button
       ) : (
@@ -230,15 +217,12 @@ export function Button({
           {tip == null ? null : <TooltipContent>{tip}</TooltipContent>}
         </Tooltip>
       )}
-      {shownOutcome && host && (
+      {shownOutcome && (
         <Popover key={shownOutcome.label} open onOpenChange={(open) => !open && setOutcome(null)}>
           <PopoverContent
-            className="max-h-(--available-height) w-max max-w-[min(20rem,var(--available-width))] p-1"
+            className="w-max max-w-[min(20rem,var(--available-width))] p-1"
             anchor={outcomeAnchor}
-            container={host}
             side="bottom"
-            collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
-            initialFocus={false}
           >
             <OutcomeLine {...shownOutcome} />
           </PopoverContent>

@@ -50,5 +50,7 @@ export {
   PopoverTitle,
   PopoverDescription,
   PopoverClose,
+  HoverCard,
+  HoverCardTrigger,
+  HoverCardContent,
 } from "./components/lang/popover";
-export { HoverCard, HoverCardTrigger, HoverCardContent } from "./components/lang/hover-card";

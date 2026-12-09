@@ -42,12 +42,14 @@ try {
         .locator('[data-pane-id="e-inbox"]')
         .evaluate((element: HTMLElement) => element.getBoundingClientRect().width);
       assert.equal(paneWidth, width);
-      await row.locator(".dl-row-title").evaluate((element: HTMLElement, subject: string) => {
-        const text = document.createElement("span");
-        text.dataset.subjectText = "";
-        text.textContent = `Heal RA 37: 2 caps · ${subject}`;
-        element.replaceChildren(text);
-      }, subject);
+      await row
+        .locator('[data-slot="row-title"]')
+        .evaluate((element: HTMLElement, subject: string) => {
+          const text = document.createElement("span");
+          text.dataset.subjectText = "";
+          text.textContent = `Heal RA 37: 2 caps · ${subject}`;
+          element.replaceChildren(text);
+        }, subject);
       const button = row.locator('[data-graph-verb="heal"]');
       await page.waitForFunction(
         () =>
@@ -65,19 +67,21 @@ try {
       await page.waitForTimeout(100);
       const hit = await button.evaluate((element: HTMLElement) => {
         const rect = element.getBoundingClientRect();
-        const actions = element.closest(".dl-row-actions")!.getBoundingClientRect();
-        const meta = element.closest(".dl-row-meta")!.getBoundingClientRect();
+        const actions = element.closest('[data-slot="row-actions"]')!.getBoundingClientRect();
+        const meta = element.closest('[data-slot="row-meta"]')!.getBoundingClientRect();
         const title = element
-          .closest(".dl-row-line")!
-          .querySelector(".dl-row-title")!
+          .closest('[data-slot="row-line"]')!
+          .querySelector('[data-slot="row-title"]')!
           .getBoundingClientRect();
         return {
           box: rect.toJSON(),
           titleWidth: title.width,
-          titleClientWidth: element.closest(".dl-row-line")!.querySelector(".dl-row-title")!
-            .clientWidth,
-          titleScrollWidth: element.closest(".dl-row-line")!.querySelector(".dl-row-title")!
-            .scrollWidth,
+          titleClientWidth: element
+            .closest('[data-slot="row-line"]')!
+            .querySelector('[data-slot="row-title"]')!.clientWidth,
+          titleScrollWidth: element
+            .closest('[data-slot="row-line"]')!
+            .querySelector('[data-slot="row-title"]')!.scrollWidth,
           isButton:
             document
               .elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)

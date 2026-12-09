@@ -350,16 +350,8 @@
      reach rung of "focus" rings only without DOM focus. */
   [data-pe] :focus-visible,
   [data-pe] [data-reach="focus"]:not(:focus-within, .subject-ref),
-  [data-pe]
-    :is(
-      [data-control-frame],
-      [data-slot="cell"],
-      .dl-control,
-      .dl-composer-box,
-      .dl-cell,
-      .dl-search
-    ):has(:is(input, textarea):focus-visible),
-  [data-pe] [data-list-view]:focus-visible :is([data-slot="row"], .dl-row)[data-cursor] {
+  [data-pe] :is([data-control-frame], [data-slot="cell"]):has(:is(input, textarea):focus-visible),
+  [data-pe] [data-list-view]:focus-visible [data-slot="row"][data-cursor] {
     outline: 2px solid var(--pe-ink);
     outline-offset: var(--focus-offset, -2px);
   }
@@ -367,42 +359,25 @@
     --focus-offset: 2px;
   }
   [data-pe] [data-list-view]:focus-visible,
-  [data-pe]
-    :is(
-      [data-control-frame],
-      [data-slot="cell"],
-      .dl-control,
-      .dl-composer-box,
-      .dl-cell,
-      .dl-search
-    )
-    :is(input, textarea):focus-visible {
+  [data-pe] :is([data-control-frame], [data-slot="cell"]) :is(input, textarea):focus-visible {
     outline: none;
   }
 
-  /* Shared top-layer entry/exit motion (Modern Web Guidance: @starting-style + allow-discrete + overlay). */
-  [data-pe] :is(dialog, [popover]) {
+  /* Shared top-layer entry/exit motion: fade, and (motion allowed) scale and slide out of the edge
+     facing the anchor; `--pe-from` and `transform-origin` come from top-layer.ts `anchorStyle`. */
+  [data-pe] :is(dialog, [popover]),
+  [data-pe] dialog::backdrop {
     opacity: 0;
-    transition-property: opacity, transform, display, overlay;
+    transition-property: opacity, transform, translate, display, overlay;
     transition-duration: var(--motion-control);
     transition-timing-function: var(--ease-settle);
     transition-behavior: allow-discrete;
-  }
-  [data-pe] :is(dialog[open], [popover]:popover-open):where(:not([data-closing])) {
-    opacity: 1;
-    @starting-style {
-      opacity: 0;
-    }
   }
   [data-pe] dialog::backdrop {
     background: var(--pe-scrim);
-    opacity: 0;
-    transition-property: opacity, display, overlay;
-    transition-duration: var(--motion-control);
-    transition-timing-function: var(--ease-settle);
-    transition-behavior: allow-discrete;
   }
-  [data-pe] dialog[open]:where(:not([data-closing]))::backdrop {
+  [data-pe] :is(dialog[open], [popover]:popover-open),
+  [data-pe] dialog[open]::backdrop {
     opacity: 1;
     @starting-style {
       opacity: 0;
@@ -411,11 +386,14 @@
   @media (prefers-reduced-motion: no-preference) {
     [data-pe] :is(dialog, [popover]) {
       transform: scale(0.97);
+      translate: var(--pe-from, none);
     }
-    [data-pe] :is(dialog[open], [popover]:popover-open):where(:not([data-closing])) {
-      transform: scale(1);
+    [data-pe] :is(dialog[open], [popover]:popover-open) {
+      transform: none;
+      translate: none;
       @starting-style {
         transform: scale(0.97);
+        translate: var(--pe-from, none);
       }
     }
   }
@@ -593,64 +571,6 @@
     var(--pe-artifact),
     color-mix(in srgb, var(--pe-caution) 8%, var(--pe-artifact))
   );
-}
-
-[data-pe] .prose-pe {
-  font-size: var(--type-prose-size);
-  line-height: var(--type-prose-line-height);
-  --tw-prose-body: var(--pe-ink);
-  --tw-prose-headings: var(--pe-ink);
-  --tw-prose-lead: var(--pe-ink-2);
-  --tw-prose-bold: var(--pe-ink);
-  --tw-prose-links: var(--pe-nav);
-  --tw-prose-bullets: var(--pe-ink-2);
-  --tw-prose-counters: var(--pe-ink-2);
-  --tw-prose-quotes: var(--pe-ink-2);
-  --tw-prose-quote-borders: var(--pe-line-2);
-  --tw-prose-hr: var(--pe-line-2);
-  --tw-prose-captions: var(--pe-ink-2);
-  --tw-prose-kbd: var(--pe-ink);
-  --tw-prose-kbd-shadows: var(--pe-line-2);
-  --tw-prose-code: var(--pe-ink);
-  --tw-prose-pre-code: var(--pe-ink);
-  --tw-prose-pre-bg: var(--pe-artifact);
-  --tw-prose-th-borders: var(--pe-line-2);
-  --tw-prose-td-borders: var(--pe-line);
-}
-
-[data-pe] .prose-pe :where(h1, h2, h3, h4, h5, h6) {
-  font-size: inherit;
-  line-height: inherit;
-  font-weight: var(--weight-strong);
-}
-[data-pe] .prose-pe :where([class~="lead"]) {
-  font-size: var(--type-prose-size);
-  line-height: var(--type-prose-line-height);
-}
-[data-pe] .prose-pe :where(code, pre, table, kbd, figcaption) {
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line-height);
-}
-/* A prose `pre` is the artifact plane by another route (base.css loads without lang.css), so it
-   draws the same edge. Inline code is an ink wash (lang.css), not artifact ground. */
-[data-pe] .prose-pe :where(pre) {
-  background: var(--pe-artifact);
-  --pe-on: var(--pe-artifact);
-  outline: 1px solid var(--pe-line);
-  outline-offset: -1px;
-}
-[data-pe] .prose-pe :where(p, ul, ol, li, pre) {
-  font-weight: var(--weight-regular);
-}
-[data-pe] .prose-pe :where(a, blockquote, kbd) {
-  font-weight: var(--weight-medium);
-}
-[data-pe] .prose-pe :where(strong, dt, th) {
-  font-weight: var(--weight-strong);
-}
-[data-pe] .prose-pe :where(kbd) {
-  border-radius: var(--radius);
-  box-shadow: none;
 }
 
 [data-pe] .t-small {
