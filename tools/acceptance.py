@@ -44,7 +44,22 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = Path(".artifacts/revit/detached/MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt")
 DEV_REVIT_YEAR = "2026"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
-LOCAL = Path(os.environ["LOCALAPPDATA"]) / "Positive Energy" / "Pe.Tools"
+def local_data_root(
+    env: dict[str, str] | None = None, *, platform: str | None = None, home: Path | None = None
+) -> Path:
+    environ = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    user_home = Path.home() if home is None else home
+    if plat == "win32":
+        base = environ.get("LOCALAPPDATA") or str(user_home / "AppData" / "Local")
+    elif plat == "darwin":
+        base = environ.get("XDG_DATA_HOME") or str(user_home / "Library" / "Application Support")
+    else:
+        base = environ.get("XDG_DATA_HOME") or str(user_home / ".local" / "share")
+    return Path(base) / "Positive Energy" / "Pe.Tools"
+
+
+LOCAL = local_data_root()
 
 
 def run_dir(run: str) -> Path:
@@ -637,8 +652,23 @@ def admission_refusal(kind: str) -> str | None:
              "admit", kind, "--json"],
             capture_output=True, text=True, timeout=8,
         )
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"HOLD setup: machine admission failed: {error}"
+    if reading.returncode == 5:
+        lines = [line for line in reading.stdout.splitlines() if line.startswith("NEEDS ")]
+        if len(lines) == 1:
+            try:
+                payload = json.loads(lines[0][len("NEEDS "):])
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("capability"), str):
+                if reading.stderr:
+                    print(reading.stderr, end="", file=sys.stderr, flush=True)
+                print(lines[0], flush=True)
+                raise SystemExit(5)
+    try:
         verdict = json.loads(reading.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except ValueError as error:
         return f"HOLD setup: machine admission failed: {error}"
     if (reading.returncode != 0 or not isinstance(verdict, dict)
             or verdict.get("verdict") != "ADMIT" or verdict.get("kind") != kind

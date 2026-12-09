@@ -1,11 +1,14 @@
 """Deterministic setup boundary tests. No discovery, copies or native processes may escape."""
+import io
 import json
 import ctypes
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -139,12 +142,79 @@ class AdmissionTests(unittest.TestCase):
             sdk.assert_called_once_with("guard", "guide", ["session", "--help"])
             command.assert_not_called()
 
+    def test_local_data_root_handles_linux_macos_and_windows(self):
+        fake_home = Path("/tmp/fake-home")
+        self.assertEqual(
+            a.local_data_root({}, platform="linux", home=fake_home),
+            fake_home / ".local" / "share" / "Positive Energy" / "Pe.Tools",
+        )
+        self.assertEqual(
+            a.local_data_root({"XDG_DATA_HOME": "/tmp/xdg"}, platform="linux", home=fake_home),
+            Path("/tmp/xdg") / "Positive Energy" / "Pe.Tools",
+        )
+        self.assertEqual(
+            a.local_data_root({}, platform="darwin", home=fake_home),
+            fake_home / "Library" / "Application Support" / "Positive Energy" / "Pe.Tools",
+        )
+        self.assertEqual(
+            a.local_data_root({"LOCALAPPDATA": "/tmp/win-local"}, platform="win32", home=fake_home),
+            Path("/tmp/win-local") / "Positive Energy" / "Pe.Tools",
+        )
+        self.assertEqual(
+            a.local_data_root({}, platform="win32", home=fake_home),
+            fake_home / "AppData" / "Local" / "Positive Energy" / "Pe.Tools",
+        )
+        # Importing acceptance without LOCALAPPDATA must succeed on every platform.
+        env = {k: v for k, v in os.environ.items() if k != "LOCALAPPDATA"}
+        res = subprocess.run(
+            [sys.executable, "-c",
+             f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import acceptance; print(acceptance.LOCAL)"],
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("Pe.Tools", res.stdout)
+
+    def test_needs_exit_5_propagates_unchanged_without_retry(self):
+        needs_line = 'NEEDS {"capability": "windows-desk", "ref": "deadbeef", "argv": ["python", ".agents/skills/execute/machine.py", "admit", "revit-drive", "--json"]}'
+        with ExitStack() as stack:
+            barriers(stack)
+            sleep = stack.enter_context(patch.object(a.time, "sleep"))
+            command = stack.enter_context(patch.object(
+                a.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 5, needs_line + "\n", "NEEDS carries HEAD only\n"),
+            ))
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                a.setup("guard", ["--wait-admission", "5"])
+            self.assertEqual(stop.exception.code, 5)
+            self.assertEqual(out.getvalue().strip(), needs_line)
+            self.assertIn("NEEDS carries HEAD only", err.getvalue())
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(sleep.call_count, 0)
+
+        # Malformed exit 5 without a valid NEEDS JSON payload still fails closed as HOLD.
+        for bad in ("not needs", "NEEDS {broken}", "NEEDS []", "NEEDS {}"):
+            with self.subTest(bad=bad), ExitStack() as stack:
+                barriers(stack)
+                stack.enter_context(patch.object(
+                    a.subprocess, "run", return_value=subprocess.CompletedProcess([], 5, bad + "\n", ""),
+                ))
+                with self.assertRaises(SystemExit) as stop:
+                    a.setup("guard", [])
+                self.assertNotEqual(stop.exception.code, 5)
+                self.assertIn("HOLD", str(stop.exception.code))
+
     def test_outer_shell_pipeline_cannot_bypass_internal_hold(self):
-        script = str(Path(__file__).resolve()).replace("'", "''")
-        python = sys.executable.replace("'", "''")
-        result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-            f"& '{python}' '{script}' --hold-probe | Select-Object -First 1; exit 0"],
-            capture_output=True, text=True, timeout=10)
+        if sys.platform == "win32":
+            script = str(Path(__file__).resolve()).replace("'", "''")
+            python = sys.executable.replace("'", "''")
+            command = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                       f"& '{python}' '{script}' --hold-probe | Select-Object -First 1; exit 0"]
+        else:
+            script = shlex.quote(str(Path(__file__).resolve()))
+            python = shlex.quote(sys.executable)
+            command = ["sh", "-c", f"{python} {script} --hold-probe | head -n 1; exit 0"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0)  # shell exit status deliberately hides the setup refusal
         self.assertIn("HOLD", result.stderr)
         self.assertNotIn("ACQUISITION", result.stdout + result.stderr)
