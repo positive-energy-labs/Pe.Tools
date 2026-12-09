@@ -3,9 +3,11 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { DocumentKey, PicturePage } from "@pe/agent-contracts";
 import type { Finding, Mark, PlanPicture, XY } from "@pe/agent-contracts/slots";
 import { type SubjectKey, useMention } from "@pe/web-kernel/attention";
+// Dated exception (ADR 0069, closes when the scene ports): the model `Picture` hands its furniture
+// (modes, layers, floaters, legend, readout, subject box) as kit `Pane` props, so its frame stays kit.
 import { Pane } from "@pe/kit/lang/pane";
 import type { TeachingPaneRender } from "@pe/kit/lang/teaching-layout";
-import { tokenRef } from "@pe/kit/lib/token";
+import { ArtifactFrame } from "@pe/ui/pane";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { boundsOf } from "@pe/web-kernel/lib/affine-frame";
@@ -21,6 +23,7 @@ import { PLAN_CLICK_PX, usePlaneViewport } from "@pe/web-kernel/scene/use-plane-
 import { Picture } from "#/scene/picture/picture";
 import { PlanImageLayer, planCorners } from "#/scene/plan-image";
 import { subjectName } from "../../../../packages/agent-contracts/src/subject-ref.ts";
+import "#/ui.css";
 import { DigestChanges, digestOutlines } from "./digest-changes";
 import {
   elementRefOf,
@@ -68,7 +71,7 @@ export function PlanPictureView({
   );
   const { scale, tx, ty } = view;
   return (
-    <PictureFrame furniture={undefined}>
+    <ArtifactFrame>
       <div
         ref={setHost}
         data-picture="plan"
@@ -93,7 +96,7 @@ export function PlanPictureView({
               {polygons.map(({ subject, rings, ink = "viz-3" }, index) => {
                 const d = pathOf(rings);
                 if (!d) return null;
-                const colour = /^#[0-9a-f]{6}$/i.test(ink) ? ink : tokenRef(ink);
+                const colour = /^#[0-9a-f]{6}$/i.test(ink) ? ink : `var(--${ink})`;
                 const pick = () => onSelect(subject);
                 return (
                   <path
@@ -127,7 +130,7 @@ export function PlanPictureView({
         )}
         {readout}
       </div>
-    </PictureFrame>
+    </ArtifactFrame>
   );
 }
 

@@ -1,6 +1,8 @@
 /* Test lane only. jsdom loads no stylesheet, so `lib/token.ts` would throw on the first
  * module-scope read. Project base.css's light `:root` block onto the document root so the
- * runtime token read answers the same values the browser does. */
+ * runtime token read answers the same values the browser does. Dated exception (ADR 0069, closes
+ * at ub-delete-kit): kit's `token()` still runs at module scope in duct-systems and fans modules
+ * (removing this fails `calc-model.test.ts` and `source-words.test.tsx`, 2026-12-09). */
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
