@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { tsRoot } from "./effect-islands-census.ts";
+
+const tsRoot = resolve(import.meta.dirname, "../../..");
 
 // ADR 0029 rule 2: one fixture per way around `pe/effect-edge`, each of which must be flagged, and
 // the legal markings, which must not be. Runs the real oxlint over real files with the real rule.

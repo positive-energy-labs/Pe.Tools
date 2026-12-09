@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vp test",
-    "ratchets:tighten": "node src/unification-2-census.ts --tighten && node src/tighten-effect-islands.ts && node src/test-casts-census.ts --tighten && node src/health-census.ts --tighten && node src/route-closure-census.ts --tighten && node src/sdk-state-census.ts --tighten"
+    "test": "vp test"
   },
   "dependencies": {
     "@pe/agent-contracts": "workspace:*"

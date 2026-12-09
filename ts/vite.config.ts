@@ -52,11 +52,16 @@ const config = {
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       { name: "pe", specifier: "./scripts/oxlint-effect-edge.js" },
+      { name: "pe-boundaries", specifier: "./scripts/oxlint-boundaries.js" },
       { name: "browser-address", specifier: "./scripts/oxlint-browser-window.js" },
     ],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
       "browser-address/no-traversal": "error",
+      "pe-boundaries/import-boundaries": "error",
+      "pe-boundaries/product-layers": "error",
+      "pe-boundaries/route-boundaries": "error",
+      "pe-boundaries/domain-invariants": "error",
     },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [

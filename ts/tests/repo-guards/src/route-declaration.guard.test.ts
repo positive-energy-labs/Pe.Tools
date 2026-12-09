@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vite-plus/test";
-import { ROOT } from "./import-census.ts";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
 
 it("lets a product contract import all route helpers without browser dependencies", () => {
   const fixture = resolve(ROOT, "products/fans/contract/src/route-declaration-proof.ts").replaceAll(
