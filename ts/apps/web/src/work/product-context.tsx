@@ -10,11 +10,10 @@ import {
   type RouteStatePatch,
 } from "@pe/agent-contracts";
 import type { HostRead } from "@pe/agent-contracts/route";
-import type { Members, SubjectKey } from "@pe/kit/lang/attention";
+import { type Members, type SubjectKey, AttentionScope } from "@pe/web-kernel/attention";
 import { ValueScope } from "@pe/kit/lang/list";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { AttentionScope } from "@pe/web-kernel/attention";
-import { elementIndex } from "@pe/web-kernel/element-index";
+import { ElementIndexContext, elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import type { PlanHandle } from "@pe/kit/lang/write-action";
 import { workCellAt, type WorkDoor } from "./cell-handle";
@@ -65,9 +64,11 @@ export function ProductPaneScope({
   };
   return (
     <ValueScope value={value}>
-      <AttentionScope doc={doc} selected={selectedAtom} members={members} elements={elements}>
-        <NativeObservationScope value={observation}>{children}</NativeObservationScope>
-      </AttentionScope>
+      <ElementIndexContext value={elements}>
+        <AttentionScope doc={doc} selected={selectedAtom} members={members}>
+          <NativeObservationScope value={observation}>{children}</NativeObservationScope>
+        </AttentionScope>
+      </ElementIndexContext>
     </ValueScope>
   );
 }

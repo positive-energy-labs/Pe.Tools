@@ -4,7 +4,8 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
  * E's picture content: what the ducts picture is of and what it marks, as parts for the kernel's
  * picture pane (`route/slots/picture`). Every picture behaviour (capture, camera, selection, hover,
  * readout and pane furniture) is the kernel's; this file mounts no picture.
- */ import type { Members, SubjectKey } from "@pe/kit/lang/attention";
+ */ import type { Members, SubjectKey } from "@pe/web-kernel/attention";
+import { SubjectTextContext } from "@pe/kit";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
 
@@ -22,7 +23,6 @@ import type { Neighbour } from "@pe/ducts-domain/neighbours";
 import { noRunBranches } from "@pe/duct-systems-domain/no-runs";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { scopeOf, systemScope } from "@pe/ducts-domain/system-scope";
-import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { SubjectText } from "@pe/kit/lang/revit-target";
 import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { TooltipHint } from "@pe/kit/lang/tooltip";

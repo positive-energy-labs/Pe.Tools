@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import type { useElementAttention } from "@pe/web-kernel/attention";
+import type { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { revitTarget } from "@pe/kit/lang/revit-target";
 import { viewportCodec } from "@pe/agent-contracts";
 import type { NativeObservation } from "@pe/web-kernel/revit/observation";

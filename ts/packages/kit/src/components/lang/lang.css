@@ -1059,6 +1059,7 @@ tr.dl-row[data-active] {
 /* Reach is indirect; a local pointer is stronger; selection always keeps its rung. */
 :where([data-reach]:not(:disabled, [aria-disabled="true"], .subject-ref)):is(
   [data-reach="reach"],
+  [data-reach="lit"],
   [data-reach="hover"],
   [data-reach="cited"]
 ) {
@@ -1071,6 +1072,7 @@ tr.dl-row[data-active] {
 }
 :is([data-svg-tip], svg [data-reach]):is(
   [data-reach="reach"],
+  [data-reach="lit"],
   [data-reach="hover"],
   [data-reach="cited"],
   :hover,
@@ -1175,6 +1177,7 @@ tr.dl-row[data-active] {
   :hover,
   :focus-visible,
   [data-reach="reach"],
+  [data-reach="lit"],
   [data-reach="hover"],
   [data-reach="cited"]
 ) {

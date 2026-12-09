@@ -10,14 +10,19 @@ import type * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AttentionDocument,
-  elementUniqueId,
   hovered as hoveredRef,
   setHovered,
   useAttentionDocument,
   useMembers,
   type Members,
   type SubjectKey,
-} from "@pe/kit/lang/attention";
+} from "@pe/web-kernel/attention";
+import { elementUniqueId } from "@pe/web-kernel/element-index";
+import {
+  useElementAttention,
+  useHoveredIssue,
+  useIssueHover,
+} from "@pe/web-kernel/scene/attention";
 import { ButtonGroup } from "@pe/kit/lang/button";
 import { land } from "@pe/kit/lib/utils";
 import { useLiveOrbit } from "#/scene/live-orbit";
@@ -30,7 +35,6 @@ import { toggleLayer, type DocumentKey, type PicturePage } from "@pe/agent-contr
 import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
-import { useElementAttention, useHoveredIssue, useIssueHover } from "@pe/web-kernel/attention";
 import { SelectionBoxButton } from "@pe/web-kernel/revit/element-menu";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { alarmLayers } from "@pe/web-kernel/scene/damage";
@@ -165,13 +169,13 @@ export function Picture<L extends string, F extends string>({
   jump?: RefObject<((key: SubjectKey) => void) | null>;
 }) {
   // No document = selection and member registration silently do nothing (the fan sheet's 10-28
-  // defect), so a Picture outside an `AttentionRoot` fails loudly instead.
+  // defect), so a Picture outside an `AttentionScope` fails loudly instead.
   const visibleLayers = useMemo(
     () => layersOn(page.layers, content.layerOptions),
     [page.layers, content.layerOptions],
   );
   const doc = useContext(AttentionDocument);
-  if (!doc) throw new Error("Picture requires an AttentionRoot (attention document)");
+  if (!doc) throw new Error("Picture requires an AttentionScope (attention document)");
   useAttentionDocument(doc, selection);
   const registry = useContext(RegistryContext);
   const selectedKeys = useAtomValue(selection);

@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { AttentionDocument } from "@pe/kit/lang/attention";
+import { AttentionDocument } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { useCallback } from "react";

@@ -10,7 +10,7 @@ export type SubjectTextScope = {
 };
 export const SubjectTextContext = createContext<SubjectTextScope | null>(null);
 export type ReachRung = "rest" | "reach" | "hover" | "focus";
-/** Local control contact. Subject identity is painted by useAttentionScope instead. */
+/** Local control contact. A subject's reach is painted by `AttentionScope` (`@pe/web-kernel/attention`) instead. */
 export function reachProps(rung: ReachRung = "rest") {
   const paint = (el: Element, over: boolean, focused = el.matches(":focus-within")) => {
     if (!el.hasAttribute("data-subject"))
