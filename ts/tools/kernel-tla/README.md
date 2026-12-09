@@ -59,7 +59,7 @@ ViewLease is covered by a seeded epoch check in
 
 ## State budget and cold read
 
-Every config has a three-minute run budget. Report an overrun with its
+Every config has a budget of 20 million distinct states. Report an overrun with its
 scope and last frontier. Look first for redundant state or independent
 writers. Keep wider experimental scopes as `Model__Scope_Name.cfg` and
 select them explicitly with `pnpm tla check Model__Scope_Name`.

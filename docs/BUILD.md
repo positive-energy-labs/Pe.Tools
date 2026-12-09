@@ -162,6 +162,32 @@ Installers ship this Node: the `pack` verb builds `pea.exe` and `Pe.Host.exe` as
 
 Known Node 26 hazard: from 26.12.0 (26.8.0 is clean), a CommonJS require cycle loaded under an async `module.register()` load hook aborts the process in V8 (`Check failed: module_status == kLinked ...`). `jiti/register` 2.7.0 installs that hook, so `json-schema-to-typescript` crashes under it; `host-typegen.ts` therefore runs on Node's built-in type stripping. Prefer plain `node` for erasable-only scripts until jiti moves to `module.registerHooks()` (unjs/jiti#481).
 
+## Blank Linux machine
+
+Order that worked on a fresh Ubuntu 24.04 (2026-12-09). The mise pin is read from
+`.github/workflows/main-check.yml`, its only home besides `place.yml`.
+
+```bash
+sudo apt-get update && sudo apt-get install -y libatomic1 gh   # libatomic1: mise's Node will not start without it
+gh auth login -s read:packages          # read:packages (or write:packages) reaches the private SDK feed
+gh auth setup-git
+gh repo clone positive-energy-labs/Pe.Tools ~/src/Pe.Tools && cd ~/src/Pe.Tools
+git config --global user.name "<name>"; git config --global user.email "<email>"
+
+wf=.github/workflows/main-check.yml
+v=$(sed -n 's/^ *version=\(v[0-9.]*\)$/\1/p' $wf); h=$(sed -n 's/^ *hash=\([0-9a-f]\{64\}\)$/\1/p' $wf)
+a=mise-$v-linux-x64.tar.xz; d=$(mktemp -d)
+curl -fsSL https://github.com/jdx/mise/releases/download/$v/$a -o $d/$a && echo "$h  $d/$a" | sha256sum -c
+tar -xJf $d/$a -C $d && install -D -m755 "$(find $d -type f -name mise)" ~/.local/bin/mise
+export PATH="$HOME/.local/bin:$PATH"
+echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && eval "$(~/.local/bin/mise activate bash)"
+
+mise run setup
+# If doctor's Chromium row warns, run the root command it prints (Playwright's install-deps).
+```
+
+`node` and `pnpm` resolve only inside the checkout: mise pins them in its `mise.toml`.
+
 ## Session launch decision
 
 **No IDE is part of a session's lifecycle.** `pe-revit session` starts, converges, restarts, and stops every Revit this repo drives; there is no Rider plugin, no run/debug configuration in the launch contract, and no bridge to install. The durable model is:

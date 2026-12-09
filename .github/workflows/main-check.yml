@@ -127,12 +127,10 @@ jobs:
           mise exec -- pnpm --dir ts install --frozen-lockfile
 
       # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
-      - name: Restore SDK, build the native op catalog, and restore the R24 add-in
+      - name: Restore SDK and the add-in packages, and build the native op catalog
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
-        run: |
-          mise exec -- python .agents/skills/execute/place.py setup
-          mise exec -- dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Debug.R24
+        run: mise exec -- python .agents/skills/execute/place.py setup
 
       # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
       # virtual display: four @pe/browser tests launch a visible Chrome window.

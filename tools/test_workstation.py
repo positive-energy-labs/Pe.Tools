@@ -107,6 +107,12 @@ class WorkstationTests(unittest.TestCase):
                 self.assertEqual("cache", source.kind)
                 self.assertIn("gh auth refresh -s read:packages", source.detail)
 
+    def test_package_write_scope_reads_the_feed(self):
+        # gh lists scopes quoted and comma-separated; on GitHub write:packages includes read.
+        self.assertTrue(workstation.grants_package_read("'gist', 'read:org', 'read:packages', 'repo'"))
+        self.assertTrue(workstation.grants_package_read("'repo', 'workflow', 'write:packages'"))
+        self.assertFalse(workstation.grants_package_read("'gist', 'read:org', 'repo', 'workflow'"))
+
     def test_scratch_nuget_config_has_no_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "nuget.config"
@@ -128,6 +134,8 @@ class WorkstationTests(unittest.TestCase):
                 ("dotnet", "--list-sdks"): "10.0.203 [sdk]\n",
                 ("dotnet", "--list-runtimes"): "Microsoft.NETCore.App 8.0.21 [shared]\n",
                 ("git", "--version"): "git version 2.56.1.windows.1\n",
+                ("git", "config", "user.name"): "Desk Owner\n",
+                ("git", "config", "user.email"): "owner@example.invalid\n",
             }
             if args in responses:
                 return subprocess.CompletedProcess(args, 0, responses[args], "")
@@ -165,6 +173,7 @@ class WorkstationTests(unittest.TestCase):
             self.assertEqual("ok", rows["Git hooks"]["state"])
             self.assertEqual("ok", rows["Skills link"]["state"])
             self.assertEqual("ok", rows["git"]["state"])
+            self.assertEqual("ok", rows["Git identity"]["state"])
             self.assertEqual("info", rows["Revit years"]["state"])
             self.assertEqual("info", rows["Signing certs"]["state"])
 
@@ -235,6 +244,8 @@ class WorkstationTests(unittest.TestCase):
             self.assertNotIn("git", rows, "no junctions off Windows, so no Git floor there")
             self.assertEqual("warn", rows["SDK source"]["state"])
             self.assertIn("gh auth refresh -s read:packages", rows["SDK source"]["detail"])
+            self.assertEqual("warn", rows["Git identity"]["state"], "no author identity on a blank machine")
+            self.assertIn("git config --global user.email", rows["Git identity"]["detail"])
 
 
 def git(cwd, *args):

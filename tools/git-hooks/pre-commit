@@ -14,6 +14,12 @@ if [ ! -x "$vp" ]; then
         exit 1
     fi
 fi
+# vp runs node, and mise pins it. Agent shells are non-interactive and never activate mise, and a
+# system node can sit first on PATH, so put mise's shims first when its node shim resolves here
+# (mise installed, this checkout's pin trusted); otherwise PATH stays as it was. Windows Git Bash
+# keeps its PATH: there mise's shims live under LOCALAPPDATA and node already resolves.
+shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+[ "$OS" != Windows_NT ] && "$shims/node" --version >/dev/null 2>&1 && PATH="$shims:$PATH"
 # Git exports worktree-relative paths to hooks, so keep Git at the root.
 unstaged=$(git diff --name-only --relative=ts -- ts/) || exit 1
 files=$(printf '%s\n' "$staged" | grep -vxF -e "$unstaged")
