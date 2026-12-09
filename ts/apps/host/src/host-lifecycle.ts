@@ -332,12 +332,9 @@ export function resolveHostVersion(): string {
 }
 
 /**
- * Build the SDK claim descriptor for this host after it has bound `port`. `executablePath` is this
- * process's own image (the D2 identity signal the installed-lane C# supervisor matches on:
- * `process.execPath` of the SEA host equals the resolved installed entry). `sourceRoot` is recorded
- * on the dev lane only, so the C# dev-lane reuse rule can match a healthy dev host by its checkout
- * rather than by its (node) executable. Installed and source hosts have different names; a source
- * host replaces only its own worktree's prior incarnation, and only with `--take-over-host`.
+ * Build the SDK claim descriptor on bind. `executablePath` names the manifest launch entry
+ * for installed reuse, and the receipt's PID belongs to the Node process holding the owner lock.
+ * Dev receipts match by checkout instead of the runner's executable.
  */
 function buildHostDescriptor(port: number): ServiceHostDescriptor {
   return {

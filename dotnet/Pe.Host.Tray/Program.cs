@@ -13,6 +13,9 @@ internal static class Program {
                 return ApsCommand.Run(lane, root, rest, Console.In, Console.Out);
             ProductRuntimeLayout.Configure(lane, root);
             args = rest;
+            if (args is ["--show-installed"] or ["--open-installed"])
+                return lane == ProductLane.Installed
+                    ? InstalledTray.ActivateAsync(root, args[0] == "--open-installed").GetAwaiter().GetResult() : 1;
             if (args.Length == 2 && args[0] == "--launch-window")
                 return PwaLauncher.LaunchWindowAsync(args[1]).GetAwaiter().GetResult();
             var launch = TrayLaunch.Parse(args);

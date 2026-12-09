@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, copyFile, mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { isSea } from "node:sea";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { checkoutRootFrom, installedNodeApp } from "@pe/host-contracts/service-identity";
 import { Effect, FileSystem, Scope } from "effect";
 import { BrowserError } from "./errors.ts";
 
@@ -12,6 +11,9 @@ export const guardianFileName = "Pe.Browser.Guardian.exe";
 export async function buildWindowsGuardian(directory: string): Promise<string> {
   if (process.platform !== "win32")
     throw new Error("Native browser guardian builds require Windows");
+  const root = checkoutRootFrom(import.meta.dirname);
+  if (!root) throw new Error("Native guardian build requires the Pe.Tools checkout");
+  const native = join(root, "ts", "packages", "browser", "native");
   await mkdir(directory, { recursive: true });
   const executable = join(directory, guardianFileName);
   const compiler = join(
@@ -27,7 +29,7 @@ export async function buildWindowsGuardian(directory: string): Promise<string> {
         "/optimize+",
         "/reference:System.Management.dll",
         `/out:${executable}`,
-        fileURLToPath(new URL("../native/Guardian.cs", import.meta.url)),
+        join(native, "Guardian.cs"),
       ],
       { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
     );
@@ -43,18 +45,16 @@ export async function buildWindowsGuardian(directory: string): Promise<string> {
       code === 0 ? accept() : reject(new Error(`Native guardian compilation failed: ${output}`)),
     );
   });
-  await copyFile(
-    new URL("../native/Pe.Browser.Guardian.exe.config", import.meta.url),
-    executable + ".config",
-  );
+  await copyFile(join(native, "Pe.Browser.Guardian.exe.config"), executable + ".config");
   return executable;
 }
 
 export async function windowsGuardianExecutable(sourceDirectory: string): Promise<string> {
-  // Source checkout execution has no prepare step. SEA must use its shipped app-local helper,
+  // Source checkout execution has no prepare step. the installed app uses its shipped helper,
   // never a compiler fallback or an environment-selected executable.
-  if (!isSea()) return buildWindowsGuardian(sourceDirectory);
-  const executable = join(dirname(process.execPath), guardianFileName);
+  const app = installedNodeApp();
+  if (!app) return buildWindowsGuardian(sourceDirectory);
+  const executable = join(app.directory, guardianFileName);
   for (const asset of [executable, executable + ".config"]) {
     try {
       await access(asset);
@@ -74,7 +74,10 @@ export const prepareWindowsProcessGuardian = Effect.fn("NativeGuardian.preparePr
     const fs = yield* FileSystem.FileSystem;
     const scope = yield* Effect.scope;
     return yield* Effect.cached(
-      (isSea() ? Effect.succeed("") : fs.makeTempDirectoryScoped({ prefix: "pe-probe-job-" })).pipe(
+      (installedNodeApp()
+        ? Effect.succeed("")
+        : fs.makeTempDirectoryScoped({ prefix: "pe-probe-job-" })
+      ).pipe(
         Effect.flatMap((directory) =>
           Effect.tryPromise(() => windowsGuardianExecutable(directory)),
         ),

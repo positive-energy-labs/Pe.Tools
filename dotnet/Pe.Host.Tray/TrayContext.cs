@@ -97,7 +97,8 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task WatchParentAsync() {
         try {
             await _parent.WaitForExitAsync(_stop.Token);
-            // An update replaces the host and its tray: leave the route the window was showing for the successor.
+            // The installed parent is the Node server from the service receipt. Its launcher can
+            // disappear independently, so wait on the server handle before disposing the tray.
             ExitOnUiThread(remember: true);
         } catch (OperationCanceledException) { }
     }

@@ -1,26 +1,12 @@
-import { isSea } from "node:sea";
 import { fileURLToPath } from "node:url";
 import { BrowserError } from "./errors.ts";
 
 type BrowserWorker = "keeper" | "attached-guardian" | "posix-guardian";
 const workerFlag = "--pe-browser-worker";
 
-function requirePackagedWorkerPlatform() {
-  if (isSea() && process.platform !== "win32")
-    throw new BrowserError(
-      "UnsupportedRuntime",
-      "Packaged browser workers currently require Windows; use the source CLI on other platforms",
-      { outcome: "not-sent" },
-    );
-}
-
-/** The executable hosts these modes; source workers use the sibling entry under ordinary Node. */
+/** Both the checkout and installed runtime launch the worker with their own Node. */
 export function browserWorkerCommand(worker: BrowserWorker, configFile: string) {
   const args = [workerFlag, worker, configFile];
-  requirePackagedWorkerPlatform();
-  if (isSea()) {
-    return { command: process.execPath, args };
-  }
   const extension = import.meta.url.endsWith(".ts")
     ? ".ts"
     : import.meta.url.endsWith(".mjs")
@@ -35,7 +21,6 @@ export function browserWorkerCommand(worker: BrowserWorker, configFile: string) 
 /** Return before importing a worker when this is an ordinary CLI invocation. */
 export async function dispatchBrowserWorker(args: readonly string[] = process.argv.slice(2)) {
   if (args[0] !== workerFlag) return false;
-  requirePackagedWorkerPlatform();
   const [, worker, configFile] = args;
   if (
     args.length !== 3 ||

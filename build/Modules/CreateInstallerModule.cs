@@ -80,15 +80,12 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             new CommandExecutionOptions { WorkingDirectory = Path.Combine(rootDirectory.Path, "ts") },
             cancellationToken
         );
-        var unsignedNode = PrepareUnsignedNode(signing, rootDirectory.Path);
-        try {
-            await Task.WhenAll(
-                PublishRuntimeAsync(context, rootDirectory, sourceManifestPath, signing, unsignedNode, cancellationToken),
-                PublishPeaAsync(context, rootDirectory, sourceManifestPath, signing, unsignedNode, cancellationToken)
-            );
-        } finally {
-            Directory.Delete(Path.GetDirectoryName(unsignedNode)!, recursive: true);
-        }
+        await Task.WhenAll(
+            PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "host"), "Pe.Host.Launcher", signing, cancellationToken),
+            PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "pea"), "Pea.Launcher", signing, cancellationToken),
+            StageT3Async(context, rootDirectory, ReadPayload(sourceManifestPath, "t3"), cancellationToken)
+        );
+        await StageNodeAsync(rootDirectory, ReadPayload(sourceManifestPath, "runtime"), signing, cancellationToken);
 
         Directory.CreateDirectory(layout.Artifacts.InstallerPackagesRoot);
         foreach (var existingInstallerPath in Directory.EnumerateFiles(layout.Artifacts.InstallerPackagesRoot, "*.msi"))
@@ -156,225 +153,102 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         }
     }
 
-    private static async Task PublishRuntimeAsync(
+    private static async Task PublishAppAsync(
         IModuleContext context,
         Folder rootDirectory,
-        string manifestPath,
+        string publishRoot,
+        Payload payload,
+        string project,
         PackageSigningResult signing,
-        string unsignedNode,
         CancellationToken cancellationToken
     ) {
-        context.Logger.LogInformation("Building TS host runtime for installer packaging.");
-        var host = ReadVersionedApp(manifestPath, "host");
-        await RunPayloadBuildAsync(context, rootDirectory, host, cancellationToken);
-
-        var builtHostDirectory = Path.Combine(rootDirectory.Path, host.Source);
-        var runtimePublishDirectory = new Folder(builtHostDirectory);
-        var hostExecutableName = host.Entry;
-        var builtHostExecutable = Path.Combine(builtHostDirectory, hostExecutableName);
-        await BuildSignableSeaAsync(
-            context,
-            Path.Combine(builtHostDirectory, "bundle", "index.mjs"),
-            builtHostExecutable,
-            unsignedNode,
-            cancellationToken
+        await RunPayloadBuildAsync(context, rootDirectory, payload, cancellationToken);
+        var output = Path.Combine(rootDirectory.Path, payload.Source);
+        var launcher = Path.Combine(rootDirectory.Path, "dotnet", "Pe.Host.Launcher", project + ".csproj");
+        var publish = Path.Combine(publishRoot, "installer", "launchers", payload.Name);
+        await context.Shell.Command.ExecuteCommandLineTool(
+            new GenericCommandLineToolOptions("dotnet") {
+                Arguments = ["publish", launcher, "-c", "Release", "-r", "win-x64", "-o", publish]
+            },
+            new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path }, cancellationToken
         );
-        System.IO.File.Exists(builtHostExecutable)
-            .ShouldBeTrue($"TS host executable build did not create {builtHostExecutable}");
-        MakeGuiSubsystem(builtHostExecutable);
-        signing.SignAndVerifyFile(builtHostExecutable);
-        var builtTrayExecutable = Path.Combine(builtHostDirectory, "tray", "Pe.Host.Tray.exe");
-        System.IO.File.Exists(builtTrayExecutable)
-            .ShouldBeTrue($"Host payload build did not create {builtTrayExecutable}");
-        signing.SignAndVerifyFile(builtTrayExecutable);
-        Directory.Delete(Path.Combine(builtHostDirectory, "bundle"), recursive: true);
+        var exe = Path.Combine(output, payload.Required("entry"));
+        System.IO.File.Copy(Path.Combine(publish, Path.GetFileName(exe)), exe, true);
+        ValidateLauncher(exe, payload.Name == "host" ? Subsystem.WindowsGui : Subsystem.WindowsCui);
+        signing.SignAndVerifyFile(exe);
 
-        runtimePublishDirectory.GetFiles(file => file.Exists)
-            .ShouldNotBeEmpty("Failed to publish the shared runtime for installer packaging.");
-        runtimePublishDirectory.GetFile(hostExecutableName).Exists
-            .ShouldBeTrue("Failed to publish TS host for installer packaging.");
+        var files = new Folder(output);
         foreach (var native in new[] { "liteparse.win32-x64-msvc.node", "pdfium.dll" })
-            runtimePublishDirectory.GetFile(native).Exists
-                .ShouldBeTrue($"Installer runtime publish should include {native}: read_document loads it from beside the executable.");
-        runtimePublishDirectory.GetFile("web/client/index.html").Exists
-            .ShouldBeTrue("Installer runtime publish should include the staged web SPA.");
-        runtimePublishDirectory.GetFile("pods/snowdon-ducts.zip").Exists
-            .ShouldBeTrue("Installer runtime publish should include the shipped example Pod (stage-web.mjs exports examples/pods).");
-        Directory.Exists(Path.Combine(builtHostDirectory, "src"))
-            .ShouldBeTrue("Installer runtime publish should include the tracked Pe.Tools source tree.");
-        runtimePublishDirectory.GetFile("src-manifest.json").Exists
-            .ShouldBeTrue("Installer runtime publish should include the source commit manifest.");
-        runtimePublishDirectory.GetFiles(file => file.Extension == ".map")
-            .ShouldBeEmpty("Browser source maps are private symbolication input (stage-web.mjs keeps them in dist/web-maps), never product assets.");
-        StageUsageIndex(context, rootDirectory, builtHostDirectory);
-        context.Logger.LogInformation("Finished publishing TS host runtime for installer packaging.");
-    }
-
-    /// <summary>
-    ///     Ship the usage-index next to the Host executable. The installed layout is fixed, so
-    ///     local-docs findExamplesPath reads bin/host/examples.json — the same directory the bundle
-    ///     lands in. Absent index is not fatal: the API docs degrade to no examples.
-    /// </summary>
-    private static void StageUsageIndex(IModuleContext context, Folder rootDirectory, string builtHostDirectory) {
-        var examplesPath = Path.Combine(rootDirectory.Path, ".artifacts", "usage-index", "examples.json");
-        if (!System.IO.File.Exists(examplesPath)) {
-            context.Logger.LogWarning(
-                "No usage index at {Path}; the installed Host ships without API examples.", examplesPath);
+            files.GetFile(native).Exists.ShouldBeTrue($"{payload.Name} must ship {native} beside its JS bundle.");
+        if (payload.Name == "pea") {
+            files.GetFile("main.mjs").Exists.ShouldBeTrue("Pea must ship its JS bundle.");
             return;
         }
 
-        System.IO.File.Copy(examplesPath, Path.Combine(builtHostDirectory, "examples.json"), true);
-        context.Logger.LogInformation("Staged the usage index beside the installed Host.");
+        signing.SignAndVerifyFile(Path.Combine(output, "tray", "Pe.Host.Tray.exe"));
+        foreach (var path in new[] { "pe-plugin.mjs", "web/client/index.html", "pods/snowdon-ducts.zip", "src-manifest.json" })
+            files.GetFile(path).Exists.ShouldBeTrue($"Installed Host payload is missing {path}.");
+        Directory.Exists(Path.Combine(output, "src")).ShouldBeTrue("Installed Host must ship the tracked source tree.");
+        files.GetFiles(file => file.Extension == ".map").ShouldBeEmpty("Browser maps stay outside the installer payload.");
+        var examples = Path.Combine(rootDirectory.Path, ".artifacts", "usage-index", "examples.json");
+        if (System.IO.File.Exists(examples))
+            System.IO.File.Copy(examples, Path.Combine(output, "examples.json"), true);
+        else
+            context.Logger.LogWarning("No usage index at {Path}; the installed Host ships without API examples.", examples);
     }
 
-    private static async Task PublishPeaAsync(
-        IModuleContext context,
-        Folder rootDirectory,
-        string manifestPath,
-        PackageSigningResult signing,
-        string unsignedNode,
-        CancellationToken cancellationToken
-    ) {
-        context.Logger.LogInformation("Building TS pea runtime for installer packaging.");
-        var pea = ReadVersionedApp(manifestPath, "pea");
-        await RunPayloadBuildAsync(context, rootDirectory, pea, cancellationToken);
+    private static void ValidateLauncher(string path, Subsystem expectedSubsystem) {
+        using var stream = System.IO.File.OpenRead(path);
+        stream.Length.ShouldBeLessThan(1_000_000L, $"Launcher is too large: {path}");
+        using var pe = new PEReader(stream);
+        pe.PEHeaders.CoffHeader.Machine.ShouldBe(Machine.Amd64, $"Expected a Windows x64 launcher: {path}");
+        var header = pe.PEHeaders.PEHeader ?? throw new InvalidDataException($"Missing PE header: {path}");
+        header.Subsystem.ShouldBe(expectedSubsystem, $"Wrong launcher subsystem: {path}");
+    }
 
-        var builtPeaDirectory = Path.Combine(rootDirectory.Path, pea.Source);
-        var peaPublishDirectory = new Folder(builtPeaDirectory);
-        var peaExecutableName = pea.Entry;
-        var builtPeaExecutable = Path.Combine(builtPeaDirectory, peaExecutableName);
-        await BuildSignableSeaAsync(
-            context,
-            Path.Combine(builtPeaDirectory, "bundle", "main.mjs"),
-            builtPeaExecutable,
-            unsignedNode,
-            cancellationToken
+    private static Task StageT3Async(IModuleContext context, Folder root, Payload payload, CancellationToken cancellationToken) =>
+        context.Shell.Command.ExecuteCommandLineTool(
+            new GenericCommandLineToolOptions("node") {
+                Arguments = ["ts/apps/host/scripts/stage-t3-runtime.mjs", Path.Combine(root.Path, payload.Source)]
+            },
+            new CommandExecutionOptions { WorkingDirectory = root.Path }, cancellationToken
         );
-        System.IO.File.Exists(builtPeaExecutable)
-            .ShouldBeTrue($"TS pea executable build did not create {builtPeaExecutable}");
-        signing.SignAndVerifyFile(builtPeaExecutable);
-        Directory.Delete(Path.Combine(builtPeaDirectory, "bundle"), recursive: true);
 
-        peaPublishDirectory.GetFiles(file => file.Exists)
-            .ShouldNotBeEmpty("Failed to publish the pea runtime for installer packaging.");
-        peaPublishDirectory.GetFile(peaExecutableName).Exists
-            .ShouldBeTrue("Failed to publish TS pea for installer packaging.");
-        foreach (var native in new[] { "liteparse.win32-x64-msvc.node", "pdfium.dll" })
-            peaPublishDirectory.GetFile(native).Exists
-                .ShouldBeTrue($"Installer pea publish should include {native}: an installed Pea thread's read_document runs in pea.exe's MCP server and loads it from beside that executable.");
-
-        context.Logger.LogInformation("Finished publishing TS pea runtime for installer packaging.");
-    }
-
-    /// <summary>
-    ///     Node's apphost is a console-subsystem image: started from the login Run value, the Start Menu
-    ///     shortcut or the installer stub, the host would own a console window, and closing it kills the
-    ///     host and its tray. Flip the PE optional-header Subsystem to GUI after the SEA is built and
-    ///     before signing. Node black-holes stdout without a console; the installed lane tees to
-    ///     logs/host.log. Redirected pipes (the --adapter child, the SDK launcher's log) are unaffected.
-    /// </summary>
-    private static void MakeGuiSubsystem(string executable) {
-        using var stream = new FileStream(executable, FileMode.Open, FileAccess.ReadWrite);
-        var headers = new PEHeaders(stream);
-        // PEHeaderStartOffset is the optional header; Subsystem sits at its offset 68 for PE32 and PE32+.
-        var subsystemOffset = headers.PEHeaderStartOffset + 68;
-        stream.Seek(subsystemOffset, SeekOrigin.Begin);
-        var current = (ushort)(stream.ReadByte() | stream.ReadByte() << 8);
-        if (current != 3 && current != 2)
-            throw new InvalidOperationException($"{executable} has an unexpected PE subsystem {current}.");
-        stream.Seek(subsystemOffset, SeekOrigin.Begin);
-        stream.Write([(byte)2, (byte)0]);
-    }
-
-    /// <summary>
-    ///     The SEAs embed whichever <c>node</c> PATH resolves, so it must be the root <c>mise.toml</c> pin.
-    /// </summary>
-    private static string PrepareUnsignedNode(PackageSigningResult signing, string rootDirectory) {
-        var pin = Regex.Match(
-            System.IO.File.ReadAllText(Path.Combine(rootDirectory, "mise.toml")),
-            @"^node\s*=\s*""([^""]+)""",
-            RegexOptions.Multiline
-        );
-        pin.Success.ShouldBeTrue("mise.toml must pin [tools] node to one exact version.");
-        var startInfo = new ProcessStartInfo("node") {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
+    private static async Task StageNodeAsync(Folder root, Payload payload, PackageSigningResult signing, CancellationToken cancellationToken) {
+        var pin = Regex.Match(System.IO.File.ReadAllText(Path.Combine(root.Path, "mise.toml")),
+            @"^node\s*=\s*""([^""]+)""", RegexOptions.Multiline);
+        pin.Success.ShouldBeTrue("mise.toml must pin Node to one exact version.");
+        var start = new ProcessStartInfo("node") {
+            UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
+            ArgumentList = { "-p", "JSON.stringify([process.version, process.platform, process.arch, process.execPath])" }
         };
-        startInfo.ArgumentList.Add("-p");
-        startInfo.ArgumentList.Add("process.version + '\\n' + process.execPath");
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to resolve the Node executable.");
-        var output = process.StandardOutput.ReadToEnd().Trim().Split('\n', 2, StringSplitOptions.TrimEntries);
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        var nodePath = output.Length == 2 ? output[1] : "";
-        if (process.ExitCode != 0 || !System.IO.File.Exists(nodePath))
-            throw new InvalidOperationException($"Failed to resolve the Node executable: {error.Trim()}");
-        output[0].ShouldBe(
-            $"v{pin.Groups[1].Value}",
-            $"Installer SEAs would embed {nodePath}; put the mise.toml Node pin first on PATH."
-        );
-
-        var directory = Path.Combine(Path.GetTempPath(), "pe-tools-sea-node", Guid.NewGuid().ToString("N"));
+        using var node = Process.Start(start) ?? throw new InvalidOperationException("Could not resolve the pinned Node.");
+        var output = await node.StandardOutput.ReadToEndAsync(cancellationToken);
+        await node.WaitForExitAsync(cancellationToken);
+        node.ExitCode.ShouldBe(0, "Could not query the pinned Node.");
+        var identity = JsonSerializer.Deserialize<string[]>(output)!;
+        identity[..3].ShouldBe(new[] { $"v{pin.Groups[1].Value}", "win32", "x64" }, "Use the mise-pinned Windows x64 Node.");
+        var directory = Path.Combine(root.Path, payload.Source);
         Directory.CreateDirectory(directory);
-        var copy = Path.Combine(directory, "node.exe");
-        System.IO.File.Copy(nodePath, copy);
-        bool hasSignature;
-        using (var stream = System.IO.File.OpenRead(copy))
-        using (var pe = new PEReader(stream))
-            hasSignature = pe.PEHeaders.PEHeader?.CertificateTableDirectory.Size > 0;
-        if (hasSignature)
-            signing.RemoveSignature(copy);
-        return copy;
+        var runtime = Path.Combine(directory, "node.exe");
+        // Node's Authenticode signature covers the exact vendor bytes, including in an unsigned Pe build.
+        signing.VerifyVendorFile(identity[3]);
+        System.IO.File.Copy(identity[3], runtime, true);
+        signing.VerifyVendorFile(runtime);
     }
 
-    private static async Task BuildSignableSeaAsync(
-        IModuleContext context,
-        string main,
-        string output,
-        string unsignedNode,
-        CancellationToken cancellationToken
-    ) {
-        var config = Path.Combine(Path.GetTempPath(), $"pe-sea-{Guid.NewGuid():N}.json");
-        try {
-            System.IO.File.WriteAllText(config, JsonSerializer.Serialize(new {
-                main,
-                mainFormat = "module",
-                executable = unsignedNode,
-                output,
-                disableExperimentalSEAWarning = true
-            }));
-            await context.Shell.Command.ExecuteCommandLineTool(
-                new GenericCommandLineToolOptions("node") { Arguments = ["--build-sea", config] },
-                new CommandExecutionOptions { WorkingDirectory = Path.GetDirectoryName(main)! },
-                cancellationToken
-            );
-        } finally {
-            if (System.IO.File.Exists(config)) System.IO.File.Delete(config);
-        }
+    private sealed record Payload(string Name, JsonElement Value) {
+        public string Source => Required("source");
+        public string Required(string property) => Value.TryGetProperty(property, out var value) && value.GetString() is { Length: > 0 } text
+            ? text
+            : throw new InvalidOperationException($"Payload '{Name}' has no {property} in {SourceManifestFileName}.");
     }
 
-    /// <summary>
-    ///     The executable a VersionedApp payload lands as, read from product.payloads.json — the
-    ///     single authority for the installed layout. The build never restates these names.
-    /// </summary>
-    /// <summary>A VersionedApp payload as the checked-in manifest declares it; the manifest owns its paths.</summary>
-    private sealed record VersionedApp(string Name, string Entry, string Source, string Build);
-
-    private static VersionedApp ReadVersionedApp(string manifestPath, string payloadName) {
+    private static Payload ReadPayload(string manifestPath, string name) {
         using var document = JsonDocument.Parse(System.IO.File.ReadAllText(manifestPath));
-        foreach (var payload in document.RootElement.GetProperty("payloads").EnumerateArray()) {
-            if (payload.GetProperty("type").GetString() != "VersionedApp") continue;
-            if (payload.GetProperty("name").GetString() != payloadName) continue;
-            string Required(string property) => payload.TryGetProperty(property, out var value) && value.GetString() is { Length: > 0 } text
-                ? text
-                : throw new InvalidOperationException($"Payload '{payloadName}' has no {property} in {manifestPath}.");
-            return new VersionedApp(payloadName, Required("entry"), Required("source"), Required("build"));
-        }
-
-        throw new InvalidOperationException($"No VersionedApp payload named '{payloadName}' in {manifestPath}.");
+        var row = document.RootElement.GetProperty("payloads").EnumerateArray().Single(payload =>
+            payload.GetProperty("name").GetString() == name && payload.GetProperty("type").GetString() != "PathShim");
+        return new Payload(name, row.Clone());
     }
 
     /// <summary>
@@ -388,9 +262,9 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
     }
 
     /// <summary>Runs the payload's manifest build command from the checkout root, where its paths are rooted.</summary>
-    private static Task RunPayloadBuildAsync(IModuleContext context, Folder rootDirectory, VersionedApp payload, CancellationToken cancellationToken) {
+    private static Task RunPayloadBuildAsync(IModuleContext context, Folder rootDirectory, Payload payload, CancellationToken cancellationToken) {
         // ponytail: space split; the manifest build commands carry no quoted arguments.
-        var parts = payload.Build.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var parts = payload.Required("build").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return context.Shell.Command.ExecuteCommandLineTool(
             new GenericCommandLineToolOptions(ResolveTsTool(rootDirectory.Path, parts[0])) { Arguments = parts[1..] },
             new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },

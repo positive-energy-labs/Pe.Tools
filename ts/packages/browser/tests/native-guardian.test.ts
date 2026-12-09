@@ -17,8 +17,11 @@ import { browserGuardianPlugin } from "../scripts/build-guardian.ts";
 import { guardianFileName, assertPackagedProfileAvailable } from "../src/native-guardian.ts";
 import { launchGuarded, type Guardian } from "../src/platform.ts";
 
-const { runtime } = vi.hoisted(() => ({ runtime: { sea: false } }));
-vi.mock("node:sea", () => ({ isSea: () => runtime.sea }));
+const { runtime } = vi.hoisted(() => ({ runtime: { directory: null as string | null } }));
+vi.mock("@pe/host-contracts/service-identity", async (original) => ({
+  ...(await original<typeof import("@pe/host-contracts/service-identity")>()),
+  installedNodeApp: () => (runtime.directory ? { directory: runtime.directory } : null),
+}));
 const roots: string[] = [];
 const guardians: Guardian[] = [];
 const nodeExecutable = process.execPath;
@@ -26,7 +29,7 @@ afterEach(async () => {
   for (const guardian of guardians.splice(0))
     if (guardian.process.exitCode === null && guardian.process.signalCode === null)
       await guardian.stop();
-  runtime.sea = false;
+  runtime.directory = null;
   vi.unstubAllGlobals();
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
@@ -120,13 +123,12 @@ test.skipIf(process.platform === "win32").each([true, false])(
 );
 
 test.skipIf(process.platform !== "win32")(
-  "SEA refuses incomplete app-local assets without generating or compiling a replacement",
+  "Installed Node refuses incomplete app-local assets without generating or compiling a replacement",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "pe-guardian-missing-"));
     roots.push(root);
     const launch = await config(root);
-    runtime.sea = true;
-    vi.stubGlobal("process", { ...process, execPath: join(root, "pea.exe") });
+    runtime.directory = root;
     await expect(launchGuarded(launch)).rejects.toMatchObject({
       code: "UnsupportedRuntime",
       outcome: "not-sent",
@@ -140,7 +142,7 @@ test.skipIf(process.platform !== "win32")(
 );
 
 test.skipIf(process.platform !== "win32")(
-  "pack hook delivers a runnable native helper and SEA joins it without PowerShell or compiler PATH",
+  "pack hook delivers a runnable native helper and installed Node joins it without PowerShell or compiler PATH",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "pe-guardian-package-"));
     roots.push(root);
@@ -149,10 +151,9 @@ test.skipIf(process.platform !== "win32")(
     expect(await readFile(join(root, guardianFileName + ".config"), "utf8")).toContain(
       "Switch.System.IO.BlockLongPaths=false",
     );
-    runtime.sea = true;
+    runtime.directory = root;
     vi.stubGlobal("process", {
       ...process,
-      execPath: join(root, "Pe.Host.exe"),
       env: { ...process.env, PATH: "" },
     });
     const launch = await config(root);
@@ -188,8 +189,7 @@ test.skipIf(process.platform !== "win32")(
     const root = await mkdtemp(join(tmpdir(), "pe-guardian-forced-"));
     roots.push(root);
     await browserGuardianPlugin(root).closeBundle();
-    runtime.sea = true;
-    vi.stubGlobal("process", { ...process, execPath: join(root, "pea.exe") });
+    runtime.directory = root;
     const launch = await config(root);
     // A real Win32_Process with Chrome's name tests WMI matching without borrowing a user browser.
     launch.executable = join(root, "chrome.exe");

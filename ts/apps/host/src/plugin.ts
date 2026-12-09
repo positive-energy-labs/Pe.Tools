@@ -13,7 +13,7 @@ import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
 import { hostCapabilities, hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
-import { hostInputs, openJournal } from "./host-program.ts";
+import { hostInputs, hostUpdateLifecycle, openJournal } from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   bindT3ProviderInstances,
@@ -172,6 +172,13 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     return shutdownPromise;
   };
 
+  const requestShutdown = () => {
+    if (closed) return;
+    // The Tray must drain before T3 exits Node. T3's listener can close while the Pe scope
+    // is still releasing its children, so finish the owned service shutdown first.
+    void shutdownPlugin({ awaitClaim: true }).then(() => host.requestShutdown());
+  };
+
   const boot = Effect.gen(function* () {
     const stamps = admittedReceiptStamps();
     const inputs = yield* hostInputs(stamps.host, { kind: "live", capture: "off" });
@@ -190,14 +197,18 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
       yield* Deferred.make<import("@pe/host-contracts/pe-service-host").ServiceHostHandle>();
     const webRoot = resolveWebRoot();
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
+    const updates =
+      hostOwnership.lane === "installed"
+        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
+        : undefined;
     const lifecycle: HostLifecycle["Service"] = {
       latch,
       handle,
-      startTray:
-        hostOwnership.lane === "installed"
-          ? (claimed) => startInstalledTray(claimed, false)
-          : undefined,
-      requestShutdown: () => host.requestShutdown(),
+      startTray: updates
+        ? (claimed) =>
+            startInstalledTray(claimed, false, updates.recovering?.requestId, updates.requestId)
+        : undefined,
+      requestShutdown,
     };
 
     const { routes, services } = makePeAppLayer(
@@ -207,6 +218,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
         capabilities: hostCapabilities,
         authenticateRequest: host.authenticateRequest,
         lifecycle,
+        updateReader: updates?.reader,
         receipts: telemetry,
         webRoot,
       },
@@ -316,7 +328,8 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
       Effect.asVoid,
     );
     // effect-edge: process-main
-    claimPromise = Effect.runPromise(claim).catch(async (error) => {
+    claimPromise = Effect.runPromise(claim);
+    void claimPromise.catch(async (error) => {
       console.error("pe-plugin: service claim failed", error);
       // Never allow two hosts to serve one lane: stop accepting Pe requests immediately,
       // release scopes + pe.db/cache.db, and request outer server shutdown (S2).

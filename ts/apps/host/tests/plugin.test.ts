@@ -419,7 +419,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(await authorizedShutdown.json()).toMatchObject({ shuttingDown: true });
     await expect.poll(() => harness.shutdownRequested).toBe(1);
 
-    // 10. Verify pe.db and cache.db are genuinely open in WAL mode under host state.
+    // 10. Pe has released its receipt before the outer server is asked to leave.
+    expect(await readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName)).toBeNull();
+    // The database files remain readable after shutdown, in WAL mode.
     const peDbPath = join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db");
     const cacheDbPath = join(
       hostState().directory("host", hostOwnership.serviceName, "cache").path,

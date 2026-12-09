@@ -1,6 +1,6 @@
 // Stages the built web SPA and the single-server plugin into the host payload (contract with the
 // C# installer: static root = <dir of Pe.Host.exe>/web/client, plugin beside the executable). Run via `pnpm --filter @pe/host build:payload`.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { splitWebMaps } from "./web-maps.mjs";
@@ -19,15 +19,9 @@ const split = splitWebMaps(src, dest, maps);
 console.log(`staged web SPA -> ${dest}; ${split.length} private maps -> ${maps}`);
 
 // The single-server plugin ships beside the web root it serves: <dir of Pe.Host.exe>/pe-plugin.mjs.
-const plugin = join(here, "..", "dist", "pe-plugin.mjs");
-if (!existsSync(plugin)) {
-  console.error(
-    `plugin build not found at ${plugin} — run \`pnpm --filter @pe/host build:plugin\` first`,
-  );
-  process.exit(1);
+for (const name of readdirSync(join(here, "..", "dist")).filter((file) => file.endsWith(".mjs"))) {
+  cpSync(join(here, "..", "dist", name), join(here, "..", "dist-installed", name));
 }
-cpSync(plugin, join(here, "..", "dist-installed", "pe-plugin.mjs"));
-console.log(`staged host plugin -> ${join(here, "..", "dist-installed", "pe-plugin.mjs")}`);
 
 // Page assets (pages-route.ts reads them from <dir of Pe.Host.exe>/pages when installed).
 const pages = join(here, "..", "dist-installed", "pages");

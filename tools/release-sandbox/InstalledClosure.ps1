@@ -8,9 +8,12 @@ function Assert-GateInstalledClosure([string]$Release = 'candidate') {
             $archiveManifestEntry=$archive.GetEntry('product.payloads.json')
             if (!$archiveManifest) {$reader=New-Object IO.StreamReader($archiveManifestEntry.Open());try {$archiveManifest=$reader.ReadToEnd() | ConvertFrom-Json}finally{$reader.Dispose()};Check 'Archive manifest version' ($archiveManifest.version -eq $spec.candidateVersion) $archiveManifest.version}
             $mapped=$null
-            foreach ($payload in @($archiveManifest.payloads | Where-Object {$_.type -eq 'VersionedApp' -and $_.name -in 'host','pea'})) {
+            foreach ($payload in @($archiveManifest.payloads | Where-Object {($_.type -eq 'VersionedApp' -and $_.name -in 'host','pea') -or ($_.type -eq 'LooseFiles' -and $_.name -in 'runtime','t3')})) {
                 $prefix=$payload.source.TrimEnd('/')+'/'
-                if ($entry.FullName.StartsWith($prefix,[StringComparison]::Ordinal)) {$mapped='bin/'+$payload.name+'/'+$entry.FullName.Substring($prefix.Length);break}
+                if ($entry.FullName.StartsWith($prefix,[StringComparison]::Ordinal)) {
+                    $target=if($payload.type -eq 'LooseFiles'){$payload.target}else{'bin/'+$payload.name}
+                    $mapped=$target.TrimEnd('/')+'/'+$entry.FullName.Substring($prefix.Length);break
+                }
             }
             if (!$mapped -or $entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('.pdb',[StringComparison]::OrdinalIgnoreCase)) {continue}
             if ($mapped.Split('/') -contains '..') { throw 'Archive payload escaped installed root' }
@@ -21,6 +24,11 @@ function Assert-GateInstalledClosure([string]$Release = 'candidate') {
         }
     } finally {$archive.Dispose()}
     Check 'Archive covers host and Pea payloads' (@($expected | Where-Object path -eq 'bin/host/Pe.Host.exe').Count -eq 1 -and @($expected | Where-Object path -eq 'bin/pea/pea.exe').Count -eq 1) $expected.Count
+    if (@($archiveManifest.payloads | Where-Object name -eq 'runtime').Count) {
+        foreach($file in 'bin/runtime/node.exe','bin/t3/dist/bin.mjs','bin/t3/dist/client/index.html','bin/host/pe-plugin.mjs','bin/pea/main.mjs') {
+            Check "Archive covers $file" (@($expected | Where-Object path -eq $file).Count -eq 1) $expected.Count
+        }
+    }
     $expected | ConvertTo-Json -Depth 4 | Set-Content "$run\$Release-payload-hashes.json"
     if ($Release -eq 'previous') {return}
     $sdkDll=Join-Path $root 'shims\Pe.Revit.Cli.dll';$sdkVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo($sdkDll).ProductVersion

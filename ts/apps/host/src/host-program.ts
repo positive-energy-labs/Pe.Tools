@@ -185,6 +185,41 @@ export const launchOverJournal = <J, ROut, E, R>(
   launched: Layer.Layer<ROut, E, R>,
 ) => Layer.launch(launched).pipe(Effect.provideContext(journal));
 
+/** Let the SDK handoff outlive the serving process, while the Tray records its resume route. */
+export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
+  telemetry: ReceiptExport["Service"],
+  boundPort: () => number | null,
+  shutdown: () => void,
+) {
+  const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
+  let requestId: string | null = null;
+  const serviceFile = serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName);
+  const reader = makeInstalledUpdateReader(
+    (fact) =>
+      recordUpdateFact(telemetry, fact, (receipt) => readUpdateTimings(receipt, serviceFile)),
+    (requestId, warningMs) =>
+      void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
+    boundPort,
+  );
+  yield* Effect.forkScoped(
+    Deferred.await(handoff).pipe(
+      Effect.flatMap((handoff) =>
+        Effect.sleep(500 + handoff.warningMs).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              requestId = handoff.requestId;
+              reader.stopping();
+            }),
+          ),
+          Effect.andThen(Effect.sleep(500)),
+          Effect.andThen(Effect.sync(shutdown)),
+        ),
+      ),
+    ),
+  );
+  return { reader, recovering: reader.resumeHandoff(), requestId: () => requestId };
+});
+
 /** The shared host lifecycle used by both installed startup and source web development. */
 export const hostProgram = (
   web?: (
@@ -231,24 +266,16 @@ export const hostProgram = (
       // A historical launch never reuses or retires an incumbent with an unknown input graph.
       // It requests its own ephemeral listener; the existing service claim still refuses another owner.
       let boundPort: number | null = null;
-      let updateShutdownId: string | null = null;
-      const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
-      const updateReader =
-        inputs.lane.kind === "live"
-          ? makeInstalledUpdateReader(
-              (fact) =>
-                recordUpdateFact(telemetry, fact, (receipt) =>
-                  readUpdateTimings(
-                    receipt,
-                    serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
-                  ),
-                ),
-              (requestId, warningMs) =>
-                void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
+      const latch = yield* Deferred.make<void>();
+      const updates =
+        inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+          ? yield* hostUpdateLifecycle(
+              telemetry,
               () => boundPort,
+              () => void Deferred.doneUnsafe(latch, Effect.void),
             )
           : undefined;
-      const recovering = updateReader?.resumeHandoff();
+      const recovering = updates?.recovering;
       const binding =
         inputs.lane.kind === "live"
           ? yield* Effect.promise(() =>
@@ -267,7 +294,6 @@ export const hostProgram = (
       }
       const port = binding;
 
-      const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
       // `onBound` publishes the claim's measurements before it resolves `handle`.
       let claimMeasured: ClaimTelemetry | null = null;
@@ -296,24 +322,6 @@ export const hostProgram = (
       );
       const webUrl =
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
-      // The update reader's handoff is a Promise-world callback: it only settles this signal, and
-      // the fiber below sleeps and settles the latch, so the exit is owned by the launch scope.
-      yield* Effect.forkScoped(
-        Deferred.await(handoff).pipe(
-          Effect.flatMap(({ requestId, warningMs }) =>
-            Effect.sleep(500 + warningMs).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  updateShutdownId = requestId;
-                  updateReader?.stopping();
-                }),
-              ),
-              Effect.andThen(Effect.sleep(500)),
-              Effect.andThen(Deferred.succeed(latch, undefined)),
-            ),
-          ),
-        ),
-      );
       const HttpLive = makeHttpLive({
         inputs,
         port,
@@ -341,15 +349,10 @@ export const hostProgram = (
           startTray:
             inputs.lane.kind === "live" && hostOwnership.lane === "installed"
               ? (handle) =>
-                  startInstalledTray(
-                    handle,
-                    showTray,
-                    recovering?.requestId,
-                    () => updateShutdownId,
-                  )
+                  startInstalledTray(handle, showTray, recovering?.requestId, updates?.requestId)
               : undefined,
         },
-        updateReader,
+        updateReader: updates?.reader,
         receipts: telemetry,
         webRoot: resolveWebRoot(),
       });

@@ -1,14 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
 
-const hostDir = resolve(import.meta.dirname, "..");
-const catalogScript = resolve(hostDir, "../../packages/host-contracts/scripts/ops-catalog-hash.ts");
-const vpBin = resolve(hostDir, "../../node_modules/vite-plus/bin/vp");
-
-for (const [cmd, args, env] of [
-  [process.execPath, [catalogScript], process.env],
-  [process.execPath, [vpBin, "pack"], { ...process.env, PE_BUILD_PLUGIN: "1" }],
-] as const) {
-  const result = spawnSync(cmd, args, { cwd: hostDir, stdio: "inherit", env });
-  if (result.status !== 0) process.exit(result.status ?? 1);
-}
+// Only the installer payload needs the Windows-native files staged by the pack hooks.
+const result = spawnSync(process.execPath, ["--run", "build"], {
+  cwd: new URL("..", import.meta.url),
+  stdio: "inherit",
+  env: { ...process.env, PE_STAGE_HOST_PAYLOAD: "1" },
+  windowsHide: true,
+});
+if (result.error) throw result.error;
+if (result.status !== 0) process.exit(result.status ?? 1);
