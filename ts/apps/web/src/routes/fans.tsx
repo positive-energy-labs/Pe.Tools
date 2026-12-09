@@ -11,7 +11,7 @@ import {
 import { handle } from "@pe/agent-contracts/handle";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
 import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
-import { fanEditPatches, product, type FansCalcEdits } from "@pe/fans-contract/product";
+import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
@@ -42,7 +42,6 @@ const FanPicture = lazy(() =>
   import("@pe/fans-web/picture").then((module) => ({ default: module.FanPicture })),
 );
 
-const declared = product.routes.fans;
 type FansCalcData = NonNullable<z.output<typeof calcRead.output>["value"]>["data"];
 type FansWorkDoc = z.infer<typeof fansDocumentSchema>;
 

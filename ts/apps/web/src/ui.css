@@ -5,6 +5,7 @@
 @import "tailwindcss" source(none);
 @import "@pe/ui/ground.css";
 @source "./frame/one-find.tsx";
+@source "./frame/find.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
    second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */

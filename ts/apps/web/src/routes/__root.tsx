@@ -30,6 +30,7 @@ import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
+import { HintHost } from "@pe/ui/overlay";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
 import { R4Frame } from "#/frame/r4";
@@ -213,6 +214,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                     </OpenControlsFactory>
                   </SurfaceHostProvider>
                 )}
+                {/* @pe/ui's one hover controller, for the modules ported off kit (ADR 0069). */}
+                {hydrated && <HintHost />}
               </WorkOwner>
             </ElementActionSubmission>
           </PaneFaultProvider>
