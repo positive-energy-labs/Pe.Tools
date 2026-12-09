@@ -30,30 +30,58 @@ REPO_TOKENS = re.compile(
 # Additional software-engineering/git tokens forbidden in `core` skills shared with Pea.
 CORE_EXTRA_FORBIDDEN = re.compile(r'\bgit\b|\bworktree\b|\bcommit\b|\bSHA\b|\bPR\b|\brepo\b|\btsx?\b|\bjsx\b|\bnpm\b')
 
+# Tailnet hostnames and absolute per-user home paths (Windows, macOS, Linux) must never leak into docs or guidance.
+PORTABLE_LEAKS = re.compile(
+    r'\b(?:[a-z0-9-]+\.)+ts\.net\b'
+    r'|\b[A-Za-z]:[/\\]+Users[/\\]+[A-Za-z0-9_][A-Za-z0-9._-]*'
+    r'|(?-i:(?<![A-Za-z0-9._:-])/(?:home|Users)/[A-Za-z0-9_][A-Za-z0-9._-]*)',
+    re.I,
+)
 # Personal hosts, fleet tooling, and billing that belong to user-global config, never this repo.
 PERSONAL_LEAKS = re.compile(
     r'kp-pc|pe-workbench|taila03488|kaitp|t3_environment_links|t3_thread_handoff|PE_WORKBENCH|Hetzner'
-    r'|\brex\b|\bfleet\b|\bhelium\b|\braycast\b|\$[0-9]+/mo',
+    r'|\brex\b|\bfleet\b|\bhelium\b|\braycast\b|\$[0-9]+/mo|' + PORTABLE_LEAKS.pattern,
     re.I,
 )
 LEAK_SCAN = ('AGENTS.md', 'CLAUDE.md', os.path.join('docs', 'BUILD.md'))
-LEAK_SKIP = ('LEDGER.md', 'check.py')
+LEAK_SKIP = ('LEDGER.md', 'check.py', 'test_check.py')
 
 
-def personal_leaks():
-    paths = [os.path.join(REPO, p) for p in LEAK_SCAN]
-    for root_dir, subdirs, files in os.walk(os.path.join(REPO, '.agents')):
-        subdirs[:] = [d for d in subdirs if d != '__pycache__']
-        paths += [os.path.join(root_dir, f) for f in files if f not in LEAK_SKIP]
+def _scan_files(repo, paths, pattern):
     for fp in sorted(paths):
         try:
-            text = io.open(fp, encoding='utf-8').read()
+            with io.open(fp, encoding='utf-8') as f:
+                text = f.read()
         except (OSError, UnicodeDecodeError):
             continue
-        rel = os.path.relpath(fp, REPO).replace('\\', '/')
+        rel = os.path.relpath(fp, repo).replace('\\', '/')
         for n, line in enumerate(text.splitlines(), 1):
-            for m in PERSONAL_LEAKS.finditer(line):
+            for m in pattern.finditer(line):
                 yield rel, n, m.group(0)
+
+
+def personal_leaks(repo=REPO):
+    guidance = [os.path.join(repo, p) for p in LEAK_SCAN]
+    agents_dir = os.path.join(repo, '.agents')
+    if os.path.isdir(agents_dir):
+        for root_dir, subdirs, files in os.walk(agents_dir):
+            subdirs[:] = [d for d in subdirs if d != '__pycache__']
+            guidance += [os.path.join(root_dir, f) for f in files if f not in LEAK_SKIP]
+    seen = {os.path.normcase(os.path.abspath(p)) for p in guidance}
+    yield from _scan_files(repo, guidance, PERSONAL_LEAKS)
+
+    docs_paths = []
+    docs_dir = os.path.join(repo, 'docs')
+    if os.path.isdir(docs_dir):
+        for root_dir, subdirs, files in os.walk(docs_dir):
+            subdirs[:] = [d for d in subdirs if d != '__pycache__']
+            for f in files:
+                if f in LEAK_SKIP:
+                    continue
+                fp = os.path.join(root_dir, f)
+                if os.path.normcase(os.path.abspath(fp)) not in seen:
+                    docs_paths.append(fp)
+    yield from _scan_files(repo, docs_paths, PORTABLE_LEAKS)
 
 
 # Retired skill names that must not appear as backticked routes.
