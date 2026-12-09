@@ -15,7 +15,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Landings each deserve a verdict: finish the running check and keep only the newest waiting one.
+  cancel-in-progress: false
 
 env:
   MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
@@ -133,6 +134,17 @@ jobs:
           mise exec -- python .agents/skills/execute/place.py setup
           mise exec -- dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Debug.R24
 
+      # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
+      # virtual display: four @pe/browser tests launch a visible Chrome window.
+      - name: Install Chromium and a virtual display
+        run: |
+          mise exec -- node ts/packages/browser/node_modules/playwright-core/cli.js install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends xvfb
+          # Ubuntu 24.04 AppArmor blocks the unprivileged user namespaces Chrome's sandbox needs.
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: verify
         working-directory: ts
-        run: PATH="$PWD/node_modules/.bin:$PATH" mise exec -- pnpm verify --no-restore
+        run: PATH="$PWD/node_modules/.bin:$PATH" xvfb-run -a mise exec -- pnpm verify --no-restore
