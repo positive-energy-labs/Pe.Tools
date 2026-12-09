@@ -1,23 +1,20 @@
-import { ButtonKind } from "./button";
-import { Popover, PopoverTrigger } from "./popover";
-import { PopoverContent } from "./popover-internal";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
-
-import { KeyScope, ScopeKeys, type Chord } from "@pe/kit/keys";
-
+import { KeyScope, ScopeKeys, type Chord } from "../../keys";
+import { focusQuiet } from "../../lib/utils";
+import { ButtonKind } from "./button";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { useTeach } from "./use-teach";
 
 export const PANE_OBSTACLES =
   "[data-slot='pane-legend'], [data-picture-readout], [data-slot='pane-work'], [data-slot='pane-resize'], [data-slot='pane-resize-grip']";
-
-type Corner = "tl" | "tr" | "bl" | "br";
 
 export interface FloaterSpec {
   key: string;
@@ -25,298 +22,317 @@ export interface FloaterSpec {
   label: string;
   chord?: Chord;
   says?: string;
-  place: Corner;
+  place: "tl" | "tr" | "bl" | "br";
   size?: { width: number; height: number };
   open: boolean;
   onOpenChange(open: boolean): void;
   render(): ReactNode;
 }
 
-const inset = (corner: Corner, gap: string) => ({
-  [corner[0] === "t" ? "top" : "bottom"]: gap,
-  [corner[1] === "l" ? "left" : "right"]: gap,
-});
-
-const opposite = { tl: "br", tr: "bl", bl: "tr", br: "tl" } as const;
-
-function cornerRect(field: DOMRect, own: DOMRect, gutter: number, c: Corner) {
-  const x = c[1] === "l" ? field.left + gutter : field.right - gutter - own.width;
-  const y = c[0] === "t" ? field.top + gutter : field.bottom - gutter - own.height;
-  return new DOMRect(x, y, own.width, own.height);
-}
-
-type At = {
-  corner: Corner;
-  dy: number;
-  folded: boolean;
+type Corner = FloaterSpec["place"];
+type Size = { width: number; height: number };
+const MOVED = "pe:floater-moved";
+const CORNER_POS: Record<Corner, string> = {
+  tl: "top-(--gutter) left-(--gutter)",
+  tr: "top-(--gutter) right-(--gutter)",
+  bl: "bottom-(--gutter) left-(--gutter)",
+  br: "bottom-(--gutter) right-(--gutter)",
+};
+const RESIZE_POS: Record<Corner, string> = {
+  tl: "bottom-0 right-0 cursor-nwse-resize",
+  tr: "bottom-0 left-0 cursor-nesw-resize",
+  bl: "top-0 right-0 cursor-nesw-resize",
+  br: "top-0 left-0 cursor-nwse-resize",
 };
 
-const MOVED = "pe:floater-moved";
+const sizeKey = (el: HTMLElement | null, key: string) => {
+  const pane = el?.closest<HTMLElement>("[data-slot='pane']")?.dataset.teachId ?? "pane";
+  let path = "";
+  try {
+    path = new URL(document.URL).pathname;
+  } catch {
+    /* ignore */
+  }
+  return `pe:floater:${path}:${pane}:${key}`;
+};
 
-function useYield(ref: RefObject<HTMLDivElement | null>, place: Corner, slide = 0) {
-  const [at, setAt] = useState<At>({ corner: place, dy: 0, folded: false });
-  useLayoutEffect(() => {
-    const own = ref.current;
-    const field = own?.parentElement;
-    const settle = (next: At) =>
-      setAt((was) => {
-        if ((Object.keys(next) as (keyof At)[]).every((k) => was[k] === next[k])) return was;
-        requestAnimationFrame(() => field?.dispatchEvent(new Event(MOVED)));
-        return next;
-      });
-    if (!own || !field) return;
-    const run = () => {
-      const f = field.getBoundingClientRect();
-      const o = own.getBoundingClientRect();
-      const folded = getComputedStyle(own).getPropertyValue("--floater-folded").trim() === "1";
-      const gutter = parseFloat(getComputedStyle(own).getPropertyValue("--gutter")) || 0;
-      const furniture = field.closest("[data-slot='pane-split']") ?? field;
-      const fixed = [...furniture.querySelectorAll(PANE_OBSTACLES)]
-        .filter((el) => !el.closest("[data-slot='floater']"))
-        .map((el) => el.getBoundingClientRect());
-      const others = [...field.querySelectorAll(":scope > [data-slot='floater']")]
-        .filter((el) => el.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_FOLLOWING)
-        .map((el) => el.getBoundingClientRect())
-        .concat(fixed);
-      const corner = folded ? "br" : place;
-      const r = cornerRect(f, o, gutter, corner);
-      const offsets = others.map((x) =>
-        corner[0] === "t" ? x.bottom + gutter - r.top : x.top - gutter - r.bottom,
-      );
-      const dy = [slide, 0, ...offsets].find((dy) => {
-        const b = new DOMRect(r.x, r.y + dy, r.width, r.height);
-        return (
-          b.left >= f.left &&
-          b.top >= f.top &&
-          b.right <= f.right &&
-          b.bottom <= f.bottom &&
-          !others.some(
-            (x) => b.left < x.right && x.left < b.right && b.top < x.bottom && x.top < b.bottom,
-          )
-        );
-      });
-      // No clear slot: stay at the corner. A field too small for its floaters folds them to
-      // chips (the fold rule); a floater never vanishes.
-      settle({ corner, dy: dy ?? 0, folded });
-    };
-    const moved = () => requestAnimationFrame(run);
-    field.addEventListener(MOVED, moved);
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(run);
-    const obstacles = () => {
-      observer?.disconnect();
-      observer?.observe(field);
-      field
-        .querySelectorAll(`${PANE_OBSTACLES}, :scope > [data-slot='floater']`)
-        .forEach((el) => observer?.observe(el));
-      run();
-    };
-    const children = new MutationObserver(obstacles);
-    children.observe(field, { childList: true });
-    obstacles();
-    return () => {
-      children.disconnect();
-      observer?.disconnect();
-      field.removeEventListener(MOVED, moved);
-    };
-  }, [ref, place, slide]);
-  return at;
-}
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
-const MIN = { width: 64, height: 40 };
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const CURSOR = { tl: "nwse", br: "nwse", tr: "nesw", bl: "nesw" } as const;
-function drag(
-  event: ReactPointerEvent<HTMLElement>,
-  own: HTMLElement,
-  move: (dx: number, dy: number, field: DOMRect, rect: DOMRect) => void,
-  commit?: () => void,
-) {
-  if (event.button !== 0) return;
-  event.stopPropagation();
-  const field = own.parentElement!.getBoundingClientRect();
-  const rect = own.getBoundingClientRect();
-  const [x, y] = [event.clientX, event.clientY];
-  const target = event.currentTarget;
-  target.setPointerCapture(event.pointerId);
-  const controller = new AbortController();
-  const stop = (e: PointerEvent) => {
-    e.stopPropagation();
-    controller.abort();
-    if (e.type === "pointerup") commit?.();
-  };
-  target.addEventListener(
-    "pointermove",
-    (e: PointerEvent) => {
-      e.stopPropagation();
-      move(e.clientX - x, e.clientY - y, field, rect);
-    },
-    { signal: controller.signal },
-  );
-  target.addEventListener("pointerup", stop, { signal: controller.signal });
-  target.addEventListener("pointercancel", stop, { signal: controller.signal });
-  event.preventDefault();
-}
+function clearShift(
+  el: HTMLElement,
+  field: HTMLElement,
+  userSlide: number,
+  currentDy: number,
+): number {
+  const gutter = parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
+  const fRect = field.getBoundingClientRect();
+  const cRect = el.getBoundingClientRect();
+  const base = new DOMRect(cRect.left, cRect.top - currentDy, cRect.width, cRect.height);
+  if (!base.width || !base.height) return 0;
 
-type FloaterSurfaceSpec = Omit<FloaterSpec, "onOpenChange"> &
-  Partial<Pick<FloaterSpec, "onOpenChange">>;
+  const scope = field.closest<HTMLElement>("[data-slot='pane-split']") ?? field;
+  const obstacles: DOMRect[] = [];
+  for (const n of scope.querySelectorAll<HTMLElement>(PANE_OBSTACLES)) {
+    if (n.closest("[data-slot='floater']")) continue;
+    const r = n.getBoundingClientRect();
+    if (r.width && r.height) obstacles.push(r);
+  }
+  for (const s of field.querySelectorAll<HTMLElement>(":scope > [data-slot='floater']")) {
+    if (s === el) break;
+    const r = s.getBoundingClientRect();
+    if (r.width && r.height) obstacles.push(r);
+  }
 
-export function Floater({ spec }: { spec: FloaterSurfaceSpec }) {
-  useTeach({
-    kind: "views",
-    label: spec.label,
-    options: [
-      { key: spec.key, label: spec.label, says: spec.says, active: spec.open, place: spec.place },
-    ],
-  });
-  const ref = useRef<HTMLDivElement>(null);
-  const popup = useRef<HTMLDivElement>(null);
-  const [slide, setSlide] = useState(0);
-  const [box, setBox] = useState(spec.size);
-  const storageKey = () =>
-    `pe:floater:${new URL(document.URL).pathname}:${ref.current?.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? ""}:${spec.key}`;
-  useLayoutEffect(() => {
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(storageKey()) ?? "null");
-      if (saved && [saved.width, saved.height].every((n) => Number.isFinite(n) && n > 0))
-        setBox({ width: saved.width, height: saved.height });
-    } catch (error) {
-      console.warn(
-        "ts/packages/kit/src/components/lang/floater.tsx: fallback after failure",
-        error,
-      );
-      /* Storage is optional; furniture remains usable. */
+  const tries = [userSlide, 0];
+  for (const o of obstacles) {
+    if (base.left < o.right && base.right > o.left)
+      tries.push(o.top - gutter - base.bottom, o.bottom + gutter - base.top);
+  }
+  for (const dy of tries) {
+    const shifted = new DOMRect(base.left, base.top + dy, base.width, base.height);
+    if (
+      shifted.top >= fRect.top + gutter - 0.5 &&
+      shifted.bottom <= fRect.bottom - gutter + 0.5 &&
+      !obstacles.some((o) => overlaps(shifted, o))
+    ) {
+      return Math.round(dy);
     }
-  }, [spec.key]);
-  const at = useYield(ref, spec.place, slide);
-  const { folded } = at;
-  const sized = box && { ...box, "--floater-content-w": "100%", "--floater-content-h": "100%" };
-  const sliding = (e: ReactPointerEvent<HTMLElement>) => {
-    drag(e, ref.current!, (_dx, dy, f, r) => {
-      const g = parseFloat(getComputedStyle(ref.current!).getPropertyValue("--gutter")) || 0;
-      setSlide(at.dy + clamp(dy, f.top + g - r.top, f.bottom - g - r.bottom));
+  }
+  return 0;
+}
+
+export function Floater({
+  spec,
+}: {
+  spec: Omit<FloaterSpec, "onOpenChange"> & Partial<Pick<FloaterSpec, "onOpenChange">>;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [field, setField] = useState<HTMLElement | null>(null);
+  const [folded, setFolded] = useState(false);
+  const [dy, setDy] = useState(0);
+  const dyRef = useRef(0);
+  const userSlide = useRef(0);
+  const [size, setSize] = useState<Size | null>(spec.size ?? null);
+
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    setField(el.closest<HTMLElement>("[data-slot='pane-field']"));
+    if (spec.kind === "picture") {
+      try {
+        const raw = window.localStorage.getItem(sizeKey(el, spec.key));
+        const parsed = raw ? (JSON.parse(raw) as Partial<Size>) : null;
+        if (typeof parsed?.width === "number" && typeof parsed?.height === "number")
+          setSize({ width: parsed.width, height: parsed.height });
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [spec.key, spec.kind]);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || !field) return;
+    const recompute = () => {
+      setFolded(getComputedStyle(el).getPropertyValue("--floater-folded").trim() === "1");
+      const next = clearShift(el, field, userSlide.current, dyRef.current);
+      if (next !== dyRef.current) {
+        dyRef.current = next;
+        setDy(next);
+        field.dispatchEvent(new CustomEvent(MOVED));
+      }
+    };
+    const ro = new ResizeObserver(recompute);
+    ro.observe(field);
+    ro.observe(el);
+    const scope = field.closest<HTMLElement>("[data-slot='pane-split']") ?? field;
+    scope.querySelectorAll<HTMLElement>(PANE_OBSTACLES).forEach((o) => ro.observe(o));
+    field
+      .querySelectorAll<HTMLElement>(":scope > [data-slot='floater']")
+      .forEach((s) => s !== el && ro.observe(s));
+    const mo = new MutationObserver(recompute);
+    mo.observe(field, { childList: true });
+    field.addEventListener(MOVED, recompute);
+    recompute();
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+      field.removeEventListener(MOVED, recompute);
+    };
+  }, [field, size]);
+
+  useTeach(
+    {
+      kind: "views",
+      label: spec.label,
+      options: [
+        { key: spec.key, label: spec.label, says: spec.says, active: spec.open, place: spec.place },
+      ],
+    },
+    true,
+    rootRef,
+  );
+
+  const corner: Corner = folded ? "br" : spec.place;
+
+  const trackDrag = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    onMove: (m: PointerEvent) => void,
+    onDone?: () => void,
+  ) => {
+    if (e.button !== 0 || !field || !rootRef.current) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const el = rootRef.current;
+    const end = () => {
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+      onDone?.();
+      field.dispatchEvent(new CustomEvent(MOVED));
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  };
+
+  const onGripDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!field || !rootRef.current) return;
+    const gutter = parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
+    const f = field.getBoundingClientRect();
+    const r = rootRef.current.getBoundingClientRect();
+    const startY = e.clientY;
+    const startDy = dyRef.current;
+    const baseTop = r.top - startDy;
+    const minDy = f.top + gutter - baseTop;
+    const maxDy = f.bottom - gutter - (baseTop + r.height);
+    trackDrag(e, (m) => {
+      userSlide.current = Math.round(
+        Math.max(minDy, Math.min(maxDy, startDy + (m.clientY - startY))),
+      );
+      dyRef.current = userSlide.current;
+      setDy(userSlide.current);
     });
   };
-  const resizing = (e: ReactPointerEvent<HTMLElement>) => {
-    const [h, v] = [at.corner[1] === "r" ? -1 : 1, at.corner[0] === "t" ? 1 : -1];
-    let chosen = box;
-    drag(
+
+  const onResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!field || !rootRef.current) return;
+    const el = rootRef.current;
+    const gutter = parseFloat(getComputedStyle(field).getPropertyValue("--gutter")) || 8;
+    const f = field.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const availW = Math.max(64, f.width - gutter * 2);
+    const availH = Math.max(40, f.height - gutter * 2);
+    const sx = corner.endsWith("l") ? 1 : -1;
+    const sy = corner.startsWith("t") ? 1 : -1;
+    let latest: Size = { width: Math.round(r.width), height: Math.round(r.height) };
+    trackDrag(
       e,
-      ref.current!,
-      (dx, dy, f, r) => {
-        const g = parseFloat(getComputedStyle(ref.current!).getPropertyValue("--gutter")) || 0;
-        chosen = {
-          width: clamp(r.width + h * dx, Math.min(MIN.width, f.width - 2 * g), f.width - 2 * g),
-          height: clamp(
-            r.height + v * dy,
-            Math.min(MIN.height, f.height - 2 * g),
-            f.height - 2 * g,
+      (m) => {
+        latest = {
+          width: Math.round(
+            Math.max(
+              Math.min(64, availW),
+              Math.min(availW, r.width + sx * (m.clientX - e.clientX)),
+            ),
+          ),
+          height: Math.round(
+            Math.max(
+              Math.min(40, availH),
+              Math.min(availH, r.height + sy * (m.clientY - e.clientY)),
+            ),
           ),
         };
-        setBox(chosen);
+        setSize(latest);
       },
       () => {
         try {
-          window.localStorage.setItem(storageKey(), JSON.stringify(chosen));
-        } catch (error) {
-          console.warn(
-            "ts/packages/kit/src/components/lang/floater.tsx: fallback after failure",
-            error,
-          );
-          /* Best effort. */
+          window.localStorage.setItem(sizeKey(el, spec.key), JSON.stringify(latest));
+        } catch {
+          /* ignore */
         }
       },
     );
   };
+
+  const style: CSSProperties = {
+    transform: dy ? `translateY(${dy}px)` : undefined,
+    ...(!folded && size
+      ? ({
+          width: `${size.width}px`,
+          height: `${size.height}px`,
+          "--floater-content-w": "100%",
+          "--floater-content-h": "100%",
+        } as CSSProperties)
+      : {}),
+  };
+
   return (
-    <KeyScope id={`floater:${spec.key}`} element={ref}>
+    <KeyScope id={`floater:${spec.key}`} element={rootRef}>
+      {spec.onOpenChange ? (
+        <ScopeKeys
+          keys={[
+            {
+              hotkey: "Escape",
+              label: `close ${spec.label}`,
+              callback: () => {
+                focusQuiet(rootRef.current?.closest<HTMLElement>("[data-slot='pane']"));
+                spec.onOpenChange?.(false);
+              },
+            },
+          ]}
+        />
+      ) : null}
       <div
-        ref={ref}
+        ref={rootRef}
         role="region"
         aria-label={spec.label}
         tabIndex={-1}
-        onPointerDownCapture={(event) => {
-          const control = (event.target as HTMLElement).closest(
-            "a,button,input,select,textarea,[contenteditable='true'],[tabindex]",
-          );
-          if (!control || control === event.currentTarget)
-            event.currentTarget.focus({ preventScroll: true });
-        }}
         data-slot="floater"
         data-floater={spec.key}
         data-floater-kind={spec.kind}
-        data-corner={at.corner}
+        data-corner={corner}
         data-folded={folded ? "" : undefined}
         data-surface="artifact"
-        className="absolute z-popup shadow-float p-1"
-        style={{
-          ...inset(at.corner, "var(--gutter)"),
-          ...sized,
-          maxWidth: "calc(100% - 2 * var(--gutter))",
-          maxHeight: "calc(100% - 2 * var(--gutter))",
-          translate: at.dy ? `0 ${at.dy}px` : undefined,
+        style={style}
+        className={`float-surface absolute z-popup flex flex-col overflow-hidden ${CORNER_POS[corner]}`}
+        onPointerDown={(e) => {
+          if (
+            !(e.target as Element | null)?.closest("button, a, input, select, textarea, [tabindex]")
+          )
+            focusQuiet(rootRef.current);
         }}
       >
-        {spec.onOpenChange && (
-          <ScopeKeys
-            keys={[
-              {
-                hotkey: "Escape",
-                label: `close ${spec.label}`,
-                says: `Close the ${spec.label} floater and return to the pane.`,
-                callback: () => {
-                  ref.current
-                    ?.closest<HTMLElement>("[data-slot='pane']")
-                    ?.focus({ preventScroll: true });
-                  spec.onOpenChange?.(false);
-                },
-              },
-            ]}
-          />
-        )}
         {folded ? (
           <Popover>
-            <PopoverTrigger className="dl-button dl-control" aria-label={spec.label}>
+            <PopoverTrigger kind="framed" className="t-small">
               {spec.label}
             </PopoverTrigger>
-            <PopoverContent
-              ref={popup}
-              style={sized}
-              aria-label={spec.label}
-              data-floater-popup=""
-              data-floater-kind={spec.kind}
-              collisionBoundary={ref.current?.parentElement ?? undefined}
-              collisionAvoidance={{ side: "flip", align: "shift" }}
-              initialFocus={(type) => (type === "keyboard" ? popup.current : false)}
-            >
-              <div data-slot="floater-content">
-                <ButtonKind value="quiet">{spec.render()}</ButtonKind>
-              </div>
+            <PopoverContent data-floater-popup="" collisionBoundary={field}>
+              <ButtonKind value="quiet">{spec.render()}</ButtonKind>
             </PopoverContent>
           </Popover>
         ) : (
-          <div data-slot="floater-content">
-            <ButtonKind value="quiet">{spec.render()}</ButtonKind>
-          </div>
-        )}
-        <div
-          data-slot="floater-grip"
-          aria-label={`move ${spec.label}`}
-          className="group absolute inset-x-0 -top-1 z-10 h-2.5 cursor-grab touch-none active:cursor-grabbing"
-          onPointerDown={sliding}
-        >
-          <span className="pointer-events-none absolute left-1/2 top-1/2 h-px w-6 -translate-x-1/2 bg-line-2 transition-colors duration-control group-hover:bg-ink-2 group-active:bg-ink motion-reduce:transition-none" />
-        </div>
-        {spec.kind === "picture" && (
-          <div
-            data-slot="floater-resize"
-            aria-label={`resize ${spec.label}`}
-            className={`absolute z-10 size-2.5 touch-none border-line-2 ${at.corner[1] === "r" ? "border-l" : "border-r"} ${at.corner[0] === "t" ? "border-b" : "border-t"}`}
-            style={{
-              ...inset(opposite[at.corner], "0px"),
-              cursor: `${CURSOR[at.corner]}-resize`,
-            }}
-            onPointerDown={resizing}
-          />
+          <>
+            <div
+              data-slot="floater-grip"
+              aria-label={`move ${spec.label}`}
+              className="h-2 shrink-0 cursor-grab touch-none active:cursor-grabbing"
+              onPointerDown={onGripDown}
+            />
+            <div data-slot="floater-content" className="min-h-0 min-w-0 flex-1">
+              <ButtonKind value="quiet">{spec.render()}</ButtonKind>
+            </div>
+            {spec.kind === "picture" ? (
+              <div
+                data-slot="floater-resize"
+                aria-label={`resize ${spec.label}`}
+                className={`absolute size-3 touch-none ${RESIZE_POS[corner]}`}
+                onPointerDown={onResizeDown}
+              />
+            ) : null}
+          </>
         )}
       </div>
     </KeyScope>

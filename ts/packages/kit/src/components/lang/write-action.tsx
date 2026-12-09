@@ -12,13 +12,12 @@
 import { useEffect, useState, useReducer } from "react";
 import { z } from "zod";
 import { writePreviewSchema, writeResponseSchema } from "@pe/agent-contracts";
-import { Popover } from "@base-ui/react/popover";
 import type { LucideIcon } from "lucide-react";
 
 import { Button } from "./button";
 import { StateCell } from "./cell";
 import { OutcomeDetails } from "./outcome";
-import { PopoverContent } from "./popover-internal";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 /** What a run left behind: a sentence when it was refused or failed, null when it went through. */
 export type WriteRun = Promise<{ readonly message: string } | null>;
@@ -272,7 +271,7 @@ export function WriteAction({
   const word = armed ? held.word : label;
   const reason = stale ? `${says}. ${stale}` : says;
   return (
-    <Popover.Root
+    <Popover
       open={shown}
       onOpenChange={(next) => {
         if (!next) {
@@ -282,7 +281,7 @@ export function WriteAction({
         else if (!refusal && !busy && phase === null) void runPlan();
       }}
     >
-      <Popover.Trigger
+      <PopoverTrigger
         render={
           <Button
             icon={icon}
@@ -378,6 +377,6 @@ export function WriteAction({
           </div>
         ) : null}
       </PopoverContent>
-    </Popover.Root>
+    </Popover>
   );
 }

@@ -1,12 +1,11 @@
 import { browserAddress } from "#/route/url";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Popover } from "@base-ui/react/popover";
 import { MessageSquarePlus, Send } from "lucide-react";
 
 import { Button } from "@pe/kit/lang/button";
 import { HotkeyCommand } from "#/components/lang/hotkey-command";
-import { PopoverContent } from "@pe/kit/lang/popover";
+import { Popover, PopoverContent } from "@pe/kit/lang/popover";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Textarea } from "@pe/kit/lang/input";
 import { deliverFeedback, sendFeedback, type FeedbackReceipt } from "#/host/feedback";
@@ -209,8 +208,9 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
           </Button>
         </div>
       ) : null}
-      <Popover.Root
+      <Popover
         open={!!captured}
+        replaceOnSiblingOpen={false}
         // Only cancel and Esc drop a note; a stray outside click must not lose typed text.
         onOpenChange={(open, details) => !open && details.reason !== "outside-press" && close()}
       >
@@ -277,7 +277,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
             </div>
           </PopoverContent>
         )}
-      </Popover.Root>
+      </Popover>
     </>
   );
 }
