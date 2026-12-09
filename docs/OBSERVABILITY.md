@@ -34,7 +34,7 @@ events) uses, so one PostHog project carries product usage AND install-failure d
 | `palette_action` | none since the Do palette was deleted (2026-12-08); the host still accepts it so retained journals decode | Command posts recorded their queue outcome. Script clicks recorded the selected run mode. |
 | `$exception` | Serilog Error/Fatal sink (Revit) | PostHog error tracking; ruled export is a code-only fingerprint, no message or raw stack |
 | `ui_feedback` | web feedback picker → host `POST /pe/feedback` | user note on one picked element: comment, url, selector, component + stack names, html, rect, cropped WebP `picture` data URL (≤256KB, else `picture_error`). Awaited: the popover keeps the note until PostHog accepts |
-| `agent_feedback` | Pea's `pe_feedback` tool, host `POST /pe/agent-feedback` | Pea's report on its own tooling: surface, expected, observed, workaround, refs, with host-stamped caller, opaque thread/turn ids, harness and model. Kept locally first in `agent-feedback.jsonl`; exported on the shared 64-pending queue, marked in `agent-feedback.delivered` once sent, and replayed at the next host start with the `feedbackId` as the event uuid until delivered (ADR 0019) |
+| `agent_feedback` | Pea's `pe_feedback` tool, host `POST /pe/agent-feedback` | Pea's report on its own tooling: surface, expected, observed, workaround, refs, with host-stamped caller, opaque thread/turn ids, harness and model. Kept locally first in `pe.db` (`kv` namespace `agent-feedback`); exported on the shared 64-pending queue, marked delivered (`kv` namespace `agent-feedback.delivered`) once sent, and replayed at the next host start with the `feedbackId` as the event uuid until delivered (ADR 0019) |
 
 ## Export boundary (ADR 0018, ruled 2026-10-13)
 
