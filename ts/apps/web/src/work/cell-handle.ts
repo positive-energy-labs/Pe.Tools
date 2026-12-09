@@ -4,9 +4,11 @@ import {
   type RouteStatePatch,
   type WorkKey,
 } from "@pe/agent-contracts";
+import type { z } from "zod";
+import type { Outcome } from "@pe/ui/write";
 import type { WorkEdit, WorkOutcome } from "./use-work";
 
-/** Minimal Work surface needed by `StateCell` and plain route editors. */
+/** Minimal Work surface needed by Work cells and plain route editors. */
 export interface WorkDoor {
   readonly key: WorkKey;
   readonly doc: unknown;
@@ -22,7 +24,7 @@ export interface WorkDoor {
   readonly redo: () => Promise<WorkOutcome>;
 }
 
-/** A cell's read/write handle compatible with `@pe/kit/lang/cell` `<StateCell>` over `useWork()`. */
+/** A cell's read/write handle over `useWork()`; `cellProps` draws it with write's `Cell`. */
 export interface PlainCellHandle {
   readonly owner: { readonly route: string; readonly label: string };
   readonly value: {
@@ -57,7 +59,7 @@ function readAt(doc: unknown, path: readonly string[]): Record<string, unknown> 
 }
 
 /**
- * Adapt `useWork()` into a `StateCell`-compatible handle at `path` (e.g. `["name", regionCode]`,
+ * Adapt `useWork()` into a cell handle at `path` (e.g. `["name", regionCode]`,
  * `["cells", key]`, `["fields", pointer]`). Writes go directly through `work.apply(patches, { label })`
  * with `expectedRevision`; stale refusals return `{ code: "stale_revision", message }` and `useWork`
  * reloads the snapshot automatically.
@@ -158,3 +160,19 @@ export function workCellAt(
     transitions,
   };
 }
+
+/**
+ * The handle as write's `Cell` reads it (COHESION "Write loss audit": the app's adapter). The
+ * value decodes against the domain first; null clears the staged edit; a refusal is the cell's.
+ */
+export const cellProps = (handle: PlainCellHandle, decode: z.ZodType) => ({
+  staged: handle.value.edit?.value !== undefined ? (handle.value.edit.by ?? "human") : undefined,
+  locked: handle.refusal,
+  commit: async (value: unknown): Promise<Outcome | null> => {
+    const parsed = value === null ? null : decode.safeParse(value);
+    if (parsed && !parsed.success)
+      return { kind: "refused", text: parsed.error.issues[0]?.message ?? "Invalid value" };
+    const failure = await (parsed ? handle.stage(parsed.data) : handle.clear());
+    return failure && { kind: "refused", text: failure.message };
+  },
+});

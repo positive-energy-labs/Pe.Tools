@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -26,8 +26,7 @@ import {
 } from "@pe/fans-web/context";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import "#/ui.css";
-import type { TeachingLayout } from "@pe/kit/lang/teach";
-import { ReviewedCommandButton, useReviewedCommand } from "#/work/command-button";
+import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { ModelPictureView } from "#/work/picture";
@@ -46,7 +45,7 @@ const FanPicture = lazy(() =>
 type FansCalcData = NonNullable<z.output<typeof calcRead.output>["value"]>["data"];
 type FansWorkDoc = z.infer<typeof fansDocumentSchema>;
 
-const FANS_TEACHING: TeachingLayout = {
+const FANS_TEACHING: ComponentProps<typeof WorkRoute>["teaching"] = {
   id: "fans-root",
   axis: "horizontal",
   target: "start",
@@ -143,10 +142,14 @@ function FansScreen({
     readOnly: Boolean(recorded),
   });
 
-  const lossesVerb = useReviewedCommand({
+  // The one Write to Revit (it was also a second, unread handle on the draw context): press stages
+  // the write scope when one fan is in scope, then plans `sheet.apply`.
+  const writeVerb = {
+    name: "--pe.fans.write",
     command: handle("sheet.apply"),
     label: "Write to Revit",
     target,
+    work,
     refusal: readOnly ?? (target ? null : "Open a Revit project document"),
     prepare: async () => {
       if (work.doc?.writeIntent.edit?.value?.walk) return {};
@@ -170,7 +173,7 @@ function FansScreen({
         setNotice(outcome.error);
         throw Error(outcome.error);
       }
-      return {};
+      return { work: { key: work.key, revision: outcome.revision } };
     },
     present: (result) =>
       presentLosses(result as never, {
@@ -184,7 +187,7 @@ function FansScreen({
       calc.refresh();
       rosterRead.refresh();
     },
-  });
+  } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
   const rosterSearch = useMemo(() => parseListSearch(params.get("rosterSearch")), [params]);
   const rosterSort = params.get("rosterSort") === "name" ? "name" : "";
@@ -233,7 +236,7 @@ function FansScreen({
         work,
         editPatches: fanEditPatches,
         describeEdit: describeInputHistory as never,
-        verbs: { losses: lossesVerb },
+        verbs: {},
         readOnly,
         onWorkOutcome: (outcome) => setNotice(outcome.ok ? null : outcome.error),
         refresh: () => {
@@ -241,7 +244,7 @@ function FansScreen({
           rosterRead.refresh();
         },
       }) as unknown as FansDrawContext,
-    [pageState, pose, setParams, target, calc, rosterRead, readsMap, work, lossesVerb, readOnly],
+    [pageState, pose, setParams, target, calc, rosterRead, readsMap, work, readOnly],
   );
 
   const rosterCtx = useMemo(
@@ -297,19 +300,7 @@ function FansScreen({
         readiness:
           work.error || calc.error ? "blocked" : work.loading || calc.loading ? "pending" : "ready",
       }}
-      verbs={[
-        <ReviewedCommandButton
-          key="losses"
-          command={handle("sheet.apply")}
-          label="Write to Revit"
-          target={target}
-          refusal={readOnly ?? (target ? null : "Open a Revit project document")}
-          onDone={() => {
-            calc.refresh();
-            rosterRead.refresh();
-          }}
-        />,
-      ]}
+      verbs={[<ReviewedCommandButton key="losses" {...writeVerb} />]}
       timeline={timeline.owner}
       recorded={
         <RecordedPoints
@@ -363,7 +354,6 @@ function FansScreen({
                     slot={fansCalc}
                     work={work}
                     read={calc.value}
-                    reading={calc.reading}
                     rows={fanSubject.ids}
                     target={target}
                     search={search}

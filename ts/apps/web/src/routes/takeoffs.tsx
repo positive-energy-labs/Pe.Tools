@@ -18,7 +18,7 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Pane } from "@pe/kit/lang/pane";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { workCellAt } from "#/work/cell-handle";
-import { ReviewedCommandButton } from "#/work/command-button";
+import { ReviewedCommandButton } from "#/work/kit-command";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { useRouteSearchParams } from "#/work/search-params";

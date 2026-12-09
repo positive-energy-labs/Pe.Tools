@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { SwitchRow } from "@pe/kit/lang/switch";
+import { Switch } from "@pe/ui/write";
+import "#/ui.css";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { captureVisit, followExternalAddress, type AddressHistory, type Visit } from "#/route/url";
 import { followNotices, type Due } from "./notice-follow";
@@ -65,11 +66,12 @@ export function OsNoticeSettings() {
   const on = useSyncExternalStore(subscribe, enabled, () => false);
   const denied = supported() && Notification.permission === "denied";
   return (
-    <SwitchRow
+    <Switch
+      row
       label="Notify me in this browser"
       says="Raises Pea finished turns, approvals and updates as system notifications while the tray is not running"
       checked={on}
-      onCheckedChange={(next) => void setOsNotices(next)}
+      act={async (next) => void (await setOsNotices(next))}
       refusal={
         !supported()
           ? "This browser cannot raise notifications."

@@ -39,7 +39,7 @@ import { fieldsEmpty, fieldsNote, memberFields } from "#/pods/fields";
 import { author, roster } from "#/pods/contract";
 import { runRow } from "#/pods/run-row";
 import { workCellAt } from "#/work/cell-handle";
-import { CommandButton, useReviewedCommand } from "#/work/command-button";
+import { CommandButton, useReviewedCommand } from "#/work/kit-command";
 import { useHostRead } from "#/work/host-read";
 import { useRouteSearchParams } from "#/work/search-params";
 import { useSubjectParam } from "#/work/subject-param";
