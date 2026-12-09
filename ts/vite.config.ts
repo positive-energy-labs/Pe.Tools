@@ -19,11 +19,8 @@ const config = {
       "**/native-recordings/**/*.json",
       // tsr owns this file's shape and its dev watcher instantly reverts any reformat
       "**/routeTree.gen.ts",
-      // host-typegen owns these checked-in artifacts; codegen:check compares exact bytes
-      "**/host-ops.generated.ts",
-      "**/host-catalog.generated.ts",
-      "packages/host-contracts/src/generated/native-commands.generated.ts",
-      "packages/host-contracts/src/generated/native-effect.generated.ts",
+      // host-typegen build output (ignored by git); never formatted
+      "packages/host-contracts/generated/**",
       // Canonical closure pins and SDK shape projections are compared byte-for-byte by their producers.
       "**/source-closure.generated.json",
       // Route and product codegen compare these projections byte for byte.
@@ -33,7 +30,6 @@ const config = {
       "apps/host/src/routes.generated.ts",
       "apps/host/src/product-executors.generated.ts",
       "apps/web/src/route/tutorial-products.generated.ts",
-      "packages/host-contracts/src/generated/native-homes.generated.ts",
       "packages/mcps/src/pea/core-skills.generated.ts",
       "packages/mcps/src/pea/guides.generated.ts",
       "packages/mcps/src/pea/product-actions.generated.ts",
@@ -51,6 +47,7 @@ const config = {
       "**/dist-installed/**",
       "**/node_modules/**",
       "**/.artifacts/**",
+      "packages/host-contracts/generated/**",
     ],
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },

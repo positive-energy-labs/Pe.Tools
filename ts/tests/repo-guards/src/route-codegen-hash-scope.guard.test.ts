@@ -1,7 +1,7 @@
 /**
- * Adding a route runs one step, `codegen:routes`, and that step can never leave the ops-catalog hash
- * stale without a red check: nothing it writes is hashed (`ops-catalog-hash.ts`), so a route edit
- * moves no digest, and a C# op edit still reddens `ops-catalog-hash.ts` in the gate.
+ * Adding a route runs one step, `codegen:routes`, and that step never re-runs the C# op catalog
+ * exporter: nothing it writes is in the catalog's C# source digest (`ops-catalog-hash.ts`), so a route edit
+ * moves no digest, while a C# op edit still rebuilds the catalog projections in the gate.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -71,7 +71,7 @@ test("codegen:routes owns the C# launch rows: its check goes red when only they 
   }
 }, 600_000);
 
-test("no file codegen:routes writes is inside the ops-catalog hash", () => {
+test("no file codegen:routes writes is inside the op catalog source digest", () => {
   const hashed = new Set(hashedSources());
   const written = [relative(repo, ROUTES_CS).replaceAll("\\", "/")];
   expect(hashed.size, "the hash scope lists no C# source").toBeGreaterThan(100);

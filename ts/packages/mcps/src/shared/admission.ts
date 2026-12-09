@@ -50,7 +50,6 @@ export type CapabilityIntent = {
   door: "command" | "call" | "schedule-read" | "family-read" | "instances-read";
   needs: string;
   mutates: boolean;
-  session?: string;
 };
 export const CANCEL_KEY = "op.cancel";
 const caller = (context: AdmissionContext) => new HostRpcCaller(context);
@@ -100,7 +99,6 @@ export async function readCapabilityIntent(
     door: mutates ? "command" : "call",
     needs: selected.needs === "nothing" && !isTsOnlyOperationKey(key) ? "session" : selected.needs,
     mutates,
-    session: catalog?.bridgeSessionId,
   };
 }
 
@@ -269,11 +267,8 @@ export async function runCapability(
     return response.json();
   }
   if (intent.door === "call") {
-    const host = caller({
-      ...context,
-      bridgeSessionId:
-        context.bridgeSessionId ?? (context.documentKey ? undefined : intent.session),
-    });
+    // The caller's own scope travels as given; a missing session is the host's session-required refusal.
+    const host = caller(context);
     return context.receipt
       ? host.callOperation(key, input)
       : host.call(key as never, (Object.keys(input).length ? input : undefined) as never);
@@ -319,18 +314,18 @@ export async function runCapability(
       context.timeoutMs ?? 30_000,
     );
   } else {
-    const session = context.documentKey
-      ? context.bridgeSessionId
-      : (context.bridgeSessionId ??
-        intent.session ??
-        (isTsOnlyOperationKey(key)
-          ? undefined
-          : (await caller(context).catalog()).bridgeSessionId));
+    // Only the caller names the session. An SDK session id the caller named is translated to its
+    // bridge attachment by the host's catalog lookup; with nothing named the host picks nothing.
+    const bridgeSessionId =
+      context.bridgeSessionId ??
+      (context.session && !isTsOnlyOperationKey(key)
+        ? (await caller(context).catalog()).bridgeSessionId
+        : undefined);
     action = await submitAction(
       {
         id,
         key,
-        target: targetFor(key, intent.needs, { ...context, bridgeSessionId: session }),
+        target: targetFor(key, intent.needs, { ...context, bridgeSessionId }),
         input,
       },
       context.hostBaseUrl,

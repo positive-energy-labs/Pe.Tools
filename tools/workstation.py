@@ -695,6 +695,10 @@ def setup():
                     env=env,
                 )
 
+    if not failed:
+        # Every TypeScript check resolves the native catalog projections, ignored build output of C#.
+        failed |= run("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=ROOT / "ts")
+
     model = sdk_model()
     if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):
         print(f"Setup: verified TLA+ module from pinned SDK {model.parent.parent.name}.")

@@ -3,9 +3,9 @@ import { relative, resolve } from "node:path";
 import ts from "typescript";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { hostOpCatalog } from "../../../packages/host-contracts/src/generated/host-catalog.generated.ts";
+import { hostOpCatalog } from "../../../packages/host-contracts/generated/host-catalog.generated.ts";
 
-const catalogPath = "ts/packages/host-contracts/src/generated/host-catalog.generated.ts";
+const catalogPath = "ts/packages/host-contracts/generated/host-catalog.generated.ts";
 
 export const root = resolve(import.meta.dirname, "../../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8");

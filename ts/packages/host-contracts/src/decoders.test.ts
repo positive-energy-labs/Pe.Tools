@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "./generated/host-ops.generated.ts";
+import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "../generated/host-ops.generated.ts";
 import {
   generatedJsonSchema,
   nativeResponseSchema,

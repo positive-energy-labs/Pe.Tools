@@ -41,7 +41,7 @@
     "./theme": "./src/theme.ts"
   },
   "scripts": {
-    "build": "vp build",
+    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp build",
     "codegen:pages": "node scripts/page.mjs",
     "test": "vp test && node --test tests/*.test.mjs",
     "check": "vp check"

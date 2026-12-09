@@ -73,16 +73,27 @@ export type Reading<T> =
 /* ── Requests: what a Reading is a reading OF ─────────────────────────────────────────────── */
 
 /** Owner addresses, not a second state model. Projection inputs participate in identity. */
-export const sdkStandardReadingSchema = z.strictObject({
+const sdkReadingFields = {
   kind: z.literal("sdk"),
-  read: z.enum(["sessions", "doctor", "recents", "documents", "dialogs", "logs", "ops"]),
   tail: z.number().int().min(1).max(500).optional(),
-  session: sdkSessionSelectionSchema.optional(),
   year: z.string().min(1).optional(),
   all: z.boolean().optional(),
+};
+/** Machine-wide readings; `sessions` takes an optional session to narrow the list to one. */
+export const sdkMachineReadingSchema = z.strictObject({
+  ...sdkReadingFields,
+  read: z.enum(["sessions", "doctor", "recents"]),
+  session: sdkSessionSelectionSchema.optional(),
+});
+/** Per-session readings name their Revit session; the host never picks one for the caller. */
+export const sdkSessionReadingSchema = z.strictObject({
+  ...sdkReadingFields,
+  read: z.enum(["documents", "dialogs", "logs", "ops"]),
+  session: sdkSessionSelectionSchema,
 });
 export const sdkReadingSchema = z.discriminatedUnion("read", [
-  sdkStandardReadingSchema,
+  sdkMachineReadingSchema,
+  sdkSessionReadingSchema,
   holdingsReadingSchema,
 ]);
 export { holdingsReadingSchema, type HoldingsReading } from "./holdings-reading.ts";

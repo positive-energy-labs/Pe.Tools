@@ -21,7 +21,7 @@
     "tla": "node tools/kernel-tla/run-tlc.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.boot.json && node --import jiti/register tests/e2e/boot-smoke.ts",
-    "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen",
+    "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen && node scripts/refresh-command-table.ts",
     "codegen:check": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen:check",
     "verify": "node scripts/verify.ts",
     "gate": "node scripts/gate.ts",

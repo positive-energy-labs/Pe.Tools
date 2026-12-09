@@ -1,32 +1,43 @@
 /**
- * The ops-catalog drift hash. The generated contracts and catalog project the dotnet graph, so a
- * dotnet edit that forgets to regenerate is drift. Rebuilding dotnet to notice took 200 to 330 s per
- * guard run; hashing the C# sources and native home artifact takes milliseconds.
+ * The ops-catalog build. The native operation catalog projections are build output in ignored
+ * `generated/` (op types, host catalog, native homes, command codes), never checked in;
+ * Pe.Dev.Catalog (the C# op registry) stays the only contract authority.
  *
- *   --write   record the digest of the generated native homes and nonignored dotnet C# sources outside tests
- *   (none)    exit 1 on drift; the fix is `pnpm codegen`
+ *   node scripts/ops-catalog-hash.ts           rebuild what is stale; a no-op when current
+ *   node scripts/ops-catalog-hash.ts --force   re-export from C# even when the source digest matches
  *
- * Git-listed and nonignored, hashed as git blobs: build output stays outside the digest.
- * `git hash-object` applies the same eol normalization in every checkout. New C# files and
- * uncommitted edits change the digest before commit; deleted tracked files are omitted.
+ * One stamp, `.cache/ops-catalog.stamp.json`, keeps a warm run in the tens of milliseconds:
+ * - `source` digests every nonignored dotnet C# source outside tests; a change re-runs the dotnet
+ *   exporter (about a minute warm), which rewrites `.cache/ops-catalog.json`;
+ * - `projection` digests that catalog plus host-typegen; a change re-runs host-typegen (seconds).
+ *
+ * The checked-in command table (`agent-contracts/src/generated/command-axes.generated.ts`) derives
+ * from these projections and product actions; `ts/scripts/refresh-command-table.ts` owns its
+ * check, run by the gate right after this build.
+ *
+ * Every package build that resolves these projections runs this script first, so a fresh clone
+ * builds without a prior setup. Runs do not serialize: start parallel cold builds after one run
+ * (setup, the gate, or CI's own catalog step), or two exports race on Pe.App's build output.
  *
  * A `*.generated.cs` is a TypeScript projection into C# (`PeRoutes.generated.cs`, written by
- * `codegen:routes`), an output of the TS contracts and never an op source, so it stays outside the
- * digest: adding a route must not redden the op catalog. `route-codegen-hash-scope.guard.test.ts`
- * fails if any file `codegen:routes` writes enters the scope again.
- *
- * ponytail: any C# edit, op or not, demands one regen. A narrower hash needs the op graph, which
- * only the dotnet build knows.
+ * `codegen:routes`), never an op source, so it stays outside the digest: adding a route must not
+ * re-run the exporter. `route-codegen-hash-scope.guard.test.ts` holds that boundary.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { z } from "zod";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, "../../../..");
-const SHA = resolve(HERE, "../src/generated/ops-catalog.sha");
+const PACKAGE = resolve(import.meta.dirname, "..");
+const ROOT = resolve(PACKAGE, "../../..");
+const CATALOG = resolve(PACKAGE, ".cache/ops-catalog.json");
+const STAMP = resolve(PACKAGE, ".cache/ops-catalog.stamp.json");
+const GENERATOR = resolve(import.meta.dirname, "host-typegen.ts");
+const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands"].map((name) =>
+  resolve(PACKAGE, `generated/${name}.generated.ts`),
+);
+const stampSchema = z.object({ source: z.string(), projection: z.string() });
 
 /** The hashed C# sources, repo-relative with forward slashes, sorted. */
 export function hashedSources(): string[] {
@@ -50,8 +61,9 @@ export function hashedSources(): string[] {
   ].sort();
 }
 
-function digest(sources: readonly string[]): string {
-  // `hash-object --stdin-paths` reads paths relative to the repo root.
+/** Git blob hashes apply the same eol normalization in every checkout. */
+function sourceDigest(): string {
+  const sources = hashedSources();
   const blobs = execFileSync("git", ["hash-object", "--stdin-paths"], {
     cwd: ROOT,
     input: `${sources.join("\n")}\n`,
@@ -59,23 +71,43 @@ function digest(sources: readonly string[]): string {
     .toString("utf8")
     .trim()
     .split("\n");
-  const homes = new URL("../src/generated/native-homes.generated.ts", import.meta.url);
-  const hash = createHash("sha256").update(readFileSync(homes, "utf8").replaceAll("\r\n", "\n"));
-  sources.forEach((f, i) => {
-    hash.update(f);
-    hash.update(blobs[i]!);
-  });
+  const hash = createHash("sha256");
+  sources.forEach((f, i) => hash.update(f).update(blobs[i] ?? ""));
   return hash.digest("hex");
 }
 
-if (import.meta.main) {
-  const now = digest(hashedSources());
-  if (process.argv.includes("--write")) {
-    writeFileSync(SHA, `${now}\n`);
-  } else if (readFileSync(SHA, "utf8").trim() !== now) {
-    console.error(
-      `ops-catalog: dotnet sources or generated native homes changed. Run \`pnpm codegen\` in ts/packages/host-contracts and commit the generated artifacts and hash.`,
-    );
-    process.exit(1);
+function projectionDigest(): string {
+  const hash = createHash("sha256");
+  for (const file of [CATALOG, GENERATOR])
+    hash.update(readFileSync(file, "utf8").replaceAll("\r\n", "\n"));
+  return hash.digest("hex");
+}
+
+function run(label: string, command: string, args: string[]) {
+  console.log(`ops-catalog: ${label}`);
+  const done = spawnSync(command, args, {
+    cwd: PACKAGE,
+    stdio: "inherit",
+    shell: process.platform === "win32" && command !== process.execPath,
+  });
+  if (done.error) throw done.error;
+  if (done.status !== 0) {
+    console.error(`ops-catalog: ${label} failed (exit ${done.status ?? "signal"})`);
+    process.exit(done.status ?? 1);
   }
+}
+
+if (import.meta.main) {
+  const stamp = existsSync(STAMP)
+    ? stampSchema.safeParse(JSON.parse(readFileSync(STAMP, "utf8"))).data
+    : undefined;
+  const source = sourceDigest();
+  if (process.argv.includes("--force") || !existsSync(CATALOG) || stamp?.source !== source)
+    run("export the C# op catalog", "pnpm", ["run", "codegen:export"]);
+  const projection = projectionDigest();
+  if (stamp?.projection !== projection || !outputs.every((file) => existsSync(file)))
+    run("project the catalog into TypeScript", process.execPath, [GENERATOR, "--catalog", CATALOG]);
+  if (stamp?.source !== source || stamp.projection !== projection)
+    writeFileSync(STAMP, `${JSON.stringify({ source, projection })}\n`);
+  console.log("ops-catalog: native operation projections are current");
 }

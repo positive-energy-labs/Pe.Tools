@@ -3,7 +3,7 @@ import {
   hostRuntimeAssemblyDataSchema,
   type HostOperationDefinition,
 } from "./contracts/index.ts";
-import { hostOpKeys, type HostOps } from "./generated/host-ops.generated.ts";
+import { hostOpKeys, type HostOps } from "../generated/host-ops.generated.ts";
 import { Schema } from "effect";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 

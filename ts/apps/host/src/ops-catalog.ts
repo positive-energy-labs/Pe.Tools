@@ -5,8 +5,6 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } fr
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
 import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
-import { RevitBridge } from "@pe/host-internal/bridge";
-import { BridgeError, NoRevitSession } from "@pe/host-internal/dispatch";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { boundOperations } from "./gateway-catalog.ts";
@@ -36,21 +34,8 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
       const result = yield* Effect.result(
         Effect.gen(function* () {
           const scope = yield* Effect.try(() => readSessionScope(req.headers));
-          // ADR 0029 rule 16 exception: bridge.list preserves the no-attachment metadata fallback.
-          // Native content dispatch uses HostNativeRead; this observation never launches an op.
-          if (!scope.session && !scope.bridgeSessionId && !scope.documentKey && !sessionParam) {
-            const bridge = yield* RevitBridge;
-            const connected = (yield* bridge.list).filter((s) => s.connected);
-            if (connected.length === 0) return yield* Effect.fail(new NoRevitSession());
-            if (connected.length > 1)
-              return yield* Effect.fail(
-                new BridgeError(
-                  "Multiple Revit sessions are attached; specify session to query a live catalog.",
-                  409,
-                  { notDispatched: true },
-                ),
-              );
-          }
+          // A live catalog names its session; without one the static catalog answers, with
+          // `bridgeCatalogError` saying why. The host never picks the sole attached Revit.
           const selected = { ...scope, bridgeSessionId: sessionHeader ?? sessionParam };
           const session = yield* (yield* SdkSession).resolve(selected);
           const result = yield* (yield* HostNativeRead)
@@ -95,7 +80,8 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
       };
       if (result._tag === "Failure") {
         body.bridgeCatalogError = String(result.failure.message ?? result.failure);
-        if ("evidence" in result.failure) body.sdk = result.failure.evidence?.result;
+        const evidence = "evidence" in result.failure ? result.failure.evidence : undefined;
+        if (evidence && "result" in evidence) body.sdk = evidence.result;
       }
       return Response.jsonUnsafe(body);
     }),

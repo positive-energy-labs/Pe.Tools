@@ -1,5 +1,5 @@
 /**
- * Comprehensive checkpoint. gate.ts owns source checks; native codegen is explicit here.
+ * Comprehensive checkpoint. gate.ts owns source checks and builds the native catalog projections.
  * Every stage runs even after a red one and the verdict lists them all, because a runner that
  * stops at the first red hands its owner one layer of failures per run.
  */
@@ -67,7 +67,7 @@ const steps: Step[] = [
       ],
     ],
   ),
-  ["native catalog projection", TS, ["pnpm", "codegen:check"]],
+  ["SDK wire projection", TS, ["pnpm", "codegen:check"]],
   ["browser", TS, ["pnpm", "test:browser:product"]],
   [
     "r24",

@@ -582,6 +582,10 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
     hostResourceObserver(undefined, undefined, undefined, undefined, undefined, owner),
   );
   try {
+    expect(
+      readingRequestSchema.safeParse({ kind: "sdk", read: "documents" }).success,
+      "the reading boundary refuses a per-session reading without a session",
+    ).toBe(false);
     for (const name of [
       "sessions-observation",
       "sessions-request",
@@ -602,14 +606,13 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
               key: fixtureDocumentKey("model"),
               limit: 50,
             }
-          : {
-              kind: "sdk" as const,
-              read: name.startsWith("sessions")
-                ? ("sessions" as const)
-                : name === "documents"
-                  ? ("documents" as const)
-                  : ("doctor" as const),
-            };
+          : name === "documents"
+            ? // A per-session reading names its session; the SDK ladder never picks one.
+              { kind: "sdk" as const, read: "documents" as const, session: { id: "sdk-session" } }
+            : {
+                kind: "sdk" as const,
+                read: name.startsWith("sessions") ? ("sessions" as const) : ("doctor" as const),
+              };
       const packet = await http.post(request);
       expect(samples, "the actual SDK reading owner reacquired at final validation").toBe(2);
       expect.soft(packet, `${name}: ${JSON.stringify(packet)}`).toMatchObject({ state: "current" });

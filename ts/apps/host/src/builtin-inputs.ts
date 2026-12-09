@@ -786,11 +786,14 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             const retainedBy = retainedReadingOf(key);
             if (!retainedBy) {
               const native = Context.get(services, HostNativeRead);
+              // A `host` target names no Revit, so the session resolver refuses it.
               const scope = ref
                 ? { documentKey: ref }
                 : chosen.kind === "session"
                   ? { bridgeSessionId: chosen.session }
-                  : {};
+                  : chosen.kind === "sdk-session"
+                    ? { session: chosen.selection }
+                    : {};
               const answer = await take(
                 native.read({ key, input, scope, waitForRetirement: true, demand, label }),
               );

@@ -114,7 +114,7 @@ Owner, 2026-11-16: "this needs to be tracked methodically so that by the end of 
 | TC-002 | Executor and per-feature recovery (`command-executor.ts`, `command-registry.ts`, `family-actions.ts`) | Family Foundry recovery and scanner CLOSED by removal `638fe9c9`. Shared executor CLOSED PERMANENT by the same ruling. `family.attach-spec` recovery in `family-spec.ts` and other-family caller closure stay unreconciled. |
 | TC-003 | Host native recovery and inference (`native-receipts.ts`) | OPEN. SDK observation and lifecycle holds not lifted; full caller closure UNKNOWN. |
 | TC-004 | Transitional native schema bridge (`native-schemas.ts`, `native-output-read.ts`) | OPEN. Its cutover waits on schema activation, which this map parks, so it has no end date. Needs an owner ruling: activate or delete. |
-| TC-005 | Inactive generated staging (`native-effect.generated.ts` and its generator) | OPEN. Same as TC-004: parked activation, no end date, owner ruling owed. |
+| TC-005 | Inactive generated staging (`native-effect.generated.ts` and its generator) | CLOSED by removal on `crusade/foundation-floor-20261208-w0-wire-clean`: zero production importers. |
 | TC-006 | Inactive Workflow kernel (`ts/apps/host/src/commands/`) | CLOSED by removal `8e107a58`. |
 | TC-007 | Activity result reconstruction | CLOSED by removal `8e107a58`, no replacement. |
 | TC-008 | Recover and resume doors (`action-dispatch.ts`, `call-route.ts`, web ops route) | CLOSED by removal in row K1b, on `crusade/converge-kernel`. |
