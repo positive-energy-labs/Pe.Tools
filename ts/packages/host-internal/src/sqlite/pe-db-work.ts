@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import type { DatabaseSync } from "node:sqlite";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { RouteDocumentStore } from "@pe/runtime";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import type { PeDb } from "./pe-db.ts";
+import type { PeDb, PeDbConnection } from "./pe-db.ts";
+import { documentLineage, hostFact, subject, workEdit } from "./pe-db.schema.ts";
 import { yieldEventLoop } from "./yield.ts";
 
 /** The most one saved Work document holds; a larger write is refused before it commits. */
@@ -11,20 +12,12 @@ export const MAX_SAVED_BYTES = 16 * 1024 * 1024;
 const LIST_ROWS = 2000;
 const LIST_BYTES = 32 * 1024 * 1024;
 
-type SubjectRow = {
-  readonly id: number;
-  readonly revision: number;
-  readonly history: number;
-  readonly doc_json: string;
-};
-type EditRow = { readonly record_json: string };
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 /**
  * A Work envelope is stored as its document row plus one `work_edit` row per retained history
- * record (with its patch paths in `work_edit_path`); a value without a `history` array is stored
+ * record; a value without a `history` array is stored
  * whole. `revision` is lifted to its own column for optimistic concurrency.
  */
 function split(value: unknown) {
@@ -42,41 +35,43 @@ const revisionOf = (value: unknown) =>
 const editFields = (record: unknown) => {
   const write = isRecord(record) && isRecord(record.write) ? record.write : {};
   const by = isRecord(write.by) && typeof write.by.kind === "string" ? write.by.kind : null;
-  const paths = Array.isArray(write.patches)
-    ? write.patches.flatMap((patch: unknown) =>
-        isRecord(patch) && Array.isArray(patch.path) ? [JSON.stringify(patch.path)] : [],
-      )
-    : [];
   return {
     revision: Number.isSafeInteger(write.revision) ? (write.revision as number) : 0,
     base: Number.isSafeInteger(write.base) ? (write.base as number) : 0,
     by,
-    paths: [...new Set(paths)],
   };
 };
 
-const subjectRow = (raw: DatabaseSync, kind: string, scopeKey: string) =>
-  raw
-    .prepare("SELECT id, revision, history, doc_json FROM subject WHERE kind = ? AND scope_key = ?")
-    .get(kind, scopeKey) as SubjectRow | undefined;
+const subjectKey = (kind: string, scopeKey: string) =>
+  and(eq(subject.kind, kind), eq(subject.scopeKey, scopeKey));
+
+const subjectRow = (db: PeDbConnection, kind: string, scopeKey: string) =>
+  db
+    .select({ id: subject.id, history: subject.history, docJson: subject.docJson })
+    .from(subject)
+    .where(subjectKey(kind, scopeKey))
+    .limit(1)
+    .get();
 
 /** The stored value exactly as it was written: its document, with its history when it had one. */
-export function readSubject(raw: DatabaseSync, kind: string, scopeKey: string): unknown {
-  const row = subjectRow(raw, kind, scopeKey);
+export function readSubject(db: PeDbConnection, kind: string, scopeKey: string): unknown {
+  const row = subjectRow(db, kind, scopeKey);
   if (!row) return undefined;
-  const doc: unknown = JSON.parse(row.doc_json);
+  const doc: unknown = JSON.parse(row.docJson);
   if (!row.history) return doc;
-  const history = (
-    raw
-      .prepare("SELECT record_json FROM work_edit WHERE subject_id = ? ORDER BY ord")
-      .all(row.id) as unknown as EditRow[]
-  ).map((edit) => JSON.parse(edit.record_json) as unknown);
+  const history = db
+    .select({ recordJson: workEdit.recordJson })
+    .from(workEdit)
+    .where(eq(workEdit.subjectId, row.id))
+    .orderBy(workEdit.ord)
+    .all()
+    .map((edit) => JSON.parse(edit.recordJson) as unknown);
   return { ...(doc as Record<string, unknown>), history };
 }
 
 /** Replace one subject's document and retained edits in the caller's transaction. */
 export function writeSubject(
-  raw: DatabaseSync,
+  db: PeDbConnection,
   input: {
     readonly kind: string;
     readonly scopeKey: string;
@@ -96,47 +91,25 @@ export function writeSubject(
     throw Error(
       `Work for ${input.kind} is larger than ${MAX_SAVED_BYTES} bytes; nothing was saved`,
     );
-  const row = raw
-    .prepare(
-      `INSERT INTO subject (kind, scope_key, revision, history, sink, doc_json, updated_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (kind, scope_key) DO UPDATE SET
-         revision = excluded.revision, history = excluded.history, sink = excluded.sink,
-         doc_json = excluded.doc_json, updated_ms = excluded.updated_ms
-       RETURNING id`,
-    )
-    .get(
-      input.kind,
-      input.scopeKey,
-      revisionOf(doc),
-      hasHistory ? 1 : 0,
-      input.sink ?? "work",
-      docJson,
-      input.now,
-    ) as { readonly id: number };
-  raw.prepare("DELETE FROM work_edit WHERE subject_id = ?").run(row.id);
-  const insertEdit = raw.prepare(
-    "INSERT INTO work_edit (subject_id, ord, revision, base, by, record_json) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-  );
-  const insertPath = raw.prepare(
-    "INSERT OR IGNORE INTO work_edit_path (edit_id, path_json) VALUES (?, ?)",
-  );
-  history.forEach((record, ord) => {
-    const fields = editFields(record);
-    const edit = insertEdit.get(
-      row.id,
-      ord,
-      fields.revision,
-      fields.base,
-      fields.by,
-      edits[ord]!,
-    ) as { readonly id: number };
-    for (const path of fields.paths) insertPath.run(edit.id, path);
-  });
+  const set = {
+    revision: revisionOf(doc),
+    history: hasHistory ? 1 : 0,
+    sink: input.sink ?? "work",
+    docJson,
+    updatedMs: input.now,
+  };
+  const row = db
+    .insert(subject)
+    .values({ kind: input.kind, scopeKey: input.scopeKey, ...set })
+    .onConflictDoUpdate({ target: [subject.kind, subject.scopeKey], set })
+    .returning({ id: subject.id })
+    .get();
+  db.delete(workEdit).where(eq(workEdit.subjectId, row.id)).run();
+  for (const [ord, record] of history.entries())
+    db.insert(workEdit)
+      .values({ subjectId: row.id, ord, ...editFields(record), recordJson: edits[ord]! })
+      .run();
 }
-
-/** The document key a document-bound Work address (`workKey`: `<route>/document:<key>`) names. */
-const documentOf = (targetKey: string) => /^[^/]+\/document:(.+)$/.exec(targetKey)?.[1] ?? null;
 
 export type WorkMove = {
   readonly route: string;
@@ -147,7 +120,7 @@ export type WorkMove = {
 
 /**
  * One Save As: compare every source and vacant destination, then rekey every route's `subject`,
- * the document's `place`, and record each `document_lineage` event in one `BEGIN IMMEDIATE`
+ * and record each `document_lineage` event in one `BEGIN IMMEDIATE`
  * transaction. A crash or a refused compare leaves every route at its source (WorkCommit.tla NoSplit).
  */
 export function moveSubjects(
@@ -158,63 +131,25 @@ export function moveSubjects(
   beforeCommit?: () => void,
 ): boolean {
   if (!input.moves.length || !input.lineages.length) return false;
-  return db.transaction("work.save-as", (raw) => {
+  return db.transaction("work.save-as", (tx) => {
     for (const { route, fromTargetKey, toTargetKey, expectedSource } of input.moves) {
       if (expectedSource == null || fromTargetKey === toTargetKey) return false;
-      if (subjectRow(raw, route, toTargetKey)) return false;
-      if (!isDeepStrictEqual(readSubject(raw, route, fromTargetKey), expectedSource)) return false;
+      if (subjectRow(tx, route, toTargetKey)) return false;
+      if (!isDeepStrictEqual(readSubject(tx, route, fromTargetKey), expectedSource)) return false;
     }
-    const rekey = raw.prepare(
-      "UPDATE subject SET scope_key = ?, updated_ms = ? WHERE kind = ? AND scope_key = ?",
-    );
-    const places = new Map<string, string>();
-    for (const { route, fromTargetKey, toTargetKey } of input.moves) {
-      rekey.run(toTargetKey, now, route, fromTargetKey);
-      const from = documentOf(fromTargetKey);
-      const to = documentOf(toTargetKey);
-      if (from !== null && to !== null) places.set(from, to);
-    }
-    const movePlace = raw.prepare(
-      `INSERT INTO place (document_key, title, path, lifetime, updated_ms)
-       SELECT ?, title, path, lifetime, ? FROM place WHERE document_key = ?
-       ON CONFLICT (document_key) DO UPDATE SET
-         title = excluded.title, path = excluded.path, lifetime = excluded.lifetime,
-         updated_ms = excluded.updated_ms`,
-    );
-    const dropPlace = raw.prepare("DELETE FROM place WHERE document_key = ?");
-    for (const [from, to] of places) {
-      movePlace.run(to, now, from);
-      dropPlace.run(from);
-    }
-    const landed = raw.prepare(
-      "INSERT INTO document_lineage (lineage_id, landed_ms) VALUES (?, ?) ON CONFLICT (lineage_id) DO NOTHING",
-    );
-    for (const lineage of input.lineages) landed.run(lineage, now);
+    for (const { route, fromTargetKey, toTargetKey } of input.moves)
+      tx.update(subject)
+        .set({ scopeKey: toTargetKey, updatedMs: now })
+        .where(subjectKey(route, fromTargetKey))
+        .run();
+    for (const lineageId of input.lineages)
+      tx.insert(documentLineage)
+        .values({ lineageId, landedMs: now })
+        .onConflictDoNothing({ target: documentLineage.lineageId })
+        .run();
     beforeCommit?.();
     return true;
   });
-}
-
-/** Record where a document key was last seen open; Save As carries it to the successor key. */
-export function recordPlace(
-  db: PeDb,
-  place: {
-    readonly documentKey: string;
-    readonly title?: string | null;
-    readonly path?: string | null;
-    readonly lifetime?: string | null;
-  },
-  now: number,
-): void {
-  db.transaction("place", (raw) =>
-    raw
-      .prepare(
-        `INSERT INTO place (document_key, title, path, lifetime, updated_ms) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (document_key) DO UPDATE SET title = excluded.title, path = excluded.path,
-           lifetime = excluded.lifetime, updated_ms = excluded.updated_ms`,
-      )
-      .run(place.documentKey, place.title ?? null, place.path ?? null, place.lifetime ?? null, now),
-  );
 }
 
 /**
@@ -230,27 +165,26 @@ export function peDbRouteDocumentStore(
   return {
     retireRoutes: async (routes) => {
       if (!routes.size) return;
-      await open().write("work.retire-routes", (raw) => {
-        const drop = raw.prepare("DELETE FROM subject WHERE kind = ?");
-        for (const route of routes) drop.run(route);
+      await open().write("work.retire-routes", (tx) => {
+        for (const route of routes) tx.delete(subject).where(eq(subject.kind, route)).run();
       });
     },
-    getState: async ({ targetKey, route }) => readSubject(open().raw, route, targetKey) ?? null,
+    getState: async ({ targetKey, route }) => readSubject(open().db, route, targetKey) ?? null,
     landedMoves: async () =>
-      (
-        open()
-          .raw.prepare(
-            "SELECT lineage_id FROM document_lineage WHERE settled_ms IS NULL ORDER BY landed_ms",
-          )
-          .all() as unknown as { readonly lineage_id: string }[]
-      ).map((row) => row.lineage_id),
+      open()
+        .db.select({ lineageId: documentLineage.lineageId })
+        .from(documentLineage)
+        .where(isNull(documentLineage.settledMs))
+        .orderBy(documentLineage.landedMs)
+        .all()
+        .map((row) => row.lineageId),
     settleMove: async (lineage) => {
-      await open().write("work.settle-lineage", (raw) =>
-        raw
-          .prepare(
-            "UPDATE document_lineage SET settled_ms = ? WHERE lineage_id = ? AND settled_ms IS NULL",
-          )
-          .run(now(), lineage),
+      await open().write("work.settle-lineage", (tx) =>
+        tx
+          .update(documentLineage)
+          .set({ settledMs: now() })
+          .where(and(eq(documentLineage.lineageId, lineage), isNull(documentLineage.settledMs)))
+          .run(),
       );
     },
     moveState: async (input) => {
@@ -269,30 +203,34 @@ export function peDbRouteDocumentStore(
       // Work its current decoder rejects reads as absent and stays as stored until the next
       // save replaces it (the owner's 2026-12-01 ruling): a rejection deletes nothing.
       if (value == null && rejected) return;
-      await open().write("work.set", (raw) => {
+      await open().write("work.set", (tx) => {
         if (value != null)
-          writeSubject(raw, { kind: route, scopeKey: targetKey, value, now: now() });
-        else
-          raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
-        // The Work's change joins the host's publication order in its own commit (`/feed`).
+          writeSubject(tx, { kind: route, scopeKey: targetKey, value, now: now() });
+        else tx.delete(subject).where(subjectKey(route, targetKey)).run();
         const revision = value == null ? 0 : revisionOf(split(value).doc);
-        raw
-          .prepare("INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('work', ?, ?)")
-          .run(JSON.stringify({ kind: "work", key: targetKey, revision }), now());
+        tx.insert(hostFact)
+          .values({
+            kind: "work",
+            payloadJson: JSON.stringify({ kind: "work", key: targetKey, revision }),
+            createdMs: now(),
+          })
+          .run();
       });
     },
     listState: async () => {
-      const rows = open()
-        .raw.prepare(
-          `SELECT kind, scope_key, length(doc_json)
-             + coalesce((SELECT sum(length(record_json)) FROM work_edit WHERE subject_id = subject.id), 0) AS bytes
-           FROM subject ORDER BY id LIMIT ?`,
-        )
-        .all(LIST_ROWS + 1) as unknown as {
-        readonly kind: string;
-        readonly scope_key: string;
-        readonly bytes: number;
-      }[];
+      const db = open().db;
+      const rows = db
+        .select({
+          kind: subject.kind,
+          scopeKey: subject.scopeKey,
+          bytes: sql<number>`length(cast(${subject.docJson} as blob)) + coalesce(
+          (select sum(length(cast(${workEdit.recordJson} as blob))) from ${workEdit}
+            where ${workEdit.subjectId} = ${subject.id}), 0)`,
+        })
+        .from(subject)
+        .orderBy(subject.id)
+        .limit(LIST_ROWS + 1)
+        .all();
       const records: { targetKey: string; route: string; value: unknown }[] = [];
       let truncated = rows.length > LIST_ROWS;
       let bytes = 0;
@@ -302,8 +240,8 @@ export function peDbRouteDocumentStore(
           break;
         }
         bytes += row.bytes;
-        const value = readSubject(open().raw, row.kind, row.scope_key);
-        if (value != null) records.push({ targetKey: row.scope_key, route: row.kind, value });
+        const value = readSubject(db, row.kind, row.scopeKey);
+        if (value != null) records.push({ targetKey: row.scopeKey, route: row.kind, value });
       }
       return { records, truncated };
     },

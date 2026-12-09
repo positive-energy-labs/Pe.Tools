@@ -1,3 +1,4 @@
+import { and, desc, eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -28,7 +29,10 @@ import { Demand, type DemandValue } from "@pe/runtime";
 import { createCasStore, type CasStore } from "../cas/index.ts";
 import { CaptureKinds } from "../kept-captures.ts";
 import { openCacheDbSync, recordBlobRow } from "./cache-db.ts";
+import { reading, readingElement } from "./cache-db.schema.ts";
 import type { OpenedSqliteDatabase } from "./open.ts";
+import type { PeDbConnection } from "./pe-db.ts";
+import { yieldEventLoop } from "./yield.ts";
 
 export type { FamiliesObservation } from "@pe/agent-contracts";
 
@@ -223,25 +227,47 @@ export class CacheReadings {
     });
   }
 
-  private getPointer(slot: string, scopeKey: string): string | null {
-    const row = this.db.raw
-      .prepare(`SELECT blob_sha FROM reading WHERE id = ?`)
-      .get(`ptr:${slot}:${scopeKey}`) as { readonly blob_sha: string | null } | undefined;
-    return row?.blob_sha ?? null;
+  private readingBlob(id: string, kind: string): string | null {
+    return (
+      this.db.db
+        .select({ blobSha: reading.blobSha })
+        .from(reading)
+        .where(and(eq(reading.id, id), eq(reading.kind, kind)))
+        .limit(1)
+        .get()?.blobSha ?? null
+    );
   }
 
-  private setPointer(slot: string, scopeKey: string, targetId: string, stamp: string): void {
-    this.db.raw
-      .prepare(
-        `INSERT INTO reading (id, kind, scope_key, blob_sha, state, pointer_slot, captured_at, completed_at, metadata_json)
-         VALUES (?, 'pointer', ?, ?, 'ready', ?, ?, ?, '{}')
-         ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at`,
-      )
-      .run(`ptr:${slot}:${scopeKey}`, scopeKey, targetId, slot, stamp, stamp);
+  private getPointer(slot: string, scopeKey: string): string | null {
+    return this.readingBlob(`ptr:${slot}:${scopeKey}`, "pointer");
+  }
+
+  private setPointer(
+    db: PeDbConnection,
+    slot: string,
+    scopeKey: string,
+    targetId: string,
+    stamp: string,
+  ): void {
+    db.insert(reading)
+      .values({
+        id: `ptr:${slot}:${scopeKey}`,
+        kind: "pointer",
+        scopeKey,
+        blobSha: targetId,
+        pointerSlot: slot,
+        capturedAt: stamp,
+        completedAt: stamp,
+      })
+      .onConflictDoUpdate({ target: reading.id, set: { blobSha: targetId, completedAt: stamp } })
+      .run();
   }
 
   private deletePointer(slot: string, scopeKey: string): void {
-    this.db.raw.prepare(`DELETE FROM reading WHERE id = ?`).run(`ptr:${slot}:${scopeKey}`);
+    this.db.db
+      .delete(reading)
+      .where(eq(reading.id, `ptr:${slot}:${scopeKey}`))
+      .run();
   }
 
   private readCasJson<T>(blobSha: string, schema: z.ZodType<T>, label: string): T {
@@ -315,13 +341,19 @@ export class CacheReadings {
           };
         }
         const filterKey = canonicalRouteInput(filter);
-        const row = this.db.raw
-          .prepare(
-            `SELECT id, blob_sha FROM reading
-             WHERE kind = 'families' AND document_key = ? AND filter_key = ?
-             ORDER BY completed_at DESC, id DESC LIMIT 1`,
+        const row = this.db.db
+          .select({ id: reading.id })
+          .from(reading)
+          .where(
+            and(
+              eq(reading.kind, "families"),
+              eq(reading.documentKey, target),
+              eq(reading.filterKey, filterKey),
+            ),
           )
-          .get(target, filterKey) as { readonly id: string; readonly blob_sha: string } | undefined;
+          .orderBy(desc(reading.completedAt), desc(reading.id))
+          .limit(1)
+          .get();
         if (!row) return null;
         const latest = await this.families(row.id).catch(() => null);
         return latest
@@ -342,47 +374,48 @@ export class CacheReadings {
 
   async saveSchedule(value: Omit<ScheduleReading, "id">): Promise<ScheduleReading> {
     const id = sha256(canonicalRouteInput(value));
-    const reading = scheduleReadingSchema.parse({ ...value, id });
-    const bytes = Buffer.from(JSON.stringify(reading), "utf8");
+    const schedule = scheduleReadingSchema.parse({ ...value, id });
+    const bytes = Buffer.from(JSON.stringify(schedule), "utf8");
     const put = this.cas.putBytes(bytes);
     const nowMs = Date.now();
-    this.db.raw.exec("BEGIN IMMEDIATE");
-    try {
-      recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
-      this.db.raw
-        .prepare(
-          `INSERT INTO reading (id, kind, scope_key, document_key, blob_sha, state, captured_at, completed_at, metadata_json)
-           VALUES (?, 'schedule', ?, ?, ?, 'ready', ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at`,
-        )
-        .run(
-          id,
-          reading.workspaceId,
-          reading.document,
-          put.sha256,
-          reading.capturedAt,
-          reading.capturedAt,
-          JSON.stringify({ workspaceId: reading.workspaceId, capturedAt: reading.capturedAt }),
-        );
-      this.db.raw.exec("COMMIT");
-    } catch (error) {
-      this.db.raw.exec("ROLLBACK");
-      throw error;
-    }
-    return reading;
+    this.db.db.transaction(
+      (tx) => {
+        recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
+        tx.insert(reading)
+          .values({
+            id,
+            kind: "schedule",
+            scopeKey: schedule.workspaceId,
+            documentKey: schedule.document,
+            blobSha: put.sha256,
+            capturedAt: schedule.capturedAt,
+            completedAt: schedule.capturedAt,
+            metadataJson: JSON.stringify({
+              workspaceId: schedule.workspaceId,
+              capturedAt: schedule.capturedAt,
+            }),
+          })
+          .onConflictDoUpdate({
+            target: reading.id,
+            set: { blobSha: put.sha256, completedAt: schedule.capturedAt },
+          })
+          .run();
+      },
+      { behavior: "immediate" },
+    );
+    await yieldEventLoop();
+    return schedule;
   }
 
   async schedule(id: string): Promise<ScheduleReading> {
     scheduleReadingSchema.shape.id.parse(id);
-    const row = this.db.raw
-      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'schedule'`)
-      .get(id) as { readonly blob_sha: string | null } | undefined;
-    if (!row?.blob_sha) {
+    const blobSha = this.readingBlob(id, "schedule");
+    if (!blobSha) {
       throw Error(
         `Schedule reading ${id.slice(0, 12)} lacks the per-target evidence a push needs; re-read the schedule.`,
       );
     }
-    const bytes = this.cas.getBytes(row.blob_sha);
+    const bytes = this.cas.getBytes(blobSha);
     const parsed = bytes
       ? scheduleReadingSchema.safeParse(JSON.parse(bytes.toString("utf8")))
       : null;
@@ -395,14 +428,13 @@ export class CacheReadings {
   }
 
   async scheduleHistory(workspaceId: string): Promise<HistoryRow[]> {
-    const rows = this.db.raw
-      .prepare(
-        `SELECT id, captured_at FROM reading
-         WHERE kind = 'schedule' AND scope_key = ?
-         ORDER BY captured_at DESC`,
-      )
-      .all(workspaceId) as { readonly id: string; readonly captured_at: string }[];
-    return rows.map((row) => ({ id: row.id, at: row.captured_at, label: "grid read" }));
+    const rows = this.db.db
+      .select({ id: reading.id, at: reading.capturedAt })
+      .from(reading)
+      .where(and(eq(reading.kind, "schedule"), eq(reading.scopeKey, workspaceId)))
+      .orderBy(desc(reading.capturedAt))
+      .all();
+    return rows.map((row) => ({ ...row, label: "grid read" }));
   }
 
   async scheduleWork(workspaceId: string): Promise<ScheduleReading | null> {
@@ -420,21 +452,23 @@ export class CacheReadings {
     const put = this.cas.putBytes(Buffer.from(JSON.stringify(capture), "utf8"));
     const scopeKey = canonicalRouteInput(value.key);
     const nowMs = Date.now();
-    this.db.raw.exec("BEGIN IMMEDIATE");
-    try {
-      recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
-      this.db.raw
-        .prepare(
-          `INSERT INTO reading (id, kind, scope_key, blob_sha, state, captured_at, completed_at, metadata_json)
-           VALUES (?, 'family', ?, ?, 'ready', ?, ?, '{}')
-           ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha`,
-        )
-        .run(id, scopeKey, put.sha256, capture.capturedAt, capture.capturedAt);
-      this.db.raw.exec("COMMIT");
-    } catch (error) {
-      this.db.raw.exec("ROLLBACK");
-      throw error;
-    }
+    this.db.db.transaction(
+      (tx) => {
+        recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
+        tx.insert(reading)
+          .values({
+            id,
+            kind: "family",
+            scopeKey,
+            blobSha: put.sha256,
+            capturedAt: capture.capturedAt,
+            completedAt: capture.capturedAt,
+          })
+          .onConflictDoUpdate({ target: reading.id, set: { blobSha: put.sha256 } })
+          .run();
+      },
+      { behavior: "immediate" },
+    );
     await current?.();
     this.notify(`family:${scopeKey}`);
     return capture;
@@ -443,32 +477,29 @@ export class CacheReadings {
   async family(id: string, signal?: AbortSignal): Promise<FamilyCapture> {
     familyCaptureSchema.shape.id.parse(id);
     signal?.throwIfAborted();
-    const row = this.db.raw
-      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'family'`)
-      .get(id) as { readonly blob_sha: string | null } | undefined;
-    if (!row?.blob_sha) throw missingCapture(`family/${id}`);
-    return this.readCasJson(row.blob_sha, familyCaptureSchema, `family/${id}`);
+    const blobSha = this.readingBlob(id, "family");
+    if (!blobSha) throw missingCapture(`family/${id}`);
+    return this.readCasJson(blobSha, familyCaptureSchema, `family/${id}`);
   }
 
   async savedFamilyText(id: string): Promise<{ path: string; text: string }> {
     familyCaptureSchema.shape.id.parse(id);
-    const row = this.db.raw
-      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'family'`)
-      .get(id) as { readonly blob_sha: string | null } | undefined;
-    if (!row?.blob_sha) throw missingCapture(`family/${id}`);
-    const bytes = this.cas.getBytes(row.blob_sha);
+    const blobSha = this.readingBlob(id, "family");
+    if (!blobSha) throw missingCapture(`family/${id}`);
+    const bytes = this.cas.getBytes(blobSha);
     if (!bytes) throw missingCapture(`family/${id}`);
-    return { path: this.cas.pathOf(row.blob_sha), text: bytes.toString("utf8") };
+    return { path: this.cas.pathOf(blobSha), text: bytes.toString("utf8") };
   }
 
   async familyReadings(scope: WorkKey, signal?: AbortSignal): Promise<FamilyCapture[]> {
     signal?.throwIfAborted();
     const scopeKey = canonicalRouteInput(scope);
-    const rows = this.db.raw
-      .prepare(
-        `SELECT id FROM reading WHERE kind = 'family' AND scope_key = ? ORDER BY captured_at DESC`,
-      )
-      .all(scopeKey) as { readonly id: string }[];
+    const rows = this.db.db
+      .select({ id: reading.id })
+      .from(reading)
+      .where(and(eq(reading.kind, "family"), eq(reading.scopeKey, scopeKey)))
+      .orderBy(desc(reading.capturedAt))
+      .all();
     const values: FamilyCapture[] = [];
     for (const row of rows) {
       values.push(await this.family(row.id, signal));
@@ -499,48 +530,39 @@ export class CacheReadings {
       const put = this.cas.putBytes(Buffer.from(JSON.stringify(observation), "utf8"));
       const nowMs = Date.now();
       const summary = summarizeFamiliesObservation(observation);
-      this.db.raw.exec("BEGIN IMMEDIATE");
-      try {
-        if (expectedLatestId) {
-          const latestId = this.getPointer("families-latest", key);
-          if (latestId !== expectedLatestId) {
+      this.db.db.transaction(
+        (tx) => {
+          if (expectedLatestId && this.getPointer("families-latest", key) !== expectedLatestId)
             throw Error("A newer Families reading replaced the readback basis");
+          recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
+          const set = { blobSha: put.sha256, completedAt, metadataJson: JSON.stringify(summary) };
+          tx.insert(reading)
+            .values({
+              id,
+              kind: "families",
+              scopeKey: work,
+              documentKey: observation.document,
+              filterKey: canonicalRouteInput(observation.filter),
+              capturedAt: observation.capturedAt,
+              ...set,
+            })
+            .onConflictDoUpdate({ target: reading.id, set })
+            .run();
+          for (const fam of observation.result.families) {
+            const values = { readingId: id, uniqueId: fam.familyUniqueId, elementId: fam.familyId };
+            tx.insert(readingElement)
+              .values(values)
+              .onConflictDoUpdate({
+                target: [readingElement.readingId, readingElement.uniqueId],
+                set: { elementId: values.elementId, paramHash: null },
+              })
+              .run();
           }
-        }
-        recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
-        this.db.raw
-          .prepare(
-            `INSERT INTO reading (id, kind, scope_key, document_key, filter_key, blob_sha, state, captured_at, completed_at, metadata_json)
-             VALUES (?, 'families', ?, ?, ?, ?, 'ready', ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at, metadata_json = excluded.metadata_json`,
-          )
-          .run(
-            id,
-            work,
-            observation.document,
-            canonicalRouteInput(observation.filter),
-            put.sha256,
-            observation.capturedAt,
-            observation.completedAt,
-            JSON.stringify(summary),
-          );
-        const insertEl = this.db.raw.prepare(
-          `INSERT OR REPLACE INTO reading_element (reading_id, unique_id, element_id) VALUES (?, ?, ?)`,
-        );
-        for (const fam of observation.result.families) {
-          insertEl.run(id, fam.familyUniqueId, fam.familyId);
-        }
-        this.setPointer("families-latest", key, id, completedAt);
-        this.setPointer("families-display", key, id, completedAt);
-        this.db.raw.exec("COMMIT");
-      } catch (error) {
-        try {
-          this.db.raw.exec("ROLLBACK");
-        } catch {
-          // Preserve primary error.
-        }
-        throw error;
-      }
+          this.setPointer(tx, "families-latest", key, id, completedAt);
+          this.setPointer(tx, "families-display", key, id, completedAt);
+        },
+        { behavior: "immediate" },
+      );
       this.notify(`families-reading:${work}`);
     };
 
@@ -653,17 +675,11 @@ export class CacheReadings {
       (record) => record.id === id,
       "Families observation ID does not match its file",
     );
-    const whole = this.db.raw
-      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'families'`)
-      .get(id) as { readonly blob_sha: string | null } | undefined;
-    if (whole?.blob_sha) {
-      const record = this.readCasJson(
-        whole.blob_sha,
-        schema,
-        `families/${id}`,
-      ) as FamiliesObservation;
-      const bytes = this.cas.getBytes(whole.blob_sha)!;
-      return { record, path: this.cas.pathOf(whole.blob_sha), bytes };
+    const blobSha = this.readingBlob(id, "families");
+    if (blobSha) {
+      const record = this.readCasJson(blobSha, schema, `families/${id}`) as FamiliesObservation;
+      const bytes = this.cas.getBytes(blobSha)!;
+      return { record, path: this.cas.pathOf(blobSha), bytes };
     }
     const manifest = await this.progressManifest(id);
     if (!manifest) throw missingCapture(`families/${id}`);
@@ -685,13 +701,16 @@ export class CacheReadings {
 
   private async progressManifest(id: string): Promise<ProgressManifest | null> {
     familyObservationId(id);
-    const row = this.db.raw
-      .prepare(`SELECT metadata_json FROM reading WHERE id = ? AND kind = 'families-progress'`)
-      .get(id) as { readonly metadata_json: string } | undefined;
+    const row = this.db.db
+      .select({ metadataJson: reading.metadataJson })
+      .from(reading)
+      .where(and(eq(reading.id, id), eq(reading.kind, "families-progress")))
+      .limit(1)
+      .get();
     if (!row) return null;
     let parsedJson: unknown;
     try {
-      parsedJson = JSON.parse(row.metadata_json);
+      parsedJson = JSON.parse(row.metadataJson);
     } catch {
       return null;
     }
@@ -737,35 +756,34 @@ export class CacheReadings {
     const wKey = sha256(work);
     const pKey = this.progressKey(value.document, value.filter);
 
-    this.db.raw.exec("BEGIN IMMEDIATE");
-    try {
-      for (const hash of records) {
-        const info = this.cas.stat(hash);
-        if (info) recordBlobRow(this.db.raw, hash, "family-record", info.sizeBytes, nowMs);
-      }
-      this.db.raw
-        .prepare(
-          `INSERT INTO reading (id, kind, scope_key, document_key, filter_key, state, captured_at, completed_at, metadata_json)
-           VALUES (?, 'families-progress', ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET metadata_json = excluded.metadata_json, state = excluded.state`,
-        )
-        .run(
-          id,
-          work,
-          value.document,
-          canonicalRouteInput(value.filter),
-          value.progress.state,
-          value.capturedAt,
-          completedAt,
-          JSON.stringify({ observation, records }),
-        );
-      this.setPointer("families-progress", pKey, id, completedAt);
-      this.setPointer("families-display", wKey, id, completedAt);
-      this.db.raw.exec("COMMIT");
-    } catch (error) {
-      this.db.raw.exec("ROLLBACK");
-      throw error;
-    }
+    this.db.db.transaction(
+      (tx) => {
+        for (const hash of records) {
+          const info = this.cas.stat(hash);
+          if (info) recordBlobRow(this.db.raw, hash, "family-record", info.sizeBytes, nowMs);
+        }
+        const set = {
+          metadataJson: JSON.stringify({ observation, records }),
+          state: value.progress.state,
+        };
+        tx.insert(reading)
+          .values({
+            id,
+            kind: "families-progress",
+            scopeKey: work,
+            documentKey: value.document,
+            filterKey: canonicalRouteInput(value.filter),
+            capturedAt: value.capturedAt,
+            completedAt,
+            ...set,
+          })
+          .onConflictDoUpdate({ target: reading.id, set })
+          .run();
+        this.setPointer(tx, "families-progress", pKey, id, completedAt);
+        this.setPointer(tx, "families-display", wKey, id, completedAt);
+      },
+      { behavior: "immediate" },
+    );
 
     this.notify(`families-reading:${work}`);
     this.notify(`families-matrix:${keyOf(value.document)}`);
@@ -879,17 +897,16 @@ export class CacheReadings {
   }
 
   async familiesReadings(): Promise<FamiliesObservationSummary[]> {
-    const rows = this.db.raw
-      .prepare(
-        `SELECT id, metadata_json FROM reading
-         WHERE kind = 'families'
-         ORDER BY completed_at DESC, id DESC`,
-      )
-      .all() as { readonly id: string; readonly metadata_json: string }[];
+    const rows = this.db.db
+      .select({ id: reading.id, metadataJson: reading.metadataJson })
+      .from(reading)
+      .where(eq(reading.kind, "families"))
+      .orderBy(desc(reading.completedAt), desc(reading.id))
+      .all();
     const readings: FamiliesObservationSummary[] = [];
     for (const row of rows) {
       try {
-        readings.push(JSON.parse(row.metadata_json) as FamiliesObservationSummary);
+        readings.push(JSON.parse(row.metadataJson) as FamiliesObservationSummary);
       } catch {
         readings.push(summarizeFamiliesObservation(await this.families(row.id)));
       }

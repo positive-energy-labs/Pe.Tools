@@ -40,7 +40,7 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
       doc: { note: "OLD WORK MUST DISAPPEAR" },
       history: [],
     };
-    const stored = () => readSubject(peDbFixture(dir).raw, key.route, targetKey);
+    const stored = () => readSubject(peDbFixture(dir).db, key.route, targetKey);
     for (const value of [old]) {
       await store.setState({ targetKey, route: key.route, value });
       const app = createPeRoutes({ store, registrations: [{ spec }] });

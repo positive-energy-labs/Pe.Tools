@@ -1,3 +1,5 @@
+import { lte } from "drizzle-orm";
+import { peDbSchema } from "@pe/host-internal/sqlite";
 import {
   bindWork,
   documentReadingKey,
@@ -274,14 +276,15 @@ test("/feed answers gap when the host no longer holds the facts after the reader
     );
   const last = host.facts.last;
   // Retention drops the two oldest facts and raises the floor past them.
-  peDbFixture(host.directory).transaction("test.retain", (raw) =>
+  const { hostFact } = peDbSchema;
+  peDbFixture(host.directory).transaction("test.retain", (tx) =>
     raiseFactFloor(
-      raw,
-      raw
-        .prepare("DELETE FROM host_fact WHERE seq <= ? RETURNING seq")
-        .all(last - 1) as unknown as {
-        seq: number;
-      }[],
+      tx,
+      tx
+        .delete(hostFact)
+        .where(lte(hostFact.seq, last - 1))
+        .returning({ seq: hostFact.seq })
+        .all(),
     ),
   );
   expect(host.facts.floor).toBe(last);

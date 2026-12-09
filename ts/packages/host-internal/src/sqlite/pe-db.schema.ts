@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
+  check,
   index,
   integer,
   primaryKey,
@@ -7,12 +9,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-/**
- * `pe.db`: the host's one local authority (ADR 0067 Contract 1). The DDL that creates these tables
- * lives hand-reviewed in `pe-db.migrations.ts`; these Drizzle tables are its typed read/write view
- * and must name the same columns. `CHECK`s and triggers live only in the SQL.
- */
-
+/** Authoritative tables and constraints for the host’s durable SQLite database. */
 /** Global publication order: `/feed?after=<seq>` and every host-log reader resume from `seq`. */
 export const hostFact = sqliteTable(
   "host_fact",
@@ -24,7 +21,11 @@ export const hostFact = sqliteTable(
     payloadJson: text("payload_json").notNull(),
     createdMs: integer("created_ms").notNull(),
   },
-  (t) => [index("host_fact_kind_seq").on(t.kind, t.seq)],
+  (t) => [
+    index("host_fact_kind_seq").on(t.kind, t.seq),
+    check("host_fact_kind", sql`length(${t.kind}) > 0`),
+    check("host_fact_json", sql`json_valid(${t.payloadJson})`),
+  ],
 );
 
 /** One Work document (or authored home file) by `(kind, scope_key)`; `revision` fences writers. */
@@ -40,7 +41,15 @@ export const subject = sqliteTable(
     docJson: text("doc_json").notNull(),
     updatedMs: integer("updated_ms").notNull(),
   },
-  (t) => [uniqueIndex("subject_kind_scope").on(t.kind, t.scopeKey)],
+  (t) => [
+    uniqueIndex("subject_kind_scope").on(t.kind, t.scopeKey),
+    check("subject_kind", sql`length(${t.kind}) > 0`),
+    check("subject_scope", sql`length(${t.scopeKey}) > 0`),
+    check("subject_revision", sql`${t.revision} >= 0`),
+    check("subject_history", sql`${t.history} IN (0, 1)`),
+    check("subject_sink", sql`${t.sink} IN ('work', 'home-file')`),
+    check("subject_json", sql`json_valid(${t.docJson})`),
+  ],
 );
 
 /** The retained undo suffix of one subject, oldest first (`ord`). */
@@ -48,24 +57,20 @@ export const workEdit = sqliteTable(
   "work_edit",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    subjectId: integer("subject_id").notNull(),
+    subjectId: integer("subject_id")
+      .notNull()
+      .references(() => subject.id, { onDelete: "cascade" }),
     ord: integer("ord").notNull(),
     revision: integer("revision").notNull(),
     base: integer("base").notNull(),
     by: text("by"),
     recordJson: text("record_json").notNull(),
   },
-  (t) => [uniqueIndex("work_edit_subject_ord").on(t.subjectId, t.ord)],
-);
-
-/** Every patch path one retained edit touched, so overlap queries never parse `record_json`. */
-export const workEditPath = sqliteTable(
-  "work_edit_path",
-  {
-    editId: integer("edit_id").notNull(),
-    pathJson: text("path_json").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.editId, t.pathJson] })],
+  (t) => [
+    uniqueIndex("work_edit_subject_ord").on(t.subjectId, t.ord),
+    check("work_edit_ord", sql`${t.ord} >= 0`),
+    check("work_edit_json", sql`json_valid(${t.recordJson})`),
+  ],
 );
 
 /** One admitted action: caller-minted `id`, its intent hash, and the receipt it settles into. */
@@ -87,7 +92,18 @@ export const command = sqliteTable(
     createdMs: integer("created_ms").notNull(),
     updatedMs: integer("updated_ms").notNull(),
   },
-  (t) => [index("command_state").on(t.state)],
+  (t) => [
+    index("command_state").on(t.state),
+    check("command_id", sql`length(${t.id}) > 0`),
+    check("command_revision", sql`${t.revision} >= 1`),
+    check("command_intent_sha", sql`length(${t.intentSha}) = 64`),
+    check(
+      "command_state",
+      sql`${t.state} IN ('running', 'succeeded', 'failed', 'unknown', 'incomplete', 'cancelled', 'refused')`,
+    ),
+    check("command_receipt_json", sql`json_valid(${t.receiptJson})`),
+    check("command_refusal", sql`${t.state} <> 'refused' OR ${t.dispatchedMs} IS NULL`),
+  ],
 );
 
 export const opAttemptStates = [
@@ -106,7 +122,9 @@ export type OpAttemptState = (typeof opAttemptStates)[number];
 export const opAttempt = sqliteTable(
   "op_attempt",
   {
-    commandId: text("command_id").notNull(),
+    commandId: text("command_id")
+      .notNull()
+      .references(() => command.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
     ord: integer("ord").notNull(),
     kind: text("kind", { enum: ["native", "file", "publication"] }).notNull(),
@@ -117,29 +135,27 @@ export const opAttempt = sqliteTable(
     dispatchedMs: integer("dispatched_ms"),
     evidenceSha: text("evidence_sha"),
   },
-  (t) => [primaryKey({ columns: [t.commandId, t.id] })],
-);
-
-export const commandClaim = sqliteTable(
-  "command_claim",
-  {
-    commandId: text("command_id").notNull(),
-    ord: integer("ord").notNull(),
-    kind: text("kind").notNull(),
-    claimJson: text("claim_json").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.commandId, t.ord] })],
-);
-
-export const commandConsumes = sqliteTable(
-  "command_consumes",
-  {
-    commandId: text("command_id").notNull(),
-    ord: integer("ord").notNull(),
-    kind: text("kind").notNull(),
-    consumedJson: text("consumed_json").notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.commandId, t.ord] })],
+  (t) => [
+    primaryKey({ columns: [t.commandId, t.id] }),
+    index("op_attempt_state").on(t.state),
+    check("op_attempt_ord", sql`${t.ord} >= 0`),
+    check("op_attempt_kind", sql`${t.kind} IN ('native', 'file', 'publication')`),
+    check("op_attempt_fence", sql`${t.openFence} IS NULL OR json_valid(${t.openFence})`),
+    check(
+      "op_attempt_state",
+      sql`${t.state} IN ('pending', 'dispatched', 'open', 'succeeded', 'failed', 'cancelled', 'refused', 'unknown')`,
+    ),
+    check("op_attempt_refusal", sql`${t.state} <> 'refused' OR ${t.dispatchedMs} IS NULL`),
+    check(
+      "op_attempt_dispatch",
+      sql`${t.state} NOT IN ('dispatched', 'open') OR ${t.dispatchedMs} IS NOT NULL`,
+    ),
+    check("op_attempt_sha", sql`${t.evidenceSha} IS NULL OR length(${t.evidenceSha}) = 64`),
+    check(
+      "op_attempt_native_evidence",
+      sql`${t.kind} <> 'native' OR ${t.state} NOT IN ('succeeded', 'failed') OR ${t.evidenceSha} IS NOT NULL`,
+    ),
+  ],
 );
 
 /** One native Save As event; `settled_ms` is null until the shell install acknowledged it. */
@@ -147,15 +163,6 @@ export const documentLineage = sqliteTable("document_lineage", {
   lineageId: text("lineage_id").primaryKey(),
   landedMs: integer("landed_ms").notNull(),
   settledMs: integer("settled_ms"),
-});
-
-/** Where one document key was last seen open (path/title); rekeyed with its Work on Save As. */
-export const place = sqliteTable("place", {
-  documentKey: text("document_key").primaryKey(),
-  title: text("title"),
-  path: text("path"),
-  lifetime: text("lifetime"),
-  updatedMs: integer("updated_ms").notNull(),
 });
 
 /** One authored home-file save (Settings, Pods): undo restores its prior bytes and marks it undone. */
@@ -172,7 +179,15 @@ export const homeWrite = sqliteTable(
     undoneAt: text("undone_at"),
     undoneByJson: text("undone_by_json"),
   },
-  (t) => [index("home_write_path").on(t.path, t.sha256)],
+  (t) => [
+    index("home_write_path").on(t.path, t.sha256),
+    check("home_write_json", sql`json_valid(${t.rowJson})`),
+    check(
+      "home_write_undone_by_json",
+      sql`${t.undoneByJson} IS NULL OR json_valid(${t.undoneByJson})`,
+    ),
+    check("home_write_undo", sql`(${t.undoneAt} IS NULL) = (${t.undoneByJson} IS NULL)`),
+  ],
 );
 
 /** Small namespaced scalars: the db epoch, opaque-id mappings, discard records. */
@@ -183,20 +198,21 @@ export const kv = sqliteTable(
     key: text("key").notNull(),
     value: text("value").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.ns, t.key] })],
+  (t) => [
+    primaryKey({ columns: [t.ns, t.key] }),
+    uniqueIndex("kv_opaque_value")
+      .on(t.value)
+      .where(sql`${t.ns} = 'opaque'`),
+  ],
 );
 
 export const peDbSchema = {
   hostFact,
   subject,
   workEdit,
-  workEditPath,
   command,
   opAttempt,
-  commandClaim,
-  commandConsumes,
   documentLineage,
-  place,
   homeWrite,
   kv,
 } as const;

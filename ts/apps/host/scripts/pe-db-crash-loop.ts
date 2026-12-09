@@ -1,209 +1,267 @@
 /**
- * Kill a `pe.db` writer mid-transaction, over and over, and prove every reopen holds the contract
- * (ADR 0067 Contract 1). Run it on the Windows desk, where a kill is TerminateProcess:
- *
- *   node apps/host/scripts/pe-db-crash-loop.ts <kills> <dir>
- *
- * The writer is a child process that loops the three write shapes the host makes: a command and
- * its op attempt through pending -> dispatched -> succeeded (one transaction each, as the journal
- * commits them), a Save As that rekeys two routes' Work together, and a publication (`host_fact`).
- * The parent kills it at a random moment, reopens the database, and checks:
- *
- * - the file opens: migrations apply and every expected trigger is present;
- * - `PRAGMA integrity_check` is ok;
- * - no attempt is still `dispatched`: boot marked the dead incarnation's sends `open`;
- * - no Save As is half moved: both routes' Work sits at the same key;
- * - publication order never goes backwards;
- * - the discard fence still admits commands (the database it names is this one).
- *
- * `dir` is a scratch folder the run owns (not product data). Exit 0 after `kills` clean reopens;
- * exit 1 on the first violation, leaving the database in `dir` for inspection.
+ * Interrupt the real ActionJournal.invoke → commit → writeJournal path with SIGKILL
+ * (TerminateProcess on Windows). Each child stops at a known boundary and the parent
+ * independently checks the latest receipt, dispatch row and external effect witness.
+ * Run from ts: node --import jiti/register apps/host/scripts/pe-db-crash-loop.ts <kills> <new scratch directory>
  */
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { and, count, eq, sql } from "drizzle-orm";
+import { Effect, Exit, FiberMap, Scope } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { NodeFileSystem, NodePath } from "@effect/platform-node";
+import { z } from "zod";
+import { stateTree } from "@pe/host-contracts/service-identity";
+import { command } from "@pe/host-internal/command-executor";
+import type { AttemptHost } from "@pe/host-internal/action-execution";
 import {
-  moveSubjects,
+  nativeEvidenceSha,
   openPeDb,
-  readSubject,
-  writeSubject,
+  peDbSchema,
   type PeDb,
+  type PeDbConnection,
 } from "@pe/host-internal/sqlite";
+import type { FiberOwner } from "../src/action-journal.ts";
+import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 
-const ROUTES = ["crash-r1", "crash-r2"] as const;
-const KEYS = ["crash/document:a", "crash/document:b"] as const;
-const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const { command: commandRow, hostFact, opAttempt } = peDbSchema;
+const phases = ["admission", "dispatch", "landed", "terminal-write", "committed"] as const;
+type Phase = (typeof phases)[number];
+const key = "test.crash.write";
+const caller = { kind: "human", via: "cli" } as const;
+const state = (root: string) => stateTree(root).directory("crash");
+const dbPath = (root: string) => join(state(root).path, "pe.db");
+const witness = (root: string, id: string) => join(root, id);
 
-/** The child: write until killed. Prints `ready` once its first write committed. */
-function writer(path: string): never {
-  const db = openPeDb(path);
-  const now = () => Date.now();
-  const at = (scope: string) =>
-    (
-      db.raw.prepare("SELECT scope_key FROM subject WHERE kind = ?").get(scope) as
-        | { scope_key: string }
-        | undefined
-    )?.scope_key;
-  if (!at(ROUTES[0]))
-    db.transaction("seed", (raw) => {
-      for (const route of ROUTES)
-        writeSubject(raw, {
-          kind: route,
-          scopeKey: KEYS[0],
-          value: { version: 1, schemaVersion: 1, revision: 1, doc: { route } },
-          now: now(),
-        });
-    });
-  let told = false;
-  for (let turn = 0; ; turn++) {
-    const id = randomUUID();
-    const started = now();
-    db.transaction("command.admit", (raw) => {
-      const seq = (
-        raw
-          .prepare(
-            "INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('receipt', ?, ?) RETURNING seq",
+function park(phase: Phase): never {
+  writeSync(1, `${phase}\n`);
+  for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+}
+
+const owner = Effect.fnUntraced(function* () {
+  const map = yield* FiberMap.make<string, unknown, unknown>();
+  const run = yield* FiberMap.runtime(map)<AttemptHost>();
+  return { map, fork: (id, effect) => run(id, effect) } satisfies FiberOwner;
+});
+
+async function writer(root: string, id: string, phase: Phase) {
+  const db = openPeDb(dbPath(root));
+  const stop = (tx: PeDbConnection) => {
+    const row = tx.select().from(commandRow).where(eq(commandRow.id, id)).limit(1).get();
+    const step = tx.select().from(opAttempt).where(eq(opAttempt.commandId, id)).limit(1).get();
+    if (phase === "admission" && row?.state === "running" && !step) park(phase);
+    if (phase === "dispatch" && step?.state === "dispatched") park(phase);
+    if (phase === "terminal-write" && row?.state === "succeeded") park(phase);
+  };
+  const instrumented: PeDb = {
+    ...db,
+    write: (label, apply) =>
+      db.write(label, (tx) => {
+        const result = apply(tx);
+        if (label === "journal.commit") stop(tx);
+        return result;
+      }),
+  };
+  const scope = Scope.makeUnsafe();
+  const program = Effect.gen(function* () {
+    const owners = { attempts: yield* owner(), cancels: yield* owner() };
+    const journal = new ActionJournal(
+      () => instrumented,
+      state(root),
+      Date.now,
+      undefined,
+      undefined,
+      owners,
+    );
+    const definition = {
+      says: "Crash proof",
+      needs: "nothing",
+      effect: "command",
+      dirties: [],
+      input: z.object({}),
+    } as const;
+    const executor = command(definition, z.null(), {
+      bind: async () => ({ effects: [] }),
+      run: (_ctx, execution) =>
+        execution
+          .step("native", key, {}, (stepId) =>
+            Effect.promise(async () => {
+              await markDispatched(stepId, "bridge");
+              // This durable witness models an external effect that has already landed.
+              writeFileSync(witness(root, id), stepId, { flag: "wx", flush: true });
+              if (phase === "landed") park(phase);
+              await recordDecodedTerminal(stepId, {
+                bridgeReply: "touched",
+                touched: { kind: "wrote", transactions: [id], added: 1, modified: 0, deleted: 0 },
+              });
+              return { id };
+            }),
           )
-          .get(JSON.stringify({ body: { kind: "action", value: { id } } }), started) as {
-          seq: number;
-        }
-      ).seq;
-      raw
-        .prepare(
-          `INSERT INTO command (id, receipt_id, revision, key, intent_sha, run_ref, state, dispatched_ms,
-             receipt_json, first_seq, created_ms, updated_ms)
-           VALUES (?, ?, 1, 'crash.write', ?, NULL, 'running', NULL, ?, ?, ?, ?)`,
-        )
-        .run(id, randomUUID(), sha(id), JSON.stringify({ id }), seq, started, started);
-      raw
-        .prepare(
-          `INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, open_fence, state,
-             dispatched_ms, evidence_sha)
-           VALUES (?, ?, 0, 'native', 'crash.write', ?, NULL, 'pending', NULL, NULL)`,
-        )
-        .run(id, id, db.incarnation);
+          .pipe(Effect.as(null)),
     });
-    db.transaction("command.dispatch", (raw) => {
-      raw
-        .prepare(
-          "UPDATE op_attempt SET state = 'dispatched', dispatched_ms = ? WHERE command_id = ?",
-        )
-        .run(now(), id);
-      raw.prepare("UPDATE command SET dispatched_ms = ? WHERE id = ?").run(now(), id);
+    journal.bindCommands({
+      probe: async () => null,
+      target: async () => {},
+      resolve: () => executor,
     });
-    db.transaction("command.settle", (raw) => {
-      raw
-        .prepare("UPDATE op_attempt SET state = 'succeeded', evidence_sha = ? WHERE command_id = ?")
-        .run(sha(`answer:${id}`), id);
-      raw
-        .prepare("UPDATE command SET state = 'succeeded', updated_ms = ? WHERE id = ?")
-        .run(now(), id);
-    });
-    if (turn % 3 === 0) {
-      // Save As: both routes move together, each compared against the source the move read.
-      const from = at(ROUTES[0])!;
-      const to = from === KEYS[0] ? KEYS[1] : KEYS[0];
-      const moves = ROUTES.map((route) => ({
-        route,
-        fromTargetKey: from,
-        toTargetKey: to,
-        expectedSource: readSubject(db.raw, route, from),
-      }));
-      moveSubjects(db, { lineages: [randomUUID()], moves }, now());
-    }
-    if (!told) {
-      told = true;
-      process.stdout.write("ready\n");
-    }
+    yield* Effect.promise(() =>
+      journal.invoke({ id, key, target: { kind: "host" }, input: {} }, { caller, basis: null }),
+    );
+    const answer = yield* Effect.promise(() => journal.wait(id));
+    if (answer.state !== "succeeded") throw Error(JSON.stringify(answer));
+    if (phase === "committed") park(phase);
+    throw Error(`The writer passed its ${phase} checkpoint`);
+  }).pipe(
+    Effect.provideService(Scope.Scope, scope),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provide(NodeFileSystem.layer),
+    Effect.provide(NodePath.layer),
+  );
+  try {
+    await Effect.runPromise(program);
+  } finally {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+    db.close();
   }
 }
 
-/** The parent: one reopen's checks. Returns the violation, or the publication high-water mark. */
-function check(path: string, floor: number): { error: string } | { seq: number } {
-  let db: PeDb;
+async function check(root: string, id: string, phase: Phase, floor: number) {
+  const db = openPeDb(dbPath(root));
   try {
-    db = openPeDb(path);
-  } catch (error) {
-    return { error: `reopen failed: ${String(error)}` };
-  }
-  try {
-    const integrity = db.raw.prepare("PRAGMA integrity_check").get() as { integrity_check: string };
-    if (integrity.integrity_check !== "ok")
-      return { error: `integrity_check: ${integrity.integrity_check}` };
-    const dispatched = (
-      db.raw.prepare("SELECT count(*) AS n FROM op_attempt WHERE state = 'dispatched'").get() as {
-        n: number;
-      }
-    ).n;
-    if (dispatched) return { error: `${dispatched} attempts still dispatched after boot` };
-    const keys = db.raw
-      .prepare(
-        `SELECT DISTINCT scope_key FROM subject WHERE kind IN (${ROUTES.map(() => "?").join(", ")})`,
+    const assert = (holds: unknown, reason: string) => {
+      if (!holds) throw Error(`${id} (${phase}): ${reason}`);
+    };
+    assert(
+      db.raw.prepare("PRAGMA integrity_check").get()?.integrity_check === "ok",
+      "integrity_check failed",
+    );
+    assert(db.admission().open, "discard fence closed");
+    const { last } = db.db
+      .select({ last: sql<number>`coalesce(max(${hostFact.seq}), 0)` })
+      .from(hostFact)
+      .get()!;
+    assert(last >= floor, "publication order went backwards");
+    const { n: deadDispatches } = db.db
+      .select({ n: count() })
+      .from(opAttempt)
+      .where(eq(opAttempt.state, "dispatched"))
+      .get()!;
+    assert(deadDispatches === 0, "a dead incarnation still has dispatched attempts");
+    const row = db.db.select().from(commandRow).where(eq(commandRow.id, id)).limit(1).get();
+    const step = db.db.select().from(opAttempt).where(eq(opAttempt.commandId, id)).limit(1).get();
+    const { n: commits } = db.db
+      .select({ n: count() })
+      .from(hostFact)
+      .where(
+        and(
+          eq(hostFact.kind, "receipt"),
+          eq(sql<string>`json_extract(${hostFact.payloadJson}, '$.body.value.id')`, id),
+        ),
       )
-      .all(...ROUTES) as { scope_key: string }[];
-    if (keys.length > 1)
-      return { error: `Save As split: ${keys.map((k) => k.scope_key).join(", ")}` };
-    const seq = (
-      db.raw.prepare("SELECT coalesce(max(seq), 0) AS seq FROM host_fact").get() as { seq: number }
-    ).seq;
-    if (seq < floor) return { error: `publication order went back: ${seq} < ${floor}` };
-    const admission = db.admission();
-    if (!admission.open) return { error: `fence closed: ${admission.reason}` };
-    return { seq };
+      .get()!;
+    const landed = existsSync(witness(root, id));
+    assert(
+      landed === ["landed", "terminal-write", "committed"].includes(phase),
+      "external effect witness disagrees",
+    );
+    assert(commits === (row?.revision ?? 0), "receipt publications and command revision split");
+    const journal = new ActionJournal(() => db, state(root), Date.now);
+    const answer = (await journal.list(undefined, id))[0];
+    if (phase === "admission")
+      assert(!row && !step && !answer && commits === 0, "uncommitted admission survived");
+    else if (phase === "dispatch")
+      assert(
+        step?.state === "pending" && step.dispatchedMs === null && answer?.state === "unknown",
+        "uncommitted dispatch survived or received a false answer",
+      );
+    else if (phase === "landed")
+      assert(
+        answer?.state === "unknown" && step?.state === "open" && step.evidenceSha === null,
+        "an effect without a durable answer was reported as settled",
+      );
+    else {
+      const answeredStep = answer?.steps[0];
+      assert(
+        step?.state === "succeeded" &&
+          answeredStep &&
+          step.evidenceSha === nativeEvidenceSha(answeredStep) &&
+          step.id === readFileSync(witness(root, id), "utf8"),
+        "native evidence or effect identity was lost",
+      );
+      assert(
+        answer?.state === (phase === "committed" ? "succeeded" : "incomplete"),
+        "command settlement disagrees with commit",
+      );
+      assert(
+        row?.state === (phase === "committed" ? "succeeded" : "running"),
+        "command revision disagrees with commit",
+      );
+    }
+    await journal.close();
+    return { last, commits };
   } finally {
     db.close();
   }
 }
 
-async function crashOnce(path: string): Promise<void> {
-  // The writer runs under the same node flags as this loop (type stripping, loaders, inspector).
+function crashOnce(root: string, id: string, phase: Phase): Promise<void> {
   const child = spawn(
     process.execPath,
-    [...process.execArgv, import.meta.filename, "--writer", path],
-    {
-      stdio: ["ignore", "pipe", "inherit"],
-    },
+    [...process.execArgv, import.meta.filename, "--writer", root, id, phase],
+    { stdio: ["ignore", "pipe", "inherit"] },
   );
-  let kill: NodeJS.Timeout | undefined;
-  await new Promise<void>((resolve, reject) => {
-    // An early exit or spawn error settles the loop: its pending kill must not fire later.
-    const fail = (error: Error) => {
-      clearTimeout(kill);
+  return new Promise((resolve, reject) => {
+    let output = "";
+    let sent = false;
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(Error(`${id} timed out before ${phase}`));
+    }, 30_000);
+    child.once("error", (error) => {
+      clearTimeout(timer);
       reject(error);
-    };
-    child.once("error", fail);
-    child.once("exit", (code) => fail(Error(`writer exited (${code}) before it was killed`)));
-    child.stdout.once("data", () => {
-      // Kill somewhere inside the write loop: a few milliseconds is many transactions.
-      kill = setTimeout(
-        () => {
-          child.removeAllListeners("exit");
-          child.once("exit", () => resolve());
-          child.kill("SIGKILL");
-        },
-        Math.floor(Math.random() * 40),
-      );
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      if (!sent && output.includes(`${phase}\n`)) {
+        sent = true;
+        child.kill("SIGKILL");
+      }
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      if (sent && signal === "SIGKILL") resolve();
+      else reject(Error(`writer exited at ${phase} with ${signal ?? code}: ${output}`));
     });
   });
 }
 
-async function main() {
-  if (process.argv[2] === "--writer") writer(process.argv[3]!);
-  const [kills, dir] = [Number(process.argv[2]), process.argv[3]];
-  if (!(kills > 0) || !dir) throw Error("Usage: pe-db-crash-loop.ts <kills> <scratch dir>");
-  const path = join(dir, "pe.db");
+const [arg, rootArg, id, phase] = process.argv.slice(2);
+if (!rootArg) throw Error("Usage: pe-db-crash-loop.ts <kills> <new scratch directory>");
+const root = resolve(rootArg);
+process.env.PE_LANE = "dev";
+process.env.PE_TOOLS_PRODUCT_HOME = join(root, "host-home");
+const { ActionJournal } = await import("../src/action-journal.ts");
+if (arg === "--writer") {
+  await writer(root, id!, phase as Phase);
+} else {
+  const kills = Number(arg);
+  if (!Number.isSafeInteger(kills) || kills < phases.length) throw Error("Use at least five kills");
+  mkdirSync(root);
+  // First boot is not itself a crash target. Every writer sees the same discard identity.
+  openPeDb(dbPath(root)).close();
   let floor = 0;
-  for (let kill = 1; kill <= kills; kill++) {
-    await crashOnce(path);
-    const verdict = check(path, floor);
-    if ("error" in verdict) {
-      console.error(`kill ${kill}: ${verdict.error}\nDatabase kept at ${path}`);
-      process.exit(1);
-    }
-    floor = verdict.seq;
-    if (kill % 100 === 0) console.log(`${kill} kills, ${floor} publications, every reopen clean`);
+  let commits = 0;
+  for (let i = 0; i < kills; i++) {
+    const id = `attempt-${i}`;
+    const phase = phases[i % phases.length]!;
+    await crashOnce(root, id, phase);
+    const verdict = await check(root, id, phase, floor);
+    floor = verdict.last;
+    commits += verdict.commits;
   }
-  console.log(`PASS: ${kills} kills, ${floor} publications. Database at ${path}`);
+  console.log(
+    `PASS: hard_kills=${kills} commits_checked=${commits} false_answers=0 scratch=${root}`,
+  );
 }
-
-await main();

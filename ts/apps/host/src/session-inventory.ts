@@ -253,7 +253,8 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
   let rollover = false;
   // Diff committed, fenced census observations at their owner. A failed read never closes a document.
   let observed = new Map<string, DocumentKey>();
-  const recordDocuments = ({ documents }: ShellRoster) => {
+  const recordDocuments = async ({ documents }: ShellRoster) => {
+    const events: Parameters<HostFacts["appendAll"]>[0][number][] = [];
     const current = new Map(
       documents.flatMap(({ fence, key }) =>
         fence ? [[JSON.stringify([fence.incarnationId, fence.openId]), key] as const] : [],
@@ -262,7 +263,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     for (const [lifetime, document] of current) {
       const prior = observed.get(lifetime);
       if (prior === document) continue;
-      log.append({
+      events.push({
         kind: "document-lifecycle",
         action: prior ? "document-moved" : "document-opened",
         document: prior ?? document,
@@ -272,13 +273,14 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     }
     for (const [lifetime, document] of observed)
       if (!current.has(lifetime))
-        log.append({
+        events.push({
           kind: "document-lifecycle",
           action: "document-closed",
           document,
           next: null,
           lifetime,
         });
+    await log.appendAll(events);
     observed = current;
   };
   const refresh = (roll: boolean) =>
@@ -311,7 +313,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
                 inventoryInput.committed = previous;
                 throw error;
               }
-              recordDocuments(snapshot);
+              await recordDocuments(snapshot);
             },
             // A Save As refusal stays typed data, so Inventory names the occupied routes.
             catch: (error) =>

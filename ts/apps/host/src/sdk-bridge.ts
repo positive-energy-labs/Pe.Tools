@@ -266,11 +266,14 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 Effect.gen(function* () {
                   reconciling = true;
                   const message = frame.detail ?? "The SDK still owes the final native outcome";
-                  const evidence = decodeSdkTerminal(frame);
-                  if (evidence)
-                    yield* Effect.tryPromise(() => recordDecodedTerminal(requestId, evidence)).pipe(
-                      Effect.ignore,
-                    );
+                  const observation = decodeSdkTerminal(frame);
+                  if (observation)
+                    yield* Effect.tryPromise(() =>
+                      recordDecodedTerminal(requestId, {
+                        ...observation,
+                        bridgeReply: "unsettled",
+                      }),
+                    ).pipe(Effect.ignore);
                   yield* completeSdkOp(live.requests, requestId, {
                     kind: "unsettled",
                     message,

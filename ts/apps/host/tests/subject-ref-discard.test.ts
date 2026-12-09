@@ -51,7 +51,7 @@ test("Families Work with old tuple keys opens empty and the first canonical edit
   const spec = { ...familiesRouteState, route: "subject-ref-discard" };
   const key = bindWork(spec.route, null),
     targetKey = workKey(key);
-  const row = () => readSubject(peDbFixture(dir).raw, key.route, targetKey) as any;
+  const row = () => readSubject(peDbFixture(dir).db, key.route, targetKey) as any;
   const cell = { edit: { by: "human", value: { value: "3", storageType: "String" } } };
   const stored = (cellKey: string) => ({
     version: 1,
@@ -102,7 +102,7 @@ test("fans Work with an ElementId cell opens empty and the first UniqueId port e
   const spec = { ...fansRouteState, route: "fans-discard" };
   const key = bindWork(spec.route, null),
     targetKey = workKey(key);
-  const row = () => readSubject(peDbFixture(dir).raw, key.route, targetKey) as any;
+  const row = () => readSubject(peDbFixture(dir).db, key.route, targetKey) as any;
   const uid = uniqueIdSchema.parse("6d52156a-3876-4d76-b641-341454252f26-0000002a");
   const code = subjectCode({ keyKind: "UniqueId", key: uid, sub: { port: 2 } });
   const cell = { edit: { by: "human", value: { inWg: 0.2 } } };

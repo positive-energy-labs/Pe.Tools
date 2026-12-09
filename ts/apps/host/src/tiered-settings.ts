@@ -1,3 +1,5 @@
+import { eq } from "drizzle-orm";
+import { peDbSchema } from "@pe/host-internal/sqlite";
 import {
   projectSettingsHomeId,
   readSettingTiers,
@@ -42,23 +44,35 @@ type HomeWriteEvent = {
   readonly row: HomeWriteRow;
   readonly undoneAt: string | null;
 };
+const { homeWrite } = peDbSchema;
 const events = (): HomeWriteEvent[] =>
-  (
-    hostPeDb()
-      .raw.prepare("SELECT seq, row_json, undone_at FROM home_write ORDER BY seq")
-      .all() as unknown as { seq: number; row_json: string; undone_at: string | null }[]
-  ).flatMap(({ seq, row_json, undone_at }) => {
-    // A row today's decoder refuses grants no undo.
-    const row = homeWriteRowSchema.safeParse(JSON.parse(row_json));
-    return row.success ? [{ seq, row: row.data, undoneAt: undone_at }] : [];
-  });
+  hostPeDb()
+    .db.select({
+      seq: homeWrite.seq,
+      rowJson: homeWrite.rowJson,
+      undoneAt: homeWrite.undoneAt,
+    })
+    .from(homeWrite)
+    .orderBy(homeWrite.seq)
+    .all()
+    .flatMap(({ seq, rowJson, undoneAt }) => {
+      // A row today's decoder refuses grants no undo.
+      const row = homeWriteRowSchema.safeParse(JSON.parse(rowJson));
+      return row.success ? [{ seq, row: row.data, undoneAt }] : [];
+    });
 const recordHomeWrite = (row: HomeWriteRow) =>
-  hostPeDb().transaction("home-write", (raw) =>
-    raw
-      .prepare(
-        "INSERT INTO home_write (path, home, owner, sha256, prior_sha256, row_json) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(row.path, row.home, row.owner, row.sha256, row.priorSha256, JSON.stringify(row)),
+  hostPeDb().transaction("home-write", (tx) =>
+    tx
+      .insert(homeWrite)
+      .values({
+        path: row.path,
+        home: row.home,
+        owner: row.owner,
+        sha256: row.sha256,
+        priorSha256: row.priorSha256,
+        rowJson: JSON.stringify(row),
+      })
+      .run(),
   );
 const activeWrites = (log = events()) => {
   const writes = log.map(({ row }) => row);
@@ -106,8 +120,9 @@ export const homeWriteSource: HomeWriteSource = {
     const found = log.findLast(
       ({ row }) => active.has(row) && row.path === ref.home && row.sha256 === ref.sha256,
     );
-    const row = found?.row;
-    if (!row) throw Error("This home write is no longer available to undo. Re-read the Timeline.");
+    if (!found)
+      throw Error("This home write is no longer available to undo. Re-read the Timeline.");
+    const { row } = found;
     if (by.kind !== row.by.kind || (by.kind !== "human" && by.kind !== "pea"))
       throw Error("Only the save's author can undo it.");
     const refusal = undoRefusal(row);
@@ -120,10 +135,12 @@ export const homeWriteSource: HomeWriteSource = {
       throw Error("The prior bytes are unavailable or damaged. The file is kept.");
     const wrote = writeHome(file, prior.bytes, row.sha256);
     if (wrote.ok) {
-      hostPeDb().transaction("home-undo", (raw) =>
-        raw
-          .prepare("UPDATE home_write SET undone_at = ?, undone_by_json = ? WHERE seq = ?")
-          .run(new Date().toISOString(), JSON.stringify(by), found!.seq),
+      hostPeDb().transaction("home-undo", (tx) =>
+        tx
+          .update(homeWrite)
+          .set({ undoneAt: new Date().toISOString(), undoneByJson: JSON.stringify(by) })
+          .where(eq(homeWrite.seq, found.seq))
+          .run(),
       );
       for (const listener of listeners) listener();
     }

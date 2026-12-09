@@ -30,7 +30,9 @@ export class HostFactsService extends Context.Service<HostFactsService, HostFact
         // finalized after `journal.close()` commits its last receipts.
         yield* closePeDbOnRelease(dir);
         const clock = yield* Clock.clockWith(Effect.succeed);
-        return new HostFacts(peDbIn(dir), () => clock.currentTimeMillisUnsafe());
+        const facts = new HostFacts(peDbIn(dir), () => clock.currentTimeMillisUnsafe());
+        yield* Effect.addFinalizer(() => Effect.promise(() => facts.flush()));
+        return facts;
       }),
     );
   }

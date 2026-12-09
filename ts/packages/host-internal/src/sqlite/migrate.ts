@@ -4,6 +4,7 @@ import { PeSqliteError, toPeSqliteError } from "./error.ts";
 export interface SqliteMigration {
   readonly id: string;
   readonly sql: string;
+  readonly upgrade?: (raw: DatabaseSync) => void;
 }
 
 export interface ApplyMigrationsOptions {
@@ -55,26 +56,29 @@ export function applyEmbeddedMigrations(
     throw toPeSqliteError("migrate:init", error);
   }
 
-  const appliedRows = raw.prepare("SELECT id FROM _pe_migrations").all();
-  const alreadyApplied = new Set(appliedRows.map((row) => String(row.id ?? "")));
+  const hasMigration = raw.prepare("SELECT 1 FROM _pe_migrations WHERE id = ?");
   const recordStmt = raw.prepare("INSERT INTO _pe_migrations (id, applied_ms) VALUES (?, ?)");
-
   const applied: string[] = [];
   const skipped: string[] = [];
 
   for (const migration of migrations) {
-    if (alreadyApplied.has(migration.id)) {
+    if (hasMigration.get(migration.id)) {
       skipped.push(migration.id);
       continue;
     }
-
     raw.exec("BEGIN IMMEDIATE");
     try {
+      // A competing opener may have migrated while this connection waited for the lock.
+      if (hasMigration.get(migration.id)) {
+        raw.exec("COMMIT");
+        skipped.push(migration.id);
+        continue;
+      }
       raw.exec(migration.sql);
+      migration.upgrade?.(raw);
       recordStmt.run(migration.id, Date.now());
       raw.exec("COMMIT");
       applied.push(migration.id);
-      alreadyApplied.add(migration.id);
     } catch (error) {
       try {
         raw.exec("ROLLBACK");

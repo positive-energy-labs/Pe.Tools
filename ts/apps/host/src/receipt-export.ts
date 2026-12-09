@@ -1,3 +1,6 @@
+import { alias } from "drizzle-orm/sqlite-core";
+import { and, eq, notInArray } from "drizzle-orm";
+import { peDbSchema } from "@pe/host-internal/sqlite";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peRoutes } from "@pe/mcps/product-catalog";
@@ -418,11 +421,13 @@ export function createReceiptExport(options: {
   const { journal, stamps } = options;
   // Opened on each use, so a `pe.db` that cannot open fails that use and the next retries.
   const db = (): PeDb => sharedPeDb(joinPath(options.root.path, "pe.db"));
+  const { kv } = peDbSchema;
   const putKv = (ns: string, key: string, value: unknown, label: string) =>
-    db().write(label, (raw) =>
-      raw
-        .prepare("INSERT INTO kv (ns, key, value) VALUES (?, ?, ?)")
-        .run(ns, key, JSON.stringify(value)),
+    db().write(label, (tx) =>
+      tx
+        .insert(kv)
+        .values({ ns, key, value: JSON.stringify(value) })
+        .run(),
     );
   const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
   const webStamp = (build: string | null | undefined) =>
@@ -532,8 +537,11 @@ export function createReceiptExport(options: {
       if (feedbackRef(id) !== r.body.localRef.path)
         throw Error("Saved feedback identity does not match its address");
       const saved = db()
-        .raw.prepare("SELECT value FROM kv WHERE ns = 'feedback' AND key = ?")
-        .get(id) as { readonly value: string } | undefined;
+        .db.select({ value: kv.value })
+        .from(kv)
+        .where(and(eq(kv.ns, "feedback"), eq(kv.key, id)))
+        .limit(1)
+        .get();
       if (!saved) throw Error("The saved feedback is missing");
       const { component: ui_component, ...content } = feedbackSchema.parse(JSON.parse(saved.value));
       event = projectReceipt(r, { ...content, ui_component });
@@ -616,12 +624,25 @@ export function createReceiptExport(options: {
   if (stamps.host && send) {
     let undelivered: { readonly value: string }[] = [];
     try {
-      undelivered = db()
-        .raw.prepare(
-          `SELECT value FROM kv WHERE ns = 'agent-feedback' AND key NOT IN
-             (SELECT key FROM kv WHERE ns = 'agent-feedback.delivered') ORDER BY key`,
+      const connection = db().db;
+      const delivered = alias(kv, "delivered");
+      undelivered = connection
+        .select({ value: kv.value })
+        .from(kv)
+        .where(
+          and(
+            eq(kv.ns, "agent-feedback"),
+            notInArray(
+              kv.key,
+              connection
+                .select({ key: delivered.key })
+                .from(delivered)
+                .where(eq(delivered.ns, "agent-feedback.delivered")),
+            ),
+          ),
         )
-        .all() as unknown as { readonly value: string }[];
+        .orderBy(kv.key)
+        .all();
     } catch (error) {
       local(error);
     }

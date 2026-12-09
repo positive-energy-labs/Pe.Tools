@@ -37,7 +37,6 @@
     "./host-child": "./src/host-child.ts",
     "./home-files": "./src/home-files.ts",
     "./cas": "./src/cas/index.ts",
-    "./queue": "./src/queue/index.ts",
     "./sqlite": "./src/sqlite/index.ts"
   },
   "scripts": {

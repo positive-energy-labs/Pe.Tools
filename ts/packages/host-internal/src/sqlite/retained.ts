@@ -1,3 +1,4 @@
+import { eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { Effect, Option, Predicate, Result, Schema } from "effect";
@@ -26,6 +27,7 @@ import {
 import { canonicalJson, HostNativeRead, type NativeReadInput } from "../native-read.ts";
 import { InvalidRead } from "../read-errors.ts";
 import type { DoorFailure } from "../request-contracts.d.ts";
+import { reading, readingElement } from "./cache-db.schema.ts";
 import { openCacheDbSync } from "./cache-db.ts";
 import type { OpenedSqliteDatabase } from "./open.ts";
 
@@ -224,37 +226,46 @@ export class RetainedReadings {
     const scope = retainedScope(entry.request);
     const stamp = new Date(entry.used).toISOString();
     const rowId = `retained:${entry.key}`;
-    this.db.raw
-      .prepare(
-        `INSERT INTO reading (id, kind, scope_key, document_key, state, captured_at, completed_at, metadata_json)
-         VALUES (?, 'retained', ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET state = excluded.state, completed_at = excluded.completed_at, metadata_json = excluded.metadata_json`,
-      )
-      .run(
-        rowId,
-        scope.target ?? scope.session,
-        scope.target,
-        entry.envelope.state,
-        stamp,
-        stamp,
-        JSON.stringify({
-          revision: entry.envelope.revision,
-          version: entry.envelope.version,
-          bytes: entry.bytes,
-        }),
-      );
-    if (touchedUniqueIds) {
-      this.db.raw.prepare(`DELETE FROM reading_element WHERE reading_id = ?`).run(rowId);
-      const insertEl = this.db.raw.prepare(
-        `INSERT OR REPLACE INTO reading_element (reading_id, unique_id) VALUES (?, ?)`,
-      );
-      for (const uid of touchedUniqueIds) insertEl.run(rowId, uid);
-    }
+    this.db.db.transaction(
+      (tx) => {
+        const set = {
+          state: entry.envelope.state,
+          completedAt: stamp,
+          metadataJson: JSON.stringify({
+            revision: entry.envelope.revision,
+            version: entry.envelope.version,
+            bytes: entry.bytes,
+          }),
+        };
+        tx.insert(reading)
+          .values({
+            id: rowId,
+            kind: "retained",
+            scopeKey: scope.target ?? scope.session,
+            documentKey: scope.target,
+            capturedAt: stamp,
+            ...set,
+          })
+          .onConflictDoUpdate({ target: reading.id, set })
+          .run();
+        if (!touchedUniqueIds) return;
+        tx.delete(readingElement).where(eq(readingElement.readingId, rowId)).run();
+        for (const uniqueId of touchedUniqueIds)
+          tx.insert(readingElement)
+            .values({ readingId: rowId, uniqueId })
+            .onConflictDoNothing()
+            .run();
+      },
+      { behavior: "immediate" },
+    );
   }
 
   private removeRow(key: string): void {
     if (this.db.isClosed) return;
-    this.db.raw.prepare(`DELETE FROM reading WHERE id = ?`).run(`retained:${key}`);
+    this.db.db
+      .delete(reading)
+      .where(eq(reading.id, `retained:${key}`))
+      .run();
   }
 
   private entry(raw: RetainedRequest, namedSession?: string): Entry {
@@ -329,15 +340,20 @@ export class RetainedReadings {
   /** Element-granular invalidation via `cache.db.reading_element`. */
   invalidateByUniqueIds(uniqueIds: readonly string[]): number {
     if (uniqueIds.length === 0 || this.db.isClosed) return 0;
-    const placeholders = uniqueIds.map(() => "?").join(", ");
-    const rows = this.db.raw
-      .prepare(
-        `SELECT DISTINCT reading_id FROM reading_element WHERE unique_id IN (${placeholders})`,
+    // A JSON array keeps the bind count constant for large native change notifications.
+    const rows = this.db.db
+      .selectDistinct({ readingId: readingElement.readingId })
+      .from(readingElement)
+      .where(
+        inArray(
+          readingElement.uniqueId,
+          sql`(SELECT value FROM json_each(${JSON.stringify(uniqueIds)}))`,
+        ),
       )
-      .all(...uniqueIds) as { readonly reading_id: string }[];
+      .all();
     let count = 0;
     for (const row of rows) {
-      const key = row.reading_id.startsWith("retained:") ? row.reading_id.slice(9) : row.reading_id;
+      const key = row.readingId.startsWith("retained:") ? row.readingId.slice(9) : row.readingId;
       const entry = this.entries.get(key);
       if (entry) {
         this.invalidate(entry, "stale");
