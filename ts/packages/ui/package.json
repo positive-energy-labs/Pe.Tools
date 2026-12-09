@@ -18,12 +18,23 @@
     "check": "vp check"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "catalog:",
+    "@codemirror/commands": "catalog:",
+    "@codemirror/lang-json": "catalog:",
+    "@codemirror/language": "catalog:",
+    "@codemirror/lint": "catalog:",
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
+    "@lezer/common": "catalog:",
+    "@lezer/highlight": "catalog:",
     "@tanstack/react-hotkeys": "catalog:",
     "@tanstack/react-virtual": "catalog:",
+    "ajv": "catalog:",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@pe/host-contracts": "workspace:*",
     "@tailwindcss/vite": "^4.1.18",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "catalog:",
