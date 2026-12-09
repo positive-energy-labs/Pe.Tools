@@ -23,8 +23,6 @@ public sealed class SettingsValueDomainRegistry : ISettingsValueDomainRegistry {
     }
 
     private static Func<ISettingsValueDomain> DefaultFactory(string key) => key switch {
-        ValueDomainKeys.AnnotationTagFamilyNames => static () => new AnnotationTagFamilyNamesValueDomain(),
-        ValueDomainKeys.AnnotationTagTypeNames => static () => new AnnotationTagTypeNamesValueDomain(),
         ValueDomainKeys.CategoryNames => static () => new CategoryNamesValueDomain(),
         ValueDomainKeys.FamilyNames => static () => new FamilyNamesValueDomain(),
         ValueDomainKeys.PropertyGroupNames => static () => new PropertyGroupNamesValueDomain(),

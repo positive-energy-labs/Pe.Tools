@@ -39,8 +39,8 @@ public sealed class NativeHomeAttribute(string name, string kind = "owner-blob")
 ///     The write door (homes ruling 2). A declared home is written only by an operation whose <c>[Op]</c> names it
 ///     in <c>Writes</c>. Every site that writes a declared home calls <see cref="Require" /> before its first effect.
 ///     With no operation running, a write to a declared home is refused: no production caller writes one outside an
-///     operation, and a test names its homes with <see cref="Enter" />. A blob no <c>[NativeHome]</c> declares, such
-///     as the AutoTag settings a ribbon command saves, is not a home, and the door does not judge it.
+///     operation, and a test names its homes with <see cref="Enter" />. A blob no <c>[NativeHome]</c> declares is not a
+///     home, and the door does not judge it.
 /// </summary>
 public static class HomeDoor {
     private const string ScriptOperation = "scripting.execute";
@@ -78,7 +78,7 @@ public static class HomeDoor {
             .Where(assembly => !assembly.IsDynamic && assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) == true)
             .SelectMany(assembly => Declared.GetOrAdd(assembly, Homes))
             .Where(home => home.Key == key).Select(home => home.Name).ToList();
-        // Not a home: a blob no [NativeHome] declares, such as the AutoTag settings a ribbon command saves.
+        // Not a home: a blob no [NativeHome] declares.
         if (names.Count == 0) return;
         if (Running.Value is not (var operation, var writes))
             throw new InvalidOperationException(

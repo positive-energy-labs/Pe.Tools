@@ -1,7 +1,6 @@
 using Autodesk.Revit.UI;
 using Pe.App.Commands;
 using Pe.Revit.Loader;
-using Pe.App.Commands.AutoTag;
 using Pe.App.Commands.PeTools;
 
 namespace Pe.App;
@@ -84,21 +83,6 @@ public sealed class ButtonRegistry {
             ToolTip = "Open Pods filtered to Family Foundry specs in your browser.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
-        Register(new ButtonRegistration<CmdTapMaker> {
-            Text = "Tap Maker",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip =
-                "Add a (default) 6\" tap to a clicked point on a duct face. Works in all views and on both round/rectangular ducts.",
-            LongDescription = """
-                              Add a (default) 6" tap to a clicked point on a duct face. Works in all views and on both round/rectangular ducts.
-                              Automatic click-point adjustments will prevent overlaps (with other taps) and overhangs (over face edges).
-                              Automatic size adjustments will size down a duct until it fits on a duct face.
-
-                              In the event an easy location or size adjustment is not found, no tap will be placed.
-                              """,
-            Container = new ButtonContainer.Panel("Revit Tools")
-        }),
         Register(new ButtonRegistration<CmdCloseModel> {
             Text = "Close Model",
             SmallImage = "Red_16.png",
@@ -120,25 +104,6 @@ public sealed class ButtonRegistry {
             LargeImage = "Red_32.png",
             ToolTip = "Cache the parameters service data for use in the Family Foundry command.",
             Container = new ButtonContainer.PullDown("Preview / Admin", "Setup")
-        }),
-        Register(new ButtonRegistration<CmdAutoTag> {
-            Text = "AutoTag",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Manage AutoTag - automatically tag elements when placed based on configured rules.",
-            LongDescription = """
-                              AutoTag automatically tags elements when they are placed in the model.
-
-                              Features:
-                              - Initialize/configure AutoTag settings for the document
-                              - Enable/disable automatic tagging
-                              - Catch-up tag all untagged elements
-                              - Edit settings via JSON with schema autocomplete
-                              - View full configuration details
-
-                              Settings are stored in the document using Extensible Storage.
-                              """,
-            Container = new ButtonContainer.Panel("Revit Tools")
         }),
 #if REVIT2025_OR_GREATER
         Register(new ButtonRegistration<CmdFocusFirmToolbar> {
