@@ -428,9 +428,6 @@ function RoomsScreen({
                         }}
                       />
                     </div>
-                    {core.loading && core.value ? (
-                      <p role="status">Reading the plan; showing the last rooms</p>
-                    ) : null}
                     <List
                       of={list}
                       label="Regions"

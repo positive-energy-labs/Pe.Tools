@@ -168,14 +168,11 @@ export function buildProductDrawContext<
     },
     read: (source: HostRead) =>
       reads.get(source.key) ?? { state: "reading" as const, publication: null },
+    // A first read draws nothing (ProductPaneScope holds the pane), so only a refusal is absent.
     absent: (state: { readonly state?: string; readonly reason?: string }) =>
       state.state === "refused" || state.state === "stale" ? (
         <OutcomeLine kind="refused" text={state.reason ?? "Reading unavailable"} />
-      ) : (
-        <p role="status" className="p-2 text-small text-ink-2">
-          Loading…
-        </p>
-      ),
+      ) : null,
     refresh,
     verb: (id: string) => {
       const handle = verbs[id];
