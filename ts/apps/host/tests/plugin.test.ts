@@ -1,9 +1,10 @@
 import { reveal } from "@pe/host-contracts/credential-read";
 import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { claimServiceHost } from "@pe/host-contracts/pe-service-host";
+import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -154,6 +155,52 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     const localFeatures = await fetch(`${base}/pe/features`);
     expect(localFeatures.status).toBe(200);
     await localFeatures.body?.cancel();
+
+    // P22: aperture.gateway stays readable via settings.tiers.read (firm/user) while generic
+    // settings.tiers.write refuses it so PUT /pe/aperture remains the single write owner.
+    const tokenPath = hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName);
+    await expect.poll(() => existsSync(tokenPath)).toBe(true);
+    const humanHeaders = {
+      "content-type": "application/json",
+      "x-pe-context": readFileSync(tokenPath, "utf8"),
+    };
+    const apertureTiersRead = await fetch(`${base}/call`, {
+      method: "POST",
+      headers: humanHeaders,
+      body: JSON.stringify({ key: "settings.tiers.read", request: { owner: "aperture" } }),
+    });
+    expect(apertureTiersRead.status).toBe(200);
+    const readTiersBody = (await apertureTiersRead.json()) as {
+      tiers?: Array<{ tier: string }>;
+    };
+    expect(readTiersBody.tiers?.map((t) => t.tier)).toEqual(
+      expect.arrayContaining(["firm", "user"]),
+    );
+    const apertureActionId = "aperture-tiers-write-refused";
+    await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: humanHeaders,
+      body: JSON.stringify({
+        id: apertureActionId,
+        key: "settings.tiers.write",
+        target: { kind: "host" },
+        input: {
+          owner: "aperture",
+          tier: "user",
+          path: ["gateway"],
+          value: "https://bypass.example.ts.net",
+          expectedSha256: null,
+        },
+      }),
+    });
+    const [apertureRefused] = (await (
+      await fetch(`${base}/actions?id=${apertureActionId}&wait=5000`, { headers: humanHeaders })
+    ).json()) as Array<{ state?: string; notDispatched?: boolean; error?: string }>;
+    expect(apertureRefused).toMatchObject({
+      state: "failed",
+      notDispatched: true,
+      error: expect.stringContaining("PUT /pe/aperture"),
+    });
 
     // The one change door (ADR 0067, Contract 3) rides the plugin: the `/feed?after=<seq>` SSE
     // stream answers with its first frame, and `POST /pe/reading` answers a snapshot.
