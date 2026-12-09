@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -163,6 +164,11 @@ def parse_nuget_env_credential(raw):
     return (login, token) if (login and token) else (None, None)
 
 
+def grants_package_read(scopes):
+    # GitHub's write:packages includes read; a token listing only the write scope still reads the feed.
+    return bool(re.search(r"\b(?:read|write):packages\b", scopes))
+
+
 def gh_credential():
     status = probe("gh", "auth", "status", "--active", "--hostname", "github.com")
     if status.returncode:
@@ -172,7 +178,7 @@ def gh_credential():
     if not scopes and token:
         headers = probe("gh", "api", "--include", "--method", "HEAD", "user")
         scopes = re.search(r"^x-oauth-scopes:\s*([^\r\n]+)", headers.stdout, re.I | re.M)
-    if not token or not scopes or not re.search(r"\bread:packages\b", scopes[1]):
+    if not token or not scopes or not grants_package_read(scopes[1]):
         return None, None, AUTH_HINT
     login = probe("gh", "api", "user", "--jq", ".login").stdout.strip()
     return login or None, token, "" if login else "Could not read the authenticated GitHub login."
@@ -488,6 +494,24 @@ def chromium_launches():
     )
 
 
+def chromium_deps_hint():
+    """On Linux, the root command that installs the system libraries Chromium needs to start."""
+    if platform.system() != "Linux" or not BROWSER.is_dir():
+        return ""
+    # The real node, not a mise shim: root has no mise config, so a shim would find no version.
+    node = probe("node", "-p", "process.execPath", cwd=ROOT / "ts").stdout.strip() or "node"
+    return f"sudo {shlex.join([node, str(BROWSER / 'cli.js')])} install-deps chromium"
+
+
+def git_identity_row():
+    missing = [key for key in ("user.name", "user.email") if not probe("git", "config", key).stdout.strip()]
+    if not missing:
+        return "ok", "author name and email set"
+    return "warn", "commits refuse without " + " and ".join(missing) + ": " + "; ".join(
+        f'git config --global {key} "..."' for key in missing
+    )
+
+
 def write_scratch_nuget_config(destination, feed_key=None, feed_url=None, source_config=ROOT / "nuget.config"):
     tree = ET.parse(source_config)
     sources = tree.find("packageSources")
@@ -625,7 +649,12 @@ def doctor(as_json=False):
             f"HTTP {status}" if status else "unreachable",
         )
 
-    row("Chromium", "ok" if chromium_launches() else "warn", "Playwright launch check")
+    row("Git identity", *git_identity_row())
+    if chromium_launches():
+        row("Chromium", "ok", "Playwright launch check")
+    else:
+        deps = chromium_deps_hint()
+        row("Chromium", "warn", f"does not launch; if system libraries are missing: {deps}" if deps else "does not launch")
     model = sdk_model()
     row(
         "TLA+ SDK module",
@@ -692,6 +721,16 @@ def setup():
                     "--configfile",
                     str(config),
                     "-p:Configuration=Debug.R25",
+                    env=env,
+                )
+                # The full check's r24 stage (ts/scripts/verify.ts) builds this; restore it while the feed is reachable.
+                failed |= run(
+                    "dotnet",
+                    "restore",
+                    "dotnet/Pe.App/Pe.App.csproj",
+                    "--configfile",
+                    str(config),
+                    "-p:Configuration=Debug.R24",
                     env=env,
                 )
 

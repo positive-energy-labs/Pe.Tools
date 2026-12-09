@@ -1,4 +1,7 @@
 #:package Microsoft.CodeAnalysis.CSharp@4.11.0
+#:property RestoreSources=https://api.nuget.org/v3/index.json
+// RestoreSources: the guard needs only nuget.org, and the checkout nuget.config also names a
+// Windows-path SDK feed that fails restore on Linux when the package cache is empty.
 
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
