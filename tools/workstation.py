@@ -29,6 +29,8 @@ AUTH_HINT = (
     f"`{CREDENTIAL_ENV}`, or set `PE_SDK_FEED` to a local SDK feed."
 )
 BROWSER = ROOT / "ts/packages/browser/node_modules/playwright-core"
+USERNS_RESTRICT_KEY = "kernel.apparmor_restrict_unprivileged_userns"
+USERNS_RESTRICT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 WSL_WINDOWS_FS = {"9p", "drvfs", "ntfs", "ntfs3", "fuseblk"}
 
 WINDOWS_INVENTORY = r"""
@@ -487,7 +489,9 @@ def chromium_launches():
         probe(
             "node",
             "-e",
-            "const {chromium}=require('./'); chromium.launch({executablePath:chromium.executablePath()})"
+            # Sandbox on, as the product launches it: Playwright's default (off) passes on a Linux
+            # whose AppArmor blocks the sandbox, where the product's browser cannot start.
+            "const {chromium}=require('./'); chromium.launch({executablePath:chromium.executablePath(),chromiumSandbox:true})"
             ".then(b=>b.close()).catch(()=>process.exit(1))",
             cwd=BROWSER,
         ).returncode
@@ -496,12 +500,25 @@ def chromium_launches():
 
 
 def chromium_deps_hint():
-    """On Linux, the root command that installs the system libraries Chromium needs to start."""
+    """On Linux, the root commands that let Chromium start with its sandbox, as the product launches it."""
     if platform.system() != "Linux" or not BROWSER.is_dir():
         return ""
     # The real node, not a mise shim: root has no mise config, so a shim would find no version.
     node = probe("node", "-p", "process.execPath", cwd=ROOT / "ts").stdout.strip() or "node"
-    return f"sudo {shlex.join([node, str(BROWSER / 'cli.js')])} install-deps chromium"
+    hints = [f"system libraries: sudo {shlex.join([node, str(BROWSER / 'cli.js')])} install-deps chromium"]
+    if USERNS_RESTRICT.is_file() and USERNS_RESTRICT.read_text().strip() == "1":
+        # Ubuntu 24.04+ AppArmor blocks the user namespaces Chrome's sandbox needs; CI lifts it too.
+        hints.append(f"sandbox: echo {USERNS_RESTRICT_KEY}=0 | sudo tee /etc/sysctl.d/60-pe-chrome-sandbox.conf && sudo sysctl --system")
+    return "; ".join(hints)
+
+
+def display_row(env=os.environ, which=shutil.which):
+    """Browser tests open visible windows; a Linux machine with no display runs them under Xvfb."""
+    if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"):
+        return "ok", "present"
+    if which("xvfb-run"):
+        return "ok", "none; pnpm verify runs itself under xvfb-run"
+    return "warn", "none and no xvfb-run, so browser tests fail: sudo apt-get install -y xvfb"
 
 
 def git_identity_row():
@@ -655,7 +672,9 @@ def doctor(as_json=False):
         row("Chromium", "ok", "Playwright launch check")
     else:
         deps = chromium_deps_hint()
-        row("Chromium", "warn", f"does not launch; if system libraries are missing: {deps}" if deps else "does not launch")
+        row("Chromium", "warn", f"does not launch with its sandbox; as root, {deps}" if deps else "does not launch")
+    if platform.system() == "Linux":
+        row("Display", *display_row())
     model = sdk_model()
     row(
         "TLA+ SDK module",
