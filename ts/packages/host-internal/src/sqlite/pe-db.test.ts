@@ -593,25 +593,32 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
     });
   });
 
-  test("C8: unwritable fence fails closed, recovers when writable on first boot, and normal boot flushes + renames + fsyncs parent dir", () => {
-    // 1. Transient unwritable fence directory on first boot: fails closed now, recovers next boot.
-    const transientPath = tempDb();
-    const baseDir = dirname(dirname(transientPath));
-    mkdirSync(dirname(transientPath), { recursive: true });
-    chmodSync(baseDir, 0o555);
-    try {
-      const blocked = openPeDb(transientPath);
-      expect(blocked.admission()).toMatchObject({ open: false });
-      expect(existsSync(blocked.fencePath)).toBe(false);
-      blocked.close();
-    } finally {
-      chmodSync(baseDir, 0o755);
-    }
-    const recovered = open(transientPath);
-    expect(recovered.admission()).toEqual({ open: true });
-    expect(existsSync(recovered.fencePath)).toBe(true);
+  // Windows ignores directory modes, and the Windows ACL case is owed on kp-pc (windows-desk).
+  test.skipIf(process.platform === "win32")(
+    "C8a: unwritable fence fails closed and recovers when writable on first boot",
+    () => {
+      // Transient unwritable fence directory on first boot: fails closed now, recovers next boot.
+      const transientPath = tempDb();
+      const baseDir = dirname(dirname(transientPath));
+      mkdirSync(dirname(transientPath), { recursive: true });
+      chmodSync(baseDir, 0o555);
+      let blocked: PeDb | undefined;
+      try {
+        blocked = openPeDb(transientPath);
+        expect(blocked.admission()).toMatchObject({ open: false });
+        expect(existsSync(blocked.fencePath)).toBe(false);
+      } finally {
+        blocked?.close();
+        chmodSync(baseDir, 0o755);
+      }
+      const recovered = open(transientPath);
+      expect(recovered.admission()).toEqual({ open: true });
+      expect(existsSync(recovered.fencePath)).toBe(true);
+    },
+  );
 
-    // 2. Normal boot writes a unique temp file with flush:true, renames it, and fsyncs parent dir.
+  test("C8b: normal boot flushes + renames + fsyncs parent dir", () => {
+    // Normal boot writes a unique temp file with flush:true, renames it, and fsyncs parent dir.
     const normalPath = tempDb();
     const ops: string[] = [];
     let tempWritten: string | undefined;
