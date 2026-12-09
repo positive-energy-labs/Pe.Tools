@@ -28,13 +28,11 @@ type ListProps<T> = Base<T> & { row: (item: T) => RowParts; search?: boolean; em
 type TableProps<T> = Base<T> & { columns: readonly Column<T>[] };
 const CUT = "min-w-0 truncate";
 const ARIA = { asc: "ascending", desc: "descending", none: undefined } as const;
-const RING =
-  "in-focus-visible:data-cursor:outline-2 in-focus-visible:data-cursor:-outline-offset-2 in-focus-visible:data-cursor:outline-(--ink)"; // only the cursor, only under keyboard focus
-const ROW = `pe-row min-h-row items-center gap-2 border-b border-line whitespace-nowrap ${RING}`;
-const HEAD = `${ROW} flex group pe-head pointer-events-auto sticky z-1 bg-(--on) font-strong`;
-const BODY_ROW = `${ROW} absolute inset-x-0 top-0 data-landed:outline-1 data-landed:-outline-offset-1 data-landed:outline-(--ink-2)`;
+const ROW = "pe-row min-h-row items-center gap-2 border-b border-line whitespace-nowrap";
+const HEAD = `${ROW} flex group pe-head pointer-events-auto sticky bg-(--on) font-strong`;
+const BODY_ROW = `${ROW} absolute inset-x-0 top-0`;
 const BAR =
-  "sticky top-0 z-3 flex min-h-row items-center gap-1 bg-(--recess) px-gutter shadow-(--shadow-well)";
+  "pe-bar sticky top-0 flex min-h-row items-center gap-1 bg-(--recess) px-gutter shadow-(--shadow-well)";
 const still = (el?: HTMLElement | null) => el?.focus({ preventScroll: true });
 
 /** A face mounts its own `Scroll` when no ancestor owns scrolling. */
@@ -105,7 +103,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
             }}
             type="search"
             aria-label="Search"
-            className="min-w-16 flex-1 bg-transparent outline-none"
+            className="min-w-16 flex-1 bg-transparent"
             value={q.keywords}
             onChange={(e) => of.setQuery({ ...q, keywords: e.target.value }, "idle")}
           />
@@ -131,11 +129,14 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
         aria-multiselectable={selection === "many" || undefined}
         aria-activedescendant={of.cursor == null ? undefined : id(of.cursor)}
         tabIndex={0}
-        className="outline-none"
+        className="pe-rows"
         onFocus={focus}
       >
         {cols && (
-          <div role="row" className="sticky top-row z-2 grid h-row grid-cols-(--cols) bg-(--on)">
+          <div
+            role="row"
+            className="pe-cols sticky top-row grid h-row grid-cols-(--cols) bg-(--on)"
+          >
             {cols.map(({ field }) => (
               <div
                 key={field}

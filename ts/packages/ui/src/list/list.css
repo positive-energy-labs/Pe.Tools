@@ -18,3 +18,25 @@
 .pe-meta {
   min-inline-size: calc-size(max-content, min(size, 6ch));
 }
+/* The ring belongs to the cursor row, not the box (ground's :focus-visible yields); landing is a hairline. */
+.pe-rows:focus-visible {
+  outline: none;
+}
+.pe-rows:focus-visible [data-cursor] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+[data-landed] {
+  outline: 1px solid var(--ink-2);
+  outline-offset: -1px;
+}
+/* Stacking inside the scroller: the bar over column heads over group heads. */
+.pe-head {
+  z-index: 1;
+}
+.pe-cols {
+  z-index: 2;
+}
+.pe-bar {
+  z-index: 3;
+}
