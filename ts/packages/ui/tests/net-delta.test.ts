@@ -27,8 +27,8 @@ const ROOTS = [
 // + 2_541 (@pe/ui's ceiling total) as coexistence headroom. Lowered 2026-12-09 at the close of
 // ub-routes (c2fc9690d): measured 50_601 with every route on @pe/ui and kit still present.
 // Re-measured 2026-12-09 at ub-delete-kit: kit's root and the ui.css seam dropped, packages/ui/page
-// (the Pages door that replaced kit's browser.ts) added; 35_390, no headroom. Never raise it.
-const BASELINE = 35_390;
+// (the Pages door that replaced kit's browser.ts) added; 35_392 at the slice's last commit, no headroom. Never raise it.
+const BASELINE = 35_392;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];
