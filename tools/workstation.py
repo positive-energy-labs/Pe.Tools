@@ -175,11 +175,13 @@ def gh_credential():
     token = probe("gh", "auth", "token", "--hostname", "github.com").stdout.strip()
     if not token:
         return None, None, "GitHub CLI is not authenticated. Run `gh auth login`."
-    headers = probe("gh", "api", "--include", "--method", "HEAD", "user")
-    scopes = re.search(r"^x-oauth-scopes:\s*([^\r\n]+)", headers.stdout, re.I | re.M)
+    headers = probe("gh", "api", "--hostname", "github.com", "--include", "--method", "HEAD", "user")
+    if headers.returncode:
+        return None, None, "GitHub rejected the stored sign-in or is unreachable. Run `gh auth login`, or check the network."
+    scopes = re.search(r"^x-oauth-scopes:[ \t]*([^\r\n]+)", headers.stdout, re.I | re.M)
     if not scopes or not grants_package_read(scopes[1]):
         return None, None, AUTH_HINT
-    login = probe("gh", "api", "user", "--jq", ".login").stdout.strip()
+    login = probe("gh", "api", "--hostname", "github.com", "user", "--jq", ".login").stdout.strip()
     return login or None, token, "" if login else "Could not read the authenticated GitHub login."
 
 
