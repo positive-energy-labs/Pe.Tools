@@ -1371,7 +1371,7 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = [
     origin: "host-local",
     displayName: "Save Setting At Tier",
     description:
-      "Save one value at { owner, tier, path } in that home's Settings/<owner>.json, only when expectedSha256 names the file's current bytes (null: no file yet). A null value removes it from the tier. The home-write receipt names the file, the writer and the prior bytes.",
+      "Save a value at { owner, tier, path } or apply a changes list together in one Settings/<owner>.json file. The expectedSha256 must name the file's current bytes (null: no file yet). A null value removes it from the tier. One home-write receipt records the file, the writer and the prior bytes.",
     visibility: "EscalationVisible",
     costTier: "Mutation",
     needs: "nothing",

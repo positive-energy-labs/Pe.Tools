@@ -1306,18 +1306,25 @@ const localEntries = {
       return yield* Effect.fail(
         new StepFailure("The project document's admitted opening is unavailable", 409, "refused"),
       );
-    if (input.owner === "toolbar" && input.value !== null)
-      yield* Effect.tryPromise({
-        try: () => resolveRibbonPage(input.tier, input.value, pointer),
-        catch: (error) =>
-          new StepFailure(error instanceof Error ? error.message : String(error), 422, "refused"),
-      });
+    if (input.owner === "toolbar") {
+      const changes = "changes" in input ? input.changes : [input];
+      for (const { value } of changes)
+        if (value !== null)
+          yield* Effect.tryPromise({
+            try: () => resolveRibbonPage(input.tier, value, pointer),
+            catch: (error) =>
+              new StepFailure(
+                error instanceof Error ? error.message : String(error),
+                422,
+                "refused",
+              ),
+          });
+    }
     const wrote = yield* Effect.try({
       try: () =>
         writeSettingTier(input, {
           pointer,
           caller,
-          receiptId: action?.receiptId,
           expectedPath: action?.settingPath,
         }),
       catch: (error) =>

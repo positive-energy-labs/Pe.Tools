@@ -206,12 +206,13 @@ function SettingsJsonEditor({
       return;
     }
     const dest = target?.kind === "document" ? target : { kind: "host" as const };
-    let expectedSha256 = currentTier.sha256;
-    let written = 0;
+    const changes: { path: [string, ...string[]]; value: unknown }[] = [];
     for (const binding of registry.bindings) {
       const nextVal = binding.home.path.reduce<unknown>(
         (acc, seg) =>
-          acc && typeof acc === "object" ? (acc as Record<string, unknown>)[seg] : undefined,
+          acc && typeof acc === "object" && Object.hasOwn(acc, seg)
+            ? (acc as Record<string, unknown>)[seg]
+            : undefined,
         parsed,
       );
       if (nextVal === undefined) continue;
@@ -219,33 +220,28 @@ function SettingsJsonEditor({
         setSaid(`${binding.name}: value not accepted at ${tier} tier`);
         return;
       }
-      const outcome = await cmd.run(writeSettingTier, dest, {
-        owner,
-        tier,
-        path: [...binding.home.path],
-        value: nextVal,
-        expectedSha256,
-      });
-      if (outcome.kind === "failed") {
-        setSaid(outcome.error);
-        return;
-      }
-      if (outcome.kind === "held") {
-        setSaid(outcome.notice);
-        return;
-      }
-      if (outcome.kind === "done") {
-        written += 1;
-        const nextSha = (outcome.result as { sha256?: string } | null)?.sha256;
-        if (typeof nextSha === "string") expectedSha256 = nextSha;
-      }
+      const [first, ...rest] = binding.home.path;
+      if (first === undefined) continue;
+      changes.push({ path: [first, ...rest], value: nextVal });
     }
+    const [first, ...rest] = changes;
+    if (!first) {
+      setSaid("No declared keys changed");
+      return;
+    }
+    const outcome = await cmd.run(writeSettingTier, dest, {
+      owner,
+      tier,
+      changes: [first, ...rest],
+      expectedSha256: currentTier.sha256,
+    });
+    if (outcome.kind === "failed" || outcome.kind === "held") {
+      setSaid(outcome.kind === "failed" ? outcome.error : outcome.notice);
+      return;
+    }
+    if (outcome.kind !== "done") return;
     setText(null);
-    setSaid(
-      written
-        ? `Saved ${written} setting${written === 1 ? "" : "s"} at ${tier}`
-        : "No declared keys changed",
-    );
+    setSaid(`Saved ${changes.length} setting${changes.length === 1 ? "" : "s"} at ${tier}`);
     onSaved();
   };
 

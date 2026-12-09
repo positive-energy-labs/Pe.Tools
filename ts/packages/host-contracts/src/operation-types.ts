@@ -672,17 +672,23 @@ export const ribbonReadDataSchema = Schema.Struct({
   ),
   eligible: Schema.optional(Schema.Array(Schema.String)),
 });
-export const settingsTiersWriteRequestSchema = Schema.Struct({
-  owner: Schema.String,
-  tier: settingTier,
+const settingWriteBinding = Schema.Struct({
   path: Schema.NonEmptyArray(Schema.String),
   /** Null removes the value from this tier, so the next tier serves it. */
   value: Schema.Unknown,
+});
+const settingWriteHome = Schema.Struct({
+  owner: Schema.String,
+  tier: settingTier,
   /** The tier's `sha256` as read; null when the home holds no file yet. */
   expectedSha256: Schema.NullOr(Schema.String),
   /** Required for Project toolbar writes, from the same read as expectedSha256. */
   expectedHomeId: Schema.optional(Schema.String),
 });
+export const settingsTiersWriteRequestSchema = Schema.Union([
+  Schema.Struct({ ...settingWriteHome.fields, ...settingWriteBinding.fields }),
+  Schema.Struct({ ...settingWriteHome.fields, changes: Schema.NonEmptyArray(settingWriteBinding) }),
+]);
 export const settingsTiersWrittenSchema = Schema.Struct({
   tier: settingTier,
   path: Schema.String,
