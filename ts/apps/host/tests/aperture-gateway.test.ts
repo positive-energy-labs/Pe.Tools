@@ -163,3 +163,17 @@ test("outside T3 the lane refuses instead of writing", async () => {
   });
   expect(await apertureStatus(answering(listing))).toMatchObject({ t3: false });
 });
+
+test("T3 settings not loaded yet answer 503 and write nothing", async () => {
+  const t3 = fakeProviderInstances();
+  unbind = bindT3ProviderInstances({
+    read: () => Promise.reject(new Error("T3 settings are not ready yet.")),
+    apply: t3.apply,
+  });
+  expect(await apertureStatus(answering(listing))).toMatchObject({ refused: true, status: 503 });
+  expect(await saveApertureGateway({ gateway }, answering(listing))).toMatchObject({
+    refused: true,
+    status: 503,
+  });
+  expect(await t3.read()).toEqual({});
+});

@@ -301,13 +301,19 @@ function statusOf(
   };
 }
 
-export async function apertureStatus(fetchImpl?: typeof fetch): Promise<ApertureStatus> {
+export async function apertureStatus(
+  fetchImpl?: typeof fetch,
+): Promise<ApertureStatus | ApertureRefusal> {
   const saved = savedGateway();
-  const [reading, current] = await Promise.all([
-    saved.gateway ? readGatewayModels(saved.gateway, fetchImpl) : null,
-    t3?.read() ?? null,
-  ]);
-  return statusOf(saved, reading, current);
+  try {
+    const [reading, current] = await Promise.all([
+      saved.gateway ? readGatewayModels(saved.gateway, fetchImpl) : null,
+      t3?.read() ?? null,
+    ]);
+    return statusOf(saved, reading, current);
+  } catch (error) {
+    return t3Unavailable(error);
+  }
 }
 
 export type ApertureRefusal = {
@@ -315,6 +321,12 @@ export type ApertureRefusal = {
   status: 400 | 409 | 422 | 502 | 503;
   message: string;
 };
+/** T3 answers its settings only once they have loaded (a few seconds after start). */
+const t3Unavailable = (error: unknown): ApertureRefusal => ({
+  refused: true,
+  status: 503,
+  message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,
+});
 
 /** Probe, then (only if it answered) keep the URL at the user tier and provision T3 from it. */
 export async function saveApertureGateway(
@@ -343,9 +355,13 @@ export async function saveApertureGateway(
     if (!wrote.ok)
       return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
   }
-  const mutations = planAperture(gateway, reading.models, await seam.read());
-  const current = mutations.length ? await seam.apply(mutations) : await seam.read();
-  return statusOf(savedGateway(), reading, current);
+  try {
+    const mutations = planAperture(gateway, reading.models, await seam.read());
+    const current = mutations.length ? await seam.apply(mutations) : await seam.read();
+    return statusOf(savedGateway(), reading, current);
+  } catch (error) {
+    return t3Unavailable(error);
+  }
 }
 
 /**

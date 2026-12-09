@@ -460,9 +460,11 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       }
     }
-    if (declared.id === "aperture.get") return json(await apertureStatus());
-    if (declared.id === "aperture.put") {
-      const saved = await saveApertureGateway(await request.json());
+    if (declared.id === "aperture.get" || declared.id === "aperture.put") {
+      const saved =
+        declared.id === "aperture.get"
+          ? await apertureStatus()
+          : await saveApertureGateway(await request.json());
       return "refused" in saved
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);
