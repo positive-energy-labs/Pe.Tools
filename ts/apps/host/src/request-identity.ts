@@ -10,19 +10,12 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
-import { reveal } from "@pe/host-contracts/credential-read";
 import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
 import { Refused } from "@pe/host-internal/refused";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
-import { T3ContextRequest } from "@pe/mcps/server";
-import {
-  T3_CONTEXT_PATH,
-  T3_CONTEXT_SECRET_HEADER,
-  withInvocationContext,
-  type RequestPrincipal,
-} from "@pe/runtime/context";
-import { Deferred, Effect, Option, Schema } from "effect";
+import { withInvocationContext, type RequestPrincipal } from "@pe/runtime/context";
+import { Deferred, Effect, Exit, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -32,7 +25,6 @@ import {
   admitRequest,
   browserContextHeaders,
   callerOf,
-  exchangeT3Context,
   mintBrowserContext,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
@@ -42,11 +34,16 @@ import {
 } from "./control.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { loadOffItsPage, opaqueAdmitted, pageCors, pagePreflight } from "./page-identity.ts";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
 import { ResourceConnectionOwner } from "./request-services.ts";
 import { readSessionScope } from "./sdk-session.ts";
+
+export interface T3PluginAuthResult {
+  readonly authenticated: boolean;
+  readonly role?: "owner" | "client" | "guest";
+  readonly sessionKind?: string;
+}
 
 export type IdentityResult =
   | {
@@ -56,11 +53,14 @@ export type IdentityResult =
       readonly caller: Caller;
       readonly setCookie?: string;
     }
-  | { readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string } };
+  | {
+      readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string };
+      readonly status?: 401 | 403;
+    };
 
 export interface IdentityOptions {
   /** Delegated server authentication from `T3PluginHost.authenticateRequest`, when mounted as a plugin. */
-  readonly authenticateRequest?: (req: IncomingMessage) => Promise<boolean>;
+  readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   /** Where refusals are counted; the host's own receipt export when absent. */
   readonly telemetry?: ReceiptExporter;
   readonly webBuild?: string;
@@ -70,7 +70,28 @@ export interface IdentityOptions {
 }
 
 const isLoopbackPeer = (peerAddress: string | undefined) =>
-  peerAddress === undefined || ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
+  peerAddress !== undefined && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
+
+const FORWARDING_HEADERS = new Set([
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "forwarded",
+]);
+
+const hasForwardingHeaders = (headers: Readonly<Record<string, string | undefined>>) =>
+  Object.entries(headers).some(
+    ([key, value]) => value !== undefined && FORWARDING_HEADERS.has(key.toLowerCase()),
+  );
+
+const isLoopbackHost = (hostHeader: string, port: number) => {
+  const normalized = hostHeader.trim().toLowerCase();
+  return (
+    normalized === `127.0.0.1:${port}` ||
+    normalized === `[::1]:${port}` ||
+    normalized === `localhost:${port}`
+  );
+};
 
 const isUnauthenticatedPublicPath = (
   pathname: string,
@@ -133,58 +154,80 @@ export async function readRequestIdentity(
   const host = headers.host ?? "";
   const permission = requestPermission(pathname, method);
   const origin = headers.origin;
-  const refuse = (code: AdmissionRefusalCode, detail: string): IdentityResult => ({
+  const refuse = (
+    code: AdmissionRefusalCode,
+    detail: string,
+    status: 401 | 403 = 403,
+  ): IdentityResult => ({
     refusal: { code, detail },
+    ...(status !== 403 ? { status } : {}),
   });
-  const { browser, navigation, staticResource } = browserFetch(headers, pathname, method);
-  const browserWebBuild = headers["x-pe-web-build"];
-  if (
-    options.webBuild &&
-    browser &&
-    !navigation &&
-    !staticResource &&
-    method !== "GET" &&
-    method !== "HEAD" &&
-    method !== "OPTIONS" &&
-    browserWebBuild !== undefined &&
-    browserWebBuild !== options.webBuild
-  )
-    return refuse(
-      "context.missing",
-      "Web bundle build does not match the running host; reload required.",
-    );
-  if (
-    browser &&
-    !navigation &&
-    !staticResource &&
-    expectedService === undefined &&
-    queryServices.length === 0
-  )
-    return refuse(
-      "runtime.owner-missing",
-      "Browser API requests require their original runtime service identity.",
-    );
 
   const localPeer = isLoopbackPeer(peerAddress);
-  const canonicalLoopback = localPeer && host === `127.0.0.1:${options.port()}`;
+  const forwarded = hasForwardingHeaders(headers);
+  const directLoopback = localPeer && !forwarded && isLoopbackHost(host, options.port());
 
-  // Delegate authentication to T3PluginHost when mounted as a plugin, except for local-only
-  // service-token endpoints and fast public paths (/host/status, /find, static assets).
-  let hostAuthenticated = false;
-  if (
-    options.authenticateRequest &&
-    rawRequest &&
-    !isUnauthenticatedPublicPath(pathname, method, serviceAuthorized)
-  ) {
-    hostAuthenticated = await options.authenticateRequest(rawRequest);
-    if (!hostAuthenticated)
-      return refuse("identity.host", "Request was not authenticated by the host server.");
-  }
+  const { browser, navigation, staticResource } = browserFetch(headers, pathname, method);
+  const browserWebBuild = headers["x-pe-web-build"];
+  const checkBrowserAdmission = (): IdentityResult | null => {
+    if (
+      options.webBuild &&
+      browser &&
+      !navigation &&
+      !staticResource &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      method !== "OPTIONS" &&
+      browserWebBuild !== undefined &&
+      browserWebBuild !== options.webBuild
+    )
+      return refuse(
+        "context.missing",
+        "Web bundle build does not match the running host; reload required.",
+      );
+    if (
+      browser &&
+      !navigation &&
+      !staticResource &&
+      expectedService === undefined &&
+      queryServices.length === 0
+    )
+      return refuse(
+        "runtime.owner-missing",
+        "Browser API requests require their original runtime service identity.",
+      );
+    return null;
+  };
 
+  // Delegate authentication to T3PluginHost:
+  // - Remote or forwarded requests (including any forwarding header on loopback) ALWAYS require
+  //   `authenticated: true` AND `role: "owner"` — even on public fast paths (/find, /host/status,
+  //   /pages/*, /assets/*). Remote callers are NEVER promoted to `principal: { kind: "local" }`.
+  // - Direct loopback requests (127.0.0.1 / ::1, zero forwarding headers, valid loopback Host)
+  //   allow local Pe.App / CLI / MCP callbacks without a T3 browser cookie, while still refusing
+  //   any authenticated non-owner (e.g. Guest Share) session presented over loopback.
   let result: IdentityResult;
-  if (canonicalLoopback) {
+  if (directLoopback) {
+    const browserRefusal = checkBrowserAdmission();
+    if (browserRefusal) return browserRefusal;
+    if (
+      options.authenticateRequest &&
+      rawRequest &&
+      !isUnauthenticatedPublicPath(pathname, method, serviceAuthorized)
+    ) {
+      let auth: T3PluginAuthResult | null = null;
+      try {
+        auth = await options.authenticateRequest(rawRequest);
+      } catch {
+        auth = null;
+      }
+      if (auth?.authenticated && auth.role !== "owner")
+        return refuse("identity.host", "Host owner role is required for Pe access.", 403);
+    }
+    const normalizedHost = host.trim().toLowerCase();
     result =
       origin !== undefined &&
+      origin !== `http://${normalizedHost}` &&
       origin !== `http://127.0.0.1:${options.port()}` &&
       origin !== options.frontendOrigin &&
       !opaqueAdmitted(headers, path, method)
@@ -194,9 +237,33 @@ export async function readRequestIdentity(
             headers: origin ? { origin } : {},
             caller: { kind: "anonymous" },
           };
-  } else if (hostAuthenticated) {
+  } else if (options.authenticateRequest) {
+    if (!rawRequest)
+      return refuse(
+        "identity.host",
+        "Request cannot be authenticated without an underlying transport request.",
+        401,
+      );
+    let auth: T3PluginAuthResult;
+    try {
+      auth = await options.authenticateRequest(rawRequest);
+    } catch {
+      return refuse("identity.host", "Request authentication failed.", 401);
+    }
+    if (!auth.authenticated)
+      return refuse("identity.host", "Request was not authenticated by the host server.", 401);
+    if (auth.role !== "owner")
+      return refuse("identity.host", "Host owner role is required for remote Pe access.", 403);
+    const browserRefusal = checkBrowserAdmission();
+    if (browserRefusal) return browserRefusal;
+    const remoteAuthority =
+      headers["x-forwarded-host"]?.split(",")[0]?.trim() || host || peerAddress || "remote";
     result = {
-      principal: { kind: "local" },
+      principal: {
+        kind: "tailnet",
+        login: auth.sessionKind ? `owner:${auth.sessionKind}` : "owner",
+        authority: remoteAuthority,
+      },
       headers: origin ? { origin } : {},
       caller: { kind: "anonymous" },
     };
@@ -204,31 +271,31 @@ export async function readRequestIdentity(
     result = refuse(
       "identity.host",
       localPeer
-        ? "Host is not the canonical loopback authority."
+        ? forwarded
+          ? "Forwarded requests are not admitted without host authentication."
+          : "Host is not the canonical loopback authority."
         : "A network peer is never admitted.",
+      403,
     );
   }
 
   if ("refusal" in result) return result;
 
-  if (!canonicalLoopback) {
+  if (!directLoopback) {
     if (
       pathname === "/admin/shutdown" ||
       pathname === "/admin/window" ||
       pathname.startsWith("/admin/") ||
-      (method === "POST" && pathname === T3_CONTEXT_PATH) ||
       matchPeRoute(method, pathname)?.route.localOnly
     )
       return refuse(
         "identity.local-only",
         "This control is available only on the local loopback authority.",
       );
-  } else if (method === "POST" && pathname === T3_CONTEXT_PATH && browser) {
-    return refuse("identity.local-only", "The T3 context exchange admits local MCP processes.");
   }
 
   const minted =
-    serviceAuthorized && canonicalLoopback
+    serviceAuthorized && directLoopback
       ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
       : callerOf(result.principal, headers);
   const offPage = "caller" in minted ? loadOffItsPage(minted.caller, pathname) : null;
@@ -270,7 +337,7 @@ export async function readRequestIdentity(
   // or link reads the page as the anonymous caller it arrived as.
   const ownNavigation =
     navigation && ["same-origin", "none", undefined].includes(headers["sec-fetch-site"]);
-  if (canonicalLoopback && ownNavigation && !pathname.startsWith("/pages"))
+  if (directLoopback && ownNavigation && !pathname.startsWith("/pages"))
     result = { ...result, setCookie: mintBrowserContext(result.principal, headers) };
   return result;
 }
@@ -282,8 +349,7 @@ function requestPermission(path: string, method: string): RoutePermission {
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, path);
   if (declared) return declared.route.permission;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
-  if (path === "/mcp" || path === "/pe/mcp" || (method === "POST" && path === T3_CONTEXT_PATH))
-    return "mcp";
+  if (path === "/mcp" || path === "/pe/mcp") return "mcp";
   if (path === "/admin/shutdown" || path === "/admin/window") return "service";
   if (method === "POST" && (path === "/host/update" || path === "/host/update/automatic"))
     return "admin";
@@ -341,12 +407,36 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         if (request.method === "POST" && ["/admin/shutdown", "/admin/window"].includes(path)) {
           const lifecycle = yield* Effect.serviceOption(HostLifecycle);
           if (lifecycle._tag === "Some") {
-            const handle = yield* Deferred.await(lifecycle.value.handle);
-            const body = yield* Effect.orElseSucceed(request.json, () => null);
-            serviceAuthorized = authorizeShutdownFor(handle)(request.headers, body);
+            // Never await the claim handle here (L5): if /admin/shutdown arrives before
+            // onListening or after a failed claim, polling resolves immediately without hanging.
+            const polled = yield* Deferred.poll(lifecycle.value.handle);
+            if (polled._tag === "Some") {
+              const handleExit = yield* Effect.exit(polled.value);
+              if (Exit.isSuccess(handleExit)) {
+                const body = yield* Effect.orElseSucceed(request.json, () => null);
+                serviceAuthorized = authorizeShutdownFor(handleExit.value)(request.headers, body);
+              } else if (
+                path === "/admin/shutdown" &&
+                lifecycle.value.requestShutdown &&
+                request.headers.origin === undefined &&
+                request.headers["sec-fetch-site"] === undefined
+              ) {
+                serviceAuthorized = true;
+              }
+            } else if (
+              path === "/admin/shutdown" &&
+              lifecycle.value.requestShutdown &&
+              request.headers.origin === undefined &&
+              request.headers["sec-fetch-site"] === undefined
+            ) {
+              serviceAuthorized = true;
+            }
           }
         }
         const frontendOrigin = yield* options.frontendOrigin;
+        const rawReq = rawNodeRequest(request);
+        const peerAddress =
+          Option.getOrUndefined(request.remoteAddress) ?? rawReq?.socket?.remoteAddress;
         const identity = yield* Effect.promise(() =>
           readRequestIdentity(
             request.headers,
@@ -354,65 +444,21 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
             { ...options, frontendOrigin },
             request.method,
             serviceAuthorized,
-            Option.getOrUndefined(request.remoteAddress),
-            rawNodeRequest(request),
+            peerAddress,
+            rawReq,
           ),
         );
         if ("refusal" in identity) {
           countRefusal(options.telemetry, identity.refusal.code);
-          return HttpServerResponse.jsonUnsafe(identity, {
-            status: 403,
-            headers: {
-              [REFUSAL_HEADER]: identity.refusal.code,
-              ...(options.webBuild ? { "x-pe-web-build": options.webBuild } : {}),
-              // A Page reads its own refusal across its opaque origin; the body grants nothing.
-              ...(request.headers.origin === OPAQUE_ORIGIN ? pageCors : {}),
-            },
-          });
-        }
-        if (request.method === "POST" && path === T3_CONTEXT_PATH) {
-          const body = yield* request.json.pipe(
-            Effect.flatMap(
-              Schema.decodeUnknownEffect(T3ContextRequest, { onExcessProperty: "error" }),
-            ),
-            Effect.result,
-          );
-          if (body._tag === "Failure")
-            return HttpServerResponse.jsonUnsafe(
-              { message: "Invalid T3 call identity." },
-              { status: 400 },
-            );
-          const exchange = yield* exchangeT3Context(
-            request.headers[T3_CONTEXT_SECRET_HEADER] ?? "",
-            body.success,
-          ).pipe(Effect.result);
-          if (exchange._tag === "Failure") {
-            const { code, detail } = exchange.failure;
-            if (code === "t3.disabled")
-              return HttpServerResponse.empty({ status: 404, headers: { [REFUSAL_HEADER]: code } });
-            countRefusal(options.telemetry, code);
-            return HttpServerResponse.jsonUnsafe(
-              { refusal: { code, detail } },
-              {
-                status: code === "context.unknown" ? 403 : 409,
-                headers: { [REFUSAL_HEADER]: code },
-              },
-            );
-          }
-          const evidence = body.success;
-          if (options.telemetry && "toolName" in evidence && evidence.toolName) {
-            const bound = callerOf(identity.principal, {
-              [HOST_CONTEXT_HEADER]: reveal(exchange.success.context),
-            });
-            if ("caller" in bound)
-              recordBoundMcpCall(options.telemetry, bound.caller, evidence.toolName);
-          }
           return HttpServerResponse.jsonUnsafe(
-            { context: reveal(exchange.success.context) },
+            { refusal: identity.refusal },
             {
+              status: identity.status ?? 403,
               headers: {
-                "cache-control": "no-store",
+                [REFUSAL_HEADER]: identity.refusal.code,
                 ...(options.webBuild ? { "x-pe-web-build": options.webBuild } : {}),
+                // A Page reads its own refusal across its opaque origin; the body grants nothing.
+                ...(request.headers.origin === OPAQUE_ORIGIN ? pageCors : {}),
               },
             },
           );

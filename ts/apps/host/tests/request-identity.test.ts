@@ -6,7 +6,7 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect, test } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
-import { requestIdentityLayer } from "../src/request-identity.ts";
+import { readRequestIdentity, requestIdentityLayer } from "../src/request-identity.ts";
 import { invocationContext } from "@pe/runtime/context";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
@@ -20,65 +20,66 @@ import { admitNativeCaller } from "../src/native-read-policy.ts";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
-test("the running web build gates browser POSTs and is announced on admitted responses", async () => {
-  const host = "127.0.0.1:5274";
-  const origin = `http://${host}`;
-  const identity = requestIdentityLayer({
-    port: () => 5274,
-    frontendOrigin: Effect.succeed(undefined),
-    webBuild: "current",
-  });
-  const web = HttpRouter.toWebHandler(
-    Layer.mergeAll(
+effectTest("the running web build gates browser POSTs and is announced on admitted responses", () =>
+  Effect.gen(function* () {
+    const server = createServer();
+    yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()));
+    const port = () => (server.address() as import("node:net").AddressInfo).port;
+    const identity = requestIdentityLayer({
+      port,
+      frontendOrigin: Effect.succeed(undefined),
+      webBuild: "current",
+    });
+    const routes = Layer.mergeAll(
       HttpRouter.add("GET", "/", HttpServerResponse.html("Pe.Tools")),
       HttpRouter.add("POST", "/test", HttpServerResponse.text("accepted")),
-    ).pipe(Layer.provide(identity)),
-  );
-  try {
-    const navigation = await web.handler(
-      new Request(origin, {
+    );
+    yield* Layer.build(
+      HttpRouter.serve(routes.pipe(Layer.provide(identity))).pipe(
+        Layer.provide(NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 })),
+      ),
+    );
+    yield* Effect.promise(async () => {
+      const origin = `http://127.0.0.1:${port()}`;
+      const navigation = await fetch(origin, {
         headers: {
-          host,
           accept: "text/html",
           "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
           "sec-fetch-site": "none",
           "x-pe-web-build": "old",
         },
-      }),
-    );
-    expect(navigation.status).toBe(200);
-    expect(navigation.headers.get("x-pe-web-build")).toBe("current");
-    const cookie = navigation.headers.get("set-cookie")!.split(";")[0]!;
-    const post = (build: string) =>
-      web.handler(
-        new Request(`${origin}/test`, {
+      });
+      expect(navigation.status).toBe(200);
+      expect(navigation.headers.get("x-pe-web-build")).toBe("current");
+      const cookie = navigation.headers.get("set-cookie")!.split(";")[0]!;
+      await navigation.body?.cancel();
+      const post = (build: string) =>
+        fetch(`${origin}/test`, {
           method: "POST",
           headers: {
-            host,
             origin,
             cookie,
             referer: origin,
             [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
             "x-pe-web-build": build,
           },
-        }),
-      );
-    const stale = await post("old");
-    expect(stale.status).toBe(403);
-    expect(stale.headers.get("x-pe-web-build")).toBe("current");
-    expect(await stale.json()).toEqual({
-      refusal: {
-        code: "context.missing",
-        detail: "Web bundle build does not match the running host; reload required.",
-      },
+        });
+      const stale = await post("old");
+      expect(stale.status).toBe(403);
+      expect(stale.headers.get("x-pe-web-build")).toBe("current");
+      expect(await stale.json()).toEqual({
+        refusal: {
+          code: "context.missing",
+          detail: "Web bundle build does not match the running host; reload required.",
+        },
+      });
+      const current = await post("current");
+      expect(current.status).toBe(200);
+      expect(current.headers.get("x-pe-web-build")).toBe("current");
     });
-    const current = await post("current");
-    expect(current.status).toBe(200);
-    expect(current.headers.get("x-pe-web-build")).toBe("current");
-  } finally {
-    await web.dispose();
-  }
-});
+  }),
+);
 
 effectTest("EventSource query ownership carries its minted human into native admission", () =>
   Effect.gen(function* () {
@@ -323,3 +324,17 @@ effectTest("admitted request identity is immutable and independent across suspen
     expect(Object.isFrozen(one.ownership.policy)).toBe(true);
   }),
 );
+
+test("L3: missing peer remoteAddress fails closed and is never treated as loopback", async () => {
+  const result = await readRequestIdentity(
+    { host: "127.0.0.1:5180" },
+    "/host/status",
+    { port: () => 5180, frontendOrigin: undefined },
+    "GET",
+    false,
+    undefined,
+  );
+  expect(result).toMatchObject({
+    refusal: { code: "identity.host" },
+  });
+});

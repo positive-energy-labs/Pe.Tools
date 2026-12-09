@@ -1,13 +1,18 @@
 import { dirname, join } from "node:path";
 import { spawnHostChild } from "@pe/host-internal/host-child";
+import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/pe-service";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { trayOwnerArguments } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "./host-ownership.ts";
 
 export function trayExecutable() {
-  if (hostOwnership.lane === "installed")
-    return join(dirname(hostOwnership.executablePath), "tray", "Pe.Host.Tray.exe");
+  if (hostOwnership.lane === "installed") {
+    const hostDirectory = hostOwnership.installedRoot
+      ? dirname(join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:host"]))
+      : dirname(hostOwnership.executablePath);
+    return join(hostDirectory, "tray", "Pe.Host.Tray.exe");
+  }
   if (!hostOwnership.sourceRoot) throw Error("The native tray needs the Host checkout.");
   return join(
     hostOwnership.sourceRoot,

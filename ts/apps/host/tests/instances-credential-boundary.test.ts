@@ -12,7 +12,14 @@ const headers = { host: "127.0.0.1:5180", "x-pe-origin": "human" };
 const target = { kind: "sdk-session", selection: { pid: 4242 } } as const;
 
 test("Instances actions require a Host-minted caller even on loopback", async () => {
-  const anonymous = await readRequestIdentity(headers, "/actions", options);
+  const anonymous = await readRequestIdentity(
+    headers,
+    "/actions",
+    options,
+    "GET",
+    false,
+    "127.0.0.1",
+  );
   if (!("caller" in anonymous)) throw new Error("Expected an anonymous loopback caller");
   expect(anonymous.caller).toEqual({ kind: "anonymous" });
   expect(() => admitCrossing(anonymous.caller, target, "/actions")).toThrow(
@@ -22,14 +29,23 @@ test("Instances actions require a Host-minted caller even on loopback", async ()
   const token = mintContext({ kind: "human", via: "cli" });
   const credential = { ...headers, [HOST_CONTEXT_HEADER]: reveal(token) };
   try {
-    const identity = await readRequestIdentity(credential, "/actions", options);
+    const identity = await readRequestIdentity(
+      credential,
+      "/actions",
+      options,
+      "GET",
+      false,
+      "127.0.0.1",
+    );
     if (!("caller" in identity)) throw new Error("Expected the terminal caller");
     expect(identity.caller).toEqual({ kind: "human", via: "cli" });
     expect(admitCrossing(identity.caller, target, "/actions")).toEqual({ kind: "human" });
   } finally {
     retireContext(token);
   }
-  expect(await readRequestIdentity(credential, "/actions", options)).toMatchObject({
+  expect(
+    await readRequestIdentity(credential, "/actions", options, "GET", false, "127.0.0.1"),
+  ).toMatchObject({
     refusal: { code: "context.unknown" },
   });
 });

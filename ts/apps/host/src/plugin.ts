@@ -17,22 +17,27 @@ import { hostInputs, openJournal } from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { ActionJournalService } from "./receipt-services.ts";
+import type { T3PluginAuthResult } from "./request-identity.ts";
 import { logHttpResponse } from "./request-log.ts";
+
+export type { T3PluginAuthResult } from "./request-identity.ts";
 
 /**
  * Frozen single-server plugin contract shared verbatim with the T3 host server.
  * Pe registers explicit prefix HTTP and WS handlers, delegates authentication through
  * `authenticateRequest`, writes the `schemaVersion 3` service receipt on `onListening`,
- * and cleanly closes `pe.db`, `cache.db`, bridge, and MCP sessions on `onShutdown`.
+ * cleanly closes `pe.db`, `cache.db`, bridge, and MCP sessions on `onShutdown`, and can
+ * ask the outer server to shut down via `requestShutdown` on `/admin/shutdown` or claim refusal.
  */
 export interface T3PluginHost {
   registerHttpHandler: (handler: (req: IncomingMessage, res: ServerResponse) => boolean) => void;
   registerWsUpgrade: (
     handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
   ) => void;
-  authenticateRequest: (req: IncomingMessage) => Promise<boolean>;
+  authenticateRequest: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   onListening: (cb: (info: { host: string; port: number }) => void) => void;
   onShutdown: (cb: () => void | Promise<void>) => void;
+  requestShutdown: () => void;
 }
 
 const PE_HTTP_EXACT_PATHS = new Set([
@@ -141,8 +146,24 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
   let activePort = (req?: IncomingMessage) => boundPort || req?.socket.localPort || 0;
   let claimPromise: Promise<void> | undefined;
   let closed = false;
+  let shutdownPromise: Promise<void> | undefined;
 
   const peDbPath = join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db");
+
+  const shutdownPlugin = (options?: { awaitClaim?: boolean }): Promise<void> => {
+    closed = true;
+    if (!shutdownPromise) {
+      shutdownPromise = (async () => {
+        if (options?.awaitClaim && claimPromise) await claimPromise.catch(() => {});
+        // effect-edge: process-main
+        await Effect.runPromise(Scope.close(pluginScope, Exit.void)).catch((error) => {
+          console.error("pe-plugin: scope close failed", error);
+        });
+        closeSharedPeDb(peDbPath);
+      })();
+    }
+    return shutdownPromise;
+  };
 
   const boot = Effect.gen(function* () {
     const stamps = admittedReceiptStamps();
@@ -169,6 +190,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
         hostOwnership.lane === "installed"
           ? (claimed) => startInstalledTray(claimed, false)
           : undefined,
+      requestShutdown: () => host.requestShutdown(),
     };
 
     const { routes, services } = makePeAppLayer(
@@ -232,11 +254,25 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     return { requestHandler, upgradeHandler, lifecycle, serviceLayer };
   }).pipe(Scope.provide(pluginScope));
 
-  // effect-edge: process-main
-  const runtime = await Effect.runPromise(boot);
+  const runBoot = () =>
+    // effect-edge: process-main
+    Effect.runPromise(boot);
+  let runtime: Awaited<ReturnType<typeof runBoot>>;
+  try {
+    runtime = await runBoot();
+  } catch (error) {
+    // Ensure partial boot never leaks SQLite handles (pe.db / cache.db) on Windows (L1).
+    await shutdownPlugin({ awaitClaim: false });
+    throw error;
+  }
 
   host.registerHttpHandler((req, res) => {
-    if (closed || !claimsPeHttpPath(req.url)) return false;
+    if (!claimsPeHttpPath(req.url)) return false;
+    if (closed) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Pe host plugin is shutting down." }));
+      return true;
+    }
     if (!boundPort && req.socket.localPort) {
       const detected = req.socket.localPort;
       activePort = () => boundPort || detected;
@@ -246,7 +282,13 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
   });
 
   host.registerWsUpgrade((req, socket, head) => {
-    if (closed || !claimsPeWsPath(req.url)) return false;
+    if (!claimsPeWsPath(req.url)) return false;
+    if (closed) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n", () => {
+        socket.destroy();
+      });
+      return true;
+    }
     if (!boundPort && req.socket.localPort) {
       const detected = req.socket.localPort;
       activePort = () => boundPort || detected;
@@ -267,17 +309,19 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
       Effect.asVoid,
     );
     // effect-edge: process-main
-    claimPromise = Effect.runPromise(claim).catch((error) => {
+    claimPromise = Effect.runPromise(claim).catch(async (error) => {
       console.error("pe-plugin: service claim failed", error);
+      // Never allow two hosts to serve one lane: stop accepting Pe requests immediately,
+      // release scopes + pe.db/cache.db, and request outer server shutdown (S2).
+      closed = true;
+      // effect-edge: process-main
+      await Effect.runPromise(Deferred.die(runtime.lifecycle.handle, error)).catch(() => {});
+      await shutdownPlugin({ awaitClaim: false });
+      host.requestShutdown();
     });
   });
 
   host.onShutdown(async () => {
-    if (closed) return;
-    closed = true;
-    if (claimPromise) await claimPromise.catch(() => {});
-    // effect-edge: process-main
-    await Effect.runPromise(Scope.close(pluginScope, Exit.void));
-    closeSharedPeDb(peDbPath);
+    await shutdownPlugin({ awaitClaim: true });
   });
 }

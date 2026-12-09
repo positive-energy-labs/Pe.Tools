@@ -55,7 +55,7 @@ import { nativeViews } from "./page-native-view.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
-import { requestIdentityLayer } from "./request-identity.ts";
+import { requestIdentityLayer, type T3PluginAuthResult } from "./request-identity.ts";
 import { logHttpResponse } from "./request-log.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { RunRegistry } from "./run-registry.ts";
@@ -297,7 +297,7 @@ export interface HttpLiveOptions {
   /** Injected listener for socket lifecycle tests. */
   readonly nodeServer?: Server;
   /** Delegated auth callback from `T3PluginHost.authenticateRequest` when mounted as a plugin. */
-  readonly authenticateRequest?: (req: IncomingMessage) => Promise<boolean>;
+  readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   /** Browser origin of the separately owned dev frontend. API requests stay here. */
   readonly webUrl?: Deferred.Deferred<string>;
   /** Boot-scoped shutdown latch + service token, injected by the launch root. */

@@ -105,7 +105,18 @@ function* hostPeRoutes(
   bindPackageLifecycle(content.lifecycle);
   // The workspace's admissions are built before the HTTP mount. Static routes use their contracts.
   const admittedRoutes: AdmittedRoutes = () => hostWork?.workspace.admittedRoutes() ?? [];
-  const pointers = openThreadPointers(hostState(), (id) => id.length > 0);
+  // Thread lifecycle and canonical thread IDs are owned externally by T3 (`t3.db`), so Pe does not
+  // maintain a shadow thread registry here; validate only a bounded, safe non-empty thread ID.
+  const pointers = openThreadPointers(
+    hostState(),
+    (id) =>
+      id.length > 0 &&
+      id.length <= 256 &&
+      !/[\0\r\n/\\]/.test(id) &&
+      id !== "__proto__" &&
+      id !== "constructor" &&
+      id !== "prototype",
+  );
   hostWork?.pointers?.bind(pointers);
   const navigationSources: NavigationSources = {
     contexts: () => [],

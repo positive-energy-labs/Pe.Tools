@@ -286,18 +286,17 @@ dotnet run --project .\build\Build.csproj -c Release -- pack all
 
 `pack` with no explicit target is equivalent to `pack all`. `pack pea` builds only the installed Pea payload package so it can be proved without compiling Revit add-ins or creating an MSI. `pack installer` also creates the Pea payload because the MSI embeds it.
 
-`pack installer` stages the pinned stable T3 Windows x64 release as the `t3` payload in
-[`product.payloads.json`](../product.payloads.json). The stage script checks the ZIP against
-both the published `SHA256SUMS` and Pe's pinned SHA-256, checks the executable version and
-hash, and keeps the runtime files and T3 license beside `t3.exe`. The workspace install
-runs the same staging command for source hosts. To stage an existing checkout after a pin changes, run
-`node ts/apps/host/scripts/stage-t3.mjs` from the repo root.
+`pack installer` packages the single-server `Pe.Host.exe` (`t3-pe`) together with the bundled
+`@pe/host` server plugin (`pe-plugin.mjs`, built via `pnpm --dir ts --filter @pe/host build:plugin`).
+T3 loads `pe-plugin.mjs` in-process over the frozen `T3PluginHost` contract: Pe registers explicit
+HTTP prefixes and `WS /pe/bridge`, delegates remote authentication to `authenticateRequest` (owner
+role required for remote/forwarded traffic; direct loopback callbacks work for local Pe.App/CLI/MCP),
+writes the `schemaVersion 3` service receipt on `onListening`, and closes `pe.db`, `cache.db`, the
+Revit bridge, and MCP sessions cleanly on `onShutdown` or `requestShutdown`.
 
-The installed host starts `bin/t3/t3.exe` directly. The source host starts the verified
-executable from the manifest's staging directory. T3 startup has no launcher download or
-external Node dependency. The host uses T3's service IPC stop on Windows and reserves the
-fallback process-tree kill for a timeout. Pe's T3 bearer omits the update scope, and the host
-rejects service update handoffs so the installer controls the executable version.
+There is no separate T3 sidecar executable or staging script (`bin/t3/t3.exe` / `stage-t3.mjs` are
+retired). `Pe.Host.Tray.exe` attaches to the single server's service receipt and uses
+`POST /admin/shutdown` to request graceful process exit and update handoff.
 
 Package outputs:
 

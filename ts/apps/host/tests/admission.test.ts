@@ -21,7 +21,9 @@ test.each(
   ),
 )("access-041/085: anonymous declared write %s is refused before routing", async (_id, route) => {
   const path = route.path.replace(/:[\w]+/g, "fixture");
-  expect(await readRequestIdentity(local, path, options, route.method)).toMatchObject({
+  expect(
+    await readRequestIdentity(local, path, options, route.method, false, "127.0.0.1"),
+  ).toMatchObject({
     refusal: { code: "context.missing" },
   });
 });
@@ -34,7 +36,9 @@ test.each(
   "anonymous declared read %s retains read admission regardless of HTTP method",
   async (_id, route) => {
     const path = route.path.replace(/:[\w]+/g, "fixture");
-    expect(await readRequestIdentity(local, path, options, route.method)).toMatchObject({
+    expect(
+      await readRequestIdentity(local, path, options, route.method, false, "127.0.0.1"),
+    ).toMatchObject({
       caller: { kind: "anonymous" },
     });
   },

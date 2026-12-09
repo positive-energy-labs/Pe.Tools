@@ -6,7 +6,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Clock, Context, Deferred, Effect, Layer, Schedule } from "effect";
+import { Clock, Context, Deferred, Effect, Exit, Layer, Schedule } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
@@ -303,6 +303,8 @@ export class HostLifecycle extends Context.Service<
      */
     readonly onClaimRefused?: (reason: string, claim: ClaimTelemetry) => Promise<void>;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
+    /** When mounted inside T3 (`T3PluginHost`), asks the outer host server process to shut down. */
+    readonly requestShutdown?: () => void;
   }
 >()("pe/HostLifecycle") {}
 
@@ -531,9 +533,14 @@ export const adminShutdownRoute = HttpRouter.add(
     return Effect.gen(function* () {
       if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-      const { latch } = yield* HostLifecycle;
+      const { latch, requestShutdown } = yield* HostLifecycle;
 
-      yield* Effect.forkDetach(Deferred.succeed(latch, undefined));
+      yield* Effect.forkDetach(
+        Deferred.succeed(latch, undefined).pipe(
+          Effect.andThen(Effect.yieldNow),
+          Effect.andThen(Effect.sync(() => requestShutdown?.())),
+        ),
+      );
       return yield* Response.json({ shuttingDown: true, lane: hostOwnership.lane });
     });
   },
@@ -579,7 +586,13 @@ export const adminWindowRoute = HttpRouter.add(
     return Effect.gen(function* () {
       if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-      const handle = yield* Deferred.await((yield* HostLifecycle).handle);
+      const polled = yield* Deferred.poll((yield* HostLifecycle).handle);
+      if (polled._tag === "None")
+        return yield* Response.json({ error: "Host service claim is not ready." }, { status: 503 });
+      const handleExit = yield* Effect.exit(polled.value);
+      if (!Exit.isSuccess(handleExit))
+        return yield* Response.json({ error: "Host service claim failed." }, { status: 503 });
+      const handle = handleExit.value;
       const opened = yield* Effect.tryPromise(() => openWindow(handle.serviceFile.port)).pipe(
         Effect.map(() => true),
         Effect.catch(() => Effect.succeed(false)),
