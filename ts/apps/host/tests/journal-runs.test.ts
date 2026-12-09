@@ -1,4 +1,4 @@
-import { ObservationFiles } from "@pe/host-internal/observation-files";
+import { CacheReadings } from "@pe/host-internal/sqlite";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { detachedBridge, testRegistry, journalAt, testOffer } from "./effect-test.ts";
@@ -51,7 +51,7 @@ async function files() {
   runs.register(run);
   bindControl({ runs, acquired: () => null });
   const bridge = detachedBridge();
-  const captures = new ObservationFiles(
+  const captures = new CacheReadings(
     stateFixture(join(dir, "captures")),
     join(dir, "aps.json"),
     () => new Date().toISOString(),

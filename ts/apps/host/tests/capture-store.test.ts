@@ -8,7 +8,7 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { address, bindWork } from "@pe/agent-contracts";
-import { CaptureStore, CaptureStoreClosed } from "../src/observation-store.ts";
+import { CaptureStore, CaptureStoreClosed } from "@pe/host-internal/sqlite";
 import { effectTest } from "./effect-test.ts";
 
 const document = fixtureDocumentKey("s/o");
@@ -74,10 +74,16 @@ effectTest(
       yield* Scope.close(store.scope, Exit.void);
       expect(published).toBe(true); // admitted before close: joined, not left to land afterwards
       yield* Effect.promise(() => racing);
-      const files = yield* Effect.promise(() => readdir(join(directory, "families")));
+      const blobs = yield* Effect.promise(() =>
+        readdir(join(directory, "blobs", "sha256"), { recursive: true }),
+      );
       yield* Effect.promise(() =>
         expect(store.captures.saveFamilies(reading)).rejects.toBeInstanceOf(CaptureStoreClosed),
       );
-      expect(yield* Effect.promise(() => readdir(join(directory, "families")))).toEqual(files);
+      expect(
+        yield* Effect.promise(() =>
+          readdir(join(directory, "blobs", "sha256"), { recursive: true }),
+        ),
+      ).toEqual(blobs);
     }),
 );

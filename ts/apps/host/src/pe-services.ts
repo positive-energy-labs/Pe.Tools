@@ -2,7 +2,7 @@ import type { AdmittedRoutes, Receipt } from "@pe/agent-contracts";
 import { discoveryMachine, readingKey, routeAddress } from "@pe/agent-contracts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { stateScope } from "@pe/host-contracts/service-identity";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
@@ -77,7 +77,7 @@ function* hostPeRoutes(
   update: UpdateReader["Service"] = makeInstalledUpdateReader(),
   share?: MachineShareAdapter,
   hostWork?: HostWork,
-  captures?: ObservationFiles,
+  captures?: CacheReadings,
   telemetry: ReceiptExporter = missingTelemetry(),
   engine?: Pick<
     SessionEnginePort,

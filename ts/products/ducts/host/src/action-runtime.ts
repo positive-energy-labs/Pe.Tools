@@ -27,7 +27,7 @@ import {
   type CommandContext,
 } from "@pe/host-internal/command-executor";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import { retainedReadings } from "@pe/host-internal/retained-readings";
+import { retainedReadings } from "@pe/host-internal/sqlite";
 import type { RunPods } from "@pe/host-internal/pod-runner";
 import type { DocumentActTarget, DocumentKey, NativeProcess } from "@pe/agent-contracts";
 import type { HomeFiles } from "@pe/host-internal/home-files";

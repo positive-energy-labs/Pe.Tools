@@ -6,6 +6,7 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
  * inventory keep exactly what their live owner answered, replay it without any live owner, and
  * refuse a miss, another ref, an ambiguity, a full bundle or an older format.
  */
+import { openCacheDbSync } from "@pe/host-internal/sqlite";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -56,11 +57,14 @@ const liveFiles = Layer.succeed(HomeFiles, {
 effectTest("S5: replay the frozen base catalog scope without recapturing", () =>
   Effect.gen(function* () {
     // Frozen with the base adapter's literal scope and output version, independently of catalogsFor.
-    const open = yield* openRecordingReader(
-      fileURLToPath(new URL("./fixtures/catalog-scope-990bbfd9/", import.meta.url)),
-      { build: "990bbfd9", catalog: "legacy-catalog-fixture" },
-      bounds,
+    const dir = yield* bundle;
+    const legacyId = { build: "990bbfd9", catalog: "legacy-catalog-fixture" };
+    const writer = yield* openRecordingWriter(stateFixture(dir), legacyId, bounds);
+    yield* writer.append(
+      { input: { kind: "files", file: "duct-catalogs" }, scope: "{}", outputVersion: "build" },
+      { kind: "observed", value: catalogs },
     );
+    const open = yield* openRecordingReader(dir, legacyId, bounds);
     const files = yield* service(HomeFiles, HomeFiles.recorded(open));
     expect(yield* files.home("home-file:Catalogs", undefined)).toEqual(catalogs);
     expect(yield* files.home("home-file:Catalogs", null)).toEqual(catalogs);
@@ -87,8 +91,14 @@ effectTest("format 1 and 2 bundles are never migrated: readers refuse, writers s
     expect(yield* problem(reader(dir))).toBe("recording.mismatch");
     const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
     expect(writer.coverage()).toEqual([]);
-    const v2 = { version: 2, ...identity };
-    yield* Effect.promise(() => writeFile(join(dir, "manifest.json"), JSON.stringify(v2)));
+    const db = openCacheDbSync(join(dir, "cache.db"));
+    try {
+      db.raw
+        .prepare(`UPDATE reading SET metadata_json = ? WHERE id = 'recording:manifest'`)
+        .run(JSON.stringify({ version: 2, ...identity }));
+    } finally {
+      db.close();
+    }
     expect(yield* problem(reader(dir))).toBe("recording.mismatch");
   }),
 );

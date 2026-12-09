@@ -4,7 +4,7 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import { CaptureStore, type CacheReadings } from "@pe/host-internal/sqlite";
 import { hostOffer, hostState } from "../src/host-ownership.ts";
 import { HostInputContext } from "../src/input-context.ts";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -24,7 +24,6 @@ import { FamiliesReader } from "../src/families-reader.ts";
 import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
 import { RevitBridgeDetached } from "../src/bridge.ts";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
-import { CaptureStore } from "../src/observation-store.ts";
 import {
   MachineOwner,
   machineOwnerPromise,
@@ -303,7 +302,7 @@ export const machineOwner = (
  * {@link CaptureStore} for Promise tests: the live layer over `directory`, built in a scope the
  * running test closes. Two calls over one directory are two layers over the same files.
  */
-export const captureStore = (directory: string, apsCachePath?: string): ObservationFiles => {
+export const captureStore = (directory: string, apsCachePath?: string): CacheReadings => {
   return Context.get(
     testScoped(CaptureStore.layer(stateFixture(directory), apsCachePath)),
     CaptureStore,
@@ -349,7 +348,7 @@ export const testDuctFiles = () =>
   Context.get(testScoped(HomeFiles.layer(hostState().home)), HomeFiles);
 /** The offer a test hands a registry or a product body: its capture store and this machine's files. */
 export const testOffer = (
-  captures: ObservationFiles = captureStore(mkdtempSync(join(tmpdir(), "pe-offer-"))),
+  captures: CacheReadings = captureStore(mkdtempSync(join(tmpdir(), "pe-offer-"))),
   files = testDuctFiles(),
 ) => hostOffer(captures, files);
 

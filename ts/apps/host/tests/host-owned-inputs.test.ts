@@ -22,7 +22,7 @@ import { PictureCaptures, PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
+import { RetainedReadings } from "@pe/host-internal/sqlite";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import {
   openRecordingReader,

@@ -76,7 +76,7 @@ import {
   type ShareOwner,
 } from "./share.ts";
 import { staticSpaLayer } from "./static-spa.ts";
-import { CaptureStore } from "./observation-store.ts";
+import { hostCaptureStoreLayer } from "./host-ownership.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
@@ -490,7 +490,7 @@ function liveHttpLive(options: HttpLiveOptions) {
     ),
     Layer.provide(composition.provider),
     Layer.provide(RunRegistry.layer),
-    Layer.provide(CaptureStore.layer()),
+    Layer.provide(hostCaptureStoreLayer()),
     Layer.provide(builtinFileLayer()),
     Layer.provide(PictureCaptureStore.layer()),
     Layer.provide(ReceiptsLive),

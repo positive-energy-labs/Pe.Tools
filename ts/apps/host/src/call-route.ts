@@ -1,20 +1,21 @@
 import { documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
 import { recordRead } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { hostOffer } from "./host-ownership.ts";
+import { hostCaptureStoreLayer, hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
 import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
-import type { createRetainedBasis } from "@pe/host-internal/retained-basis";
 import {
+  CaptureStore,
   RETAINED_REUSED_HEADER,
   isRetainedReadFailure,
   retainedCallSubject,
   retainedReadings,
+  type CacheReadings,
+  type createRetainedBasis,
   type RetainedReadings,
   type NativeResult,
-} from "@pe/host-internal/retained-readings";
+} from "@pe/host-internal/sqlite";
 import { blobUploadSchema } from "@pe/agent-contracts";
 import { put as putBlob } from "./action-blobs.ts";
 import { captureReceiptSchema } from "@pe/agent-contracts";
@@ -126,7 +127,6 @@ import {
 } from "./settings.ts";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier } from "./tiered-settings.ts";
-import { CaptureStore } from "./observation-store.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 
 /** A door refusal: 403, named, and never dispatched. */
@@ -184,7 +184,7 @@ const recordTurnDocumentRead = (
 function callRoutes(
   operations: ActionJournal,
   aps: ReturnType<typeof makeAutodeskSignIn>,
-  captures?: ObservationFiles,
+  captures?: CacheReadings,
   actionDeps: FamilyActionDependencies &
     Partial<HostOffers> &
     InstancesActionDependencies & {
@@ -225,7 +225,7 @@ function callRoutes(
     (composition?.dispatch ?? dispatchTsOnlyOperation)(...args);
   // The injected store, else the `CaptureStore` of the layer that builds these routes (set below,
   // before any handler can run).
-  const observations = (): ObservationFiles => {
+  const observations = (): CacheReadings => {
     if (!captures) throw Error("Captures are read before the call route layer is built.");
     return captures;
   };
@@ -993,7 +993,7 @@ function callRoutes(
           // closed with this layer's scope.
           captures ??=
             Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore)) ??
-            Context.get(yield* Layer.build(CaptureStore.layer()), CaptureStore);
+            Context.get(yield* Layer.build(hostCaptureStoreLayer()), CaptureStore);
           const files = yield* HomeFiles;
           actionDeps = {
             ...actionDeps,
@@ -1195,7 +1195,7 @@ type LocalCall = {
   request: unknown;
   scope: HostSessionScope | undefined;
   bridge: RevitBridge["Service"];
-  captures: ObservationFiles;
+  captures: CacheReadings;
   caller: Caller;
   aps: ReturnType<typeof makeAutodeskSignIn>;
   pointers?: ThreadPointers;

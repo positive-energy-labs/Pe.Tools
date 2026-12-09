@@ -14,7 +14,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
-import { declareRetained, RetainedReadings } from "@pe/host-internal/retained-readings";
+import { declareRetained, RetainedReadings } from "@pe/host-internal/sqlite";
 import { retainedNativeRead } from "../src/call-route.ts";
 import { NativeReads } from "../src/native-reads.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";

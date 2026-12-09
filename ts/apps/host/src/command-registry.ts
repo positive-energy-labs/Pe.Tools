@@ -14,7 +14,7 @@ import { hostOffer } from "./host-ownership.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { recordRead } from "./read-fences.ts";
 import { readsOnly } from "./control.ts";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import type { ActionJournal } from "./action-journal.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
 import {
@@ -267,7 +267,7 @@ type CommandDependencies = FamilyActionDependencies &
     nativeRead?: HostNativeRead["Service"];
   };
 /** The offer as this host's own executors take it: the capture store whole. */
-export type Offer = ReturnType<typeof hostOffer<ObservationFiles>>;
+export type Offer = ReturnType<typeof hostOffer<CacheReadings>>;
 /** Composed once for this exact runtime. Invocation-local facts live only in bind/prepare. */
 export function commandRegistry(
   bridge: RevitBridge["Service"],

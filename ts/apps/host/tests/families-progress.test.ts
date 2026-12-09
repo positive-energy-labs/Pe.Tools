@@ -1,8 +1,7 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { captureStore } from "./effect-test.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, readdir, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vite-plus/test";
@@ -71,10 +70,11 @@ test("progress survives reconstruction, shares family blobs, and never replaces 
     expect((await captures.latestFamilies(work))?.id).toBe(complete.id);
     expect((await captureStore(dir).displayedFamilies(work))?.id).toBe(cancelled.id);
     expect(await captures.familiesReadings()).toHaveLength(1);
-    expect(await readdir(join(dir, "families", "records"))).toHaveLength(1);
+    const firstParts = await captures.familiesParts(first.id);
     const parts = await captures.familiesParts(cancelled.id);
     expect(parts.reading.result.families).toEqual([]);
     expect(parts.records).toHaveLength(1);
+    expect(firstParts.records).toEqual(parts.records);
     expect(JSON.parse((await captures.familyRecord(parts.records![0]!)).toString())).toEqual(
       family,
     );

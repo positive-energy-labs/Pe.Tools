@@ -897,9 +897,14 @@ test("HTTP retention reuses an open capture, rebuilds rejected bytes, and refuse
     expect(raced[1].state, JSON.stringify(raced[1])).toBe("current");
     expect(raced[1].value.data).toEqual(first.value.data);
     expect(first.state, JSON.stringify(first)).toBe("current");
-    const files = await readdir(join(f.dir, "captures", "takeoff"));
+    const blobsRoot = join(f.dir, "captures", "blobs", "sha256");
+    const listBlobs = async () =>
+      (await readdir(blobsRoot, { recursive: true })).filter(
+        (entry) => entry.includes("/") || entry.includes("\\"),
+      );
+    const files = await listBlobs();
     expect(files).toHaveLength(1);
-    const file = join(f.dir, "captures", "takeoff", files[0]!);
+    const file = join(blobsRoot, files[0]!);
     const bytes = await readFile(file);
     // Detect replacement even when Node's reader shares delete access on Windows.
     await utimes(file, new Date(1000), new Date(1000));
@@ -920,7 +925,7 @@ test("HTTP retention reuses an open capture, rebuilds rejected bytes, and refuse
     expect(repaired.state, JSON.stringify(repaired)).toBe("current");
     expect(repaired.value.data).toEqual(first.value.data);
     expect(await readFile(file)).toEqual(bytes);
-    expect(await readdir(join(f.dir, "captures", "takeoff"))).toEqual(files);
+    expect(await listBlobs()).toEqual(files);
 
     const conflicting = JSON.stringify(
       takeoffCaptureSchema.parse({

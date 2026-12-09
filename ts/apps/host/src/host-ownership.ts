@@ -1,9 +1,12 @@
+import { productPathNames } from "@pe/host-contracts/contracts";
+import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { toldHome } from "@pe/host-contracts/product-paths";
 import { join } from "node:path";
 import { stateTree, type HostLane } from "@pe/host-contracts/service-identity";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import type { HostOffer } from "@pe/host-internal/product";
+import { CaptureStore } from "@pe/host-internal/sqlite";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 
@@ -60,6 +63,17 @@ export const hostPeDb = () =>
   sharedPeDb(join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"));
 /** Work over `pe.db`: every route's documents and retained undo, Save As in one transaction. */
 export const hostWorkStore = () => peDbRouteDocumentStore(hostPeDb);
+
+/** Default `CaptureStore` layer backed by `cache.db` + CAS under the host's state root. */
+export const hostCaptureStoreLayer = (
+  directory: StateDirectory = hostState().directory("host", hostOwnership.serviceName, "cache"),
+  apsCachePath = join(
+    hostOwnership.rootPath,
+    productPathNames.stateDirectoryName,
+    productPathNames.globalDirectoryName,
+    "parameters-service-cache.json",
+  ),
+) => CaptureStore.layer(directory, apsCachePath);
 
 function resolveHostCapabilities(argv: readonly string[] = process.argv): PeaRuntimeCapabilities {
   return { revit: !argv.includes(NO_REVIT_ARGUMENT) };

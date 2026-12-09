@@ -5,7 +5,7 @@ import { Option } from "effect";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { CaptureStore } from "./observation-store.ts";
+import { CaptureStore } from "@pe/host-internal/sqlite";
 import { UpdateReader } from "./update-reader.ts";
 import { bindShellInventory } from "./session-inventory.ts";
 import {

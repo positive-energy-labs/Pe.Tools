@@ -20,7 +20,7 @@ import type { CommandExecutor } from "./command-executor.ts";
 import { declareHome, type HomeFiles, type HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import type { RunPods } from "./pod-runner.ts";
-import { declareRetained } from "./retained-readings.ts";
+import { declareRetained } from "./sqlite/retained.ts";
 import type { HostNativeRead } from "./native-read.ts";
 import type { RequestIdentity } from "./request-contracts.d.ts";
 import { body, leaf, type Read, type ReadContext } from "./reads/door.ts";
