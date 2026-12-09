@@ -2,18 +2,16 @@
    damage (ground's box-shadow) and reach (background-color) show together. Selection wins hover.
    SVG marks read the same rung as a stroke. */
 @layer base {
-  [data-reach="lit"] {
+  :is([data-reach="lit"], [data-reach="cited"]) {
     background-color: var(--indirect);
     --reach-ink: var(--line-2);
   }
   [data-reach="cited"] {
-    background-color: var(--indirect);
     text-decoration: underline var(--ink);
     --reach-ink: var(--ink-2);
     --reach-dash: var(--dash-seam);
   }
-  [data-reach="hover"],
-  [data-subject]:hover {
+  :is([data-reach="hover"], [data-subject]:hover) {
     background-color: var(--hover);
     --reach-ink: var(--ink-2);
     --reach-dash: none;

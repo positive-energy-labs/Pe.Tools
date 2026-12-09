@@ -3,7 +3,7 @@
  * drawn as one sheet beside the tool whose body is list's `List`. Choosing a region never operates
  * the workspace; the only mark on the tool is a ring painted by a stylesheet.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { List, useCollection } from "../list/index.tsx";
 import { commands } from "../write/command.ts";
 import { Key, type Gesture } from "./mark.tsx";
@@ -22,19 +22,8 @@ export type Region = {
 };
 type Gestures = Readonly<Record<string, readonly Gesture[]>>;
 type Found = { regions: readonly Region[]; unnamed: number; size: Rect };
-const rel = (r: DOMRect, o: DOMRect): Rect => ({
-  x: r.x - o.x,
-  y: r.y - o.y,
-  width: r.width,
-  height: r.height,
-});
 const ZERO = { x: 0, y: 0, width: 0, height: 0 };
 const NONE: Found = { regions: [], unnamed: 0, size: ZERO };
-
-const nameOf = (el: Element) =>
-  el.getAttribute("aria-label") ??
-  el.ownerDocument.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent ??
-  null;
 
 /**
  * `[data-teach]` regions under `root` in document order, measured once per frame by one observer
@@ -52,30 +41,30 @@ export function useRegions(root: Element | null, on: boolean, gestures: Gestures
     let frame = 0;
     const measure = () => {
       frame = 0;
-      const box = root.getBoundingClientRect();
-      const live = commands();
+      const [b, live] = [root.getBoundingClientRect(), commands()];
+      const rel = ({ x, y, width, height }: DOMRect) => ({ x: x - b.x, y: y - b.y, width, height });
       let unnamed = 0;
-      const regions = [...root.querySelectorAll<HTMLElement>("[data-teach]")].flatMap(
-        (el): Region[] => {
-          const [id, label, fold] = [el.dataset.teach!, nameOf(el), el.closest("[data-folded]")];
-          if (!label) return (unnamed++, []);
-          if (!fold && !el.checkVisibility()) return [];
-          if (!seen.has(el)) ro.observe((seen.add(el), el)); // observing twice re-fires forever
-          const r = (fold ?? el).getBoundingClientRect();
-          if (r.width && r.height) last.current.set(id, rel(r, box));
-          const refusal = el.dataset.refusal;
-          const controls = live.flatMap((c) => {
-            const at = el.querySelector(`[command="${c.name}"]`);
-            const keys = at?.getAttribute("aria-keyshortcuts")?.split(" ") ?? [];
-            return at ? [{ ...c, keys }] : [];
-          });
-          const state = fold ? "folded" : refusal ? "unavailable" : "shown";
-          const purpose = el.getAttribute("aria-description") ?? undefined;
-          const [gestures, rect] = [said.current[id] ?? [], last.current.get(id) ?? ZERO];
-          return [{ id, label, purpose, state, refusal, controls, gestures, rect }];
-        },
-      );
-      setFound({ regions, unnamed, size: rel(box, box) });
+      const all = [...root.querySelectorAll<HTMLElement>("[data-teach]")];
+      const regions = all.flatMap((el): Region[] => {
+        const [{ teach: id = "", refusal }, fold] = [el.dataset, el.closest("[data-folded]")];
+        const purpose = el.getAttribute("aria-description") ?? undefined;
+        const label =
+          el.getAttribute("aria-label") ??
+          document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent;
+        if (!label) return (unnamed++, []);
+        if (!fold && !el.checkVisibility()) return [];
+        if (!seen.has(el)) ro.observe((seen.add(el), el)); // observing twice re-fires forever
+        const r = (fold ?? el).getBoundingClientRect();
+        if (r.width && r.height) last.current.set(id, rel(r));
+        const controls = live.flatMap((c) => {
+          const keys = el.querySelector(`[command="${c.name}"]`)?.getAttribute("aria-keyshortcuts");
+          return keys === undefined ? [] : [{ ...c, keys: keys?.split(" ") ?? [] }]; // undefined: absent
+        });
+        const state = fold ? "folded" : refusal ? "unavailable" : "shown";
+        const [gestures, rect] = [said.current[id] ?? [], last.current.get(id) ?? ZERO];
+        return [{ id, label, purpose, state, refusal, controls, gestures, rect }];
+      });
+      setFound({ regions, unnamed, size: b });
     };
     const ro = new ResizeObserver(() => (frame ||= requestAnimationFrame(measure)));
     ro.observe(root);
@@ -84,32 +73,25 @@ export function useRegions(root: Element | null, on: boolean, gestures: Gestures
   return on ? found : NONE;
 }
 
-type Row = { key: string; term: ReactNode; text: string; refusal?: string | null };
+/** A labelled run of key rows; a refused control reads muted with its refusal. */
+type Glyph = Parameters<typeof Key>[0];
+type Row = readonly [string, readonly Glyph[], string, (string | null)?];
+const glyph = (k: Glyph, i: number) => <Key key={i} {...k} />;
 const Rows = (p: { label: string; rows: readonly Row[] }) =>
   p.rows.length > 0 && (
     <section aria-label={p.label} className="border-t border-line p-gutter">
       <h2 className="caps text-ink-2">{p.label}</h2>
       <dl>
-        {p.rows.map((r) => (
-          <div key={r.key} className={`flex gap-2 ${r.refusal ? "text-ink-2" : ""}`}>
-            <dt className="flex gap-1">{r.term}</dt>
-            <dd>{r.refusal ? `${r.text}: ${r.refusal}` : r.text}</dd>
+        {p.rows.map(([key, keys, text, refusal]) => (
+          <div key={key} className={`flex gap-2 ${refusal ? "text-ink-2" : ""}`}>
+            <dt className="flex gap-1">{keys.map(glyph)}</dt>
+            <dd>{refusal ? `${text}: ${refusal}` : text}</dd>
           </div>
         ))}
       </dl>
     </section>
   );
-const controlRow = (c: Control): Row => ({
-  key: c.name,
-  text: c.label,
-  refusal: c.refusal,
-  term: c.keys.map((k) => <Key key={k} chord={k} />),
-});
-const gestureRow = (g: Gesture): Row => ({
-  key: g.pointer + g.keys,
-  term: <Key {...g} />,
-  text: g.label,
-});
+const asRow = (c: Control): Row => [c.name, c.keys.map((chord) => ({ chord })), c.label, c.refusal];
 
 /**
  * The `Alt+/` guide, a held sheet at the window's inline end; the frame opens it by `id` and binds
@@ -130,73 +112,61 @@ export function Tutorial(p: {
   const of = useCollection({ nodes, text: (r) => r.label, onPick: setPick });
   const at = regions.find((r) => r.id === pick) ?? regions[0];
   const all = regions.flatMap((r) => r.controls);
-  const twice = new Set(
-    all.filter((c, i) => all.findIndex((d) => d.name === c.name) < i).map((c) => c.name),
-  );
-  const shared = [...twice].map((n) => all.find((c) => c.name === n)!);
+  const twice = (c: Control) => all.filter((d) => d.name === c.name).length > 1;
+  const shared = [...new Map(all.filter(twice).map((c) => [c.name, c])).values()];
   const row = (r: Region) => ({
     title: `${regions.indexOf(r) + 1} ${r.label}`,
     meta: r.state === "shown" ? undefined : (r.refusal ?? r.state),
   });
-  const { width: w, height: h } = found.size;
+  const ring = at && `[data-teach="${CSS.escape(at.id)}"]`;
   return (
     <div
       {...{ id: p.id, popover: "manual", role: "dialog" }}
       aria-label="How this tool works"
       className="inset-y-0 start-auto end-0 m-0 flex h-full w-96 max-w-full flex-col overflow-auto bg-(--page) shadow-(--shadow-float)"
-      onBeforeToggle={(e) =>
-        e.newState === "open" && (back.current = document.activeElement as HTMLElement)
-      }
       onToggle={(e) => {
         const [open, sheet, at] = [e.newState === "open", e.currentTarget, document.activeElement];
         setOpen(open);
-        if (open) sheet.querySelector<HTMLElement>("[role=listbox]")?.focus();
+        // The toggle event runs after the sheet shows, before anything in it takes focus.
+        if (open) back.current = at as HTMLElement;
+        const to = open ? sheet.querySelector<HTMLElement>("[role=listbox]") : back.current;
         // Focus left in the closed sheet, or dropped to the body, goes back where it was.
-        else if (sheet.contains(at) || at === document.body)
-          back.current?.focus({ preventScroll: true });
+        if (open || sheet.contains(at) || at === document.body) to?.focus({ preventScroll: true });
       }}
       onKeyDown={(e) => e.key === "Escape" && e.currentTarget.hidePopover()}
     >
-      {open && at && (
-        <style>{`:is([data-teach="${CSS.escape(at.id)}"],[data-folded]:has([data-teach="${CSS.escape(at.id)}"])){outline:2px dashed var(--ink)}`}</style>
+      {open && ring && (
+        <style>{`:is(${ring},[data-folded]:has(${ring})){outline:2px dashed var(--ink)}`}</style>
       )}
       <svg
         aria-hidden
-        viewBox={`0 0 ${w} ${h}`}
-        className="m-gutter flex-none border border-line fill-current text-ink-2"
-        style={{ fontSize: w / 24 }}
+        viewBox={`0 0 ${found.size.width} ${found.size.height}`}
+        className="m-gutter flex-none border border-line fill-current text-ink-2 [dominant-baseline:hanging] [&_rect]:stroke-(--line-2) [&_rect]:[vector-effect:non-scaling-stroke]"
+        style={{ fontSize: found.size.width / 24 }}
       >
-        {found.regions.map((r) => (
-          <rect
-            key={r.id}
-            {...r.rect}
-            fill={r === at ? "var(--select)" : "none"}
-            stroke="var(--line-2)"
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
         {found.regions.map((r, i) => (
-          <text key={r.id} x={r.rect.x} y={r.rect.y + w / 24}>
-            {i + 1}
-          </text>
+          <g key={r.id}>
+            <rect {...r.rect} fill={r === at ? "var(--select)" : "none"} />
+            <text x={r.rect.x} y={r.rect.y}>
+              {i + 1}
+            </text>
+          </g>
         ))}
       </svg>
       <div className="h-48 flex-none">
         <List of={of} label="Regions" row={row} />
       </div>
+      {at?.purpose && <p className="p-gutter">{at.purpose}</p>}
       {at && (
-        <>
-          {at.purpose && <p className="p-gutter">{at.purpose}</p>}
-          <Rows
-            label={at.label}
-            rows={[
-              ...at.controls.filter((c) => !twice.has(c.name)).map(controlRow),
-              ...at.gestures.map(gestureRow),
-            ]}
-          />
-        </>
+        <Rows
+          label={at.label}
+          rows={[
+            ...at.controls.filter((c) => !twice(c)).map(asRow),
+            ...at.gestures.map((g) => [g.pointer + g.keys, [g], g.label] as Row),
+          ]}
+        />
       )}
-      <Rows label="Shared controls" rows={shared.map(controlRow)} />
+      <Rows label="Shared controls" rows={shared.map(asRow)} />
     </div>
   );
 }

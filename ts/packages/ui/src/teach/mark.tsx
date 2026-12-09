@@ -24,11 +24,8 @@ export const reachScope = (onReach: (key: string | null) => void) => (el: Elemen
   // Stateless, so a ref callback re-made on every render loses nothing: an over/in reports the
   // move between two marks, an out or focusout reports only leaving the surface.
   const reach = (e: Event) => {
-    const out = e.type.endsWith("out");
-    const [to, from] = out
-      ? [(e as FocusEvent).relatedTarget, e.target]
-      : [e.target, (e as FocusEvent).relatedTarget];
-    if (!(out && el!.contains(to as Node)) && key(to) !== key(from)) onReach(key(to));
+    const [at, to, out] = [key(e.target), (e as FocusEvent).relatedTarget, e.type.endsWith("out")];
+    if (out ? at && !el!.contains(to as Node) : at !== key(to)) onReach(out ? null : at);
   };
   for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
     el?.addEventListener(type, reach, { signal: ac.signal });
@@ -46,7 +43,8 @@ export const footnotes = (...lines: readonly (readonly Part[])[]) => {
   const ids = lines.flat().flatMap((p) => (typeof p === "string" ? [] : [p.id]));
   return new Map([...new Set(ids)].map((id, i) => [id, i + 1]));
 };
-const sup = (n: number) => String(n).replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[+d]!);
+const sup = (n?: number) => `${n ?? ""}`.replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[+d]!);
+const WORD = "cursor-pointer underline decoration-(--line-2)";
 
 /**
  * Text naming subjects: each shows its name or kind word plus its footnote, never a raw id. Lines
@@ -61,17 +59,9 @@ export function SubjectText(p: {
   return p.parts.map((part, i) => {
     if (typeof part === "string") return part;
     const w = p.word(part);
-    const note = notes.get(part.id);
     return (
-      <button
-        key={i}
-        type="button"
-        {...w.mark}
-        className="cursor-pointer underline decoration-(--line-2)"
-        onClick={w.onGo}
-      >
-        {w.name ?? w.kind}
-        {note && sup(note)}
+      <button key={i} type="button" {...w.mark} className={WORD} onClick={w.onGo}>
+        {(w.name ?? w.kind) + sup(notes.get(part.id))}
       </button>
     );
   });
@@ -104,7 +94,6 @@ export const Select = () =>
   kbd(
     "Select",
     <svg viewBox="0 0 12 12" className="size-3 fill-none stroke-current" aria-hidden>
-      <circle cx="6" cy="6" r="3.5" />
-      <path d="M6 0v3M6 9v3M0 6h3M9 6h3" />
+      <path d="M2.5 6a3.5 3.5 0 0 0 7 0a3.5 3.5 0 0 0-7 0M6 0v3M6 9v3M0 6h3M9 6h3" />
     </svg>,
   );
