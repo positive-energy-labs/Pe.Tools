@@ -1,6 +1,7 @@
 import { reveal } from "@pe/host-contracts/credential-read";
 import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { claimServiceHost } from "@pe/host-contracts/pe-service-host";
+import { peDbFencePath } from "@pe/host-internal/sqlite";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -425,7 +426,8 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       "cache.db",
     );
     expect(existsSync(peDbPath)).toBe(true);
-    expect(existsSync(`${peDbPath}.epoch`)).toBe(true);
+    expect(existsSync(peDbFencePath(peDbPath))).toBe(true);
+    expect(existsSync(`${peDbPath}.epoch`)).toBe(false);
     expect(existsSync(cacheDbPath)).toBe(true);
 
     // 11. Fire onShutdown and prove clean release of service receipt + WAL DB handles.

@@ -25,6 +25,7 @@ export {
   closeAllSharedPeDbs,
   closeSharedPeDb,
   openPeDb,
+  peDbFencePath,
   type PeDbConnection,
   sharedPeDb,
   type PeDb,
