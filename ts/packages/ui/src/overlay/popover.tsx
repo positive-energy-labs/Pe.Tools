@@ -1,9 +1,10 @@
-import { createContext, use, useId, type ReactNode } from "react";
+import { cloneElement, createContext, use, useId } from "react";
+import type { ReactElement, ReactNode, Ref } from "react";
 
 /** The box overlays inside it anchor to: a subject (row, bar, frame) or a parent overlay. */
 export const OverlayContext = createContext<{ name: string; subject: boolean } | null>(null);
 /** React 19.2 ids (`_r_0_`) are valid dashed-ident characters. */
-export const useAnchorName = () => `--pe${useId()}`;
+const useAnchorName = () => `--pe${useId()}`;
 
 /** The one floating face: ground's paint, and placement that flips before it shrinks (#1, L99). */
 export const face =
@@ -52,3 +53,80 @@ export function Popover(p: {
  * never count: a stray hint must not cost the frame's Escape a second press. */
 export const overlayOpen = () =>
   !!document.querySelector(":popover-open:not([popover=manual],[popover=hint]), dialog:modal");
+
+/** `t`, or the trigger of the outermost light-dismiss popover holding it, which showModal closes. */
+const survivor = (t = document.activeElement as HTMLElement | null): HTMLElement | null => {
+  const held = t?.closest("[popover]:not([popover=manual])");
+  return held ? survivor(document.querySelector(`[commandfor="${held.id}"]`)) : t;
+};
+
+const first = (d: Element) =>
+  d.querySelector<HTMLElement>("input,select,textarea,button")?.focus({ preventScroll: true });
+
+/**
+ * Modal dialog, declared at pane or route level and opened from anywhere by
+ * `commandfor={id} command="show-modal"`, or `getElementById(id)?.showModal()` for hotkeys. The
+ * platform blocks the page, traps focus and closes on Escape; `dismiss` maps to `closedby`, whose
+ * default for a modal is `closerequest`. Before opening, focus steps out of the popovers that
+ * showModal closes onto their surviving trigger, so the platform returns focus there, never to
+ * the body (F). Once open, focus goes to the first control, never a scroller ahead of it (COHESION).
+ */
+export function Dialog(p: {
+  id: string;
+  heading: string;
+  dismiss?: "any" | "closerequest" | "none";
+  onClose?: (returnValue: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <dialog
+      {...{ id: p.id, closedby: p.dismiss, "aria-label": p.heading }}
+      ref={(d) => {
+        // One-owner rule (COHESION 9), not a safety fix: Chrome 159 keeps a nested dialog working.
+        if (import.meta.env.DEV && d?.parentElement?.closest("[popover]"))
+          throw new Error(`Dialog #${p.id} renders inside a [popover]; declare it at pane level.`);
+      }}
+      className="m-auto text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-modal) grid-cols-1 gap-gutter p-gutter max-w-128 overflow-x-hidden overscroll-contain open:grid backdrop:overscroll-contain"
+      onBeforeToggle={(e) => e.newState === "open" && survivor()?.focus()}
+      onToggle={(e) => e.newState === "open" && first(e.currentTarget)}
+      onClose={(e) => p.onClose?.(e.currentTarget.returnValue)}
+    >
+      <h1 className="text-title font-strong">{p.heading}</h1>
+      {p.children}
+    </dialog>
+  );
+}
+
+/**
+ * The thing overlays inside it are about (#4). Wraps exactly one element and names it as their
+ * anchor, so they open beside it, never at the pointer. A context menu passes that element as `source`.
+ */
+export function Subject(p: { children: ReactElement<{ style?: object }> }) {
+  const name = useAnchorName();
+  return (
+    <OverlayContext value={{ name, subject: true }}>
+      {cloneElement(p.children, { style: { ...p.children.props.style, anchorName: name } })}
+    </OverlayContext>
+  );
+}
+
+/**
+ * An anchor-only, pointer-transparent box for a subject with no element of its own (a projected
+ * picture selection), in the positioned field's px. Overlays render inside it and stay interactive;
+ * with no box nothing renders. Its element serves as a context menu's `source` through `ref`.
+ */
+export function SubjectFrame(p: {
+  box: { x: number; y: number; w: number; h: number } | null;
+  ref?: Ref<HTMLSpanElement>;
+  children?: ReactNode;
+}) {
+  const { x: left, y: top, w: width, h: height } = p.box ?? {};
+  const frame = "pointer-events-none absolute *:pointer-events-auto";
+  return (
+    <Subject>
+      <span ref={p.ref} hidden={!p.box} className={frame} style={{ left, top, width, height }}>
+        {p.children}
+      </span>
+    </Subject>
+  );
+}
