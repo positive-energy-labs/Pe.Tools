@@ -215,6 +215,9 @@ also runs type-aware lint, package compiler checks, projection checks and repo g
 product-removal guard runs only inside `pnpm verify`, which sets `PE_VERIFY=1`.
 The full host suite is a separate check.
 
+The Linux `main-check` skips tests gated on `process.platform !== "win32"`. The Windows installer
+candidate runs those files whole with `node scripts/windows-tests.ts` (from `ts`; `--list` prints the set).
+
 ## Revit proof decisions
 
 ### The verb chooses the rung; you choose whether to override it

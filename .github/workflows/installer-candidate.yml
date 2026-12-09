@@ -87,6 +87,19 @@ jobs:
       - name: Build the native op catalog
         run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
 
+      - name: Prepare Chrome's Windows uninstall registry
+        # Chrome needs this parent on a fresh user profile before it can register an installed web app.
+        run: |
+          $uninstallKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
+          if (-not (Test-Path -LiteralPath $uninstallKey)) {
+            New-Item -Path $uninstallKey -Force | Out-Null
+          }
+
+      # The Linux main check skips these (skipIf win32); the product ships only on Windows.
+      - name: Run Windows-only TypeScript tests
+        working-directory: ts
+        run: node scripts/windows-tests.ts
+
       - name: Pack the release artifacts
         run: |
           $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"

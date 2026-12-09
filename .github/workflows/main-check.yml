@@ -81,7 +81,7 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
-  # Portable checkpoint on Linux. Windows-only TypeScript tests (skipIf win32) do not run in the cloud.
+  # Portable checkpoint on Linux. Tests that branch on Windows run in installer-candidate.yml instead.
   verify:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
