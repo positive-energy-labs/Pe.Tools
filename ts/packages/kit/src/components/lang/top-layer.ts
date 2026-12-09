@@ -35,7 +35,7 @@ export interface OverlayChangeDetails {
   readonly isCanceled: boolean;
 }
 
-export function changeDetails(
+function changeDetails(
   reason: OverlayChangeReason,
   event?: Event,
   trigger?: Element | null,

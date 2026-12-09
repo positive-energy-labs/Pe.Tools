@@ -285,35 +285,28 @@ export function PaneSplit({
     if (!tight && expandedWhileTight) setExpandedWhileTight(false);
   }, [tight, expandedWhileTight]);
 
+  // The floor this split holds its parent open at: its own sides when horizontal, its children's when stacked.
+  const floor = (side: "open" | "compact") =>
+    Math.max(childFloors.start?.[side] ?? 0, childFloors.end?.[side] ?? 0);
+  const lease: FloorLease | null =
+    !parentReport || solved || !bothSides
+      ? null
+      : axis === "horizontal"
+        ? {
+            open: minOpenWidth,
+            compact:
+              collapse?.start || collapse?.end
+                ? Math.min(effectiveMinSize, effectiveMinOtherSize) + railPx + gutterPx
+                : minOpenWidth,
+          }
+        : floor("open") > 0 || floor("compact") > 0
+          ? { open: floor("open"), compact: floor("compact") }
+          : null;
   useEffect(() => {
-    if (!parentReport || solved || !bothSides) return;
-    if (axis === "horizontal") {
-      const compact =
-        collapse?.start || collapse?.end
-          ? Math.min(effectiveMinSize, effectiveMinOtherSize) + railPx + gutterPx
-          : minOpenWidth;
-      parentReport({ open: minOpenWidth, compact });
-    } else {
-      const open = Math.max(childFloors.start?.open ?? 0, childFloors.end?.open ?? 0);
-      const compact = Math.max(childFloors.start?.compact ?? 0, childFloors.end?.compact ?? 0);
-      if (open > 0 || compact > 0) parentReport({ open, compact });
-    }
+    if (!lease || !parentReport) return;
+    parentReport(lease);
     return () => parentReport(null);
-  }, [
-    parentReport,
-    solved,
-    bothSides,
-    axis,
-    collapse?.start,
-    collapse?.end,
-    effectiveMinSize,
-    effectiveMinOtherSize,
-    minOpenWidth,
-    railPx,
-    gutterPx,
-    childFloors.start,
-    childFloors.end,
-  ]);
+  }, [parentReport, lease?.open, lease?.compact]);
 
   let stacked = false;
   let folded: PaneSide | null = null;
