@@ -144,6 +144,9 @@ const authoringFaults = (text: string) =>
     /\b[a-z-]+-\[[^\]]+\]/.test(text) && "arbitrary value",
     /\bopacity-(?!0\b|100\b)\d/.test(text) && "opacity utility", // row 15: the 0/100 fade pair is legal on chrome
     /\stitle=/.test(text) && "native title",
+    /\b(z-\d+|rounded-[a-z0-9]+|duration-\d+|ring(-[a-z0-9]+)?|outline(-[a-z0-9]+)?|leading-\d+)\b/.test(
+      text,
+    ) && "styling utility outside the ladder", // row 19: z, radius, motion, strokes need a primitive
     [...text.matchAll(/["'`][^"'`]*["'`]/g)].some(
       ([s]) => s.includes("font-mono") && s.includes("text-ink-mute"),
     ) && "mono below ink-2",
@@ -153,9 +156,9 @@ describe("F6 authoring guard", () => {
   it("bites on a bad sample", () => {
     expect(
       authoringFaults(
-        `<b className="dark:text-ink bg-[#fff] opacity-50 font-mono text-ink-mute" title="x" />`,
+        `<b className="dark:text-ink bg-[#fff] opacity-50 z-10 font-mono text-ink-mute" title="x" />`,
       ),
-    ).toHaveLength(5);
+    ).toHaveLength(6);
   });
   it("src/**/*.tsx is clean", () => {
     for (const file of walk(src, /\.tsx$/))

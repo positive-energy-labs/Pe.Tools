@@ -67,3 +67,17 @@ Read with each family's `SPEC.md`. Where a spec and this file disagree, this fil
 ## Owner question F
 
 F. When a dialog opened from a popover closes, where does focus go: back to the popover's own trigger (recommended; the dialog closed the popover, so the trigger is the nearest surviving ancestor), or stay on the body?
+
+## Ground loss audit, applied (2026-12-09, `audit-ground.md`)
+
+- **Honored at merge:** heading weight 600 on `text-title|head|display` (L196); damage keeps its 9% alarm fill (L89); `[data-ground]` carries the page `--on` so the page plane rule folds away. Ground sits at the 249 ceiling.
+- **Conscious drops:** the −0.01em heading tracking; the kit alias tokens nobody reads.
+- **Spec amendments owed (need lines ground does not have):** SVG damage stroke at 2.5px (L89, 1 line); the artifact edge as a border rather than an inset shadow, so rows and sticky heads paint over it and damage paint replaces the same layer (0 lines, changes ground SPEC row 9); the three dash styles need a class or attribute (`data-dash="seam|reference|void"`, ~9 lines) before ducts migrates, since five ducts files draw seams and references with them.
+- **Kit behaviours with no owner yet:** pointer cursor on pressables (write's Button, 1 line); the one disclosure chevron (pane's `<details>` marker, pane budget); Revit facsimile `--rv-*` colours must re-home in the product that draws them before `ub-delete-kit`.
+- **Hairline hue:** shipped kit value `#2e2922` kept; L23's `#353028` was never shipped. The owner judges on the swatch.
+
+## Owner questions G–I
+
+G. An open menu or select trigger (`aria-expanded="true"`) looked pressed in kit. Keep that fill (1 ground line, recommended) or leave open state to the popover alone?
+H. The tray's compact type scale had an owner verdict (S2, 2026-10-14) but no ledger line and conflicts with L611's one scale. Recommended: drop it; the tray uses the one ladder.
+I. `data-surface="sheet"` (a page with a float lift) maps to `artifact` in ground, changing its colour and lift at `ts/apps/web/src/frame/desk/desk.tsx`. Recommended: accept; a sheet is an artifact plane.
