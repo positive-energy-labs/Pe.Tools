@@ -1,25 +1,7 @@
-import { useEffect } from "react";
-import { setTheme, useScheme, useTheme, type Theme } from "@pe/ui/ground";
+import { setTheme, useTheme, type Theme } from "@pe/ui/ground";
 import { Switcher } from "@pe/ui/write";
 import "#/ui.css";
 import { useSurfaceHost } from "./surface-host";
-
-/**
- * Kit's CSS reads `.dark` and `data-theme` on <html>; ground's theme writes neither. Dated
- * exception (ADR 0069): kit routes follow ground's choice through this mirror and the boot script
- * in `__root.tsx`; both go at `ub-delete-kit`.
- */
-export function KitThemeMirror() {
-  const [theme, scheme] = [useTheme(), useScheme()];
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove("light", "dark");
-    root.classList.add(scheme);
-    if (theme === "auto") root.removeAttribute("data-theme");
-    else root.setAttribute("data-theme", theme);
-  }, [theme, scheme]);
-  return null;
-}
 
 const THEMES = [
   { value: "light", label: "Light", hint: "Use the light theme" },

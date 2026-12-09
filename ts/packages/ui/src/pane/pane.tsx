@@ -12,8 +12,8 @@ import { Scroll } from "../list/index.tsx";
 import { Rail } from "./rail.tsx";
 import type { Ground } from "./split.tsx";
 
-/** Registers one piece of work with the nearest owner and returns its release. The frame provides
- *  the root owner (`__root.tsx`); below it, Surface and Pane each own their own. */
+/** Registers one piece of work with the nearest owner (Pane, else Surface) and returns its release.
+ *  Above the outermost owner there is none: the root draws nothing (B21). */
 export const Work = createContext<(what: string) => () => void>(() => () => {});
 
 export function useWork(active: boolean, what = "work") {

@@ -2,11 +2,9 @@ import { browserAddress } from "#/route/url";
 import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/open-controls";
 import { ShellNavigationProvider } from "../frame/navigation";
-import { use, useCallback, useEffect, useState, type ReactNode } from "react";
-// Kit's work owners and fault slot stay while kit-drawn routes read them (ADR 0069 strangler);
-// ui's `Work` and `FaultReport` are fed from the same owners below, so there is one of each.
-import { PaneFaultProvider, WorkContext, WorkOwner } from "@pe/kit/lang/pane";
-import { FaultReport, Work } from "@pe/ui/pane";
+import { useEffect, useState } from "react";
+import { FaultReport } from "@pe/ui/pane";
+import { themeBoot } from "@pe/ui/ground";
 import { reportFault } from "#/host/diagnostics";
 import {
   HeadContent,
@@ -24,11 +22,8 @@ import { AppUtilities } from "../route/app-chrome";
 import { LoadingContext } from "#/route/loading-context";
 import { NoticeShell } from "#/machine/notice-shell";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
-import { KitThemeMirror } from "../navigation/options";
 import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/ui/write";
-// Kit's tooltips in kit-drawn routes read this provider; it leaves with the last of them.
-import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { HintHost } from "@pe/ui/overlay";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
@@ -69,11 +64,6 @@ const isT3Path = (pathname: string) => pathname === "/_t3" || pathname.startsWit
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
 interface MyRouterContext {}
-
-// Kit's paint (`.dark`, `data-theme`) from ground's saved theme (`pe.theme`) before first paint; the
-// Revit pane ignores it and follows Revit (ground row 3). Goes with kit (ADR 0069); ground's
-// `themeBoot` then stands alone.
-const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URL(document.URL).searchParams.has('shell')?'auto':window.localStorage.getItem('pe.theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
   validateSearch: (
@@ -141,13 +131,9 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const pathnameNow = useRouterState({ select: (state) => state.location.pathname });
   const scope = useRouteActivity();
   const pathname = scope?.pathname ?? pathnameNow;
+  // The route's work registers with the tools `Pane` around it (pane B21); this column only lays out.
   if (surfaceMountsPath(host.surface, pathname))
-    return (
-      // The route's work owner: a flex column, so a route root that fills by `flex-1` still fills.
-      <WorkOwner owner="surface" className="flex size-full min-h-0 min-w-0 flex-col">
-        <OwnedWork>{children ?? <Outlet />}</OwnedWork>
-      </WorkOwner>
-    );
+    return <div className="flex size-full min-h-0 min-w-0 flex-col">{children ?? <Outlet />}</div>;
   return (
     <div className="flex flex-col gap-3 p-3">
       <p>{appRouteByPath(pathname)?.label ?? "This tool"} opens in a full window.</p>
@@ -158,13 +144,6 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
       />
     </div>
   );
-}
-
-/** ui's `useWork` registers with the nearest kit owner, so a ported lazy chunk sweeps its route. */
-function OwnedWork({ children }: { children: ReactNode }) {
-  const register = use(WorkContext);
-  const add = useCallback((what: string) => register?.({}, what) ?? (() => {}), [register]);
-  return <Work value={add}>{children}</Work>;
 }
 
 const report = (error: unknown) => reportFault({ code: "pane.failed" }, error);
@@ -185,42 +164,32 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-pe data-pe-app suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <HeadContent />
       </head>
       <body>
         <script dangerouslySetInnerHTML={{ __html: startupWatch }} />
         <RegistryContext.Provider value={appAtomRegistry}>
-          <PaneFaultProvider onFault={report}>
-            <FaultReport value={report}>
-              <ElementActionSubmission value={submitAction}>
-                <WorkOwner owner="root" className="contents">
-                  <OwnedWork>
-                    {/* The app draws in the browser only. The prerendered page is its loading shell, the
-                    same for every address (it is prerendered once), which the startup watch
-                    reports into. */}
-                    {!hydrated ? (
-                      <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
-                    ) : bare ? (
-                      <TooltipProvider>{children}</TooltipProvider>
-                    ) : (
-                      <SurfaceHostProvider>
-                        <OpenControlsFactory value={OpenControls}>
-                          <TooltipProvider>
-                            {children}
-                            <AppUtilities />
-                          </TooltipProvider>
-                        </OpenControlsFactory>
-                      </SurfaceHostProvider>
-                    )}
-                    {/* @pe/ui's one hover controller, for the modules ported off kit (ADR 0069). */}
-                    {hydrated && <HintHost />}
-                    {hydrated && <KitThemeMirror />}
-                  </OwnedWork>
-                </WorkOwner>
-              </ElementActionSubmission>
-            </FaultReport>
-          </PaneFaultProvider>
+          <FaultReport value={report}>
+            <ElementActionSubmission value={submitAction}>
+              {/* The app draws in the browser only. The prerendered page is its loading shell, the
+              same for every address (it is prerendered once), which the startup watch reports into. */}
+              {!hydrated ? (
+                <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
+              ) : bare ? (
+                children
+              ) : (
+                <SurfaceHostProvider>
+                  <OpenControlsFactory value={OpenControls}>
+                    {children}
+                    <AppUtilities />
+                  </OpenControlsFactory>
+                </SurfaceHostProvider>
+              )}
+              {/* @pe/ui's one hover controller. */}
+              {hydrated && <HintHost />}
+            </ElementActionSubmission>
+          </FaultReport>
         </RegistryContext.Provider>
         {KnobsFloater && (
           <Suspense fallback={null}>

@@ -127,7 +127,7 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
     const observer = new MutationObserver(sync);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "style", "data-theme"],
+      attributeFilter: ["style"],
     });
     const theme = matchMedia("(prefers-color-scheme: dark)");
     theme.addEventListener("change", sync);
