@@ -1,6 +1,8 @@
 // A linked worktree borrows the main checkout's formatter and has no install of its own, so
 // vite-plus may not resolve here. Where it does, defineConfig must still wrap the config,
 // because it injects the Vitest resolver and inline plugins.
+import { localMaxWorkers } from "./tests/local-workers.ts";
+
 const rawSocketImports = [
   { name: "ws", message: "Use @pe/runtime/node-websocket for the error listener." },
   { name: "@effect/platform-node", importNames: ["NodeSocket"] },
@@ -148,8 +150,7 @@ const config = {
     // its notice file. Every package config names the same two files.
     globalSetup: ["./tests/isolated-home/global-setup.ts"],
     setupFiles: ["./tests/isolated-home/setup.ts"],
-    // Cap local desk workers so root-folder runs cannot saturate CPU; CI keeps runner defaults.
-    ...(process.env.CI ? {} : { maxWorkers: Number(process.env.PE_LOCAL_MAX_WORKERS) || 4 }),
+    ...localMaxWorkers(),
   },
   run: {
     cache: true,

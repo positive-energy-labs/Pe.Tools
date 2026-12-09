@@ -58,7 +58,7 @@ and the bundle binds `host`, so the checkout host answers 403 `runtime.owner-mis
 agents, 2026-10-28):
 
 ```powershell
-$env:PE_WEB_READ_HOST_CHECKOUT = 'C:/Users/kaitp/source/repos/Pe.Tools'
+$env:PE_WEB_READ_HOST_CHECKOUT = '<host-checkout-root>'   # the checkout whose host is running
 $hostReceipt = Get-Content "$env:LOCALAPPDATA/Positive Energy/Pe.Tools/state/service/host-source-e342bc78d3d4.json" | ConvertFrom-Json
 $env:PE_TOOLS_HOST_BASE_URL = "http://127.0.0.1:$($hostReceipt.port)"
 Remove-Item Env:PE_TOOLS_HOST_SERVICE_NAME -ErrorAction SilentlyContinue
@@ -165,7 +165,7 @@ Known Node 26 hazard: from 26.12.0 (26.8.0 is clean), a CommonJS require cycle l
 ## Blank Linux machine
 
 Order that worked on a fresh Ubuntu 24.04 (2026-12-09). The mise pin is read from
-`.github/workflows/main-check.yml`, its only home besides `place.yml`.
+`.github/workflows/main-check.yml`, its only home.
 
 ```bash
 sudo apt-get update && sudo apt-get install -y libatomic1 gh xvfb   # libatomic1: mise's Node; xvfb: browser tests on a machine with no display
@@ -187,42 +187,6 @@ mise trust && mise run setup
 ```
 
 `node` and `pnpm` resolve only inside the checkout: mise pins them in its `mise.toml`.
-
-### Always-on agent server
-
-A Linux box that runs T3 and its agents while every laptop and phone is closed. Proven on a Hetzner
-dedicated server (2026-12-09): `pnpm verify` green in 17 minutes, and after a reboot with nobody
-logged in, T3 came back and was reachable. A turn running during a reboot stops; it does not resume.
-
-Before the block above:
-- Hetzner rescue `installimage` is a shell alias; scripts call `/root/.oldroot/nfs/install/installimage -a -c <config>`.
-  UEFI machines need `PART /boot/efi esp 256M` in that config.
-- Work as a non-root user with sudo, key-only SSH, and `ufw` allowing only OpenSSH. SSH in as that
-  user (not `su`): `t3 service install` needs the login's user-service environment.
-- `sudo loginctl enable-linger <user>` keeps user services running with nobody logged in.
-
-After `mise run setup`, install the agents first so T3 finds them when it starts: Claude Code from
-`https://claude.ai/install.sh`, and Codex as the `codex` binary from its GitHub release, both in
-`~/.local/bin`. Then:
-
-```bash
-d=$(mktemp -d) && curl -fsSL https://t3.codes/install.sh -o $d/t3.sh && T3CODE_VERSION=<desktop's version> sh $d/t3.sh; rm -rf $d
-sudo -v && t3 service install && t3 service protect --yes < /dev/null   # closed stdin stops protect waiting on a prompt
-t3 up --connect --headless --yes     # prints a device code: approve it before going on
-```
-
-```bash
-t3 connect link                      # `up` can report success with the tunnel unlinked
-# With no desktop app, nothing turns on Linked environments:
-python3 -c 'import json,pathlib; f=pathlib.Path.home()/".t3/userdata/settings.json"; d=json.loads(f.read_text()) if f.exists() else {}; d["linkedEnvironmentsEnabled"]=True; f.write_text(json.dumps(d,indent=2))'
-t3 service restart
-t3 connect status --json             # want "linked": true and "status": "reachable"
-t3 project add ~/src/Pe.Tools
-```
-
-Then link the machine from the desktop app and sign in to Claude and Codex through T3.
-Antigravity does not run on a T3 server with no desktop app: its sign-in check needs T3's program to run
-as a script runner (`-e`), and the standalone `t3` rejects that flag.
 
 ## Session launch decision
 
@@ -705,7 +669,7 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 | Recover poisoned dotnet sandbox   | `.\tools\dotnet-sandbox-safe.ps1 <dotnet args>`                                                                                                                                                              |
 | Revit-backed test proof           | `dotnet tool run pe-revit -- test --project <P> --filter "Name~..." --timeout-seconds 900 --json`                                                                                                            |
 | Which rung, and why               | `dotnet tool run pe-revit -- test --plan --project <P> --json`                                                                                                                                               |
-| Attached proof                    | `dotnet tool run pe-revit -- test --project <P> --attach [--id <name>]`; add the pea doors (`pe_find`, `pe_read`, `pea --prompt`) when Pea's view of the fleet or product probes should accompany the proof. |
+| Attached proof                    | `dotnet tool run pe-revit -- test --project <P> --attach [--id <name>]`; add the pea doors (`pe_find`, `pe_read`, `pea --prompt`) when Pea's view of the model or product probes should accompany the proof. |
 | Apply your latest edit            | `dotnet tool run pe-revit -- session hr --id <name>`                                                                                                                                                         |
 | What Revit is running             | `dotnet tool run pe-revit -- session list --json`                                                                                                                                                            |
 | Durable installed-lane session    | `& "$env:LOCALAPPDATA\Positive Energy\Pe.Tools\shims\pe-revit.exe" --installed session start --year 25 --json`                                                                                               |

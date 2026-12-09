@@ -30,6 +30,32 @@ REPO_TOKENS = re.compile(
 # Additional software-engineering/git tokens forbidden in `core` skills shared with Pea.
 CORE_EXTRA_FORBIDDEN = re.compile(r'\bgit\b|\bworktree\b|\bcommit\b|\bSHA\b|\bPR\b|\brepo\b|\btsx?\b|\bjsx\b|\bnpm\b')
 
+# Personal hosts, fleet tooling, and billing that belong to user-global config, never this repo.
+PERSONAL_LEAKS = re.compile(
+    r'kp-pc|pe-workbench|taila03488|kaitp|t3_environment_links|t3_thread_handoff|PE_WORKBENCH|Hetzner'
+    r'|\brex\b|\bfleet\b|\bhelium\b|\braycast\b|\$[0-9]+/mo',
+    re.I,
+)
+LEAK_SCAN = ('AGENTS.md', 'CLAUDE.md', os.path.join('docs', 'BUILD.md'))
+LEAK_SKIP = ('LEDGER.md', 'check.py')
+
+
+def personal_leaks():
+    paths = [os.path.join(REPO, p) for p in LEAK_SCAN]
+    for root_dir, subdirs, files in os.walk(os.path.join(REPO, '.agents')):
+        subdirs[:] = [d for d in subdirs if d != '__pycache__']
+        paths += [os.path.join(root_dir, f) for f in files if f not in LEAK_SKIP]
+    for fp in sorted(paths):
+        try:
+            text = io.open(fp, encoding='utf-8').read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        rel = os.path.relpath(fp, REPO).replace('\\', '/')
+        for n, line in enumerate(text.splitlines(), 1):
+            for m in PERSONAL_LEAKS.finditer(line):
+                yield rel, n, m.group(0)
+
+
 # Retired skill names that must not appear as backticked routes.
 RETIRED = re.compile(
     r'`(index|reflect|prove|purge|diagnose|teach|tune|relay|mine|control'
@@ -216,11 +242,10 @@ def main():
         elif wired.state != 'ok':
             fail(wired.check, wired.detail)
 
-    # 8. No stray user-global skills in ~/.claude/skills (besides claude.ai's `synced`)
-    home = os.path.join(os.path.expanduser('~'), '.claude', 'skills')
-    stray = [d for d in (os.listdir(home) if os.path.isdir(home) else []) if d != 'synced']
-    if stray:
-        fail('home', '%s holds %s; the set has one home' % (home, ', '.join(stray)))
+    # 8. No personal machine, fleet, or billing names in repo guidance. User-global tooling owns them;
+    # the repo states capabilities only (`execute`: exit 5 + NEEDS). Ledgers keep dated provenance.
+    for rel, line_no, word in personal_leaks():
+        fail(rel, 'line %d names %r; repo guidance states capabilities, not personal hosts or tools' % (line_no, word))
 
     for f in fixes:
         print('FIXED  ' + f)

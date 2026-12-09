@@ -1,0 +1,54 @@
+"""Prepare a CI runner's checkout for the private SDK feed.
+
+    python tools/ci_setup.py sdk-feed   point nuget.config's SDK source at the GitHub Packages feed
+    python tools/ci_setup.py setup      sdk-feed, then restore the SDK tool, the solution and the R24
+                                        add-in packages, and build the native op catalog
+                                        (run after `pnpm --dir ts install`)
+
+NuGet reads the feed credential from the environment in the restore step; this script never sees it.
+"""
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SDK_FEED_NAME = "PeRevitSdkGitHub"
+SDK_FEED_URL = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
+
+
+def checkout_root():
+    out = subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True).stdout
+    return Path(out.strip()).resolve()
+
+
+def configure_sdk_feed(root):
+    """Replace the local SDK source with the GitHub Packages feed."""
+    config = root / "nuget.config"
+    tree = ET.parse(config, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    for source in tree.findall("./packageSources/add"):
+        if source.get("key") in ("pe-revit-sdk", SDK_FEED_NAME):
+            source.set("key", SDK_FEED_NAME)
+            source.set("value", SDK_FEED_URL)
+            tree.write(config, encoding="utf-8", xml_declaration=True)
+            return
+    raise SystemExit("nuget.config is missing the pe-revit-sdk source")
+
+
+def setup(root):
+    configure_sdk_feed(root)
+    subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
+    subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
+    # The full check's r24 stage (ts/scripts/verify.ts) builds this; restore it while the feed credential is set.
+    subprocess.run(["dotnet", "restore", "dotnet/Pe.App/Pe.App.csproj", "-p:Configuration=Debug.R24"], check=True, cwd=root)
+    # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
+    subprocess.run(["node", "ts/packages/host-contracts/scripts/ops-catalog-hash.ts"], check=True, cwd=root)
+
+
+if __name__ == "__main__":
+    verb = sys.argv[1] if len(sys.argv) > 1 else ""
+    if verb == "sdk-feed":
+        sys.exit(configure_sdk_feed(checkout_root()))
+    if verb == "setup":
+        sys.exit(setup(checkout_root()))
+    print(__doc__)
+    sys.exit(2)

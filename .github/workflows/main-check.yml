@@ -42,9 +42,6 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Test offload placement and transport
-        run: python .agents/skills/execute/place.py selftest
-
       # Includes the junction tests: deleting a worktree must never empty the shared pnpm store.
       - name: Test worktree cleanup on this runner's Git
         working-directory: tools
@@ -58,7 +55,7 @@ jobs:
         run: python test_workstation.py -v
 
       - name: Configure SDK feed
-        run: python .agents/skills/execute/place.py sdk-feed
+        run: python tools/ci_setup.py sdk-feed
 
       - name: Restore SDK and solution packages
         env:
@@ -102,7 +99,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Same pinned mise install as place.yml's offload runner.
+      # Pinned mise, checked against its release hash.
       - name: Install pinned mise
         run: |
           version=v2026.11.14
@@ -130,7 +127,7 @@ jobs:
       - name: Restore SDK and the add-in packages, and build the native op catalog
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
-        run: mise exec -- python .agents/skills/execute/place.py setup
+        run: mise exec -- python tools/ci_setup.py setup
 
       # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
       # virtual display: four @pe/browser tests launch a visible Chrome window.

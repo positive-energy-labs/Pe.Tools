@@ -43,7 +43,7 @@ const sdk = (extra: string[]) =>
     maxBuffer: 32 * 1024 * 1024,
   });
 writeFileSync(join(output, "plan.json"), sdk(["--plan"]));
-execFileSync("python", [".agents/skills/slot.execute/machine.py", "admit", "revit-test"], {
+execFileSync("python", [".agents/skills/execute/machine.py", "admit", "revit-test"], {
   cwd: root,
   stdio: "inherit",
 });
