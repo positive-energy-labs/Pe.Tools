@@ -9,6 +9,17 @@ import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
 import { Inbox } from "./inbox.tsx";
 
 afterEach(cleanup);
+// Virtual rows measure their scroller; jsdom has no layout.
+Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.hasAttribute("data-scroll") ? 2000 : 0;
+  },
+});
+Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: () => {} });
+/** A ruling's row in the list: rows are keyed by their attention subject. */
+const rowOf = (key: string) => document.querySelector<HTMLElement>(`[data-subject="issue:${key}"]`);
+const openDiagnostics = () => fireEvent.click(screen.getByText("Diagnostics"));
 
 const item = (over: Partial<InboxItem> & Pick<InboxItem, "key" | "group">): InboxItem => ({
   kind: "x",
@@ -98,8 +109,6 @@ function mount(
     <Inbox
       groups={groups}
       work={{ doc: over.doc ?? null, revision: 0, write, store: over.store ?? null }}
-      nameOf={String}
-      onSelect={() => {}}
       onFocusCell={over.onFocusCell ?? (() => {})}
       write={{
         control: <span>Price control</span>,
@@ -148,7 +157,7 @@ test("taking back a stored ignore stages a delete over it", () => {
       }),
     ],
   });
-  fireEvent.click(container.querySelector('[aria-label="Diagnostics"] button')!);
+  openDiagnostics();
   fireEvent.click(screen.getByText("Open end at 2"));
   const detail = container.querySelector('[data-inbox-detail="open-end:2:1"]') as HTMLElement;
   fireEvent.click(within(detail).getByRole("button", { name: "take back" }));
@@ -178,7 +187,7 @@ test("a fan role press stages the captured UniqueId Work key", () => {
       }),
     ],
   });
-  fireEvent.click(container.querySelector('[aria-label="Diagnostics"] button')!);
+  openDiagnostics();
   fireEvent.click(screen.getByText("Several fans"));
   const detail = container.querySelector('[data-inbox-detail="multi-fan"]') as HTMLElement;
   fireEvent.click(within(detail).getByRole("button", { name: "FC-17 is passive" }));
@@ -202,9 +211,8 @@ test("review on a edit rule with no row of its own lands on the Write row", () =
   const focused = focusRow(issue, rowKeysOf({}));
   expect(focused).toBe("write");
   const { container } = mount({ focused });
-  const row = container.querySelector('[data-key="write"]') as HTMLElement;
-  expect(row.hasAttribute("data-selected")).toBe(true);
-  expect(container.querySelectorAll("[data-selected]")).toHaveLength(1);
+  expect(rowOf("write")?.getAttribute("aria-selected")).toBe("true");
+  expect(container.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
 });
 
 test("review on a proposed rule lands on that cell's own row, opened", async () => {
@@ -221,9 +229,9 @@ test("review on a proposed rule lands on that cell's own row, opened", async () 
   const focused = focusRow(issue, rowKeysOf({ check }));
   expect(focused).toBe("rules:elbow-1d-le10");
   const { container } = mount({ focused, check });
-  const row = container.querySelector('[data-key="rules:elbow-1d-le10"]') as HTMLElement;
-  expect(row.hasAttribute("data-selected")).toBe(true);
-  fireEvent.click(row);
+  const row = rowOf("rules:elbow-1d-le10")!;
+  expect(row.getAttribute("aria-selected")).toBe("true");
+  // A review's row lands open; no press is needed to read it.
   await waitFor(() =>
     expect(container.querySelector('[data-inbox-detail="rules:elbow-1d-le10"]')).not.toBeNull(),
   );
@@ -257,12 +265,10 @@ test("picking another ruling opens its details without owning Page selection", (
   fireEvent.click(screen.getByText("Another ruling for 10"));
   expect(container.querySelector('[data-inbox-detail="same-element"]')).not.toBeNull();
   expect(container.querySelector('[data-inbox-detail="heal:g1"]')).toBeNull();
-  expect(container.querySelector('[data-key="same-element"]')?.getAttribute("aria-selected")).toBe(
-    "false",
-  );
+  expect(rowOf("same-element")?.getAttribute("aria-selected")).toBe("false");
 });
 
-test("open findings keep compact state and actions, with full evidence in focusable help", async () => {
+test("open findings keep compact state and actions, with full evidence in the detail", () => {
   mount({
     diagnostics: [
       item({
@@ -278,28 +284,24 @@ test("open findings keep compact state and actions, with full evidence in focusa
     ],
     focused: "missed:10:20",
   });
-  const row = document.querySelector<HTMLElement>('[data-key="missed:10:20"]')!;
+  const row = rowOf("missed:10:20")!;
   expect(within(row).getByText("Open ends 4.0 inches apart: 10 and 20")).toBeTruthy();
   expect(within(row).getByText("missed join?")).toBeTruthy();
-  const detail = document.querySelector<HTMLElement>('[data-inbox-detail="missed:10:20"]')!;
-  expect(within(detail).getByText("Evidence")).toBeTruthy();
-  expect(screen.queryByText("possible missed join")).toBeNull();
-  expect(screen.queryByText("Facing open ends need inspection in Revit.")).toBeNull();
-  expect(row.getAttribute("data-revit-ids")).toBe("10,20");
+  expect(within(row).queryByText("possible missed join")).toBeNull();
+  expect(row.querySelector("[data-revit-ids]")?.getAttribute("data-revit-ids")).toBe("10,20");
   expect(within(row).getByRole("button", { name: /select/i })).toBeTruthy();
-  fireEvent.focus(within(detail).getByRole("button", { name: "What is this?" }));
-  const help = await screen.findByRole("tooltip");
-  expect(within(help).getByText("possible missed join")).toBeTruthy();
+  const detail = document.querySelector<HTMLElement>('[data-inbox-detail="missed:10:20"]')!;
+  expect(within(detail).getByText("possible missed join")).toBeTruthy();
   expect(
-    within(help).getByText("Facing open ends need inspection in Revit.", { exact: false }),
+    within(detail).getByText("Facing open ends need inspection in Revit.", { exact: false }),
   ).toBeTruthy();
 });
 
 test("a person's row pick carries its identity, while automatic reveal does not pick", () => {
   const onPick = vi.fn();
-  const view = mount({ focused: "flows:30", onPick });
+  mount({ focused: "flows:30", onPick });
   expect(onPick).not.toHaveBeenCalled();
-  fireEvent.click(view.container.querySelector('[data-key="flows:30"]')!);
+  fireEvent.click(rowOf("flows:30")!);
   expect(onPick).toHaveBeenLastCalledWith("flows:30");
   fireEvent.click(screen.getByText("Write to Revit"));
   expect(onPick).toHaveBeenLastCalledWith("write");
@@ -357,7 +359,6 @@ test("taking back a family assignment clears only its edit rung", async () => {
     focused: "family",
     check: [item({ key: "family", group: "check", verbs: [{ kind: "price-as", family }] })],
   });
-  fireEvent.click(view.container.querySelector('[data-key="family"]')!);
   await act(async () =>
     fireEvent.change(await screen.findByRole("combobox", { name: `price ${family} as` }), {
       target: { value: "" },
@@ -371,8 +372,6 @@ test("taking back a family assignment clears only its edit rung", async () => {
 
 test("blocking input rows carry damage while diagnostic rows stay calm", () => {
   mount({ focused: "d1" });
-  expect(document.querySelector('[data-key="flows:30"]')?.getAttribute("data-damage")).toBe(
-    "no flow",
-  );
-  expect(document.querySelector('[data-key="d1"]')?.hasAttribute("data-damage")).toBe(false);
+  expect(rowOf("flows:30")?.getAttribute("data-damage")).toBe("no flow");
+  expect(rowOf("d1")?.hasAttribute("data-damage")).toBe(false);
 });
