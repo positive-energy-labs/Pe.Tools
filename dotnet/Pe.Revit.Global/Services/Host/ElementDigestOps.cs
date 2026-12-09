@@ -40,10 +40,8 @@ internal static class ElementDigestOps {
         var home = ProductPathing.Homes(pointer).Project;
         var root = SyncDigestStore.Root;
         var derived = home is null ? null : Path.Combine(home, "Derived");
-        var (beforePath, beforeRoot) = Resolve(request.Before, root, derived);
-        var (afterPath, afterRoot) = Resolve(request.After, root, derived);
-        var before = Read(beforePath, beforeRoot);
-        var after = Read(afterPath, afterRoot);
+        var before = ResolveAndRead(request.Before, root, derived);
+        var after = ResolveAndRead(request.After, root, derived);
         before = WithSource(before, request.Before);
         after = WithSource(after, request.After);
         cancellationToken.ThrowIfCancellationRequested();
@@ -82,6 +80,16 @@ internal static class ElementDigestOps {
         return digest with { Source = source };
     }
 
+    internal static ElementVersionDigest ResolveAndRead(ElementDigestReference reference, string storeRoot, string? derivedRoot) {
+        if (!string.IsNullOrWhiteSpace(reference.Source) && string.IsNullOrWhiteSpace(reference.Path))
+            return SyncDigestStore.ReadSpoolFile(reference.Source!, storeRoot, earliest: reference.Base, path => {
+                var (admitted, root) = Admit(path, storeRoot, derivedRoot);
+                return Read(admitted, root);
+            });
+        var (resolved, resolvedRoot) = Resolve(reference, storeRoot, derivedRoot);
+        return Read(resolved, resolvedRoot);
+    }
+
     internal static (string Path, string Root) Resolve(ElementDigestReference reference, string storeRoot, string? derivedRoot) {
         var hasPath = !string.IsNullOrWhiteSpace(reference.Path);
         var hasSource = !string.IsNullOrWhiteSpace(reference.Source);
@@ -90,6 +98,10 @@ internal static class ElementDigestOps {
         var input = hasSource
             ? SyncDigestStore.ResolveSpoolFile(reference.Source!, storeRoot, earliest: reference.Base)
             : reference.Path!;
+        return Admit(input, storeRoot, derivedRoot);
+    }
+
+    private static (string Path, string Root) Admit(string input, string storeRoot, string? derivedRoot) {
         if (!System.Text.RegularExpressions.Regex.IsMatch(input, @"^[A-Za-z]:[\\/][^:]+\.json\.gz$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             throw new ArgumentException("A digest must have a local absolute .json.gz path.");
         var path = Path.GetFullPath(input);

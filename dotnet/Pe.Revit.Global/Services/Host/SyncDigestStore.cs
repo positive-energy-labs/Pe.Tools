@@ -108,8 +108,8 @@ public static class SyncDigestStore {
                     Append(directory, entry with { Written = false, Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
                     return;
                 }
-                var path = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
-                Latest[source] = new LastSnapshot(File.GetLastWriteTimeUtc(path));
+                _ = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
+                Latest[source] = new LastSnapshot(entry.At.UtcDateTime);
             }, restore: () => Changed.Add(key, taken));
         } catch {
             Changed.Add(key, taken); // a failed collect loses no count
@@ -146,10 +146,12 @@ public static class SyncDigestStore {
         var bytes = Bytes(stream => ElementVersionDigests.Write(stream, digest));
         var hash = Sha(bytes);
         var spoolPath = Path.Combine(directory, $"{hash}.json.gz");
-        if (!File.Exists(spoolPath)) {
+        var deduped = File.Exists(spoolPath);
+        if (!deduped) {
             try { StoredFile.WriteAtomic(spoolPath, bytes, overwrite: false); }
-            catch (IOException) when (File.Exists(spoolPath)) { /* idempotent content-addressed dedup */ }
+            catch (IOException) when (File.Exists(spoolPath)) { deduped = true; /* idempotent content-addressed dedup */ }
         }
+        if (deduped) Touch(spoolPath);
         Append(directory, entry with {
             StoreMs = clock.ElapsedMilliseconds,
             Rows = digest.Rows.Count,
@@ -158,6 +160,12 @@ public static class SyncDigestStore {
         });
         Retain(directory, spoolPath);
         return spoolPath;
+    }
+
+    private static void Touch(string path) {
+        try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
+        catch (IOException error) { Log.Warning(error, "Could not refresh sync digest mtime at {Path}", path); }
+        catch (UnauthorizedAccessException error) { Log.Warning(error, "Could not refresh sync digest mtime at {Path}", path); }
     }
 
     private static void Retain(string directory, string latest) {
@@ -182,6 +190,19 @@ public static class SyncDigestStore {
     internal static string ResolveSpoolFile(string source, string storeRoot, bool earliest) =>
         TryResolveSpoolFile(DirectoryOf(source, storeRoot), earliest)
         ?? throw new FileNotFoundException($"No element version digest spool file found for source '{source}'.");
+
+    /// <summary>
+    ///     Resolves and reads the earliest or latest spool file for a Source, retrying once if concurrent
+    ///     <see cref="Retain" /> deletes the resolved snapshot before it is opened.
+    /// </summary>
+    internal static T ReadSpoolFile<T>(string source, string storeRoot, bool earliest, Func<string, T> read) {
+        var path = ResolveSpoolFile(source, storeRoot, earliest);
+        try {
+            return read(path);
+        } catch (FileNotFoundException) {
+            return read(ResolveSpoolFile(source, storeRoot, earliest));
+        }
+    }
 
     internal static string? TryResolveSpoolFile(string directory, bool earliest) {
         if (!Directory.Exists(directory)) return null;

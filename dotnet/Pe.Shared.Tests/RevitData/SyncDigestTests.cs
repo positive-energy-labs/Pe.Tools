@@ -75,6 +75,59 @@ public sealed class SyncDigestTests {
     }
 
     [Test]
+    public void Storing_a_duplicate_hash_refreshes_its_mtime_so_retention_does_not_evict_it_first() {
+        var start = DateTime.UtcNow.AddDays(-1);
+        var repeated = Digest(0, Row(1, 'a', 0));
+        string first = null!;
+        string second = null!;
+        for (var save = 0; save < SyncDigestStore.SnapshotLimit; save++) {
+            var digest = save == 0 ? repeated : Digest(save, Row(1, 'a', save));
+            var path = SyncDigestStore.Store(this._folder, digest, Entry());
+            File.SetLastWriteTimeUtc(path, start.AddMinutes(save));
+            if (save == 0) first = path;
+            if (save == 1) second = path;
+        }
+
+        var deduped = SyncDigestStore.Store(this._folder, repeated, Entry());
+        var refreshedMtime = File.GetLastWriteTimeUtc(deduped);
+        var newest = SyncDigestStore.Store(this._folder, Digest(SyncDigestStore.SnapshotLimit, Row(1, 'a', SyncDigestStore.SnapshotLimit)), Entry());
+
+        Assert.Multiple(() => {
+            Assert.That(deduped, Is.EqualTo(first));
+            Assert.That(refreshedMtime, Is.GreaterThan(start.AddMinutes(SyncDigestStore.SnapshotLimit)));
+            Assert.That(File.Exists(first), Is.True, "just-deduped snapshot must not be evicted first");
+            Assert.That(File.Exists(second), Is.False, "the actually-oldest snapshot must be evicted");
+            Assert.That(File.Exists(newest), Is.True);
+            Assert.That(Directory.GetFiles(this._folder, "*.json.gz"), Has.Length.EqualTo(SyncDigestStore.SnapshotLimit));
+        });
+    }
+
+    [Test]
+    public void ReadSpoolFile_retries_once_when_the_earliest_snapshot_vanishes_before_open() {
+        const string source = "project:file:c:/central.rvt";
+        var folder = SyncDigestStore.DirectoryOf(source, this._folder);
+        var first = SyncDigestStore.Store(folder, Digest(1, Row(1, 'a', 0)), Entry());
+        var second = SyncDigestStore.Store(folder, Digest(2, Row(1, 'b', 1)), Entry());
+
+        var attempts = 0;
+        var loaded = SyncDigestStore.ReadSpoolFile(source, this._folder, earliest: true, path => {
+            attempts++;
+            if (attempts == 1) {
+                Assert.That(path, Is.EqualTo(first));
+                File.Delete(first);
+            }
+            using var stream = File.OpenRead(path);
+            return ElementVersionDigests.Read(stream);
+        });
+
+        Assert.Multiple(() => {
+            Assert.That(attempts, Is.EqualTo(2));
+            Assert.That(loaded.NumberOfSaves, Is.EqualTo(2));
+            Assert.That(SyncDigestStore.ResolveSpoolFile(source, this._folder, earliest: true), Is.EqualTo(second));
+        });
+    }
+
+    [Test]
     public void A_concurrent_reader_of_a_spool_file_never_blocks_or_corrupts_later_writes() {
         var p1 = SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
         using (new FileStream(p1, FileMode.Open, FileAccess.Read, FileShare.Read)) {
