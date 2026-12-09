@@ -2,8 +2,8 @@
 import { z } from "zod";
 import { listSearchCodec } from "../list-search.ts";
 import { sceneViewSchema } from "../scene-view.ts";
-import type { Immutable } from "../route-kernel-data.ts";
-import { subjectSchema, focusSelectionSchema } from "../route-kernel-codecs.ts";
+import type { Immutable } from "../route-types.ts";
+import { subjectSchema, focusSelectionSchema } from "../route-types.ts";
 import { codecOf, textCodec, type RouteDeclaration } from "../route-field.ts";
 import { sessionAdminAddress } from "./g4-splits.ts";
 import { spaceAddress } from "./space.ts";

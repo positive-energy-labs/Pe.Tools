@@ -154,7 +154,7 @@ export interface SplitOptions {
 export type LayoutNode =
   | ({ kind: "split"; id: string; children: readonly LayoutNode[] } & SplitOptions)
   | { kind: "pane"; id: string }
-  | { kind: "gate"; when: string | import("./route-kernel-data.ts").GateWhen; child: LayoutNode };
+  | { kind: "gate"; when: string | import("./route-types.ts").GateWhen; child: LayoutNode };
 
 export const split = (
   id: string,

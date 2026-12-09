@@ -1,4 +1,4 @@
-import { historyOf } from "#/route/address-transport";
+import { historyOf } from "#/route/url";
 /**
  * Machine attention and feedback exist once around every surface's route outlet; the Tutorial is a
  * face of the front surface (`frame/desk`), not a dialog here.
@@ -12,7 +12,6 @@ import { MachineAttention } from "#/machine/attention";
 import { OsNotices } from "#/machine/os-notices";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { TanStackDevtools } from "@tanstack/react-devtools";
-import { OwnerInspector } from "#/state/owner-inspector";
 
 function AppChrome() {
   const history = historyOf(useRouter());
@@ -33,10 +32,7 @@ function AppDevtools({ shell }: { shell?: string }) {
       // the right edge's middle is the chat rail's (centred lens); the dev-only trigger waits, fixed
       // and hidden until hover, on the left edge's middle.
       config={{ position: "middle-left", triggerMode: "fixed", hideUntilHover: true }}
-      plugins={[
-        { name: "Tanstack Router", render: <TanStackRouterDevtoolsPanel /> },
-        { name: "Route owners", render: <OwnerInspector /> },
-      ]}
+      plugins={[{ name: "Tanstack Router", render: <TanStackRouterDevtoolsPanel /> }]}
     />
   );
 }

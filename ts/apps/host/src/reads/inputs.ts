@@ -57,7 +57,7 @@ export function inputPort(options: {
   evaluation: string;
   origin: () => unknown;
   revision: InputPort["revision"];
-  leaves?: import("@pe/agent-contracts").HostRouteModule["leaves"];
+  leaves?: import("../command-registry.ts").HostReadModule["leaves"];
   /** Absent on a lane with no action journal: the Timeline is then refused, never built without receipts. */
   shellLog?: HostFacts;
   peaSessions?: PeaSessionPort;
@@ -75,7 +75,7 @@ export function inputPort(options: {
       if (custom)
         return custom(raw, {
           ...port,
-          take: async (key, args) =>
+          take: async (key: string, args: unknown) =>
             context
               ? context.read(leaf(key, z.unknown(), z.unknown()), args)
               : port.take(key, args),

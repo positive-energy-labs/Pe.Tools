@@ -18,6 +18,14 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
     next: documentKeySchema.nullable(),
     lifetime: z.string(),
   }),
+  /** One committed Work revision: `key` is the Work's address (`workKey`). */
+  z.strictObject({
+    kind: z.literal("work"),
+    key: z.string().min(1),
+    revision: z.number().int().nonnegative(),
+  }),
+  /** A reading's source changed: whoever holds a value read under `key` reads it again. */
+  z.strictObject({ kind: z.literal("reading"), key: z.string().min(1) }),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;
 

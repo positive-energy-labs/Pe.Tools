@@ -89,14 +89,14 @@ it("host registrations cannot add a Pe route outside the table", () => {
   }
 });
 
-it("dynamic callers can consume declared streams and assets without JSON decoding", async () => {
+it("dynamic callers can consume declared assets without JSON decoding", async () => {
   const client = createPeClient(
     "http://host",
-    async () => new Response("data: []\n\n", { headers: { "content-type": "text/event-stream" } }),
+    async () => new Response("binary", { headers: { "content-type": "application/octet-stream" } }),
   );
-  const result = await client.invoke("resources.stream", {});
+  const result = await client.invoke("space.scene-artifact", { params: { id: "s1" } });
   expect(result).toBeInstanceOf(Response);
-  expect(await (result as Response).text()).toBe("data: []\n\n");
+  expect(await (result as Response).text()).toBe("binary");
 });
 
 it("the server refuses invalid input before dispatch and invalid output before publication", async () => {

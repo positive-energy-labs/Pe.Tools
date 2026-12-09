@@ -9,7 +9,7 @@ import {
   type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
-import { admittedRouteEntries, type DocumentKey, type OpenFence } from "@pe/agent-contracts";
+import { type DocumentKey, type OpenFence } from "@pe/agent-contracts";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
@@ -30,14 +30,6 @@ export function commandLeafRefusal(
 ): string | null {
   const leaf = linkedCatalog().entries.get(operationKey);
   if (!leaf?.internal) return null;
-  if (
-    command &&
-    [...admittedRouteEntries.values()].some(
-      (registration) =>
-        registration.available() && registration.entries[command]?.native?.includes(operationKey),
-    )
-  )
-    return null;
   const owner =
     command &&
     linkedCatalog().entries.get(command.startsWith("route:") ? command : `command:${command}`);

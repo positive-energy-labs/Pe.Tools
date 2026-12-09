@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { documentKeyCodec } from "./document-key.ts";
-import { routeDirectory } from "./generated/route-directory.ts";
+import { routeDirectory } from "./route-directory.ts";
 import { INVALID, type Codec } from "./page-keys.ts";
 import {
   jsonValue,

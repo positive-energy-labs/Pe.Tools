@@ -9,7 +9,7 @@ import {
 import { readRecord } from "#/workbench/transcript";
 import { FactChip } from "@pe/kit/lang/chip";
 import type { RevitElementReference } from "@pe/kit/lang/revit-target";
-import { useRouteFixture } from "@pe/web-kernel/route/activity";
+import { useRouteFixture } from "@pe/web-kernel/shell/activity";
 import {
   prepareElements,
   revitReferences,

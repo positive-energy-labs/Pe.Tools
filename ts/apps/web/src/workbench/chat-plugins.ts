@@ -17,14 +17,14 @@ import {
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 
-import { publicRoutes } from "#/route/route-discovery";
+import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { isRecord, podMemberCode } from "@pe/agent-contracts";
 
 export type ChatPluginRoute = string;
-const chatPluginRoutes = () => publicRoutes.keys();
+const chatPluginRoutes = () => routeManifest.map((entry) => entry.key);
 export const chatPluginTitle = (route: ChatPluginRoute) => {
-  const manifest = publicRoutes.get(route)?.manifest;
-  return manifest ? manifest.name : `Unavailable route: ${route}`;
+  const manifest = routeManifest.find((entry) => entry.key === route);
+  return manifest ? manifest.title : `Unavailable route: ${route}`;
 };
 
 /** A tool result's payload: its MCP `structuredContent` when it carries one. */
@@ -55,7 +55,7 @@ export type CapturedPlace =
   | { ok: false; refusal: string };
 
 /** A recorded exit carries its own scope. Empty carries suppress the dock's current-target defaults. */
-export function capturedPlace(
+function capturedPlace(
   route: string,
   scope: WorkKey | null,
   source: unknown,
@@ -65,9 +65,8 @@ export function capturedPlace(
 ): CapturedPlace {
   const key = routeOf(route);
   if (!key) return { ok: false, refusal: `This route has no saved Place contract: ${route}` };
-  const manifest = publicRoutes.get(route)?.manifest;
-  if (manifest?.directory.surfaces.web === false)
-    return { ok: false, refusal: `${manifest.name} has no web Place.` };
+  const manifest = routeManifest.find((entry) => entry.key === route);
+  if (!manifest) return { ok: false, refusal: `This route has no saved Place contract: ${route}` };
   if (!scope) return { ok: false, refusal: "This result has no saved work or document to open." };
   const member =
     key === "pods" && scope.binding === "workspace" ? parseContributionKey(scope.work) : null;
@@ -223,7 +222,10 @@ export function actionCall(toolName: string, args: unknown, result: unknown): Ac
 /**
  * A command opens its Work owner's registered Page. A Page-less owner keeps its receipt link.
  */
-const actionRoute = (key: string): ChatPluginRoute | null => publicRoutes.actionRoute(key);
+const actionRoute = (key: string): ChatPluginRoute | null => {
+  const prefix = key.split(".")[0];
+  return routeManifest.find((entry) => entry.key === prefix)?.key ?? null;
+};
 /**
  * The route a receipt ran in: the route whose Work it consumed,
  * else the one route that declares the action. Work no route draws (the findings Work) names none.
@@ -235,7 +237,7 @@ export function receiptRoute(
   const work = receipt?.consumes.find((entry) => entry.kind === "work");
   if (work?.kind !== "work") return actionRoute(key);
   const route = work.probe.handle.key.route;
-  return publicRoutes.get(route) ? (route as ChatPluginRoute) : null;
+  return routeManifest.some((entry) => entry.key === route) ? (route as ChatPluginRoute) : null;
 }
 
 /** The command's local verb, without its owner. */

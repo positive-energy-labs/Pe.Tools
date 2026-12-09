@@ -1,11 +1,6 @@
-import { useState } from "react";
 import { z } from "zod";
 import { settingsRouteState } from "@pe/agent-contracts";
 import { podsValue } from "../../../../packages/agent-contracts/src/pods-read.ts";
-import { StateCell } from "@pe/kit/lang/cell";
-import { Button } from "@pe/kit/lang/button";
-import { PodActionsBar } from "./actions.tsx";
-import type { PodsContext } from "./route.ts";
 
 type Value = z.output<typeof podsValue>;
 const pointer = (key: string) => `/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
@@ -31,6 +26,7 @@ const hidden = (read: Value, under?: string) =>
     .map(([at, cell]) =>
       at === "" ? "the whole file as raw text" : cell.edit?.delete ? `delete ${at}` : at,
     );
+
 export const fieldsEmpty = (raw: unknown) => {
   const read = raw === null ? null : podsValue.parse(raw);
   const ref = read?.scope;
@@ -42,6 +38,7 @@ export const fieldsEmpty = (raw: unknown) => {
     ? null
     : "The draft is not a JSON object; Pea can repair it as raw text";
 };
+
 export const fieldsNote = (raw: unknown) => {
   const read = podsValue.parse(raw);
   const edits = read.scope.pod && read.member ? hidden(read) : [];
@@ -49,6 +46,7 @@ export const fieldsNote = (raw: unknown) => {
     ? `Save also writes staged edits these cells do not show: ${edits.join(", ")}`
     : null;
 };
+
 /** The frozen binding Domain has no arbitrary JSON arm. Pod member values stay route-local,
  * over the same canonical Work cells and saved-file basis as before (BRIEF-NOTES S6). */
 export function memberFields(raw: unknown, work?: unknown) {
@@ -74,70 +72,4 @@ export function memberFields(raw: unknown, work?: unknown) {
         : {}),
     };
   });
-}
-const jsonOrText = (text: string) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-};
-export function MemberFields({ ctx }: { ctx: PodsContext }) {
-  const [typedOnly, setTypedOnly] = useState(false);
-  const read = ctx.value.value;
-  const empty = fieldsEmpty(read);
-  if (empty)
-    return (
-      <section aria-label="Member fields" className="flex min-w-0 flex-col gap-2 t-small">
-        <PodActionsBar ctx={ctx} />
-        <p className="text-ink-2">{empty}</p>
-      </section>
-    );
-  const cells = memberFields(read, ctx.cells.doc),
-    note = fieldsNote(read);
-  return (
-    <section aria-label="Member fields" className="flex min-w-0 flex-col gap-1 t-small">
-      <PodActionsBar ctx={ctx} />
-      {note ? (
-        <p role="note" className="text-ink-2">
-          {note}
-        </p>
-      ) : null}
-      <Button
-        kind="quiet"
-        pressed={typedOnly}
-        label={typedOnly ? "Show every cell" : "Show typed cells only"}
-        onPress={() => setTypedOnly(!typedOnly)}
-      >
-        typed only ({cells.filter((c) => c.source === "work").length})
-      </Button>
-      {!cells.length ? <p className="text-ink-2">This member has no top-level fields.</p> : null}
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-1">
-        {cells
-          .filter((c) => !typedOnly || c.source === "work")
-          .map((cell) => (
-            <div key={cell.row} className="contents" data-sheet-address={`fields:${cell.row}`}>
-              <span>{cell.label}</span>
-              <StateCell
-                cell={ctx.cells.at(["fields", cell.row])}
-                value={ctx.value}
-                label={cell.label}
-                model={cell.model}
-                source="saved file"
-                scale="row"
-                capReason={cell.refusal}
-                note={cell.note}
-                format={(value) =>
-                  typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)
-                }
-                parse={(text) => (typeof cell.model === "string" ? text : jsonOrText(text))}
-              />
-            </div>
-          ))}
-      </div>
-      {typedOnly && !cells.some((c) => c.source === "work") ? (
-        <p className="text-ink-2">No typed cells; show every cell to type one.</p>
-      ) : null}
-    </section>
-  );
 }

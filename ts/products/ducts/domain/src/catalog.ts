@@ -1,4 +1,4 @@
-import type { Immutable } from "@pe/agent-contracts/route-kernel-data";
+import type { Immutable } from "@pe/agent-contracts";
 import { friction, sectionOf } from "./loss-physics.ts";
 import type { DuctSnapshot } from "./types.ts";
 

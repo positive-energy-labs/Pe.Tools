@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./route": "./route.ts",
+    "./context": "./src/context.ts",
     "./bindings": "./src/bindings.ts",
     "./calc": "./src/calc.ts",
     "./calc/blocker-row": "./src/calc/blocker-row.tsx",
@@ -21,12 +21,11 @@
     "./calc/value-fixtures": "./src/calc/value-fixtures.ts",
     "./calc/view": "./src/calc/view.tsx",
     "./mount": "./src/mount.tsx",
-    "./picture": "./src/picture.tsx",
-    "./admission.fixture": "./src/admission.fixture.ts"
+    "./picture": "./src/picture.tsx"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",
-    "test": "vp test && vp test --config vite.test.config.ts"
+    "test": "vp test"
   },
   "dependencies": {
     "@pe/agent-contracts": "workspace:*",

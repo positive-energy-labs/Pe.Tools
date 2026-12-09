@@ -3,13 +3,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { SwitchRow } from "@pe/kit/lang/switch";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "#/host/pe-client";
-import { followBeat, shellReadings } from "#/host/resource-stream";
-import {
-  captureVisit,
-  followExternalAddress,
-  type AddressHistory,
-  type Visit,
-} from "#/route/address-transport";
+import { followBeat, shellReadings } from "#/work/host-reading";
+import { captureVisit, followExternalAddress, type AddressHistory, type Visit } from "#/route/url";
 
 /** Each mount has its own caller id, so tabs and the flyout cannot erase one another. */
 export function useThreadPresence(thread: string | null) {

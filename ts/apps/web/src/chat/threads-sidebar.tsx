@@ -1,6 +1,7 @@
-import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
+import { historyOf, captureVisit, type Visit } from "#/route/url";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
+import { emptyListSearch } from "@pe/agent-contracts";
 import type { SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { emptyListState, useList } from "@pe/kit/lang/list";
@@ -9,10 +10,9 @@ import { Scroll } from "@pe/kit/lang/scroll";
 import { Work } from "@pe/kit/lang/pane";
 import { useRevealPane } from "@pe/kit/lang/pane";
 import { DateTime } from "effect";
-import type { ChatHandle } from "./owner-ports";
 import { useSessionAddress } from "./session-address";
 import { useSessionRoster } from "#/workbench/session-reading";
-import { useShellNavigation } from "#/shell/kernel-root";
+import { useShellNavigation } from "#/frame/navigation";
 import {
   documentsLabel,
   leadWork,
@@ -85,11 +85,9 @@ function useMinute() {
   return now;
 }
 
-type ThreadPage = Pick<ChatHandle["page"], "query"> & {
-  read(): Pick<ReturnType<ChatHandle["page"]["read"]>, "threadSearch" | "threadSort">;
-};
-
-export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
+export function ThreadsDrawing() {
+  const [search, setSearch] = useState(emptyListSearch());
+  const [sort, setSort] = useState<"" | "recent" | "title">("");
   const { rows, reading, remote } = useSessionRoster();
   const works = useThreadWorks();
   const { unread, reasons } = useThreadRegister();
@@ -163,7 +161,6 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const { ref, open } = useSessionAddress();
   const reveal = useRevealPane();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const { threadSearch: search, threadSort: sort } = ctx.page.read();
   const pick = (session: SessionRef) => {
     open(session);
     reveal("chat");
@@ -185,7 +182,10 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
           scope: pathname,
           search,
           sort,
-          onChange: (threadSearch, threadSort) => ctx.page.query({ threadSearch, threadSort }),
+          onChange: (threadSearch, threadSort) => {
+            setSearch(threadSearch);
+            setSort(threadSort);
+          },
         }}
       />
     </>

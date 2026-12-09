@@ -29,7 +29,7 @@ import {
   replaceStartupAddress,
   correctAddress,
   type Visit,
-} from "#/route/address-transport";
+} from "#/route/url";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Access =

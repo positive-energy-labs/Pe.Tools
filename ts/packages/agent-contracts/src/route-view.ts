@@ -7,19 +7,13 @@ import {
   type PlaceFieldTable,
   type RouteViewRoute,
 } from "./route-address.ts";
-import type { RouteGraphJson } from "./route-kernel-data.ts";
 
-/**
- * How a leased view crosses the browser/host boundary: `write` the owner's Page as the values
- * `RouteView.page` carries. The builtin address's `agent` is one; an admitted route projects one
- * from its graph's agent fields (ADR 0030 rule 10).
- */
-export interface ViewCodec {
-  write(page: object): Record<string, JsonValue>;
-}
-
-/** An admitted graph's field table (the kernel graph, not the RouteGraph projection). */
-export type AdmittedFields = RouteGraphJson["fields"];
+export type AdmittedFields = Readonly<
+  Record<
+    string,
+    { readonly role: string; readonly agent?: "read" | "set" | "none" } & Record<string, unknown>
+  >
+>;
 /** An admitted route's attention keys: the fields whose agent policy is not "none" (opt-in). */
 export const agentFields = (fields: AdmittedFields, policy?: "read" | "set") =>
   Object.entries(fields).filter(

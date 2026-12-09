@@ -8,16 +8,12 @@ import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { publishDevTraySession } from "../scripts/dev-tray-session.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { prepareDevRouteProjection } from "./source-closures.ts";
 
 // scripts/time-cold-start.ts reads these marks (ms since process start); silent otherwise.
 const mark = (phase: string) =>
   process.env.PE_START_TIMING &&
   console.error(`PE_START_TIMING ${phase} ${Math.round(performance.now())}`);
 mark("entry");
-// The host graph imports closures from disk: prepare them, then link it (see source-closures.ts).
-const routeProjection = await prepareDevRouteProjection();
-mark("projection");
 const { hostProgram } = await import("./host-program.ts");
 mark("hostGraph");
 
@@ -114,7 +110,6 @@ const program = hostProgram(
               port: handle.serviceFile.port,
               sourceRoot: handle.serviceFile.sourceRoot,
               name: hostOwnership.serviceName,
-              routeProjection,
             });
           }),
         catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),

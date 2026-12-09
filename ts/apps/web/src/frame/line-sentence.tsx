@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Part, Slot } from "#/shell/sentence";
+import type { Part, Slot } from "./sentence";
 import {
   DocumentSlot,
   LineActions,

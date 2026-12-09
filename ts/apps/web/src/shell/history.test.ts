@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
-import { HistoryUnavailableError, historyRequest, isHistoryDisabled } from "./history";
+import { HistoryUnavailableError, historyRequest, isHistoryDisabled } from "#/work/history";
 
 vi.mock("@pe/web-kernel/host/runtime", () => ({ hostFetch: vi.fn() }));
 

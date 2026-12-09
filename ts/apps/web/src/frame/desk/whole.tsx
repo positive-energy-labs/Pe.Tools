@@ -1,4 +1,4 @@
-import { useAddressVisit } from "#/route/address-transport";
+import { useAddressVisit } from "#/route/url";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { GraduationCap } from "lucide-react";
@@ -12,8 +12,8 @@ import { useLifecycle } from "#/machine/lifecycle";
 import { keyOf } from "#/machine/session";
 import { useDestination } from "#/navigation/state";
 import { HELP_CHORD, TutorialFace } from "#/route/help";
-import { useFace } from "#/shell/desk";
-import { useShellLine, type ShellLine } from "#/shell/line-scope";
+import { useFace } from "../desk";
+import { useShellLine, type ShellLine } from "../line-scope";
 import { RegisterRows } from "../register-rows";
 import { recentRefusal, useDeskReadings, useRevitLaunch } from "./model";
 

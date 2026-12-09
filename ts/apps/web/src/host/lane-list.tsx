@@ -17,7 +17,7 @@ import { listOf } from "@pe/kit/lang/list";
 import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { engineName, laneNeed, laneRefusal, laneTitle } from "./agent-lanes";
-import { previousOf } from "./resource-state";
+import { previousOf } from "#/work/host-reading";
 
 type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
 export type LaneHit =

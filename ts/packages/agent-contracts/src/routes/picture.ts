@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Immutable } from "../route-kernel-data.ts";
+import type { Immutable } from "../route-types.ts";
 import { picturePoseSchemas } from "../slots/picture.ts";
 
 type Pose = typeof picturePoseSchemas;

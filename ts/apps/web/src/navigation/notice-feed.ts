@@ -5,7 +5,7 @@ import {
   type ShellCut,
   type ShellRuns,
 } from "@pe/agent-contracts";
-import { shellReadings } from "#/host/resource-stream";
+import { shellReadings } from "#/work/host-reading";
 import { peClient } from "#/host/pe-client";
 import { obscuredByApp } from "#/shell/obscured";
 

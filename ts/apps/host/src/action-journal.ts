@@ -161,7 +161,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Demand, type DemandValue } from "@pe/runtime";
 import { withInvocationContext } from "@pe/runtime/context";
 import { Cause, Effect, Exit, FiberMap, type Fiber } from "effect";
-import type { CausalParentId } from "../../../packages/agent-contracts/src/route-kernel-page.ts";
+import type { CausalParentId } from "@pe/agent-contracts";
 import type { RequestIdentityData, ValidatedOwner } from "@pe/host-internal/request-contracts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { z } from "zod";

@@ -7,7 +7,7 @@ import {
   type AddressOptions,
   captureVisit,
   type Visit,
-} from "#/route/address-transport";
+} from "#/route/url";
 import {
   createContext,
   use,
@@ -34,7 +34,8 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-import { useKernelFrame } from "#/shell/kernel-scope";
+import { placesReadingSchema } from "@pe/agent-contracts";
+import { shellReadings } from "#/work/host-reading";
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -112,8 +113,6 @@ function hidePanel(unpinnedOnly = false) {
 
 export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const kernel = useKernelFrame();
-  const frame = kernel?.frame;
   const shell = useRouterState({ select: (state) => state.location.search.shell });
   const navigationRequest = useRef<(destination: string, visit: Visit | "system") => void>(
     () => {},
@@ -194,7 +193,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     const search = Object.fromEntries(url.searchParams);
     const options = {
       to: url.pathname as AddressOptions["to"],
-      search: { ...search, shell: surface === "tray" ? "tray" : undefined },
+      search: { ...search, shell: surface === "tray" ? ("tray" as const) : undefined },
       hash: url.hash.slice(1),
     };
     if (visit !== "system") void navigateAddress(visit, router, options);
@@ -242,12 +241,16 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const remembered = lastTrayLocation.current;
       const id = new URL(remembered, browserAddress().origin).searchParams.get("place");
       if (!id) return remembered;
-      const snapshot = frame?.read(frame.view());
-      return snapshot?.ready && snapshot.places.some((row) => row.id === id)
+      const placesFrame = shellReadings().read()?.Places;
+      const parsed =
+        placesFrame?.outcome.kind === "success"
+          ? placesReadingSchema.safeParse(placesFrame.outcome.value)
+          : null;
+      return parsed?.success && parsed.data.places.some((row) => row.id === id)
         ? remembered
         : "/pea?shell=tray";
     });
-  }, [surface, local, localHref, router, frame]);
+  }, [surface, local, localHref, router]);
   const value = useMemo<SurfaceHost>(
     () => ({
       surface,

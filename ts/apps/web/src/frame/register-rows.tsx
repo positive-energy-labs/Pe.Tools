@@ -1,4 +1,4 @@
-import { useAddressVisit, historyOf, captureVisit, type Visit } from "#/route/address-transport";
+import { useAddressVisit, historyOf, captureVisit, type Visit } from "#/route/url";
 import type { RegisterRow } from "@pe/agent-contracts";
 import { Copy, RotateCcw } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
@@ -13,8 +13,8 @@ import { sessionPorts } from "#/workbench/session-ports";
 import { useSession } from "#/workbench/session-reading";
 import { currentRegister, isUnseen, markSeen, useShellCut } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
-import { useDeskDoor } from "#/shell/desk";
-import { groupedRuns, runTitle } from "#/shell/register";
+import { useDeskDoor } from "./desk";
+import { groupedRuns, runTitle } from "./register";
 
 export function useOpenRegisterRow(afterOpen?: () => void) {
   const go = useDestination();

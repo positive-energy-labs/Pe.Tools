@@ -1,4 +1,4 @@
-import { reloadSystemAddress } from "#/route/address-transport";
+import { reloadSystemAddress } from "#/route/url";
 import { useEffect, useRef, useState } from "react";
 import {
   updateAppReady,

@@ -12,7 +12,7 @@ test("old read inputs stop observing marks and cannot reuse an evicted basis", (
   const marks = hostMarks({
     changedAt,
     subscribe: (listener) => {
-      observe = listener;
+      observe = () => listener([]);
       return () => {};
     },
   });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
 import { renderRoutesCs, ROUTES_CS } from "../scripts/route-links-cs.ts";
-import { routeDirectory } from "./generated/route-directory.ts";
+import { routeDirectory } from "./route-directory.ts";
 
 describe("the C# route table", () => {
   test("is the contract's: a route or key changed without `pnpm codegen:routes` fails here", () => {

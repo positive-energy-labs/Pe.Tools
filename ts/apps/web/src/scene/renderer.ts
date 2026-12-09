@@ -4,7 +4,7 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
  * parallel) drives OrbitControls; an axis picture swaps in an orthographic camera that only pans
  * and zooms. Thumbnails reuse this context only when stale. Callers author polygon cuts or typed
  * world-foot sections; drawing and picking consume the same clip volume. */
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
 import { sceneDiagnostics } from "./scene-diagnostics";

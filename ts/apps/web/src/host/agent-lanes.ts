@@ -7,7 +7,7 @@ import {
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
 import { useEnvironmentReading } from "./environment-state";
-import { mapReading } from "./resource-state";
+import { mapReading } from "#/work/host-reading";
 
 export const LANES_REQUEST = { kind: "agent-lanes" } as const;
 const decode = Schema.decodeUnknownOption(Lanes, { onExcessProperty: "error" });

@@ -1,9 +1,13 @@
 import { z } from "zod";
-import { workFingerprintSchema, type RouteFingerprint } from "./route-kernel-admission.ts";
+import {
+  workFingerprintSchema,
+  type InvocationBasis,
+  type JournalCommandHandle,
+  type Many,
+  type RouteFingerprint,
+  type ScopeIdentity,
+} from "./route-types.ts";
 import type { CommandRefusal } from "./command.ts";
-import type { AdmittedRoute } from "./route-kernel-admission.ts";
-import type { JournalCommandHandle } from "./route-kernel-environment.ts";
-import type { InvocationBasis, Many, ScopeIdentity } from "./route-kernel-page.ts";
 import type { SubjectRefCode } from "./subject-ref.ts";
 import type { RouteStateWriteResult, WorkKey, WorkWrite, WorkWriteAck } from "./route-state.ts";
 import type { ActionAdmission } from "./semantic-actions.ts";
@@ -11,12 +15,12 @@ import type { ActionStatus } from "./action-receipts.ts";
 
 declare const journalCommandId: unique symbol;
 /** The existing journal command id, validated by the host adapter; no new wire identity. */
-export type JournalCommandId = JournalCommandHandle["id"] & {
+type JournalCommandId = JournalCommandHandle["id"] & {
   readonly [journalCommandId]: true;
 };
 
 export interface WorkScope {
-  readonly route: AdmittedRoute["data"]["key"];
+  readonly route: string;
   readonly fingerprint: RouteFingerprint;
   /** Work edge declared by this admitted route. submitWork writes by `key.route`; the owner fences. */
   readonly reading?: string;
@@ -25,14 +29,14 @@ export interface WorkScope {
   readonly subject: SubjectRefCode | Many<SubjectRefCode> | null;
 }
 
-export type Unsubscribe = () => void;
+type Unsubscribe = () => void;
 /** Unsubscribe detaches this observer only; it never cancels journal-owned work. */
 export interface Observation<A> {
   subscribe(onValue: (value: A) => void, onEnd: () => void): Unsubscribe;
 }
 
 /** The host's stored Work as read: its one handle (ADR 0030 rule 9) and value. */
-export interface WorkSnapshot {
+interface WorkSnapshot {
   readonly handle: import("./command.ts").WorkHandle;
   // Mirrors handle.revision for the existing revision readers; the handle is the identity.
   readonly revision: WorkWriteAck["revision"];
@@ -93,7 +97,7 @@ export type WorkFeedState =
     };
 
 /** Monotonic within one observation; never compare cursors across observations. */
-export const receiptCursorSchema = z.number().int().nonnegative().brand<"ReceiptCursor">();
+const receiptCursorSchema = z.number().int().nonnegative().brand<"ReceiptCursor">();
 export type ReceiptCursor = z.output<typeof receiptCursorSchema>;
 
 /** Receipts are host-authored ActionStatus projections, never derived from a submission result in the
@@ -155,7 +159,7 @@ export type AcceptedResult =
   | { readonly kind: "rejected"; readonly failure: "expired"; readonly problem: string }
   | { readonly kind: "pending" };
 
-export interface JournalSubmission {
+interface JournalSubmission {
   /** Catalog entry captured by the submission, never inferred from a later Page. */
   readonly key: ActionAdmission["key"];
   readonly lifetime: "command";
@@ -176,7 +180,7 @@ type WorkWriteRefusalData<T extends WorkWriteFailure> = T extends WorkWriteFailu
 
 /** Mirrors refused route writes as data. Families' agentHint becomes error/hint.
  * A stale expectedRevision always carries the current revision so the caller can rebase. */
-export type WorkWriteRefusal =
+type WorkWriteRefusal =
   | WorkWriteRefusalData<WorkWriteFailure>
   | {
       readonly kind: "refused";
@@ -186,7 +190,7 @@ export type WorkWriteRefusal =
       readonly revision: WorkWriteAck["revision"];
     };
 
-export type WorkWriteOutcome =
+type WorkWriteOutcome =
   | { readonly kind: "pending" }
   | { readonly kind: "accepted"; readonly ack: WorkWriteAck }
   | { readonly kind: "refused"; readonly refusal: WorkWriteRefusal };

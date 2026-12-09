@@ -417,23 +417,8 @@ function hostRouteAxes(
     "feedback.deliver": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "agent-feedback.submit": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "diagnostics.submit": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    // Resource streams dispatch by Reading kind, including native acquisitions and captures.
-    "resources.stream": axes(
-      "Session",
-      "One",
-      ["Metadata", "Topology", "Geometry"],
-      "SessionWrite",
-      "Expensive",
-      [
-        "route:capabilities.find",
-        ...resourceReads,
-        "revit.catalog.field-options",
-        "families.capture",
-        "family.capture",
-        "revit.detail.schedules",
-      ],
-    ),
-    "resources.subscriptions": axes(
+    // One-shot host reading endpoint (invalidated via /feed).
+    "reading.get": axes(
       "Session",
       "One",
       ["Metadata", "Topology", "Geometry"],
@@ -456,10 +441,7 @@ function hostRouteAxes(
     "space.scene-artifact": axes("None", "One", ["Geometry"], "Read", "Bounded", []),
     "view.get": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "view.open": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.mount": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.publish": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.remove": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "share.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "device.list": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "device.pair": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),

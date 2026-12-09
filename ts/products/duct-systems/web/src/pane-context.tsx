@@ -4,7 +4,7 @@ import type { FanPort } from "@pe/ducts-web/calc/model";
 export const DuctsOwner = createContext<{
   selected: string;
   select(selected: string): void;
-  cells: import("../route.ts").DuctsDrawContext["cells"];
+  cells: import("./context.ts").DuctsDrawContext["cells"];
   fanRoster: readonly FanPort[];
   meshes?: SceneMeshes;
   commands?: (row?: unknown) => ReactNode;

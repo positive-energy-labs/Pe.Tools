@@ -21,13 +21,9 @@ const config = {
       "**/routeTree.gen.ts",
       // host-typegen build output (ignored by git); never formatted
       "packages/host-contracts/generated/**",
-      // Canonical closure pins and SDK shape projections are compared byte-for-byte by their producers.
-      "**/source-closure.generated.json",
       // Route and product codegen compare these projections byte for byte.
-      "packages/agent-contracts/src/generated/route-directory.ts",
       "packages/agent-contracts/src/generated/command-axes.generated.ts",
       "packages/agent-contracts/src/routes/table.generated.ts",
-      "apps/host/src/routes.generated.ts",
       "apps/host/src/product-executors.generated.ts",
       "apps/web/src/route/tutorial-products.generated.ts",
       "packages/mcps/src/pea/core-skills.generated.ts",

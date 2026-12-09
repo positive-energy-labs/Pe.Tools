@@ -236,15 +236,18 @@ export function sheetExecutors(
           const { work, doc } = sheetInput.parse(ctx.admission.input);
           const { route } = work.key;
           const sheet = deps.workspace?.sheet(route);
-          if (!sheet) throw refused(`Route ${route} declares no sheet slot`, "sheet.undeclared");
           const owner = sheets.get(route);
-          if (!owner) {
-            // Only an explicitly parameter-backed sheet can use the platform executor.
-            const places = Object.values(sheet.bindings).map(({ home }) => home.at);
-            if (places.includes("store") || !places.includes("parameter"))
-              throw missingExecutor(route);
+          if (!sheet && !owner)
+            throw refused(`Route ${route} declares no sheet slot`, "sheet.undeclared");
+          if (sheet) {
+            if (!owner) {
+              // Only an explicitly parameter-backed sheet can use the platform executor.
+              const places = Object.values(sheet.bindings).map(({ home }) => home.at);
+              if (places.includes("store") || !places.includes("parameter"))
+                throw missingExecutor(route);
+            }
+            validateSheetValues(sheet, doc);
           }
-          validateSheetValues(sheet, doc);
           const bound = await (owner ? owner[key] : parameters).bind(ctx);
           return {
             ...bound,

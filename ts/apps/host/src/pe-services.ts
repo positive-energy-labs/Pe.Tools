@@ -31,7 +31,8 @@ import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
 import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
-import { ActionJournalService } from "./receipt-services.ts";
+import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
+import { publishFeedSources } from "./feed.ts";
 
 import {
   isActiveRun,
@@ -41,7 +42,6 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { resourceSnapshot } from "@pe/runtime/resource-stream";
 import { DateTime, Schedule } from "effect";
 import { createContributionContent } from "./content-catalog.ts";
 import { admitCrossing } from "./control.ts";
@@ -58,7 +58,7 @@ import { createPeRoutes, type HostWork } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
-import { hostResourceObserver, markReadings } from "./resource-adapters.ts";
+import { hostResourceObserver, markReadings, resourceSnapshot } from "./resource-adapters.ts";
 import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { openThreadWork } from "./thread-work-context.ts";
@@ -98,6 +98,7 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
+  const facts = yield* HostFactsService;
   const pageCards = observePageCards(journal);
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
@@ -471,6 +472,7 @@ function* hostPeRoutes(
     workspace: hostWork?.workspace,
     registrations,
     ...(hostWork ? {} : { store: hostWorkStore() }),
+    seq: () => facts.last,
     turnElementNames: (request) =>
       readJournalTurnElementNames(journal, request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
@@ -545,6 +547,31 @@ function* hostPeRoutes(
         : null;
     },
   });
+  const stopFeedSources = publishFeedSources(facts, {
+    workspace: routes.workspace,
+    marks,
+    readings: captures,
+  });
+  const stopShellFeed = shell.subscribe((transfer) => {
+    const domains = new Set(transfer.frames.map((frame) => frame.domain));
+    if (domains.has("Machine")) facts.append({ kind: "reading", key: "machine" });
+    if (domains.has("Inventory")) facts.append({ kind: "reading", key: "inventory" });
+    // Work updates already emit `{ kind: "work", ... }` on /feed; only publish `shell` for other domains.
+    if ([...domains].some((domain) => domain !== "Work")) {
+      facts.append({ kind: "reading", key: "shell" });
+    }
+  });
+  const stopEngineFeed = [
+    engine?.observeRoster(() => facts.append({ kind: "reading", key: "agent-sessions" })),
+    engine?.observeLanes(() => facts.append({ kind: "reading", key: "agent-lanes" })),
+  ];
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      stopFeedSources();
+      stopShellFeed();
+      for (const stop of stopEngineFeed) stop?.();
+    }),
+  );
   const fetchRoute = routes.fetch;
   routes.fetch = async (request, invocation) => {
     const declared = matchPeRoute(request.method, new URL(request.url).pathname);

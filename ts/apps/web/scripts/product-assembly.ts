@@ -37,8 +37,7 @@ export function renderProductAssembly(checkout: string) {
     contract: read(id, "contract"),
     host: read(id, "host"),
     web: read(id, "web"),
-    // One route is `web/route.ts`; a product of several keeps each under `web/routes/<name>/`.
-    route: ["web/route.ts", "web/routes"].some((path) => existsSync(join(root, id, path))),
+    route: existsSync(join(root, id, "web/package.json")),
   }));
   // A product is the folder that holds a declaration. The imports below fail `tsc` without the export.
   const declared = rows.flatMap(({ id, contract, host }) => {

@@ -1,5 +1,5 @@
 import { browserHasWindow } from "@pe/web-kernel/shell/browser-address";
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 export interface WorkbenchEndpointConfig {
   origin: string;
 }

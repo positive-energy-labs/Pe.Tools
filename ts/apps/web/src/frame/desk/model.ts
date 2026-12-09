@@ -5,18 +5,18 @@ import {
   placeSearch,
   type Place,
 } from "@pe/agent-contracts";
-import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
+import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { registeredPlace } from "#/shell/places";
 import type { OutcomeKind } from "@pe/kit/lang/outcome";
 import { useEnvironmentReading } from "#/host/environment-state";
-import { previousOf } from "#/host/resource-state";
+import { previousOf } from "#/work/host-reading";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
 import { selectionOf } from "#/machine/session";
 import { useMachine } from "#/machine/use-machine";
-import { publicRoutes } from "#/route/route-discovery";
-import { useShellLine, type ShellLine } from "#/shell/line-scope";
+import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { useShellLine, type ShellLine } from "../line-scope";
 import { stagesOf } from "#/shell/places";
 
 export function useDeskReadings() {
@@ -96,31 +96,16 @@ export type DeskDoc = Readonly<{
 const clock = (at: string) =>
   new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-/** A subject in words: the route's own label when it names one, else the raw key when it reads as
- *  a name, else what kind of thing it is. Never a GUID or a JSON key. */
-function subjectWord(route: string, query: URLSearchParams, raw: string, noun: string) {
-  const said = subjectState(route, Object.fromEntries(query)).label;
-  if (typeof said === "string" && said) return said;
-  return /[0-9a-f]{8}-|^[[{]/i.test(raw) || raw.length > 32 ? `a ${noun}` : raw;
-}
-
 function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
   const { tab } = entry;
   const query = placeSearch(tab, registeredPlace(tab.route));
-  const decl = publicRoutes.declaration(tab.route);
-  const raw = decl?.subject ? query.get(decl.subject.field) : null;
-  const chosen = raw && !raw.replace(/\s/g, "").endsWith('"ids":[]}') ? raw : null;
+  const decl = routeManifest.find((item) => item.key === tab.route);
   return {
     id: tab.id,
     tab,
-    tool: decl?.name ?? entry.name,
+    tool: decl?.title ?? entry.name,
     page: stagesOf(tab.route).find((item) => item.id === query.get("stage"))?.word ?? null,
-    subject: decl?.subject
-      ? {
-          noun: decl.subject.noun,
-          value: chosen && subjectWord(tab.route, query, chosen, decl.subject.noun),
-        }
-      : null,
+    subject: null,
     opened: clock(tab.at),
     unwritten: entry.unwritten,
     target: tab.document,

@@ -52,6 +52,7 @@ export * from "./diagram.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";
 export * from "./host-facts.ts";
+export * from "./feed.ts";
 
 export * from "./capture.ts";
 

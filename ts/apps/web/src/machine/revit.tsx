@@ -4,7 +4,7 @@ import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { useLifecycle } from "./lifecycle";
-import { useDeskDoor } from "#/shell/desk";
+import { useDeskDoor } from "#/frame/desk";
 import { BootstrapAlignment } from "./bootstrap";
 import {
   custodyOf,

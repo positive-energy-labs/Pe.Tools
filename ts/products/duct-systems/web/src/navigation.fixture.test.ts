@@ -9,7 +9,7 @@ import { designOf } from "@pe/ducts-domain/test-design";
 import { pricingValue, pricingWire } from "@pe/duct-systems-domain/pricing-value";
 import { ductsLink, systemCode } from "@pe/ducts-web/identity";
 import { uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
-import { fields, network, pricing } from "../route.ts";
+import { fields, network, pricing } from "./context.ts";
 
 test("selecting a system replaces the MA-1 repair link's read scope", () => {
   const link = new URL(

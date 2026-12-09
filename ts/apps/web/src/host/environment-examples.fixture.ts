@@ -1,5 +1,5 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 import type { Reading } from "@pe/agent-contracts";
 import {
   CHAT_SEEDS,

@@ -110,3 +110,17 @@ export const layersOn = <L extends string>(
   options: readonly LayerOption<L>[],
 ): L[] =>
   options.filter((o) => (layers === "default" ? !o.off : layers.includes(o.key))).map((o) => o.key);
+
+export type PictureParts = Omit<PictureContent, "focus" | "layerOptions"> & {
+  focus?: { readonly walked?: readonly number[]; readonly near?: readonly number[] };
+  layerOptions?: readonly LayerOption[];
+  source?: { readonly version: string; readonly current: boolean };
+  label?: string;
+  jump?: import("react").RefObject<((key: SubjectKey) => void) | null>;
+};
+
+export interface PictureOverlayProps<C> {
+  readonly ctx: C;
+  readonly scope: import("@pe/agent-contracts/slots").PictureScope;
+  picture(parts: PictureParts): ReactNode;
+}

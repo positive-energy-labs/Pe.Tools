@@ -21,23 +21,21 @@
         "src/dev.ts",
         "scripts/*.{ts,mjs}",
         "tests/native-recordings/record-view-image.ts"
-      ]
+      ],
+      "ignoreIssues": { "src/engine/host.ts": ["exports"] }
     },
     "apps/web": {
       "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"],
-      "ignoreDependencies": ["@pe/duct-systems-web", "@pe/ducts-web", "@pe/rooms-web"]
+      "ignoreDependencies": ["@pe/rooms-web"]
     },
     "packages/agent-contracts": {
-      "entry": ["src/*.typecheck.ts", "src/tests/*.typecheck.ts"]
+      "entry": ["src/tests/*.typecheck.ts"]
     },
     "packages/host-contracts": {
       "entry": ["scripts/*.ts"]
     },
     "packages/host-internal": {
       "entry": ["src/request-contracts.typecheck.ts", "src/tests/*.typecheck.ts"]
-    },
-    "packages/web-kernel": {
-      "entry": ["src/route/tests/*.typecheck.ts"]
     },
     "products/*/contract": {
       "entry": ["src/tests/*.typecheck.ts"]
@@ -55,19 +53,10 @@
       "entry": ["product-journeys.config.ts"]
     },
     "products/fans/web": {
-      "entry": [
-        "journeys/*.ts",
-        "journeys/*.journey.test.tsx",
-        "src/tests/*.typecheck.ts",
-        "vite.test.config.ts"
-      ]
+      "entry": ["journeys/*.ts", "src/tests/*.typecheck.ts", "vite.test.config.ts"]
     },
     "products/rooms/web": {
-      "entry": [
-        "journeys/j-shell-rooms-stage.ts",
-        "journeys/*.journey.test.tsx",
-        "vite.test.config.ts"
-      ]
+      "entry": ["journeys/j-shell-rooms-stage.ts", "vite.test.config.ts"]
     },
     "products/duct-systems/web": {
       "entry": ["journeys/*.{ts,tsx}"]

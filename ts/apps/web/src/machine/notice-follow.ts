@@ -1,5 +1,5 @@
 import type { MachineNotice, RegisterRow, UnreadReply } from "@pe/agent-contracts";
-import { shellReadings } from "#/host/resource-stream";
+import { shellReadings } from "#/work/host-reading";
 import { currentRegister, isUnseen, markSeen, readReplies } from "#/navigation/notice-feed";
 
 /** A pop-up's card, and what reading it means to the host. */
