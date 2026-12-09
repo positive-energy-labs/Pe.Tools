@@ -6,11 +6,13 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 
 namespace Pe.Launcher;
 
 internal static class Host {
-    private static int Main(string[] args) => Launcher.Run(() => {
+    internal static int Main(string[] args) => Launcher.Run(() => {
         if (args.Length == 1 && args[0] is "--show-tray" or "--open") {
             using var tray = Launcher.Start(TrayCommand(args[0]));
             return Launcher.WaitForExit(tray);
@@ -18,13 +20,29 @@ internal static class Host {
         if (args.Length != 0) throw new InvalidOperationException("Expected --show-tray or --open.");
 
         var root = Path.GetFullPath(Path.Combine(Launcher.Bin, ".."));
+        using var sha = SHA256.Create();
+        var rootKey = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())))
+            .Replace('/', '_');
+        // Login and open requests can arrive before Node publishes its service receipt.
+        using var owner = new Mutex(false, "Global\\PeTools.Host." + rootKey);
+        try {
+            if (!owner.WaitOne(0)) return 0;
+        } catch (AbandonedMutexException) { }
+        try {
+            return Serve(root);
+        } finally {
+            owner.ReleaseMutex();
+        }
+    });
+
+    private static int Serve(string root) {
         var port = HostPort(root);
         using var lifetime = new ChildLifetime();
         using var node = Launcher.Start(ServerCommand(Launcher.Bin, Launcher.AppDirectory, root, port));
         lifetime.Bind(node);
         using (var stdin = node.StandardInput) WriteBootstrap(stdin, port);
         return Launcher.WaitForExit(node);
-    });
+    }
 
     internal static ProcessStartInfo TrayCommand(string option) => Launcher.Command(
         Path.Combine(Launcher.AppDirectory, "tray", "Pe.Host.Tray.exe"),

@@ -1,14 +1,147 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 const projects = join(repo, "dotnet/Pe.Host.Launcher");
+
+test(
+  "installed --open starts once, waits for the receipt, and reuses the live server",
+  {
+    skip: process.platform !== "linux",
+    timeout: 60_000,
+  },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "Pe Open Fixture "));
+    const hostDir = join(root, "bin/host");
+    const host = join(hostDir, "Pe.Host.exe");
+    const trayDir = join(hostDir, "tray");
+    const claimPath = join(root, "state/service/host.json");
+    const serverLog = join(root, "started");
+    const windowLog = join(root, "opened");
+    const ready = join(root, "publish-receipt");
+    const launches = [];
+    const open = async (option) => {
+      const child = spawn(host, [option], {
+        env: { ...process.env, PE_FIXTURE_WINDOW_LOG: windowLog },
+        detached: true,
+        stdio: "inherit",
+        timeout: 15_000,
+      });
+      launches.push(child);
+      const [exitCode] = await once(child, "exit");
+      return exitCode;
+    };
+    const serverPids = async () =>
+      (await readFile(serverLog, "utf8")).trim().split("\n").filter(Boolean).map(Number);
+    let coldOpens = [];
+    try {
+      const build = join(root, "build");
+      execFileSync(
+        "dotnet",
+        [
+          "build",
+          join(import.meta.dirname, "launcher-fixture/LauncherFixture.csproj"),
+          "-c",
+          "Release",
+          "-o",
+          build,
+        ],
+        { cwd: repo },
+      );
+      cpSync(build, hostDir, { recursive: true });
+      cpSync(build, trayDir, { recursive: true });
+      copyFileSync(join(hostDir, "LauncherFixture"), host);
+      copyFileSync(join(trayDir, "LauncherFixture"), join(trayDir, "Pe.Host.Tray.exe"));
+      const node = join(root, "bin/runtime/node.exe");
+      const script = join(root, "bin/t3/dist/bin.mjs");
+      for (const dir of [dirname(node), dirname(script), dirname(claimPath)])
+        mkdirSync(dir, { recursive: true });
+      copyFileSync(process.execPath, node);
+      writeFileSync(serverLog, "");
+      writeFileSync(windowLog, "");
+      writeFileSync(
+        join(root, "product.payloads.json"),
+        JSON.stringify({
+          payloads: [{ name: "host", service: { preferredPort: 5180 } }],
+        }),
+      );
+      writeFileSync(
+        script,
+        `
+      import assert from "node:assert/strict";
+      import { appendFile, access, rename, writeFile } from "node:fs/promises";
+      import { createServer } from "node:http";
+      import { setTimeout as pause } from "node:timers/promises";
+      import { once } from "node:events";
+      let input = "";
+      for await (const chunk of process.stdin) input += chunk;
+      const { desktopBootstrapSecret: secret, desktopBootstrapToken: token } = JSON.parse(input);
+      assert.match(secret, /^[a-f0-9]{64}$/);
+      assert.equal(token, "");
+      assert.deepEqual(process.argv.slice(-2), ["--bootstrap-fd", "0"]);
+      assert(![...process.argv, ...Object.entries(process.env).flat()].some(value => value.includes(secret)));
+      const pid = process.pid;
+      await appendFile(${JSON.stringify(serverLog)}, pid + "\\n");
+      for (let attempt = 0; ; attempt++) {
+        if (await access(${JSON.stringify(ready)}).then(() => true, () => false)) break;
+        if (attempt === 150) throw Error("No fixture readiness signal");
+        await pause(100);
+      }
+      const server = createServer((_req, res) => {
+        res.end();
+        server.close();
+      }).listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const receipt = ${JSON.stringify(claimPath)};
+      await writeFile(receipt + ".new", JSON.stringify({
+        pid, port: server.address().port, processStartUtc: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+        schemaVersion: 3, lane: "installed", instanceId: "fixture", version: "0.7.42",
+        token: "fixture-service-token", health: "/host/status",
+      }));
+      await rename(receipt + ".new", receipt);
+      setTimeout(() => server.close(), 15000).unref();
+    `,
+      );
+
+      assert.equal(await open("--show-tray"), 1);
+      assert.deepEqual(await serverPids(), [], "--show-tray must leave Node stopped");
+      coldOpens = [open("--open"), open("--open")];
+      for (const launch of coldOpens) void launch.catch(() => {});
+      for (let attempt = 0; (await serverPids()).length === 0 && attempt < 30; attempt++)
+        await pause(100);
+      assert.equal((await serverPids()).length, 1, "cold --open must start one Node");
+      assert.equal(await readFile(windowLog, "utf8"), "", "wait for the live service receipt");
+      writeFileSync(ready, "");
+      assert.deepEqual(await Promise.all(coldOpens), [0, 0]);
+      const { port, pid } = JSON.parse(await readFile(claimPath, "utf8"));
+      const url = `http://127.0.0.1:${port}/`;
+      assert.deepEqual((await readFile(windowLog, "utf8")).trim().split("\n"), [url, url]);
+      assert.equal(await open("--open"), 0);
+      assert.deepEqual((await readFile(windowLog, "utf8")).trim().split("\n"), [url, url, url]);
+      assert.deepEqual(await serverPids(), [pid], "warm --open must reuse the live Node");
+      assert.equal((await fetch(url)).ok, true);
+    } finally {
+      for (const { pid } of launches) {
+        if (pid === undefined) continue;
+        try {
+          process.kill(-pid);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+      await Promise.allSettled(coldOpens);
+      rmSync(root, { force: true, recursive: true });
+    }
+  },
+);
 
 test(
   "Windows launchers forward arguments and use stdin alone for desktop bootstrap",
