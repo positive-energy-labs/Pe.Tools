@@ -34,13 +34,12 @@ function useOwner(busy = false) {
 
 export const FaultReport = createContext<(error: unknown, pane: string) => void>(() => {});
 
+type FaultProps = { pane: string; report(error: unknown, pane: string): void; children: ReactNode };
 /** A body that throws shows its reason and a retry in the pane's own slot, wearing caution (B23). */
-class Fault extends Component<{ pane: string; children: ReactNode }, { error?: Error }> {
-  static contextType = FaultReport;
-  declare context: (error: unknown, pane: string) => void;
+class Fault extends Component<FaultProps, { error?: Error }> {
   state: { error?: Error } = {};
   static getDerivedStateFromError = (error: unknown) => ({ error: Object(error) });
-  componentDidCatch = (error: unknown) => this.context(error, this.props.pane);
+  componentDidCatch = (error: unknown) => this.props.report(error, this.props.pane);
   render() {
     if (!this.state.error) return this.props.children;
     return (
@@ -64,11 +63,7 @@ export function Surface({ children }: { children: ReactNode }) {
 
 const Loading = () => (useWork(true, "loading"), null);
 
-/** A sheet with one rail and one body: a work owner, a suspense boundary and a fault boundary. */
-export function Pane(p: {
-  id?: string;
-  title?: string;
-  help?: string;
+type PaneProps = {
   head?: false;
   actions?: ReactNode;
   body?: "inset" | "flush";
@@ -76,7 +71,10 @@ export function Pane(p: {
   ground?: Ground;
   busy?: boolean;
   children: ReactNode;
-}) {
+} & Partial<Record<"id" | "title" | "help", string>>;
+
+/** A sheet with one rail and one body: a work owner, a suspense boundary and a fault boundary. */
+export function Pane(p: PaneProps) {
   const [attrs, add] = useOwner(p.busy);
   const body = `min-h-0 flex-1 ${p.body === "flush" ? "" : "p-gutter"}`;
   return (
@@ -95,7 +93,7 @@ export function Pane(p: {
         </Rail>
       )}
       <Work value={add}>
-        <Fault key={p.id} pane={p.id ?? p.title ?? ""}>
+        <Fault key={p.id} pane={p.id ?? p.title ?? ""} report={use(FaultReport)}>
           <Suspense fallback={<Loading />}>
             {p.scroll === "clip" ? (
               <div className={`${body} flex flex-col overflow-clip`}>{p.children}</div>
