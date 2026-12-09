@@ -237,8 +237,8 @@ The long rationale is in git history.
 
 ### 7 · Route anatomy
 
-- One typed graph per route (`RouteGraph` in each route's `graph.ts`, ADR 0026) declares the subject (ADR 0027), stages, verbs, readings, layout, keys and URL-owned fields; the kernel in `apps/web/src/shell/` executes it. [The routes ledger](../features/routes/LEDGER.md) holds the kernel's decisions.
-- A route never calls the host; `host-door.guard.test.ts` ratchets every route onto the one host door (ADR 0026). Descendants render typed state and return typed verbs.
+- Each screen is a plain TanStack file route (`ts/apps/web/src/routes/`) reading typed host state via `useReading()` / `useHostRead()` and staging shared Human+Pea edits via `useWork()` over `/feed?after=<seq>` (ADR 0067; the legacy `RouteGraph` kernel in `apps/web/src/shell/` is retired). Route metadata and teaching descriptions live in `ts/packages/agent-contracts/src/route-manifest.ts` and `ts/apps/web/src/route/`.
+- Routes call the host only through the shared host door (`ts/scripts/oxlint-boundaries.js` enforces the boundary; `design-guard.test.ts` enforces CSS class ownership and token hard zeros). Descendants render typed state and return typed verbs.
 
 The owner ruled on 2026-10-26 that “opinionated primitives that force a certain pattern for composing uis also forces consistency onto our interfaces”. Prefer shared primitives that enforce how a surface composes. “Breaking compile is not a concern either. a better deeper integration is much higher priority”.
 
