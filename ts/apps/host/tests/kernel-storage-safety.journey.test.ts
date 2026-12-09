@@ -21,7 +21,7 @@ function memberWrite() {
 test("E8 cold HTTP reentry keeps a running write and does not redispatch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-running-write-"));
   const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
-  const { target } = await native.connect();
+  await native.connect();
   const admission = {
     id: "interrupted-script",
     key: "scripting.execute",
@@ -94,7 +94,8 @@ test("E8 cold HTTP reentry keeps a running write and does not redispatch", async
 async function discard(dir: string, { reset }: { reset: boolean }) {
   peDbFixture(dir);
   closeSharedPeDb(join(dir, "pe.db"));
-  for (const file of ["pe.db", "pe.db-wal", "pe.db-shm"]) await rm(join(dir, file), { force: true });
+  for (const file of ["pe.db", "pe.db-wal", "pe.db-shm"])
+    await rm(join(dir, file), { force: true });
   if (reset) peDbFixture(dir).resetDiscardFence();
 }
 
@@ -140,8 +141,7 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
         });
       }
       // While fenced, even a first send is refused: the journal cannot tell it from a replay.
-      if (phase.startsWith("fenced"))
-        expect((await post(memberWrite())).status, phase).toBe(409);
+      if (phase.startsWith("fenced")) expect((await post(memberWrite())).status, phase).toBe(409);
       expect(cold.calls, phase).toEqual([]);
       expect(await cold.journal.list(undefined, admission.id), phase).toEqual([]);
       await cold.close();
@@ -227,7 +227,9 @@ test("E8 a re-send refuses when the journal's own discard time does not parse", 
   const admission = memberWrite();
   const dir = await mkdtemp(join(tmpdir(), "pe-unparsed-discard-"));
   await discard(dir, { reset: true });
-  peDbFixture(dir).raw.prepare("UPDATE kv SET value = 'x' WHERE ns = 'meta' AND key = 'discarded_at'").run();
+  peDbFixture(dir)
+    .raw.prepare("UPDATE kv SET value = 'x' WHERE ns = 'meta' AND key = 'discarded_at'")
+    .run();
   const cold = await fixtureNative(dir);
   try {
     const response = await cold.actions().request(

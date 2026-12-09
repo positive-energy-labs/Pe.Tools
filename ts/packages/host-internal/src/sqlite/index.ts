@@ -21,13 +21,7 @@ export {
   type SqliteIntegrityResult,
 } from "./service.ts";
 export { yieldEventLoop, yieldEventLoopEffect } from "./yield.ts";
-export {
-  closeSharedPeDb,
-  openPeDb,
-  sharedPeDb,
-  type PeDb,
-  type PeDbAdmission,
-} from "./pe-db.ts";
+export { closeSharedPeDb, openPeDb, sharedPeDb, type PeDb, type PeDbAdmission } from "./pe-db.ts";
 export { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
 export * as peDbSchema from "./pe-db.schema.ts";
 export type { OpAttemptState } from "./pe-db.schema.ts";

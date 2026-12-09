@@ -1,7 +1,4 @@
-import {
-  fixtureDocumentKey,
-  fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { hostFactsFixture, journalReader, peDbFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";

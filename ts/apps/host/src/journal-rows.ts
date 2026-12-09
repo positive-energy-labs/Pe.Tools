@@ -41,15 +41,14 @@ type StoredReceipt = {
 
 /** The T3 join key (`thread:turn`) a receipt names, when its caller is a Pea run. */
 function runRef(receipt: StoredReceipt): string | null {
-  const run =
-    receipt.body.kind === "action" ? receipt.body.value?.caller?.run : receipt.body.run;
+  const run = receipt.body.kind === "action" ? receipt.body.value?.caller?.run : receipt.body.run;
   if (run && typeof run === "object" && "thread" in run && "turn" in run)
     return `${String(run.thread)}:${String(run.turn)}`;
   return null;
 }
 
 /** ADR 0050 vocabulary: a refusal proved nothing ran; an unknown after dispatch is open. */
-export function attemptState(step: ActionStep): OpAttemptState {
+function attemptState(step: ActionStep): OpAttemptState {
   switch (step.state) {
     case "running":
       return step.dispatchedAt ? "dispatched" : "pending";
@@ -68,7 +67,11 @@ export function attemptState(step: ActionStep): OpAttemptState {
 /** What a settled step's answer said; a native outcome is bound to this hash forever. */
 const evidenceSha = (step: ActionStep) =>
   step.state === "succeeded"
-    ? sha256({ state: step.state, result: step.result, opReceipt: "opReceipt" in step ? step.opReceipt : undefined })
+    ? sha256({
+        state: step.state,
+        result: step.result,
+        opReceipt: "opReceipt" in step ? step.opReceipt : undefined,
+      })
     : step.state === "failed"
       ? sha256({
           state: step.state,
@@ -156,7 +159,9 @@ function writeCommand(
   const claim = raw.prepare(
     "INSERT INTO command_claim (command_id, ord, kind, claim_json) VALUES (?, ?, ?, ?)",
   );
-  action.claims.forEach((value, ord) => claim.run(action.id, ord, value.kind, JSON.stringify(value)));
+  action.claims.forEach((value, ord) =>
+    claim.run(action.id, ord, value.kind, JSON.stringify(value)),
+  );
   raw.prepare("DELETE FROM command_consumes WHERE command_id = ?").run(action.id);
   const consumed = raw.prepare(
     "INSERT INTO command_consumes (command_id, ord, kind, consumed_json) VALUES (?, ?, ?, ?)",

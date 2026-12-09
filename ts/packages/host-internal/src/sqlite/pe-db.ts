@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { Effect, Exit, Scope } from "effect";
 import { PeSqliteError, toPeSqliteError } from "./error.ts";
 import { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
-import { makeSqliteHandle, type SqliteHandle } from "./service.ts";
+import { applyEmbeddedMigrations } from "./migrate.ts";
+import { openSqliteDatabase, type OpenedSqliteDatabase } from "./open.ts";
 import { yieldEventLoop } from "./yield.ts";
 
 /**
@@ -23,7 +23,6 @@ export interface PeDb {
   readonly epoch: string;
   /** This open's identity: attempts dispatched under another incarnation are open, never redelivered. */
   readonly incarnation: string;
-  readonly handle: SqliteHandle;
   readonly raw: DatabaseSync;
   admission(): PeDbAdmission;
   /** When the operator last acknowledged a discard (ISO), or null: resent work older than it is refused. */
@@ -38,7 +37,10 @@ export interface PeDb {
 }
 
 const fenceSchemaVersion = 1;
-type Fence = { readonly kind: "missing" } | { readonly kind: "ok"; readonly epoch: string } | { readonly kind: "unreadable"; readonly reason: string };
+type Fence =
+  | { readonly kind: "missing" }
+  | { readonly kind: "ok"; readonly epoch: string }
+  | { readonly kind: "unreadable"; readonly reason: string };
 
 const readFence = (path: string): Fence => {
   if (!existsSync(path)) return { kind: "missing" };
@@ -116,21 +118,19 @@ const syncTransaction = <A>(raw: DatabaseSync, label: string, fn: (raw: Database
  */
 export function openPeDb(path: string): PeDb {
   const fencePath = `${path}.epoch`;
-  const scope = Effect.runSync(Scope.make());
   const incarnation = randomUUID();
-  let handle: SqliteHandle;
+  // Synchronous on purpose: the journal, Work store and host facts open it on first use, outside
+  // any fiber. The scoped `makeSqliteHandle` wraps these same two calls.
+  let handle: OpenedSqliteDatabase | undefined;
   let epoch: string;
   try {
-    handle = Effect.runSync(
-      makeSqliteHandle({
-        path,
-        synchronous: "FULL",
-        busyTimeoutMs: 5000,
-        foreignKeys: true,
-        migrations: PE_DB_MIGRATIONS,
-        expectedTriggers: PE_DB_TRIGGERS,
-      }).pipe(Scope.provide(scope)),
-    );
+    handle = openSqliteDatabase({
+      path,
+      synchronous: "FULL",
+      busyTimeoutMs: 5000,
+      foreignKeys: true,
+    });
+    applyEmbeddedMigrations(handle.raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = handle.raw;
     epoch = syncTransaction(boot, "boot", () => {
       const existing = getKv(boot, META, "epoch");
@@ -138,16 +138,19 @@ export function openPeDb(path: string): PeDb {
       if (!existing) setKv(boot, META, "epoch", minted);
       // ADR 0050: a prior incarnation's dispatched attempt has no answer this process will hear.
       boot
-        .prepare("UPDATE op_attempt SET state = 'open' WHERE state = 'dispatched' AND incarnation <> ?")
+        .prepare(
+          "UPDATE op_attempt SET state = 'open' WHERE state = 'dispatched' AND incarnation <> ?",
+        )
         .run(incarnation);
       return minted;
     });
   } catch (error) {
     // A file that is not a database (or will not migrate) is left as it is, and nothing stays open.
-    Effect.runSync(Scope.close(scope, Exit.void));
+    handle?.close();
     throw toPeSqliteError("open:pe.db", error);
   }
-  const raw = handle.raw;
+  const opened = handle;
+  const raw = opened.raw;
 
   let admission: PeDbAdmission;
   const fence = readFence(fencePath);
@@ -182,7 +185,6 @@ export function openPeDb(path: string): PeDb {
     fencePath,
     epoch,
     incarnation,
-    handle,
     raw,
     admission: () => admission,
     discardedAt: () => getKv(raw, META, "discarded_at"),
@@ -209,7 +211,7 @@ export function openPeDb(path: string): PeDb {
     close() {
       if (closed) return;
       closed = true;
-      Effect.runSync(Scope.close(scope, Exit.void));
+      opened.close();
     },
   };
 }

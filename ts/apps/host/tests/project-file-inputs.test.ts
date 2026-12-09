@@ -1,7 +1,5 @@
 import { workStoreFixture } from "./storage.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
 import { Context, Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";

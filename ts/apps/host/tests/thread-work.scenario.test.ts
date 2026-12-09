@@ -1,5 +1,4 @@
 import { workStoreFixture } from "./storage.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { actAs } from "./callers.ts";
 import { rm } from "node:fs/promises";

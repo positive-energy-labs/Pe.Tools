@@ -1,5 +1,4 @@
 import { workStoreFixture } from "./storage.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { Cause, Context, Effect, Exit, Layer, Scope } from "effect";
 import { afterEach, expect, test, vi } from "vite-plus/test";

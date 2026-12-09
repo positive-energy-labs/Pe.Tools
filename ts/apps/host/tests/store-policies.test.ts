@@ -1,10 +1,9 @@
-import { workStoreFixture } from "./storage.ts";
 import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 /** ADR 0065. Rejected bytes stay on disk, and replay fences stay closed. */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";

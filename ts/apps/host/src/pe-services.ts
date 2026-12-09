@@ -470,9 +470,7 @@ function* hostPeRoutes(
     inputs: inputContext._tag === "Some" ? inputContext.value : undefined,
     workspace: hostWork?.workspace,
     registrations,
-    ...(hostWork
-      ? {}
-      : { store: hostWorkStore() }),
+    ...(hostWork ? {} : { store: hostWorkStore() }),
     turnElementNames: (request) =>
       readJournalTurnElementNames(journal, request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));

@@ -1,5 +1,4 @@
 import { workStoreFixture } from "./storage.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname } from "node:path";

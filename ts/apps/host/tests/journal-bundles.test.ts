@@ -106,7 +106,6 @@ const run = async (
   return journal.wait(id);
 };
 
-
 /** Bytes the journal's latest revisions hold (the `host_fact` publication log is retention-bounded). */
 const storedBytes = (dir: string) =>
   (

@@ -2,7 +2,7 @@
  * Kill a `pe.db` writer mid-transaction, over and over, and prove every reopen holds the contract
  * (ADR 0067 Contract 1). Run it on the Windows desk, where a kill is TerminateProcess:
  *
- *   node apps/host/scripts/pe-db-crash-loop.ts [kills=1000] [dir]
+ *   node apps/host/scripts/pe-db-crash-loop.ts <kills> <dir>
  *
  * The writer is a child process that loops the three write shapes the host makes: a command and
  * its op attempt through pending -> dispatched -> succeeded (one transaction each, as the journal
@@ -16,15 +16,19 @@
  * - publication order never goes backwards;
  * - the discard fence still admits commands (the database it names is this one).
  *
- * Exit 0 after `kills` clean reopens; exit 1 on the first violation, leaving the database in
- * `dir` for inspection.
+ * `dir` is a scratch folder the run owns (not product data). Exit 0 after `kills` clean reopens;
+ * exit 1 on the first violation, leaving the database in `dir` for inspection.
  */
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { moveSubjects, openPeDb, readSubject, writeSubject, type PeDb } from "@pe/host-internal/sqlite";
+import {
+  moveSubjects,
+  openPeDb,
+  readSubject,
+  writeSubject,
+  type PeDb,
+} from "@pe/host-internal/sqlite";
 
 const ROUTES = ["crash-r1", "crash-r2"] as const;
 const KEYS = ["crash/document:a", "crash/document:b"] as const;
@@ -35,9 +39,11 @@ function writer(path: string): never {
   const db = openPeDb(path);
   const now = () => Date.now();
   const at = (scope: string) =>
-    (db.raw.prepare("SELECT scope_key FROM subject WHERE kind = ?").get(scope) as
-      | { scope_key: string }
-      | undefined)?.scope_key;
+    (
+      db.raw.prepare("SELECT scope_key FROM subject WHERE kind = ?").get(scope) as
+        | { scope_key: string }
+        | undefined
+    )?.scope_key;
   if (!at(ROUTES[0]))
     db.transaction("seed", (raw) => {
       for (const route of ROUTES)
@@ -55,8 +61,12 @@ function writer(path: string): never {
     db.transaction("command.admit", (raw) => {
       const seq = (
         raw
-          .prepare("INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('receipt', ?, ?) RETURNING seq")
-          .get(JSON.stringify({ body: { kind: "action", value: { id } } }), started) as { seq: number }
+          .prepare(
+            "INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('receipt', ?, ?) RETURNING seq",
+          )
+          .get(JSON.stringify({ body: { kind: "action", value: { id } } }), started) as {
+          seq: number;
+        }
       ).seq;
       raw
         .prepare(
@@ -74,14 +84,20 @@ function writer(path: string): never {
         .run(id, id, db.incarnation);
     });
     db.transaction("command.dispatch", (raw) => {
-      raw.prepare("UPDATE op_attempt SET state = 'dispatched', dispatched_ms = ? WHERE command_id = ?").run(now(), id);
+      raw
+        .prepare(
+          "UPDATE op_attempt SET state = 'dispatched', dispatched_ms = ? WHERE command_id = ?",
+        )
+        .run(now(), id);
       raw.prepare("UPDATE command SET dispatched_ms = ? WHERE id = ?").run(now(), id);
     });
     db.transaction("command.settle", (raw) => {
       raw
         .prepare("UPDATE op_attempt SET state = 'succeeded', evidence_sha = ? WHERE command_id = ?")
         .run(sha(`answer:${id}`), id);
-      raw.prepare("UPDATE command SET state = 'succeeded', updated_ms = ? WHERE id = ?").run(now(), id);
+      raw
+        .prepare("UPDATE command SET state = 'succeeded', updated_ms = ? WHERE id = ?")
+        .run(now(), id);
     });
     if (turn % 3 === 0) {
       // Save As: both routes move together, each compared against the source the move read.
@@ -112,14 +128,24 @@ function check(path: string, floor: number): { error: string } | { seq: number }
   }
   try {
     const integrity = db.raw.prepare("PRAGMA integrity_check").get() as { integrity_check: string };
-    if (integrity.integrity_check !== "ok") return { error: `integrity_check: ${integrity.integrity_check}` };
-    const dispatched = (db.raw.prepare("SELECT count(*) AS n FROM op_attempt WHERE state = 'dispatched'").get() as { n: number }).n;
+    if (integrity.integrity_check !== "ok")
+      return { error: `integrity_check: ${integrity.integrity_check}` };
+    const dispatched = (
+      db.raw.prepare("SELECT count(*) AS n FROM op_attempt WHERE state = 'dispatched'").get() as {
+        n: number;
+      }
+    ).n;
     if (dispatched) return { error: `${dispatched} attempts still dispatched after boot` };
     const keys = db.raw
-      .prepare(`SELECT DISTINCT scope_key FROM subject WHERE kind IN (${ROUTES.map(() => "?").join(", ")})`)
+      .prepare(
+        `SELECT DISTINCT scope_key FROM subject WHERE kind IN (${ROUTES.map(() => "?").join(", ")})`,
+      )
       .all(...ROUTES) as { scope_key: string }[];
-    if (keys.length > 1) return { error: `Save As split: ${keys.map((k) => k.scope_key).join(", ")}` };
-    const seq = (db.raw.prepare("SELECT coalesce(max(seq), 0) AS seq FROM host_fact").get() as { seq: number }).seq;
+    if (keys.length > 1)
+      return { error: `Save As split: ${keys.map((k) => k.scope_key).join(", ")}` };
+    const seq = (
+      db.raw.prepare("SELECT coalesce(max(seq), 0) AS seq FROM host_fact").get() as { seq: number }
+    ).seq;
     if (seq < floor) return { error: `publication order went back: ${seq} < ${floor}` };
     const admission = db.admission();
     if (!admission.open) return { error: `fence closed: ${admission.reason}` };
@@ -138,19 +164,22 @@ async function crashOnce(path: string): Promise<void> {
     child.once("exit", (code) => reject(Error(`writer exited (${code}) before it was killed`)));
     child.stdout.once("data", () => {
       // Kill somewhere inside the write loop: a few milliseconds is many transactions.
-      setTimeout(() => {
-        child.removeAllListeners("exit");
-        child.once("exit", () => resolve());
-        child.kill("SIGKILL");
-      }, Math.floor(Math.random() * 40));
+      setTimeout(
+        () => {
+          child.removeAllListeners("exit");
+          child.once("exit", () => resolve());
+          child.kill("SIGKILL");
+        },
+        Math.floor(Math.random() * 40),
+      );
     });
   });
 }
 
 async function main() {
   if (process.argv[2] === "--writer") writer(process.argv[3]!);
-  const kills = Number(process.argv[2] ?? 1000);
-  const dir = process.argv[3] ?? mkdtempSync(join(tmpdir(), "pe-db-crash-"));
+  const [kills, dir] = [Number(process.argv[2]), process.argv[3]];
+  if (!(kills > 0) || !dir) throw Error("Usage: pe-db-crash-loop.ts <kills> <scratch dir>");
   const path = join(dir, "pe.db");
   let floor = 0;
   for (let kill = 1; kill <= kills; kill++) {

@@ -41,9 +41,11 @@ const decode = (row: Row): HostFactEntry | null => {
  * delivery, so a writer outside this class needs only to call it after its commit.
  */
 const lastSeq = (db: PeDb) =>
-  (db.raw.prepare("SELECT coalesce(max(seq), 0) AS last FROM host_fact").get() as {
-    readonly last: number;
-  }).last;
+  (
+    db.raw.prepare("SELECT coalesce(max(seq), 0) AS last FROM host_fact").get() as {
+      readonly last: number;
+    }
+  ).last;
 
 export class HostFacts {
   private readonly listeners = new Set<(entry: HostFactEntry) => void>();
@@ -103,7 +105,9 @@ export class HostFacts {
     const gap = after < this.floor - 1 || after > this.last;
     const entries = (
       this.db.raw
-        .prepare("SELECT seq, kind, payload_json, created_ms FROM host_fact WHERE seq > ? ORDER BY seq")
+        .prepare(
+          "SELECT seq, kind, payload_json, created_ms FROM host_fact WHERE seq > ? ORDER BY seq",
+        )
         .all(after) as unknown as Row[]
     ).flatMap((row) => {
       const entry = decode(row);

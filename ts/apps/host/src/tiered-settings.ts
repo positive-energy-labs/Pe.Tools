@@ -37,7 +37,11 @@ export interface HomeWriteSource {
   step(ref: { home: string; sha256: string }, by: Caller): HomeWrite;
 }
 /** One saved home write (`pe.db` `home_write`), and when its undo landed. */
-type HomeWriteEvent = { readonly seq: number; readonly row: HomeWriteRow; readonly undoneAt: string | null };
+type HomeWriteEvent = {
+  readonly seq: number;
+  readonly row: HomeWriteRow;
+  readonly undoneAt: string | null;
+};
 const events = (): HomeWriteEvent[] =>
   (
     hostPeDb()

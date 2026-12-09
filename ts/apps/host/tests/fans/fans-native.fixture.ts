@@ -1,6 +1,5 @@
 import { workStoreFixture } from "../storage.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { NativeReads } from "../../src/native-reads.ts";

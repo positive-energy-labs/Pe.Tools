@@ -88,8 +88,13 @@ export function writeSubject(
   const docJson = JSON.stringify(doc);
   if (docJson === undefined) throw Error("Work value is not JSON");
   const edits = history.map((record) => JSON.stringify(record));
-  if (Buffer.byteLength(docJson) + edits.reduce((n, e) => n + Buffer.byteLength(e), 0) > MAX_SAVED_BYTES)
-    throw Error(`Work for ${input.kind} is larger than ${MAX_SAVED_BYTES} bytes; nothing was saved`);
+  if (
+    Buffer.byteLength(docJson) + edits.reduce((n, e) => n + Buffer.byteLength(e), 0) >
+    MAX_SAVED_BYTES
+  )
+    throw Error(
+      `Work for ${input.kind} is larger than ${MAX_SAVED_BYTES} bytes; nothing was saved`,
+    );
   const row = raw
     .prepare(
       `INSERT INTO subject (kind, scope_key, revision, history, sink, doc_json, updated_ms)
@@ -232,14 +237,18 @@ export function peDbRouteDocumentStore(
     getState: async ({ targetKey, route }) => readSubject(open().raw, route, targetKey) ?? null,
     landedMoves: async () =>
       (
-        open().raw
-          .prepare("SELECT lineage_id FROM document_lineage WHERE settled_ms IS NULL ORDER BY landed_ms")
+        open()
+          .raw.prepare(
+            "SELECT lineage_id FROM document_lineage WHERE settled_ms IS NULL ORDER BY landed_ms",
+          )
           .all() as unknown as { readonly lineage_id: string }[]
       ).map((row) => row.lineage_id),
     settleMove: async (lineage) => {
       await open().write("work.settle-lineage", (raw) =>
         raw
-          .prepare("UPDATE document_lineage SET settled_ms = ? WHERE lineage_id = ? AND settled_ms IS NULL")
+          .prepare(
+            "UPDATE document_lineage SET settled_ms = ? WHERE lineage_id = ? AND settled_ms IS NULL",
+          )
           .run(now(), lineage),
       );
     },
@@ -260,12 +269,13 @@ export function peDbRouteDocumentStore(
       await open().write("work.set", (raw) => {
         if (value != null)
           writeSubject(raw, { kind: route, scopeKey: targetKey, value, now: now() });
-        else raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
+        else
+          raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
       });
     },
     listState: async () => {
-      const rows = open().raw
-        .prepare(
+      const rows = open()
+        .raw.prepare(
           `SELECT kind, scope_key, length(doc_json)
              + coalesce((SELECT sum(length(record_json)) FROM work_edit WHERE subject_id = subject.id), 0) AS bytes
            FROM subject ORDER BY id LIMIT ?`,

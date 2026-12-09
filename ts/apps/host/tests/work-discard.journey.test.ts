@@ -64,7 +64,11 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
         revision: 1,
       });
       expect(JSON.stringify(stored())).not.toContain("MUST DISAPPEAR");
-      expect(stored()).toMatchObject({ schemaVersion: 2, revision: 1, doc: { note: "First edit" } });
+      expect(stored()).toMatchObject({
+        schemaVersion: 2,
+        revision: 1,
+        doc: { note: "First edit" },
+      });
       expect((await app.fetch(request("POST", "/start-fresh", {}))).status).toBe(404);
       expect((await app.fetch(request("GET", "/salvage"))).status).toBe(404);
     }

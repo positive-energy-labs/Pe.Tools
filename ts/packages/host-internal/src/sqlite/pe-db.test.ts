@@ -44,7 +44,13 @@ const insertAttempt = (
   db: PeDb,
   command: string,
   id: string,
-  fields: { kind?: string; state: string; dispatched?: number | null; evidence?: string | null; incarnation?: string },
+  fields: {
+    kind?: string;
+    state: string;
+    dispatched?: number | null;
+    evidence?: string | null;
+    incarnation?: string;
+  },
 ) =>
   db.raw
     .prepare(
@@ -98,7 +104,9 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
     expect(() => insertAttempt(db, "c", "a2", { state: "failed", dispatched: 1 })).toThrow(
       /CHECK constraint failed/,
     );
-    expect(() => insertAttempt(db, "c", "a3", { state: "open" })).toThrow(/CHECK constraint failed/);
+    expect(() => insertAttempt(db, "c", "a3", { state: "open" })).toThrow(
+      /CHECK constraint failed/,
+    );
     // A file step's outcome is the host's own; it is not SDK evidence-bound.
     insertAttempt(db, "c", "f1", { kind: "file", state: "succeeded" });
     insertAttempt(db, "c", "a4", { state: "succeeded", dispatched: 1, evidence: "e".repeat(64) });
@@ -255,15 +263,11 @@ describe("pe.db Work and Save As", () => {
         throw Error("simulated crash before commit");
       }),
     ).toThrow(/simulated crash/);
-    expect(
-      db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all(),
-    ).toEqual([
+    expect(db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all()).toEqual([
       { kind: "ducts", scope_key: at("ducts", "A") },
       { kind: "fans", scope_key: at("fans", "A") },
     ]);
-    expect(db.raw.prepare("SELECT document_key FROM place").all()).toEqual([
-      { document_key: "A" },
-    ]);
+    expect(db.raw.prepare("SELECT document_key FROM place").all()).toEqual([{ document_key: "A" }]);
     expect(await store.landedMoves()).toEqual([]);
 
     // An occupied destination refuses the whole move, nothing half-moved.
@@ -273,9 +277,7 @@ describe("pe.db Work and Save As", () => {
     await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: null });
 
     expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(true);
-    expect(
-      db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all(),
-    ).toEqual([
+    expect(db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all()).toEqual([
       { kind: "ducts", scope_key: at("ducts", "B") },
       { kind: "fans", scope_key: at("fans", "B") },
     ]);
@@ -294,7 +296,9 @@ describe("pe.db Work and Save As", () => {
     await store.setState({ targetKey: "from", route: "fans", value: envelope(1, 1) });
     await store.moveState({
       lineages: ["L#1"],
-      moves: [{ route: "fans", fromTargetKey: "from", toTargetKey: "to", expectedSource: envelope(1, 1) }],
+      moves: [
+        { route: "fans", fromTargetKey: "from", toTargetKey: "to", expectedSource: envelope(1, 1) },
+      ],
     });
     const files = readdirSync(join(path, ".."));
     expect(files.filter((name) => !/^pe\.db(-wal|-shm|\.epoch)?$/.test(name))).toEqual([]);

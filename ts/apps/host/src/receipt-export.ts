@@ -420,7 +420,9 @@ export function createReceiptExport(options: {
   const db = (): PeDb => sharedPeDb(joinPath(options.root.path, "pe.db"));
   const putKv = (ns: string, key: string, value: unknown, label: string) =>
     db().transaction(label, (raw) =>
-      raw.prepare("INSERT INTO kv (ns, key, value) VALUES (?, ?, ?)").run(ns, key, JSON.stringify(value)),
+      raw
+        .prepare("INSERT INTO kv (ns, key, value) VALUES (?, ?, ?)")
+        .run(ns, key, JSON.stringify(value)),
     );
   const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
   const webStamp = (build: string | null | undefined) =>
@@ -601,7 +603,12 @@ export function createReceiptExport(options: {
           host,
         );
         enqueue({ ...event, uuid: row.feedbackId }, () =>
-          putKv("agent-feedback.delivered", row.feedbackId, new Date().toISOString(), "feedback.delivered"),
+          putKv(
+            "agent-feedback.delivered",
+            row.feedbackId,
+            new Date().toISOString(),
+            "feedback.delivered",
+          ),
         );
       })(),
     );

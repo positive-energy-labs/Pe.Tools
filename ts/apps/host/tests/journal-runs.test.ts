@@ -1,7 +1,7 @@
 import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { detachedBridge, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
+import { detachedBridge, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { peDbFixture } from "./storage.ts";
 import { tmpdir } from "node:os";
@@ -15,7 +15,6 @@ const run = { thread: "thread", turn: "turn" };
 const caller: Caller = { kind: "pea", context: "host-minted", thread: run.thread, run, root: run };
 import { createHash } from "node:crypto";
 import { Effect, Schema } from "effect";
-import { NodeServices } from "@effect/platform-node";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { saveMember } from "../src/settings.ts";
 import { podMemberSaveRequestSchema } from "@pe/host-contracts/operation-types";
@@ -31,7 +30,8 @@ vi.mock("../src/journal-rows.ts", async (original) => {
       if (
         terminalAppend.close &&
         args[1].receipts.some(
-          ({ receipt }) => receipt.body.kind === "action" && receipt.body.value.state === "succeeded",
+          ({ receipt }) =>
+            receipt.body.kind === "action" && receipt.body.value.state === "succeeded",
         )
       )
         terminalAppend.close();

@@ -8,7 +8,6 @@ import {
 const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
   reveal(registeredMintPageLoad(...args));
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { serviceHeaders, contextHeaders } from "./callers.ts";
 import { fixtureNative } from "./fixture-native.ts";

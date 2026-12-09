@@ -940,20 +940,19 @@ export class ActionJournal implements ReceiptReader {
     depth: number,
     waitMs?: number,
   ): Promise<Receipt> {
-    return this.serial(
-      () =>
-        this.appendFact({
-          body: {
-            kind: "queue",
-            op,
-            phase,
-            depth,
-            ...(waitMs === undefined ? {} : { waitMs }),
-            processSessionId: this.mapped("process", session),
-          },
-          join: this.joinForRequest(requestId),
-          stamp: this.stamp(),
-        }),
+    return this.serial(() =>
+      this.appendFact({
+        body: {
+          kind: "queue",
+          op,
+          phase,
+          depth,
+          ...(waitMs === undefined ? {} : { waitMs }),
+          processSessionId: this.mapped("process", session),
+        },
+        join: this.joinForRequest(requestId),
+        stamp: this.stamp(),
+      }),
     );
   }
 
@@ -2815,7 +2814,9 @@ export class ActionJournal implements ReceiptReader {
         ...(r.body.kind === "queue" ? [r.body.processSessionId] : []),
       ]),
     );
-    const unnamed = [...this.mappings].filter(([key, id]) => !named.has(id) && !this.minted.has(key));
+    const unnamed = [...this.mappings].filter(
+      ([key, id]) => !named.has(id) && !this.minted.has(key),
+    );
     for (const [key] of unnamed) this.mappings.delete(key);
     await pruneJournal(this.db, {
       facts: expired.map(({ id }) => id),

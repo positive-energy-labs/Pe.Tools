@@ -18,7 +18,11 @@ function tla(value: unknown): string {
 const input = process.argv[2];
 if (!input || !process.env.PE_TLA_LOG) throw Error("Provide a capture and set PE_TLA_LOG");
 const event = z.union([
-  z.object({ kind: z.literal("work-move"), phase: z.literal("commit"), routes: z.array(z.string()) }),
+  z.object({
+    kind: z.literal("work-move"),
+    phase: z.literal("commit"),
+    routes: z.array(z.string()),
+  }),
   z.object({ kind: z.literal("shell-lineage"), applying: z.literal(true) }),
   z.object({
     kind: z.literal("shell-lineage"),

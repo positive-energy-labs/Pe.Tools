@@ -1,5 +1,4 @@
 import { peDbFixture, workStoreFixture } from "./storage.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { readSubject } from "@pe/host-internal/sqlite";
@@ -138,9 +137,7 @@ test("fans Work with an ElementId cell opens empty and the first UniqueId port e
     expect(opened.doc.terminalDrops).toEqual({
       [code]: { edit: { ...cell.edit, at: expect.any(String), base: 0 } },
     });
-    expect(row().doc.terminalDrops).toEqual(
-      opened.doc.terminalDrops,
-    );
+    expect(row().doc.terminalDrops).toEqual(opened.doc.terminalDrops);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

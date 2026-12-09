@@ -1,5 +1,11 @@
-import { journalDigest, peDbFixture, restorePeDb, snapshotPeDb, storedAction, workStoreFixture } from "./storage.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import {
+  journalDigest,
+  peDbFixture,
+  restorePeDb,
+  snapshotPeDb,
+  storedAction,
+  workStoreFixture,
+} from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";

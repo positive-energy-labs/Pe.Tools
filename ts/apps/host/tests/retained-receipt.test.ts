@@ -188,8 +188,10 @@ async function journal(value: ReturnType<typeof action>) {
   const dir = await mkdtemp(join(tmpdir(), "retained-receipt-"));
   await seed(dir, [envelope(value)]);
   return {
-    owner: new ActionJournal(() => peDbFixture(dir), stateFixture(dir), () =>
-      Date.parse("2026-11-16T18:01:00Z"),
+    owner: new ActionJournal(
+      () => peDbFixture(dir),
+      stateFixture(dir),
+      () => Date.parse("2026-11-16T18:01:00Z"),
     ),
     dir,
     original: storedJson(dir),

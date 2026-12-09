@@ -59,12 +59,17 @@ export const storedAction = (directory: string, id: string) => {
   const row = peDbFixture(directory)
     .raw.prepare("SELECT receipt_json FROM command WHERE id = ?")
     .get(id) as { receipt_json: string } | undefined;
-  return row && (JSON.parse(row.receipt_json) as { revision: number; body: { value: Record<string, unknown> } });
+  return (
+    row &&
+    (JSON.parse(row.receipt_json) as { revision: number; body: { value: Record<string, unknown> } })
+  );
 };
 /** Seed from journal-shaped entries (`{ mapping }` / `{ receipt }`, objects or JSON text); a `{ version }` header is ignored. */
 export const seedJournalEntries = (directory: string, entries: readonly unknown[]) => {
   const parsed = entries.map((entry) =>
-    typeof entry === "string" ? (JSON.parse(entry) as Record<string, unknown>) : (entry as Record<string, unknown>),
+    typeof entry === "string"
+      ? (JSON.parse(entry) as Record<string, unknown>)
+      : (entry as Record<string, unknown>),
   );
   return seedJournal(
     directory,
