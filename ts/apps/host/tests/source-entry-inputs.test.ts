@@ -75,17 +75,22 @@ const defaultSelection = program.initializer.parameters[2]!.initializer!.getText
 
 // Evaluate the actual raw caller argument, outside Vite's baked defines, then run the real
 // input factory. Neither source entry is imported: their process/server/tray roots never start.
-for (const file of ["dev.ts", "host-main.ts"]) {
+for (const { file, callee, argIndex, fallback } of [
+  { file: "dev.ts", callee: "hostProgram", argIndex: 2, fallback: defaultSelection },
+  { file: "host-main.ts", callee: "hostProgram", argIndex: 2, fallback: defaultSelection },
+  { file: "plugin.ts", callee: "hostInputs", argIndex: 1, fallback: "undefined" },
+]) {
   const entry = source(file);
   const call = find(
     entry,
     (node): node is ts.CallExpression =>
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      node.expression.text === "hostProgram",
+      node.expression.text === callee,
   );
-  const choice = call?.arguments[2];
-  const select = new Script(`(${choice?.getText(entry) ?? "undefined"}) ?? (${defaultSelection})`);
+  if (!call) throw Error(`Missing ${callee} call in ${file}`);
+  const choice = call.arguments[argIndex];
+  const select = new Script(`(${choice?.getText(entry) ?? "undefined"}) ?? (${fallback})`);
   effectTest(
     `${file} starts with capture off by default and keeps installed/baked identity strict`,
     () =>

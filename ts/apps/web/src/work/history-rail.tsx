@@ -197,7 +197,7 @@ export function RecordedPoints({
     <div>
       {captureOff && (
         <div className="mb-1">
-          <FactChip title="History capture is off by default; existing recorded points stay readable">
+          <FactChip title="History recording is off in this version; points you already have still open">
             Capture off
           </FactChip>
         </div>
@@ -224,8 +224,8 @@ export function RecordedPoints({
         empty={
           captureOff
             ? {
-                message: "History capture is off",
-                exit: "Start host with --capture-recording to record new points",
+                message: "History recording is off in this version",
+                exit: "Points you already have still open",
               }
             : { message: "No recorded points", exit: "Capture a point" }
         }
@@ -259,16 +259,16 @@ export function RecordedPoints({
             Live
           </Button>
         </>
-      ) : (
+      ) : !captureOff ? (
         <Button
           kind="quiet"
           label="Capture point"
-          refusal={!document ? "Choose a document" : captureOff ? "History capture is off" : null}
+          refusal={document ? null : "Choose a document"}
           onClick={() => void capture()}
         >
           Capture
         </Button>
-      )}
+      ) : null}
       {problem && rows.status !== "failed" && (
         <span role="status" data-tone="caution">
           {problem}
