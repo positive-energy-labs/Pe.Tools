@@ -14,6 +14,8 @@ import { commandRegistry } from "../src/command-registry.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle, testOffer } from "./effect-test.ts";
 import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { runSdk, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
+import { replay } from "./sdk-replay.ts";
 
 // K3: a Stop that lands after Revit has replied `wrote`, before the attempt settles its row.
 // Only the bridge is mocked: it answers op.cancel as the SDK bridge does for a request no longer
@@ -43,12 +45,15 @@ const registryCancel = (nativeBridge = bridge) =>
     Effect.fail(Error("unused")),
   )("work.start").cancel!;
 
-// sdk: a dispatched step whose adapter did not supply an SDK receipt.
+// sdk: runs through real runSdk/dispatchSdk with a recorded SDK envelope.
+// unattested: a dispatched SDK step whose adapter recorded no SDK envelope.
 type Shape = {
   retire?: "ok" | "throws";
   native?: "ok" | "cancelled";
   holdFirst?: boolean;
   sdk?: boolean;
+  unattested?: boolean;
+  sdkRequestId?: "match" | "mismatch";
   requestStop?: () => Promise<void>;
   /** Holds the attempt's settlement open: what is stored meanwhile is what a crash would leave. */
   holdSettle?: Promise<void>;
@@ -63,6 +68,7 @@ async function fixture(shape: Shape) {
   );
   // Released by the test: Revit has replied, the attempt has not yet returned from the step.
   const release = Deferred.makeUnsafe<void>();
+  const releaseSdk = Promise.withResolvers<void>();
   const before = Deferred.makeUnsafe<void>();
   const waiting: string[] = [];
   const replied: string[] = [];
@@ -110,6 +116,37 @@ async function fixture(shape: Shape) {
               if (shape.holdFirst) {
                 waiting.push("before");
                 yield* Deferred.await(before);
+              }
+              if (shape.sdk && !shape.unattested) {
+                yield* runSdk(
+                  execution,
+                  "test.write",
+                  { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
+                  async (args) => {
+                    const reqId = args[args.indexOf("--request-id") + 1]!;
+                    replied.push(reqId);
+                    await releaseSdk.promise;
+                    const reportedId =
+                      shape.sdkRequestId === "mismatch" ? "wrong-request-id" : reqId;
+                    if (shape.native === "cancelled")
+                      return replay("doc-save", {
+                        result: { state: "cancelled", requestId: reportedId },
+                        exitCode: 3,
+                        diagnostics: [
+                          {
+                            code: "op.cancelled",
+                            data: null,
+                            detail: "Revit cancelled the request",
+                            fix: null,
+                          },
+                        ],
+                      });
+                    return replay("doc-save", {
+                      result: { state: "ok", requestId: reportedId },
+                    });
+                  },
+                );
+                return null;
               }
               yield* execution.step("native", "test.write", {}, (id) =>
                 Effect.gen(function* () {
@@ -163,10 +200,14 @@ async function fixture(shape: Shape) {
     },
     ran,
     waiting,
-    release: () => Deferred.doneUnsafe(release, Effect.void),
+    release: () => {
+      Deferred.doneUnsafe(release, Effect.void);
+      releaseSdk.resolve();
+    },
     start: () => Deferred.doneUnsafe(before, Effect.void),
     dispose: async () => {
       Deferred.doneUnsafe(release, Effect.void);
+      releaseSdk.resolve();
       Deferred.doneUnsafe(before, Effect.void);
       await settle(Scope.close(host, Exit.void));
       await rm(dir, { recursive: true, force: true });
@@ -362,8 +403,62 @@ test("PU-51a: a first declaration failure is stored with its step and 'unrecorde
   }
 });
 
-test("a native answer without evidence stays unknown in the journal and open in SQLite", async () => {
+test("an SDK-lane cancel with no touched report keeps its answer: cancelled, not incomplete", async () => {
+  const f = await fixture({ native: "cancelled", sdk: true });
+  try {
+    await f.journal.invoke(
+      { id: "sdk-cancel", key: "w", target: { kind: "host" }, input: {} },
+      { caller: human, basis: null },
+    );
+    await vi.waitFor(() => expect(f.replied).toHaveLength(1));
+    f.release();
+    const settled = await f.journal.wait("sdk-cancel");
+    expect(settled.steps[0]).not.toHaveProperty("touched");
+    expect(settled, JSON.stringify(settled)).toMatchObject({ state: "cancelled" });
+    const answer = settled.steps[0]!;
+    expect(f.attempt("sdk-cancel")).toMatchObject({
+      state: "cancelled",
+      evidenceSha: nativeEvidenceSha(answer),
+    });
+    expect(nativeEvidenceSha(answer)).toMatch(/^[a-f0-9]{64}$/);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("P29(a): an SDK success with a verified envelope commits succeeded with a 64-hex evidenceSha", async () => {
   const f = await fixture({ sdk: true, retire: "ok" });
+  const id = "sdk-verified-success";
+  try {
+    await f.journal.invoke(
+      { id, key: "w", target: { kind: "host" }, input: {} },
+      { caller: human, basis: null },
+    );
+    await vi.waitFor(() => expect(f.replied).toHaveLength(1));
+    f.release();
+    const settled = await f.journal.wait(id);
+    expect(settled, JSON.stringify(settled)).toMatchObject({ state: "succeeded" });
+    const answer = settled.steps[0]!;
+    expect(answer).toMatchObject({
+      key: "test.write",
+      transport: "sdk",
+      state: "succeeded",
+      sdkEnvelope: { requestId: answer.id, state: "ok", exitCode: 0, diagnostics: [] },
+    });
+    const sha = nativeEvidenceSha(answer);
+    expect(sha).toMatch(/^[a-f0-9]{64}$/);
+    expect(f.attempt(id)).toMatchObject({ state: "succeeded", evidenceSha: sha });
+    // evidenceSha hashes only the native SDK envelope, never host-authored result fields.
+    if (answer.state !== "succeeded") throw Error("Expected succeeded step");
+    expect(nativeEvidenceSha({ ...answer, result: { different: "host-result" } })).toBe(sha);
+    expect(f.ran).toEqual(["work.retire"]);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("P29(b): an SDK native step without a verified envelope stays unknown in the journal and open in SQLite", async () => {
+  const f = await fixture({ sdk: true, unattested: true, retire: "ok" });
   const id = "unattested-answer";
   try {
     await f.journal.invoke(
@@ -381,5 +476,25 @@ test("a native answer without evidence stays unknown in the journal and open in 
     expect(f.ran).toEqual([]);
   } finally {
     await f.dispose();
+  }
+
+  const mismatched = await fixture({ sdk: true, sdkRequestId: "mismatch", retire: "ok" });
+  const badId = "mismatched-sdk-envelope";
+  try {
+    await mismatched.journal.invoke(
+      { id: badId, key: "w", target: { kind: "host" }, input: {} },
+      { caller: human, basis: null },
+    );
+    await vi.waitFor(() => expect(mismatched.replied).toHaveLength(1));
+    mismatched.release();
+    const settled = await mismatched.journal.wait(badId);
+    expect(settled).toMatchObject({
+      state: "unknown",
+      steps: [{ state: "unknown", dispatchedAt: expect.any(String) }],
+    });
+    expect(mismatched.attempt(badId)).toMatchObject({ state: "open", evidenceSha: null });
+    expect(mismatched.ran).toEqual([]);
+  } finally {
+    await mismatched.dispose();
   }
 });

@@ -218,6 +218,7 @@ export async function nativeFixture(
     observeHostResource,
     post,
     request,
+    reportTouched: transport.reportTouched,
     select: (...names: string[]) => {
       transport.select(...names);
       installScenario();

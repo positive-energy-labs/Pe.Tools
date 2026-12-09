@@ -89,6 +89,13 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
       "sdk-revit.detail.parameter-links",
       "sdk-revit.apply.parameter-links",
     );
+    native.reportTouched("revit.apply.parameter-links", {
+      kind: "wrote",
+      transactions: ["Apply parameter links"],
+      added: 0,
+      modified: 1,
+      deleted: 0,
+    });
     const socket = await native.connect();
     let state: unknown;
     const workspace = new RouteWorkspace({

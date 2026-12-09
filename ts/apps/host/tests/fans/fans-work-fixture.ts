@@ -33,6 +33,7 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { settle } from "../effect-test.ts";
 import { TestSdkBridge, TestSdkBridgeLive } from "../sdk-test-bridge.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
+import { recordDecodedTerminal } from "../../src/action-dispatch.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
 import { RunRegistry } from "../../src/run-registry.ts";
@@ -296,6 +297,19 @@ export async function nativeFixture(
                 storeRevision,
               };
             } else value = { error: `Fixture has no native operation ${req.key}` };
+            const touched =
+              req.key === "ducts.apply"
+                ? {
+                    kind: "wrote" as const,
+                    transactions: ["ducts.apply"],
+                    added: 0,
+                    modified: 1,
+                    deleted: 0,
+                  }
+                : { kind: "none" as const };
+            yield* Effect.promise(() =>
+              recordDecodedTerminal(req.requestId, { bridgeReply: "touched", touched }),
+            );
             yield* connection.complete(req.requestId, {
               kind: "ok",
               value,

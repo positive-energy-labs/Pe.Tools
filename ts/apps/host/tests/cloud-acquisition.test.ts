@@ -187,12 +187,16 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
   });
   const peaWork = join(dir, "pea-work");
   const calls: string[][] = [];
+  const requestIdOf = (args: readonly string[]) => {
+    const at = args.indexOf("--request-id");
+    return at >= 0 ? args[at + 1] : undefined;
+  };
   const sdk = async (args: readonly string[]) => {
     calls.push([...args]);
     if (args[0] === "session")
       return args[1] === "list"
         ? replay("session-list", { result: { sessions: [row] } })
-        : replay("session-start", { result: { session: row } });
+        : replay("session-start", { result: { session: row, requestId: requestIdOf(args) } });
     if (args[0] !== "doc" || args[1] !== "open")
       throw Error(`unexpected SDK effect ${args.join(" ")}`);
     expect(await readFile(args[2]!, "utf8")).toBe("immutable-version-seven");
@@ -203,7 +207,9 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
     ]);
     expect(args).not.toContain("--unsynced");
     expect(args[2]).not.toContain("cld:");
-    return replay("doc-open", { result: { document: { path: args[2], ...cloudAct } } });
+    return replay("doc-open", {
+      result: { document: { path: args[2], ...cloudAct }, requestId: requestIdOf(args) },
+    });
   };
   const bridge = detachedBridge();
   bindCommandRuntime(

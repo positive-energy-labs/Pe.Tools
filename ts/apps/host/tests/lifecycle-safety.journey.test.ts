@@ -22,8 +22,10 @@ async function lifecycle(changeSourceAfterCopy = false) {
         await writeFile(source, "Source changed after destination copy", "utf8");
       if (args[0] === "doc" && args[1] === "open")
         throw Error("Transport lost the SDK open outcome");
-      // Existing retained SDK envelopes, unchanged. No SDK/Revit state is simulated.
-      return replay(`${args[0]}-${args[1]}`);
+      // Existing retained SDK envelopes, echoing --request-id as pe-revit does.
+      const requestAt = args.indexOf("--request-id");
+      const requestId = requestAt >= 0 ? args[requestAt + 1] : undefined;
+      return replay(`${args[0]}-${args[1]}`, requestId ? { result: { requestId } } : {});
     },
   });
   return {

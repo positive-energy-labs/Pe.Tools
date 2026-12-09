@@ -1,9 +1,19 @@
 import { count, eq } from "drizzle-orm";
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { persistedReceiptSchema, type ActionStep } from "@pe/agent-contracts";
 import {
   PeSqliteError,
   toPeSqliteError,
@@ -11,6 +21,7 @@ import {
   PE_DB_TRIGGERS,
   applyEmbeddedMigrations,
   moveSubjects,
+  nativeEvidenceSha,
   openPeDb,
   peDbRouteDocumentStore,
   readSubject,
@@ -297,6 +308,282 @@ describe("pe.db discard-epoch fence", () => {
     replacement.close();
     rmSync(dirname(path), { recursive: true });
     expect(open(path).admission()).toMatchObject({ open: false });
+  });
+
+  test("P30: a failed first boot never leaves an orphan fence that locks out the next open", () => {
+    // Failure 1: abort on fence_external insert (after writeFence in the buggy pre-fix order).
+    const pathAfterFence = tempDb();
+    mkdirSync(dirname(pathAfterFence), { recursive: true });
+    const seedAfter = new DatabaseSync(pathAfterFence);
+    applyEmbeddedMigrations(seedAfter, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
+    seedAfter.exec(`
+      CREATE TRIGGER fail_boot_fence_external
+      BEFORE INSERT ON kv
+      WHEN NEW.ns = 'meta' AND NEW.key = 'fence_external'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated boot failure after fence write');
+      END;
+    `);
+    seedAfter.close();
+
+    expect(() => openPeDb(pathAfterFence)).toThrow(/simulated boot failure/);
+
+    const cleanAfter = new DatabaseSync(pathAfterFence);
+    cleanAfter.exec("DROP TRIGGER fail_boot_fence_external;");
+    cleanAfter.close();
+
+    const recoveredAfter = open(pathAfterFence);
+    expect(recoveredAfter.admission()).toEqual({ open: true });
+
+    // Failure 2: abort inside boot before epoch commits — no fence file may be written at all.
+    const pathBeforeEpoch = tempDb();
+    mkdirSync(dirname(pathBeforeEpoch), { recursive: true });
+    const seedBefore = new DatabaseSync(pathBeforeEpoch);
+    applyEmbeddedMigrations(seedBefore, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
+    seedBefore.exec(`
+      CREATE TRIGGER fail_boot_epoch
+      BEFORE INSERT ON kv
+      WHEN NEW.ns = 'meta' AND NEW.key = 'epoch'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated boot failure before epoch commit');
+      END;
+    `);
+    seedBefore.close();
+
+    expect(() => openPeDb(pathBeforeEpoch)).toThrow(/simulated boot failure/);
+    const expectedFence = join(dirname(dirname(pathBeforeEpoch)), "database.pe.db.epoch");
+    expect(existsSync(expectedFence)).toBe(false);
+
+    const cleanBefore = new DatabaseSync(pathBeforeEpoch);
+    cleanBefore.exec("DROP TRIGGER fail_boot_epoch;");
+    cleanBefore.close();
+
+    const recoveredBefore = open(pathBeforeEpoch);
+    expect(recoveredBefore.admission()).toEqual({ open: true });
+  });
+});
+
+describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
+  const preSliceDdl = readFileSync(
+    new URL("./fixtures/pre-slice-0001.sql", import.meta.url),
+    "utf8",
+  );
+  const uuid = (n: number) => `10000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
+
+  const receiptJson = (
+    commandId: string,
+    receiptId: string,
+    n: number,
+    state: "succeeded" | "running",
+    step: Record<string, unknown>,
+  ) =>
+    JSON.stringify(
+      persistedReceiptSchema.parse({
+        schema: 1,
+        id: receiptId,
+        revision: 1,
+        at: "2026-12-08T12:00:00Z",
+        stamp: null,
+        join: { actionId: uuid(n * 10 + 1), requestId: uuid(n * 10 + 2) },
+        body: {
+          kind: "action",
+          value: {
+            id: commandId,
+            key: String(step.key),
+            state,
+            ...(state === "succeeded" ? { result: { ok: true } } : {}),
+            caller: { kind: "human", via: "local" },
+            basis: null,
+            effects: [],
+            consumes: [],
+            claims: [],
+            target: { kind: "host" },
+            input: {},
+            steps: [step],
+            prepared: { state: "unprepared" },
+            recovery: [],
+            retirements: "none",
+            startedAt: "2026-12-08T12:00:00Z",
+          },
+        },
+      }),
+    );
+
+  test("P33: migrating a pre-slice pe.db preserves bridge and SDK terminal states, opens dispatched attempts, and keeps epoch", () => {
+    const path = tempDb();
+    mkdirSync(dirname(path), { recursive: true });
+    const preEpoch = "pre-slice-epoch-820519553";
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
+      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
+    `);
+    raw.exec(preSliceDdl);
+    raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run(preEpoch);
+    writeFileSync(
+      `${path}.epoch`,
+      JSON.stringify({ version: 1, epoch: preEpoch, at: "2026-12-08T12:00:00Z" }),
+    );
+
+    const bridgeStep: ActionStep = {
+      id: "step-bridge-1",
+      key: "fans.apply",
+      kind: "native",
+      input: {},
+      transport: "bridge",
+      bridgeReply: "touched",
+      touched: { kind: "wrote", transactions: ["apply 1"], added: 1, modified: 0, deleted: 0 },
+      dispatchedAt: "2026-12-08T12:00:01Z",
+      state: "succeeded",
+      result: { applied: true },
+    };
+    const sdkStep = {
+      id: "step-sdk-1",
+      key: "instances.start",
+      kind: "native",
+      input: { argv: ["session", "start", "--request-id", "<request-id>", "--json"] },
+      transport: "sdk",
+      dispatchedAt: "2026-12-08T12:00:02Z",
+      state: "succeeded",
+      result: { state: "ok", requestId: "step-sdk-1", id: "acc-r1" },
+    };
+    const dispatchedStep = {
+      id: "step-dispatched-1",
+      key: "instances.open",
+      kind: "native",
+      input: { argv: ["doc", "open", "--request-id", "<request-id>", "--json"] },
+      transport: "sdk",
+      dispatchedAt: "2026-12-08T12:00:03Z",
+      state: "running",
+    };
+
+    const insertCmd = raw.prepare(`
+      INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
+      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 1000, 1000)
+    `);
+    const insertStep = raw.prepare(`
+      INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
+      VALUES (?, ?, 0, 'native', ?, 'pre-slice-incarnation', ?, ?, ?)
+    `);
+
+    const oldBridgeSha = "1".repeat(64);
+    const oldSdkSha = "2".repeat(64);
+    const rBridge = uuid(100);
+    const rSdk = uuid(200);
+    const rDispatched = uuid(300);
+    insertCmd.run(
+      "cmd-bridge",
+      rBridge,
+      "fans.apply",
+      "a".repeat(64),
+      "succeeded",
+      1001,
+      receiptJson("cmd-bridge", rBridge, 1, "succeeded", bridgeStep),
+      1,
+    );
+    insertStep.run("cmd-bridge", bridgeStep.id, bridgeStep.key, "succeeded", 1001, oldBridgeSha);
+
+    insertCmd.run(
+      "cmd-sdk",
+      rSdk,
+      "instances.start",
+      "b".repeat(64),
+      "succeeded",
+      1002,
+      receiptJson("cmd-sdk", rSdk, 2, "succeeded", sdkStep),
+      2,
+    );
+    insertStep.run("cmd-sdk", sdkStep.id, sdkStep.key, "succeeded", 1002, oldSdkSha);
+
+    insertCmd.run(
+      "cmd-dispatched",
+      rDispatched,
+      "instances.open",
+      "c".repeat(64),
+      "running",
+      1003,
+      receiptJson("cmd-dispatched", rDispatched, 3, "running", dispatchedStep),
+      3,
+    );
+    insertStep.run(
+      "cmd-dispatched",
+      dispatchedStep.id,
+      dispatchedStep.key,
+      "dispatched",
+      1003,
+      null,
+    );
+
+    // Populate pre-slice shadow tables to verify 0002 drops them cleanly.
+    raw
+      .prepare("INSERT INTO place (document_key, title, updated_ms) VALUES ('doc:1', 'A', 1000)")
+      .run();
+    raw
+      .prepare(
+        "INSERT INTO command_claim (command_id, ord, kind, claim_json) VALUES ('cmd-bridge', 0, 'slot', '{}')",
+      )
+      .run();
+    raw.close();
+
+    const migrated = open(path);
+    expect(migrated.epoch).toBe(preEpoch);
+    expect(migrated.admission()).toEqual({ open: true });
+    expect(existsSync(migrated.fencePath)).toBe(true);
+    expect(existsSync(`${path}.epoch`)).toBe(false);
+    expect(
+      migrated.db.select({ value: kv.value }).from(kv).where(eq(kv.key, "epoch")).get(),
+    ).toEqual({ value: preEpoch });
+
+    const tables = (
+      migrated.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+        name: string;
+      }[]
+    ).map((row) => row.name);
+    for (const dropped of ["command_claim", "command_consumes", "work_edit_path", "place"])
+      expect(tables).not.toContain(dropped);
+
+    const commands = new Map(
+      migrated.db
+        .select({ id: command.id, state: command.state })
+        .from(command)
+        .all()
+        .map((row) => [row.id, row.state]),
+    );
+    expect(commands.get("cmd-bridge")).toBe("succeeded");
+    expect(commands.get("cmd-sdk")).toBe("succeeded");
+    expect(commands.get("cmd-dispatched")).toBe("running");
+
+    const attempts = new Map(
+      migrated.db
+        .select({
+          commandId: opAttempt.commandId,
+          state: opAttempt.state,
+          dispatchedMs: opAttempt.dispatchedMs,
+          evidenceSha: opAttempt.evidenceSha,
+        })
+        .from(opAttempt)
+        .all()
+        .map((row) => [row.commandId, row]),
+    );
+    expect(attempts.get("cmd-bridge")).toEqual({
+      commandId: "cmd-bridge",
+      state: "succeeded",
+      dispatchedMs: 1001,
+      evidenceSha: nativeEvidenceSha(bridgeStep),
+    });
+    expect(attempts.get("cmd-bridge")?.evidenceSha).not.toBe(oldBridgeSha);
+    expect(attempts.get("cmd-sdk")).toEqual({
+      commandId: "cmd-sdk",
+      state: "succeeded",
+      dispatchedMs: 1002,
+      evidenceSha: oldSdkSha,
+    });
+    expect(attempts.get("cmd-dispatched")).toEqual({
+      commandId: "cmd-dispatched",
+      state: "open",
+      dispatchedMs: 1003,
+      evidenceSha: null,
+    });
   });
 });
 

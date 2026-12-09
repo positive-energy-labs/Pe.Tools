@@ -3,7 +3,11 @@ import { Effect } from "effect";
 import type { DocumentActTarget } from "@pe/agent-contracts";
 import { z } from "zod";
 import { NodeServices } from "@effect/platform-node";
-import { nativeProcessSchema, type ActionStep } from "@pe/agent-contracts";
+import {
+  nativeProcessSchema,
+  type ActionStep,
+  type SdkEnvelopeEvidence,
+} from "@pe/agent-contracts";
 import {
   opCancelArgv,
   opResultArgv,
@@ -16,7 +20,7 @@ import {
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
 import { runPeRevitCli } from "./session-route.ts";
 import { io, refused, StepFailure } from "@pe/host-internal/command-executor";
-import { markDispatched, validateDispatch } from "./action-dispatch.ts";
+import { markDispatched, recordDecodedTerminal, validateDispatch } from "./action-dispatch.ts";
 import type { ActionExecution, StepOptions } from "@pe/host-internal/action-execution";
 import type { SdkReceiptReader } from "./native-receipts.ts";
 
@@ -112,10 +116,28 @@ export async function dispatchSdk(
   const envelope = await sdkEnvelope<unknown>(args, read);
   const result = envelope.result as {
     state?: string;
+    requestId?: string | null;
     legs?: readonly unknown[];
     ok?: boolean;
   } | null;
   const state = result?.state;
+  const expectsRequestId = input.argv.includes(SDK_REQUEST_ID);
+  const sdkEvidence = (resolvedState: string): SdkEnvelopeEvidence | null => {
+    const reportedId =
+      typeof result?.requestId === "string" && result.requestId.length ? result.requestId : null;
+    if (expectsRequestId && reportedId !== requestId) return null;
+    if (!expectsRequestId && reportedId !== null && reportedId !== requestId) return null;
+    return {
+      requestId: expectsRequestId ? requestId : null,
+      state: resolvedState,
+      exitCode: envelope.exitCode,
+      diagnostics: envelope.diagnostics.map(({ code, detail }) => ({ code, detail })),
+    };
+  };
+  const recordSdkOutcome = async (resolvedState: string) => {
+    const evidence = sdkEvidence(resolvedState);
+    if (evidence) await recordDecodedTerminal(requestId, { sdkEnvelope: evidence });
+  };
   const sdkSaid =
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
     `pe-revit ${state ?? "answered no state"}`;
@@ -127,24 +149,30 @@ export async function dispatchSdk(
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
   if (args[0] === "bootstrap") {
-    if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length)
+    if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
+      await markDispatched(requestId, "sdk");
+      await recordSdkOutcome("failed");
       throw new StepFailure(
         "Bootstrap operation failed; inspect the SDK envelope.",
         502,
         "failed",
         envelope,
       );
+    }
     await markDispatched(requestId, "sdk");
+    await recordSdkOutcome("ok");
     return envelope;
   }
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
     await markDispatched(requestId, "sdk");
+    await recordSdkOutcome(state ?? "failed");
     throw new StepFailure(said, 409, "failed", envelope);
   }
   if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3))
     throw new StepFailure(said, 409, "refused", result);
   if (state === "ok") {
     await markDispatched(requestId, "sdk");
+    await recordSdkOutcome("ok");
     return keepEnvelope ? envelope : envelope.result;
   }
   if (result?.legs?.length) await markDispatched(requestId, "sdk");
@@ -156,9 +184,13 @@ export async function dispatchSdk(
     throw new StepFailure(said, 409, "refused", args[1] === "dialogs" ? envelope : result);
   if (doc && state === "failed") {
     await markDispatched(requestId, "sdk");
+    await recordSdkOutcome("failed");
     throw new StepFailure(said, 502, "failed", result);
   }
-  if (doc && state === "cancelled") throw new StepFailure(said, 499, "cancelled", result);
+  if (doc && state === "cancelled") {
+    await recordSdkOutcome("cancelled");
+    throw new StepFailure(said, 499, "cancelled", result);
+  }
   throw new StepFailure(said, 504, "unknown", result);
 }
 
@@ -200,7 +232,28 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
   const evidence = await sdkEnvelope<OpRead>(args, read);
   const result = evidence.result;
   if (result.requestId !== step.id) return { step, evidence };
-  const intent = { id: step.id, key: step.key, kind: step.kind, input: step.input };
+  const intent = {
+    id: step.id,
+    key: step.key,
+    kind: step.kind,
+    input: step.input,
+    ...(step.transport ? { transport: step.transport } : {}),
+  };
+  const sdkEvidence = (
+    resolvedState: string,
+    source: { readonly exitCode: number; readonly diagnostics: readonly Diagnostic[] } = evidence,
+  ) =>
+    step.transport === "bridge"
+      ? {}
+      : {
+          transport: "sdk" as const,
+          sdkEnvelope: {
+            requestId: step.id,
+            state: resolvedState,
+            exitCode: source.exitCode,
+            diagnostics: source.diagnostics.map(({ code, detail }) => ({ code, detail })),
+          },
+        };
   const answered = "response" in result && result.response != null;
   const unknownRequest = evidence.diagnostics.some((d) => d.code === "op.unknown-request");
   // The process the SDK recorded running it is gone: it never completes (W2 20). A document op
@@ -215,13 +268,19 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     const row = named ? await namedSdkSession(named, read) : null;
     if (row?.case === "controlled-active")
       return {
-        step: { ...intent, state: "succeeded", result: { state: "ok", id: named, session: row } },
+        step: {
+          ...intent,
+          ...sdkEvidence("ok", { exitCode: 0, diagnostics: [] }),
+          state: "succeeded",
+          result: { state: "ok", id: named, session: row },
+        },
         evidence,
       };
     if (row?.case === "controlled-pending") return { step, evidence };
     return {
       step: {
         ...intent,
+        ...sdkEvidence("abandoned"),
         state: "failed",
         error: supervisor
           ? `The pe-revit running it is gone and session '${named}' is ${row?.case ?? "not registered"}`
@@ -260,12 +319,16 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
       : answer.result;
   }
   if (result.state === "ok" && answered)
-    return { step: { ...intent, state: "succeeded", result: response ?? null }, evidence };
+    return {
+      step: { ...intent, ...sdkEvidence("ok"), state: "succeeded", result: response ?? null },
+      evidence,
+    };
   // A document refusal never ran; a supervisor refusal can follow completed effect legs.
   if (result.state === "refused" && (answered || unknownRequest))
     return {
       step: {
         ...intent,
+        ...(notDispatched ? {} : sdkEvidence("refused")),
         state: "failed",
         error: unknownRequest
           ? "The SDK never admitted this action; nothing was dispatched"
@@ -279,6 +342,7 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     return {
       step: {
         ...intent,
+        ...sdkEvidence("failed"),
         state: "failed",
         error: "The SDK recorded this action failed",
         status: 502,
@@ -289,6 +353,7 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     return {
       step: {
         ...intent,
+        ...sdkEvidence("cancelled"),
         state: "cancelled",
         error: "The SDK cancelled this action",
         status: 499,

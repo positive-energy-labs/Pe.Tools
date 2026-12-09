@@ -266,13 +266,26 @@ it("stamps the trusted script caller over supplied caller bytes", async () => {
 
 // These Nov 2-6 payload recordings predate Touched. Keep their provenance intact and supply
 // explicit scenario evidence, rather than claiming the retained status proves no model changes.
-it.each([
+// A bridge reply with missing-touched carries no native evidence, so under P5 it settles unknown.
+const scriptEvidenceCases: Array<
+  readonly [
+    "Succeeded" | "RuntimeFailed" | "CompilationFailed",
+    import("@pe/agent-contracts").Touched | undefined,
+    "succeeded" | "failed" | "incomplete" | "unknown",
+  ]
+> = [
   ["Succeeded", { kind: "none" }, "succeeded"],
   ["RuntimeFailed", { kind: "rolledBack" }, "failed"],
   ["CompilationFailed", { kind: "none" }, "failed"],
-  ["RuntimeFailed", undefined, "incomplete"],
-  ["CompilationFailed", undefined, "incomplete"],
-] as const)(
+  [
+    "RuntimeFailed",
+    { kind: "wrote", transactions: ["script"], added: 0, modified: 1, deleted: 0 },
+    "incomplete",
+  ],
+  ["RuntimeFailed", undefined, "unknown"],
+  ["CompilationFailed", undefined, "unknown"],
+];
+it.each(scriptEvidenceCases)(
   "HTTP script admission classifies retained %s with touched=%j as %s",
   async (status, touched, state) => {
     const dir = await mkdtemp(join(tmpdir(), "pe-script-recorded-"));
@@ -303,7 +316,12 @@ it.each([
         { key: "scripting.execute", input: { scriptContent: "WriteLine(1);" } },
       ]);
       expect(native.calls.every((call) => call.action === "scripting.execute")).toBe(true);
-      if (state !== "succeeded")
+      if (state === "unknown")
+        expect(result.steps.at(-1)).toMatchObject({
+          state: "unknown",
+          status: 503,
+        });
+      else if (state !== "succeeded")
         expect(result.steps.at(-1)).toMatchObject({
           state: "failed",
           evidence: { result: { status } },
