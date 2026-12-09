@@ -80,9 +80,8 @@ export function Split(p: SplitProps) {
     const { box, at } = measure(e.currentTarget);
     const step = { ArrowLeft: -8, ArrowUp: -8, ArrowRight: 8, ArrowDown: 8 }[e.key];
     const to = step ? at + dir * step : { Home: a, End: max ?? box }[e.key];
-    if (to !== undefined) save({ size: clampSize(to, box, a, b, max) });
+    if (to !== undefined) (e.preventDefault(), save({ size: clampSize(to, box, a, b, max) }));
     if (e.key === "Enter" && foldable) save({ folded: foldable });
-    if (to !== undefined) e.preventDefault();
   };
   const size = Math.min(pose.size, max ?? Infinity);
   const seam = {
