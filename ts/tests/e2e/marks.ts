@@ -3,10 +3,11 @@
 import type { Page } from "./cdp.ts";
 
 /**
- * An open kit overlay: the Base UI popup the kit draws (kit `popover-internal.tsx`, `dialog.tsx`),
- * which carries `data-open` only while open. A persistent listbox (the Pea thread list) is not one.
+ * An open kit overlay: a native top-layer popup the kit draws (kit `popover.tsx`, `dialog.tsx`),
+ * matched by its native open state. A persistent listbox (the Pea thread list) is not one.
  */
-export const LAYER = ':is([data-slot="popover-content"], [data-slot="dialog-content"])[data-open]';
+export const LAYER =
+  ':is([data-slot="popover-content"]:popover-open, dialog[data-slot="dialog-content"][open])';
 
 export type Marks = {
   /** Some shown region's read or compute is unsettled. */

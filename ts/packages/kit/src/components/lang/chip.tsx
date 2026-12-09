@@ -5,7 +5,7 @@ import type { Tone } from "../../lib/token";
 import { tv } from "../../lib/tv";
 import { elementKey, useMention } from "./attention";
 import { Button } from "./button";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "./hover-card";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "./popover";
 import { reachProps } from "./reach";
 import { useRevitTarget } from "./revit-target";
 import { TooltipHint } from "./tooltip";
@@ -143,7 +143,6 @@ export function MentionChip({ label, kind, pointer, facts, takenAt, onRemove }: 
     <HoverCard>
       <HoverCardTrigger
         render={<span tabIndex={0} />}
-        nativeButton={false}
         className={base({ class: "max-w-[48ch]" })}
         data-surface="artifact"
         aria-label={`@${label}, ${kind}`}

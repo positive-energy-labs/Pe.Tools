@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../src/components/lang/dialog";
 import { Floater, PANE_OBSTACLES } from "../src/components/lang/floater";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "../src/components/lang/hover-card";
 import {
   activeOverlay,
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
   Popover,
   PopoverContent,
   PopoverTitle,
@@ -18,6 +20,8 @@ import {
   usePopoverSide,
 } from "../src/components/lang/popover";
 import { SvgTip, TooltipHint, TooltipProvider } from "../src/components/lang/tooltip";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function installDomMocks() {
   const openPopovers = new Set<HTMLElement>();

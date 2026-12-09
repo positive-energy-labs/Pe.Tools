@@ -2,11 +2,13 @@ import { useCallback, useContext, useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { PaneOverlay, PictureReadoutContext } from "@pe/kit/lang/pane";
 import { Button } from "@pe/kit/lang/button";
-import "@pe/kit/lang/lang.css";
 
 function ReadoutLine({ children, notice }: { children?: ReactNode; notice?: ReactNode }) {
   return (
-    <div className="dl-readout-line" data-pending={notice != null || undefined}>
+    <div
+      className="relative min-h-(--control-h) min-w-0 overflow-hidden whitespace-nowrap"
+      data-pending={notice != null || undefined}
+    >
       <div aria-hidden={notice != null || undefined}>{children}</div>
       {notice != null ? <span role="status">{notice}</span> : null}
     </div>
@@ -52,7 +54,7 @@ export function PictureReadout({
   return (
     <PaneOverlay label="picture readout">
       <section
-        className="dl-picture-readout t-small"
+        className="grid size-full min-h-0 min-w-0 grid-rows-[var(--control-h)_minmax(0,1fr)_auto] t-small"
         aria-label={selected ? "the selection" : "the picture"}
         data-picture-readout={selected ? "selection" : "picture"}
         aria-busy={pending != null || undefined}

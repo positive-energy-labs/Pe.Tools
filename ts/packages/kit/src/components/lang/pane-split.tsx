@@ -84,19 +84,17 @@ export interface PaneSplitProps {
 
 type FloorLease = { open: number; compact: number };
 const PaneMinimum = createContext<((floor: FloorLease | null) => void) | null>(null);
-const KEY_STEP = 16;
+const KEY_STEPS = {
+  horizontal: { ArrowRight: 16, ArrowLeft: -16 },
+  vertical: { ArrowDown: 16, ArrowUp: -16 },
+};
 const opposite = (s: PaneSide): PaneSide => (s === "start" ? "end" : "start");
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const reaches = (t: EventTarget | null) =>
   t instanceof Element && !t.closest("[data-slot='pane-rail'], [data-slot='pane-aside']");
+const CHEVRON = { horizontal: [ChevronLeft, ChevronRight], vertical: [ChevronUp, ChevronDown] };
 const chevronFor = (axis: "horizontal" | "vertical", dir: PaneSide): LucideIcon =>
-  axis === "horizontal"
-    ? dir === "start"
-      ? ChevronLeft
-      : ChevronRight
-    : dir === "start"
-      ? ChevronUp
-      : ChevronDown;
+  CHEVRON[axis][+(dir === "end")]!;
 const tokenPx = (el: Element | null, name: string, fallback: number) => {
   if (!el || typeof getComputedStyle !== "function") return fallback;
   const v = parseFloat(getComputedStyle(el).getPropertyValue(name));
@@ -108,10 +106,17 @@ const hasBox = (el: Element | null) => {
   return r.width > 0 && r.height > 0;
 };
 
-const LIP_BTN =
-  "[&_[data-slot=pane-rail]]:flex [&_[data-slot=pane-rail]]:min-h-0 [&_[data-slot=pane-rail]]:min-w-0 [&_[data-slot=pane-rail]]:flex-1 [&_[data-slot=pane-rail]]:items-center [&_[data-slot=pane-rail]]:justify-center [&_[data-slot=pane-rail]]:gap-1 [&_[data-slot=pane-rail]]:rounded-none [&_[data-slot=pane-rail]]:p-0";
-const ASIDE_BTN =
-  "[&_[data-slot=pane-aside]]:size-4 [&_[data-slot=pane-aside]]:min-h-0 [&_[data-slot=pane-aside]]:min-w-0 [&_[data-slot=pane-aside]]:p-0 [&_[data-slot=pane-aside]]:text-ink-mute hover:[&_[data-slot=pane-aside]]:text-ink focus-visible:[&_[data-slot=pane-aside]]:text-ink";
+// The lip's rail fills it and reads from its leading edge: chevron, then the title.
+const LIP =
+  "flex size-full min-h-0 min-w-0 items-center justify-center border border-(--pe-edge) bg-(--pe-surface,var(--pe-page)) [&_[data-slot=pane-rail]]:flex [&_[data-slot=pane-rail]]:min-h-0 [&_[data-slot=pane-rail]]:min-w-0 [&_[data-slot=pane-rail]]:flex-1 [&_[data-slot=pane-rail]]:items-center [&_[data-slot=pane-rail]]:justify-start [&_[data-slot=pane-rail]]:gap-[calc(var(--gutter)/2)] [&_[data-slot=pane-rail]]:overflow-hidden [&_[data-slot=pane-rail]]:rounded-none";
+const LIP_AXIS = {
+  horizontal:
+    "w-(--control-h) flex-col [&_[data-slot=pane-rail]]:w-full [&_[data-slot=pane-rail]]:flex-col [&_[data-slot=pane-rail]]:px-0 [&_[data-slot=pane-rail]]:py-[calc((var(--control-h)-16px)/2-1px)]",
+  vertical:
+    "h-(--control-h) flex-row [&_[data-slot=pane-rail]]:h-full [&_[data-slot=pane-rail]]:flex-row [&_[data-slot=pane-rail]]:px-[calc((var(--control-h)-16px)/2-1px)] [&_[data-slot=pane-rail]]:py-0",
+};
+const ASIDE =
+  "pointer-events-auto absolute left-1/2 -translate-x-1/2 [&_[data-slot=pane-aside]]:size-4 [&_[data-slot=pane-aside]]:min-h-0 [&_[data-slot=pane-aside]]:min-w-0 [&_[data-slot=pane-aside]]:rounded-none [&_[data-slot=pane-aside]]:border-0 [&_[data-slot=pane-aside]]:p-0 [&_[data-slot=pane-aside]]:text-ink-mute hover:[&_[data-slot=pane-aside]]:text-ink focus-within:[&_[data-slot=pane-aside]]:text-ink";
 
 /** Stops horizontal floor propagation upward so nested tools do not hold outer docks wide. */
 export function PaneFloorBoundary({ children }: { children: ReactNode }) {
@@ -161,13 +166,11 @@ export function PaneSlot({
       data-at={at}
       className={cn(
         "flex items-center",
-        rail
-          ? rail === "vertical"
-            ? "flex-col"
-            : "flex-row"
-          : at === "foot"
-            ? "gap-[calc(var(--gutter)/2)] p-[calc(var(--gutter)/2)] [&>*]:min-w-0 [&>*]:flex-1"
-            : "gap-1",
+        rail === "vertical" && "flex-col",
+        !rail &&
+          at === "foot" &&
+          "gap-[calc(var(--gutter)/2)] p-[calc(var(--gutter)/2)] [&>*]:min-w-0 [&>*]:flex-1",
+        !rail && at === "head" && "gap-1",
       )}
     >
       {items.map((item) => (
@@ -282,35 +285,28 @@ export function PaneSplit({
     if (!tight && expandedWhileTight) setExpandedWhileTight(false);
   }, [tight, expandedWhileTight]);
 
+  // The floor this split holds its parent open at: its own sides when horizontal, its children's when stacked.
+  const floor = (side: "open" | "compact") =>
+    Math.max(childFloors.start?.[side] ?? 0, childFloors.end?.[side] ?? 0);
+  const lease: FloorLease | null =
+    !parentReport || solved || !bothSides
+      ? null
+      : axis === "horizontal"
+        ? {
+            open: minOpenWidth,
+            compact:
+              collapse?.start || collapse?.end
+                ? Math.min(effectiveMinSize, effectiveMinOtherSize) + railPx + gutterPx
+                : minOpenWidth,
+          }
+        : floor("open") > 0 || floor("compact") > 0
+          ? { open: floor("open"), compact: floor("compact") }
+          : null;
   useEffect(() => {
-    if (!parentReport || solved || !bothSides) return;
-    if (axis === "horizontal") {
-      const compact =
-        collapse?.start || collapse?.end
-          ? Math.min(effectiveMinSize, effectiveMinOtherSize) + railPx + gutterPx
-          : minOpenWidth;
-      parentReport({ open: minOpenWidth, compact });
-    } else {
-      const open = Math.max(childFloors.start?.open ?? 0, childFloors.end?.open ?? 0);
-      const compact = Math.max(childFloors.start?.compact ?? 0, childFloors.end?.compact ?? 0);
-      if (open > 0 || compact > 0) parentReport({ open, compact });
-    }
+    if (!lease || !parentReport) return;
+    parentReport(lease);
     return () => parentReport(null);
-  }, [
-    parentReport,
-    solved,
-    bothSides,
-    axis,
-    collapse?.start,
-    collapse?.end,
-    effectiveMinSize,
-    effectiveMinOtherSize,
-    minOpenWidth,
-    railPx,
-    gutterPx,
-    childFloors.start,
-    childFloors.end,
-  ]);
+  }, [parentReport, lease?.open, lease?.compact]);
 
   let stacked = false;
   let folded: PaneSide | null = null;
@@ -389,43 +385,25 @@ export function PaneSplit({
     resize.onSizeChange?.(rounded);
   };
 
+  const resizeTo = (px: number) => {
+    if (folded != null) collapse?.onCollapsedChange(null);
+    tryImperative(() => targetRef.current?.resize(px));
+    commitSize(px);
+  };
+
   // Capture-phase keydown preempts react-resizable-panels' built-in 10% step with our 16px + Home + collapseBelow rules.
   const keyHandlerRef = useRef<(e: globalThis.KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e) => {
     if (!resize) return;
-    if (e.key === "Home") {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (folded != null) collapse?.onCollapsedChange(null);
-      tryImperative(() => targetRef.current?.resize(resize.defaultSize));
-      commitSize(resize.defaultSize);
-      return;
-    }
-    const h = axis === "horizontal";
-    const step = h
-      ? e.key === "ArrowRight"
-        ? KEY_STEP
-        : e.key === "ArrowLeft"
-          ? -KEY_STEP
-          : 0
-      : e.key === "ArrowDown"
-        ? KEY_STEP
-        : e.key === "ArrowUp"
-          ? -KEY_STEP
-          : 0;
-    if (!step) return;
+    const step = (KEY_STEPS[axis] as Record<string, number | undefined>)[e.key];
+    if (e.key !== "Home" && !step) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (!step) return resizeTo(resize.defaultSize);
     const requested = sizeRef.current + (target === "end" ? -step : step);
     const rail = collapse?.[target];
-    if (rail && requested < (rail.collapseBelow ?? effectiveMinSize)) {
-      fold(target);
-      return;
-    }
-    if (folded != null) collapse?.onCollapsedChange(null);
-    const next = clamp(requested, effectiveMinSize, resize.maxSize ?? Infinity);
-    tryImperative(() => targetRef.current?.resize(next));
-    commitSize(next);
+    if (rail && requested < (rail.collapseBelow ?? effectiveMinSize)) return fold(target);
+    resizeTo(clamp(requested, effectiveMinSize, resize.maxSize ?? Infinity));
   };
 
   useEffect(() => {
@@ -545,13 +523,7 @@ export function PaneSplit({
           <div
             data-slot="pane-lip"
             data-axis={effectiveAxis}
-            className={cn(
-              "flex size-full min-h-0 min-w-0 items-center justify-center border border-(--pe-edge) bg-(--pe-surface,var(--pe-page))",
-              LIP_BTN,
-              horizontal
-                ? "w-(--control-h) flex-col [&_[data-slot=pane-rail]]:w-full [&_[data-slot=pane-rail]]:flex-col [&_[data-slot=pane-rail]]:py-1"
-                : "h-(--control-h) flex-row [&_[data-slot=pane-rail]]:h-full [&_[data-slot=pane-rail]]:flex-row [&_[data-slot=pane-rail]]:px-1",
-            )}
+            className={cn(LIP, LIP_AXIS[effectiveAxis])}
             {...(id
               ? piece(`lip:${id}-${side}`, { travel: "reveal", home: `aside:${id}-${side}` })
               : {})}
@@ -602,11 +574,7 @@ export function PaneSplit({
           data-reveal={resizeReveal}
           aria-label="Resize pane"
           disableDoubleClick
-          onDoubleClick={() => {
-            if (folded != null) collapse?.onCollapsedChange(null);
-            tryImperative(() => targetRef.current?.resize(resize.defaultSize));
-            commitSize(resize.defaultSize);
-          }}
+          onDoubleClick={() => resizeTo(resize.defaultSize)}
           className={cn(
             "group relative flex shrink-0 touch-none items-center justify-center outline-none",
             horizontal
@@ -638,11 +606,10 @@ export function PaneSplit({
               <span
                 key={side}
                 className={cn(
-                  "pointer-events-auto absolute left-1/2 -translate-x-1/2",
+                  ASIDE,
                   side === "start"
                     ? "bottom-[calc(50%+var(--control-h)/2+2px)]"
                     : "top-[calc(50%+var(--control-h)/2+2px)]",
-                  ASIDE_BTN,
                 )}
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}

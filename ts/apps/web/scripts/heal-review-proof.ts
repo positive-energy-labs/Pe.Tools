@@ -43,7 +43,7 @@ try {
     const systems = page.locator('[data-pane-id="e-systems"]');
     await systems.getByText("FA 53", { exact: true }).waitFor({ state: "attached" });
     const row = page.locator('[data-pane-id="e-inbox"] [data-key="heal:g6953999"]');
-    await row.locator(".dl-row-title").click();
+    await row.locator('[data-slot="row-title"]').click();
     const controls = page.locator('[data-inbox-detail="heal:g6953999"]');
     for (const cancel of ["click", "Escape"]) {
       await controls.getByRole("button", { name: "Heal", exact: true }).click();

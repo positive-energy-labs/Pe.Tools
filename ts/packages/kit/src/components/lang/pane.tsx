@@ -9,7 +9,6 @@ import {
   useState,
   type Context,
   type Key,
-  type PointerEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -152,13 +151,14 @@ class PaneErrorBoundary extends Component<
     this.props.onFault?.(error);
   }
   render() {
-    if (this.state.error == null) return this.props.children;
+    const { error } = this.state;
+    if (error == null) return this.props.children;
     const detail =
-      this.state.error instanceof Error
-        ? this.state.error.message
-        : typeof this.state.error === "string"
-          ? this.state.error
-          : JSON.stringify(this.state.error);
+      error instanceof Error
+        ? error.message
+        : typeof error === "string"
+          ? error
+          : JSON.stringify(error);
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-(--gutter) t-small text-ink">
         <p className="m-0 font-semibold">{this.props.what ?? "This pane"} didn’t load.</p>
@@ -299,11 +299,6 @@ export function Pane({
     </PaneErrorBoundary>
   );
 
-  const onPointerDownCapture = (e: PointerEvent<HTMLElement>) => {
-    const hit = (e.target as Element | null)?.closest(INTERACTIVE);
-    if (!hit || hit === rootRef.current) rootRef.current?.focus({ preventScroll: true });
-  };
-
   return (
     <TeachPane value={undefined}>
       <TeachRegion value={teachId}>
@@ -320,7 +315,12 @@ export function Pane({
                   data-surface={ground}
                   data-picture={picture || undefined}
                   data-teach-id={teachId}
-                  onPointerDownCapture={onPointerDownCapture}
+                  onPointerDownCapture={(e) => {
+                    // A press on the pane's own ground focuses the pane, so its keys apply.
+                    const hit = (e.target as Element).closest(INTERACTIVE);
+                    if (!hit || hit === rootRef.current)
+                      rootRef.current?.focus({ preventScroll: true });
+                  }}
                   className="relative flex size-full min-h-0 min-w-0 flex-col overflow-clip"
                   {...workAttributes("pane", work)}
                 >
@@ -391,7 +391,11 @@ export function Pane({
                         </PaneOverlay>
                       ) : null}
                       {registered.length > 0 && !busy ? (
-                        <div data-slot="pane-work" role="status" className="t-small">
+                        <div
+                          data-slot="pane-work"
+                          role="status"
+                          className="pointer-events-none absolute start-(--gutter) bottom-(--gutter) z-[calc(var(--z-popup)+1)] h-(--control-h) max-w-[calc(100%-var(--gutter)*2)] truncate bg-(--pe-artifact) px-(--space-unit) leading-(--control-h) t-small text-ink-2"
+                        >
                           {registered.join(" · ")}
                         </div>
                       ) : null}

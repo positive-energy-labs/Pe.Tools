@@ -316,9 +316,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@base-ui/react':
-        specifier: 'catalog:'
-        version: 1.6.0(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       '@effect/atom-react':
         specifier: 'catalog:'
         version: 4.2.0(@types/react@19.2.17)(effect@4.2.0)(react@19.2.7)(scheduler@0.27.0)
