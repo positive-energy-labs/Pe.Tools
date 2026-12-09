@@ -107,6 +107,13 @@ class WorkstationTests(unittest.TestCase):
                 self.assertEqual("cache", source.kind)
                 self.assertIn("gh auth refresh -s read:packages", source.detail)
 
+    def test_display_row_needs_a_display_or_xvfb(self):
+        self.assertEqual("ok", workstation.display_row({"DISPLAY": ":0"}, lambda _: None)[0])
+        self.assertEqual("ok", workstation.display_row({}, lambda _: "/usr/bin/xvfb-run")[0])
+        state, detail = workstation.display_row({}, lambda _: None)
+        self.assertEqual("warn", state)
+        self.assertIn("apt-get install -y xvfb", detail)
+
     def test_package_write_scope_reads_the_feed(self):
         # gh lists scopes quoted and comma-separated; on GitHub write:packages includes read.
         self.assertTrue(workstation.grants_package_read("'gist', 'read:org', 'read:packages', 'repo'"))

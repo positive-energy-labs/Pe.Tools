@@ -168,7 +168,7 @@ Order that worked on a fresh Ubuntu 24.04 (2026-12-09). The mise pin is read fro
 `.github/workflows/main-check.yml`, its only home besides `place.yml`.
 
 ```bash
-sudo apt-get update && sudo apt-get install -y libatomic1 gh   # libatomic1: mise's Node will not start without it
+sudo apt-get update && sudo apt-get install -y libatomic1 gh xvfb   # libatomic1: mise's Node; xvfb: browser tests on a machine with no display
 gh auth login -s read:packages          # read:packages (or write:packages) reaches the private SDK feed
 gh auth setup-git
 gh repo clone positive-energy-labs/Pe.Tools ~/src/Pe.Tools && cd ~/src/Pe.Tools
@@ -183,7 +183,7 @@ export PATH="$HOME/.local/bin:$PATH"
 echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && eval "$(~/.local/bin/mise activate bash)"
 
 mise trust && mise run setup
-# If doctor's Chromium row warns, run the root command it prints (Playwright's install-deps).
+# If doctor's Chromium row warns, run the root commands it prints (system libraries, sandbox).
 ```
 
 `node` and `pnpm` resolve only inside the checkout: mise pins them in its `mise.toml`.

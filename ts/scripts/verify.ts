@@ -14,6 +14,21 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { modelCheckInputHash, modelCheckInputs } from "./model-check-inputs.ts";
 
+// Browser tests open visible windows. A Linux machine with no display (a server, CI) runs the whole
+// check under a virtual one, so no caller has to remember to.
+if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+  const wrapped = spawnSync(
+    "xvfb-run",
+    ["-a", process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+    { stdio: "inherit" },
+  );
+  if (wrapped.error)
+    throw new Error("No display and no xvfb-run: sudo apt-get install -y xvfb", {
+      cause: wrapped.error,
+    });
+  process.exit(wrapped.status ?? 1);
+}
+
 const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(TS, "..");
 const shell = process.platform === "win32";
