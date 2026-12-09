@@ -8,7 +8,6 @@ import {
 import { useMention } from "@pe/web-kernel/attention";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Cell, Empty, OutcomeLine, type Outcome } from "@pe/ui/write";
-import "#/ui.css";
 import { useCommand } from "./use-command";
 import { cellProps, workCellAt, type WorkDoor } from "./cell-handle";
 import {

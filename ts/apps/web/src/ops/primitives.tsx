@@ -4,7 +4,6 @@ import { useHint } from "@pe/ui/overlay";
 import { ArtifactFrame } from "@pe/ui/pane";
 import { Empty } from "@pe/ui/write";
 import { revitTarget } from "@pe/web-kernel/revit/element-target";
-import "#/ui.css";
 
 export type VizIndex = 1 | 2 | 3 | 4 | 5 | 6;
 

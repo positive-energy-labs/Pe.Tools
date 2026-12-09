@@ -1,7 +1,6 @@
 import { MessageCircle } from "lucide-react";
 import { Key } from "@pe/ui/teach";
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import { startFeedback } from "../components/feedback-picker";
 import { glyph } from "#/frame/desk/desk";
 

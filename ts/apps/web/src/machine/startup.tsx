@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import type { Machine } from "@pe/agent-contracts";
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import { useSurfaceHost } from "#/navigation/surface-host";
 
 type InstallChoice = { outcome: "accepted" | "dismissed" };

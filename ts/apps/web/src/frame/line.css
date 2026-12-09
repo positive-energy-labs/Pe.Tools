@@ -2,18 +2,18 @@
   position: relative;
   flex: none;
   min-width: 0;
-  background-color: var(--pe-page);
+  background-color: var(--page);
   z-index: 2;
   container: pe-line / inline-size;
-  box-shadow: var(--elevation-1);
+  box-shadow: var(--shadow-raised);
 }
 [data-line] {
   display: flex;
   min-width: 0;
-  min-height: calc(var(--control-h) + var(--gutter));
+  min-height: calc(var(--spacing-row) + var(--spacing-gutter));
   gap: 0;
   align-items: center;
-  padding-inline: calc(var(--gutter) * 2) var(--gutter);
+  padding-inline: calc(var(--spacing-gutter) * 2) var(--spacing-gutter);
 }
 [data-line-doors] {
   display: inline-flex;
@@ -29,11 +29,11 @@
   display: none;
 }
 [data-line="sentence"] {
-  font-family: var(--font-body);
-  font-size: var(--type-title-size);
-  font-weight: var(--weight-regular);
-  line-height: var(--type-title-line-height);
-  color: var(--pe-ink-2);
+  font-family: var(--font-sans);
+  font-size: var(--text-title);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--text-title--line-height);
+  color: var(--ink-2);
 }
 [data-sentence] {
   display: inline-flex;
@@ -61,7 +61,7 @@
 [data-join] {
   display: inline-block;
   white-space: pre;
-  color: var(--pe-ink-2);
+  color: var(--ink-2);
 }
 [data-join][data-drop] {
   animation: pe-word-drop var(--motion-release) var(--ease-settle) both;
@@ -77,14 +77,13 @@
   position: absolute;
   inset-block-start: calc(100% + 6px);
   inset-inline-start: -4px;
-  z-index: var(--z-popup);
+  z-index: 40;
   padding: 2px 8px;
   border-radius: 0 0 var(--radius) var(--radius);
-  background: var(--pe-page);
-  box-shadow: var(--shadow-held);
-  color: var(--pe-ink);
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line-height);
+  background: var(--page);
+  color: var(--ink);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
   white-space: nowrap;
 }
 [data-list-trigger="word"] {
@@ -95,7 +94,7 @@
   padding-inline: 4px;
   margin-inline: -4px;
   border-radius: 2px 2px 0 0;
-  color: var(--pe-ink);
+  color: var(--ink);
   white-space: nowrap;
   text-decoration: underline dotted 1px color-mix(in srgb, currentColor 70%, transparent);
   text-underline-offset: 5px;
@@ -104,27 +103,27 @@
   text-decoration-style: dashed;
 }
 [data-list-trigger="word"][data-unset] {
-  color: var(--pe-ink-2);
+  color: var(--ink-2);
 }
 [data-list-trigger="word"][data-tone="caution"] {
-  color: var(--pe-caution);
+  color: var(--caution);
 }
 [data-list-trigger="word"][data-must] {
   padding-block: 1px;
-  border: 1px solid var(--pe-line-2);
-  border-radius: var(--control-radius);
-  background-color: var(--pe-page);
-  box-shadow: var(--elevation-1);
-  color: var(--pe-ink);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--page);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink);
   text-decoration-style: solid;
-  text-decoration-color: var(--pe-caution);
+  text-decoration-color: var(--caution);
 }
 [data-list-trigger="word"][data-popup-open] {
-  background-color: var(--pe-select);
+  background-color: var(--select);
   text-decoration-color: transparent;
 }
 [data-list-trigger="word"][data-refused] {
-  background-image: var(--fill-press);
+  background-image: linear-gradient(var(--press), var(--press));
   cursor: not-allowed;
 }
 [data-line="sentence"] [data-cap] [data-list-trigger="word"] {
@@ -148,9 +147,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--type-small-size);
-  font-weight: var(--weight-regular);
-  color: var(--pe-ink-2);
+  font-size: var(--text-small);
+  font-weight: var(--font-weight-regular);
+  color: var(--ink-2);
   white-space: nowrap;
 }
 [data-line="sentence"] [data-line-mark] {
@@ -164,26 +163,26 @@
 }
 [data-line-mark] [data-count] {
   font-family: var(--font-mono);
-  font-weight: var(--weight-mono);
-  color: var(--pe-ink);
+  font-weight: var(--font-weight-regular);
+  color: var(--ink);
 }
-/* The one weight 700 on the line: what is not written. */
+/* The one strong count on the line: what is not written. */
 [data-line-mark="unwritten"] [data-count] {
-  font-weight: var(--weight-bold);
+  font-weight: var(--font-weight-strong);
 }
 
 /* A broken leg: the one alarm, light text on its fill. Static: it does not pulse. */
 [data-line-mark="damage"] {
   padding-inline: 8px;
-  background-color: var(--pe-alarm);
+  background-color: var(--alarm);
   color: #fff;
 }
 [data-line-mark="damage"]:hover {
-  background-color: color-mix(in srgb, var(--pe-alarm) 88%, #000);
+  background-color: color-mix(in srgb, var(--alarm) 88%, #000);
 }
 /* The lamp: an 8 px square in the claim's colour, filled until its end is seen. */
 [data-lamp] {
-  --lamp: var(--pe-ink-2);
+  --lamp: var(--ink-2);
   flex: none;
   display: inline-block;
   inline-size: 8px;
@@ -193,16 +192,16 @@
   background: var(--lamp);
 }
 [data-pulse="working"] [data-lamp] {
-  --lamp: var(--pe-pea);
+  --lamp: var(--pea);
 }
 [data-pulse="waits"] [data-lamp] {
-  --lamp: var(--pe-caution);
+  --lamp: var(--caution);
 }
 [data-pulse="failed"] [data-lamp] {
-  --lamp: var(--pe-alarm);
+  --lamp: var(--alarm);
 }
 [data-pulse="unread"] [data-lamp] {
-  --lamp: var(--pe-done);
+  --lamp: var(--done);
 }
 [data-line-mark][data-seen] [data-lamp] {
   background: transparent;

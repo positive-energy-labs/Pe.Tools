@@ -424,7 +424,7 @@ export function ModelPicture({
       read.omittedElements ||
       read.unavailableElements ? (
         <Docked corner="tr" label="section and context">
-          <div className="flex max-w-md flex-col items-start gap-1 p-1">
+          <div className="flex max-w-112 flex-col items-start gap-1 p-1">
             {sectionSubject && (
               <SectionControls
                 view={shownView}

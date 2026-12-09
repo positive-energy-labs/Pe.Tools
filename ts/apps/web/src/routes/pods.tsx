@@ -25,7 +25,6 @@ import { JsonEditor } from "@pe/ui/editor";
 import { List, useCollection } from "@pe/ui/list";
 import { ArtifactFrame, Pane, Split } from "@pe/ui/pane";
 import { Button, Cell, Chip, Empty, Input, OutcomeLine, type CommandName } from "@pe/ui/write";
-import "#/ui.css";
 import { podDiagnostic } from "#/route/readable-refusal";
 import {
   familyFoundryHref,

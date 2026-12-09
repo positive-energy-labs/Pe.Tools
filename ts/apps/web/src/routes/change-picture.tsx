@@ -8,7 +8,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button, OutcomeLine } from "@pe/ui/write";
-import "#/ui.css";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines } from "@pe/web-kernel/scene/marks";

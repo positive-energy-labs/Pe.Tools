@@ -25,7 +25,6 @@ import { TrayChrome } from "#/navigation/window-chrome";
 import { SHEETS } from "./sheets";
 import { T3Embed } from "./t3-embed";
 import { piece } from "./move";
-import "#/ui.css";
 import "./frame.css";
 import "./r4.css";
 
@@ -249,7 +248,7 @@ function useDockParts({ children, renderRoute }: FrameProps) {
       <>
         {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk?.reveal()} />}
         {missingDocument && (
-          <div className="grid flex-1 place-content-center justify-items-center gap-2 p-(--gutter) text-center">
+          <div className="grid flex-1 place-content-center justify-items-center gap-2 p-gutter text-center">
             <p className="m-0">Open a Revit document to use this tool.</p>
             <Button label="Open in Revit" onPress={() => desk?.reveal()} />
           </div>
@@ -295,7 +294,7 @@ function ClosedWorkBand({
   onOpen: () => void;
 }) {
   return (
-    <div data-closed-work="" className="flex shrink-0 flex-col gap-1 p-(--gutter) hairline-b">
+    <div data-closed-work="" className="flex shrink-0 flex-col gap-1 p-gutter border-b border-line">
       <Empty story="scope" exit="reconnect in Revit">
         {`${closed.document ?? "Its document"} is closed`}
       </Empty>
@@ -306,7 +305,7 @@ function ClosedWorkBand({
           Open in Revit…
         </Button>
       </span>
-      <p className="m-0 t-small text-ink-mute">
+      <p className="m-0 text-small text-ink-mute">
         Work is kept, read-only, while its document is closed.
       </p>
       <OutcomeDetails detail={closed.reason} />

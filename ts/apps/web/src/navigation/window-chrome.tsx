@@ -4,7 +4,6 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
 import { routeAt } from "@pe/agent-contracts";
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import { glyph } from "#/frame/desk/desk";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { startFeedback } from "#/components/feedback-picker";

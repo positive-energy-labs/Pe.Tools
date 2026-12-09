@@ -3,7 +3,6 @@ import type { ActionReceipt, Machine } from "@pe/agent-contracts";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 import { bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import { Button, OutcomeDetails, OutcomeLine } from "@pe/ui/write";
-import "#/ui.css";
 import { alignRevitBootstrap } from "#/host/machine";
 import { useAction } from "#/actions/use-action";
 

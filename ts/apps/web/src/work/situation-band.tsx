@@ -8,7 +8,6 @@ import { Redo2, Undo2 } from "lucide-react";
 import type { WorkTimeline } from "@pe/agent-contracts";
 import { Popover } from "@pe/ui/overlay";
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import "./situation-band.css";
 
 export function SituationBand({

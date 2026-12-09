@@ -10,7 +10,6 @@ import {
 } from "@pe/host-contracts/native-adapter";
 
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import { glyph } from "#/frame/desk/desk";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";

@@ -1,10 +1,12 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
 
 const toolDir = dirname(fileURLToPath(import.meta.url));
 
 export default {
   root: toolDir,
+  plugins: [tailwindcss()],
   cacheDir: process.env.HOST_WORLD_VITE_CACHE_DIR,
   server: {
     host: "127.0.0.1",

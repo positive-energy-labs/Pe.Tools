@@ -17,7 +17,6 @@ import {
 import { colorOf, type Token } from "@pe/ui/ground";
 import { Floater } from "@pe/ui/overlay";
 import { useKeys } from "@pe/ui/write";
-import "#/ui.css";
 import { webBuildStamp } from "@pe/web-kernel/host/build-stamp";
 import {
   changedCount,

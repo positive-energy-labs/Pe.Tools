@@ -4,7 +4,6 @@ import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-con
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Empty } from "@pe/ui/write";
-import "#/ui.css";
 import { useAddressVisit, type Visit } from "#/route/url";
 import {
   HistoryUnavailableError,

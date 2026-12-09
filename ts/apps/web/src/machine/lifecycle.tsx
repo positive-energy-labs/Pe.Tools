@@ -13,7 +13,6 @@ import { useId, useState, type ReactNode } from "react";
 import { instancesActions, nativeProcessSchema, type MachineSession } from "@pe/agent-contracts";
 import { Popover } from "@pe/ui/overlay";
 import { Button, Chip, OutcomeLine, type Outcome } from "@pe/ui/write";
-import "#/ui.css";
 import {
   executionRefusal,
   nameOf,
@@ -57,7 +56,7 @@ function Arm(p: {
         />
       )}
     >
-      <div className="grid max-w-sm gap-gutter p-gutter">
+      <div className="grid max-w-96 gap-gutter p-gutter">
         <p>
           <span className="font-strong">{p.commit}</span> {p.target}
         </p>

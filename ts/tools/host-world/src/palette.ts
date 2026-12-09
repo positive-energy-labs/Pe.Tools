@@ -1,5 +1,5 @@
 /**
- * 3D palette resolved at runtime from the house tokens in ts/packages/kit/src/base.css (single SoT).
+ * 3D palette resolved at runtime from the house tokens in @pe/ui's ground.css (single SoT).
  * Monotone neutral architecture; colour is spent ONLY where meaning changes (I3):
  * host = commit blue, pea = Pea green, caution = staged/queued/refused, done = committed, alarm = fault.
  */
@@ -22,23 +22,23 @@ export interface ThemePalette {
   dark: boolean;
 }
 
-// Each slot is a CSS expression over --pe-* tokens; masses are small mixes so 3D lighting keeps them legible.
+// Each slot is a CSS expression over ground tokens; masses are small mixes so 3D lighting keeps them legible.
 const SLOTS: Record<Exclude<keyof ThemePalette, "dark">, string> = {
-  bg: "var(--pe-page)",
-  desk: "color-mix(in srgb, var(--pe-desk) 70%, var(--pe-page))",
-  slab: "color-mix(in srgb, var(--pe-artifact) 90%, var(--pe-ink))",
-  slabAlt: "color-mix(in srgb, var(--pe-recess) 88%, var(--pe-ink))",
-  recess: "color-mix(in srgb, var(--pe-recess) 80%, var(--pe-ink))",
-  edge: "var(--pe-ink-2)",
-  edgeSoft: "var(--pe-line-2)",
-  grid: "var(--pe-line)",
-  ink: "var(--pe-ink)",
-  paper: "var(--pe-document)",
-  host: "var(--pe-commit)",
-  pea: "var(--pe-pea)",
-  caution: "var(--pe-caution)",
-  done: "var(--pe-done)",
-  alarm: "var(--pe-alarm)",
+  bg: "var(--page)",
+  desk: "color-mix(in srgb, var(--desk) 70%, var(--page))",
+  slab: "color-mix(in srgb, var(--artifact) 90%, var(--ink))",
+  slabAlt: "color-mix(in srgb, var(--recess) 88%, var(--ink))",
+  recess: "color-mix(in srgb, var(--recess) 80%, var(--ink))",
+  edge: "var(--ink-2)",
+  edgeSoft: "var(--line-2)",
+  grid: "var(--line)",
+  ink: "var(--ink)",
+  paper: "#fff",
+  host: "var(--commit)",
+  pea: "var(--pea)",
+  caution: "var(--caution)",
+  done: "var(--done)",
+  alarm: "var(--alarm)",
 };
 
 let probe: HTMLElement | null = null;

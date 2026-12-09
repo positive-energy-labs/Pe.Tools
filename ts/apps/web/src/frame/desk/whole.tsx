@@ -170,7 +170,7 @@ function WorkCard({ work }: { work: ShellLine["works"][number] }) {
       onPress={() => work.url && go(work.url, visit())}
     >
       <b>{work.label}</b>
-      <span className="t-small">{work.context}</span>
+      <span className="text-small">{work.context}</span>
       {work.staged > 0 && <span data-mono="">{work.staged} not written</span>}
     </Button>
   );

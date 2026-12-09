@@ -630,7 +630,7 @@ function Editor() {
 
 export function Swatch() {
   return (
-    <div data-swatch="" className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 py-8">
+    <div data-swatch="" className="mx-auto flex w-full max-w-288 flex-col gap-10 px-6 py-8">
       <header className="flex flex-wrap items-baseline gap-3">
         <h1 className="text-display">Swatch</h1>
         <span className="text-ink-2">every @pe/ui family, live</span>

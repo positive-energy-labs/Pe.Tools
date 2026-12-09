@@ -6,7 +6,6 @@ import { OutcomeDetails } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { BandDestination } from "#/navigation/route-controls";
-import "#/ui.css";
 
 /** Each plain route's panes and how their bodies lay out: a scroller, or a fill that owns its own. */
 const plainRoutes = {

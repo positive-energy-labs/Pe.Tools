@@ -25,7 +25,6 @@ import type { DocumentKey, ShellTimelineEvent } from "@pe/agent-contracts";
 import { isActiveRun } from "@pe/agent-contracts/pea-session";
 import { Popover } from "@pe/ui/overlay";
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import {
   activityTime,

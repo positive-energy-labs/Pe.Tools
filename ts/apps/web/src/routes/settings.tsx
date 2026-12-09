@@ -8,7 +8,6 @@ import { settingOwners } from "@pe/mcps/product-contracts";
 import { JsonEditor, problemsOf } from "@pe/ui/editor";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, OutcomeLine, Switcher, type Outcome } from "@pe/ui/write";
-import "#/ui.css";
 import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "#/settings/contract";
@@ -94,7 +93,7 @@ export function SettingsRoute() {
             scroll="auto"
             busy={core.loading}
           >
-            <main aria-label="settings" className="mx-auto w-full max-w-3xl">
+            <main aria-label="settings" className="mx-auto w-full max-w-192">
               <SettingsBody
                 reading={reading}
                 fixture={false}

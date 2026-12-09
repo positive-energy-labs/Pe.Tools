@@ -19,7 +19,6 @@ import { PLAN_CLICK_PX, usePlaneViewport } from "@pe/web-kernel/scene/use-plane-
 import { Picture, type PicturePane } from "#/scene/picture/picture";
 import { PlanImageLayer, planCorners } from "#/scene/plan-image";
 import { subjectName } from "../../../../packages/agent-contracts/src/subject-ref.ts";
-import "#/ui.css";
 import { DigestChanges, digestOutlines } from "./digest-changes";
 import {
   elementRefOf,

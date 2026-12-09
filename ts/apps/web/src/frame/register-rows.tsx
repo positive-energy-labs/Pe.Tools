@@ -32,7 +32,7 @@ export function RowState({ row, unread }: { row: RegisterRow; unread: boolean })
           ●
         </span>
       ) : null}
-      <span className="t-small face-mono truncate">{row.verb}</span>
+      <span className="text-small font-mono truncate">{row.verb}</span>
     </span>
   );
 }

@@ -128,7 +128,7 @@ export function T3Embed() {
   // A fixture window asks the host nothing, so it has no conversation to embed.
   if (!remote)
     return (
-      <div className="grid flex-1 place-content-center p-(--gutter)">
+      <div className="grid flex-1 place-content-center p-gutter">
         <Empty story="scope" exit="open Tools without ?fixture to talk to Pea">
           No conversation in this example
         </Empty>
@@ -136,7 +136,7 @@ export function T3Embed() {
     );
   return (
     <div data-t3-embed="" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-end px-1 hairline-b">
+      <div className="flex shrink-0 items-center justify-end px-1 border-b border-line">
         <a
           data-control="quiet"
           href={T3_FULL}
@@ -167,7 +167,7 @@ export function T3Embed() {
  */
 export function T3Absent() {
   return (
-    <div className="grid h-dvh place-content-center p-(--gutter)">
+    <div className="grid h-dvh place-content-center p-gutter">
       <Empty story="scope" exit="start the single server: node ts/apps/host/scripts/run-t3-pe.ts">
         Pea’s conversation is served by T3, which is not running here
       </Empty>

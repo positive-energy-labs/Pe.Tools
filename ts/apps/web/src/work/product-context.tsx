@@ -14,7 +14,6 @@ import { type Members, type SubjectKey, AttentionScope } from "@pe/web-kernel/at
 import { OutcomeLine } from "@pe/ui/write";
 import { ElementIndexContext, elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
-import "#/ui.css";
 import { workCellAt, type WorkDoor } from "./cell-handle";
 import type { HostReadResult } from "./host-read";
 import type { WorkOutcome } from "./use-work";

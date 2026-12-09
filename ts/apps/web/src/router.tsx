@@ -6,7 +6,6 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
-import "#/ui.css";
 import { routeTree } from "./routeTree.gen";
 import { searchCodec } from "./route/url";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";

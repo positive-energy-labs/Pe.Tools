@@ -10,7 +10,6 @@ import {
 
 import { Dialog } from "@pe/ui/overlay";
 import { Button, OutcomeLine } from "@pe/ui/write";
-import "#/ui.css";
 import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
 
 import { disconnected, machineOf, updateProgressWords } from "./model";

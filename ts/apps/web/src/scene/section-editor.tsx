@@ -116,7 +116,7 @@ export function SectionEditor({
   return (
     <>
       <Docked corner="bl" label="Bent section editor">
-        <div className="flex max-w-md flex-col gap-1 p-1">
+        <div className="flex max-w-112 flex-col gap-1 p-1">
           <div className="flex gap-1">
             {CUT_AXES.map((a) => (
               <Button

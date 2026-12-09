@@ -12,7 +12,6 @@ import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
 import { Pane } from "@pe/ui/pane";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
-import "#/ui.css";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";

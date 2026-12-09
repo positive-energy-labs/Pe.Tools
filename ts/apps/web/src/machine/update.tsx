@@ -3,7 +3,6 @@ import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 
 import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
-import "#/ui.css";
 import { dirty } from "#/work/host-reading";
 import { useAction } from "#/actions/use-action";
 import {

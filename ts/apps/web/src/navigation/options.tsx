@@ -1,6 +1,5 @@
 import { setTheme, useTheme, type Theme } from "@pe/ui/ground";
 import { Switcher } from "@pe/ui/write";
-import "#/ui.css";
 import { useSurfaceHost } from "./surface-host";
 
 const THEMES = [

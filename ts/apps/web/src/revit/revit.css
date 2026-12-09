@@ -1,6 +1,81 @@
-/* Revit facsimile chrome. Every value is a --rv-* token from base.css; nothing here is house
+/* Revit facsimile chrome. Every value is a --rv-* token declared below; nothing here is house
    style on purpose: it must look like Revit, not like us. Everything hangs off `.rv`.
    Ground truth: Revit 2025 on Windows 11 (.artifacts/revit-mock/ref/user-*.png, 200%). */
+.rv {
+  /* Revit facsimile tokens (consumed only by this file). A deliberate foreign body: the
+     explainers compose fake Revit UI without images, so Revit's light-theme chrome lives here, the
+     one file allowed to name a colour. Not house style; never consume --rv-* elsewhere. */
+  /* Sampled from Revit 2025 on Windows 11 at 200%; --rv-hair is one device pixel on a 2x screen. */
+  --rv-font: "Segoe UI", "Segoe UI Variable", Tahoma, system-ui, sans-serif;
+  --rv-type: 12px;
+  /* 8pt, GDI-hinted to 10.5px at 200%; 9pt is --rv-type. */
+  --rv-type-small: 10.5px;
+  --rv-type-instruction: 16px;
+  --rv-type-tiny: 11px;
+  --rv-type-cmd: 14px;
+  --rv-hair: 0.5px;
+  --rv-radius: 2px;
+  --rv-window-radius: 8px;
+  --rv-chrome: #f0f0f0;
+  --rv-chrome-2: #e5e5e5;
+  --rv-chrome-3: #d9d9d9;
+  --rv-caption: #f2f2f9;
+  --rv-frame: #afafaf;
+  --rv-paper: #ffffff;
+  --rv-line: #adadad;
+  --rv-line-soft: #dcdcdc;
+  --rv-ink: #000000;
+  --rv-ink-2: #444444;
+  --rv-ink-mute: #6d6d6d;
+  --rv-ink-off: #838383;
+  --rv-ink-faint: #8a8a8a;
+  --rv-blue: #0063b1;
+  --rv-instruction: #003399;
+  --rv-focus: #0078d4;
+  --rv-focus-deep: #006bbe;
+  --rv-check: #005fb8;
+  --rv-select: #cce8ff;
+  --rv-select-line: #99d1ff;
+  --rv-hover: #e5f3ff;
+  --rv-button: #fdfdfd;
+  --rv-button-line: #d0d0d0;
+  --rv-button-base: #bababa;
+  --rv-button-off: #f9f9f9;
+  --rv-button-off-line: #e9e9e9;
+  --rv-field-line: #ececec;
+  --rv-field-base: #838383;
+  --rv-combo-off: #fafafa;
+  --rv-combo-off-line: #eaeaea;
+  --rv-chevron-off: #acacac;
+  --rv-list-line: #828790;
+  --rv-well-outer: #a0a0a0;
+  --rv-well-inner: #696969;
+  --rv-well-light: #e3e3e3;
+  --rv-tree-select: #0078d4;
+  --rv-tree-dot: #a0a0a0;
+  --rv-tree-box: #919191;
+  --rv-tree-box-fill: #e4e4e4;
+  --rv-tree-minus: #4b63a7;
+  --rv-grid-line: #6d6d6d;
+  --rv-band: #99b4d1;
+  --rv-scroll-thumb: #858585;
+  --rv-tool-off: #a0a0a0;
+  --rv-grip: #c8c8c8;
+  /* explainer marks drawn over the facsimile (change rings, note badges); not a Revit colour */
+  --rv-mark: #e8590c;
+  --rv-type-caption: 14px;
+  --rv-warning: #f6c000;
+  --rv-cmd-arrow: #2c9d3b;
+  --rv-error: #c42b1c;
+  --rv-ribbon-modify: #dbe9c6;
+  --rv-ribbon-modify-line: #b9cf9a;
+  --rv-file: #1f6fc0;
+  --rv-number: #1d5a9e;
+  --rv-glyph: #5a7fa8;
+  --rv-glyph-2: #8ea9c9;
+  --rv-shadow: rgb(0 0 0 / 25%);
+}
+
 .rv {
   color-scheme: light;
   font-family: var(--rv-font);
@@ -157,7 +232,7 @@
   padding: 4px 6px;
 }
 .rv-text[data-strong] {
-  font-weight: var(--weight-bold);
+  font-weight: 700;
 }
 .rv-text[data-disabled] {
   color: var(--rv-ink-off);
@@ -200,7 +275,7 @@
   background: var(--rv-mark);
   color: var(--rv-paper);
   font-size: var(--rv-type-tiny);
-  font-weight: var(--weight-bold);
+  font-weight: 700;
   font-family: var(--rv-font);
   line-height: 1;
 }
@@ -231,7 +306,7 @@
 }
 .rv-notes > li::marker {
   color: var(--rv-mark);
-  font-weight: var(--weight-bold);
+  font-weight: 700;
 }
 .rv-compare {
   display: flex;
@@ -245,7 +320,7 @@
   align-items: flex-start;
 }
 .rv-side-label {
-  font-weight: var(--weight-strong);
+  font-weight: var(--font-weight-strong);
   margin-bottom: 4px;
 }
 .rv-changes {
@@ -647,7 +722,7 @@
 }
 .rv-icon-text {
   fill: var(--rv-paper);
-  font-weight: var(--weight-bold);
+  font-weight: 700;
   font-size: var(--rv-type-instruction);
   font-family: var(--rv-font);
 }
@@ -749,7 +824,7 @@
   height: 20px;
   padding: 0 6px 0 4px;
   background: var(--rv-chrome);
-  font-weight: var(--weight-bold);
+  font-weight: 700;
 }
 .rv-props-group > span:last-child {
   margin-left: auto;
@@ -927,7 +1002,7 @@
   display: grid;
   place-items: center;
   color: var(--rv-paper);
-  font-weight: var(--weight-strong);
+  font-weight: var(--font-weight-strong);
 }
 .rv-glyph[data-size="small"] {
   width: 16px;
@@ -1161,7 +1236,7 @@
   margin-left: auto;
   padding-right: 4px;
   font-size: var(--rv-type-tiny);
-  font-weight: var(--weight-regular);
+  font-weight: var(--font-weight-regular);
   line-height: 0.7;
 }
 .rv-grid-band {
@@ -1172,7 +1247,7 @@
   margin-top: 1.5px;
   padding-top: 3px;
   background: var(--rv-band);
-  font-weight: var(--weight-bold);
+  font-weight: 700;
 }
 /* Win11 overlay scrollbar: a pale column with a thin grey thumb. */
 .rv-grid-scroll {

@@ -25,7 +25,6 @@ import {
   type FansDrawContext,
 } from "@pe/fans-web/context";
 import { Loading, Pane, Split } from "@pe/ui/pane";
-import "#/ui.css";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";

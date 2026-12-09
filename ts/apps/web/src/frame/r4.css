@@ -1,5 +1,5 @@
 [data-r4-desk] {
-  padding: var(--gutter);
+  padding: var(--spacing-gutter);
 }
 
 [data-r4-block] {
@@ -7,8 +7,8 @@
   flex: none;
   align-items: center;
   min-width: 0;
-  padding-inline: calc(var(--gutter) / 2);
-  border-top: 1.5px solid var(--pe-ink);
+  padding-inline: calc(var(--spacing-gutter) / 2);
+  border-top: 1.5px solid var(--ink);
 }
 
 [data-r4-band] {

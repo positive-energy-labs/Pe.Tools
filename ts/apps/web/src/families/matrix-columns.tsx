@@ -8,7 +8,6 @@ import {
 } from "@pe/agent-contracts";
 import { List, useCollection } from "@pe/ui/list";
 import { Cell, type Outcome } from "@pe/ui/write";
-import "#/ui.css";
 import type { MeasuredAnswer } from "#/host/measured-parse";
 import type { Refusal } from "#/route/refusal";
 

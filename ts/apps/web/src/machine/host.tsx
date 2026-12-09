@@ -4,7 +4,6 @@ import type { z } from "zod";
 import type { AppSurface, Machine } from "@pe/agent-contracts";
 import type { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
-import "#/ui.css";
 import { peClient } from "#/host/pe-client";
 import { hostAdmin } from "#/host/machine";
 import { useSurfaceHost } from "#/navigation/surface-host";

@@ -13,7 +13,6 @@ import {
 } from "react";
 import { Popover } from "@pe/ui/overlay";
 import { Button } from "@pe/ui/write";
-import "#/ui.css";
 import { ParamCell, ReadCell, type ParamColumn, type TypeRow } from "#/families/matrix-columns";
 import type { PivotFamily, PivotRow } from "../../../../packages/agent-contracts/src/families-read";
 import type { FamilyCellState, MeasuredDisplayUnit } from "@pe/agent-contracts";

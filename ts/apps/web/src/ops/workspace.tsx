@@ -53,7 +53,7 @@ export function Operation({
     setValue(null);
   }, [selected?.key]);
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-256 flex-col gap-4">
       {/* The band holds the op chooser (OpsRoute); this pane draws no second one. */}
       {note ? <p role="status">{note}</p> : null}
       {selected ? (
@@ -70,7 +70,7 @@ export function Operation({
               <Chip hint="host-declared cost tier">{selected.costTier ?? "unknown cost"}</Chip>
             </div>
             <p className="font-mono text-ink-2">{selected.key}</p>
-            <p className="max-w-2xl">{selected.description}</p>
+            <p className="max-w-168">{selected.description}</p>
           </header>
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between">

@@ -1,7 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { Switch } from "@pe/ui/write";
-import "#/ui.css";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { captureVisit, followExternalAddress, type AddressHistory, type Visit } from "#/route/url";
 import { followNotices, type Due } from "./notice-follow";

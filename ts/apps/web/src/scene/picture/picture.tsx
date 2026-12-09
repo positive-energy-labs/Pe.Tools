@@ -38,7 +38,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import "#/ui.css";
 import "./picture.css";
 
 import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";

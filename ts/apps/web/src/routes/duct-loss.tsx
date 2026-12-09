@@ -5,7 +5,6 @@ import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
 import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
 import { Pane, Split } from "@pe/ui/pane";
-import "#/ui.css";
 import { useHostValue } from "#/route/host-value";
 import { useRouteFields } from "#/route/route-fields";
 import { WorkRoute } from "#/work/work-route";

@@ -3,7 +3,6 @@ import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types
 import type { HostOpResponse } from "@pe/host-contracts/operation-types";
 import { Popover } from "@pe/ui/overlay";
 import { Button, Input } from "@pe/ui/write";
-import "#/ui.css";
 import { instanceBounds } from "@pe/web-kernel/scene/geometry";
 import type { PictureLayer } from "@pe/web-kernel/scene/picture/content";
 import { peClient } from "#/host/pe-client";

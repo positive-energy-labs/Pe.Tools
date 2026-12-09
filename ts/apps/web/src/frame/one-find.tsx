@@ -10,7 +10,6 @@ import { emptyListSearch, type ListSearch } from "@pe/agent-contracts/list-searc
 import { Palette, useCollection, type Node } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
-import "#/ui.css";
 
 /** One Find's four Revit groups; a facet chip is the address's one `group` pill. */
 const FACETS = ["Commands", "Views", "Families", "Elements"] as const;

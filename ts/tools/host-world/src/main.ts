@@ -1,4 +1,3 @@
-import "@pe/kit/base.css";
 import "./styles.css";
 import { TlcClient } from "./client";
 import { renderPartInspector } from "./inspector";
