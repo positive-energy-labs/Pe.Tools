@@ -87,7 +87,10 @@ try {
               }));
               if (observed.alert || observed.ready !== "complete") return;
               if (observed.tutorial) return observed;
-              click = await browserInput.click({ role: "button", name: "Tutorial (Alt+/)" });
+              click = await browserInput.click({
+                role: "button",
+                name: "Tutorial for Home (Alt+/)",
+              });
             },
             "interactive product shell",
             60_000,
