@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { documentKeySchema } from "@pe/agent-contracts";
+import { address, bindWork, documentKeySchema } from "@pe/agent-contracts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { CaptureKinds } from "../kept-captures.ts";
 import { CacheReadings } from "../sqlite/cache-readings.ts";
@@ -514,6 +514,109 @@ describe("CAS redraw contract (CAS-CONTRACT.md)", () => {
     } finally {
       Map.prototype.set = origMapSet;
       Set.prototype.add = origSetAdd;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("familiesFile read of an intact materialized blob performs zero putBytes and zero fsyncs, and heals when missing or corrupt", async () => {
+    const dir = makeTempDir("pe-cas-families-read-");
+    const storage = stateTree(join(dir, "capture")).directory("captures");
+    const now = "2026-12-09T16:00:00.000Z";
+    const cache = new CacheReadings(storage, join(dir, "aps"), () => now);
+    const document = documentKeySchema.parse(address("C:/Models/families-read-only.rvt"));
+    const work = bindWork("families", document);
+    const value = {
+      work,
+      document,
+      filter: {
+        categoryNames: ["Air Terminals"],
+        familyNames: [],
+        placementScope: "AllLoaded" as const,
+      },
+      capturedAt: now,
+      progress: {
+        runId: "r-read-only",
+        state: "cancelled" as const,
+        phase: "Cancelled",
+        completed: 1,
+        total: 1,
+        workers: 1,
+      },
+      result: {
+        families: [
+          {
+            familyId: 1,
+            familyUniqueId: "u-1",
+            familyName: "Supply Diffuser",
+            typeNames: ["24x24"],
+            parameters: [],
+            issues: [],
+            isPartial: false,
+            placedInstanceCount: 2,
+          },
+        ],
+        issues: [],
+        page: null,
+      },
+    };
+
+    const realFsyncSync = fs.fsyncSync;
+    const realLinkSync = fs.linkSync;
+    const realRenameSync = fs.renameSync;
+    try {
+      const stored = await cache.saveFamiliesProgress(value);
+      // First read materializes the missing progress artifact on disk.
+      const firstBytes = await cache.familiesArtifact(stored.id);
+      const sha = sha256Hex(firstBytes);
+      const blobPath = cache.cas.pathOf(sha);
+      expect(existsSync(blobPath)).toBe(true);
+
+      // Spy on cas.putBytes and fsyncSync/linkSync/renameSync during subsequent intact reads.
+      let putCalls = 0;
+      let fsyncCalls = 0;
+      let linkCalls = 0;
+      let renameCalls = 0;
+      const origPutBytes = cache.cas.putBytes;
+      (cache.cas as { putBytes: typeof origPutBytes }).putBytes = (bytes) => {
+        putCalls++;
+        return origPutBytes(bytes);
+      };
+      fs.fsyncSync = ((fd) => {
+        fsyncCalls++;
+        return realFsyncSync(fd);
+      }) as typeof fs.fsyncSync;
+      fs.linkSync = ((from, to) => {
+        linkCalls++;
+        return realLinkSync(from, to);
+      }) as typeof fs.linkSync;
+      fs.renameSync = ((from, to) => {
+        renameCalls++;
+        return realRenameSync(from, to);
+      }) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+
+      const secondBytes = await cache.familiesArtifact(stored.id);
+      expect(secondBytes).toEqual(firstBytes);
+      const reference = await cache.familiesReference(stored.id);
+      expect(reference.artifact.path).toBe(blobPath);
+      expect(putCalls, "intact Families read must not call cas.putBytes").toBe(0);
+      expect(fsyncCalls, "intact Families read must perform zero fsyncs").toBe(0);
+      expect(linkCalls, "intact Families read must perform zero links").toBe(0);
+      expect(renameCalls, "intact Families read must perform zero renames").toBe(0);
+
+      // Corrupt the materialized blob on disk -> next read detects mismatch, quarantines, and heals.
+      writeFileSync(blobPath, Buffer.alloc(firstBytes.byteLength, 0));
+      const healedBytes = await cache.familiesArtifact(stored.id);
+      expect(healedBytes).toEqual(firstBytes);
+      expect(putCalls, "corrupt blob triggers exactly one healing putBytes").toBe(1);
+      expect(cache.cas.getBytes(sha, { verify: true })).toEqual(firstBytes);
+      expect(quarantineContents(cache.cas.rootDir).length).toBeGreaterThanOrEqual(1);
+    } finally {
+      fs.fsyncSync = realFsyncSync;
+      fs.linkSync = realLinkSync;
+      fs.renameSync = realRenameSync;
+      syncBuiltinESMExports();
+      await cache.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });
