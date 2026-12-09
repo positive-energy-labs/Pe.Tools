@@ -20,6 +20,7 @@ export {
   type CasBlobStat,
   type CasPutOptions,
   type CasPutResult,
+  type CasPutSyncOptions,
   type CasReadOptions,
   type CasStore,
 } from "./store.ts";
