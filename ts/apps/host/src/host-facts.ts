@@ -195,28 +195,32 @@ export class HostFacts {
       this.sincePrune += rows.length;
       if (this.sincePrune >= PAGE) {
         this.sincePrune = 0;
-        await handle.write("host-fact.retain", (tx) => {
-          // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
-          const stale = tx
-            .select({ seq: hostFact.seq })
-            .from(hostFact)
-            .where(
-              and(
-                lte(hostFact.seq, (this.delivered ?? 0) - RETAIN_FACTS),
-                or(sql`${hostFact.kind} <> 'receipt'`, eq(factBodyKind, "action")),
-              ),
-            )
-            .orderBy(hostFact.seq)
-            .limit(PAGE);
-          raiseFactFloor(
-            tx,
-            tx
+        let deleted = 0;
+        do {
+          deleted = await handle.write("host-fact.retain", (tx) => {
+            const cutoff = lastSeq(tx) - RETAIN_FACTS;
+            if (cutoff <= 0) return 0;
+            // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
+            const stale = tx
+              .select({ seq: hostFact.seq })
+              .from(hostFact)
+              .where(
+                and(
+                  lte(hostFact.seq, cutoff),
+                  or(sql`${hostFact.kind} <> 'receipt'`, eq(factBodyKind, "action")),
+                ),
+              )
+              .orderBy(hostFact.seq)
+              .limit(PAGE);
+            const removed = tx
               .delete(hostFact)
               .where(inArray(hostFact.seq, stale))
               .returning({ seq: hostFact.seq })
-              .all(),
-          );
-        });
+              .all();
+            raiseFactFloor(tx, removed);
+            return removed.length;
+          });
+        } while (deleted === PAGE);
       }
       if (rows.length === PAGE) {
         this.pending = true;

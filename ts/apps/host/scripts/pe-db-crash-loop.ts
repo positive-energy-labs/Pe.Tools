@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, max, sql } from "drizzle-orm";
 import { Effect, FiberMap } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
@@ -132,10 +132,11 @@ async function check(root: string, id: string, phase: Phase, floor: number) {
       "integrity_check failed",
     );
     assert(db.admission().open, "discard fence closed");
-    const { last } = db.db
-      .select({ last: sql<number>`coalesce(max(${hostFact.seq}), 0)` })
-      .from(hostFact)
-      .get()!;
+    const last =
+      db.db
+        .select({ last: max(hostFact.seq) })
+        .from(hostFact)
+        .get()?.last ?? 0;
     assert(last >= floor, "publication order went backwards");
     const { n: deadDispatches } = db.db
       .select({ n: count() })
