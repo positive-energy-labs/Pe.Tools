@@ -19,7 +19,11 @@ import { ductElements } from "@pe/ducts-web/identity";
 import { presentLosses } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/fans-web/calc";
 import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
-import { calc as calcRead, type FansDrawContext } from "@pe/fans-web/context";
+import {
+  calc as calcRead,
+  roster as rosterReadDef,
+  type FansDrawContext,
+} from "@pe/fans-web/context";
 import { Pane, PaneFloorBoundary, PaneLoading, PaneSplit } from "@pe/kit/lang/pane";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { ReviewedCommandButton, useReviewedCommand } from "#/work/command-button";
@@ -113,11 +117,16 @@ function FansScreen({
   );
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
-  const rosterArgs = useMemo(() => ({ fan: { kind: "ids", ids: [] } }), []);
-  const calcArgs = useMemo(() => ({ fan: fanSubject.value }), [fanSubject.value]);
+  const rosterArgs = useMemo(() => ({ fan: [] as string[] }), []);
+  const calcArgs = useMemo(
+    () => ({
+      fan: fanSubject.value.kind === "all" ? ("all" as const) : [...fanSubject.value.ids],
+    }),
+    [fanSubject.value],
+  );
 
   const rosterRead = useHostRead<FansCalcData>(
-    declared.reads.roster,
+    rosterReadDef,
     target || fixture ? rosterArgs : null,
     { target, fixture, watchWorks },
   );

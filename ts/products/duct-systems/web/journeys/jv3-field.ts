@@ -1,9 +1,7 @@
 // J-V3: one row, drawing pricing's value AND source (MAP V3).
-// Fixture writer command (from ts): node --import jiti/register tests/journey-fixtures/jv3-field-host.ts
 // Real target: JV3_PRICING_FILE=<captured host pricing JSON> E2E_WEB=<bound /duct-systems URL>
 // CDP_PORT/CDP_TARGET=<owned browser> node --import jiti/register products/duct-systems/web/journeys/jv3-field.ts --seed 20261118
 // This script never launches or contacts Revit itself. The driver owns the prepared target.
-// Fixture mode proves linkage only, never J-V3 acceptance.
 import { assertPageBinding } from "../../../../tests/e2e/page-binding.ts";
 import { readFileSync } from "node:fs";
 import { criterionCellLabel } from "@pe/ducts-contract/product";

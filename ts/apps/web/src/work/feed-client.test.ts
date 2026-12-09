@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { FeedFact } from "@pe/agent-contracts";
+import { FeedClient } from "./feed-client";
 import { fakeFeed } from "./feed.test-support";
 
 beforeEach(() => void vi.useFakeTimers());
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 const edit = (revision: number) => ({ kind: "work", key: "fans/workspace:a", revision }) as const;
 
@@ -100,4 +104,18 @@ test("the stream closes with its last subscriber and the next one resumes from t
   expect(sources[0]!.closed).toBe(true);
   feed.subscribe({});
   expect(sources[1]!.after).toBe(7);
+});
+
+test("fixture mode makes stream subscription a quiet no-op and resolves ready without throwing", async () => {
+  vi.stubGlobal("window", { location: { href: "http://127.0.0.1/fans?fixture=scene" } });
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  const client = new FeedClient();
+  const leave = client.subscribe({});
+  await expect(client.ready()).resolves.toBeUndefined();
+  expect(client.seq).toBeNull();
+  leave();
 });
