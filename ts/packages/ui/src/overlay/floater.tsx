@@ -49,7 +49,10 @@ export function Floater(p: {
   };
   const [mw, mh] = r?.min.map((v) => `${v}px`) ?? [];
   const style = { ...at(p.corner, "var(--spacing-gutter)"), "--min-w": mw, "--min-h": mh };
-  const gripStyle = { ...at(grip, "0"), cursor: sx === sy ? "nwse-resize" : "nesw-resize" };
+  // The grip glyph: a bottom-right corner of two ink strokes, mirrored into the grip's corner.
+  const glyph = "absolute size-3 touch-none border-r-2 border-b-2";
+  const flip = `${sx} ${sy}`;
+  const gs = { ...at(grip, "0"), scale: flip, cursor: sx === sy ? "nwse-resize" : "nesw-resize" };
   return (
     <div ref={ref} className="absolute" style={style}>
       <button
@@ -65,7 +68,7 @@ export function Floater(p: {
       >
         {p.children}
       </div>
-      {r && <span className="absolute size-3 touch-none" style={gripStyle} onPointerDown={drag} />}
+      {r && <span className={glyph} style={gs} onPointerDown={drag} />}
     </div>
   );
 }

@@ -64,6 +64,44 @@ Read with each family's `SPEC.md`. Where a spec and this file disagree, this fil
 - **Not honored by overlay, carried to the loss audit:** L150 floater docking order; L98 final Tab exits and closes.
 - **F6 `focusgroup` on a popover root is allowed** (overlay B10 refuted the spec's prohibition).
 
-## Owner question F
+## Owner question F (ruled by default, 2026-12-09)
 
-F. When a dialog opened from a popover closes, where does focus go: back to the popover's own trigger (recommended; the dialog closed the popover, so the trigger is the nearest surviving ancestor), or stay on the body?
+F. When a dialog opened from a popover closes, focus returns to the nearest surviving trigger up the chain (the popover's own trigger), never the body. Taken as the reversible default; the owner may reverse on the swatch.
+
+## Ground loss audit, applied (2026-12-09, `audit-ground.md`)
+
+- **Honored at merge:** heading weight 600 on `text-title|head|display` (L196); damage keeps its 9% alarm fill (L89); `[data-ground]` carries the page `--on` so the page plane rule folds away. Ground sits at the 249 ceiling.
+- **Conscious drops:** the −0.01em heading tracking; the kit alias tokens nobody reads.
+- **Spec amendments owed (need lines ground does not have):** SVG damage stroke at 2.5px (L89, 1 line); the artifact edge as a border rather than an inset shadow, so rows and sticky heads paint over it and damage paint replaces the same layer (0 lines, changes ground SPEC row 9); the three dash styles need a class or attribute (`data-dash="seam|reference|void"`, ~9 lines) before ducts migrates, since five ducts files draw seams and references with them.
+- **Kit behaviours with no owner yet:** pointer cursor on pressables (write's Button, 1 line); the one disclosure chevron (pane's `<details>` marker, pane budget); Revit facsimile `--rv-*` colours must re-home in the product that draws them before `ub-delete-kit`.
+- **Hairline hue:** shipped kit value `#2e2922` kept; L23's `#353028` was never shipped. The owner judges on the swatch.
+
+## Owner questions G–I
+
+G. An open menu or select trigger (`aria-expanded="true"`) looked pressed in kit. Keep that fill (1 ground line, recommended) or leave open state to the popover alone?
+H. The tray's compact type scale had an owner verdict (S2, 2026-10-14) but no ledger line and conflicts with L611's one scale. Recommended: drop it; the tray uses the one ladder.
+I. `data-surface="sheet"` (a page with a float lift) maps to `artifact` in ground, changing its colour and lift at `ts/apps/web/src/frame/desk/desk.tsx`. Recommended: accept; a sheet is an artifact plane.
+
+## Overlay loss audit, applied (2026-12-09, `audit-overlay.md`)
+
+- **Fix round at the 250 ceiling:** F (focus to the nearest surviving trigger, ~5 lines); `Popover` takes an optional `id` so code can open and close it by id like `Dialog` (10 consumer files drive popovers today; L204 close-after-choice); a popover taller than the viewport scrolls inside (`max-block-size` + `overflow: auto`, drive row); a dialog caps at 32rem; the floater grip draws a glyph; an SVG mark hint sets `aria-description` on the mark. Paid for by deleting `Dialog.open` (callers use `getElementById(id)?.showModal()`, rule 9: dialogs open by id) and the hint `pointerout` handler.
+- **Ruling: hints do not count as open overlays.** `overlayOpen()` ignores hints, so the frame's Escape never waits on a stray hint. Kit never counted tooltips.
+- **Moved to other families:** L150 floater docking order → pane (bands replace kit's obstacle list); L199/L185 picker width (18–20rem, viewport-capped) → list's Menu face; L114 a popover about the picture selection renders inside the picture's `SubjectFrame`.
+- **Conscious drops:** L98 "final Tab exits and closes" (click popovers close on Escape or outside press); L104 status text in floaters; the dialog close ✕; the two deleted kit guards; closed popover bodies stay mounted (spec's choice, L48/L670), the cell mounts its picker only on edit.
+
+## List spec cuts (2026-12-09, orchestrator after `coldread-list-spec.md`, consumer counts re-checked)
+
+The list family's first build measured 855 lines for rows 1–37 against a 550 ceiling. The cold read found rows with no consumer and one divergence from a public contract; the orchestrator verified each count against `ts/apps/web/src` and `ts/products/*/web/src` before striking.
+
+- **Struck, zero consumers:** rows 32–36 (header pickers, Shift+F, cell edit, `cellMenu`, locked columns; all seven `<Table>` call sites are flat read-only, the two real grids `families/pivot-grid.tsx` and `families/matrix-columns.tsx` are bespoke); row 37 except the two-line row-damage rollup (L1007 doubts stacking); rows 40–41 (submenus, safe triangle); row 42's 300 ms checkable delay; row 22's `stick: "bottom"`; row 28's failed-row underline; the `note` row kind (rows 10–11).
+- **Struck, design rejected by the owner (L954, search redesign owed):** rows 3, 15, 17, 18 (field pills, Backspace reopen, completion menu, snapshot/restore). No consumer passes `fields`; pills reach the address only through kit's own search box. The list keeps a plain search input with counts (row 17's six-line core) and the Escape cascade collapses to two stages (row 14).
+- **Address shape is agent-contracts', not ui's:** `@pe/agent-contracts/list-search.ts` owns the search address (`keywords`, `pills: {field, op, value}`, codec, refusal). `list/` drops `queryCodec` and shapes `Query` as `{ keywords, pills }` with that pill shape so the app passes the address through unchanged. Row 6 keeps only `useDeferredValue`.
+- **Kept on evidence:** rows 1, 2, 4, 5 (fuzzy for the palette), 7, 9–13, 16, 19–25, 29–31, 38, 39, 43 (picker width 18–20rem now lives here, from overlay).
+- **Open, settled by the tracer route (`ub-tracer`):** row 25's single-line row vs consumers' `sub` lines and inline actions (`duct-systems/web/src/screen/bar.tsx:368`, `apps/web/src/work/pending-edits.tsx:44`); whether a 2–30 item Menu goes through `Scroll` and the virtualizer at all (the Menu face may render the collection's view plainly); row 8's hotkeys-only rule if `keys.ts` grows past its estimate.
+- **Ceiling:** reset from the compression round's measured floor plus the Menu and Palette estimate, not from the spec's guess. Owner question J below.
+
+## Owner question J
+
+J. The list ceiling was 550 from a pre-build estimate; the first honest build of two faces is 855 and the cold read believes 700 after cuts. Recommended: set the ceiling at the measured floor after the cuts above and say the number plainly, rather than trim behaviours to a guessed figure.
+
+- **Overlay fix round landed (`829a2c765`, 250/250):** F is built as a pre-open move (focus leaves the popovers the dialog is about to close, onto the nearest surviving `commandfor` trigger, so the platform's own restore lands there). Not proven: restore when the opener's popover was opened with `showPopover({source})` and has no trigger; a popover that fits neither side shifts into the viewport and covers its trigger (B11).

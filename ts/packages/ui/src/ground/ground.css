@@ -43,10 +43,13 @@
   --text-prose--line-height: 20px;
   --text-title: 15px;
   --text-title--line-height: 24px;
+  --text-title--font-weight: 600;
   --text-head: 24px;
   --text-head--line-height: 1.2;
+  --text-head--font-weight: 600;
   --text-display: 40px;
   --text-display--line-height: 1.15;
+  --text-display--font-weight: 600;
 }
 
 /* Ink and hairlines resolve at the use site (a dim plane remaps them). The text/border namespaces,
@@ -134,10 +137,8 @@
   }
 
   [data-ground] {
-    background-color: var(--on);
-  }
-  [data-ground="page"] {
     --on: var(--page);
+    background-color: var(--on);
   }
   [data-ground="artifact"] {
     --on: var(--artifact);
@@ -187,6 +188,7 @@
 
   /* Static at rest; box-shadow so the focus ring still wins. SVG marks take the stroke. */
   [data-damage] {
+    background-color: color-mix(in srgb, var(--alarm) 9%, var(--on));
     box-shadow:
       inset 0 0 0 1px var(--alarm),
       inset 0 0 6px color-mix(in srgb, var(--alarm) 35%, transparent);

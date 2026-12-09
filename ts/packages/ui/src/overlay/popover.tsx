@@ -7,14 +7,16 @@ export const useAnchorName = () => `--pe${useId()}`;
 
 /** The one floating face: ground's paint, and placement that flips before it shrinks (#1, L99). */
 export const face =
-  "text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-float) inset-auto min-w-min [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline] [container-type:anchored]";
+  "text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-float) inset-auto min-w-min [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline] max-h-screen overscroll-contain [container-type:anchored]";
 
 /**
  * Click popover (auto). `held` = manual + Escape. `hover` adds the 500/200 ms hover card; its
  * press-to-pin lives in `HintHost`. No placement props: below a control, beside a subject. Rows sit
  * in a column that reverses when the popover flips (#5), so the first row always faces the anchor.
+ * `id` lets code open or close it by id, the same shape as `Dialog`.
  */
 export function Popover(p: {
+  id?: string;
   label: string;
   trigger: (t: { commandfor: string; command: string; interestfor?: string }) => ReactNode;
   hover?: boolean;
@@ -22,8 +24,8 @@ export function Popover(p: {
   onToggle?: (open: boolean) => void;
   children: ReactNode;
 }) {
-  const [id, name, at] = [useId(), useAnchorName(), use(OverlayContext)];
-  const subject = at?.subject ? at.name : undefined;
+  const [auto, name, at] = [useId(), useAnchorName(), use(OverlayContext)];
+  const [id, subject] = [p.id ?? auto, at?.subject ? at.name : undefined];
   const area = subject ? "inline-end span-block-end" : "block-end span-inline-end";
   const [command, hover] = p.hover ? ["show-popover", id] : ["toggle-popover"];
   return (
@@ -46,6 +48,7 @@ export function Popover(p: {
   );
 }
 
-/** True while a light-dismiss popover, hint or modal is open, so the frame's Escape yields (#18). */
+/** True while a light-dismiss popover or modal is open, so the frame's Escape yields (#18). Hints
+ * never count: a stray hint must not cost the frame's Escape a second press. */
 export const overlayOpen = () =>
-  document.querySelector(":popover-open:not([popover=manual]), dialog:modal") !== null;
+  !!document.querySelector(":popover-open:not([popover=manual],[popover=hint]), dialog:modal");
