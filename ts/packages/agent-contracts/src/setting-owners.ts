@@ -17,6 +17,8 @@ export type SettingOwner = {
   readonly bindings: readonly SettingDeclaration[];
   /** Dedicated write door (e.g. `"PUT /pe/aperture"`): generic `settings.tiers.write` refuses writes. */
   readonly managedBy?: string;
+  /** Plain-language refusal when generic Settings Undo cannot safely restore this owner's file bytes alone. */
+  readonly undoRefusal?: string;
   at(path: readonly string[]): SettingDeclaration | null;
   accepts(path: readonly string[], value: unknown, tier: SettingTier): boolean;
 };
@@ -74,9 +76,14 @@ export const platformSettingOwners = {
   },
   // The Aperture gateway URL: firm/user tiers stay readable via settings.tiers.read, while writes
   // go exclusively through PUT /pe/aperture so probing and T3 provisioning stay in sync (P22).
+  // Exception to generic Settings Undo (P46 fallback): generic `home_write` Undo restores only
+  // `Settings/aperture.json` bytes and leaves T3's managed `aperture-*` provider instances out of
+  // sync. Generic Undo is refused here until the single-owner reconcile redesign (owed next run)
+  // lands; boundary: every non-managed setting owner keeps normal generic Settings Undo.
   aperture: {
     bindings: [],
     managedBy: "PUT /pe/aperture",
+    undoRefusal: "Change the Aperture gateway from its card in Settings › Host.",
     ...settingOwner([
       {
         name: "aperture.gateway",

@@ -81,7 +81,17 @@ const activeWrites = (log = events()) => {
   }
   return active.filter((row) => !restored.has(row));
 };
+const ownerUndoRefusal = (ownerName: string): string | null => {
+  const owner = Object.hasOwn(settingOwners, ownerName) ? settingOwners[ownerName] : undefined;
+  if (!owner) return null;
+  if (owner.undoRefusal) return owner.undoRefusal;
+  if (owner.managedBy)
+    return `${ownerName} settings are managed through ${owner.managedBy} and cannot be undone from Settings.`;
+  return null;
+};
 const undoRefusal = (row: HomeWriteRow): string | null => {
+  const managed = ownerUndoRefusal(row.owner);
+  if (managed) return managed;
   if (row.priorSha256 === null)
     return "This file was new. Undo of a first home write is not supported; the file is kept.";
   if (rested(hostState(), row.priorSha256).kind !== "ok")
