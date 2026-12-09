@@ -88,3 +88,18 @@ I. `data-surface="sheet"` (a page with a float lift) maps to `artifact` in groun
 - **Ruling: hints do not count as open overlays.** `overlayOpen()` ignores hints, so the frame's Escape never waits on a stray hint. Kit never counted tooltips.
 - **Moved to other families:** L150 floater docking order → pane (bands replace kit's obstacle list); L199/L185 picker width (18–20rem, viewport-capped) → list's Menu face; L114 a popover about the picture selection renders inside the picture's `SubjectFrame`.
 - **Conscious drops:** L98 "final Tab exits and closes" (click popovers close on Escape or outside press); L104 status text in floaters; the dialog close ✕; the two deleted kit guards; closed popover bodies stay mounted (spec's choice, L48/L670), the cell mounts its picker only on edit.
+
+## List spec cuts (2026-12-09, orchestrator after `coldread-list-spec.md`, consumer counts re-checked)
+
+The list family's first build measured 855 lines for rows 1–37 against a 550 ceiling. The cold read found rows with no consumer and one divergence from a public contract; the orchestrator verified each count against `ts/apps/web/src` and `ts/products/*/web/src` before striking.
+
+- **Struck, zero consumers:** rows 32–36 (header pickers, Shift+F, cell edit, `cellMenu`, locked columns; all seven `<Table>` call sites are flat read-only, the two real grids `families/pivot-grid.tsx` and `families/matrix-columns.tsx` are bespoke); row 37 except the two-line row-damage rollup (L1007 doubts stacking); rows 40–41 (submenus, safe triangle); row 42's 300 ms checkable delay; row 22's `stick: "bottom"`; row 28's failed-row underline; the `note` row kind (rows 10–11).
+- **Struck, design rejected by the owner (L954, search redesign owed):** rows 3, 15, 17, 18 (field pills, Backspace reopen, completion menu, snapshot/restore). No consumer passes `fields`; pills reach the address only through kit's own search box. The list keeps a plain search input with counts (row 17's six-line core) and the Escape cascade collapses to two stages (row 14).
+- **Address shape is agent-contracts', not ui's:** `@pe/agent-contracts/list-search.ts` owns the search address (`keywords`, `pills: {field, op, value}`, codec, refusal). `list/` drops `queryCodec` and shapes `Query` as `{ keywords, pills }` with that pill shape so the app passes the address through unchanged. Row 6 keeps only `useDeferredValue`.
+- **Kept on evidence:** rows 1, 2, 4, 5 (fuzzy for the palette), 7, 9–13, 16, 19–25, 29–31, 38, 39, 43 (picker width 18–20rem now lives here, from overlay).
+- **Open, settled by the tracer route (`ub-tracer`):** row 25's single-line row vs consumers' `sub` lines and inline actions (`duct-systems/web/src/screen/bar.tsx:368`, `apps/web/src/work/pending-edits.tsx:44`); whether a 2–30 item Menu goes through `Scroll` and the virtualizer at all (the Menu face may render the collection's view plainly); row 8's hotkeys-only rule if `keys.ts` grows past its estimate.
+- **Ceiling:** reset from the compression round's measured floor plus the Menu and Palette estimate, not from the spec's guess. Owner question J below.
+
+## Owner question J
+
+J. The list ceiling was 550 from a pre-build estimate; the first honest build of two faces is 855 and the cold read believes 700 after cuts. Recommended: set the ceiling at the measured floor after the cuts above and say the number plainly, rather than trim behaviours to a guessed figure.
