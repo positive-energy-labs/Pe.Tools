@@ -210,8 +210,10 @@ test.each(["firm", "project"] as const)(
           input: {
             owner: "ducts",
             tier,
-            path: ["criteria", "allowanceInWg", "return"],
-            value: 0.35,
+            changes: [
+              { path: ["criteria", "allowanceInWg", "return"], value: 0.35 },
+              { path: ["designFriction"], value: 0.09 },
+            ],
             expectedSha256: sha256Hex(prior),
           },
         }),
@@ -264,8 +266,10 @@ test.each(["firm", "project"] as const)(
           input: {
             owner: "ducts",
             tier,
-            path: ["undeclared"],
-            value: 1,
+            changes: [
+              { path: ["designFriction"], value: 0.1 },
+              { path: ["undeclared"], value: 1 },
+            ],
             expectedSha256: sha256Hex(beforeRefusal),
           },
         }),
@@ -302,6 +306,7 @@ test.each(["firm", "project"] as const)(
       expect(sha256Hex(bytes)).not.toBe(sha256Hex(prior));
       expect(JSON.parse(bytes.toString())).toMatchObject({
         criteria: { allowanceInWg: { return: 0.35 } },
+        designFriction: 0.09,
       });
       expect(receipt.result.sha256).toBe(sha256Hex(bytes));
       expect(readFileSync(join(hostState().blobs, "sha256", sha256Hex(prior)))).toEqual(prior);

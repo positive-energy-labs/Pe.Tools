@@ -105,7 +105,18 @@ async function fixture(
                     seen.identity = yield* RequestIdentity;
                     yield* Effect.promise(() => markDispatched(requestId, "bridge"));
                     calls.push({ key: stepRequest.key, requestId });
-                    return yield* Deferred.await(native);
+                    const answer = yield* Effect.exit(Deferred.await(native));
+                    const row = (yield* Effect.promise(() => journal.list()))
+                      .flatMap((row) => row.steps)
+                      .find((step) => step.id === requestId);
+                    if (row?.transport === "bridge" && row.bridgeReply !== "touched")
+                      yield* Effect.promise(() =>
+                        recordDecodedTerminal(requestId, {
+                          bridgeReply: "touched",
+                          touched: { kind: "none" },
+                        }),
+                      );
+                    return yield* answer;
                   }).pipe(
                     Effect.onInterrupt(() => Effect.sync(() => void (seen.interrupted = true))),
                   ),

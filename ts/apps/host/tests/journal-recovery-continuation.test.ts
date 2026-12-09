@@ -1,3 +1,4 @@
+import { recordDecodedTerminal } from "../src/action-dispatch.ts";
 import {
   journalDigest,
   peDbFixture,
@@ -124,6 +125,16 @@ test.each([
                       yield* execution.step("native", key, {}, (id) =>
                         Effect.promise(async () => {
                           await owner.markDispatched(id, "bridge");
+                          await recordDecodedTerminal(id, {
+                            bridgeReply: "touched",
+                            touched: {
+                              kind: "wrote",
+                              transactions: [],
+                              added: 0,
+                              modified: 1,
+                              deleted: 0,
+                            },
+                          });
                           return { ok: true };
                         }),
                       );

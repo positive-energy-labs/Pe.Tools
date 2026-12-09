@@ -7,7 +7,7 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { command, type CommandExecutor } from "@pe/host-internal/command-executor";
-import { markDispatched } from "../src/action-dispatch.ts";
+import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { freezeScript, scriptMemberFacts } from "../src/operation-script.ts";
 import { settle } from "./effect-test.ts";
@@ -85,6 +85,10 @@ async function open(dir: string, executor?: CommandExecutor) {
             execution.step("native", "scripting.execute", admission.input, (id) =>
               Effect.promise(async () => {
                 await markDispatched(id, "bridge");
+                await recordDecodedTerminal(id, {
+                  bridgeReply: "touched",
+                  touched: { kind: "none" },
+                });
                 return { diagnostics };
               }),
             ),

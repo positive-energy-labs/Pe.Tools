@@ -1,10 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { count, eq } from "drizzle-orm";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import {
   PeSqliteError,
+  toPeSqliteError,
   PE_DB_MIGRATIONS,
   PE_DB_TRIGGERS,
   applyEmbeddedMigrations,
@@ -12,7 +14,7 @@ import {
   openPeDb,
   peDbRouteDocumentStore,
   readSubject,
-  recordPlace,
+  peDbSchema,
   type PeDb,
 } from "./index.ts";
 
@@ -21,7 +23,7 @@ const opened: PeDb[] = [];
 const tempDb = () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-db-"));
   dirs.push(dir);
-  return join(dir, "pe.db");
+  return join(dir, "database", "pe.db");
 };
 const open = (path: string) => {
   const db = openPeDb(path);
@@ -33,39 +35,62 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const insertCommand = (db: PeDb, id: string, state = "running", dispatched: number | null = null) =>
-  db.raw
-    .prepare(
-      `INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
-       VALUES (?, ?, 1, 'op', ?, ?, ?, '{}', 0, 0, 0)`,
-    )
-    .run(id, `r-${id}`, "a".repeat(64), state, dispatched);
+const { command, kv, opAttempt, subject, workEdit } = peDbSchema;
+const insertCommand = (
+  db: PeDb,
+  id: string,
+  state: typeof command.$inferInsert.state = "running",
+  dispatchedMs: number | null = null,
+) =>
+  db.db
+    .insert(command)
+    .values({
+      id,
+      receiptId: `r-${id}`,
+      revision: 1,
+      key: "op",
+      intentSha: "a".repeat(64),
+      state,
+      dispatchedMs,
+      receiptJson: "{}",
+      firstSeq: 0,
+      createdMs: 0,
+      updatedMs: 0,
+    })
+    .run();
 const insertAttempt = (
   db: PeDb,
-  command: string,
+  commandId: string,
   id: string,
-  fields: {
-    kind?: string;
-    state: string;
-    dispatched?: number | null;
-    evidence?: string | null;
-    incarnation?: string;
+  input: {
+    kind?: typeof opAttempt.$inferInsert.kind;
+    state: typeof opAttempt.$inferInsert.state;
+    dispatched?: number;
+    evidence?: string;
   },
 ) =>
-  db.raw
-    .prepare(
-      `INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
-       VALUES (?, ?, 0, ?, 'op', ?, ?, ?, ?)`,
-    )
-    .run(
-      command,
+  db.db
+    .insert(opAttempt)
+    .values({
+      commandId,
       id,
-      fields.kind ?? "native",
-      fields.incarnation ?? db.incarnation,
-      fields.state,
-      fields.dispatched ?? null,
-      fields.evidence ?? null,
-    );
+      ord: 0,
+      kind: input.kind ?? "native",
+      opKey: "op",
+      incarnation: db.incarnation,
+      state: input.state,
+      dispatchedMs: input.dispatched ?? null,
+      evidenceSha: input.evidence ?? null,
+    })
+    .run();
+
+const check = (operation: () => unknown) => () => {
+  try {
+    operation();
+  } catch (error) {
+    throw toPeSqliteError("test", error);
+  }
+};
 
 describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("opens WAL, synchronous=FULL, foreign_keys=ON, busy_timeout=5000 with every trigger present", () => {
@@ -84,13 +109,15 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
 
   test("CHECK: a refused command or attempt can never carry a dispatch time", () => {
     const db = open(tempDb());
-    expect(() => insertCommand(db, "c1", "refused", 1)).toThrow(/CHECK constraint failed/);
+    expect(check(() => insertCommand(db, "c1", "refused", 1))).toThrow(/CHECK constraint failed/);
     insertCommand(db, "c2", "running", 1);
-    expect(() =>
-      db.raw.prepare("UPDATE command SET state = 'refused' WHERE id = 'c2'").run(),
+    expect(
+      check(() =>
+        db.db.update(command).set({ state: "refused" }).where(eq(command.id, "c2")).run(),
+      ),
     ).toThrow(/CHECK constraint failed/);
     insertCommand(db, "c3");
-    expect(() => insertAttempt(db, "c3", "a1", { state: "refused", dispatched: 5 })).toThrow(
+    expect(check(() => insertAttempt(db, "c3", "a1", { state: "refused", dispatched: 5 }))).toThrow(
       /CHECK constraint failed/,
     );
   });
@@ -98,13 +125,14 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("CHECK: a native succeeded/failed outcome requires evidence; open requires a dispatch", () => {
     const db = open(tempDb());
     insertCommand(db, "c");
-    expect(() => insertAttempt(db, "c", "a1", { state: "succeeded", dispatched: 1 })).toThrow(
-      /CHECK constraint failed/,
-    );
-    expect(() => insertAttempt(db, "c", "a2", { state: "failed", dispatched: 1 })).toThrow(
-      /CHECK constraint failed/,
-    );
-    expect(() => insertAttempt(db, "c", "a3", { state: "open" })).toThrow(
+    for (const state of ["succeeded", "failed"] as const) {
+      expect(() =>
+        db.transaction("missing-native-evidence", () =>
+          insertAttempt(db, "c", state, { state, dispatched: 1 }),
+        ),
+      ).toThrow(/CHECK constraint failed: op_attempt_native_evidence/);
+    }
+    expect(check(() => insertAttempt(db, "c", "a3", { state: "open" }))).toThrow(
       /CHECK constraint failed/,
     );
     // A file step's outcome is the host's own; it is not SDK evidence-bound.
@@ -115,27 +143,43 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("triggers: dispatch times stick and a settled native outcome is immutable", () => {
     const db = open(tempDb());
     insertCommand(db, "c", "running", 10);
-    expect(() =>
-      db.raw.prepare("UPDATE command SET dispatched_ms = NULL WHERE id = 'c'").run(),
+    expect(
+      check(() =>
+        db.db.update(command).set({ dispatchedMs: null }).where(eq(command.id, "c")).run(),
+      ),
     ).toThrow(/command_dispatch_sticky/);
     insertAttempt(db, "c", "d", { state: "dispatched", dispatched: 10 });
-    expect(() =>
-      db.raw.prepare("UPDATE op_attempt SET dispatched_ms = NULL WHERE id = 'd'").run(),
+    expect(
+      check(() =>
+        db.db.update(opAttempt).set({ dispatchedMs: null }).where(eq(opAttempt.id, "d")).run(),
+      ),
     ).toThrow(/op_attempt_dispatch_sticky/);
-    expect(() =>
-      db.raw.prepare("UPDATE op_attempt SET dispatched_ms = 11 WHERE id = 'd'").run(),
+    expect(
+      check(() =>
+        db.db.update(opAttempt).set({ dispatchedMs: 11 }).where(eq(opAttempt.id, "d")).run(),
+      ),
     ).toThrow(/op_attempt_dispatch_sticky/);
-    db.raw
-      .prepare("UPDATE op_attempt SET state = 'succeeded', evidence_sha = ? WHERE id = 'd'")
-      .run("e".repeat(64));
-    expect(() =>
-      db.raw.prepare("UPDATE op_attempt SET state = 'failed' WHERE id = 'd'").run(),
+    db.db
+      .update(opAttempt)
+      .set({ state: "succeeded", evidenceSha: "e".repeat(64) })
+      .where(eq(opAttempt.id, "d"))
+      .run();
+    expect(
+      check(() =>
+        db.db.update(opAttempt).set({ state: "failed" }).where(eq(opAttempt.id, "d")).run(),
+      ),
     ).toThrow(/op_attempt_outcome_immutable/);
-    expect(() =>
-      db.raw.prepare("UPDATE op_attempt SET evidence_sha = ? WHERE id = 'd'").run("f".repeat(64)),
+    expect(
+      check(() =>
+        db.db
+          .update(opAttempt)
+          .set({ evidenceSha: "f".repeat(64) })
+          .where(eq(opAttempt.id, "d"))
+          .run(),
+      ),
     ).toThrow(/op_attempt_outcome_immutable/);
     // Rewriting the same outcome (an idempotent upsert) is not a change.
-    db.raw.prepare("UPDATE op_attempt SET state = 'succeeded' WHERE id = 'd'").run();
+    db.db.update(opAttempt).set({ state: "succeeded" }).where(eq(opAttempt.id, "d")).run();
   });
 
   test("expectedTriggers: a database that lost a trigger refuses to open", () => {
@@ -169,10 +213,14 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
     const second = open(path);
     expect(second.incarnation).not.toBe(first.incarnation);
     expect(
-      second.raw.prepare("SELECT id, state, dispatched_ms FROM op_attempt ORDER BY id").all(),
+      second.db
+        .select({ id: opAttempt.id, state: opAttempt.state, dispatchedMs: opAttempt.dispatchedMs })
+        .from(opAttempt)
+        .orderBy(opAttempt.id)
+        .all(),
     ).toEqual([
-      { id: "a", state: "open", dispatched_ms: 5 },
-      { id: "p", state: "pending", dispatched_ms: null },
+      { id: "a", state: "open", dispatchedMs: 5 },
+      { id: "p", state: "pending", dispatchedMs: null },
     ]);
   });
 });
@@ -182,10 +230,11 @@ describe("pe.db discard-epoch fence", () => {
     const path = tempDb();
     const first = open(path);
     expect(first.admission()).toEqual({ open: true });
-    expect(existsSync(`${path}.epoch`)).toBe(true);
+    expect(dirname(first.fencePath)).toBe(dirname(dirname(path)));
+    expect(existsSync(first.fencePath)).toBe(true);
     const epoch = first.epoch;
     first.close();
-    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
+    rmSync(dirname(path), { recursive: true });
 
     const fresh = open(path);
     expect(fresh.epoch).not.toBe(epoch);
@@ -202,15 +251,52 @@ describe("pe.db discard-epoch fence", () => {
     expect(open(path).admission()).toEqual({ open: true });
   });
 
-  test("an unreadable fence closes admission; a lost fence beside an intact database is rewritten", () => {
+  test("an unreadable or lost external fence closes admission", () => {
     const path = tempDb();
-    open(path).close();
-    writeFileSync(`${path}.epoch`, "not json");
-    expect(open(path).admission()).toMatchObject({ open: false });
-    rmSync(`${path}.epoch`);
     const db = open(path);
-    expect(db.admission()).toEqual({ open: true });
-    expect(existsSync(`${path}.epoch`)).toBe(true);
+    const fence = db.fencePath;
+    db.close();
+    writeFileSync(fence, "not json");
+    const unreadable = open(path);
+    expect(unreadable.admission()).toMatchObject({ open: false });
+    unreadable.close();
+    rmSync(fence);
+    const missing = open(path);
+    expect(missing.admission()).toMatchObject({ open: false });
+    expect(existsSync(fence)).toBe(true);
+    missing.close();
+    rmSync(dirname(path), { recursive: true, force: true });
+    expect(open(path).admission()).toMatchObject({ open: false });
+  });
+
+  test("the previous colocated epoch moves out without reopening a replaced database", () => {
+    const path = tempDb();
+    const db = open(path);
+    db.db.delete(kv).where(eq(kv.key, "fence_external")).run();
+    const fence = db.fencePath;
+    const epoch = db.epoch;
+    db.close();
+    renameSync(fence, `${path}.epoch`);
+    const upgraded = open(path);
+    expect(upgraded.epoch).toBe(epoch);
+    expect(upgraded.admission()).toEqual({ open: true });
+    expect(existsSync(fence)).toBe(true);
+    expect(existsSync(`${path}.epoch`)).toBe(false);
+  });
+  test("an old mismatching fence still blocks after its whole directory is discarded", () => {
+    const path = tempDb();
+    const db = open(path);
+    db.db.delete(kv).where(eq(kv.key, "fence_external")).run();
+    const fence = db.fencePath;
+    db.close();
+    rmSync(fence);
+    writeFileSync(`${path}.epoch`, JSON.stringify({ version: 1, epoch: "previous-db" }));
+    const replacement = open(path);
+    expect(replacement.admission()).toMatchObject({ open: false });
+    expect(existsSync(fence)).toBe(true);
+    replacement.close();
+    rmSync(dirname(path), { recursive: true });
+    expect(open(path).admission()).toMatchObject({ open: false });
   });
 });
 
@@ -231,25 +317,23 @@ describe("pe.db Work and Save As", () => {
     const store = peDbRouteDocumentStore(() => db);
     await store.setState({ targetKey: "k1", route: "fans", value: envelope(3, { a: 1 }) });
     expect(await store.getState({ targetKey: "k1", route: "fans" })).toEqual(envelope(3, { a: 1 }));
-    expect(db.raw.prepare("SELECT revision, history FROM subject").get()).toEqual({
+    expect(
+      db.db.select({ revision: subject.revision, history: subject.history }).from(subject).get(),
+    ).toEqual({
       revision: 3,
       history: 1,
     });
-    expect(db.raw.prepare("SELECT path_json FROM work_edit_path").all()).toEqual([
-      { path_json: '["a"]' },
-    ]);
     await store.setState({ targetKey: "k1", route: "fans", value: null });
     expect(await store.getState({ targetKey: "k1", route: "fans" })).toBeNull();
-    expect(db.raw.prepare("SELECT count(*) AS n FROM work_edit").get()).toEqual({ n: 0 });
+    expect(db.db.select({ n: count() }).from(workEdit).get()).toEqual({ n: 0 });
   });
 
-  test("Save As rekeys subject, place and document_lineage in one transaction; an abort moves nothing", async () => {
+  test("Save As rekeys subjects and records document_lineage in one transaction; an abort moves nothing", async () => {
     const db = open(tempDb());
     const store = peDbRouteDocumentStore(() => db);
     const at = (route: string, document: string) => `${route}/document:${document}`;
     for (const route of ["fans", "ducts"])
       await store.setState({ targetKey: at(route, "A"), route, value: envelope(1, { route }) });
-    recordPlace(db, { documentKey: "A", title: "Model.rvt", path: "C:/Model.rvt" }, 1);
     const moves = ["fans", "ducts"].map((route) => ({
       route,
       fromTargetKey: at(route, "A"),
@@ -263,26 +347,34 @@ describe("pe.db Work and Save As", () => {
         throw Error("simulated crash before commit");
       }),
     ).toThrow(/simulated crash/);
-    expect(db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all()).toEqual([
-      { kind: "ducts", scope_key: at("ducts", "A") },
-      { kind: "fans", scope_key: at("fans", "A") },
+    expect(
+      db.db
+        .select({ kind: subject.kind, scopeKey: subject.scopeKey })
+        .from(subject)
+        .orderBy(subject.kind)
+        .all(),
+    ).toEqual([
+      { kind: "ducts", scopeKey: at("ducts", "A") },
+      { kind: "fans", scopeKey: at("fans", "A") },
     ]);
-    expect(db.raw.prepare("SELECT document_key FROM place").all()).toEqual([{ document_key: "A" }]);
     expect(await store.landedMoves()).toEqual([]);
 
     // An occupied destination refuses the whole move, nothing half-moved.
     await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: envelope(1, "x") });
     expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(false);
-    expect(readSubject(db.raw, "fans", at("fans", "A"))).toEqual(envelope(1, { route: "fans" }));
+    expect(readSubject(db.db, "fans", at("fans", "A"))).toEqual(envelope(1, { route: "fans" }));
     await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: null });
 
     expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(true);
-    expect(db.raw.prepare("SELECT kind, scope_key FROM subject ORDER BY kind").all()).toEqual([
-      { kind: "ducts", scope_key: at("ducts", "B") },
-      { kind: "fans", scope_key: at("fans", "B") },
-    ]);
-    expect(db.raw.prepare("SELECT document_key, title FROM place").all()).toEqual([
-      { document_key: "B", title: "Model.rvt" },
+    expect(
+      db.db
+        .select({ kind: subject.kind, scopeKey: subject.scopeKey })
+        .from(subject)
+        .orderBy(subject.kind)
+        .all(),
+    ).toEqual([
+      { kind: "ducts", scopeKey: at("ducts", "B") },
+      { kind: "fans", scopeKey: at("fans", "B") },
     ]);
     expect(await store.landedMoves()).toEqual(["L#1"]);
     await store.settleMove("L#1");
@@ -301,6 +393,6 @@ describe("pe.db Work and Save As", () => {
       ],
     });
     const files = readdirSync(join(path, ".."));
-    expect(files.filter((name) => !/^pe\.db(-wal|-shm|\.epoch)?$/.test(name))).toEqual([]);
+    expect(files.filter((name) => !/^pe\.db(-wal|-shm)?$/.test(name))).toEqual([]);
   });
 });

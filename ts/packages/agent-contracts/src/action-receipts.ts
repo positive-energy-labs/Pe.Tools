@@ -153,12 +153,12 @@ function stepStates<T extends z.ZodRawShape>(transport: T) {
   ]);
 }
 /** A bridge reply or a decoded C# op receipt carries model-change evidence; dispatch transport stays immutable. */
-export const actionStepSchema = z.union([
+const stepDefinition = z.union([
   stepStates({
     transport: z.literal("bridge"),
     touched: z.lazy(() => touchedSchema).optional(),
     nativeEvidence: z.lazy(() => observedSchema).optional(),
-    bridgeReply: z.enum(["touched", "missing-touched", "invalid-touched"]).optional(),
+    bridgeReply: z.enum(["touched", "missing-touched", "invalid-touched", "unsettled"]).optional(),
   }),
   stepStates({
     transport: z.literal("sdk").optional(),
@@ -168,7 +168,59 @@ export const actionStepSchema = z.union([
   }),
   stepStates({ transport: z.literal("sdk").optional() }),
 ]);
-export type ActionStep = z.infer<typeof actionStepSchema>;
+export type ActionStep = z.infer<typeof stepDefinition>;
+
+/** Only the verified transport fields attest a native outcome. Host error/result details do not. */
+export function nativeStepEvidence(step: ActionStep) {
+  if (step.kind !== "native") return null;
+  if (step.transport === "bridge") {
+    if (step.bridgeReply === "unsettled") return null;
+    const touched =
+      step.bridgeReply === "touched" || step.touched?.kind !== "unknown" ? step.touched : undefined;
+    return touched || step.nativeEvidence ? { touched, observed: step.nativeEvidence } : null;
+  }
+  if (
+    "opReceipt" in step &&
+    step.opReceipt.requestId === step.id &&
+    step.opReceipt.key === step.key
+  )
+    return step.opReceipt;
+  return null;
+}
+
+function needsNativeEvidence(step: ActionStep): boolean {
+  return (
+    step.kind === "native" &&
+    (step.state === "succeeded" ||
+      ((step.state === "failed" || step.state === "cancelled") &&
+        (!step.notDispatched || Boolean(step.dispatchedAt))))
+  );
+}
+
+/** Evidence-less responses leave a possibly dispatched operation open for recovery. */
+export function recordableActionStep(step: ActionStep): ActionStep {
+  if (!needsNativeEvidence(step) || nativeStepEvidence(step)) return step;
+  const {
+    result: _result,
+    notDispatched: _notDispatched,
+    ...intent
+  } = {
+    result: undefined,
+    notDispatched: undefined,
+    ...step,
+  };
+  return {
+    ...intent,
+    state: "unknown",
+    status: 503,
+    error: `No terminal native evidence was recorded for '${step.key}'`,
+  };
+}
+
+export const actionStepSchema = stepDefinition.refine(
+  (step) => !needsNativeEvidence(step) || nativeStepEvidence(step) !== null,
+  "A terminal native step requires evidence from its transport",
+);
 /** Host-filed receipt checkpoint. TODO: docs/features/routes/LEDGER.md#s7-b8dae54505 resolve these references in the owed ?at= viewer. */
 export const timelineSnapshotSchema = z.strictObject({
   id: z.string(),
@@ -275,6 +327,8 @@ export type ExecutableActionReceipt = z.infer<typeof executableActionReceiptSche
 const persistedDefinition = receiptStates(
   retainedAttempt.extend({
     retirements: retainedAttempt.shape.retirements.removeDefault(),
+    // Historical receipts are evidence. Decode first, then project only the authority they prove.
+    steps: z.array(stepDefinition),
     effects: retainedFootprintSchema,
     consumes: z.array(retainedConsumedSchema),
   }),
@@ -290,9 +344,28 @@ export const actionReceiptSchema: z.ZodType<ActionReceipt> = actionReceiptDefini
   (row) => ({ ...row, outcome: invocationOutcome(row) }),
 );
 export function projectActionReceipt(row: PersistedActionReceipt): ActionReceipt {
+  const target = projectReceiptTarget(row.target);
+  const steps = row.steps.map(recordableActionStep);
+  if (steps.every((step, index) => step === row.steps[index]))
+    return actionReceiptSchema.parse({ ...row, target });
+  const { state: _state, ...base } = row;
+  const {
+    result: _result,
+    notDispatched: _notDispatched,
+    ...common
+  } = {
+    result: undefined,
+    notDispatched: undefined,
+    ...base,
+  };
   return actionReceiptSchema.parse({
-    ...row,
-    target: projectReceiptTarget(row.target),
+    ...common,
+    steps,
+    target,
+    state: "unknown",
+    retirements: "unrecorded",
+    error: "The stored action has a native outcome without transport evidence",
+    status: 503,
   });
 }
 /** The public unavailable case is a projection. Disk keeps the exact original target. */

@@ -58,6 +58,23 @@ public sealed class SyncDigestTests {
     }
 
     [Test]
+    public void Retention_keeps_the_latest_snapshot_and_expires_the_oldest() {
+        string oldest = null!;
+        string latest = null!;
+        var start = DateTime.UtcNow.AddDays(-1);
+        for (var save = 0; save <= SyncDigestStore.SnapshotLimit; save++) {
+            latest = SyncDigestStore.Store(this._folder, Digest(save, Row(1, 'a', save)), Entry());
+            File.SetLastWriteTimeUtc(latest, start.AddMinutes(save));
+            if (save == 0) oldest = latest;
+        }
+        Assert.Multiple(() => {
+            Assert.That(File.Exists(oldest), Is.False);
+            Assert.That(Directory.GetFiles(this._folder, "*.json.gz"), Has.Length.EqualTo(SyncDigestStore.SnapshotLimit));
+            Assert.That(SyncDigestStore.TryResolveSpoolFile(this._folder, earliest: false), Is.EqualTo(latest));
+        });
+    }
+
+    [Test]
     public void A_concurrent_reader_of_a_spool_file_never_blocks_or_corrupts_later_writes() {
         var p1 = SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
         using (new FileStream(p1, FileMode.Open, FileAccess.Read, FileShare.Read)) {

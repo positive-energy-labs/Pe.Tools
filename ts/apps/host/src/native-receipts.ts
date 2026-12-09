@@ -134,7 +134,10 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
   };
   if (isUnresolvedSdkFrame(frame))
     return {
-      step: terminal.bridgeReply === "touched" ? { ...step, ...terminal } : step,
+      step:
+        terminal.bridgeReply === "touched"
+          ? { ...step, ...terminal, bridgeReply: "unsettled" as const }
+          : step,
       evidence,
       observation: fact,
     };

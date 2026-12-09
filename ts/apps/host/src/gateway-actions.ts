@@ -1,5 +1,5 @@
 import {
-  actionStepSchema,
+  recordableActionStep,
   canonicalRouteInput,
   type Command,
   type Consumed,
@@ -580,7 +580,7 @@ export function gatewayExecutor(
         const { result, state: _state, ...intent } = read.step;
         return {
           ...read,
-          step: actionStepSchema.parse({ ...intent, ...checkFailure(error, result) }),
+          step: recordableActionStep({ ...intent, ...checkFailure(error, result) }),
         };
       }
     },

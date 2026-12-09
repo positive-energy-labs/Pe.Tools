@@ -35,7 +35,12 @@ const EFFECT_SOURCE = /^(?:effect(?:\/.*)?|@effect\/.*)$/;
 const ISLAND = "island, phase 5";
 /** edge id -> the files (path suffixes under `ts/`) that may carry it. */
 const EDGE_FILES = {
-  "process-main": ["apps/host/src/host-main.ts", "apps/host/src/dev.ts", "apps/host/src/plugin.ts"],
+  "process-main": [
+    "apps/host/src/host-main.ts",
+    "apps/host/src/dev.ts",
+    "apps/host/src/plugin.ts",
+    "apps/host/scripts/pe-db-crash-loop.ts",
+  ],
   "als-crossing": ["apps/host/src/request-identity.ts", "packages/mcps/src/server.ts"],
   "cli-main": [
     "apps/host/scripts/history-bench.ts",

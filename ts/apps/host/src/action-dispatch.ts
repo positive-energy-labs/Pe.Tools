@@ -8,6 +8,7 @@ export type NativeTerminal = { readonly nativeEvidence?: Observed } & (
       readonly touched: Touched;
     }
   | { readonly bridgeReply: "missing-touched" | "invalid-touched" }
+  | { readonly bridgeReply: "unsettled"; readonly touched?: Touched }
 );
 type Owner = {
   refusal(): DispatchRefusal | null | Promise<DispatchRefusal | null>;

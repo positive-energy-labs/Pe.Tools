@@ -175,6 +175,7 @@ import {
   persistActionReceipt,
   persistReceipt,
   actionStepSchema,
+  recordableActionStep,
   actionAdmissionSchema,
   type ActionAdmission,
   type Consumed,
@@ -273,7 +274,8 @@ const undispatched = (steps: readonly ActionStep[]) =>
  * only with a valid `touched`. The SDK lane stamps dispatch after its answer, so no stamp is no proof.
  */
 const unanswered = (step: ActionStep) =>
-  step.state === "unknown" || (step.transport === "bridge" && step.bridgeReply !== "touched");
+  step.state === "unknown" ||
+  (step.state === "running" && step.kind === "native" && step.dispatchedAt !== undefined);
 /** A connect may recover a receipt even when its document has closed or changed keys. */
 async function targetsSession(row: ActionReceipt, session: string) {
   if (row.target.kind === "session" && row.target.session === session) return true;
@@ -2024,7 +2026,7 @@ export class ActionJournal implements ReceiptReader {
                       const { notDispatched: _, ...uncertain } = outcome;
                       return { ...held, ...uncertain, state: "unknown" };
                     }
-                    return { ...held, ...outcome };
+                    return recordableActionStep({ ...held, ...outcome });
                   }),
                 })),
               );
@@ -2032,13 +2034,19 @@ export class ActionJournal implements ReceiptReader {
             }
             yield* io(async () => {
               // Persistence is outside the effect catch: a missing receipt never proves no dispatch.
+              let noNativeAnswer: StepFailure | undefined;
               await save((current) => {
-                const steps = current.steps.map(
-                  (held): ActionStep =>
-                    held.id === step.id
-                      ? { ...held, state: "succeeded", result: structuredClone(result ?? null) }
-                      : held,
-                );
+                const steps = current.steps.map((held): ActionStep => {
+                  if (held.id !== step.id) return held;
+                  const answer = recordableActionStep({
+                    ...held,
+                    state: "succeeded",
+                    result: structuredClone(result ?? null),
+                  });
+                  if (answer.state === "unknown")
+                    noNativeAnswer = new StepFailure(answer.error, answer.status, "unknown");
+                  return answer;
+                });
                 const answered = steps.filter((held) => held.id === step.id);
                 if (
                   !executor.retire ||
@@ -2060,6 +2068,7 @@ export class ActionJournal implements ReceiptReader {
                   };
                 }
               });
+              if (noNativeAnswer) throw noNativeAnswer;
               if (declarationFailure) throw declarationFailure.error;
             });
             return result as never;
@@ -2436,11 +2445,13 @@ export class ActionJournal implements ReceiptReader {
               schema.shape.transport.safeParse(update.step.transport).success &&
               "opReceipt" in schema.shape === "opReceipt" in update.step,
           )!;
-        update.step = actionStepSchema.parse({
-          ...variant.strip().parse(update.step),
-          ...(step.process ? { process: step.process } : {}),
-          ...(step.dispatchedAt ? { dispatchedAt: step.dispatchedAt } : {}),
-        });
+        update.step = actionStepSchema.parse(
+          recordableActionStep({
+            ...variant.strip().parse(update.step),
+            ...(step.process ? { process: step.process } : {}),
+            ...(step.dispatchedAt ? { dispatchedAt: step.dispatchedAt } : {}),
+          }),
+        );
         updates.push({
           ...update,
           evidence:
@@ -2693,7 +2704,7 @@ export class ActionJournal implements ReceiptReader {
       let next = row;
       if (
         row.retirements === "unrecorded" &&
-        (row.state === "running" || row.state === "unknown")
+        (row.state === "running" || (row.state === "unknown" && !row.steps.some(unanswered)))
       ) {
         next = {
           ...unsettled(row),

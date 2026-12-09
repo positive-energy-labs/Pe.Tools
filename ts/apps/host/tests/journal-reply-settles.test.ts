@@ -437,7 +437,14 @@ test("reconnect recovers a lost receipt after its document leaves the roster", a
   };
   const f = await journalWith(
     { ...lost({ process }), target: { kind: "document", ...selectedAct } },
-    (asked) => ({ ...asked, state: "failed", status: 409, error: "Document closed" }),
+    (asked) => ({
+      ...asked,
+      state: "failed",
+      status: 409,
+      error: "Document closed",
+      bridgeReply: "touched",
+      touched: { kind: "none" },
+    }),
   );
   try {
     const session = async (processId: number) =>

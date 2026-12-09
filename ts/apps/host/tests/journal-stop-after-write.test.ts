@@ -1,4 +1,6 @@
-import { storedAction } from "./storage.ts";
+import { and, eq } from "drizzle-orm";
+import { nativeEvidenceSha, peDbSchema } from "@pe/host-internal/sqlite";
+import { peDbFixture, storedAction } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -41,7 +43,7 @@ const registryCancel = (nativeBridge = bridge) =>
     Effect.fail(Error("unused")),
   )("work.start").cancel!;
 
-// sdk: an SDK-lane step, which carries neither `dispatchedAt` nor `touched` (sdk-dispatch.ts).
+// sdk: a dispatched step whose adapter did not supply an SDK receipt.
 type Shape = {
   retire?: "ok" | "throws";
   native?: "ok" | "cancelled";
@@ -111,7 +113,7 @@ async function fixture(shape: Shape) {
               }
               yield* execution.step("native", "test.write", {}, (id) =>
                 Effect.gen(function* () {
-                  if (!shape.sdk) yield* Effect.promise(() => markDispatched(id, "bridge"));
+                  yield* Effect.promise(() => markDispatched(id, shape.sdk ? "sdk" : "bridge"));
                   if (!shape.sdk)
                     yield* Effect.promise(() =>
                       recordDecodedTerminal(id, { bridgeReply: "touched", touched: wrote }),
@@ -150,6 +152,15 @@ async function fixture(shape: Shape) {
     /** The newest stored revision of one action, read from `pe.db`, not from memory. */
     stored: async (id: string) => storedAction(dir, id)?.body.value as Record<string, any>,
     replied,
+    attempt: (commandId: string) => {
+      const { opAttempt } = peDbSchema;
+      return peDbFixture(dir)
+        .db.select()
+        .from(opAttempt)
+        .where(and(eq(opAttempt.commandId, commandId), eq(opAttempt.kind, "native")))
+        .limit(1)
+        .get();
+    },
     ran,
     waiting,
     release: () => Deferred.doneUnsafe(release, Effect.void),
@@ -246,6 +257,12 @@ test("a Stop after the write never settles the action as 'cancelled before dispa
     expect("error" in settled ? settled.error : "").not.toMatch(/before dispatch/);
     // A Stop does not undo a landed write: Work retires and the row succeeds, the Stop still recorded.
     expect(settled).toMatchObject({ state: "succeeded", cancellationRequested: true });
+    const answer = settled.steps[0]!;
+    expect(f.attempt("stop-after-write")).toMatchObject({
+      state: "succeeded",
+      evidenceSha: nativeEvidenceSha(answer),
+    });
+    expect(nativeEvidenceSha(answer)).toMatch(/^[a-f0-9]{64}$/);
     expect(f.ran).toEqual(["work.retire"]);
   } finally {
     await f.dispose();
@@ -345,18 +362,23 @@ test("PU-51a: a first declaration failure is stored with its step and 'unrecorde
   }
 });
 
-test("an SDK-lane cancel with no touched report keeps its answer: cancelled, not incomplete", async () => {
-  const f = await fixture({ native: "cancelled", sdk: true });
+test("a native answer without evidence stays unknown in the journal and open in SQLite", async () => {
+  const f = await fixture({ sdk: true, retire: "ok" });
+  const id = "unattested-answer";
   try {
     await f.journal.invoke(
-      { id: "sdk-cancel", key: "w", target: { kind: "host" }, input: {} },
+      { id, key: "w", target: { kind: "host" }, input: {} },
       { caller: human, basis: null },
     );
     await vi.waitFor(() => expect(f.replied).toHaveLength(1));
     f.release();
-    const settled = await f.journal.wait("sdk-cancel");
-    expect(settled.steps[0]).not.toHaveProperty("touched");
-    expect(settled, JSON.stringify(settled)).toMatchObject({ state: "cancelled" });
+    const settled = await f.journal.wait(id);
+    expect(settled).toMatchObject({
+      state: "unknown",
+      steps: [{ state: "unknown", dispatchedAt: expect.any(String) }],
+    });
+    expect(f.attempt(id)).toMatchObject({ state: "open", evidenceSha: null });
+    expect(f.ran).toEqual([]);
   } finally {
     await f.dispose();
   }

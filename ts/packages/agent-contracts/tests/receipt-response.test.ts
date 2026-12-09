@@ -17,10 +17,18 @@ test("an SDK step needs a decoded op receipt to carry touched", () => {
     result: null,
   };
   const touched = { kind: "unknown", reason: "lost-response" };
-  expect(actionStepSchema.safeParse({ ...step, transport: "sdk" }).success).toBe(true);
+  expect(actionStepSchema.safeParse({ ...step, transport: "sdk" }).success).toBe(false);
   expect(actionStepSchema.safeParse({ ...step, transport: "sdk", touched }).success).toBe(false);
   expect(actionStepSchema.safeParse({ ...step, touched }).success).toBe(false);
-  expect(actionStepSchema.safeParse({ ...step, transport: "bridge", touched }).success).toBe(true);
+  expect(actionStepSchema.safeParse({ ...step, transport: "bridge", touched }).success).toBe(false);
+  expect(
+    actionStepSchema.safeParse({
+      ...step,
+      transport: "bridge",
+      bridgeReply: "touched",
+      touched,
+    }).success,
+  ).toBe(true);
   const op = { ...step, key: "surveys.partition" };
   const opReceipt = {
     requestId: op.id,

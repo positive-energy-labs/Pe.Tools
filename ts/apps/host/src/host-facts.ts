@@ -5,28 +5,30 @@ import {
   type HostEvent,
   type HostFactEntry,
 } from "@pe/agent-contracts";
-import type { PeDb } from "@pe/host-internal/sqlite";
+import { and, asc, desc, eq, gt, inArray, lte, max, min, or, sql } from "drizzle-orm";
+import {
+  peDbSchema,
+  yieldEventLoop,
+  type PeDb,
+  type PeDbConnection,
+} from "@pe/host-internal/sqlite";
 
-/** The newest rows `host_fact` keeps; older publications read as a gap below the floor. */
+const { hostFact, kv } = peDbSchema;
 const RETAIN_FACTS = 50_000;
+const PAGE = 1_000;
+const floorKey = { ns: "meta", key: "host_fact_floor" };
+const factBodyKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
 
-type Row = {
-  readonly seq: number;
-  readonly kind: string;
-  readonly payload_json: string;
-  readonly created_ms: number;
-};
-
-const decode = (row: Row): HostFactEntry | null => {
+const decode = (row: typeof hostFact.$inferSelect): HostFactEntry | null => {
   try {
-    const payload: unknown = JSON.parse(row.payload_json);
-    const event: unknown =
+    const payload: unknown = JSON.parse(row.payloadJson);
+    const event =
       row.kind === "receipt"
         ? { kind: "receipt", receipt: projectReceipt(persistedReceiptSchema.parse(payload)) }
         : payload;
     return hostFactEntrySchema.parse({
       seq: row.seq,
-      at: new Date(row.created_ms).toISOString(),
+      at: new Date(row.createdMs).toISOString(),
       event,
     });
   } catch {
@@ -34,112 +36,112 @@ const decode = (row: Row): HostFactEntry | null => {
   }
 };
 
-/**
- * The host's publication order over `pe.db` `host_fact`: every committed receipt revision (the action
- * journal writes those rows in its own commit) and every document lifecycle event. Delivery is
- * synchronous and in `seq` order; `publish()` hands subscribers whatever committed since the last
- * delivery, so a writer outside this class needs only to call it after its commit.
- */
-/**
- * Raise the `host_fact` floor watermark past every row a prune just deleted. Pruning is selective
- * (kept action receipts can sit below deleted telemetry), so `min(seq)` alone would hide the gap;
- * the watermark only moves up. Call inside the pruning transaction with the deleted rows' `seq`s.
- */
-export const raiseFactFloor = (raw: PeDb["raw"], deleted: readonly { readonly seq: number }[]) => {
-  if (deleted.length === 0) return;
-  const next = Math.max(...deleted.map((row) => row.seq)) + 1;
-  raw
-    .prepare(
-      `INSERT INTO kv (ns, key, value) VALUES ('meta', 'host_fact_floor', ?)
-       ON CONFLICT (ns, key) DO UPDATE
-         SET value = CAST(max(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)`,
-    )
-    .run(String(next));
-};
+/** Selective pruning can leave an older action below a deleted fact. Move the floor monotonically. */
+export function raiseFactFloor(db: PeDbConnection, deleted: readonly { readonly seq: number }[]) {
+  if (!deleted.length) return;
+  const next = deleted.reduce((floor, row) => Math.max(floor, row.seq + 1), 0);
+  db.insert(kv)
+    .values({ ...floorKey, value: String(next) })
+    .onConflictDoUpdate({
+      target: [kv.ns, kv.key],
+      set: {
+        value: sql`cast(max(cast(${kv.value} as integer), cast(excluded.value as integer)) as text)`,
+      },
+    })
+    .run();
+}
 
-const lastSeq = (db: PeDb) =>
-  (
-    db.raw.prepare("SELECT coalesce(max(seq), 0) AS last FROM host_fact").get() as {
-      readonly last: number;
-    }
-  ).last;
+const lastSeq = (db: PeDbConnection) =>
+  db
+    .select({ last: max(hostFact.seq) })
+    .from(hostFact)
+    .limit(1)
+    .get()?.last ?? 0;
 
+type AuthoredEvent = Extract<HostEvent, { kind: "document-lifecycle" | "reading" }>;
+
+/** Committed receipts, Work and host-owned events share one publication order. */
 export class HostFacts {
   private readonly listeners = new Set<(entry: HostFactEntry) => void>();
   private delivered?: number;
   private sincePrune = 0;
+  private appended = Promise.resolve();
+  private publishing?: Promise<void>;
+  private pending = false;
 
   constructor(
-    /** Opened on each use, so a `pe.db` that cannot open fails that use and the next retries. */
     private readonly open: () => PeDb,
     private readonly now: () => number,
   ) {}
 
-  /** Delivery starts at the newest row the first successful open sees. */
-  private get db(): PeDb {
+  private get handle(): PeDb {
     const db = this.open();
-    this.delivered ??= lastSeq(db);
+    this.delivered ??= lastSeq(db.db);
     return db;
   }
 
-  /** The newest `seq` committed; a reader that applied it is current. */
   get last(): number {
-    return lastSeq(this.db);
+    return lastSeq(this.handle.db);
   }
-  /**
-   * The lowest `seq` a reader can resume from without a gap: above every row retention deleted
-   * (the monotonic `host_fact_floor` watermark), and never below the oldest row still kept.
-   */
+
   get floor(): number {
-    const row = this.db.raw
-      .prepare(
-        `SELECT (SELECT min(seq) FROM host_fact) AS minSeq,
-                (SELECT CAST(value AS INTEGER) FROM kv WHERE ns = 'meta' AND key = 'host_fact_floor') AS watermark`,
-      )
-      .get() as { readonly minSeq: number | null; readonly watermark: number | null };
-    return Math.max(row.watermark ?? 0, row.minSeq ?? this.last + 1);
+    const { db } = this.handle;
+    const oldest = db
+      .select({ seq: min(hostFact.seq) })
+      .from(hostFact)
+      .limit(1)
+      .get()?.seq;
+    const row = db
+      .select({ value: kv.value })
+      .from(kv)
+      .where(and(eq(kv.ns, floorKey.ns), eq(kv.key, floorKey.key)))
+      .limit(1)
+      .get();
+    return Math.max(Number(row?.value ?? 0), oldest ?? this.last + 1);
   }
 
-  /**
-   * Commit one host-authored event, then publish it: a document lifecycle event (and where that
-   * document now is) or a reading invalidation. Receipts and Work revisions are their own
-   * writers' rows.
-   */
-  append(event: Extract<HostEvent, { kind: "document-lifecycle" | "reading" }>): HostFactEntry {
-    const now = this.now();
-    const seq = this.db.transaction("host-fact.append", (raw) => {
-      if (event.kind === "document-lifecycle" && event.next !== null)
-        raw
-          .prepare(
-            `INSERT INTO place (document_key, lifetime, updated_ms) VALUES (?, ?, ?)
-             ON CONFLICT (document_key) DO UPDATE SET lifetime = excluded.lifetime, updated_ms = excluded.updated_ms`,
-          )
-          .run(event.next, event.lifetime, now);
-      return (
-        raw
-          .prepare(
-            "INSERT INTO host_fact (kind, payload_json, created_ms) VALUES (?, ?, ?) RETURNING seq",
-          )
-          .get(event.kind, JSON.stringify(event), now) as { readonly seq: number }
-      ).seq;
+  append(event: AuthoredEvent): void {
+    void this.appendAll([event]).catch((error) => console.error("Host fact append failed", error));
+  }
+
+  /** A census lands together. Calls from synchronous subscriptions queue behind earlier writers. */
+  appendAll(events: readonly AuthoredEvent[]): Promise<void> {
+    if (!events.length) return Promise.resolve();
+    const written = this.appended.then(async () => {
+      await this.handle.write("host-fact.append", (tx) => {
+        for (const event of events)
+          tx.insert(hostFact)
+            .values({
+              kind: event.kind,
+              payloadJson: JSON.stringify(event),
+              createdMs: this.now(),
+            })
+            .run();
+      });
+      this.publish();
     });
-    this.publish();
-    return { seq, at: new Date(now).toISOString(), event };
+    this.appended = written.catch(() => {});
+    return written;
   }
 
-  /** Rows after `after`, oldest first. `gap` says retention already dropped some of them. */
+  /** Replay is bounded. An overflow tells cursor readers to reload from the current head. */
   read(after: number, match?: (entry: HostFactEntry) => boolean) {
-    const gap = after < this.floor - 1 || after > this.last;
-    const entries = (
-      this.db.raw
-        .prepare(
-          "SELECT seq, kind, payload_json, created_ms FROM host_fact WHERE seq > ? ORDER BY seq",
-        )
-        .all(after) as unknown as Row[]
-    ).flatMap((row) => {
-      const entry = decode(row);
-      return entry && (!match || match(entry)) ? [entry] : [];
-    });
+    const { db } = this.handle;
+    const rows = db
+      .select()
+      .from(hostFact)
+      .where(gt(hostFact.seq, after))
+      .orderBy(desc(hostFact.seq))
+      .limit(RETAIN_FACTS + 1)
+      .all();
+    const gap = after < this.floor - 1 || after > this.last || rows.length > RETAIN_FACTS;
+    const entries = rows
+      .slice(0, RETAIN_FACTS)
+      .reverse()
+      .flatMap((row) => {
+        const entry = decode(row);
+        return entry && (!match || match(entry)) ? [entry] : [];
+      });
     return { gap, entries };
   }
 
@@ -150,35 +152,76 @@ export class HostFacts {
     };
   }
 
-  /** Deliver every row committed since the last delivery, then bound retention. */
   publish(): void {
-    void this.db;
-    const { entries } = this.read(this.delivered!);
-    for (const entry of entries) {
-      this.delivered = entry.seq;
-      for (const listener of this.listeners) {
-        try {
-          listener(entry);
-        } catch (error) {
-          console.error("Host fact subscriber failed", error);
+    this.pending = true;
+    if (this.publishing) return;
+    this.publishing = Promise.resolve()
+      .then(() => this.deliver())
+      .catch((error) => console.error("Host fact publication failed", error))
+      .finally(() => {
+        this.publishing = undefined;
+        if (this.pending) this.publish();
+      });
+  }
+
+  async flush(): Promise<void> {
+    await this.appended;
+    while (this.publishing) await this.publishing;
+  }
+
+  private async deliver() {
+    do {
+      this.pending = false;
+      const handle = this.handle;
+      const rows = handle.db
+        .select()
+        .from(hostFact)
+        .where(gt(hostFact.seq, this.delivered ?? 0))
+        .orderBy(asc(hostFact.seq))
+        .limit(PAGE)
+        .all();
+      for (const row of rows) {
+        this.delivered = row.seq;
+        const entry = decode(row);
+        if (!entry) continue;
+        for (const listener of this.listeners) {
+          try {
+            listener(entry);
+          } catch (error) {
+            console.error("Host fact subscriber failed", error);
+          }
         }
       }
-    }
-    this.sincePrune += entries.length;
-    if (this.sincePrune < 1000) return;
-    this.sincePrune = 0;
-    // Telemetry facts are the journal's to expire; here only publications past the window go.
-    this.db.transaction("host-fact.retain", (raw) =>
-      raiseFactFloor(
-        raw,
-        raw
-          .prepare(
-            `DELETE FROM host_fact WHERE seq <= (SELECT max(seq) FROM host_fact) - ?
-               AND (kind <> 'receipt' OR json_extract(payload_json, '$.body.kind') = 'action')
-             RETURNING seq`,
-          )
-          .all(RETAIN_FACTS) as unknown as { readonly seq: number }[],
-      ),
-    );
+      this.sincePrune += rows.length;
+      if (this.sincePrune >= PAGE) {
+        this.sincePrune = 0;
+        await handle.write("host-fact.retain", (tx) => {
+          // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
+          const stale = tx
+            .select({ seq: hostFact.seq })
+            .from(hostFact)
+            .where(
+              and(
+                lte(hostFact.seq, (this.delivered ?? 0) - RETAIN_FACTS),
+                or(sql`${hostFact.kind} <> 'receipt'`, eq(factBodyKind, "action")),
+              ),
+            )
+            .orderBy(hostFact.seq)
+            .limit(PAGE);
+          raiseFactFloor(
+            tx,
+            tx
+              .delete(hostFact)
+              .where(inArray(hostFact.seq, stale))
+              .returning({ seq: hostFact.seq })
+              .all(),
+          );
+        });
+      }
+      if (rows.length === PAGE) {
+        this.pending = true;
+        await yieldEventLoop();
+      }
+    } while (this.pending);
   }
 }

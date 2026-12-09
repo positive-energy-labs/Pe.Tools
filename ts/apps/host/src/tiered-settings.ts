@@ -1,3 +1,5 @@
+import { eq } from "drizzle-orm";
+import { peDbSchema } from "@pe/host-internal/sqlite";
 import {
   projectSettingsHomeId,
   readSettingTiers,
@@ -42,24 +44,22 @@ type HomeWriteEvent = {
   readonly row: HomeWriteRow;
   readonly undoneAt: string | null;
 };
+const { homeWrite } = peDbSchema;
 const events = (): HomeWriteEvent[] =>
-  (
-    hostPeDb()
-      .raw.prepare("SELECT seq, row_json, undone_at FROM home_write ORDER BY seq")
-      .all() as unknown as { seq: number; row_json: string; undone_at: string | null }[]
-  ).flatMap(({ seq, row_json, undone_at }) => {
-    // A row today's decoder refuses grants no undo.
-    const row = homeWriteRowSchema.safeParse(JSON.parse(row_json));
-    return row.success ? [{ seq, row: row.data, undoneAt: undone_at }] : [];
-  });
-const recordHomeWrite = (row: HomeWriteRow) =>
-  hostPeDb().transaction("home-write", (raw) =>
-    raw
-      .prepare(
-        "INSERT INTO home_write (path, home, owner, sha256, prior_sha256, row_json) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(row.path, row.home, row.owner, row.sha256, row.priorSha256, JSON.stringify(row)),
-  );
+  hostPeDb()
+    .db.select({
+      seq: homeWrite.seq,
+      rowJson: homeWrite.rowJson,
+      undoneAt: homeWrite.undoneAt,
+    })
+    .from(homeWrite)
+    .orderBy(homeWrite.seq)
+    .all()
+    .flatMap(({ seq, rowJson, undoneAt }) => {
+      // A row today's decoder refuses grants no undo.
+      const row = homeWriteRowSchema.safeParse(JSON.parse(rowJson));
+      return row.success ? [{ seq, row: row.data, undoneAt }] : [];
+    });
 const activeWrites = (log = events()) => {
   const writes = log.map(({ row }) => row);
   const active = log.flatMap(({ row, undoneAt }) => (undoneAt === null ? [row] : []));
@@ -106,8 +106,9 @@ export const homeWriteSource: HomeWriteSource = {
     const found = log.findLast(
       ({ row }) => active.has(row) && row.path === ref.home && row.sha256 === ref.sha256,
     );
-    const row = found?.row;
-    if (!row) throw Error("This home write is no longer available to undo. Re-read the Timeline.");
+    if (!found)
+      throw Error("This home write is no longer available to undo. Re-read the Timeline.");
+    const { row } = found;
     if (by.kind !== row.by.kind || (by.kind !== "human" && by.kind !== "pea"))
       throw Error("Only the save's author can undo it.");
     const refusal = undoRefusal(row);
@@ -120,10 +121,12 @@ export const homeWriteSource: HomeWriteSource = {
       throw Error("The prior bytes are unavailable or damaged. The file is kept.");
     const wrote = writeHome(file, prior.bytes, row.sha256);
     if (wrote.ok) {
-      hostPeDb().transaction("home-undo", (raw) =>
-        raw
-          .prepare("UPDATE home_write SET undone_at = ?, undone_by_json = ? WHERE seq = ?")
-          .run(new Date().toISOString(), JSON.stringify(by), found!.seq),
+      hostPeDb().transaction("home-undo", (tx) =>
+        tx
+          .update(homeWrite)
+          .set({ undoneAt: new Date().toISOString(), undoneByJson: JSON.stringify(by) })
+          .where(eq(homeWrite.seq, found.seq))
+          .run(),
       );
       for (const listener of listeners) listener();
     }
@@ -228,42 +231,52 @@ export type SettingWrite =
     }
   | { ok: false; status: 404 | 409 | 422; message: string };
 
-/**
- * Save one value at one tier. The file is rewritten with the value at `path` (null removes it) and
- * the writer's stamp, on the hash the writer read; a file changed since then is a conflict, and a
- * home that was not found is refused, never written somewhere else.
- */
+type SettingChange = { readonly path: readonly string[]; readonly value: unknown };
+type SettingWriteRequest = {
+  readonly owner: string;
+  readonly tier: SettingTier;
+  readonly expectedSha256: string | null;
+  readonly expectedHomeId?: string;
+} & (SettingChange | { readonly changes: readonly SettingChange[] });
+
+/** Validate the full save and replace one file on the original SHA, with one undo record. */
 export function writeSettingTier(
-  request: {
-    owner: string;
-    tier: SettingTier;
-    path: readonly string[];
-    value: unknown;
-    expectedSha256: string | null;
-    expectedHomeId?: string;
-  },
+  request: SettingWriteRequest,
   context: {
     pointer?: string | null;
     caller?: Caller;
     writer?: string;
     now?: () => Date;
-    receiptId?: string;
     expectedPath?: string;
   } = {},
 ): SettingWrite {
-  if (
-    request.path.some((key) => ["written", "__proto__", "constructor", "prototype"].includes(key))
-  )
-    return { ok: false, status: 422, message: "The setting path contains a reserved key." };
+  const changes = "changes" in request ? request.changes : [request];
+  if (!changes.length) return { ok: false, status: 422, message: "No settings were supplied." };
   const owner = Object.hasOwn(settingOwners, request.owner)
     ? settingOwners[request.owner]
     : undefined;
-  if (!owner?.accepts(request.path, request.value, request.tier))
-    return {
-      ok: false,
-      status: 422,
-      message: `No declared setting accepts ${request.owner} ${request.path.join(".")} with that value.`,
-    };
+  const seen = new Set<string>();
+  for (const { path, value } of changes) {
+    if (
+      !path.length ||
+      path.some((key) => ["written", "__proto__", "constructor", "prototype"].includes(key))
+    )
+      return {
+        ok: false,
+        status: 422,
+        message: "The setting path is empty or contains a reserved key.",
+      };
+    if (!owner?.accepts(path, value, request.tier))
+      return {
+        ok: false,
+        status: 422,
+        message: `No declared setting accepts ${request.owner} ${path.join(".")} with that value.`,
+      };
+    const key = JSON.stringify(path);
+    if (seen.has(key))
+      return { ok: false, status: 422, message: `The setting ${path.join(".")} occurs twice.` };
+    seen.add(key);
+  }
   const read = readTier(request.tier, request.owner, context.pointer);
   if (request.owner === "toolbar" && request.tier === "project") {
     const homeId = projectSettingsHomeId(context.pointer);
@@ -293,37 +306,55 @@ export function writeSettingTier(
   const at = (context.now?.() ?? new Date()).toISOString();
   const by = context.writer ?? userInfo().username;
   const next = structuredClone((read.json ?? {}) as Record<string, unknown>);
-  let node = next;
-  for (const key of request.path.slice(0, -1)) {
-    const child = node[key];
-    node = node[key] =
-      child !== null && typeof child === "object" && !Array.isArray(child)
-        ? (child as Record<string, unknown>)
-        : {};
+  for (const { path, value } of changes) {
+    let node = next;
+    for (const key of path.slice(0, -1)) {
+      const child = node[key];
+      node = node[key] =
+        child !== null && typeof child === "object" && !Array.isArray(child)
+          ? (child as Record<string, unknown>)
+          : {};
+    }
+    const leaf = path.at(-1)!;
+    if (value == null) delete node[leaf];
+    else node[leaf] = value;
   }
-  const leaf = request.path.at(-1)!;
-  if (request.value == null) delete node[leaf];
-  else node[leaf] = request.value;
   next.written = { by, at };
-  const wrote = writeHome(
-    tierFileKind.in(hostState().home({ root: read.home, tier: request.tier }), request.owner),
-    `${JSON.stringify(next, null, 2)}\n`,
-    request.expectedSha256,
+  const file = tierFileKind.in(
+    hostState().home({ root: read.home, tier: request.tier }),
+    request.owner,
   );
+  const bytes = `${JSON.stringify(next, null, 2)}\n`;
+  const place = `${request.owner} ${changes.map(({ path }) => path.join(".")).join(", ")} at ${request.tier}${read.name ? ` (${read.name})` : ""}`;
+  const wrote = hostPeDb().transaction("home-write", (tx) => {
+    const written = writeHome(file, bytes, request.expectedSha256);
+    if (!written.ok) return written;
+    const row: HomeWriteRow = {
+      kind: "home-write",
+      place,
+      path: file.path,
+      home: read.home!,
+      owner: request.owner,
+      tier: request.tier,
+      sha256: written.sha256,
+      priorSha256: written.priorSha256,
+      by: context.caller ?? { kind: "human", via: "local" },
+      at,
+    };
+    tx.insert(homeWrite)
+      .values({
+        path: row.path,
+        home: row.home,
+        owner: row.owner,
+        sha256: row.sha256,
+        priorSha256: row.priorSha256,
+        rowJson: JSON.stringify(row),
+      })
+      .run();
+    return written;
+  });
   if (!wrote.ok)
     return { ok: false, status: 409, message: `${read.path} changed since it was read.` };
-  recordHomeWrite({
-    kind: "home-write",
-    place: `${request.owner} ${request.path.join(".")} at ${request.tier}${read.name ? ` (${read.name})` : ""}`,
-    path: read.path,
-    home: read.home,
-    owner: request.owner,
-    tier: request.tier,
-    sha256: wrote.sha256,
-    priorSha256: wrote.priorSha256,
-    by: context.caller ?? { kind: "human", via: "local" },
-    at,
-  });
   for (const listener of listeners) listener();
   return {
     ok: true,

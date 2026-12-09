@@ -41,6 +41,7 @@
     "@pe/runtime": "workspace:*",
     "@posthog/mcp": "0.22.3",
     "ajv": "catalog:",
+    "drizzle-orm": "catalog:",
     "effect": "catalog:",
     "jiti": "^2.7.0",
     "parse5": "^8.0.1",

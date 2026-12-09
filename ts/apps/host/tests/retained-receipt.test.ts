@@ -103,6 +103,16 @@ const process = {
   processStartUtc: "2026-11-16T17:00:00Z",
   executable: "C:\\Revit.exe",
 };
+const sdkProof = {
+  opReceipt: {
+    requestId: uuid(4),
+    key: "original-native-key",
+    pid: process.pid,
+    processStartUtc: process.processStartUtc,
+    verdict: "ok",
+  },
+  touched: { kind: "none" as const },
+};
 const action = (
   target: typeof broker | typeof exact = broker,
   state: "succeeded" | "unknown" = "succeeded",
@@ -142,7 +152,7 @@ const action = (
         transport: "sdk",
         state: state === "succeeded" ? "succeeded" : "unknown",
         ...(state === "succeeded"
-          ? { result: { confirmed: true } }
+          ? { result: { confirmed: true }, ...sdkProof }
           : { error: "unanswered", status: 503 }),
       },
     ],
@@ -368,7 +378,7 @@ test("historical unknown recovery queries only original native evidence and cann
         );
         expect(target).toEqual({ kind: "unavailable-original", original: original.target });
         return {
-          step: { ...step, state: "succeeded", result: { confirmed: true } },
+          step: { ...step, ...sdkProof, state: "succeeded", result: { confirmed: true } },
           evidence: { requestId: step.id, process },
         };
       },
