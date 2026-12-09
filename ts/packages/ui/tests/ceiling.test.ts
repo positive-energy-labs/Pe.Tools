@@ -12,11 +12,11 @@ const CEILINGS: Record<string, number> = {
   overlay: 250,
   list: 577,
   pane: 250,
-  write: 700,
+  write: 520,
   teach: 280,
   editor: 700,
 };
-const TOTAL = 3006;
+const TOTAL = 2826;
 
 const src = join(import.meta.dirname, "..", "src");
 
