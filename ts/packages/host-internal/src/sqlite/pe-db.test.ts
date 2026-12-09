@@ -220,7 +220,7 @@ describe("pe.db Work and Save As", () => {
 
   test("a Work envelope round-trips with its history held as work_edit rows", async () => {
     const db = open(tempDb());
-    const store = peDbRouteDocumentStore(db);
+    const store = peDbRouteDocumentStore(() => db);
     await store.setState({ targetKey: "k1", route: "fans", value: envelope(3, { a: 1 }) });
     expect(await store.getState({ targetKey: "k1", route: "fans" })).toEqual(envelope(3, { a: 1 }));
     expect(db.raw.prepare("SELECT revision, history FROM subject").get()).toEqual({
@@ -237,7 +237,7 @@ describe("pe.db Work and Save As", () => {
 
   test("Save As rekeys subject, place and document_lineage in one transaction; an abort moves nothing", async () => {
     const db = open(tempDb());
-    const store = peDbRouteDocumentStore(db);
+    const store = peDbRouteDocumentStore(() => db);
     const at = (route: string, document: string) => `${route}/document:${document}`;
     for (const route of ["fans", "ducts"])
       await store.setState({ targetKey: at(route, "A"), route, value: envelope(1, { route }) });
@@ -290,7 +290,7 @@ describe("pe.db Work and Save As", () => {
   test("Work writes leave no flat files beside pe.db", async () => {
     const path = tempDb();
     const db = open(path);
-    const store = peDbRouteDocumentStore(db);
+    const store = peDbRouteDocumentStore(() => db);
     await store.setState({ targetKey: "from", route: "fans", value: envelope(1, 1) });
     await store.moveState({
       lineages: ["L#1"],

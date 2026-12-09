@@ -1,11 +1,13 @@
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { copyFile, readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { ADMISSION_RESEND_HEADER } from "@pe/agent-contracts";
 import { selectedAct } from "./effect-test.ts";
 import { fixtureNative } from "./fixture-native.ts";
+import { peDbFixture, snapshotPeDb, storedAction } from "./storage.ts";
+import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 
 function memberWrite() {
   return {
@@ -16,7 +18,7 @@ function memberWrite() {
   };
 }
 
-test("E8 cold HTTP reentry keeps a running write through torn rows and does not redispatch", async () => {
+test("E8 cold HTTP reentry keeps a running write and does not redispatch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-running-write-"));
   const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
   const { target } = await native.connect();
@@ -49,21 +51,9 @@ test("E8 cold HTTP reentry keeps a running write through torn rows and does not 
         ]),
       }),
     );
-    await copyFile(
-      join(dir, "partition-operations.json"),
-      join(coldDir, "partition-operations.json"),
-    );
-    const durable = (await readFile(join(coldDir, "partition-operations.json"), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line))
-      .flatMap((line) =>
-        line.receipt?.body?.kind === "action" && line.receipt.body.value.id === admission.id
-          ? [line.receipt.body.value]
-          : [],
-      )
-      .at(-1);
-    expect(durable).toMatchObject({
+    // A crash leaves whatever committed: a consistent copy of the database as it stands.
+    snapshotPeDb(dir, join(coldDir, "pe.db"));
+    expect(storedAction(coldDir, admission.id)?.body.value).toMatchObject({
       state: "running",
       steps: expect.arrayContaining([
         expect.objectContaining({
@@ -73,12 +63,6 @@ test("E8 cold HTTP reentry keeps a running write through torn rows and does not 
         }),
       ]),
     });
-    const coldPath = join(coldDir, "partition-operations.json");
-    const lines = (await readFile(coldPath, "utf8")).trim().split("\n");
-    const mapping = lines.findIndex((line) => line.includes("action-request"));
-    expect(mapping).toBeGreaterThan(0);
-    lines[mapping] = '{"mapping":';
-    await writeFile(coldPath, [...lines, '{"receipt":'].join("\n"));
     cold = await fixtureNative(coldDir);
     const response = await cold.actions()(admission);
     expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -103,34 +87,22 @@ test("E8 cold HTTP reentry keeps a running write through torn rows and does not 
   }
 });
 
-// ADR 0065 leaves a rejected journal untouched until the first real save. The journey above
-// proves recovery of a running write from a current journal with damaged rows.
-test("E8 a real action can save over a rejected journal", async () => {
-  const admission = memberWrite();
-  const dir = await mkdtemp(join(tmpdir(), "pe-corrupt-journal-"));
-  const path = join(dir, "partition-operations.json");
-  const corrupt = Buffer.from("corrupt journal header\n", "utf8");
-  await writeFile(path, corrupt);
-  const cold = await fixtureNative(dir);
-  try {
-    expect(await readFile(path)).toEqual(corrupt);
-    const response = await cold.actions()(admission);
-    expect(response.status, await response.clone().text()).toBeLessThan(400);
-    expect(JSON.parse((await readFile(path, "utf8")).split("\n")[0]!)).toEqual({
-      version: 8,
-      discarded: expect.any(String),
-    });
-    expect(await readFile(path, "utf8")).not.toContain(corrupt.toString("utf8"));
-  } finally {
-    await cold.close();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+/**
+ * A `pe.db` lost behind its discard fence (`pe.db.epoch`): the fence still names the database that
+ * was deleted, so the next open cannot say what already ran. `reset` is the operator's recovery.
+ */
+async function discard(dir: string, { reset }: { reset: boolean }) {
+  peDbFixture(dir);
+  closeSharedPeDb(join(dir, "pe.db"));
+  for (const file of ["pe.db", "pe.db-wal", "pe.db-shm"]) await rm(join(dir, file), { force: true });
+  if (reset) peDbFixture(dir).resetDiscardFence();
+}
 
-// The replay guard (MAP decision log 2026-11-12). A discarded journal knows nothing, so an
-// admission that is re-sent to it (`ADMISSION_RESEND_HEADER`: an earlier send may have arrived)
-// may already have run. It is refused with the reason and never dispatched as a new action. The
-// refusal holds across a restart because the rejected header remains until a save.
+// The replay guard (MAP decision log 2026-11-12). A discarded journal knows nothing. Until an
+// operator resets its fence, nothing new is admitted. After the reset, an admission re-sent to it
+// (`ADMISSION_RESEND_HEADER`: an earlier send may have arrived) whose first send predates the reset
+// may already have run: it is refused with the reason and never dispatched as a new action. Both
+// hold across a restart because the fence and the reset time are durable.
 test("E8 a re-sent admission that a discarded journal does not know is refused, and nothing dispatches", async () => {
   const admission = memberWrite();
   const resend = () =>
@@ -144,27 +116,20 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
     });
   const dir = await mkdtemp(join(tmpdir(), "pe-replay-journal-"));
   const intact = await mkdtemp(join(tmpdir(), "pe-replay-intact-"));
-  const path = join(dir, "partition-operations.json");
-  await writeFile(path, Buffer.from("corrupt journal header\n", "utf8"));
+  await discard(dir, { reset: false });
   let cold: Awaited<ReturnType<typeof fixtureNative>> | undefined;
   try {
-    for (const start of ["the start that discards", "the next start"]) {
+    for (const phase of ["fenced", "fenced after restart", "reset", "reset after restart"]) {
+      if (phase === "reset") peDbFixture(dir).resetDiscardFence();
       cold = await fixtureNative(dir);
       const post = cold.actions();
       const refused = await post.request(resend());
       const said = await refused.text();
-      expect(refused.status, `${start}: ${said}`).toBe(409);
-      expect(JSON.parse(said), start).toMatchObject({
-        error: {
-          code: "journal.discarded",
-          message: expect.stringMatching(/^The host cannot verify whether action .* already ran\./),
-          details: { notDispatched: true, error: expect.stringMatching(/^The host cannot verify/) },
-        },
+      expect(refused.status, `${phase}: ${said}`).toBe(409);
+      expect(JSON.parse(said), phase).toMatchObject({
+        error: { code: "journal.discarded", details: { notDispatched: true } },
       });
-      expect(said, start).toContain(admission.id);
-      expect(cold.calls, start).toEqual([]);
-      expect(await cold.journal.list(undefined, admission.id), start).toEqual([]);
-      expect(await readFile(path, "utf8")).toBe("corrupt journal header\n");
+      expect(said, phase).toContain(admission.id);
       for (const sentAt of ["2000-01-01T00:00:00.000Z", "", "1", "not-a-time"]) {
         const request = resend();
         request.headers.set(ADMISSION_RESEND_HEADER, sentAt);
@@ -174,7 +139,11 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
           error: { code: "journal.discarded", details: { notDispatched: true } },
         });
       }
-      expect(cold.calls, start).toEqual([]);
+      // While fenced, even a first send is refused: the journal cannot tell it from a replay.
+      if (phase.startsWith("fenced"))
+        expect((await post(memberWrite())).status, phase).toBe(409);
+      expect(cold.calls, phase).toEqual([]);
+      expect(await cold.journal.list(undefined, admission.id), phase).toEqual([]);
       await cold.close();
       cold = undefined;
     }
@@ -193,7 +162,7 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
 test("E8 a new admission first sent after discard survives a lost first POST", async () => {
   const admission = memberWrite();
   const dir = await mkdtemp(join(tmpdir(), "pe-new-after-discard-"));
-  await writeFile(join(dir, "partition-operations.json"), "corrupt journal header\n");
+  await discard(dir, { reset: true });
   const cold = await fixtureNative(dir);
   try {
     await cold.journal.list();
@@ -218,7 +187,7 @@ test.each([10, 1])(
   async (minutes) => {
     const admission = memberWrite();
     const dir = await mkdtemp(join(tmpdir(), "pe-future-send-"));
-    await writeFile(join(dir, "partition-operations.json"), "corrupt journal header\n");
+    await discard(dir, { reset: true });
     const cold = await fixtureNative(dir);
     try {
       await cold.journal.list();
@@ -257,7 +226,8 @@ test.each([10, 1])(
 test("E8 a re-send refuses when the journal's own discard time does not parse", async () => {
   const admission = memberWrite();
   const dir = await mkdtemp(join(tmpdir(), "pe-unparsed-discard-"));
-  await writeFile(join(dir, "partition-operations.json"), '{"version":8,"discarded":"x"}\n');
+  await discard(dir, { reset: true });
+  peDbFixture(dir).raw.prepare("UPDATE kv SET value = 'x' WHERE ns = 'meta' AND key = 'discarded_at'").run();
   const cold = await fixtureNative(dir);
   try {
     const response = await cold.actions().request(
@@ -299,46 +269,5 @@ test("W7c an intact journal admits a future re-send as new work", async () => {
   } finally {
     await cold.close();
     await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("conflicting opaque mappings skip affected rows, preserve others, and close replay", async () => {
-  const original = await mkdtemp(join(tmpdir(), "pe-journal-conflict-source-"));
-  const coldDir = await mkdtemp(join(tmpdir(), "pe-journal-conflict-cold-"));
-  const warm = await fixtureNative(original);
-  let cold: Awaited<ReturnType<typeof fixtureNative>> | undefined;
-  const affected = memberWrite();
-  const second = memberWrite();
-  const unaffected = { ...second, input: { ...second.input, path: "settings/other.json" } };
-  try {
-    const actions = warm.actions();
-    expect((await actions(affected)).status).toBeLessThan(400);
-    expect((await actions(unaffected)).status).toBeLessThan(400);
-    const bytes = await readFile(join(original, "partition-operations.json"), "utf8");
-    const mapping = bytes
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line))
-      .find(({ mapping }) => mapping?.[0] === JSON.stringify(["action", affected.id])).mapping;
-    const path = join(coldDir, "partition-operations.json");
-    const conflict =
-      bytes +
-      JSON.stringify({ mapping: [JSON.stringify(["action", "other-conflict"]), mapping[1]] }) +
-      "\n";
-    await writeFile(path, conflict);
-    cold = await fixtureNative(coldDir);
-    expect((await cold.journal.list()).map((row) => row.id)).toEqual([unaffected.id]);
-    expect(await readFile(path, "utf8")).toBe(conflict);
-    expect((await cold.actions()(affected)).status).toBe(409);
-    expect(cold.calls).toEqual([]);
-    await writeFile(path, bytes);
-    expect((await cold.journal.list()).map((row) => row.id).sort()).toEqual(
-      [affected.id, unaffected.id].sort(),
-    );
-  } finally {
-    await warm.close();
-    await cold?.close();
-    await rm(original, { recursive: true, force: true });
-    await rm(coldDir, { recursive: true, force: true });
   }
 });

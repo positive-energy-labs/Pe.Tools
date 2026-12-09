@@ -736,7 +736,8 @@ export class ActionJournal implements ReceiptReader {
   private readonly listeners = new Set<() => void>();
   private readonly reads = new Demand();
   constructor(
-    private readonly db: PeDb,
+    /** Opened on each use, so a `pe.db` that cannot open fails that use and the next retries. */
+    private readonly open: () => PeDb,
     /** The host state directory that holds each action's exported inputs (`action-outputs/`). */
     private readonly storage: StateDirectory,
     /** The host runtime's clock: every event time this journal produces reads it. */
@@ -1607,7 +1608,8 @@ export class ActionJournal implements ReceiptReader {
     // The discard-epoch fence (pe.db.epoch): a discarded database cannot say what already ran, so
     // nothing new is admitted until an operator resets the fence. Retained rows still answer.
     const fence = this.db.admission();
-    if (!prior && !fence.open) throw refused(fence.reason, "journal.discarded");
+    if (!prior && !fence.open)
+      throw refused(`Action '${admission.id}' was not run. ${fence.reason}`, "journal.discarded");
     const discarded = this.db.discardedAt();
     // A retry predating the discard may already have run. Missing or malformed first-send times
     // cannot establish that it is new, so they refuse on the safe side; so does a discard time that does not parse (NaN).
@@ -1934,15 +1936,6 @@ export class ActionJournal implements ReceiptReader {
                     refusal: () => journal.dispatchRefusal(step.id),
                     validate: () => journal.validateDispatch(step.id),
                     dispatched: (transport) => journal.markDispatched(step.id, transport),
-                    notDispatched: () =>
-                      save((current) => ({
-                        ...current,
-                        steps: current.steps.map((held) => {
-                          if (held.id !== step.id || held.state !== "running") return held;
-                          const { dispatchedAt: _, transport: __, ...unsent } = held;
-                          return unsent;
-                        }),
-                      })),
                     terminal: async (receipt) => {
                       await save((current) => ({
                         ...current,
@@ -2645,8 +2638,17 @@ export class ActionJournal implements ReceiptReader {
   }
   /** Read `pe.db` once: the host is its only writer, so the projection stays current after. */
   private load(): Promise<void> {
-    this.loading ??= Promise.resolve().then(() => this.install());
+    // A failed load is forgotten, so the next caller on this same instance tries again.
+    this.loading ??= Promise.resolve()
+      .then(() => this.install())
+      .catch((error: unknown) => {
+        this.loading = undefined;
+        throw error;
+      });
     return this.loading;
+  }
+  private get db(): PeDb {
+    return this.open();
   }
 
   private install(): void {

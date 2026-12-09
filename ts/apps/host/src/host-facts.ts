@@ -40,23 +40,32 @@ const decode = (row: Row): HostFactEntry | null => {
  * synchronous and in `seq` order; `publish()` hands subscribers whatever committed since the last
  * delivery, so a writer outside this class needs only to call it after its commit.
  */
+const lastSeq = (db: PeDb) =>
+  (db.raw.prepare("SELECT coalesce(max(seq), 0) AS last FROM host_fact").get() as {
+    readonly last: number;
+  }).last;
+
 export class HostFacts {
   private readonly listeners = new Set<(entry: HostFactEntry) => void>();
-  private delivered: number;
+  private delivered?: number;
   private sincePrune = 0;
 
   constructor(
-    private readonly db: PeDb,
+    /** Opened on each use, so a `pe.db` that cannot open fails that use and the next retries. */
+    private readonly open: () => PeDb,
     private readonly now: () => number,
-  ) {
-    this.delivered = this.last;
+  ) {}
+
+  /** Delivery starts at the newest row the first successful open sees. */
+  private get db(): PeDb {
+    const db = this.open();
+    this.delivered ??= lastSeq(db);
+    return db;
   }
 
   /** The newest `seq` committed; a reader that applied it is current. */
   get last(): number {
-    return (this.db.raw.prepare("SELECT coalesce(max(seq), 0) AS last FROM host_fact").get() as {
-      readonly last: number;
-    }).last;
+    return lastSeq(this.db);
   }
   /** The lowest `seq` retention still keeps. */
   get floor(): number {
@@ -112,7 +121,8 @@ export class HostFacts {
 
   /** Deliver every row committed since the last delivery, then bound retention. */
   publish(): void {
-    const { entries } = this.read(this.delivered);
+    void this.db;
+    const { entries } = this.read(this.delivered!);
     for (const entry of entries) {
       this.delivered = entry.seq;
       for (const listener of this.listeners) {

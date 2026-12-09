@@ -59,7 +59,7 @@ export const hostState = () => stateTree(hostOwnership.rootPath);
 export const hostPeDb = () =>
   sharedPeDb(join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"));
 /** Work over `pe.db`: every route's documents and retained undo, Save As in one transaction. */
-export const hostWorkStore = () => peDbRouteDocumentStore(hostPeDb());
+export const hostWorkStore = () => peDbRouteDocumentStore(hostPeDb);
 
 function resolveHostCapabilities(argv: readonly string[] = process.argv): PeaRuntimeCapabilities {
   return { revit: !argv.includes(NO_REVIT_ARGUMENT) };

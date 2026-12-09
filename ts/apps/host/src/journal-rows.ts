@@ -55,10 +55,12 @@ export function attemptState(step: ActionStep): OpAttemptState {
       return step.dispatchedAt ? "dispatched" : "pending";
     case "succeeded":
       return "succeeded";
+    // Refused means never sent. A step the native side turned away after its POST went out was
+    // dispatched, so its answer is a failed (or cancelled) outcome with evidence.
     case "failed":
-      return step.notDispatched ? "refused" : "failed";
+      return step.notDispatched && !step.dispatchedAt ? "refused" : "failed";
     case "cancelled":
-      return step.notDispatched ? "refused" : "cancelled";
+      return step.notDispatched && !step.dispatchedAt ? "refused" : "cancelled";
     case "unknown":
       return step.dispatchedAt ? "open" : "unknown";
   }
@@ -78,8 +80,10 @@ const evidenceSha = (step: ActionStep) =>
         })
       : null;
 
-function commandState(action: StoredAction) {
-  return (action.state === "failed" || action.state === "cancelled") && action.notDispatched
+function commandState(action: StoredAction, dispatched: boolean) {
+  return (action.state === "failed" || action.state === "cancelled") &&
+    action.notDispatched &&
+    !dispatched
     ? "refused"
     : action.state;
 }
@@ -113,7 +117,7 @@ function writeCommand(
       action.key,
       sha256({ key: action.key, target: action.target, input: action.input }),
       runRef(receipt),
-      commandState(action),
+      commandState(action, dispatched.length > 0),
       dispatched.length ? Math.min(...dispatched) : null,
       stored,
       seq,

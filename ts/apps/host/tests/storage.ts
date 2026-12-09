@@ -17,15 +17,15 @@ export const ledgerFixture = (path: string) =>
   ledgerKind.in(stateFixture(dirname(path)), basename(path));
 /** Work over a `pe.db` in `directory` (one shared handle per path, as the host holds). */
 export const workStoreFixture = (directory: string) =>
-  peDbRouteDocumentStore(sharedPeDb(join(directory, "pe.db")));
+  peDbRouteDocumentStore(() => sharedPeDb(join(directory, "pe.db")));
 /** The `pe.db` a test state directory holds (the same handle the journal and Work store use). */
 export const peDbFixture = (directory: string) => sharedPeDb(join(directory, "pe.db"));
 /** A read-side journal over a test directory's `pe.db`, as a restarted host would load it. */
 export const journalReader = (directory: string) =>
-  new ActionJournal(peDbFixture(directory), stateFixture(directory), Date.now);
+  new ActionJournal(() => peDbFixture(directory), stateFixture(directory), Date.now);
 /** The publication order a test directory's `pe.db` holds. */
 export const hostFactsFixture = (directory: string) =>
-  new HostFacts(peDbFixture(directory), Date.now);
+  new HostFacts(() => peDbFixture(directory), Date.now);
 /** Seed a test directory's `pe.db` with stored receipts (persisted form) and opaque-id mappings, as a past host left them. */
 export async function seedJournal(
   directory: string,

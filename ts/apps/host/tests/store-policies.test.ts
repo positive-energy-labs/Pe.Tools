@@ -83,43 +83,14 @@ describe("corrupt saved files read as empty", () => {
     expect(holds(path, WRONG_SHAPE)).toBe(true);
   });
 
-  test("Work listing and its addressed read both skip malformed records", async () => {
-    const dir = join(root, "Work");
-    const store = workStoreFixture(dir);
-    const filename = (route: string, key: string) =>
-      createHash("sha256")
-        .update(route + ":" + key)
-        .digest("hex") + ".json";
-    const addressed = seed(join(dir, filename("duct-systems", "doc-a")), CORRUPT);
-    const listed = seed(join(dir, filename("fans", "doc-b")), WRONG_SHAPE);
-    expect(await store.getState({ route: "duct-systems", targetKey: "doc-a" })).toBeNull();
-    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 0 });
-    expect(readFileSync(addressed, "utf8")).toBe(CORRUPT);
-    expect(readFileSync(listed, "utf8")).toBe(WRONG_SHAPE);
-  });
-
-  test.each([
-    ["a header that is not JSON", `${CORRUPT}\n`],
-    ["a corrupt line", `{"version":8}\n${CORRUPT}\n{"mapping":["k","${crypto.randomUUID()}"]}\n`],
-    ["a line of the wrong shape", `{"version":8}\n${WRONG_SHAPE}\n\n`],
-    ["another epoch, which used to be a silent console.warn", `{"version":7}\n{"old":"row"}\n`],
-  ])("the action journal with %s retains its replay cutoff and still works", async (_, bytes) => {
-    const path = seed(join(root, "journal", "journal.jsonl"), bytes);
+  test("a pe.db that is not a database stays as it is, refuses the journal, and starts nothing", async () => {
+    const path = seed(join(root, "journal", "pe.db"), CORRUPT);
     const journal = journalAt(path, Date.now);
-    expect(await journal.list()).toEqual([]);
-    expect(readFileSync(path, "utf8")).toBe(bytes);
-    const join_ = await journal.actionJoin("first-action");
-    const saved = readFileSync(path, "utf8");
-    expect(JSON.parse(saved.split("\n")[0]!)).toMatchObject({ version: 8 });
-    if (!bytes.includes('"mapping"'))
-      expect(JSON.parse(saved.split("\n")[0]!)).toHaveProperty("discarded", expect.any(String));
-    expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
-    writeFileSync(path, '{"torn', { flag: "a" });
-    expect(await journalAt(path, Date.now).list()).toEqual([]);
-    const held = readFileSync(path, "utf8");
-    expect(held).toBe(saved + '{"torn');
-    expect(JSON.parse(held.split("\n")[0]!)).toMatchObject({ version: 8 });
-    expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
+    await expect(journal.list()).rejects.toMatchObject({ _tag: "PeSqliteError" });
+    await expect(journal.actionJoin("first-action")).rejects.toMatchObject({
+      _tag: "PeSqliteError",
+    });
+    expect(readFileSync(path, "utf8")).toBe(CORRUPT);
   });
 
   test("captures read by id: a corrupt one reads as missing on each read", async () => {
@@ -141,7 +112,7 @@ describe("corrupt saved files read as empty", () => {
 
 test("host start throws 0 times over corrupt devices, a torn journal, a torn update admission and a torn recording", async () => {
   const devices = seed(devicesKind.in(stateTree(root), "devices").path, CORRUPT);
-  const journal = seed(join(root, "journal", "journal.jsonl"), CORRUPT);
+  const journal = seed(join(root, "journal", "pe.db"), CORRUPT);
   const TORN_UPDATE = '{"requestId":"torn-update-admission';
   const update = seed(join(root, "state", "host-update.json"), TORN_UPDATE);
   // The recording bundle lives under the host's own state root: open it once, then tear a line.
@@ -164,7 +135,8 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
   let inputs: Awaited<ReturnType<typeof record>> | undefined;
   for (const start of [
     async () => void (inputs = await record()),
-    () => journalAt(journal, Date.now).list(),
+    // The journal opens pe.db on first use, so a database that will not open never stops a start.
+    async () => void journalAt(journal, Date.now),
     // `app.ts` builds the update reader and the machine reading refreshes it.
     () => updates(update).refresh(false),
     () => createDevices(devicesKind.in(stateTree(root), "devices")).list(),
@@ -187,12 +159,11 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
 });
 
 test("a journal owner retries a failed load on the same instance", async () => {
-  const path = join(root, "journal", "unavailable.json");
+  const path = join(root, "journal", "pe.db");
   mkdirSync(path, { recursive: true });
   const journal = journalAt(path, Date.now);
-  await expect(journal.list()).rejects.toThrow("Saved state is unavailable");
+  await expect(journal.list()).rejects.toMatchObject({ _tag: "PeSqliteError" });
   rmSync(path, { recursive: true, force: true });
-  writeFileSync(path, '{"version":8}\n');
   expect(await journal.list()).toEqual([]);
   expect(await journal.actionJoin("after-read-failure")).toMatchObject({
     requestId: expect.any(String),

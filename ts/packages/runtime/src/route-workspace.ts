@@ -113,7 +113,6 @@ export interface RouteDocumentStore {
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
-    unreadable: number;
     truncated: boolean;
   }>;
 }
@@ -597,7 +596,7 @@ export class RouteWorkspace {
       ).flat();
       return {
         works,
-        unreadable: census.unreadable + invalidIdentities,
+        unreadable: invalidIdentities,
         truncated: census.truncated,
         available: true,
       };
@@ -1592,7 +1591,7 @@ export class RouteWorkspace {
       await this.ready;
       const store = this.#store;
       const saved = await store.listState?.();
-      if (saved?.truncated || saved?.unreadable)
+      if (saved?.truncated)
         throw Error(
           "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
         );

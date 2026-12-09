@@ -1,9 +1,7 @@
 import { workStoreFixture } from "./storage.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { createHash } from "node:crypto";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -32,14 +30,6 @@ const registration = (route = "families"): RouteWorkspaceRegistration => ({
   },
 });
 const envelope = { version: 1, schemaVersion: 1, revision: 3, doc: { secret: "PRIVATE-RAW-WORK" } };
-const filename = (targetKey: string, route: string) =>
-  `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
-const bytes = async (directory: string) =>
-  Promise.all(
-    (await readdir(directory))
-      .sort()
-      .map(async (file) => [file, await readFile(join(directory, file), "utf8")]),
-  );
 
 test("HTTP navigation preserves the Work address across open, ambiguous and closed rosters", async () => {
   const store = workStoreFixture(await temporary());
@@ -69,18 +59,4 @@ test("HTTP navigation preserves the Work address across open, ambiguous and clos
   expect((await read()).works[0]?.url).toBe(linked.url);
   documents = [];
   expect((await read()).works[0]?.url).toBe(linked.url);
-});
-
-test("discovery omits transplanted Work without mutating its file", async () => {
-  const directory = await temporary();
-  const store = workStoreFixture(directory);
-  const scope = bindWork("families", fixtureDocumentKey(address("C:\\Models\\A.rvt")));
-  const other = bindWork("families", fixtureDocumentKey(address("C:\\Models\\B.rvt")));
-  await store.setState({ targetKey: workKey(scope), route: "families", value: envelope });
-  const path = join(directory, filename(workKey(scope), "families"));
-  const content = JSON.parse(await readFile(path, "utf8"));
-  await writeFile(path, JSON.stringify({ ...content, targetKey: workKey(other) }));
-  const before = await bytes(directory);
-  expect(await store.listState!()).toMatchObject({ records: [], unreadable: 0 });
-  expect(await bytes(directory)).toEqual(before);
 });

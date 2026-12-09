@@ -11,7 +11,7 @@ import { HostFacts } from "./host-facts.ts";
 import { hostState, hostOwnership } from "./host-ownership.ts";
 
 /** The `pe.db` a host state directory holds: the host's one, or a test's own. */
-const peDbIn = (dir: StateDirectory) => sharedPeDb(join(dir.path, "pe.db"));
+const peDbIn = (dir: StateDirectory) => () => sharedPeDb(join(dir.path, "pe.db"));
 const hostDirectory = () => hostState().directory("host", hostOwnership.serviceName);
 
 /** The host's publication order (`host_fact`), read with the runtime Clock. */

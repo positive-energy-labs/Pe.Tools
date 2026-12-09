@@ -213,7 +213,8 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       join("Pages", "example--tour", "events.jsonl"),
     ])
       expect(held, `${machine.name} holds ${path}`).toContain(path);
-    expect(held.filter((path) => path.startsWith(`Work${sep}`))).toHaveLength(1);
+    // Work is one machine-local database, never a home file.
+    expect(held).toContain(join("Work", "pe.db"));
     expect(
       held.filter((path) => path.startsWith(join("Pages", "todo", "exports") + sep)),
     ).toHaveLength(1);

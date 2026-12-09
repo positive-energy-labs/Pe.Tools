@@ -215,32 +215,36 @@ export function recordPlace(
  * Work over `pe.db`. Every operation is one transaction on the host's one connection, so no reader
  * ever sees a half-moved Save As and no move record outlives its own commit.
  */
-export function peDbRouteDocumentStore(db: PeDb, now: () => number = Date.now): RouteDocumentStore {
+/** `open` runs on each use, so a `pe.db` that cannot open fails that use and the next retries. */
+export function peDbRouteDocumentStore(
+  open: () => PeDb,
+  now: () => number = Date.now,
+): RouteDocumentStore {
   const trace = {};
   return {
     retireRoutes: async (routes) => {
       if (!routes.size) return;
-      await db.write("work.retire-routes", (raw) => {
+      await open().write("work.retire-routes", (raw) => {
         const drop = raw.prepare("DELETE FROM subject WHERE kind = ?");
         for (const route of routes) drop.run(route);
       });
     },
-    getState: async ({ targetKey, route }) => readSubject(db.raw, route, targetKey) ?? null,
+    getState: async ({ targetKey, route }) => readSubject(open().raw, route, targetKey) ?? null,
     landedMoves: async () =>
       (
-        db.raw
+        open().raw
           .prepare("SELECT lineage_id FROM document_lineage WHERE settled_ms IS NULL ORDER BY landed_ms")
           .all() as unknown as { readonly lineage_id: string }[]
       ).map((row) => row.lineage_id),
     settleMove: async (lineage) => {
-      await db.write("work.settle-lineage", (raw) =>
+      await open().write("work.settle-lineage", (raw) =>
         raw
           .prepare("UPDATE document_lineage SET settled_ms = ? WHERE lineage_id = ? AND settled_ms IS NULL")
           .run(now(), lineage),
       );
     },
     moveState: async (input) => {
-      const moved = moveSubjects(db, input, now());
+      const moved = moveSubjects(open(), input, now());
       if (moved)
         emitRuntimeTrace(trace, () => ({
           kind: "work-move",
@@ -253,14 +257,14 @@ export function peDbRouteDocumentStore(db: PeDb, now: () => number = Date.now): 
       // Work its current decoder rejects reads as absent and stays as stored until the next
       // save replaces it (the owner's 2026-12-01 ruling): a rejection deletes nothing.
       if (value == null && rejected) return;
-      await db.write("work.set", (raw) => {
+      await open().write("work.set", (raw) => {
         if (value != null)
           writeSubject(raw, { kind: route, scopeKey: targetKey, value, now: now() });
         else raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
       });
     },
     listState: async () => {
-      const rows = db.raw
+      const rows = open().raw
         .prepare(
           `SELECT kind, scope_key, length(doc_json)
              + coalesce((SELECT sum(length(record_json)) FROM work_edit WHERE subject_id = subject.id), 0) AS bytes
@@ -280,10 +284,10 @@ export function peDbRouteDocumentStore(db: PeDb, now: () => number = Date.now): 
           break;
         }
         bytes += row.bytes;
-        const value = readSubject(db.raw, row.kind, row.scope_key);
+        const value = readSubject(open().raw, row.kind, row.scope_key);
         if (value != null) records.push({ targetKey: row.scope_key, route: row.kind, value });
       }
-      return { records, unreadable: 0, truncated };
+      return { records, truncated };
     },
   };
 }

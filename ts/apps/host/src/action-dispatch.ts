@@ -13,7 +13,6 @@ type Owner = {
   refusal(): DispatchRefusal | null | Promise<DispatchRefusal | null>;
   validate(): Promise<DispatchRefusal | null>;
   dispatched(transport: "bridge" | "sdk"): Promise<boolean | void>;
-  notDispatched?(): Promise<void>;
   terminal?(receipt: NativeTerminal): Promise<void>;
   uncertain?(reason: "lost-response" | "process-exit"): Promise<void>;
 };
@@ -29,8 +28,6 @@ export const dispatchRefusal = (id: string) => Promise.resolve(owners.get(id)?.r
 export const validateDispatch = (id: string) => owners.get(id)?.validate() ?? Promise.resolve(null);
 export const markDispatched = (id: string, transport: "bridge" | "sdk") =>
   owners.get(id)?.dispatched(transport) ?? Promise.resolve();
-export const recordNotDispatched = (id: string) =>
-  owners.get(id)?.notDispatched?.() ?? Promise.resolve();
 export const recordDecodedTerminal = (id: string, receipt: NativeTerminal) =>
   owners.get(id)?.terminal?.(receipt) ?? Promise.resolve();
 export const recordNativeUncertainty = (id: string, reason: "lost-response" | "process-exit") =>

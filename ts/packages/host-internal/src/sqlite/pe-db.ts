@@ -117,7 +117,9 @@ const syncTransaction = <A>(raw: DatabaseSync, label: string, fn: (raw: Database
 export function openPeDb(path: string): PeDb {
   const fencePath = `${path}.epoch`;
   const scope = Effect.runSync(Scope.make());
+  const incarnation = randomUUID();
   let handle: SqliteHandle;
+  let epoch: string;
   try {
     handle = Effect.runSync(
       makeSqliteHandle({
@@ -129,22 +131,23 @@ export function openPeDb(path: string): PeDb {
         expectedTriggers: PE_DB_TRIGGERS,
       }).pipe(Scope.provide(scope)),
     );
+    const boot = handle.raw;
+    epoch = syncTransaction(boot, "boot", () => {
+      const existing = getKv(boot, META, "epoch");
+      const minted = existing ?? randomUUID();
+      if (!existing) setKv(boot, META, "epoch", minted);
+      // ADR 0050: a prior incarnation's dispatched attempt has no answer this process will hear.
+      boot
+        .prepare("UPDATE op_attempt SET state = 'open' WHERE state = 'dispatched' AND incarnation <> ?")
+        .run(incarnation);
+      return minted;
+    });
   } catch (error) {
+    // A file that is not a database (or will not migrate) is left as it is, and nothing stays open.
     Effect.runSync(Scope.close(scope, Exit.void));
     throw toPeSqliteError("open:pe.db", error);
   }
   const raw = handle.raw;
-  const incarnation = randomUUID();
-  const epoch = syncTransaction(raw, "boot", () => {
-    const existing = getKv(raw, META, "epoch");
-    const minted = existing ?? randomUUID();
-    if (!existing) setKv(raw, META, "epoch", minted);
-    // ADR 0050: a prior incarnation's dispatched attempt has no answer this process will hear.
-    raw
-      .prepare("UPDATE op_attempt SET state = 'open' WHERE state = 'dispatched' AND incarnation <> ?")
-      .run(incarnation);
-    return minted;
-  });
 
   let admission: PeDbAdmission;
   const fence = readFence(fencePath);
