@@ -1,5 +1,6 @@
 export {
   CellNavigationProvider,
+  QueryWorkbench,
   ReadCell,
   Table,
   TableFrame,
@@ -7,6 +8,6 @@ export {
   verdictInk,
   type CellMove,
   type MoveCell,
+  type QueryWorkbenchProps,
   type TableProps,
 } from "../collection/table";
-export { QueryWorkbench, type QueryWorkbenchProps } from "../collection/table-popovers";

@@ -1,96 +1,96 @@
 /**
- * MasterTable (`Table`), `TableFrame`, `ReadCell`, `verdictInk`, and `CellNavigationProvider`
- * built directly on the unified TanStack Table v9 + Virtual core (`engine.ts`).
+ * MasterTable (`Table`), `TableFrame`, `QueryWorkbench`, `ReadCell`, `verdictInk`, and
+ * `CellNavigationProvider` on TanStack Table v9 + Virtual (`engine.ts`) & shared chrome (`row.tsx`).
  */
 import {
   useTable,
   type CellSelectionState,
   type ColumnDef,
-  type ColumnPinningState,
-  type ColumnSizingState,
-  type GroupingState,
+  type Header,
   type RowData,
-  type SortingState,
-  type VisibilityState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronRight, Search, X } from "lucide-react";
 import {
+  ArrowDown,
+  ArrowUp,
+  Columns3,
+  Copy,
+  Filter,
+  Pencil,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useTransition,
-  type KeyboardEvent,
+  type ComponentProps,
+  type CSSProperties,
   type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
-import { useScopeKeys } from "../../keys";
+import { useScopeKeys, type Chord } from "../../keys";
 import { tokenRef, type Tone } from "../../lib/token";
 import { cn, focusQuiet } from "../../lib/utils";
 import type { Ref } from "../lang/attention";
-import { Button } from "../lang/button";
+import { Button, ButtonKind } from "../lang/button";
 import { CELL_STATE_ORDER, CellHost, StateCell, cellFactsText, cellStateLabel } from "../lang/cell";
-import { land } from "../lang/land";
-import { OutcomeLine } from "../lang/outcome";
+import { NarrowChip } from "../lang/chip";
+import { KeyHint } from "../lang/key-hint";
+import { Popover, PopoverContent, PopoverTrigger } from "../lang/popover";
 import { rowRevit, rowUniqueIds } from "../lang/revit-target";
 import { Scroll } from "../lang/scroll";
 import { TooltipHint } from "../lang/tooltip";
-import { valueRows, type ValueHandle } from "../lang/value";
+import type { ValueHandle } from "../lang/value";
 import {
   COLLECTION_FEATURES,
   VIRTUAL_THRESHOLD,
+  appendQueryClause,
   compareValues,
   matchesTableQuery,
+  quoteIfNeeded,
+  resolveCollectionSource,
   resolveStateProps,
   rowDamage,
+  toggleItem,
+  tokenizeQuery,
   useCollectionVirtualizer,
+  useTransitionDraft,
   type Column,
   type ListReading,
   type TableSelection,
   type TableState,
 } from "./engine";
-import { Row } from "./row";
-import { CellContextMenu, QueryWorkbench, type CellMenuTarget } from "./table-popovers";
-import "./collection.css";
-
-/* ── Cell navigation context ─────────────────────────────────────────────────────────── */
+import {
+  CollectionFeedback,
+  Row,
+  SearchBox,
+  SectionShelf,
+  isInputTarget,
+  makeScopeKey,
+  scrollDom,
+} from "./row";
 
 export type CellMove = "up" | "down" | "left" | "right";
 export type MoveCell = (direction: CellMove) => boolean;
 
 const CellNavigationContext = createContext<MoveCell | null>(null);
-
-export function CellNavigationProvider({
+export const CellNavigationProvider = ({
   move,
   children,
 }: {
   move: MoveCell;
   children: ReactNode;
-}) {
-  return <CellNavigationContext value={move}>{children}</CellNavigationContext>;
-}
+}) => <CellNavigationContext value={move}>{children}</CellNavigationContext>;
+export const useCellNavigation = (): MoveCell | null => useContext(CellNavigationContext);
+export const verdictInk = (tone?: Tone): string => tokenRef(tone ?? "ink-2");
 
-export function useCellNavigation(): MoveCell | null {
-  return useContext(CellNavigationContext);
-}
-
-/* ── ReadCell & verdictInk ───────────────────────────────────────────────────────────── */
-
-export function verdictInk(tone?: Tone): string {
-  return tokenRef(tone ?? "ink-2");
-}
-
-export function ReadCell({
-  value,
-  reason,
-  className,
-  "data-tone": tone,
-}: {
+export function ReadCell(p: {
   value: ReactNode;
   reason?: string;
   className?: string;
@@ -98,19 +98,17 @@ export function ReadCell({
 }) {
   const cell = (
     <span
-      data-tone={tone}
+      data-tone={p["data-tone"]}
       className={cn(
         "block min-w-0 truncate px-(--item-pad-x) t-small face-mono text-ink-2",
-        className,
+        p.className,
       )}
     >
-      {value}
+      {p.value}
     </span>
   );
-  return reason ? <TooltipHint content={reason}>{cell}</TooltipHint> : cell;
+  return p.reason ? <TooltipHint content={p.reason}>{cell}</TooltipHint> : cell;
 }
-
-/* ── Table Props ─────────────────────────────────────────────────────────────────────── */
 
 export type TableProps<Row extends RowData, Data = readonly Row[]> = (
   | { rows: readonly Row[]; value?: never; rowsOf?: never }
@@ -146,60 +144,101 @@ export type TableProps<Row extends RowData, Data = readonly Row[]> = (
   resizable?: boolean;
 };
 
-const EMPTY_TABLE_STATE: TableState = { sorts: [], query: "" };
+const EMPTY_STATE: TableState = { sorts: [], query: "" };
+const FIELD =
+  "h-(--control-h) min-w-0 rounded-control border border-line bg-line/20 t-small text-ink";
+const CELL_CLS =
+  "h-(--item-h) min-w-0 overflow-hidden hairline-b-inset p-0 align-middle outline-offset-[-2px]";
+const TH_CLS = "relative h-(--item-h) hairline-b p-0 text-left role-colhead select-none";
+const TH_BTN =
+  "flex h-full min-h-(--item-h) w-full cursor-pointer items-center gap-1 px-(--item-pad-x) role-colhead outline-none";
+const OPS = ["=", "!=", "~", ">=", "<="] as const;
+const TABLE_KEYS = [
+  ["Move", "Arrows"],
+  ["Edit", "F2"],
+  ["Multi-sort", "Shift+Click"],
+] as const;
+const DIR_KEYS: readonly [Chord, string, CellMove][] = [
+  ["ArrowUp", "Cell up", "up"],
+  ["ArrowDown", "Cell down", "down"],
+  ["ArrowLeft", "Cell left", "left"],
+  ["ArrowRight", "Cell right", "right"],
+  ["Tab", "Next cell", "right"],
+  ["Shift+Tab", "Previous cell", "left"],
+  ["Shift+Enter", "Cell up", "up"],
+];
+
+const isSortable = <Row,>(col: Column<Row>) => Boolean(col.sort || ("state" in col && col.state));
+const pinStyle = (locked: boolean, left: number, width?: number): CSSProperties | undefined =>
+  locked || width
+    ? { ...(locked ? { left: `${left}px` } : {}), ...(width ? { width: `${width}px` } : {}) }
+    : undefined;
+const enterEdit = (td: HTMLTableCellElement) => {
+  const ed = td.querySelector<HTMLElement>("input, textarea, select, [data-cell-editor], button");
+  return ed ? (ed.focus(), true) : false;
+};
+
+function stepGrid(
+  r: number,
+  c: number,
+  maxR: number,
+  maxC: number,
+  dir: CellMove,
+): [number, number] {
+  if (dir === "up") return [Math.max(0, r - 1), c];
+  if (dir === "down") return [Math.min(maxR, r + 1), c];
+  if (dir === "left") return c > 0 ? [r, c - 1] : r > 0 ? [r - 1, maxC] : [r, c];
+  return c < maxC ? [r, c + 1] : r < maxR ? [r + 1, 0] : [r, c];
+}
+
+function cellRange(sel: CellSelectionState, rowIds: readonly string[], colIds: readonly string[]) {
+  const last = sel.at(-1);
+  if (!last) return null;
+  const rA = rowIds.indexOf(last.anchorRowId);
+  const rB = rowIds.indexOf(last.focusRowId);
+  const cA = colIds.indexOf(last.anchorColumnId);
+  const cB = colIds.indexOf(last.focusColumnId);
+  if (rA < 0 || rB < 0 || cA < 0 || cB < 0) return null;
+  return { r0: Math.min(rA, rB), r1: Math.max(rA, rB), c0: Math.min(cA, cB), c1: Math.max(cA, cB) };
+}
 
 function buildColumnDefs<Row extends RowData>(
   columns: readonly Column<Row>[],
   resizableTable: boolean,
-): ColumnDef<typeof COLLECTION_FEATURES, Row, unknown>[] {
-  const makeLeaf = (col: Column<Row>): ColumnDef<typeof COLLECTION_FEATURES, Row, unknown> => ({
-    id: col.key,
-    header: () => col.header ?? col.label,
-    accessorFn: (row) => {
-      if (col.sort) return col.sort(row);
-      if ("state" in col && col.state) {
-        const resolved = resolveStateProps(col.state(row));
-        const lbl = col.word?.(row) ?? cellStateLabel(resolved);
-        const rank = (CELL_STATE_ORDER as readonly string[]).indexOf(lbl);
-        return rank >= 0 ? rank : lbl;
-      }
-      if ("verdict" in col && col.verdict) return col.verdict(row)?.word ?? "";
-      return col.facet?.(row) ?? col.search?.(row) ?? "";
-    },
-    sortFn: (rowA, rowB) => compareValues(rowA.getValue(col.key), rowB.getValue(col.key)),
-    enableSorting: Boolean(col.sort || ("state" in col && col.state)),
-    enableHiding: !col.lock,
-    enablePinning: Boolean(col.lock),
-    enableGrouping: Boolean(col.facet),
-    enableResizing: col.resizable ?? resizableTable,
-    meta: { col },
-  });
-
-  // Group columns preserving declaration order when Column.group is set
-  const root: ColumnDef<typeof COLLECTION_FEATURES, Row, unknown>[] = [];
+) {
+  type ColDef = ColumnDef<typeof COLLECTION_FEATURES, Row, unknown>;
+  const root: ColDef[] = [];
   for (const col of columns) {
-    const leaf = makeLeaf(col);
+    const leaf: ColDef = {
+      id: col.key,
+      header: col.label,
+      accessorFn: (row) => {
+        if (col.sort) return col.sort(row);
+        if ("state" in col && col.state) {
+          const lbl = col.word?.(row) ?? cellStateLabel(resolveStateProps(col.state(row)));
+          const rank = (CELL_STATE_ORDER as readonly string[]).indexOf(lbl);
+          return rank >= 0 ? rank : lbl;
+        }
+        if ("verdict" in col && col.verdict) return col.verdict(row)?.word ?? "";
+        return col.facet?.(row) ?? col.search?.(row) ?? "";
+      },
+      sortFn: (a, b) => compareValues(a.getValue(col.key), b.getValue(col.key)),
+      enableSorting: isSortable(col),
+      enableHiding: !col.lock,
+      enablePinning: Boolean(col.lock),
+      enableGrouping: Boolean(col.facet),
+      enableResizing: col.resizable ?? resizableTable,
+    };
     const groups = col.group == null ? [] : Array.isArray(col.group) ? col.group : [col.group];
-    if (!groups.length) {
-      root.push(leaf);
-      continue;
-    }
     let level = root;
     for (let i = 0; i < groups.length; i++) {
-      const gLabel = groups[i]!;
       const gId = `__grp_${groups.slice(0, i + 1).join("/")}`;
-      const existing = level.at(-1);
-      if (existing && "columns" in existing && existing.id === gId) {
-        level = existing.columns as ColumnDef<typeof COLLECTION_FEATURES, Row, unknown>[];
-      } else {
-        const nextGroup: ColumnDef<typeof COLLECTION_FEATURES, Row, unknown> = {
-          id: gId,
-          header: () => gLabel,
-          columns: [],
-        };
-        level.push(nextGroup);
-        level = (nextGroup as { columns: ColumnDef<typeof COLLECTION_FEATURES, Row, unknown>[] })
-          .columns;
+      const prev = level.at(-1);
+      if (prev && "columns" in prev && prev.id === gId) level = prev.columns as ColDef[];
+      else {
+        const next: ColDef = { id: gId, header: groups[i]!, columns: [] };
+        level.push(next);
+        level = (next as { columns: ColDef[] }).columns;
       }
     }
     level.push(leaf);
@@ -207,119 +246,346 @@ function buildColumnDefs<Row extends RowData>(
   return root;
 }
 
-/* ── Cell Host Wrapper (stable td ref for StateCell) ─────────────────────────────────── */
+/* ── QueryWorkbench & CellContextMenu ────────────────────────────────────────────────── */
 
-function GridCell<Row extends RowData>({
-  cellId,
-  row,
-  col,
-  isFocused,
-  isSelected,
-  isLocked,
-  isLockEdge,
-  lockLeft,
-  widthPx,
-  moveCell,
-  onFocusCell,
-  onContextMenuCell,
-  onStartType,
-}: {
+export interface QueryWorkbenchProps<Row extends RowData> {
+  columns: readonly Column<Row>[];
+  state: TableState;
+  onStateChange: (next: TableState) => void;
+}
+
+export function QueryWorkbench<Row extends RowData>({
+  columns,
+  state,
+  onStateChange,
+}: QueryWorkbenchProps<Row>) {
+  const [open, setOpen] = useState(false);
+  const [field, setField] = useState(columns[0]?.key ?? "");
+  const [op, setOp] = useState<(typeof OPS)[number]>("=");
+  const [val, setVal] = useState("");
+  const hidden = new Set(state.hiddenColumns ?? []);
+  const grouping = state.grouping ?? [];
+  const tokens = tokenizeQuery(state.query);
+  const count = (tokens.length ? 1 : 0) + state.sorts.length + grouping.length + hidden.size;
+  const patch = (part: Partial<TableState>) => onStateChange({ ...state, ...part });
+  const add = () => {
+    if (!field) return;
+    patch({ query: appendQueryClause(state.query, `${field}${op}${quoteIfNeeded(val.trim())}`) });
+    setVal("");
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            icon={SlidersHorizontal}
+            kind="framed"
+            label="Query workbench"
+            pressed={count > 0}
+          >
+            {count > 0 ? `View (${count})` : "View"}
+          </Button>
+        }
+      />
+      <PopoverContent className="flex w-80 flex-col gap-3 p-3 t-small">
+        <div className="flex items-center justify-between gap-2">
+          <span className="t-upper">Query &amp; columns</span>
+          {count > 0 && (
+            <Button
+              kind="quiet"
+              icon={X}
+              label="Reset view"
+              onClick={() =>
+                onStateChange({ sorts: [], query: "", hiddenColumns: [], grouping: [] })
+              }
+            >
+              Reset
+            </Button>
+          )}
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="t-upper text-ink-mute">Add filter</span>
+          <div className="flex items-center gap-1">
+            <select
+              aria-label="Filter column"
+              value={field}
+              onChange={(e) => setField(e.target.value)}
+              className={cn(FIELD, "flex-1 px-1")}
+            >
+              {columns.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter operator"
+              value={op}
+              onChange={(e) => setOp(e.target.value as (typeof OPS)[number])}
+              className={cn(FIELD, "w-14 px-1 face-mono")}
+            >
+              {OPS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              aria-label="Filter value"
+              value={val}
+              placeholder="value"
+              onChange={(e) => setVal(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
+              className={cn(FIELD, "flex-1 px-(--control-pad-x)")}
+            />
+            <Button kind="framed" icon={Filter} label="Add filter" onClick={add} />
+          </div>
+        </div>
+        {tokens.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {tokens.map((tok, i) => (
+              <NarrowChip
+                key={`${tok}:${i}`}
+                label={tok}
+                title={`Remove filter ${tok}`}
+                onRemove={() => patch({ query: tokens.filter((_, idx) => idx !== i).join(" ") })}
+              />
+            ))}
+          </div>
+        )}
+        <div className="flex flex-col gap-1">
+          <span className="flex items-center gap-1 t-upper text-ink-mute">
+            <Columns3 aria-hidden="true" className="size-3" />
+            Columns
+          </span>
+          <div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
+            {columns.map((col) => {
+              const isHidden = hidden.has(col.key);
+              const isGrouped = grouping.includes(col.key);
+              return (
+                <div
+                  key={col.key}
+                  className="flex h-(--item-h) items-center justify-between gap-2 px-1"
+                >
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={!isHidden}
+                      disabled={col.lock}
+                      onChange={() =>
+                        patch({ hiddenColumns: toggleItem(state.hiddenColumns ?? [], col.key) })
+                      }
+                      className="size-3.5 accent-ink"
+                    />
+                    <span className={cn("truncate", isHidden && "text-ink-mute")}>{col.label}</span>
+                  </label>
+                  {col.facet && (
+                    <Button
+                      kind="quiet"
+                      label={isGrouped ? `Ungroup ${col.label}` : `Group by ${col.label}`}
+                      pressed={isGrouped}
+                      onClick={() => patch({ grouping: toggleItem(grouping, col.key) })}
+                    >
+                      Group
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+interface CellMenuTarget<Row extends RowData> {
+  anchor: HTMLTableCellElement;
+  column: Column<Row>;
+  text: string;
+  editable: boolean;
+}
+type MenuItem = [string, ComponentProps<typeof Button>["icon"], string, () => void, string?];
+
+function CellContextMenu<Row extends RowData>(p: {
+  target: CellMenuTarget<Row> | null;
+  onClose: () => void;
+  onCopy: (text: string) => void;
+  onEdit?: () => void;
+  onFilterClause?: (clause: string) => void;
+  onSort?: (key: string, dir: "asc" | "desc") => void;
+}) {
+  if (!p.target) return null;
+  const { anchor, column: c, text, editable } = p.target;
+  const v = text.trim();
+  const q = quoteIfNeeded(v);
+  const flt = (k: string, disp: string, clause: string, aria = disp): MenuItem => [
+    k,
+    Filter,
+    `${c.label} ${disp}`,
+    () => p.onFilterClause?.(clause),
+    `Filter ${c.label} ${aria}`,
+  ];
+
+  const groups: MenuItem[][] = [[["copy", Copy, "Copy cell", () => p.onCopy(text)]]];
+  if (editable && p.onEdit) groups[0]!.push(["edit", Pencil, "Edit cell", p.onEdit]);
+  if (p.onFilterClause) {
+    const flts: MenuItem[] = [];
+    if (v) {
+      flts.push(flt("eq", `is ${v}`, `${c.key}=${q}`), flt("neq", `is not ${v}`, `${c.key}!=${q}`));
+      if (Number.isFinite(Number(v.replaceAll(",", "")))) {
+        flts.push(
+          flt("gte", `>= ${v}`, `${c.key}>=${v}`, `at least ${v}`),
+          flt("lte", `<= ${v}`, `${c.key}<=${v}`, `at most ${v}`),
+        );
+      }
+    }
+    flts.push(flt("empty", "is empty", `${c.key}=`), flt("nonempty", "is not empty", `${c.key}!=`));
+    groups.push(flts);
+  }
+  if (c.sort && p.onSort) {
+    groups.push([
+      ["asc", ArrowUp, "Sort ascending", () => p.onSort!(c.key, "asc")],
+      ["desc", ArrowDown, "Sort descending", () => p.onSort!(c.key, "desc")],
+    ]);
+  }
+
+  return (
+    <Popover open onOpenChange={(next) => !next && p.onClose()}>
+      <PopoverContent
+        anchor={anchor}
+        side="bottom"
+        align="start"
+        data-list-popup=""
+        data-purpose="menu"
+        className="w-56 p-1.5"
+      >
+        <ButtonKind value="quiet">
+          <div className="flex flex-col gap-0.5 t-small">
+            {groups.map((items, gi) => (
+              <Fragment key={gi}>
+                {gi > 0 && <div role="separator" className="my-1 hairline-t" />}
+                {items.map(([key, icon, display, run, aria]) => (
+                  <Button
+                    key={key}
+                    icon={icon}
+                    label={aria ?? display}
+                    onClick={() => (run(), p.onClose())}
+                  >
+                    {display}
+                  </Button>
+                ))}
+              </Fragment>
+            ))}
+            <div role="separator" className="my-1 hairline-t" />
+            <details className="px-1.5 py-0.5 text-ink-2">
+              <summary className="cursor-pointer select-none">Table keys</summary>
+              <div className="mt-1 flex flex-col gap-1 text-ink-2">
+                {TABLE_KEYS.map(([a, k]) => (
+                  <div key={a} className="flex items-center justify-between gap-2">
+                    <span>{a}</span>
+                    <KeyHint>{k}</KeyHint>
+                  </div>
+                ))}
+              </div>
+            </details>
+          </div>
+        </ButtonKind>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/* ── GridCell & Table ────────────────────────────────────────────────────────────────── */
+
+const SpacerRow = ({ height, colSpan }: { height: number; colSpan: number }) =>
+  height > 0 ? (
+    <tr data-master-spacer="" aria-hidden="true">
+      <td colSpan={colSpan} style={{ height: `${height}px`, padding: 0 }} />
+    </tr>
+  ) : null;
+
+function GridCell<Row extends RowData>(p: {
   cellId: string;
   row: Row;
   col: Column<Row>;
-  isFocused: boolean;
-  isSelected: boolean;
-  isLocked: boolean;
-  isLockEdge: boolean;
-  lockLeft: number;
-  widthPx?: number;
+  focused: boolean;
+  selected: boolean;
+  style?: CSSProperties;
+  lockEdge: boolean;
   moveCell: MoveCell;
-  onFocusCell: (e: MouseEvent<HTMLTableCellElement>) => void;
-  onContextMenuCell: (el: HTMLTableCellElement, e: MouseEvent<HTMLTableCellElement>) => void;
-  onStartType: (char: string) => void;
+  onFocus: (e: MouseEvent<HTMLTableCellElement>) => void;
+  onMenu: (el: HTMLTableCellElement) => void;
+  onType: (char: string) => void;
 }) {
   const tdRef = useRef<HTMLTableCellElement | null>(null);
-
+  const { col, row } = p;
   let content: ReactNode;
   if ("state" in col && col.state) {
-    const resolved = resolveStateProps(col.state(row));
-    content = <StateCell scale="row" {...resolved} onNavigate={moveCell} />;
+    content = (
+      <StateCell scale="row" {...resolveStateProps(col.state(row))} onNavigate={p.moveCell} />
+    );
   } else if ("verdict" in col && col.verdict) {
-    const verdict = col.verdict(row);
-    if (verdict) {
-      const node = (
+    const v = col.verdict(row);
+    if (v) {
+      const badge = (
         <span className="inline-flex min-w-0 items-center gap-1.5 px-(--item-pad-x) t-small">
           <span
             aria-hidden="true"
             className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: verdictInk(verdict.tone) }}
+            style={{ backgroundColor: verdictInk(v.tone) }}
           />
           <span
-            data-tone={verdict.tone === "alarm" ? "alarm" : undefined}
-            className={cn("truncate", verdict.tone !== "alarm" && "text-ink-2")}
+            data-tone={v.tone === "alarm" ? "alarm" : undefined}
+            className={cn("truncate", v.tone !== "alarm" && "text-ink-2")}
           >
-            {verdict.word}
+            {v.word}
           </span>
         </span>
       );
-      content = verdict.note ? <TooltipHint content={verdict.note}>{node}</TooltipHint> : node;
-    } else {
-      content = null;
+      content = v.note ? <TooltipHint content={v.note}>{badge}</TooltipHint> : badge;
     }
   } else {
-    // Critical React stability rule: invoke col.cell(row) directly so editors never remount.
-    content = col.cell(row);
+    content = col.cell(row); // Direct call preserves inline editor identity across renders.
   }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTableCellElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (
-      event.key.length === 1 &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      event.key !== " "
-    ) {
-      onStartType(event.key);
-    }
-  };
 
   return (
     <td
       ref={tdRef}
       role="gridcell"
-      tabIndex={isFocused ? 0 : -1}
+      tabIndex={p.focused ? 0 : -1}
       data-master-cell=""
-      data-cell-id={cellId}
+      data-cell-id={p.cellId}
       data-column-key={col.key}
       data-column-label={col.label}
-      data-lock={isLocked ? "" : undefined}
-      data-lock-edge={isLockEdge ? "" : undefined}
-      aria-selected={isSelected || undefined}
-      style={{
-        ...(isLocked ? { left: `${lockLeft}px` } : undefined),
-        ...(widthPx ? { width: `${widthPx}px` } : undefined),
-      }}
-      className={cn(
-        "h-(--item-h) min-w-0 overflow-hidden hairline-b-inset p-0",
-        col.right && "text-right",
-        col.width,
-      )}
-      onClick={onFocusCell}
-      onKeyDown={handleKeyDown}
-      onCompositionStart={() => onStartType("")}
-      onContextMenu={(e) => {
+      data-lock={col.lock ? "" : undefined}
+      data-lock-edge={p.lockEdge ? "" : undefined}
+      aria-selected={p.selected || undefined}
+      style={p.style}
+      className={cn(CELL_CLS, col.right && "text-right", col.width)}
+      onClick={p.onFocus}
+      onKeyDown={(e) => {
         if (
-          e.target instanceof Element &&
-          e.target.closest('input, textarea, select, [contenteditable="true"]')
+          e.target === e.currentTarget &&
+          e.key.length === 1 &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          e.key !== " "
         ) {
-          return;
+          p.onType(e.key);
         }
+      }}
+      onCompositionStart={() => p.onType("")}
+      onContextMenu={(e) => {
+        if (isInputTarget(e.target)) return;
         e.preventDefault();
-        if (tdRef.current) onContextMenuCell(tdRef.current, e);
+        if (tdRef.current) p.onMenu(tdRef.current);
       }}
     >
-      <CellNavigationProvider move={moveCell}>
+      <CellNavigationProvider move={p.moveCell}>
         <CellHost.Provider value={tdRef as RefObject<HTMLElement | null>}>
           <div className="min-w-0 truncate">{content}</div>
         </CellHost.Provider>
@@ -328,99 +594,66 @@ function GridCell<Row extends RowData>({
   );
 }
 
-/* ── Main Table Component ────────────────────────────────────────────────────────────── */
+function useTableState(controlled?: TableState, onChange?: (s: TableState) => void) {
+  const [internal, setInternal] = useState<TableState>(EMPTY_STATE);
+  const state = controlled ?? internal;
+  const setState = useCallback(
+    (next: TableState) => {
+      if (controlled === undefined) setInternal(next);
+      onChange?.(next);
+    },
+    [controlled, onChange],
+  );
+  return [state, setState] as const;
+}
 
 export function Table<Row extends RowData, Data = readonly Row[]>(props: TableProps<Row, Data>) {
+  const { columns, rowKey, label, activeKey, activeColumn, onActiveHidden, cellEdit, gutter } =
+    props;
   const {
-    columns,
-    rowKey,
-    label,
-    caption,
-    maxHeight,
-    empty,
-    activeKey,
-    visibleKeys,
-    onRowClick,
-    subject,
-    keep,
-    state: controlledState,
-    onStateChange,
-    status: statusProp,
-    failure: failureProp,
-    activeColumn,
-    onActiveHidden,
-    onRowHover,
-    rowClassName,
-    revit,
-    gutter,
-    cellEdit,
-    workbench = false,
-    resizable = false,
-  } = props;
+    items: rawRows,
+    reading,
+    failure,
+  } = resolveCollectionSource({
+    items: "rows" in props ? props.rows : undefined,
+    value: props.value,
+    rowsOf: props.rowsOf,
+    status: props.status,
+    failure: props.failure,
+  });
 
-  const derived =
-    props.value !== undefined && props.rowsOf !== undefined
-      ? valueRows(props.value, props.rowsOf)
-      : { items: props.rows ?? [], status: "ready" as ListReading, failure: undefined };
-
-  const rawRows = derived.items;
-  const reading = statusProp ?? derived.status;
-  const failure = failureProp ?? derived.failure;
-
-  const [internalState, setInternalState] = useState<TableState>(EMPTY_TABLE_STATE);
-  const state = controlledState ?? internalState;
-  const setTableState = useCallback(
-    (next: TableState) => {
-      if (controlledState === undefined) setInternalState(next);
-      onStateChange?.(next);
-    },
-    [controlledState, onStateChange],
-  );
+  const [state, setTableState] = useTableState(props.state, props.onStateChange);
 
   const [sortStatus, setSortStatus] = useState("");
   const [cellSelection, setCellSelection] = useState<CellSelectionState>([]);
-  const [focusedCell, setFocusedCell] = useState<{ rowId: string; colKey: string } | null>(null);
   const [fillDraft, setFillDraft] = useState<string | null>(null);
   const [menuTarget, setMenuTarget] = useState<CellMenuTarget<Row> | null>(null);
   const [scrolledX, setScrolledX] = useState(false);
-
-  const scrollElRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
   const clickedKeyRef = useRef<string | null>(null);
 
-  const visibleKeySet = useMemo(() => (visibleKeys ? new Set(visibleKeys) : null), [visibleKeys]);
-  const scopedRows = useMemo(
-    () => (visibleKeySet ? rawRows.filter((r) => visibleKeySet.has(rowKey(r))) : rawRows),
-    [rawRows, visibleKeySet, rowKey],
-  );
+  const scopedRows = useMemo(() => {
+    if (!props.visibleKeys) return rawRows;
+    const set = new Set(props.visibleKeys);
+    return rawRows.filter((r) => set.has(rowKey(r)));
+  }, [rawRows, props.visibleKeys, rowKey]);
 
-  const colMap = useMemo(() => new Map(columns.map((c) => [c.key, c])), [columns]);
-  const hasStateCol = useMemo(() => columns.some((c) => "state" in c && c.state), [columns]);
-  const columnDefs = useMemo(() => buildColumnDefs(columns, resizable), [columns, resizable]);
-
-  const sortingState = useMemo<SortingState>(
-    () => state.sorts.map((s) => ({ id: s.key, desc: s.dir === "desc" })),
-    [state.sorts],
+  const colMap = new Map(columns.map((c) => [c.key, c]));
+  const columnDefs = useMemo(
+    () => buildColumnDefs(columns, Boolean(props.resizable)),
+    [columns, props.resizable],
   );
-  const visibilityState = useMemo<VisibilityState>(() => {
-    const out: VisibilityState = {};
-    for (const k of state.hiddenColumns ?? []) out[k] = false;
-    return out;
-  }, [state.hiddenColumns]);
-  const pinningState = useMemo<ColumnPinningState>(() => {
-    const start: string[] = [];
-    for (const c of columns) {
-      if (c.lock) start.push(c.key);
-      else break;
-    }
-    return { start, end: [] };
-  }, [columns]);
-  const groupingState = useMemo<GroupingState>(() => state.grouping ?? [], [state.grouping]);
-  const sizingState = useMemo<ColumnSizingState>(
-    () => state.columnSizing ?? {},
-    [state.columnSizing],
-  );
+  const sizing = state.columnSizing ?? {};
+  const lockedKeys: string[] = [];
+  const lockLeft = new Map<string, number>();
+  for (let i = 0, acc = gutter ? 28 : 0; i < columns.length && columns[i]!.lock; i++) {
+    const key = columns[i]!.key;
+    lockedKeys.push(key);
+    lockLeft.set(key, acc);
+    acc += sizing[key] ?? 140;
+  }
+  const lastLockKey = lockedKeys.at(-1);
 
   const table = useTable({
     features: COLLECTION_FEATURES,
@@ -430,56 +663,43 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
     columnResizeMode: "onChange",
     globalFilterFn: (row) => matchesTableQuery(row.original, state.query, columns),
     state: {
-      sorting: sortingState,
+      sorting: state.sorts.map((s) => ({ id: s.key, desc: s.dir === "desc" })),
       globalFilter: state.query.trim() || undefined,
-      columnVisibility: visibilityState,
-      columnPinning: pinningState,
-      grouping: groupingState,
-      columnSizing: sizingState,
+      columnVisibility: Object.fromEntries((state.hiddenColumns ?? []).map((k) => [k, false])),
+      columnPinning: { start: lockedKeys, end: [] },
+      grouping: state.grouping ?? [],
+      columnSizing: sizing,
       cellSelection,
     },
     onCellSelectionChange: setCellSelection,
-    onColumnSizingChange: (updater) => {
-      const next = typeof updater === "function" ? updater(sizingState) : updater;
-      setTableState({ ...state, columnSizing: next });
-    },
+    onColumnSizingChange: (u) =>
+      setTableState({ ...state, columnSizing: typeof u === "function" ? u(sizing) : u }),
   });
 
   const shownRows = table.getRowModel().rows;
   const visibleLeafCols = table.getVisibleLeafColumns();
   const colCount = visibleLeafCols.length + (gutter ? 1 : 0);
+  const activeSel = cellSelection.at(-1);
+  const focusKey = activeSel
+    ? { rowId: activeSel.focusRowId, colKey: activeSel.focusColumnId }
+    : shownRows[0] && visibleLeafCols[0]
+      ? { rowId: shownRows[0].id, colKey: visibleLeafCols[0].id }
+      : null;
 
-  // Measure pinned column left offsets
-  const lockLeftMap = useMemo(() => {
-    const offsets = new Map<string, number>();
-    let acc = gutter ? 28 : 0;
-    for (const key of pinningState.start ?? []) {
-      offsets.set(key, acc);
-      acc += sizingState[key] ?? 140;
-    }
-    return offsets;
-  }, [pinningState.start, sizingState, gutter]);
-  const lastLockKey = pinningState.start?.at(-1);
-
-  // Virtualizer with pinned indices for focused, activeKey, and keep() rows
   const virtualize = shownRows.length >= VIRTUAL_THRESHOLD;
-  const pinnedIndices = useMemo(() => {
-    if (!virtualize) return undefined;
-    const out: number[] = [];
-    for (let i = 0; i < shownRows.length; i++) {
-      const r = shownRows[i]!;
-      if (
-        r.id === activeKey ||
-        r.id === focusedCell?.rowId ||
-        (!r.getIsGrouped() && keep?.(r.original))
-      ) {
-        out.push(i);
-      }
-    }
-    return out;
-  }, [virtualize, shownRows, activeKey, focusedCell?.rowId, keep]);
+  const pinnedIndices = virtualize
+    ? shownRows.reduce<number[]>((acc, r, i) => {
+        if (
+          r.id === activeKey ||
+          r.id === activeSel?.focusRowId ||
+          (!r.getIsGrouped() && props.keep?.(r.original))
+        )
+          acc.push(i);
+        return acc;
+      }, [])
+    : undefined;
 
-  const virtualizer = useCollectionVirtualizer({
+  const { virtualizer, indices, top, bottom } = useCollectionVirtualizer({
     count: shownRows.length,
     scrollElement: scrollEl,
     enabled: virtualize,
@@ -487,7 +707,6 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
     pinnedIndices,
   });
 
-  // Track horizontal scroll for pinned-column divider
   useEffect(() => {
     if (!scrollEl) return;
     const onScroll = () => setScrolledX(scrollEl.scrollLeft > 0);
@@ -496,13 +715,24 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
     return () => scrollEl.removeEventListener("scroll", onScroll);
   }, [scrollEl]);
 
-  // External activeKey / activeColumn arrival (N1: skip if triggered by clicking the row)
+  const selectCell = useCallback((rowId: string, colKey: string, extend = false) => {
+    setCellSelection((prev) =>
+      extend && prev.length
+        ? [{ ...prev.at(-1)!, focusRowId: rowId, focusColumnId: colKey }]
+        : [
+            {
+              anchorRowId: rowId,
+              anchorColumnId: colKey,
+              focusRowId: rowId,
+              focusColumnId: colKey,
+            },
+          ],
+    );
+  }, []);
+
   useEffect(() => {
     if (!activeKey) return;
-    if (clickedKeyRef.current === activeKey) {
-      clickedKeyRef.current = null;
-      return;
-    }
+    if (clickedKeyRef.current === activeKey) return void (clickedKeyRef.current = null);
     const rowIdx = shownRows.findIndex((r) => r.id === activeKey);
     if (rowIdx < 0) {
       onActiveHidden?.("Row is hidden by the current filter");
@@ -512,22 +742,18 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
       onActiveHidden?.(`Column ${activeColumn} is hidden`);
       return;
     }
-    if (virtualize) virtualizer.scrollToIndex(rowIdx, { align: "auto" });
-    requestAnimationFrame(() => {
-      const host = tbodyRef.current;
-      if (!host) return;
-      const tr = host.querySelector<HTMLElement>(`tr[data-key="${CSS.escape(activeKey)}"]`);
-      if (!tr) return;
-      land(tr);
-      if (activeColumn) {
-        const td = tr.querySelector<HTMLElement>(
-          `td[data-column-key="${CSS.escape(activeColumn)}"]`,
-        );
-        if (td) {
-          setFocusedCell({ rowId: activeKey, colKey: activeColumn });
+    scrollDom(tbodyRef.current, `tr[data-key="${CSS.escape(activeKey)}"]`, {
+      virtual: virtualize ? { virtualizer, index: rowIdx } : undefined,
+      pulse: true,
+      onFound: (tr) => {
+        const td = activeColumn
+          ? tr.querySelector<HTMLElement>(`td[data-column-key="${CSS.escape(activeColumn)}"]`)
+          : null;
+        if (td && activeColumn) {
+          selectCell(activeKey, activeColumn);
           focusQuiet(td);
         }
-      }
+      },
     });
   }, [
     activeKey,
@@ -537,229 +763,302 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
     virtualize,
     virtualizer,
     onActiveHidden,
+    selectCell,
   ]);
 
   const handleSortClick = (col: Column<Row>, shift: boolean) => {
     const existing = state.sorts.find((s) => s.key === col.key);
-    const nextDir: "asc" | "desc" = existing?.dir === "asc" ? "desc" : "asc";
-    const nextSorts = shift
-      ? existing
-        ? state.sorts.map((s) => (s.key === col.key ? { ...s, dir: nextDir } : s))
-        : [...state.sorts, { key: col.key, dir: "asc" as const }]
-      : [{ key: col.key, dir: nextDir }];
-    setTableState({ ...state, sorts: nextSorts });
+    const dir: "asc" | "desc" = existing?.dir === "asc" ? "desc" : "asc";
+    const sorts = !shift
+      ? [{ key: col.key, dir }]
+      : existing
+        ? state.sorts.map((s) => (s.key === col.key ? { ...s, dir } : s))
+        : [...state.sorts, { key: col.key, dir: "asc" as const }];
+    setTableState({ ...state, sorts });
     setSortStatus(
-      `Sorted by ${col.label}, ${nextDir === "asc" ? "ascending" : "descending"}, ${shownRows.length} rows`,
+      `Sorted by ${col.label}, ${dir === "asc" ? "ascending" : "descending"}, ${shownRows.length} rows`,
     );
   };
 
-  // Directional gridcell navigation
-  const moveFrom = useCallback(
-    (rowIdx: number, colIdx: number, dir: CellMove): boolean => {
-      const maxR = shownRows.length - 1;
-      const maxC = visibleLeafCols.length - 1;
-      if (maxR < 0 || maxC < 0) return false;
-      let nr = rowIdx;
-      let nc = colIdx;
-      if (dir === "up") nr = Math.max(0, rowIdx - 1);
-      else if (dir === "down") nr = Math.min(maxR, rowIdx + 1);
-      else if (dir === "left") {
-        if (colIdx > 0) nc = colIdx - 1;
-        else if (rowIdx > 0) {
-          nr = rowIdx - 1;
-          nc = maxC;
-        }
-      } else if (dir === "right") {
-        if (colIdx < maxC) nc = colIdx + 1;
-        else if (rowIdx < maxR) {
-          nr = rowIdx + 1;
-          nc = 0;
-        }
-      }
-      if (nr === rowIdx && nc === colIdx) return false;
-      const targetRow = shownRows[nr];
-      const targetCol = visibleLeafCols[nc];
-      if (!targetRow || !targetCol) return false;
-      setFocusedCell({ rowId: targetRow.id, colKey: targetCol.id });
-      setCellSelection([
-        {
-          anchorRowId: targetRow.id,
-          anchorColumnId: targetCol.id,
-          focusRowId: targetRow.id,
-          focusColumnId: targetCol.id,
-        },
-      ]);
-      if (virtualize) virtualizer.scrollToIndex(nr, { align: "auto" });
-      requestAnimationFrame(() => {
-        const td = tbodyRef.current?.querySelector<HTMLElement>(
-          `tr[data-key="${CSS.escape(targetRow.id)}"] td[data-column-key="${CSS.escape(targetCol.id)}"]`,
-        );
-        if (td) {
-          td.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-          focusQuiet(td);
-        }
-      });
-      return true;
-    },
-    [shownRows, visibleLeafCols, virtualize, virtualizer],
-  );
+  const openMenu = (anchor: HTMLTableCellElement, row: Row, col: Column<Row>) =>
+    setMenuTarget({
+      anchor,
+      column: col,
+      text: cellEdit?.read(row, col.key) ?? anchor.textContent ?? "",
+      editable: Boolean(cellEdit || ("state" in col && col.state)),
+    });
 
-  const focusedPos = useCallback(() => {
-    const active = document.activeElement;
+  const moveFrom = (rIdx: number, cIdx: number, dir: CellMove): boolean => {
+    if (!shownRows.length || !visibleLeafCols.length) return false;
+    const [nr, nc] = stepGrid(rIdx, cIdx, shownRows.length - 1, visibleLeafCols.length - 1, dir);
+    if (nr === rIdx && nc === cIdx) return false;
+    const tr = shownRows[nr];
+    const tc = visibleLeafCols[nc];
+    if (!tr || !tc) return false;
+    selectCell(tr.id, tc.id);
+    scrollDom(
+      tbodyRef.current,
+      `tr[data-key="${CSS.escape(tr.id)}"] td[data-column-key="${CSS.escape(tc.id)}"]`,
+      {
+        virtual: virtualize ? { virtualizer, index: nr } : undefined,
+        onFound: focusQuiet,
+      },
+    );
+    return true;
+  };
+
+  const focusedPos = () => {
+    const el = document.activeElement;
     const td =
-      active instanceof Element
-        ? active.closest<HTMLTableCellElement>("td[data-master-cell]")
-        : null;
+      el instanceof Element ? el.closest<HTMLTableCellElement>("td[data-master-cell]") : null;
     const tr = td?.closest<HTMLTableRowElement>("tr[data-key]");
     if (!td || !tr) return null;
-    const rowId = tr.getAttribute("data-key")!;
-    const colKey = td.getAttribute("data-column-key")!;
-    const rIdx = shownRows.findIndex((r) => r.id === rowId);
-    const cIdx = visibleLeafCols.findIndex((c) => c.id === colKey);
-    return rIdx >= 0 && cIdx >= 0 ? { td, rowId, colKey, rIdx, cIdx } : null;
-  }, [shownRows, visibleLeafCols]);
-
-  const enterEditOnTd = (td: HTMLTableCellElement) => {
-    const editor = td.querySelector<HTMLElement>(
-      "input, textarea, select, [data-cell-editor], button",
-    );
-    if (editor) {
-      editor.focus();
-      return true;
-    }
-    return false;
+    const rIdx = shownRows.findIndex((r) => r.id === tr.getAttribute("data-key"));
+    const cIdx = visibleLeafCols.findIndex((c) => c.id === td.getAttribute("data-column-key"));
+    return rIdx >= 0 && cIdx >= 0
+      ? { td, colKey: td.getAttribute("data-column-key")!, rIdx, cIdx }
+      : null;
   };
 
-  const gridKey = (
-    hotkey: Parameters<typeof useScopeKeys>[0][number]["hotkey"],
+  const gk = (
+    hotkey: Chord,
     keyLabel: string,
     run: (p: NonNullable<ReturnType<typeof focusedPos>>, e: globalThis.KeyboardEvent) => boolean,
-  ) => ({
-    hotkey,
-    label: keyLabel,
-    callback: (e: globalThis.KeyboardEvent) => {
+  ) =>
+    makeScopeKey(hotkey, keyLabel, (e) => {
       const p = focusedPos();
-      if (p && run(p, e)) e.preventDefault();
-    },
-    options: { preventDefault: false },
-  });
+      return Boolean(p && run(p, e));
+    });
 
   useScopeKeys(
     [
-      gridKey("ArrowUp", "Cell up", (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "up")),
-      gridKey(
-        "ArrowDown",
-        "Cell down",
-        (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "down"),
+      ...DIR_KEYS.map(([k, l, d]) =>
+        gk(k, l, (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, d)),
       ),
-      gridKey(
-        "ArrowLeft",
-        "Cell left",
-        (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "left"),
+      gk("Enter", "Edit or move down", (p, e) =>
+        e.target === p.td ? (enterEdit(p.td) || moveFrom(p.rIdx, p.cIdx, "down"), true) : false,
       ),
-      gridKey(
-        "ArrowRight",
-        "Cell right",
-        (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "right"),
-      ),
-      gridKey("Tab", "Next cell", (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "right")),
-      gridKey(
-        "Shift+Tab",
-        "Previous cell",
-        (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "left"),
-      ),
-      gridKey("Enter", "Edit or move down", (p, e) => {
-        if (e.target !== p.td) return false;
-        if (!enterEditOnTd(p.td)) moveFrom(p.rIdx, p.cIdx, "down");
-        return true;
-      }),
-      gridKey(
-        "Shift+Enter",
-        "Cell up",
-        (p, e) => e.target === p.td && moveFrom(p.rIdx, p.cIdx, "up"),
-      ),
-      gridKey("F2", "Edit cell", (p) => enterEditOnTd(p.td)),
-      gridKey("Shift+F10", "Cell menu", (p) => {
+      gk("F2", "Edit cell", (p) => enterEdit(p.td)),
+      gk("Shift+F10", "Cell menu", (p) => {
         const row = shownRows[p.rIdx];
         const col = colMap.get(p.colKey);
-        if (!row || !col || row.getIsGrouped()) return false;
-        setMenuTarget({
-          anchor: p.td,
-          row: row.original,
-          column: col,
-          text: cellEdit?.read(row.original, col.key) ?? p.td.textContent ?? "",
-          editable: Boolean(cellEdit || ("state" in col && col.state)),
-          revitIds: revit?.(row.original) ?? rowRevit(row.original, row.id),
-        });
-        return true;
+        return row && col && !row.getIsGrouped()
+          ? (openMenu(p.td, row.original, col), true)
+          : false;
       }),
     ],
     tbodyRef,
   );
 
-  const selectedCellsCount = useMemo(() => {
-    const last = cellSelection.at(-1);
-    if (!last) return 0;
-    const rA = shownRows.findIndex((r) => r.id === last.anchorRowId);
-    const rB = shownRows.findIndex((r) => r.id === last.focusRowId);
-    const cA = visibleLeafCols.findIndex((c) => c.id === last.anchorColumnId);
-    const cB = visibleLeafCols.findIndex((c) => c.id === last.focusColumnId);
-    if (rA < 0 || rB < 0 || cA < 0 || cB < 0) return 0;
-    return (Math.abs(rB - rA) + 1) * (Math.abs(cB - cA) + 1);
-  }, [cellSelection, shownRows, visibleLeafCols]);
+  const bounds = cellRange(
+    cellSelection,
+    shownRows.map((r) => r.id),
+    visibleLeafCols.map((c) => c.id),
+  );
+  const selectedCellsCount = bounds ? (bounds.r1 - bounds.r0 + 1) * (bounds.c1 - bounds.c0 + 1) : 0;
 
-  const commitFillDraft = () => {
-    if (fillDraft == null || !cellEdit) return;
-    const last = cellSelection.at(-1);
-    if (last) {
-      const rA = shownRows.findIndex((r) => r.id === last.anchorRowId);
-      const rB = shownRows.findIndex((r) => r.id === last.focusRowId);
-      const cA = visibleLeafCols.findIndex((c) => c.id === last.anchorColumnId);
-      const cB = visibleLeafCols.findIndex((c) => c.id === last.focusColumnId);
+  const commitFill = () => {
+    if (fillDraft != null && cellEdit && bounds) {
       const targets: { row: Row; column: string }[] = [];
-      for (let r = Math.min(rA, rB); r <= Math.max(rA, rB); r++) {
+      for (let r = bounds.r0; r <= bounds.r1; r++) {
         const row = shownRows[r];
         if (!row || row.getIsGrouped()) continue;
-        for (let c = Math.min(cA, cB); c <= Math.max(cA, cB); c++) {
-          const col = visibleLeafCols[c];
-          if (col) targets.push({ row: row.original, column: col.id });
-        }
+        for (let c = bounds.c0; c <= bounds.c1; c++)
+          if (visibleLeafCols[c])
+            targets.push({ row: row.original, column: visibleLeafCols[c]!.id });
       }
       if (targets.length) cellEdit.fill(targets, fillDraft);
     }
     setFillDraft(null);
   };
 
-  const virtualItems = virtualize ? virtualizer.getVirtualItems() : null;
-  const topSpacer = virtualItems?.length ? virtualItems[0]!.start : 0;
-  const bottomSpacer = virtualItems?.length
-    ? Math.max(0, virtualizer.getTotalSize() - virtualItems.at(-1)!.end)
-    : 0;
-  const renderedIndices = virtualItems
-    ? virtualItems.map((v) => v.index)
-    : shownRows.map((_, i) => i);
+  const renderTh = (header: Header<typeof COLLECTION_FEATURES, Row, unknown>) => {
+    const col = colMap.get(header.column.id);
+    const sortEntry = col ? state.sorts.find((s) => s.key === col.key) : undefined;
+    const SortIcon = sortEntry?.dir === "asc" ? ArrowUp : ArrowDown;
+    const hDef = header.column.columnDef.header;
+    const hLabel = col ? (col.header ?? col.label) : typeof hDef === "string" ? hDef : "";
+    return (
+      <th
+        key={header.id}
+        scope="col"
+        colSpan={header.colSpan > 1 ? header.colSpan : undefined}
+        data-column-key={col?.key}
+        data-lock={col?.lock ? "" : undefined}
+        data-lock-edge={col?.lock && col.key === lastLockKey ? "" : undefined}
+        data-surface="artifact"
+        aria-sort={sortEntry ? (sortEntry.dir === "asc" ? "ascending" : "descending") : undefined}
+        style={pinStyle(
+          Boolean(col?.lock),
+          col ? (lockLeft.get(col.key) ?? 0) : 0,
+          sizing[header.column.id],
+        )}
+        className={cn(TH_CLS, col?.right && "text-right", col?.width, col?.headerClassName)}
+      >
+        {!header.isPlaceholder &&
+          (col && isSortable(col) ? (
+            <button
+              type="button"
+              data-colhead-trigger=""
+              aria-description="Sortable"
+              title={col.title}
+              onClick={(e) => handleSortClick(col, e.shiftKey)}
+              className={cn(TH_BTN, col.right && "justify-end")}
+            >
+              <span className="truncate">{hLabel}</span>
+              {sortEntry && (
+                <span
+                  aria-hidden="true"
+                  className="inline-flex shrink-0 items-center gap-0.5 text-ink"
+                >
+                  <SortIcon className="size-3" />
+                  {state.sorts.length > 1 && (
+                    <sup className="face-mono">{state.sorts.indexOf(sortEntry) + 1}</sup>
+                  )}
+                </span>
+              )}
+            </button>
+          ) : (
+            <span
+              title={col?.title}
+              className={cn(
+                "flex h-full items-center truncate px-(--item-pad-x)",
+                col?.right && "justify-end",
+              )}
+            >
+              {hLabel}
+            </span>
+          ))}
+        {header.column.getCanResize() && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={`Resize ${col?.label ?? header.column.id}`}
+            onMouseDown={header.getResizeHandler()}
+            onTouchStart={header.getResizeHandler()}
+            className="absolute inset-y-0 right-0 w-1 cursor-col-resize hover:bg-line-2"
+          />
+        )}
+      </th>
+    );
+  };
 
-  const firstFocusKey =
-    focusedCell ??
-    (shownRows[0] && visibleLeafCols[0]
-      ? { rowId: shownRows[0].id, colKey: visibleLeafCols[0].id }
-      : null);
+  const renderRow = (rowIndex: number) => {
+    const row = shownRows[rowIndex]!;
+    if (row.getIsGrouped()) {
+      const gv = row.groupingValue;
+      const gLabel = typeof gv === "string" || typeof gv === "number" ? String(gv) : "";
+      return (
+        <tr key={row.id} data-index={rowIndex} data-surface="artifact">
+          <td colSpan={colCount} className="hairline-b p-0">
+            <SectionShelf
+              label={gLabel}
+              count={row.subRows.length}
+              expanded={row.getIsExpanded()}
+              onToggle={() => row.toggleExpanded()}
+            />
+          </td>
+        </tr>
+      );
+    }
+    const orig = row.original;
+    const gInfo = gutter?.(orig);
+    return (
+      <Row
+        key={row.id}
+        as="tr"
+        data-key={row.id}
+        data-index={rowIndex}
+        active={activeKey != null && row.id === activeKey}
+        damage={rowDamage(orig, columns)}
+        subject={props.subject?.(orig)}
+        revit={props.revit?.(orig) ?? rowRevit(orig, row.id)}
+        uniqueIds={rowUniqueIds(orig)}
+        className={props.rowClassName?.(orig)}
+        onClick={() => {
+          clickedKeyRef.current = row.id;
+          props.onRowClick?.(orig);
+        }}
+        onMouseEnter={() => props.onRowHover?.(orig)}
+        onMouseLeave={() => props.onRowHover?.(null)}
+      >
+        {Boolean(gutter) && (
+          <td
+            data-master-gutter=""
+            className="h-(--item-h) w-7 hairline-b-inset px-1 text-center face-mono t-small"
+            data-tone={gInfo?.tone}
+          >
+            {gInfo && (
+              <TooltipHint content={gInfo.title}>
+                <span>{gInfo.count}</span>
+              </TooltipHint>
+            )}
+          </td>
+        )}
+        {row.getVisibleCells().map((cell, colIndex) => {
+          const col = colMap.get(cell.column.id);
+          return col ? (
+            <GridCell
+              key={cell.id}
+              cellId={cell.id}
+              row={orig}
+              col={col}
+              focused={focusKey?.rowId === row.id && focusKey?.colKey === col.key}
+              selected={cell.getIsSelected()}
+              style={pinStyle(Boolean(col.lock), lockLeft.get(col.key) ?? 0, sizing[col.key])}
+              lockEdge={Boolean(col.lock && col.key === lastLockKey)}
+              moveCell={(dir) => moveFrom(rowIndex, colIndex, dir)}
+              onFocus={(e) => selectCell(row.id, col.key, e.shiftKey)}
+              onMenu={(el) => openMenu(el, orig, col)}
+              onType={(char) => {
+                if (selectedCellsCount > 1 && cellEdit) return setFillDraft(char);
+                const td = tbodyRef.current?.querySelector<HTMLTableCellElement>(
+                  `td[data-cell-id="${CSS.escape(cell.id)}"]`,
+                );
+                if (td) enterEdit(td);
+              }}
+            />
+          ) : null;
+        })}
+      </Row>
+    );
+  };
+
+  const renderReadout = (sel: CellSelectionState) => {
+    const last = sel.at(-1);
+    const col = last ? colMap.get(last.focusColumnId) : undefined;
+    const row = last ? shownRows.find((r) => r.id === last.focusRowId) : undefined;
+    if (!col || !row || row.getIsGrouped() || !("state" in col) || !col.state) return null;
+    const resolved = resolveStateProps(col.state(row.original));
+    const facts = cellFactsText(resolved);
+    return (
+      <div
+        data-surface="artifact"
+        className="flex h-(--item-h) items-center gap-2 hairline-t px-(--item-pad-x) t-small text-ink-2"
+      >
+        <span className="shrink-0 face-mono text-ink">{col.label}</span>
+        <span className="shrink-0 t-upper">
+          {col.word?.(row.original) ?? cellStateLabel(resolved)}
+        </span>
+        {Boolean(facts) && <span className="min-w-0 truncate">{facts}</span>}
+      </div>
+    );
+  };
+
+  const headerGroups = table.getHeaderGroups();
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
-      {workbench ? (
+      {Boolean(props.workbench) && (
         <div className="flex items-center justify-end gap-1 hairline-b px-(--item-pad-x) py-1">
           <QueryWorkbench columns={columns} state={state} onStateChange={setTableState} />
         </div>
-      ) : null}
+      )}
 
       <Scroll
-        ref={(node) => {
-          scrollElRef.current = node;
-          setScrollEl(node);
-        }}
+        ref={setScrollEl}
         axis="both"
-        maxHeight={maxHeight}
+        maxHeight={props.maxHeight}
         data-table-scroll=""
         data-scrolled-x={scrolledX ? "" : undefined}
         className="w-full"
@@ -770,288 +1069,49 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
           aria-label={label}
           aria-rowcount={shownRows.length}
           aria-colcount={colCount}
+          className="w-full border-separate border-spacing-0 table-fixed"
         >
-          {caption != null ? (
-            <caption className="px-(--item-pad-x) py-1 text-left role-titlebar">{caption}</caption>
-          ) : null}
-
+          {props.caption != null && (
+            <caption className="px-(--item-pad-x) py-1 text-left role-titlebar">
+              {props.caption}
+            </caption>
+          )}
           <thead>
-            {table.getHeaderGroups().map((hg) => (
+            {headerGroups.map((hg) => (
               <tr key={hg.id}>
-                {gutter && hg.depth === table.getHeaderGroups().length - 1 ? (
+                {Boolean(gutter && hg.depth === headerGroups.length - 1) && (
                   <th
                     scope="col"
                     data-master-gutter=""
                     data-surface="artifact"
                     className="h-(--item-h) w-7 hairline-b p-0"
                   />
-                ) : null}
-                {hg.headers.map((header) => {
-                  const col = colMap.get(header.column.id);
-                  const sortEntry = col ? state.sorts.find((s) => s.key === col.key) : undefined;
-                  const sortRank = sortEntry ? state.sorts.indexOf(sortEntry) + 1 : 0;
-                  const sortable = Boolean(col && (col.sort || ("state" in col && col.state)));
-                  const isLocked = Boolean(col?.lock);
-                  const isLockEdge = isLocked && col?.key === lastLockKey;
-                  const widthPx = sizingState[header.column.id];
-
-                  return (
-                    <th
-                      key={header.id}
-                      scope="col"
-                      colSpan={header.colSpan > 1 ? header.colSpan : undefined}
-                      data-column-key={col?.key}
-                      data-lock={isLocked ? "" : undefined}
-                      data-lock-edge={isLockEdge ? "" : undefined}
-                      data-surface="artifact"
-                      aria-sort={
-                        sortEntry
-                          ? sortEntry.dir === "asc"
-                            ? "ascending"
-                            : "descending"
-                          : undefined
-                      }
-                      style={{
-                        ...(isLocked && col
-                          ? { left: `${lockLeftMap.get(col.key) ?? 0}px` }
-                          : undefined),
-                        ...(widthPx ? { width: `${widthPx}px` } : undefined),
-                      }}
-                      className={cn(
-                        "relative h-(--item-h) hairline-b p-0 text-left role-colhead select-none",
-                        col?.right && "text-right",
-                        col?.width,
-                        col?.headerClassName,
-                      )}
-                    >
-                      {header.isPlaceholder ? null : sortable && col ? (
-                        <button
-                          type="button"
-                          data-colhead-trigger=""
-                          aria-description="Sortable"
-                          title={col.title}
-                          onClick={(e) => handleSortClick(col, e.shiftKey)}
-                          className={cn(
-                            "flex h-full min-h-(--item-h) w-full cursor-pointer items-center gap-1 px-(--item-pad-x) role-colhead outline-none",
-                            col.right && "justify-end",
-                          )}
-                        >
-                          <span className="truncate">{col.header ?? col.label}</span>
-                          {sortEntry ? (
-                            <span
-                              aria-hidden="true"
-                              className="inline-flex shrink-0 items-center gap-0.5 text-ink"
-                            >
-                              {sortEntry.dir === "asc" ? (
-                                <ArrowUp className="size-3" />
-                              ) : (
-                                <ArrowDown className="size-3" />
-                              )}
-                              {state.sorts.length > 1 ? (
-                                <sup className="face-mono">{sortRank}</sup>
-                              ) : null}
-                            </span>
-                          ) : null}
-                        </button>
-                      ) : (
-                        <span
-                          title={col?.title}
-                          className={cn(
-                            "flex h-full items-center px-(--item-pad-x) truncate",
-                            col?.right && "justify-end",
-                          )}
-                        >
-                          {col
-                            ? (col.header ?? col.label)
-                            : String(header.column.columnDef.header ?? "")}
-                        </span>
-                      )}
-
-                      {header.column.getCanResize() ? (
-                        <div
-                          role="separator"
-                          aria-orientation="vertical"
-                          aria-label={`Resize ${col?.label ?? header.column.id}`}
-                          onMouseDown={header.getResizeHandler()}
-                          onTouchStart={header.getResizeHandler()}
-                          className="absolute inset-y-0 right-0 w-1 cursor-col-resize hover:bg-line-2"
-                        />
-                      ) : null}
-                    </th>
-                  );
-                })}
+                )}
+                {hg.headers.map(renderTh)}
               </tr>
             ))}
           </thead>
-
           <tbody ref={tbodyRef}>
-            {topSpacer > 0 ? (
-              <tr data-master-spacer="" aria-hidden="true">
-                <td colSpan={colCount} style={{ height: `${topSpacer}px`, padding: 0 }} />
-              </tr>
-            ) : null}
-
-            {renderedIndices.map((rowIndex) => {
-              const row = shownRows[rowIndex]!;
-              if (row.getIsGrouped()) {
-                return (
-                  <tr key={row.id} data-index={rowIndex} data-surface="artifact">
-                    <td colSpan={colCount} className="h-(--item-h) hairline-b px-(--item-pad-x)">
-                      <button
-                        type="button"
-                        onClick={row.getToggleExpandedHandler()}
-                        className="flex items-center gap-1 t-small t-upper"
-                      >
-                        <ChevronRight
-                          aria-hidden="true"
-                          className={cn(
-                            "size-3 transition-transform",
-                            row.getIsExpanded() && "rotate-90",
-                          )}
-                        />
-                        <span>
-                          {typeof row.groupingValue === "string" ||
-                          typeof row.groupingValue === "number"
-                            ? String(row.groupingValue)
-                            : ""}
-                        </span>
-                        <span className="face-mono text-ink-mute">{row.subRows.length}</span>
-                      </button>
-                    </td>
-                  </tr>
-                );
-              }
-
-              const orig = row.original;
-              const dmg = rowDamage(orig, columns);
-              const gutterInfo = gutter?.(orig);
-              const revitIds = revit?.(orig) ?? rowRevit(orig, row.id);
-              const uniqueIds = rowUniqueIds(orig);
-              const isActive = activeKey != null && row.id === activeKey;
-
-              return (
-                <Row
-                  key={row.id}
-                  as="tr"
-                  data-key={row.id}
-                  data-index={rowIndex}
-                  active={isActive}
-                  damage={dmg}
-                  subject={subject?.(orig)}
-                  revit={revitIds}
-                  uniqueIds={uniqueIds}
-                  className={rowClassName?.(orig)}
-                  onClick={() => {
-                    clickedKeyRef.current = row.id;
-                    onRowClick?.(orig);
-                  }}
-                  onMouseEnter={() => onRowHover?.(orig)}
-                  onMouseLeave={() => onRowHover?.(null)}
-                >
-                  {gutter ? (
-                    <td
-                      data-master-gutter=""
-                      className="h-(--item-h) w-7 hairline-b-inset px-1 text-center face-mono t-small"
-                      data-tone={gutterInfo?.tone}
-                    >
-                      {gutterInfo ? (
-                        <TooltipHint content={gutterInfo.title}>
-                          <span>{gutterInfo.count}</span>
-                        </TooltipHint>
-                      ) : null}
-                    </td>
-                  ) : null}
-
-                  {row.getVisibleCells().map((cell, colIndex) => {
-                    const col = colMap.get(cell.column.id);
-                    if (!col) return null;
-                    const isFocused =
-                      firstFocusKey?.rowId === row.id && firstFocusKey?.colKey === col.key;
-                    const isSelected = cell.getIsSelected();
-                    const isLocked = Boolean(col.lock);
-                    const isLockEdge = isLocked && col.key === lastLockKey;
-
-                    return (
-                      <GridCell
-                        key={cell.id}
-                        cellId={cell.id}
-                        row={orig}
-                        col={col}
-                        isFocused={isFocused}
-                        isSelected={isSelected}
-                        isLocked={isLocked}
-                        isLockEdge={isLockEdge}
-                        lockLeft={lockLeftMap.get(col.key) ?? 0}
-                        widthPx={sizingState[col.key]}
-                        moveCell={(dir) => moveFrom(rowIndex, colIndex, dir)}
-                        onFocusCell={(e) => {
-                          setFocusedCell({ rowId: row.id, colKey: col.key });
-                          if (e.shiftKey && cellSelection.length) {
-                            const prev = cellSelection.at(-1)!;
-                            setCellSelection([
-                              { ...prev, focusRowId: row.id, focusColumnId: col.key },
-                            ]);
-                          } else {
-                            setCellSelection([
-                              {
-                                anchorRowId: row.id,
-                                anchorColumnId: col.key,
-                                focusRowId: row.id,
-                                focusColumnId: col.key,
-                              },
-                            ]);
-                          }
-                        }}
-                        onContextMenuCell={(el) =>
-                          setMenuTarget({
-                            anchor: el,
-                            row: orig,
-                            column: col,
-                            text: cellEdit?.read(orig, col.key) ?? el.textContent ?? "",
-                            editable: Boolean(cellEdit || ("state" in col && col.state)),
-                            revitIds,
-                          })
-                        }
-                        onStartType={(char) => {
-                          if (selectedCellsCount > 1 && cellEdit) {
-                            setFillDraft(char);
-                          } else {
-                            const td = tbodyRef.current?.querySelector<HTMLTableCellElement>(
-                              `td[data-cell-id="${CSS.escape(cell.id)}"]`,
-                            );
-                            if (td) enterEditOnTd(td);
-                          }
-                        }}
-                      />
-                    );
-                  })}
-                </Row>
-              );
-            })}
-
-            {bottomSpacer > 0 ? (
-              <tr data-master-spacer="" aria-hidden="true">
-                <td colSpan={colCount} style={{ height: `${bottomSpacer}px`, padding: 0 }} />
-              </tr>
-            ) : null}
+            <SpacerRow height={top} colSpan={colCount} />
+            {indices.map(renderRow)}
+            <SpacerRow height={bottom} colSpan={colCount} />
           </tbody>
         </table>
 
-        {reading === "failed" && shownRows.length === 0 ? (
-          <div role="status" className="px-(--item-pad-x) py-2" data-tone="caution">
-            <OutcomeLine kind="error" label={failure ?? "read failed"} />
-          </div>
-        ) : reading === "pending" && shownRows.length === 0 ? (
-          <div role="status" className="px-(--item-pad-x) py-2">
-            <OutcomeLine kind="busy" label="reading…" />
-          </div>
-        ) : shownRows.length === 0 && empty != null ? (
-          <div className="px-(--item-pad-x) py-3">{empty}</div>
-        ) : null}
+        <CollectionFeedback
+          reading={reading}
+          failure={failure}
+          total={scopedRows.length}
+          shown={shownRows.length}
+          empty={props.empty}
+          filteredLabel={state.query.trim() ? label : undefined}
+          onClearFilter={
+            state.query.trim() ? () => setTableState({ ...state, query: "" }) : undefined
+          }
+        />
       </Scroll>
 
-      {/* Range fill overlay when >1 cells selected */}
-      {fillDraft != null && cellEdit ? (
+      {fillDraft != null && cellEdit && (
         <div
           data-surface="artifact"
           className="flex items-center gap-2 hairline-t px-(--item-pad-x) py-1 t-small"
@@ -1062,51 +1122,24 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
             type="text"
             value={fillDraft}
             onChange={(e) => setFillDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitFillDraft();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setFillDraft(null);
-              }
-            }}
-            className="h-(--control-h) flex-1 rounded-control border border-line bg-line/20 px-(--control-pad-x) t-small text-ink"
+            onKeyDown={(e) =>
+              e.key === "Enter"
+                ? (e.preventDefault(), commitFill())
+                : e.key === "Escape" && (e.preventDefault(), setFillDraft(null))
+            }
+            className={cn(FIELD, "flex-1 px-(--control-pad-x)")}
           />
-          <Button kind="commit" label="Apply fill" onClick={commitFillDraft}>
+          <Button kind="commit" label="Apply fill" onClick={commitFill}>
             Fill
           </Button>
           <Button kind="quiet" icon={X} label="Cancel fill" onClick={() => setFillDraft(null)} />
         </div>
-      ) : null}
+      )}
 
-      {/* Focused StateCell readout bar (subscribed selectively via table.Subscribe) */}
-      {hasStateCol ? (
-        <table.Subscribe selector={(s) => s.cellSelection}>
-          {(sel) => {
-            const last = sel.at(-1);
-            if (!last) return null;
-            const col = colMap.get(last.focusColumnId);
-            const row = shownRows.find((r) => r.id === last.focusRowId);
-            if (!col || !row || row.getIsGrouped() || !("state" in col) || !col.state) return null;
-            const resolved = resolveStateProps(col.state(row.original));
-            const facts = cellFactsText(resolved);
-            const tag = col.word?.(row.original) ?? cellStateLabel(resolved);
-            return (
-              <div
-                data-surface="artifact"
-                className="flex h-(--item-h) items-center gap-2 hairline-t px-(--item-pad-x) t-small text-ink-2"
-              >
-                <span className="shrink-0 face-mono text-ink">{col.label}</span>
-                <span className="shrink-0 t-upper">{tag}</span>
-                {facts ? <span className="min-w-0 truncate">{facts}</span> : null}
-              </div>
-            );
-          }}
-        </table.Subscribe>
-      ) : null}
+      {columns.some((c) => "state" in c && c.state) && (
+        <table.Subscribe selector={(s) => s.cellSelection}>{renderReadout}</table.Subscribe>
+      )}
 
-      {/* Visually-hidden sort/status announcement region */}
       <span role="status" className="sr-only">
         {sortStatus}
       </span>
@@ -1114,23 +1147,11 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
       <CellContextMenu
         target={menuTarget}
         onClose={() => setMenuTarget(null)}
-        onCopy={(text) => {
-          void navigator.clipboard?.writeText(text);
-        }}
-        onEdit={
-          menuTarget?.editable
-            ? () => {
-                if (menuTarget) enterEditOnTd(menuTarget.anchor);
-              }
-            : undefined
-        }
+        onCopy={(t) => void navigator.clipboard?.writeText(t)}
+        onEdit={menuTarget?.editable ? () => menuTarget && enterEdit(menuTarget.anchor) : undefined}
         onFilterClause={
-          onStateChange || workbench
-            ? (clause) =>
-                setTableState({
-                  ...state,
-                  query: state.query.trim() ? `${state.query.trim()} ${clause}` : clause,
-                })
+          props.onStateChange || props.workbench
+            ? (clause) => setTableState({ ...state, query: appendQueryClause(state.query, clause) })
             : undefined
         }
         onSort={(key, dir) => setTableState({ ...state, sorts: [{ key, dir }] })}
@@ -1139,61 +1160,37 @@ export function Table<Row extends RowData, Data = readonly Row[]>(props: TablePr
   );
 }
 
-/* ── TableFrame (Optional Header Strip + QueryWorkbench + Table) ─────────────────────── */
-
 export function TableFrame<Row extends RowData, Data = readonly Row[]>({
   title,
   count,
   ...tableProps
-}: TableProps<Row, Data> & {
-  title?: ReactNode;
-  count?: number;
-}) {
-  const [internal, setInternal] = useState<TableState>(EMPTY_TABLE_STATE);
-  const state = tableProps.state ?? internal;
-  const setState = tableProps.onStateChange ?? setInternal;
-  const [draft, setDraft] = useState(state.query);
-  const [, startTransition] = useTransition();
-
-  useLayoutEffect(() => {
-    setDraft(state.query);
-  }, [state.query]);
+}: TableProps<Row, Data> & { title?: ReactNode; count?: number }) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const [state, setState] = useTableState(tableProps.state, tableProps.onStateChange);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const draft = useTransitionDraft(state.query, (query) =>
+    setState({ ...stateRef.current, query }),
+  );
 
   return (
-    <div data-surface="artifact" className="flex min-h-0 min-w-0 flex-col">
+    <div ref={frameRef} data-surface="artifact" className="flex min-h-0 min-w-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 hairline-b px-(--item-pad-x) py-1">
-        {title != null ? <span className="role-titlebar">{title}</span> : null}
-        {count !== undefined ? (
-          <span className="t-small face-mono text-ink-mute">{count}</span>
-        ) : null}
-        <div
-          data-control-frame=""
-          className="ml-auto flex h-(--control-h) min-w-36 max-w-64 flex-1 items-center gap-1 rounded-control border border-line bg-line/20 px-(--control-pad-x)"
-        >
-          <Search aria-hidden="true" className="size-3 shrink-0 text-ink-mute" />
-          <input
-            type="search"
-            value={draft}
-            aria-label={`Search ${tableProps.label}`}
-            placeholder={`Filter ${tableProps.label.toLowerCase()}…`}
-            onChange={(e) => {
-              const q = e.target.value;
-              setDraft(q);
-              startTransition(() => setState({ ...state, query: q }));
-            }}
-            className="min-w-0 flex-1 bg-transparent t-small text-ink placeholder:text-ink-2 outline-none"
-          />
-          {draft ? (
-            <Button
-              icon={X}
-              label="Clear filter"
-              onClick={() => {
-                setDraft("");
-                setState({ ...state, query: "" });
-              }}
-            />
-          ) : null}
-        </div>
+        {title != null && <span className="role-titlebar">{title}</span>}
+        {count !== undefined && <span className="t-small face-mono text-ink-mute">{count}</span>}
+        <SearchBox
+          value={draft.draft}
+          onChange={draft.set}
+          onClear={() => {
+            draft.reset("");
+            setState({ ...state, query: "" });
+          }}
+          ariaLabel={`Search ${tableProps.label}`}
+          placeholder={`Filter ${tableProps.label.toLowerCase()}…`}
+          clearLabel="Clear filter"
+          region={() => frameRef.current}
+          className="ml-auto min-w-36 max-w-64"
+        />
         <QueryWorkbench columns={tableProps.columns} state={state} onStateChange={setState} />
       </div>
       <Table {...tableProps} state={state} onStateChange={setState} workbench={false} />

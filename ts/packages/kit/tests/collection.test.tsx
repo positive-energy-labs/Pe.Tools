@@ -286,4 +286,90 @@ describe("Table & TableFrame", () => {
     expect(host.textContent).toContain("Schedule");
     expect(host.textContent).toContain("View");
   });
+
+  it("renders grouped column headers cleanly without leaking function text", () => {
+    const groupedCols: Column<Row>[] = [
+      { key: "name", label: "Name", group: "Identity", cell: (r) => <ReadCell value={r.name} /> },
+      { key: "flow", label: "Flow", group: "Identity", cell: (r) => <ReadCell value={r.flow} /> },
+    ];
+    const host = mount(
+      <Table label="Grouped" rows={rows} columns={groupedCols} rowKey={(r) => r.id} />,
+    );
+    const theadText = host.querySelector("thead")?.textContent ?? "";
+    expect(theadText).toContain("Identity");
+    expect(theadText).not.toContain("=>");
+  });
+
+  it("focuses search input on global '/' shortcut in TableFrame and ListView", () => {
+    const host = mount(
+      <TableFrame
+        title="Schedule"
+        count={rows.length}
+        label="Fans"
+        rows={rows}
+        columns={columns}
+        rowKey={(r) => r.id}
+      />,
+    );
+    const input = host.querySelector<HTMLInputElement>("input[type='search']")!;
+    expect(document.activeElement).not.toBe(input);
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("filters to empty with clear-search recovery in ListView and collapses sticky sections", () => {
+    interface Item {
+      id: string;
+      name: string;
+      group: string;
+    }
+    const items: Item[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `k${i}`,
+      name: `Unit ${i}`,
+      group: i < 4 ? "North" : "South",
+    }));
+    function Box() {
+      const list = useList({
+        items,
+        keyOf: (i) => i.id,
+        search: (i) => ({ text: [i.name, i.group] }),
+        groups: { of: (i) => i.group, order: ["North", "South"], collapsible: ["North", "South"] },
+      });
+      return (
+        <ListView
+          aria-label="units"
+          list={list}
+          empty={{ message: "Empty", exit: "Add one" }}
+          row={(i) => ({ label: i.name })}
+        />
+      );
+    }
+    const host = mount(<Box />);
+    const heads = host.querySelectorAll<HTMLButtonElement>("[data-list-section-head]");
+    expect(heads).toHaveLength(2);
+    expect(host.querySelectorAll("[data-slot='row']")).toHaveLength(8);
+
+    // Collapse North section
+    act(() => heads[0]!.click());
+    expect(host.querySelectorAll("[data-slot='row']")).toHaveLength(4);
+
+    // Filter to nothing shows Clear search recovery button
+    const input = host.querySelector<HTMLInputElement>("input[type='search']")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "zzzz-nonexistent",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("No matching units");
+    const clearBtn = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Clear search"),
+    );
+    expect(clearBtn).toBeDefined();
+    act(() => clearBtn!.click());
+    expect(host.querySelectorAll("[data-slot='row']")).toHaveLength(4);
+  });
 });
