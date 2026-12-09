@@ -804,12 +804,42 @@ importers:
 
   packages/ui:
     dependencies:
+      '@codemirror/autocomplete':
+        specifier: 'catalog:'
+        version: 6.20.4
+      '@codemirror/commands':
+        specifier: 'catalog:'
+        version: 6.11.2
+      '@codemirror/lang-json':
+        specifier: 'catalog:'
+        version: 6.0.2
+      '@codemirror/language':
+        specifier: 'catalog:'
+        version: 6.13.1
+      '@codemirror/lint':
+        specifier: 'catalog:'
+        version: 6.9.8
+      '@codemirror/state':
+        specifier: 'catalog:'
+        version: 6.7.6
+      '@codemirror/view':
+        specifier: 'catalog:'
+        version: 6.44.2
+      '@lezer/common':
+        specifier: 'catalog:'
+        version: 1.5.7
+      '@lezer/highlight':
+        specifier: 'catalog:'
+        version: 1.2.5
       '@tanstack/react-hotkeys':
         specifier: 'catalog:'
         version: 0.10.0(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       '@tanstack/react-virtual':
         specifier: 'catalog:'
         version: 3.14.22(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
+      ajv:
+        specifier: 'catalog:'
+        version: 8.20.0
       react:
         specifier: ^19.2.0
         version: 19.2.7
@@ -817,6 +847,9 @@ importers:
         specifier: ^19.2.0
         version: 19.2.7(@types/react@19.2.17)(react@19.2.7)
     devDependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../host-contracts
       '@tailwindcss/vite':
         specifier: ^4.1.18
         version: 4.3.1(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
