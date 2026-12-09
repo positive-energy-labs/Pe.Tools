@@ -350,6 +350,8 @@ function hostRouteAxes(
     "places.put": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "homes.get": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
     "homes.put": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
+    "aperture.get": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
+    "aperture.put": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "machine.bootstrap": axes("Session", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     // /call refuses raw mutations. Reads can retain
     // captures and execute scripts, including transactional previews; budget conservatively.

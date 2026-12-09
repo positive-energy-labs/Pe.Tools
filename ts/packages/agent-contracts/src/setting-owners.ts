@@ -1,6 +1,7 @@
 import { schemaOf, type Domain, type Placement, type SheetBinding } from "./slots/sheet.ts";
 import { type SettingTier } from "./tiered-setting.ts";
 import { pageKeySchema } from "./contribution.ts";
+import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 export { settingLayer } from "./slots/sheet.ts";
 
 export const NO_SHARED_ROOT =
@@ -66,6 +67,19 @@ export const platformSettingOwners = {
           path: ["ribbon"],
           tiers: ["firm", "project", "user"],
         },
+      },
+    ]),
+  },
+  // The Aperture gateway URL: a firm default a person may override (ADR 0068 Aperture lane).
+  aperture: {
+    bindings: [],
+    ...settingOwner([
+      {
+        name: "aperture.gateway",
+        label: "Aperture gateway",
+        default: null,
+        domain: { kind: "text", shape: apertureGatewaySchema },
+        home: { at: "setting", owner: "aperture", path: ["gateway"], tiers: ["firm", "user"] },
       },
     ]),
   },

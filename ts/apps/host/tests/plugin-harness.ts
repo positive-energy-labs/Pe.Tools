@@ -54,6 +54,7 @@ export function createMockPluginServer(
     requestShutdown: () => {
       shutdownRequested += 1;
     },
+    providerInstances: fakeProviderInstances(),
   };
 
   const t3Wss = new WebSocketServer({ noServer: true });
@@ -113,5 +114,24 @@ export function createMockPluginServer(
       for (const cb of listeningCbs) cb({ host: "127.0.0.1", port });
     },
     closeAll,
+  };
+}
+
+/** T3's provider-instance seam in memory: upsert and remove by id, like `updateProviderInstance`. */
+export function fakeProviderInstances(initial: Record<string, unknown> = {}) {
+  const instances = structuredClone(initial);
+  return {
+    instances,
+    read: async () => structuredClone(instances),
+    apply: async (mutations: readonly unknown[]) => {
+      for (const mutation of mutations as {
+        operation: string;
+        instanceId: string;
+        instance?: unknown;
+      }[])
+        if (mutation.operation === "remove") delete instances[mutation.instanceId];
+        else instances[mutation.instanceId] = structuredClone(mutation.instance);
+      return structuredClone(instances);
+    },
   };
 }
