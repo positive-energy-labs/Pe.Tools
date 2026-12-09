@@ -326,3 +326,32 @@ test("start-up refresh re-reads the saved gateway across retries and does not un
   expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "messages"));
   expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "responses"));
 });
+
+test("a 302 redirect to another origin is refused 502 with no write and only one request", async () => {
+  const redirectGateway = "https://redirect-check.example.ts.net";
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const before = { instances: await t3.read(), file: readTier("user", "aperture", null).sha256 };
+  const calls: string[] = [];
+  const redirecting: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === `${redirectGateway}/v1/models`) {
+      if (init?.redirect !== "manual") {
+        return redirecting("https://other-origin.example/v1/models", init);
+      }
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://other-origin.example/v1/models" },
+      });
+    }
+    return new Response(JSON.stringify(listing), { status: 200 });
+  };
+  expect(await saveApertureGateway({ gateway: redirectGateway }, redirecting)).toMatchObject({
+    refused: true,
+    status: 502,
+  });
+  expect(calls).toEqual([`${redirectGateway}/v1/models`]);
+  expect(await t3.read()).toEqual(before.instances);
+  expect(readTier("user", "aperture", null).sha256).toBe(before.file);
+});
