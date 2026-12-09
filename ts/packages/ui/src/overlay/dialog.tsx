@@ -29,7 +29,7 @@ export function Dialog(p: {
         if (import.meta.env.DEV && d?.parentElement?.closest("[popover]"))
           throw new Error(`Dialog #${p.id} renders inside a [popover]; declare it at pane level.`);
       }}
-      className="m-auto text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-modal) grid-cols-1 gap-gutter p-gutter max-w-lg overflow-x-hidden overscroll-contain open:grid backdrop:overscroll-contain"
+      className="m-auto text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-modal) grid-cols-1 gap-gutter p-gutter max-w-128 overflow-x-hidden overscroll-contain open:grid backdrop:overscroll-contain"
       onBeforeToggle={(e) => e.newState === "open" && survivor()?.focus()}
       onClose={(e) => p.onClose?.(e.currentTarget.returnValue)}
     >
