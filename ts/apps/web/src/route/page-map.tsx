@@ -25,7 +25,7 @@ export function PageMap({
 }) {
   return (
     <div
-      className="dl-page-map"
+      className="relative min-w-0 w-[min(100%,36rem,calc(22rem*var(--map-aspect,1)))] [--rail-h:var(--item-h)] [&_[data-slot=pane-title]]:text-[length:var(--type-small-size)] [&_[data-slot=pane-title]]:leading-(--type-small-line-height) [&_[data-slot=pane-rail-title]]:text-[length:var(--type-small-size)] [&_[data-slot=pane-rail-title]]:leading-(--type-small-line-height) [&>[data-slot=button-host]>[data-map-region]]:absolute [&>[data-slot=button-host]>[data-map-region]]:min-h-0 [&>[data-slot=button-host]>[data-map-region]]:items-start [&>[data-slot=button-host]>[data-map-region]]:justify-start [&>[data-slot=button-host]>[data-map-region]]:overflow-hidden [&>[data-slot=button-host]>[data-map-region]]:rounded-none [&>[data-slot=button-host]>[data-map-region]]:p-0 [&>[data-slot=button-host]>[data-map-region]]:text-left [&>[data-slot=button-host]>[data-map-region]]:whitespace-normal [&>[data-slot=button-host]>[data-map-rail]]:items-center [&>[data-slot=button-host]>[data-map-rail]]:justify-center [&>[data-slot=button-host]>[data-map-rail=vertical]>span[data-slot=pane-rail-title]]:hidden [&>[data-slot=button-host]>[data-map-region]>span]:block [&>[data-slot=button-host]>[data-map-region]>span]:truncate"
       role="group"
       aria-label="Page regions"
       data-page-map=""

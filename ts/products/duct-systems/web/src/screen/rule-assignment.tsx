@@ -26,7 +26,8 @@ export function RuleAssignment({ family, work }: { family: string; work: RuleWor
     <span className="min-w-0">
       <select
         aria-label={`price ${family} as`}
-        className="dl-control t-small max-w-full"
+        data-control-frame=""
+        className="min-h-(--control-h) max-w-full rounded-control border border-line bg-line/20 t-small transition-colors disabled:bg-transparent"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
         value={cell.edit?.value.rule ?? ""}

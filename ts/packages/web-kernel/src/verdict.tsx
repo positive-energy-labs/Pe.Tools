@@ -6,6 +6,7 @@ import type { ComponentProps } from "react";
 import { Check, Undo2, X } from "lucide-react";
 
 import "@pe/kit/lang/lang.css";
+import { cn } from "@pe/kit/lib/utils";
 
 export type VerdictKind = "take" | "unsuggest" | "clear" | "undo";
 
@@ -21,8 +22,13 @@ export function Verdict({
   return (
     <button
       type={type ?? "button"}
-      className="dl-verdict"
+      data-slot="verdict"
       data-kind={kind}
+      data-tone={kind === "take" ? "pea" : kind === "clear" ? "caution" : undefined}
+      className={cn(
+        "inline-flex h-(--item-h) cursor-pointer items-center justify-center gap-[3px] whitespace-nowrap border-0 bg-transparent px-1.5 t-small font-medium disabled:cursor-progress disabled:text-ink-2 [&>svg]:size-3 [&>svg]:shrink-0",
+        kind !== "take" && kind !== "clear" && "text-ink",
+      )}
       aria-label={children == null ? kind : undefined}
       {...props}
     >

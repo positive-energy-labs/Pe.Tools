@@ -58,9 +58,9 @@
 }
 
 @utility cell-key-values {
-  & .dl-cell,
-  & .dl-sq,
-  & .dl-cite {
+  & [data-slot="cell"],
+  & [data-slot="cell-sq"],
+  & [data-slot="cell-cite"] {
     font-family: var(--font-mono);
     font-size-adjust: var(--mono-adjust);
     font-weight: var(--weight-mono);

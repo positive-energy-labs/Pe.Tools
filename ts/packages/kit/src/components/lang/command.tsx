@@ -1,9 +1,3 @@
-/**
- * The one command list: a search field over grouped rows, on `cmdk`. Who owns the query picks the
- * mode. Pass `query` + `onQueryChange` and the caller ranks and caps each group itself (One Find's
- * Commands, Views, Families, Elements); omit them and `cmdk` filters the given rows by label value
- * and `keywords` (the simple picker). Arrows move the cursor, Enter picks, Escape calls `onEscape`.
- */
 import { Command as Cmdk } from "cmdk";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -32,56 +26,52 @@ type RowFace = Pick<
 >;
 
 export type CommandItem = RowFace & {
-  /** Unique across all groups: the cursor and the pick key on it. */
   value: string;
-  /** Extra words the built-in filter matches (ignored when the caller ranks). */
   keywords?: readonly string[];
-  /** Non-selectable informational row (never cursored or picked, so embedded buttons stay live). */
   note?: boolean;
 };
 
 export interface CommandGroup<T extends CommandItem = CommandItem> {
   key: string;
-  /** Blank draws a plain separator. */
   label: string;
-  /** Pass `false` to omit the ranked count beside the group head. */
   count?: false;
   items: readonly T[];
 }
 
 export interface CommandProps<T extends CommandItem> {
-  /** Names the list for assistive tech. */
   label: string;
   placeholder?: string;
   groups: readonly CommandGroup<T>[];
   onPick: (item: T) => void;
-  /** Escape: the host dismisses and returns focus where it came from. */
   onEscape?: () => void;
-  /** Tab inside the command list; return true when handled. */
   onTab?: (back: boolean) => boolean | void;
-  /** Fires whenever the active pickable row changes (e.g. hover/preview sync). */
   onActiveChange?: (item: T | null) => void;
-  /** What an empty list says; pass a labelled `EmptyState` or text. */
   empty: ReactNode;
-  /** Caller-owned query: rows arrive ranked and capped, and the list does not filter. */
   query?: string;
   onQueryChange?: (query: string) => void;
-  /** Initial search text in filtered mode (e.g. a printable key that opened a cell editor). */
   initialQuery?: string;
-  /** False hides the search field for short menus; arrows/Enter/Escape still work on the list. */
   searchable?: boolean;
-  /** Focus the search field (or list when unsearchable) on mount. */
   autoFocus?: boolean;
-  /** External input/textarea that keeps focus and forwards Arrow/Enter/Escape/Tab keys. */
   owner?: HTMLElement | null;
-  /** Override the scroll region max-height. */
   maxHeight?: string;
-  /** Optional chrome above or below the scrollable list. */
   header?: ReactNode;
   footer?: ReactNode;
-  /** Optional explanation line for the currently active row. */
   detail?: (item: T) => ReactNode;
 }
+
+const rowPropsOf = (item: CommandItem): RowFace => ({
+  lead: item.lead,
+  label: item.label,
+  aside: item.aside,
+  sub: item.sub,
+  lines: item.lines,
+  meta: item.meta,
+  actions: item.actions,
+  persistentActions: item.persistentActions,
+  title: item.title,
+  revit: item.revit,
+  uniqueIds: item.uniqueIds,
+});
 
 export function Command<T extends CommandItem>({
   label,
@@ -129,7 +119,7 @@ export function Command<T extends CommandItem>({
     else rootRef.current?.focus({ preventScroll: true });
   }, [autoFocus, owner, searchable]);
 
-  // External input/textarea owns typing and forwards list navigation keys here.
+  // External input/textarea owns typing, forwards navigation keys, and mirrors aria-activedescendant.
   useEffect(() => {
     if (!owner) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -151,23 +141,16 @@ export function Command<T extends CommandItem>({
       } else if (event.key === "Escape" && latest.current.onEscape) {
         event.preventDefault();
         latest.current.onEscape();
-      } else if (event.key === "Tab" && latest.current.onTab) {
-        if (latest.current.onTab(event.shiftKey)) event.preventDefault();
+      } else if (event.key === "Tab" && latest.current.onTab?.(event.shiftKey)) {
+        event.preventDefault();
       }
     };
     owner.addEventListener("keydown", onKeyDown);
-    return () => owner.removeEventListener("keydown", onKeyDown);
-  }, [owner]);
 
-  // The owner is the combobox the person types in, so it carries the listbox link that `cmdk`'s own
-  // input would: mirror the list's id and active option onto it while an option is active, and
-  // clear both when none is or the list goes away.
-  useEffect(() => {
     const list = rootRef.current?.querySelector("[cmdk-list]");
-    if (!owner || !list) return;
     const mirror = () => {
-      const activeId = list.getAttribute("aria-activedescendant");
-      if (activeId) {
+      const activeId = list?.getAttribute("aria-activedescendant");
+      if (list && activeId) {
         owner.setAttribute("aria-controls", list.id);
         owner.setAttribute("aria-activedescendant", activeId);
       } else {
@@ -176,10 +159,12 @@ export function Command<T extends CommandItem>({
       }
     };
     mirror();
-    const watch = new MutationObserver(mirror);
-    watch.observe(list, { attributes: true, attributeFilter: ["aria-activedescendant", "id"] });
+    const watch = list ? new MutationObserver(mirror) : null;
+    if (list)
+      watch?.observe(list, { attributes: true, attributeFilter: ["aria-activedescendant", "id"] });
     return () => {
-      watch.disconnect();
+      owner.removeEventListener("keydown", onKeyDown);
+      watch?.disconnect();
       owner.removeAttribute("aria-controls");
       owner.removeAttribute("aria-activedescendant");
     };
@@ -202,11 +187,9 @@ export function Command<T extends CommandItem>({
           event.preventDefault();
           event.stopPropagation();
           onEscape();
-        } else if (event.key === "Tab" && onTab) {
-          if (onTab(event.shiftKey)) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
+        } else if (event.key === "Tab" && onTab?.(event.shiftKey)) {
+          event.preventDefault();
+          event.stopPropagation();
         }
       }}
     >
@@ -214,7 +197,8 @@ export function Command<T extends CommandItem>({
       {searchable && !owner && (
         <Cmdk.Input
           ref={inputRef}
-          className={`${inputRecipe()} dl-control`}
+          data-control-frame=""
+          className={inputRecipe()}
           placeholder={placeholder}
           {...(ranked
             ? { value: query ?? "", onValueChange: onQueryChange }
@@ -223,7 +207,6 @@ export function Command<T extends CommandItem>({
               : {})}
         />
       )}
-      {/* `Scroll` owns overflow (kit census N8); cmdk scrolls the cursor into view through it. */}
       <Scroll maxHeight={maxHeight}>
         <Cmdk.List label={label}>
           <Cmdk.Empty>{empty}</Cmdk.Empty>
@@ -232,7 +215,6 @@ export function Command<T extends CommandItem>({
               <Cmdk.Group
                 key={group.key}
                 value={group.key}
-                // The filter hides rows the caller cannot count; only ranked groups say a count.
                 heading={
                   <RowGroupHead
                     label={group.label}
@@ -242,20 +224,7 @@ export function Command<T extends CommandItem>({
               >
                 {group.items.map((item) =>
                   item.note ? (
-                    <Row
-                      key={item.value}
-                      lead={item.lead}
-                      label={item.label}
-                      aside={item.aside}
-                      sub={item.sub}
-                      lines={item.lines}
-                      meta={item.meta}
-                      actions={item.actions}
-                      persistentActions={item.persistentActions}
-                      title={item.title}
-                      revit={item.revit}
-                      uniqueIds={item.uniqueIds}
-                    />
+                    <Row key={item.value} {...rowPropsOf(item)} />
                   ) : (
                     <Cmdk.Item
                       key={item.value}
@@ -269,20 +238,10 @@ export function Command<T extends CommandItem>({
                       onSelect={() => onPick(item)}
                     >
                       <Row
-                        lead={item.lead}
-                        label={item.label}
-                        aside={item.aside}
-                        sub={item.sub}
-                        lines={item.lines}
-                        meta={item.meta}
+                        {...rowPropsOf(item)}
                         refusal={item.refusal}
                         selected={item.selected}
                         active={item.active}
-                        actions={item.actions}
-                        persistentActions={item.persistentActions}
-                        title={item.title}
-                        revit={item.revit}
-                        uniqueIds={item.uniqueIds}
                         cursor={item.value === active}
                       />
                     </Cmdk.Item>

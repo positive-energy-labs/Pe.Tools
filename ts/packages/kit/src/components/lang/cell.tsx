@@ -21,23 +21,32 @@ import {
 import { useScopeKeys } from "../../keys";
 import { tv } from "../../lib/tv";
 
-import "./cell.css";
+import { cn } from "../../lib/utils";
 import "./lang.css";
 
 const stateCellRecipe = tv({
   slots: {
-    base: "dl-cell",
-    line: "dl-cell-line",
-    input: "dl-cell-input",
-    unsettled: "dl-sq",
-    refusal: "dl-refuse",
-    acts: "dl-acts",
-    ghost: "dl-ghost",
-    foot: "dl-foot",
-    citation: "dl-cite",
+    base: "relative inline-block px-(--item-pad-x) py-px [background:var(--dl-cell-fill,transparent)] [box-shadow:var(--dl-cell-ring,none)] [color:var(--dl-cell-ink,inherit)] [font-style:var(--dl-cell-italic,normal)] data-[body=locked]:[--dl-cell-fill:color-mix(in_srgb,var(--pe-ink)_6%,var(--pe-on))] data-[body=locked]:[--dl-cell-ink:var(--pe-ink-mute)] data-[body=locked]:[--dl-cell-italic:italic] data-[body=locked]:[--dl-cell-ring:none] data-[body=locked]:before:content-none data-[body=locked]:after:content-none data-[never]:[--dl-cell-ink:var(--pe-ink-mute)] data-[unsaved]:[--dl-cell-square:var(--pe-caution)] data-[unsaved]:pl-(--item-mark-pad-x) data-[unsaved]:font-bold data-[unsaved=pea]:[--dl-cell-square:var(--pe-pea-ink)] data-[unsaved=pea]:[font-weight:inherit] data-[unsaved]:before:absolute data-[unsaved]:before:bottom-0.5 data-[unsaved]:before:left-0.5 data-[unsaved]:before:size-[5px] data-[unsaved]:before:bg-(--dl-cell-square) data-[unsaved]:before:content-[''] data-[locate]:cursor-pointer aria-busy:cursor-progress data-[unit]:flex data-[unit]:min-w-[3.25rem] data-[unit]:items-center data-[unit]:gap-[3px] [&[data-unit]:not([data-body])]:[--dl-cell-ring:inset_0_0_0_1px_var(--pe-line-2)] [&[data-seam]:not(:has(:focus-visible))]:[--dl-cell-ring:none] [&[data-seam]:not(:has(:focus-visible))]:outline-1 [&[data-seam]:not(:has(:focus-visible))]:outline-dashed [&[data-seam]:not(:has(:focus-visible))]:outline-line-2 [&[data-seam]:not(:has(:focus-visible))]:-outline-offset-1 [&[data-locate]_[data-slot=cell-input]]:cursor-text [&[data-unit]>[data-slot=cell-input]]:min-w-[1.5ch] [&[data-unit]>[data-slot=cell-input]]:w-auto [&[data-unit]>[data-slot=cell-input]]:flex-1 [&[data-unit]>[data-slot=cell-input]]:text-right",
+    line: "inline-flex flex-wrap items-baseline gap-1.5",
+    input:
+      "size-full min-w-0 border-0 bg-transparent p-0 text-inherit [font:inherit] [font-style:inherit] [font-weight:inherit] [line-height:inherit] [text-align:inherit] placeholder:italic placeholder:text-ink-mute data-[empty]:placeholder:not-italic data-[empty]:placeholder:text-inherit data-[empty]:placeholder:opacity-100",
+    unsettled:
+      "underline decoration-wavy decoration-1 underline-offset-[3px] data-[state=drift]:decoration-[var(--pe-alarm)] data-[state=stale]:decoration-[var(--pe-caution)] data-[state=unverified]:decoration-[var(--pe-ink-mute)]",
+    refusal:
+      "inline-flex max-w-[36ch] cursor-pointer items-center overflow-hidden whitespace-nowrap text-ellipsis border-0 border-l-2 border-caution bg-[color-mix(in_srgb,var(--pe-caution)_12%,var(--pe-on))] px-[5px] t-small face-mono italic",
+    acts: "absolute inset-y-px right-px z-[4] hidden items-center bg-[var(--dl-cell-fill,var(--pe-on))] [&>[data-slot=verdict]]:h-full [&>[data-slot=verdict]]:w-[calc(var(--item-h)-2px)] [&>[data-slot=verdict]]:p-0",
+    ghost: "t-small face-mono whitespace-nowrap line-through decoration-1",
+    foot: "mt-px block overflow-hidden whitespace-nowrap text-ellipsis t-small face-mono not-italic tracking-[0.02em] text-ink-2",
+    citation: "underline decoration-solid decoration-line-2 decoration-1 underline-offset-2",
   },
   variants: {
-    size: { card: {}, row: {} },
+    size: {
+      card: {},
+      row: {
+        base: "block size-full min-h-(--item-h) overflow-hidden whitespace-nowrap text-ellipsis py-0 leading-(--item-h)",
+        refusal: "absolute inset-y-px right-px z-[5] max-w-[75%]",
+      },
+    },
   },
   defaultVariants: { size: "card" },
 });
@@ -84,8 +93,13 @@ function CellVerdict({
   return (
     <button
       type="button"
-      className="dl-verdict"
+      data-slot="verdict"
       data-kind={kind}
+      data-tone={kind === "take" ? "pea" : kind === "clear" ? "caution" : undefined}
+      className={cn(
+        "inline-flex h-(--item-h) cursor-pointer items-center justify-center gap-[3px] whitespace-nowrap border-0 bg-transparent px-1.5 t-small font-medium disabled:cursor-progress disabled:text-ink-2 [&>svg]:size-3 [&>svg]:shrink-0",
+        kind !== "take" && kind !== "clear" && "text-ink",
+      )}
       aria-label={children == null ? kind : undefined}
       {...props}
     >
@@ -138,7 +152,7 @@ const EMPTY_MARK = "–";
 
 /** The refusal's words for Pea, folded away under the person's sentence. */
 const RefusalDetail = ({ detail }: { detail: string }) => (
-  <details className="dl-refuse-detail">
+  <details className="absolute top-full right-px z-[6] max-w-[60ch] bg-on t-small text-ink-2 [[data-slot=cell-line]>&]:static">
     <summary>detail</summary>
     <span>{detail}</span>
   </details>
@@ -330,6 +344,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
           {...reachProps()}
           ref={rootRef}
           tabIndex={props.land !== undefined && !editable ? -1 : ownHost ? 0 : undefined}
+          data-slot="cell"
           className={slots.base()}
           data-scale="row"
           data-choice-cell={"cell" in input && input.options ? input.label : undefined}
@@ -373,6 +388,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
               trigger={
                 read.unsettled != null ? (
                   <span
+                    data-slot="cell-sq"
                     className={slots.unsettled({ className: "min-w-0 truncate" })}
                     data-state={read.unsettled}
                   >
@@ -408,6 +424,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
           ) : editable ? (
             <input
               ref={inputRef}
+              data-slot="cell-input"
               aria-label={"cell" in input ? input.label : undefined}
               key={initial.current}
               defaultValue={initial.current}
@@ -459,22 +476,25 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
               onBlur={(e) => commit(e.currentTarget)}
             />
           ) : read.unsettled != null ? (
-            <span className={slots.unsettled()} data-state={read.unsettled}>
+            <span data-slot="cell-sq" className={slots.unsettled()} data-state={read.unsettled}>
               {shown}
             </span>
           ) : (
             shown
           )}
           {props.unit != null ? (
-            <span className="dl-cell-unit">
-              <span className="dl-cell-unit-full">{props.unit.label}</span>
-              <span className="dl-cell-unit-short" aria-hidden>
+            <span
+              data-slot="cell-unit"
+              className="pointer-events-none flex-none t-small text-ink-mute"
+            >
+              <span data-slot="cell-unit-full">{props.unit.label}</span>
+              <span data-slot="cell-unit-short" className="hidden" aria-hidden>
                 {props.unit.short ?? props.unit.label}
               </span>
             </span>
           ) : null}
           {hasTransitions ? (
-            <span className={slots.acts()}>
+            <span data-slot="cell-acts" className={slots.acts()}>
               {transitions.map((t) => (
                 <TooltipHint
                   content={`${t.reason ?? TRANSITION[t.kind].says} (${TRANSITION[t.kind].key})`}
@@ -497,6 +517,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
             <TooltipHint content={`${refusalNote.message} — click to dismiss`}>
               <button
                 type="button"
+                data-tone="caution"
                 className={slots.refusal()}
                 // "do not steal the caret": the note must never take focus from the input under it.
                 onMouseDown={(e) => e.preventDefault()}
@@ -523,7 +544,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
   else if (confidence === "low") facts.push("low confidence");
   if (grounding != null)
     facts.push(
-      <span className={slots.citation()} key="cite">
+      <span data-slot="cell-cite" className={slots.citation()} key="cite">
         {grounding.doc} p.{grounding.page}
       </span>,
     );
@@ -540,19 +561,22 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
         data-cell-owner={"cell" in input ? input.cell.owner.route : undefined}
         onClick={locate}
       >
-        <span className={slots.line()}>
+        <span data-slot="cell-line" className={slots.line()}>
           {reviewed ? (
             <span className="shrink-0 whitespace-nowrap text-ink-2">
               you reviewed <span className="face-mono text-ink">{props.reviewed ?? "—"}</span> ·
               Revit now{" "}
               <TooltipHint content="the value the model currently holds">
-                <span className={slots.ghost()}>{modelValue}</span>
+                <span data-tone="alarm" className={slots.ghost()}>
+                  {modelValue}
+                </span>
               </TooltipHint>{" "}
               · yours{" "}
             </span>
           ) : null}
           <span
             {...reachProps()}
+            data-slot="cell"
             className={slots.base()}
             data-body={read.body ?? undefined}
             data-author={props.author}
@@ -571,7 +595,7 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
             data-locate={props.onLocate != null ? "" : undefined}
           >
             {read.unsettled != null ? (
-              <span className={slots.unsettled()} data-state={read.unsettled}>
+              <span data-slot="cell-sq" className={slots.unsettled()} data-state={read.unsettled}>
                 {shown}
               </span>
             ) : (
@@ -580,7 +604,9 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
           </span>
           {!reviewed && read.unsettled === "drift" && modelValue != null ? (
             <TooltipHint content="the value the model currently holds">
-              <span className={slots.ghost()}>{modelValue}</span>
+              <span data-tone="alarm" className={slots.ghost()}>
+                {modelValue}
+              </span>
             </TooltipHint>
           ) : null}
           {transitions.map((t) => (
@@ -592,7 +618,12 @@ export function StateCell(input: StateCellProps | HandleCellProps) {
           ))}
           {refusalNote != null ? (
             <TooltipHint content={`${refusalNote.message} — click to dismiss`}>
-              <button type="button" className={slots.refusal()} onClick={() => setRefusal(null)}>
+              <button
+                type="button"
+                data-tone="caution"
+                className={slots.refusal()}
+                onClick={() => setRefusal(null)}
+              >
                 {refusalNote.message}
               </button>
             </TooltipHint>
