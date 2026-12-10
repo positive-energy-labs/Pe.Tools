@@ -184,12 +184,16 @@ function Page(props: FrameProps) {
             </Pane>
           }
           end={
-            <Pane id="pea" title="Pea" scroll="clip" body="flush" ground="artifact" head={false}>
-              <div
-                data-teach="pea"
-                aria-label="Pea"
-                className="flex min-h-0 min-w-0 flex-1 flex-col"
-              >
+            <Pane
+              id={SHELL_REGIONS.pea.id}
+              title={SHELL_REGIONS.pea.label}
+              help={SHELL_REGIONS.pea.purpose}
+              scroll="clip"
+              body="flush"
+              ground="artifact"
+              head={false}
+            >
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {column(parts.pea, parts.peaHead)}
               </div>
             </Pane>

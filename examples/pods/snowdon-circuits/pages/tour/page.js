@@ -26,7 +26,8 @@ const Page = createInstruments({
     redraw(kernel.state);
   },
   onState: state => {
-    document.documentElement.style.colorScheme = state.theme;
+    // "system" names no scheme (Chrome keeps it as a custom ident and paints light), so it clears the inline value and the stylesheet's light dark follows the system.
+    document.documentElement.style.colorScheme = state.theme === 'system' ? '' : state.theme;
     history.replaceState(null, '', location.pathname + location.search + '#' + new URLSearchParams({ tab: state.tab, theme: state.theme, target: state.target }));
     window.pageState = { state, events: pe.exported?.events };
   },

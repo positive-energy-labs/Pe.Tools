@@ -10,4 +10,9 @@ export const SHELL_REGIONS = {
     label: "Workspace",
     purpose: "Choose a tool. For document tools, open a document in a connected Revit window.",
   },
+  pea: {
+    id: "pea",
+    label: "Pea",
+    purpose: "Ask Pea to read, explain or change the work in this tool.",
+  },
 } as const;

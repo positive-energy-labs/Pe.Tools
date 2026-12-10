@@ -19,7 +19,6 @@ const rowDamage = (row: unknown) =>
     typeof row.damage === "string" &&
     row.damage) ||
   null;
-export const damageMark = (row: unknown) => ({ "data-damage": rowDamage(row) || undefined });
 export const damageColors = {
   core: new THREE.Color(),
   rim: new THREE.Color(),

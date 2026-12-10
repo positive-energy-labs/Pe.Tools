@@ -29,7 +29,9 @@ const ROOTS = [
 // Re-measured 2026-12-09 at ub-delete-kit: kit's root and the ui.css seam dropped, packages/ui/page
 // (the Pages door that replaced kit's browser.ts) added; 35_392 at the slice's last commit, no headroom. Never raise it.
 // Family gap round (2026-12-09): measured 35_390, every fix paid by folding.
-const BASELINE = 35_390;
+// App fix round (2026-12-10): measured 35_282; the round's 34 lines paid by deleting dead exports
+// (web-kernel subject/subject-set/activity/scene/affine-frame, ducts calc/cell-focus).
+const BASELINE = 35_282;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];

@@ -60,20 +60,6 @@ export const stableFanKey = (fan: { uniqueId: string; portIndex: number }): Subj
     sub: { port: fan.portIndex },
   });
 
-export function selectedFans<T extends { uniqueId: string; portIndex: number }>(
-  keys: string[] | "all",
-  rows: readonly T[],
-): T[] {
-  if (keys === "all") return [...rows];
-  return [...new Set(keys)].map((key) => {
-    const row = rows.find((row) => stableFanKey(row) === key);
-    if (row) return row;
-    throw Error(
-      `Fan link '${key}' is unavailable or uses a legacy mark/ElementId. Choose the fan from the roster to create a stable link.`,
-    );
-  });
-}
-
 type Labelled = { mark: string; uniqueId: string; portIndex: number } & Partial<
   Pick<FanPort, "level" | "system">
 >;

@@ -84,8 +84,12 @@ export function WorkRoute({
           <SituationBand
             context={
               <>
+                {/* A Work route reserves its revision before the Work arrives, so no track moves;
+                    it leads, so a long context is what the band cuts. */}
+                {revision !== undefined || timeline ? (
+                  <span data-revision>{revision === undefined ? "" : `r${revision}`}</span>
+                ) : null}
                 {context}
-                {revision !== undefined ? <span data-revision>{`r${revision}`}</span> : null}
               </>
             }
             alerts={

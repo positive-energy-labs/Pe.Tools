@@ -228,7 +228,7 @@ export function PodsRoute() {
       route="pods"
       documentKey={documentKey}
       revision={ref ? work.revision : undefined}
-      context={ref ? <span>{`${ref.pod} · ${ref.path}`}</span> : null}
+      context={ref ? <span className="truncate">{`${ref.pod} · ${ref.path}`}</span> : null}
       status={{
         says: notice ?? work.error ?? author.error ?? roster.error ?? null,
         blocked: Boolean(notice || work.error || author.error || roster.error),

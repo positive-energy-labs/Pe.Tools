@@ -40,19 +40,6 @@ export function boundsOf(points: Iterable<Point2>): Bounds2 {
   return bounds;
 }
 
-export function unionBounds(first: Bounds2, ...rest: readonly Bounds2[]): Bounds2 {
-  assertBounds(first);
-  return rest.reduce((union, bounds) => {
-    assertBounds(bounds);
-    return {
-      minX: Math.min(union.minX, bounds.minX),
-      minY: Math.min(union.minY, bounds.minY),
-      maxX: Math.max(union.maxX, bounds.maxX),
-      maxY: Math.max(union.maxY, bounds.maxY),
-    };
-  }, first);
-}
-
 /**
  * The common SVG prelude: a viewport sized to the content itself plus proportional padding.
  *

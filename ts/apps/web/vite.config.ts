@@ -11,6 +11,7 @@ import {
 } from "./dev-proxy.ts";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
 import { localMaxWorkers } from "../../tests/local-workers.ts";
+import { chromiumCss } from "../../tools/chromium-css.ts";
 import { devFrontendPort, hostProcessIdentity } from "@pe/host-contracts/service-identity";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -137,6 +138,7 @@ const config = defineConfig(({ mode, command }) => {
       // light-dark() into a prefers-color-scheme query, which ignores ground's inline color-scheme (a
       // saved theme). Vite minifies the CSS for Chromium 123+ instead, where light-dark() is native.
       tailwindcss({ optimize: false }) as never,
+      chromiumCss(),
       devtools({
         injectSource: { enabled: false },
         consolePiping: { enabled: false },

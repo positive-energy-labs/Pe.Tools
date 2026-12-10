@@ -115,16 +115,6 @@ export const ORBIT_GESTURES: readonly Gesture[] = [
   SELECT,
 ];
 
-/** The 2D pictures' gestures: the same scheme without orbit. */
-export const PLANE_GESTURES: readonly Gesture[] = [
-  { pointer: "drag", label: "pan" },
-  { pointer: "wheel", label: "zoom to cursor" },
-  { pointer: "pinch", label: "zoom (trackpad)" },
-  { pointer: "scroll", label: "pan (trackpad)" },
-  { pointer: "double-click", label: "fit the picture" },
-  SELECT,
-];
-
 /** Gestures as one help sentence, in the key glyph's own words (`Shift+Drag: pan the pivot`). */
 export const gestureHelp = (gestures: readonly Gesture[]) =>
   gestures
