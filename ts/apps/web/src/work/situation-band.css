@@ -26,10 +26,12 @@
   contain: inline-size;
   min-inline-size: 8ch;
 }
-/* A narrow band (the tool beside an open dock) gives the Timeline, tape or steps, its own row. */
+/* A narrow band (the tool beside an open dock) gives the Timeline, tape or steps, its own row; the
+   first row keeps its height when the status empties. */
 @container (width < 44rem) {
   .pe-band-row {
     grid-template-columns: minmax(0, auto) minmax(min-content, 1.5fr) minmax(6ch, 1fr);
+    grid-template-rows: var(--spacing-row);
   }
   .pe-band-row > :nth-child(4) {
     grid-column: 1 / -1;
