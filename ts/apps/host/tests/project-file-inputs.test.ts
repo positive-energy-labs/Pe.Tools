@@ -1,3 +1,4 @@
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { workStoreFixture } from "./storage.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -32,7 +33,11 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
   const definition = read("test.project-inputs", {
     input: z.object({ name: z.string(), args: z.unknown() }),
     output: z.unknown(),
-    run: (ctx, args) => ctx.read(leaf(`file:${args.name}`, z.unknown(), z.unknown()), args.args),
+    run: (ctx, args) =>
+      ctx.read(
+        leaf(`file:${args.name}`, z.unknown(), z.unknown(), () => feedDep.home(args.name)),
+        args.args,
+      ),
   });
   const unregister = registeredReads.register({ witness: definition });
   closes.push(async () => unregister());

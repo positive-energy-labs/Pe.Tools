@@ -1,19 +1,23 @@
 import {
   FEED_PATH,
   documentReadingKey,
+  feedDep,
+  feedDepSchema,
   type FeedEvent,
   type FeedFact,
   type HostEvent,
   type HostFactEntry,
+  type SettingTier,
 } from "@pe/host-contracts/agent";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
-import type { RouteWorkspace } from "@pe/runtime";
+import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
 import { Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { requireHostMount } from "./command-registry.ts";
 import type { DocumentMarks } from "./document-marks.ts";
 import type { HostFacts } from "./host-facts.ts";
 import { HostFactsService } from "./receipt-services.ts";
+import { shellTimelineLogFact } from "./reads/shell-timeline.ts";
 
 /** A reader further behind than this re-reads its snapshots; the host does not replay that far. */
 const REPLAY_MAX = 2_000;
@@ -27,15 +31,28 @@ const READING_QUIET_MS = 50;
 function feedEventOf(event: HostEvent): FeedEvent | null {
   switch (event.kind) {
     case "work":
-    case "reading":
-      return event;
+      return { ...event, dep: feedDep.work(event.key) };
+    case "reading": {
+      // A reading appended under a canonical key is that dep's fact; a stored-reading key names none.
+      const dep = feedDepSchema.safeParse(event.key);
+      return dep.success ? { ...event, dep: dep.data } : event;
+    }
     case "document-lifecycle":
-      return { kind: "document", action: event.action, document: event.document, next: event.next };
+      return {
+        kind: "document",
+        action: event.action,
+        document: event.document,
+        next: event.next,
+        dep: feedDep.document(event.document),
+      };
     case "receipt": {
       if (event.receipt.body.kind !== "action") return null;
-      const { id, key, state, refusal } = event.receipt.body.value;
+      const { id, key, state, refusal, target } = event.receipt.body.value;
       const held = refusal?.kind === "held" ? refusal.message : null;
-      return { kind: "command", id, key, state, held };
+      const command = { kind: "command", id, key, state, held } as const;
+      return target.kind === "document"
+        ? { ...command, dep: feedDep.receipts(target.key) }
+        : command;
     }
   }
 }
@@ -52,6 +69,20 @@ export function publishFeedSources(
     readonly readings?: Pick<CacheReadings, "watch">;
   },
 ): () => void {
+  const quiet = quietReadings(facts);
+  const releases = [
+    sources.workspace.subscribeUncaptured(() => facts.publish()),
+    sources.marks.subscribe((changed) => changed.map(documentReadingKey).forEach(quiet.invalidate)),
+    sources.readings?.watch(quiet.invalidate),
+  ];
+  return () => {
+    for (const release of releases) release?.();
+    quiet.close();
+  };
+}
+
+/** One reading fact per key per burst: a source that fires many times in one edit publishes once. */
+function quietReadings(facts: Pick<HostFacts, "append">) {
   const stale = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
@@ -59,19 +90,77 @@ export function publishFeedSources(
     for (const key of stale) facts.append({ kind: "reading", key });
     stale.clear();
   };
-  const invalidate = (key: string) => {
-    stale.add(key);
-    timer ??= setTimeout(flush, READING_QUIET_MS);
+  return {
+    invalidate(key: string) {
+      stale.add(key);
+      timer ??= setTimeout(flush, READING_QUIET_MS);
+    },
+    close() {
+      clearTimeout(timer);
+      flush();
+    },
   };
+}
+
+/**
+ * The causes `reads/invalidations.ts` hears that no fact named (Seam 2), each published as a fact
+ * whose `dep` a stateless read holds. Every cause is readable before its fact: a watched file is
+ * re-read after its write, a setting write's file is on disk, a receipt or lifecycle row commits
+ * before the `shell` fact it moves, and a Machine retry follows the sample it waits for.
+ */
+export function publishDepFacts(
+  facts: Pick<HostFacts, "append" | "subscribe">,
+  sources: {
+    /** The home files watcher: `firm`, or a declared home's key. */
+    readonly files?: (changed: (name: string) => void) => () => void;
+    /** External tier edits and this host's own setting writes. */
+    readonly settings?: (changed: (tier: SettingTier, owner: string) => void) => () => void;
+    readonly peaSessions?: (changed: () => void) => () => void;
+    /** The Machine's InputClock: only a raced read's retry waits on it. */
+    readonly machine?: (stamped: (clock: ClockStamp) => void) => () => void;
+  },
+) {
+  const quiet = quietReadings(facts);
+  const shell = () => quiet.invalidate(feedDep.shell);
   const releases = [
-    sources.workspace.subscribeUncaptured(() => facts.publish()),
-    sources.marks.subscribe((changed) => changed.map(documentReadingKey).forEach(invalidate)),
-    sources.readings?.watch(invalidate),
+    sources.files?.((name) =>
+      // The firm watcher names no owner; the firm tier's dep is its whole directory.
+      quiet.invalidate(name === "firm" ? feedDep.settings("firm", "*") : feedDep.home(name)),
+    ),
+    sources.settings?.((tier, owner) => quiet.invalidate(feedDep.settings(tier, owner))),
+    sources.peaSessions?.(shell),
+    // The shell-log facts a Timeline projects (action receipts, document lifecycle) move `shell`.
+    facts.subscribe((entry) => shellTimelineLogFact(entry) && shell()),
   ];
-  return () => {
-    for (const release of releases) release?.();
-    clearTimeout(timer);
-    flush();
+  let retry: (() => void) | undefined;
+  return {
+    /**
+     * A read was refused because the Machine raced it. The next sample gives it another chance even
+     * when that sample confirms the same state, so it publishes `machine` once and stops listening.
+     */
+    raced() {
+      if (retry || !sources.machine) return;
+      let seen: number | undefined,
+        done = false;
+      const stop = sources.machine(({ sample }) => {
+        if (done) return;
+        if (seen === undefined) return void (seen = sample);
+        if (sample === seen) return;
+        done = true;
+        retry?.();
+        retry = undefined;
+        facts.append({ kind: "reading", key: feedDep.machine });
+      });
+      // A clock that stamped twice while subscribing has already retried; release it now.
+      if (done) stop();
+      else retry = stop;
+    },
+    close() {
+      for (const release of releases) release?.();
+      retry?.();
+      retry = undefined;
+      quiet.close();
+    },
   };
 }
 

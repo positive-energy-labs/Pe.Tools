@@ -22,7 +22,7 @@ test("publication members are deduplicated Work leaves, including absent Work, n
       await ctx.read(workRead("fans", schema), { ...scope, route: "fans" });
       await ctx.read(workInput, { owner: "duct-systems", scope });
       // The input port dispatches by name, including an equivalent leaf from a bundled read.
-      await ctx.read(leaf(workInput.name, workInput.input, workInput.output), {
+      await ctx.read(leaf(workInput.name, workInput.input, workInput.output, workInput.dep), {
         owner: "rooms",
         scope: rooms,
       });

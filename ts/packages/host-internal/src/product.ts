@@ -23,7 +23,8 @@ import type { RunPods } from "./pod-runner.ts";
 import { declareRetained } from "./sqlite/retained.ts";
 import type { HostNativeRead } from "./native-read.ts";
 import type { RequestIdentity } from "./request-contracts.d.ts";
-import { body, leaf, type Read, type ReadContext } from "./reads/door.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
+import { body, leaf, type LeafDep, type Read, type ReadContext } from "./reads/door.ts";
 
 /** What a host always holds, so every product body takes it whole, on every path. */
 export type HostOffer = {
@@ -53,17 +54,19 @@ export const hostFile = <F extends ProductDeclaration["files"], K extends keyof 
   readonly input: F[K]["input"];
   readonly output: F[K]["output"];
   readonly leaf: true;
+  readonly dep: LeafDep<z.output<F[K]["input"]>>;
   readonly validate: boolean;
 } => {
-  // Built here and not by `leaf`, so each schema keeps its declared type and a read infers from it.
   const file: F[K] = product.files[key];
-  return Object.freeze({
-    name: `file:${key}`,
-    input: file.input,
-    output: file.output,
-    leaf: true,
+  // Typed here and not by `leaf`'s inference, so each schema keeps its declared type and a read
+  // infers from it. A host file is the host's own; nothing publishes its writes yet (Wave 2 owes it).
+  return leaf(
+    `file:${key}`,
+    file.input,
+    file.output,
+    () => feedDep.file("host", key),
     validate,
-  });
+  ) as ReturnType<typeof hostFile<F, K>>;
 };
 type ProductHome<P extends Pick<ProductDeclaration, "homes">> = {
   [K in keyof P["homes"]]: P["homes"][K] extends { read: "product" } ? K : never;
@@ -81,7 +84,7 @@ export const homeLeaf = <P extends Pick<ProductDeclaration, "homes">, T>(
   // The reader is held by the home's key, so a product that renames a used home still finds it.
   const { key } = product.homes[name];
   return {
-    ...leaf(`file:${key}`, documentKeySchema.nullable(), reader.schema),
+    ...leaf(`file:${key}`, documentKeySchema.nullable(), reader.schema, () => feedDep.home(key)),
     from: (files: HomeFiles["Service"], pointer?: string | null) =>
       Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
   };

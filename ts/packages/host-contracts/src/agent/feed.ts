@@ -16,15 +16,64 @@ import { documentKeySchema, type DocumentKey } from "./document-key.ts";
  */
 export const FEED_PATH = "/feed";
 
+/**
+ * A canonical dependency key (Seam 2): what one fact moves and what one read depends on. A read
+ * answers `deps`; a fact names one `dep`; the reader re-reads when a later fact names a dep it holds.
+ * Branded, so a key is built only by {@link feedDep} or decoded from the wire, never spelled by hand.
+ *
+ * `work:<workKey>` · `document:<DocumentKey>` · `file:<HomeId>/<path>` · `receipts:<DocumentKey>` ·
+ * `machine` · `inventory` · `shell`.
+ */
+export const feedDepSchema = z
+  .string()
+  .regex(/^(?:(?:work|document|receipts):.+|file:[^/\s]+\/.+|machine|inventory|shell)$/)
+  .brand<"FeedDep">();
+export type FeedDep = z.infer<typeof feedDepSchema>;
+/**
+ * One home a file dep names: a settings tier (`firm`, `user`, `project`) or a declared home's key
+ * (`home-file:Catalogs`). No slash, so the first `/` always ends the home.
+ */
+export const homeIdSchema = z.string().regex(/^[^/\s]+$/);
+const fileDep = (home: string, path: string) =>
+  feedDepSchema.parse(`file:${homeIdSchema.parse(home)}/${z.string().min(1).parse(path)}`);
+/** The one place a dependency key is spelled. */
+export const feedDep = {
+  /** One Work, by its address (`workKey()`). */
+  work: (address: string) => feedDepSchema.parse(`work:${address}`),
+  document: (document: DocumentKey) => feedDepSchema.parse(`document:${document}`),
+  file: fileDep,
+  /** A whole home as its reader takes it (every tier's files under its directory). */
+  home: (home: string) => fileDep(home, "."),
+  /**
+   * One tier's `Settings/<owner>.json`. The firm tier is watched as one directory (its watcher
+   * names no owner), so every firm owner shares one dep: coarser, never missed. The project tier
+   * is not split by project: a project home's write moves every project's read of that owner.
+   */
+  settings: (tier: "firm" | "user" | "project", owner: string) =>
+    tier === "firm" ? fileDep("firm", "Settings") : fileDep(tier, `Settings/${owner}.json`),
+  receipts: (document: DocumentKey) => feedDepSchema.parse(`receipts:${document}`),
+  machine: feedDepSchema.parse("machine"),
+  inventory: feedDepSchema.parse("inventory"),
+  shell: feedDepSchema.parse("shell"),
+} as const;
+
+/**
+ * Every variant carries `dep` when the host can name what the fact moves; the host stamps it on each
+ * fact it publishes. Optional on the wire while readers still key on `key` (Wave 2 cutover).
+ */
 export const feedEventSchema = z.discriminatedUnion("kind", [
   /** A Work reached `revision`. `key` is its address (`workKey`). */
   z.strictObject({
     kind: z.literal("work"),
     key: z.string(),
     revision: z.number().int().nonnegative(),
+    dep: feedDepSchema.optional(),
   }),
-  /** A value read under `key` is out of date. */
-  z.strictObject({ kind: z.literal("reading"), key: z.string() }),
+  /**
+   * A value read under `key` is out of date. `dep` is present when the key is a canonical dep;
+   * a stored-reading key (`family:…`, `families-matrix:…`) names none yet.
+   */
+  z.strictObject({ kind: z.literal("reading"), key: z.string(), dep: feedDepSchema.optional() }),
   /** A command's receipt moved. `held` is the notice of a guarded act (ADR 0038, ADR 0052). */
   z.strictObject({
     kind: z.literal("command"),
@@ -32,12 +81,15 @@ export const feedEventSchema = z.discriminatedUnion("kind", [
     key: z.string(),
     state: z.enum(["running", "succeeded", "failed", "unknown", "incomplete", "cancelled"]),
     held: z.string().nullable(),
+    /** `receipts:<DocumentKey>` for a document-targeted command; absent for a host or session one. */
+    dep: feedDepSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("document"),
     action: z.enum(["document-opened", "document-closed", "document-moved"]),
     document: documentKeySchema,
     next: documentKeySchema.nullable(),
+    dep: feedDepSchema.optional(),
   }),
 ]);
 export type FeedEvent = z.infer<typeof feedEventSchema>;
@@ -51,4 +103,11 @@ export type FeedFact = z.infer<typeof feedFactSchema>;
 export const feedCursorSchema = z.strictObject({ seq: z.number().int().nonnegative() });
 
 /** The reading key every value read from one Revit document is out of date under when it changes. */
-export const documentReadingKey = (document: DocumentKey) => `document:${document}`;
+export const documentReadingKey = (document: DocumentKey): string => feedDep.document(document);
+
+/** A held stateless read is stale under a fact after its `seq` that names a dep it holds. */
+export const staleUnder = (
+  held: { readonly seq: number; readonly deps: readonly string[] },
+  fact: FeedFact,
+): boolean =>
+  fact.seq > held.seq && fact.event.dep !== undefined && held.deps.includes(fact.event.dep);

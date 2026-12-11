@@ -1,6 +1,7 @@
 import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
+  feedDep,
   discoveryMachine,
   documentKeySchema,
   readingKey,
@@ -451,16 +452,18 @@ function* hostPeRoutes(
   });
   const stopShellFeed = shell.subscribe((transfer) => {
     const domains = new Set(transfer.frames.map((frame) => frame.domain));
-    if (domains.has("Machine")) facts.append({ kind: "reading", key: "machine" });
-    if (domains.has("Inventory")) facts.append({ kind: "reading", key: "inventory" });
+    if (domains.has("Machine")) facts.append({ kind: "reading", key: feedDep.machine });
+    if (domains.has("Inventory")) facts.append({ kind: "reading", key: feedDep.inventory });
     // Work updates already emit `{ kind: "work", ... }` on /feed; only publish `shell` for other domains.
     if ([...domains].some((domain) => domain !== "Work")) {
-      facts.append({ kind: "reading", key: "shell" });
+      facts.append({ kind: "reading", key: feedDep.shell });
     }
   });
   const stopSettingsFeed = onSettingWritten(() => {
     facts.append({ kind: "reading", key: "settings.machine" });
     facts.append({ kind: "reading", key: WORK_TIMELINE_READ });
+    // A home write is a Timeline step: `shell` moves every Timeline that holds it.
+    facts.append({ kind: "reading", key: feedDep.shell });
   });
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {

@@ -1,3 +1,4 @@
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -120,8 +121,8 @@ test("S6 a completed read reuses only the same definition, arguments and marked 
     option: z.number(),
     extra: z.boolean().optional(),
   });
-  const extra = leaf("untracked", z.null(), z.number(), false);
-  const native = leaf("native", nativeArgs, z.number(), false);
+  const extra = leaf("untracked", z.null(), z.number(), "immutable", false);
+  const native = leaf("native", nativeArgs, z.number(), () => feedDep.machine, false);
   const operation = "mep.system.members";
   const admitted: (readonly string[])[] = [];
   let reads = 0,
@@ -511,7 +512,7 @@ test("History reopens the host's exact publication after newer Values, with no l
     publications.observe("slot", () => {});
     let revision = 0,
       committed = false;
-    const input = leaf("input", z.null(), z.number());
+    const input = leaf("input", z.null(), z.number(), "immutable");
     const definition = read("persist-fence", {
       input: z.null(),
       output: z.number(),
@@ -668,7 +669,7 @@ test("F3 three native batches retain the middle refusal on offline replay; no li
   );
   let liveCalls = 0,
     poison = 0;
-  const batch = leaf("native-batch", z.array(z.number()), z.array(z.number()), false);
+  const batch = leaf("native-batch", z.array(z.number()), z.array(z.number()), "immutable", false);
   const definition = read("three-batches", {
     input: z.null(),
     output: z.array(z.array(z.number())),
@@ -832,7 +833,13 @@ test("F3 three native batches retain the middle refusal on offline replay; no li
 });
 
 test("HTTP retention reuses an open capture, rebuilds rejected bytes, and refuses valid conflicting evidence", async () => {
-  const retained = leaf("file:takeoff-capture", takeoffSnapshotInput, takeoffCaptureSchema, false);
+  const retained = leaf(
+    "file:takeoff-capture",
+    takeoffSnapshotInput,
+    takeoffCaptureSchema,
+    () => feedDep.file("host", "takeoff-capture"),
+    false,
+  );
   const definition = read("test.capture-retain", {
     input: takeoffSnapshotInput,
     output: takeoffCaptureSchema,

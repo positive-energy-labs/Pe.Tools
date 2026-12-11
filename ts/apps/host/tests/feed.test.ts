@@ -4,6 +4,7 @@ import {
   bindWork,
   documentReadingKey,
   feedCursorSchema,
+  feedDep,
   feedFactSchema,
   persistedReceiptSchema,
   workKey,
@@ -16,7 +17,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { feedResponse, publishFeedSources } from "../src/feed.ts";
+import { feedResponse, publishDepFacts, publishFeedSources } from "../src/feed.ts";
 import { raiseFactFloor } from "../src/host-facts.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { actAs, human } from "./callers.ts";
@@ -196,17 +197,29 @@ test("/feed delivers a Work edit, a reading invalidation and command status live
 
   await host.work([{ path: ["workingPhase", "edit"], value: { value: "Existing" } }]);
   const edit = await feed.fact();
-  expect(edit.event).toEqual({ kind: "work", key: workKey(scope), revision: 1 });
+  expect(edit.event).toEqual({
+    kind: "work",
+    key: workKey(scope),
+    revision: 1,
+    dep: feedDep.work(workKey(scope)),
+  });
 
   host.markChanged();
   const reading = await feed.fact();
-  expect(reading.event).toEqual({ kind: "reading", key: documentReadingKey(document) });
+  expect(reading.event).toEqual({
+    kind: "reading",
+    key: documentReadingKey(document),
+    dep: feedDep.document(document),
+  });
 
   // A cached reading that changed is named twice in one burst and published once.
   host.readingChanged("schedule:doors");
   host.readingChanged("schedule:doors");
   const cached = await feed.fact();
-  expect(cached.event).toEqual({ kind: "reading", key: "schedule:doors" });
+  expect(cached.event, "a stored-reading key names no dep").toEqual({
+    kind: "reading",
+    key: "schedule:doors",
+  });
   expect(cached.seq).toBe(reading.seq + 1);
 
   await host.command(1, { state: "running" });
@@ -252,7 +265,7 @@ test("/feed?after=<seq> resumes after the reader's cursor without repeating or m
   expect(await resumed.cursor("ping")).toBe(first.seq);
   const second = await resumed.fact();
   expect(second.seq).toBeGreaterThan(first.seq);
-  expect(second.event).toEqual({ kind: "work", key: workKey(scope), revision: 2 });
+  expect(second.event).toMatchObject({ kind: "work", key: workKey(scope), revision: 2 });
   // The same stream then carries what is published after the replay.
   await host.work([{ path: ["workingPhase", "edit"], value: { value: "Newer" } }], 2);
   expect((await resumed.fact()).event).toMatchObject({ kind: "work", revision: 3 });
@@ -340,6 +353,7 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
       kind: "work",
       key: workKey(bindWork("duct-systems", null, "feed")),
       revision: 1,
+      dep: feedDep.work(workKey(bindWork("duct-systems", null, "feed"))),
     });
     expect(fact.seq).toBeGreaterThan(snapshot.seq);
     feed.close();
@@ -347,3 +361,99 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
     await host.close();
   }
 }, 60_000);
+
+test("a document-targeted command's fact names that document's receipts; a host one names none", async () => {
+  const host = await feedHost();
+  const feed = openFeed(host.facts);
+  await feed.cursor("ping");
+  await host.command(1, { state: "running", target: { kind: "document", key: document } });
+  expect((await feed.fact()).event).toMatchObject({
+    kind: "command",
+    dep: feedDep.receipts(document),
+  });
+  await host.command(2, { state: "running" });
+  expect((await feed.fact()).event).not.toHaveProperty("dep");
+  feed.close();
+  host.stop();
+});
+
+/** The dep facts one source published, in seq order, once every burst has landed. */
+async function depFactsOf(
+  facts: ReturnType<typeof hostFactsFixture>,
+  after: number,
+  publisher: { close(): void },
+) {
+  await facts.flush();
+  publisher.close();
+  await facts.flush();
+  return facts
+    .read(after)
+    .entries.flatMap(({ event }) => (event.kind === "reading" ? [event.key] : []));
+}
+
+test("every cause invalidations.ts hears but no fact named is published as a dep fact", async () => {
+  const host = await feedHost();
+  type Notify = () => void;
+  let file: (name: string) => void = () => {};
+  let tier: (tier: "user" | "project" | "firm", owner: string) => void = () => {};
+  let session: Notify = () => {};
+  const facts = publishDepFacts(host.facts, {
+    files: (changed) => ((file = changed), () => {}),
+    settings: (changed) => ((tier = changed), () => {}),
+    peaSessions: (changed) => ((session = changed), () => {}),
+  });
+  const after = host.facts.last;
+  file("firm");
+  file("takeoffs");
+  tier("user", "fans");
+  tier("project", "fans");
+  // One burst publishes each dep once.
+  tier("user", "fans");
+  session();
+  // A shell-log fact (an action receipt) moves `shell` after its own row commits.
+  await host.command(1, { state: "running" });
+  const published = await depFactsOf(host.facts, after, facts);
+  expect(published.toSorted()).toEqual(
+    [
+      feedDep.settings("firm", "fans"),
+      feedDep.home("takeoffs"),
+      feedDep.settings("user", "fans"),
+      feedDep.settings("project", "fans"),
+      feedDep.shell,
+    ].toSorted(),
+  );
+  const entries = host.facts.read(after).entries;
+  const receipt = entries.findIndex(({ event }) => event.kind === "receipt");
+  const shell = entries.findIndex(({ event }) => event.kind === "reading" && event.key === "shell");
+  expect(receipt, "the receipt commits before the shell fact it moves").toBeLessThan(shell);
+  host.stop();
+});
+
+test("a Machine race publishes one `machine` fact on the next sample, then stops listening", async () => {
+  const host = await feedHost();
+  let stamped: ((clock: { revision: number; sample: number }) => void) | undefined;
+  let listening = 0;
+  const facts = publishDepFacts(host.facts, {
+    machine: (accept) => {
+      listening++;
+      stamped = accept;
+      return () => {
+        listening--;
+        stamped = undefined;
+      };
+    },
+  });
+  const after = host.facts.last;
+  stamped?.({ revision: 1, sample: 1 });
+  expect(listening, "no race, no listener").toBe(0);
+  facts.raced();
+  facts.raced();
+  expect(listening, "two races wait on one sample").toBe(1);
+  stamped!({ revision: 1, sample: 1 });
+  stamped!({ revision: 1, sample: 1 });
+  expect(listening, "the sample it saw first is not a retry").toBe(1);
+  stamped!({ revision: 1, sample: 2 });
+  expect(listening).toBe(0);
+  expect(await depFactsOf(host.facts, after, facts)).toEqual([feedDep.machine]);
+  host.stop();
+});

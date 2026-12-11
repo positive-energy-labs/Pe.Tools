@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { workKeySchema, type WorkKey } from "./route-state.ts";
+import { feedDepSchema, type FeedDep } from "./feed.ts";
+import { sourceProvenanceSchema, type SourceProvenance } from "./input-lane.ts";
 
 export type ReadingLoad = Readonly<{
   alone?: true;
@@ -43,6 +45,8 @@ export const publicationSchema = <S extends z.ZodType>(data: S) =>
         evaluation: z.string(),
         inputs: z.string(),
         works: z.array(workKeySchema),
+        /** Absent in a publication recorded before deps existed. */
+        deps: z.array(feedDepSchema).optional(),
         trace: z.array(z.unknown()),
         coverage: z.object({
           requested: z.array(z.string()),
@@ -69,6 +73,8 @@ export interface Publication<D = unknown> {
     inputs: string;
     /** Work leaves actually reached by this host evaluation, including absent Work. */
     works: WorkKey[];
+    /** The canonical deps the evaluation took (Seam 1); absent in an older recording. */
+    deps?: FeedDep[];
     coverage: {
       requested: string[];
       covered: string[];
@@ -82,3 +88,33 @@ export interface Publication<D = unknown> {
 }
 export const valueReadRequest = publicationRequest(z.unknown()).extend({ read: z.string().min(1) });
 export const valueReadResponse = publicationSchema(z.unknown());
+
+/**
+ * The stateless read door (Seam 1): `reads.value` taking `{read, args}`. The host keeps nothing per
+ * reader. `seq` is the last fact the host had committed before it evaluated; `deps` is every
+ * canonical dep the evaluation took (immutable inputs contribute none). A reader holds both and
+ * re-reads when `/feed` carries a later fact naming one of its deps (`staleUnder`), or on a gap.
+ */
+export const statelessReadRequest = z.strictObject({
+  read: z.string().min(1),
+  args: z.unknown(),
+});
+export type StatelessReadRequest = z.infer<typeof statelessReadRequest>;
+/** The input lane a value was read on: live, a fixture, or a recording at one point. */
+export const ranOnSchema = sourceProvenanceSchema;
+export type RanOn = SourceProvenance;
+export const statelessReadResponse = <S extends z.ZodType>(value: S) =>
+  z.strictObject({
+    value,
+    seq: z.number().int().nonnegative(),
+    deps: z.array(feedDepSchema),
+    ranOn: ranOnSchema,
+    evaluation: z.string().min(1),
+  });
+export interface StatelessRead<D = unknown> {
+  value: D;
+  seq: number;
+  deps: FeedDep[];
+  ranOn: RanOn;
+  evaluation: string;
+}

@@ -138,7 +138,7 @@ export const homeWriteSource: HomeWriteSource = {
           .where(eq(homeWrite.seq, found.seq))
           .run(),
       );
-      for (const listener of listeners) listener();
+      for (const listener of listeners) listener({ tier: row.tier, owner: row.owner });
     }
     return wrote;
   },
@@ -199,7 +199,7 @@ registerTimelineSource({
 
 /** A tier's home for the target model: its folder and its name, or why there is none. */
 /** Watch the concrete user/project files consumed by this read owner, including absent files. */
-export function watchSettingTiers(changed: () => void) {
+export function watchSettingTiers(changed: (tier: SettingTier, owner: string) => void) {
   const watching = new Map<string, () => void>();
   return {
     read(owner: string, pointer?: string | null) {
@@ -214,14 +214,14 @@ export function watchSettingTiers(changed: () => void) {
           const next = JSON.stringify(readTier(tier.tier, owner, pointer));
           if (next === previous) return;
           previous = next;
-          changed();
+          changed(tier.tier, owner);
         };
         const watcher = watch(base, { recursive: true, persistent: false }, (_event, file) => {
           const hint = file === null ? null : resolve(base, file.toString());
           const ancestor = hint === null ? "" : relative(hint, path);
           if (hint === null || (!ancestor.startsWith(`..${sep}`) && ancestor !== "..")) refresh();
         });
-        watcher.on("error", changed);
+        watcher.on("error", () => changed(tier.tier, owner));
         watching.set(tier.path, () => watcher.close());
       }
       return tiers;
@@ -233,9 +233,11 @@ export function watchSettingTiers(changed: () => void) {
   };
 }
 
-const listeners = new Set<() => void>();
-/** A setting write on this host; the read graph invalidates its settings inputs on it. */
-export const onSettingWritten = (listener: () => void) => {
+/** Which tier's `Settings/<owner>.json` a home write moved. */
+export type SettingWritten = { readonly tier: SettingTier; readonly owner: string };
+const listeners = new Set<(written: SettingWritten) => void>();
+/** A setting write on this host, after its file is written; the read graph invalidates its settings inputs on it. */
+export const onSettingWritten = (listener: (written: SettingWritten) => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
@@ -383,7 +385,7 @@ export function writeSettingTier(
   });
   if (!wrote.ok)
     return { ok: false, status: 409, message: `${read.path} changed since it was read.` };
-  for (const listener of listeners) listener();
+  for (const listener of listeners) listener({ tier: request.tier, owner: request.owner });
   return {
     ok: true,
     tier: request.tier,

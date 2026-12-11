@@ -228,6 +228,7 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
           evaluation: `eval-${label}-${version}`,
           inputs: root.id,
           works: [],
+          deps: [],
           data: { label, payload: `payload-${label}-`.repeat(120) },
           coverage: { requested: [], covered: [], unknown: [], refused: [] },
           trace: [],

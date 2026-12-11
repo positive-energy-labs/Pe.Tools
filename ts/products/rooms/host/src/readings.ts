@@ -28,7 +28,8 @@ const unreadable = (rows: readonly { parameter: string; reason: string }[] | nul
 const retained = hostFile(product, "takeoff-capture", false);
 const observation = hostFile(product, "observation");
 // The saved captures are the same host file the `observations` reading takes, by id or as a list.
-const saved = <O>(output: z.ZodType<O>) => leaf(observation.name, observation.input, output);
+const saved = <O>(output: z.ZodType<O>) =>
+  leaf(observation.name, observation.input, output, observation.dep);
 const savedCapture = saved(takeoffCaptureSchema.nullable());
 const savedCaptures = saved(z.array(takeoffCaptureSummarySchema));
 
