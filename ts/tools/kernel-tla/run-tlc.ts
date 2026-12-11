@@ -15,6 +15,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { modelCheckWorktreeHash, recordModelCheckPass } from "../../scripts/model-check-inputs.ts";
+import { admit } from "../../scripts/launch.ts";
 import { tlcWorkers } from "../../tests/local-workers.ts";
 import { locateToolchain } from "./toolchain.ts";
 
@@ -388,6 +389,8 @@ async function main() {
   }
 }
 
+// TLC starts only under a heavy lease (inside verify's, or its own for `pnpm tla`).
+await admit("tlc");
 try {
   await main();
 } catch (error) {

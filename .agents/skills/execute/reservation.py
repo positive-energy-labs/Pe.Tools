@@ -1,6 +1,8 @@
 """Heavy-command admission. One user/machine namespace across all checkouts.
 
 POSIX: a kind memory floor, one host-wide suite lock (flock), and the process group stopped on exit.
+POSIX heavy launches (`launch`, called by ts/scripts/launch.ts): one of PE_HEAVY_SLOTS host-wide
+slots and a CPU-pressure-sized worker grant, held while the workload lives; see "Heavy launches".
 Windows, below:
 
 The caller joins a kill-on-close Job BEFORE spawning. Never use this for SDK
@@ -292,12 +294,18 @@ def host_mem_gib():
     return None
 
 
+def decimal(raw):
+    """The one worker-count grammar (ts/tests/local-workers.ts reads the same): ASCII digits, else None."""
+    text = (raw or "").strip()
+    return int(text) if re.fullmatch(r"[0-9]+", text) else None
+
+
 def worker_cap(cpus=None, mem_gib=None, env=None):
     """The one local Vitest worker cap: PE_LOCAL_MAX_WORKERS wins (0 = uncapped), else
     half the CPUs bounded by one worker per 4 GiB, never under 2 (2026-12-03: 23 workers pinned a desk CPU)."""
-    raw = (os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS", "").strip()
-    if raw.isdigit():
-        return int(raw)
+    explicit = decimal((os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS"))
+    if explicit is not None:
+        return explicit
     cpus = host_cpus() if cpus is None else cpus
     mem_gib = host_mem_gib() if mem_gib is None else mem_gib
     if not cpus or not mem_gib:
@@ -515,9 +523,328 @@ def run_posix(options, command):
                 pass
 
 
+
+# ---- Heavy launches -------------------------------------------------------------------------
+# ts/scripts/launch.ts is the one entry: `pnpm verify|gate|test|codegen|tla` and `mise run setup`
+# reach this before any tool loads. Scope and limits, stated rather than hidden:
+# - The pool is per OS user (PE_HEAVY_HOME, default ~/.local/state/pe-tools/heavy). Each caller
+#   reads its own PE_HEAVY_SLOTS and starts only while fewer slots than that are held; waiters
+#   poll and race, so acquisition is best effort with a deadline, not a queue.
+# - CPU pressure is host-wide (Linux PSI, else load averages); cgroup CPU or memory limits are not
+#   read. The launcher applies no memory floor: explicit `machine.py run <kind>` keeps those.
+# - A slot is an flock on slot-<i>.lock. The workload inherits the locked descriptor, so the slot
+#   stays held while any holder of it lives, even if this supervisor dies; it frees on last close.
+# - A grant is "<slot>:<nonce>". It is valid only while that slot is locked and its file names that
+#   nonce, so a copied or stale grant fails once its owner is gone. No receipt log is kept.
+LAUNCH_LABELS = ("verify", "gate", "test", "codegen", "tlc", "setup")
+GRANT_ENV, HOME_ENV, DEPTH_ENV = "PE_HEAVY_GRANT", "PE_HEAVY_HOME", "PE_HEAVY_DEPTH"
+MAX_DEPTH = 16
+DEFAULT_HEAVY_WAIT = 3600.0
+_UNSET = object()
+
+
+def heavy_slots(cpus=None, env=None):
+    """Concurrent heavy commands per user: a positive PE_HEAVY_SLOTS, else max(1, cpus // 8)."""
+    configured = decimal((os.environ if env is None else env).get("PE_HEAVY_SLOTS"))
+    if configured:
+        return configured
+    cpus = host_cpus() if cpus is None else cpus
+    return max(1, (cpus or 8) // 8)
+
+
+def read_linux_cpu_psi(path=Path("/proc/pressure/cpu")):
+    """(some avg10, some avg60) percentages from Linux PSI, or None."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("some "):
+            fields = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
+            try:
+                return float(fields["avg10"]), float(fields["avg60"])
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def pressure_scale(platform=None, cpus=None, psi=_UNSET, loadavg=_UNSET):
+    """Worker scale in [0.25, 1.0]: Linux CPU PSI some max(avg10, avg60) 10% -> 1.0 to 40% -> 0.25;
+    else load average per CPU 0.5 -> 1.0 to 1.5 -> 0.25; neutral when neither is readable."""
+    plat = sys.platform if platform is None else platform
+    if plat.startswith("linux"):
+        reading = read_linux_cpu_psi() if psi is _UNSET else psi
+        if reading is not None:
+            return 1.0 - 0.75 * min(1.0, max(0.0, (max(reading) - 10.0) / 30.0))
+    if loadavg is _UNSET:
+        try:
+            loadavg = os.getloadavg()
+        except (AttributeError, OSError):
+            loadavg = None
+    cpus = host_cpus() if cpus is None else cpus
+    if loadavg is None or not cpus:
+        return 1.0
+    return 1.0 - 0.75 * min(1.0, max(0.0, max(loadavg[0], loadavg[1]) / cpus - 0.5))
+
+
+def grant_workers(env, slots, others, factor):
+    """This launch's worker grant. A PE_LOCAL_MAX_WORKERS the caller set wins (0 = uncapped). Else the
+    static ceiling is partitioned: at most ceiling // slots, never more than the ceiling minus what live
+    holders already hold, scaled by pressure, at least 1. Aggregate grants stay within the ceiling."""
+    explicit = decimal(env.get("PE_LOCAL_MAX_WORKERS"))
+    if explicit is not None:
+        return explicit
+    ceiling = worker_cap(env={})
+    held = sum(ceiling if h.get("workers") == 0 else int(h.get("workers") or 0) for h in others)
+    return max(1, math.floor(min(ceiling // slots, ceiling - held) * factor))
+
+
+def heavy_home(env):
+    """The canonical pool directory, resolved once; descendants receive it in PE_HEAVY_HOME as is."""
+    home = Path(env.get(HOME_ENV) or Path.home() / ".local" / "state" / "pe-tools" / "heavy").resolve()
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)  # private when created; an existing dir is left as is
+    return home
+
+
+def slot_file(home, index):
+    return home / f"slot-{index}.lock"
+
+
+def holder(path):
+    """The metadata a live holder wrote into a locked slot file, or None when nobody holds it."""
+    import fcntl
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            try:
+                meta = json.loads(os.pread(fd, 4096, 0) or b"{}")
+            except ValueError:
+                meta = {}  # a holder between truncate and write
+            return meta if isinstance(meta, dict) else {}
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return None
+    finally:
+        os.close(fd)
+
+
+def holders(home):
+    found = []
+    for path in sorted(home.glob("slot-*.lock")):
+        meta = holder(path)
+        if meta is not None:
+            found.append(meta)
+    return found
+
+
+def checkout_id(cwd=None):
+    """An opaque checkout identifier: no path, account or document name leaves this process."""
+    import hashlib
+    return hashlib.sha256(str(Path(cwd or Path.cwd()).resolve()).encode("utf-8")).hexdigest()[:12]
+
+
+class Cancelled(Exception):
+    pass
+
+
+def acquire(label, home, env, wait, parent=None, say=lambda line: print(line, file=sys.stderr, flush=True)):
+    """Take a free slot and size the grant. Returns (fd, slot, nonce, workers); the caller owns fd.
+    With `parent`, a waiter whose parent goes away gives up rather than launch an orphan."""
+    import fcntl
+    slots = heavy_slots(env=env)
+    deadline = time.monotonic() + wait
+    next_status = 0.0
+    while True:
+        others = holders(home)
+        if len(others) < slots:
+            for index in range(slots):
+                fd = os.open(slot_file(home, index), os.O_RDWR | os.O_CREAT, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    os.close(fd)
+                    continue
+                os.fchmod(fd, 0o600)
+                nonce = uuid.uuid4().hex
+                workers = grant_workers(env, slots, others, pressure_scale())
+                meta = json.dumps({"label": label, "nonce": nonce, "workers": workers, "checkout": checkout_id(),
+                                   "pid": os.getpid(), "since": int(time.time())}).encode("utf-8")
+                os.ftruncate(fd, 0)
+                if os.pwrite(fd, meta, 0) != len(meta):
+                    os.close(fd)
+                    raise OSError("short write to the heavy slot file")
+                return fd, index, nonce, workers
+        if parent is not None and os.getppid() != parent:
+            raise Cancelled("the launcher that asked for this slot is gone; no process launched")
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError(f"{len(others)} heavy command(s) hold all {slots} slot(s) after {wait:.0f} s; no process launched")
+        if now >= next_status:
+            names = ", ".join(f"{h.get('label', '?')} (checkout {h.get('checkout', '?')})" for h in others)
+            say(f"heavy slot: waiting for {names} (PE_HEAVY_SLOTS={slots}); up to {deadline - now:.0f} s more")
+            next_status = now + 60
+        time.sleep(min(0.5, max(0.0, deadline - now)))
+
+
+def grant_problem(env):
+    """None when the inherited grant is held by a live owner in its namespace; else why not."""
+    grant, home = env.get(GRANT_ENV, ""), env.get(HOME_ENV, "")
+    match = re.fullmatch(r"([0-9]{1,3}):([0-9a-f]{32})", grant)
+    if not match or not home or not Path(home).is_absolute():
+        return f"malformed {GRANT_ENV}/{HOME_ENV}"
+    depth = decimal(env.get(DEPTH_ENV)) or 0
+    if depth >= MAX_DEPTH:
+        return f"{depth} nested heavy launches; a launcher is re-entering itself"
+    meta = holder(slot_file(Path(home), int(match.group(1))))
+    if meta is None:
+        return "its slot is no longer held; the owner is gone"
+    if meta.get("nonce") != match.group(2):
+        return "its slot is held by another launch"
+    return None
+
+
+def grant_check():
+    """Exit 0 when the inherited grant is live, else 3 with the reason on stderr."""
+    problem = grant_problem(os.environ)
+    if problem:
+        print(f"HOLD: inherited heavy grant {os.environ.get(GRANT_ENV, '')!r} is invalid: {problem}. "
+              f"Unset {GRANT_ENV} to launch fresh.", file=sys.stderr)
+        return 3
+    return 0
+
+
+def stop_group(child, grace):
+    """SIGTERM the workload's process group, wait up to `grace` for it to empty, then SIGKILL it."""
+    for sig, budget in ((signal.SIGTERM, grace), (signal.SIGKILL, 5.0)):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            return
+        until = time.monotonic() + budget
+        while time.monotonic() < until:
+            child.poll()  # reap the leader; a zombie still answers killpg
+            try:
+                os.killpg(child.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+
+
+def supervise(command, env, lock_fd, grace):
+    """Run the workload in its own process group with the slot descriptor; one owner of teardown.
+    Cancellation: SIGINT/SIGTERM/SIGHUP here, or this supervisor's parent going away (the launcher
+    killed outright), stops the group with a bounded grace before the slot can free."""
+    parent = os.getppid()
+    cancelled = []
+    previous = {sig: signal.signal(sig, lambda signum, _: cancelled.append(signum))
+                for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        child = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(lock_fd,))
+    except BaseException:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        raise
+    try:
+        while True:
+            try:
+                return child.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                pass
+            if cancelled or os.getppid() != parent:
+                signum = cancelled[0] if cancelled else signal.SIGHUP
+                print(f"heavy launch: cancelled ({signal.Signals(signum).name}); stopping the workload", file=sys.stderr, flush=True)
+                return 128 + signum
+    finally:
+        stop_group(child, grace)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def resolve_command(command):
+    executable = shutil.which(command[0])
+    if executable is None:
+        raise FileNotFoundError(command[0])
+    return [executable, *command[1:]]
+
+
+def child_env(env, home, slot, nonce, workers, depth):
+    return {**env, GRANT_ENV: f"{slot}:{nonce}", HOME_ENV: str(home), DEPTH_ENV: str(depth),
+            "PE_LOCAL_MAX_WORKERS": str(workers)}
+
+
+@contextmanager
+def heavy_lease(label, wait=None):
+    """Hold a heavy slot for in-process work (workstation.py setup) and give children its grant.
+    Windows: no lease, unchanged. An inherited live grant is reused; an invalid one raises."""
+    if os.name == "nt" or os.environ.get("CI"):
+        yield
+        return
+    if GRANT_ENV in os.environ:
+        problem = grant_problem(os.environ)
+        if problem:
+            raise ValueError(f"inherited heavy grant is invalid: {problem}")
+        yield
+        return
+    home = heavy_home(os.environ)
+    fd, slot, nonce, workers = acquire(label, home, os.environ, DEFAULT_HEAVY_WAIT if wait is None else wait)
+    saved = {k: os.environ.get(k) for k in (GRANT_ENV, HOME_ENV, DEPTH_ENV, "PE_LOCAL_MAX_WORKERS")}
+    os.environ.update(child_env(os.environ, home, slot, nonce, workers, 1))
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        os.close(fd)
+
+
+def launch(argv):
+    """reservation.py launch <label> [--wait S] [--grace S] -- <command...>: the heavy supervisor."""
+    parser = argparse.ArgumentParser(prog="reservation.py launch")
+    parser.add_argument("label", choices=LAUNCH_LABELS)
+    parser.add_argument("--wait", type=float, default=None, help="slot deadline in seconds (PE_HEAVY_WAIT, default 3600)")
+    parser.add_argument("--grace", type=float, default=10.0, help="seconds a stopped workload gets before SIGKILL")
+    split = argv.index("--") if "--" in argv else len(argv)
+    options = parser.parse_args(argv[:split])
+    command = argv[split + 1:]
+    if not command:
+        parser.error("needs -- <command...>")
+    command = resolve_command(command)
+    env = dict(os.environ)
+    if os.name == "nt":  # Windows launches stay direct; explicit `run <kind>` keeps the job-object path.
+        return subprocess.call(command, env=env)
+    if GRANT_ENV in env:
+        problem = grant_problem(env)
+        if problem:
+            print(f"HOLD: inherited heavy grant is invalid: {problem}. Unset {GRANT_ENV} to launch fresh.", file=sys.stderr)
+            return 3
+        env[DEPTH_ENV] = str((decimal(env.get(DEPTH_ENV)) or 0) + 1)
+        os.execve(command[0], command, env)  # the outer supervisor owns the slot and teardown
+    wait = options.wait if options.wait is not None else float(decimal(env.get("PE_HEAVY_WAIT")) or DEFAULT_HEAVY_WAIT)
+    home = heavy_home(env)
+    fd, slot, nonce, workers = acquire(options.label, home, env, wait, parent=os.getppid())
+    try:
+        return supervise(command, child_env(env, home, slot, nonce, workers, 1), fd, options.grace)
+    finally:
+        os.close(fd)
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(run(sys.argv[1:]))
+        verb = sys.argv[1] if len(sys.argv) > 1 else ""
+        sys.exit(launch(sys.argv[2:]) if verb == "launch" else grant_check() if verb == "grant-check" else run(sys.argv[1:]))
+    except KeyboardInterrupt:
+        print("HOLD: interrupted; no process launched", file=sys.stderr)
+        sys.exit(130)
+    except Cancelled as error:
+        print(f"HOLD: {error}", file=sys.stderr)
+        sys.exit(129)
     except (OSError, ValueError, TimeoutError, sqlite3.Error) as error:
         print(f"HOLD: {error}", file=sys.stderr)
         sys.exit(3)

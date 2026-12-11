@@ -805,7 +805,15 @@ def main(argv=None):
     if args.action == "doctor":
         return doctor(args.json)
     if args.action == "setup":
-        return setup()
+        # One heavy slot for the whole setup (POSIX outside CI), so parallel setups and verifies queue.
+        sys.path.insert(0, str(ROOT / ".agents" / "skills" / "execute"))
+        from reservation import heavy_lease
+        try:
+            with heavy_lease("setup"):
+                return setup()
+        except (TimeoutError, ValueError) as error:
+            print(f"HOLD setup: {error}", file=sys.stderr)
+            return 3
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         sdk_source.error("a command is required")

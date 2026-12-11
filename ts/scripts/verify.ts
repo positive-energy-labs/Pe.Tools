@@ -12,7 +12,11 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { admit } from "./launch.ts";
 import { modelCheckDecision } from "./model-check-inputs.ts";
+
+// The heavy-command lease comes first: nothing below starts until this run holds a slot and a grant.
+await admit("verify");
 
 // Browser tests open visible windows. A Linux machine with no display (a server, CI) runs the whole
 // check under a virtual one, so no caller has to remember to.
