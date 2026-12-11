@@ -5,6 +5,7 @@ import ntpath
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -359,6 +360,28 @@ class SetupHousekeepingTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    @unittest.skipIf(os.name == "nt", "the foreground supervisor is used on POSIX")
+    def test_setup_execs_shared_reservation_entry_after_clone_wiring(self):
+        with (
+            patch.object(workstation, "clone_wiring", return_value=[]) as wiring,
+            patch.object(workstation, "ensure_hook_modes"),
+            patch.object(workstation, "hide_artifacts_from_search"),
+            patch.object(workstation.os, "execv") as launch,
+        ):
+            workstation.main(["setup"])
+        wiring.assert_called_once_with(fix=True)
+        launch.assert_called_once_with(sys.executable, [
+            sys.executable,
+            str(workstation.ROOT / ".agents/skills/execute/reservation.py"),
+            "run", "setup", "--", sys.executable, str(Path(workstation.__file__).resolve()),
+            "setup", "--dependencies",
+        ])
+
+    def test_setup_dependency_child_uses_the_workstation_recipe(self):
+        with patch.object(workstation, "setup_dependencies", return_value=7) as dependencies:
+            self.assertEqual(workstation.main(["setup", "--dependencies"]), 7)
+        dependencies.assert_called_once_with()
 
     @unittest.skipIf(os.name == "nt", "Windows NTFS does not store POSIX execute bits")
     def test_posix_setup_restores_hook_executable_bits(self):
