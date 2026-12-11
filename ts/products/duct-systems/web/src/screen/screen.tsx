@@ -1,7 +1,8 @@
 import { Eye, Settings } from "lucide-react";
 import { encounterRows } from "../encounter-closer.ts";
 import { List, Scroll, useCollection } from "@pe/ui/list";
-import { Popover } from "@pe/ui/overlay";
+import { Hint } from "@pe/ui/overlay";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Cell, Empty, type CommandName } from "@pe/ui/write";
 import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fansLink } from "@pe/fans-contract/link";
@@ -335,16 +336,33 @@ export function SystemsPane({
               {systemRows.length} systems /{" "}
               {data.fanScope ? "fan repair scope open" : `${systems.length} open`}
             </span>
-            <Popover
-              label="Duct settings"
-              trigger={(t) => (
-                <Button {...t} label="Duct settings" icon={<Settings size={14} />} iconOnly />
-              )}
-            >
-              <div className="flex w-80 flex-col gap-2 p-2">
-                <a href={fansLink([], search)}>Fan inputs</a>
-                <SystemColours work={work} />
-              </div>
+            <Popover>
+              <Hint
+                text="Duct settings"
+                trigger={(t) => (
+                  <PopoverTrigger
+                    {...t}
+                    data-control="framed"
+                    aria-label="Duct settings"
+                    className="relative"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Settings aria-hidden size={14} />
+                    </span>
+                  </PopoverTrigger>
+                )}
+              />
+              <PopoverContent
+                aria-label="Duct settings"
+                side="bottom"
+                align="end"
+                style={{ inlineSize: "20rem" }}
+              >
+                <div className="flex flex-col gap-2">
+                  <a href={fansLink([], search)}>Fan inputs</a>
+                  <SystemColours work={work} />
+                </div>
+              </PopoverContent>
             </Popover>
           </div>
         }

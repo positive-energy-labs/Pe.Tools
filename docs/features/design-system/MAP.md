@@ -52,7 +52,7 @@ Estimate: w3b-ui-cleanroom-grid 2.5h +450L +
 Estimate: w3b-ui-guards-ungolf 1.5h +150L +
 
 Wave: 4 w4-visual-regressions w4-design-system-swatch
-Wave-Status: 4 ACTIVE
+Wave-Status: 4 CLOSED
 Estimate: w4-visual-regressions 1.5h +100L +
 Estimate: w4-design-system-swatch 2.0h +250L +
 

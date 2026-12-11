@@ -11,8 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Popover } from "@pe/ui/overlay";
-import { Button } from "@pe/ui/write";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { ParamCell, ReadCell, type ParamColumn, type TypeRow } from "#/families/matrix-columns";
 import type {
   PivotFamily,
@@ -39,17 +38,19 @@ export interface TypeGridEdit {
 
 /** A parameter's reading in one line, one press away. */
 const Metadata = ({ row }: { row: PivotRow }) => (
-  <Popover
-    label={`Metadata for ${row.name}`}
-    trigger={(t) => (
-      <Button {...t} kind="quiet" label={`Metadata for ${row.name}`}>
-        metadata
-      </Button>
-    )}
-  >
-    <p className="p-gutter">
-      {row.kind} · {row.families} families · {row.filled}/{row.present} filled
-    </p>
+  <Popover>
+    <PopoverTrigger
+      data-control="quiet"
+      aria-label={`Metadata for ${row.name}`}
+      className="relative"
+    >
+      metadata
+    </PopoverTrigger>
+    <PopoverContent aria-label={`Metadata for ${row.name}`} side="bottom" align="start">
+      <p>
+        {row.kind} · {row.families} families · {row.filled}/{row.present} filled
+      </p>
+    </PopoverContent>
   </Popover>
 );
 

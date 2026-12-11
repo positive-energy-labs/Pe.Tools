@@ -11,7 +11,7 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import { Dialog, Popover } from "../overlay/index.tsx";
+import { Dialog, Popover } from "../overlay/popover.tsx";
 import { EMPTY, type Collection, type Entry, type Key } from "./collection.ts";
 import { CONTROL, useListKeys } from "./keys.ts";
 import { Scroll, useBody, useOwner } from "./scroll.tsx";

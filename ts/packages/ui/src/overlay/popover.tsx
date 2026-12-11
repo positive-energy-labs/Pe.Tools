@@ -17,32 +17,26 @@ const flip = ({ target: t, newState: n, nativeEvent: e }: ToggleEvent, el = t as
   n === "open" && el.toggleAttribute("data-flipped", !!e.source && mid(el) < mid(e.source));
 
 /**
- * Click popover (auto). `held` = manual + Escape. `hover` adds the 500/200 ms hover card; its
- * press-to-pin lives in `HintHost`. No placement props: below a control, beside a subject. Rows sit
- * in a column that reverses when it opens flipped (#5), so the first row always faces the anchor.
- * `id` lets code open or close it by id, the same shape as `Dialog`.
+ * Package-internal native popover used by `@pe/ui/list` (`Menu`) and `@pe/ui/write` (`Button` plan
+ * review, `Cell` picker). Public `Popover` is owned solely by `@pe/ui/tactile` (ADR 0070).
  */
 export function Popover(p: {
   id?: string;
   label: string;
   trigger: (t: { commandfor: string; command: string; interestfor?: string }) => ReactNode;
-  hover?: boolean;
-  held?: boolean;
   onToggle?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const [auto, name, at] = [useId(), useAnchorName(), use(OverlayContext)];
   const [id, subject] = [p.id ?? auto, at?.subject ? at.name : undefined];
   const area = subject ? "inline-end span-block-end" : "block-end span-inline-end";
-  const [command, hover] = p.hover ? ["show-popover", id] : ["toggle-popover"];
   return (
     <>
-      {p.trigger({ commandfor: id, command, interestfor: hover })}
+      {p.trigger({ commandfor: id, command: "toggle-popover" })}
       <div
-        {...{ id, role: "dialog", "aria-label": p.label, popover: p.held ? "manual" : "auto" }}
+        {...{ id, role: "dialog", "aria-label": p.label, popover: "auto" }}
         className={`${face} flex-col open:flex data-flipped:flex-col-reverse`}
         style={{ anchorName: name, positionAnchor: subject, positionArea: area }}
-        onKeyDown={(e) => p.held && e.key === "Escape" && e.currentTarget.hidePopover()}
         onToggle={(e) => (flip(e), p.onToggle?.(e.newState === "open"))}
       >
         <OverlayContext value={{ name, subject: false }}>{p.children}</OverlayContext>
@@ -67,21 +61,14 @@ const FIRST = "input,select,textarea,dialog:not(:has(input,select,textarea)) but
 const first = (d: Element) => d.querySelector<HTMLElement>(FIRST)?.focus({ preventScroll: true });
 
 /**
- * Modal dialog, declared at pane or route level and opened from anywhere by
- * `commandfor={id} command="show-modal"`, or `getElementById(id)?.showModal()` for hotkeys. The
- * platform blocks the page, traps focus and closes on Escape; `dismiss` maps to `closedby`, whose
- * default for a modal is `closerequest`. Before opening, focus steps out of the popovers that
- * showModal closes onto their surviving trigger, so the platform returns focus there, never to
- * the body (F). Once open, focus goes to the first field, else the first button, never a scroller
- * ahead of it (COHESION).
+ * Package-internal native modal dialog used by `@pe/ui/list` (`Palette`). Public `Dialog` is owned
+ * solely by `@pe/ui/tactile` (ADR 0070).
  */
 export function Dialog(p: {
   id: string;
   heading: string;
   dismiss?: "any" | "closerequest" | "none";
   onClose?: (returnValue: string) => void;
-  /** Controlled: open while true (an app state such as a blocking scrim), else opened by command. */
-  open?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -91,7 +78,6 @@ export function Dialog(p: {
         // One-owner rule (COHESION 9), not a safety fix: Chrome 159 keeps a nested dialog working.
         if (import.meta.env.DEV && d?.parentElement?.closest("[popover]"))
           throw new Error(`Dialog #${p.id} renders inside a [popover]; declare it at pane level.`);
-        if (d && p.open != null && d.open !== p.open) d[p.open ? "showModal" : "close"]();
       }}
       className="m-auto text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-modal) grid-cols-1 gap-gutter p-gutter max-w-128 overflow-x-hidden overscroll-contain open:grid backdrop:overscroll-contain"
       onBeforeToggle={(e) => e.newState === "open" && survivor()?.focus()}

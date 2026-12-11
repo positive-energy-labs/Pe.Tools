@@ -2,7 +2,8 @@ import { browserAddress, useAddressVisit } from "#/route/url";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
 import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-search";
-import { Dialog, useHint } from "@pe/ui/overlay";
+import { useHint } from "@pe/ui/overlay";
+import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
@@ -37,13 +38,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     setQuery({ ...emptyListSearch(), keywords: request.text });
     setSelect((n) => n + 1);
   }, [request]);
-  // The frame's find state owns open; the dialog opens on mount and its close (Escape, a press
-  // outside) reports back. Chrome's first focus is the dialog's first control, so the box takes it.
-  useEffect(() => {
-    const dialog = document.getElementById(FIND) as HTMLDialogElement | null;
-    if (!dialog?.open) dialog?.showModal();
-    dialog?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
-  }, []);
   const go = useDestination();
   const visit = useAddressVisit();
   const face = useFace();
@@ -222,36 +216,44 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const addressHint = useHint(here);
   const outcomeKind = outcome && (outcome.kind === "receipt" ? "ok" : outcome.kind);
   return (
-    <Dialog id={FIND} heading="Find across the app" dismiss="any" onClose={line.closeFind}>
-      {(outcome || !link) && (
-        <div className="flex min-h-row min-w-0 items-center gap-2 text-ink-2">
-          <span {...addressHint} className="min-w-0 flex-1 truncate font-mono">
-            {here}
-          </span>
-          {outcome && outcomeKind ? (
-            <OutcomeLine kind={outcomeKind} text={outcome.label} />
-          ) : (
-            <Button kind="quiet" label="Copy this Place's link" onPress={() => void copy()}>
-              Copy link <kbd>Ctrl+L</kbd>
-            </Button>
-          )}
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) line.closeFind();
+      }}
+    >
+      <DialogContent id={FIND} initialFocus="input[type=search]" className="grid gap-gutter">
+        <DialogTitle>Find across the app</DialogTitle>
+        {(outcome || !link) && (
+          <div className="flex min-h-row min-w-0 items-center gap-2 text-ink-2">
+            <span {...addressHint} className="min-w-0 flex-1 truncate font-mono">
+              {here}
+            </span>
+            {outcome && outcomeKind ? (
+              <OutcomeLine kind={outcomeKind} text={outcome.label} />
+            ) : (
+              <Button kind="quiet" label="Copy this Place's link" onPress={() => void copy()}>
+                Copy link <kbd>Ctrl+L</kbd>
+              </Button>
+            )}
+          </div>
+        )}
+        <div className="flex max-h-[60dvh] min-h-0 flex-col">
+          <OneFind
+            label="Find across the app"
+            target={current ?? null}
+            rows={link ? [linkRow] : options}
+            show={select}
+            query={query}
+            onQuery={(value) => {
+              setQuery(value);
+              say(null);
+            }}
+            onEscape={line.closeFind}
+            onDone={line.closeFind}
+          />
         </div>
-      )}
-      <div className="flex max-h-[60dvh] min-h-0 flex-col">
-        <OneFind
-          label="Find across the app"
-          target={current ?? null}
-          rows={link ? [linkRow] : options}
-          show={select}
-          query={query}
-          onQuery={(value) => {
-            setQuery(value);
-            say(null);
-          }}
-          onEscape={line.closeFind}
-          onDone={line.closeFind}
-        />
-      </div>
+      </DialogContent>
     </Dialog>
   );
 }

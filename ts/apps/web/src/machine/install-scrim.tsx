@@ -1,5 +1,5 @@
 import { reloadSystemAddress } from "#/route/url";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   updateAppReady,
   updateInProgress,
@@ -8,7 +8,7 @@ import {
   type UpdateResult,
 } from "@pe/host-contracts/agent";
 
-import { Dialog } from "@pe/ui/overlay";
+import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
 
@@ -83,7 +83,6 @@ function InstallGate({
     // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone, version, processId]);
-  const id = useId();
   if (gone && dismissed && expired)
     return (
       <Banners>
@@ -114,38 +113,38 @@ function InstallGate({
       </Banners>
     );
   return (
-    <Dialog
-      id={id}
-      heading={state?.version ? `Updating to ${state.version}` : "Updating"}
-      dismiss="none"
-      open={blocked}
-    >
-      <div role="status" className="flex flex-col gap-2">
-        {gone ? (
-          <>
-            <p>
-              This window lost its connection. The update may still be running. We will keep
-              checking.
-            </p>
-            {expired ? <p>{recoveryWords}</p> : null}
-          </>
-        ) : state ? (
-          <OutcomeLine kind="busy" text={updateProgressWords(state)} />
-        ) : null}
-        {dismiss.error && !gone ? <OutcomeLine kind="error" text={dismiss.error.message} /> : null}
-        {notices}
-        {gone || mayDismiss ? (
-          <Button
-            label="Dismiss"
-            kind="quiet"
-            busy={dismiss.isPending}
-            onPress={() => {
-              if (gone) setDismissed(true);
-              else if (requestId) dismiss.mutate(requestId);
-            }}
-          />
-        ) : null}
-      </div>
+    <Dialog open={blocked} dismissible={false}>
+      <DialogContent className="grid gap-gutter">
+        <DialogTitle>{state?.version ? `Updating to ${state.version}` : "Updating"}</DialogTitle>
+        <div role="status" className="flex flex-col gap-2">
+          {gone ? (
+            <>
+              <p>
+                This window lost its connection. The update may still be running. We will keep
+                checking.
+              </p>
+              {expired ? <p>{recoveryWords}</p> : null}
+            </>
+          ) : state ? (
+            <OutcomeLine kind="busy" text={updateProgressWords(state)} />
+          ) : null}
+          {dismiss.error && !gone ? (
+            <OutcomeLine kind="error" text={dismiss.error.message} />
+          ) : null}
+          {notices}
+          {gone || mayDismiss ? (
+            <Button
+              label="Dismiss"
+              kind="quiet"
+              busy={dismiss.isPending}
+              onPress={() => {
+                if (gone) setDismissed(true);
+                else if (requestId) dismiss.mutate(requestId);
+              }}
+            />
+          ) : null}
+        </div>
+      </DialogContent>
     </Dialog>
   );
 }
