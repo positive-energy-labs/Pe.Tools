@@ -1,0 +1,279 @@
+/* Clean-room 2D spreadsheet grid styles using @pe/ui ground tokens. Chromium-only, F4/F5 clean. */
+
+.pe-grid {
+  --pe-grid-range-tint: color-mix(in srgb, var(--commit) 12%, transparent);
+  --pe-grid-range-line: color-mix(in srgb, var(--commit) 68%, transparent);
+  --pe-grid-pea-tint: color-mix(in srgb, var(--pea) 13%, transparent);
+  --pe-grid-drift-tint: color-mix(in srgb, var(--alarm) 10%, transparent);
+  --pe-grid-drift-badge-bg: color-mix(in srgb, var(--alarm) 14%, var(--page));
+  --pe-grid-drift-badge-line: color-mix(in srgb, var(--alarm) 45%, transparent);
+  --pe-grid-card-min-h: 96px;
+
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
+
+.pe-grid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-gutter);
+  padding: 4px var(--spacing-gutter);
+  background-color: var(--artifact);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.pe-grid-bar-hint {
+  color: var(--ink-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pe-grid-bar-refusal {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  background-color: var(--pe-grid-drift-badge-bg);
+  color: var(--alarm);
+  font-weight: var(--font-weight-strong);
+}
+
+.pe-grid-scroller {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background-color: var(--page);
+}
+
+.pe-grid-headrow {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  background-color: var(--artifact);
+  box-shadow: inset 0 -1px 0 var(--line-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.pe-grid-headcell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 6px;
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pe-grid-headcell-unit {
+  color: var(--ink-mute);
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.pe-grid-rows {
+  position: relative;
+}
+
+.pe-grid-row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  width: max-content;
+  transition: background-color var(--motion-control);
+}
+
+.pe-grid-row:hover {
+  background-color: var(--hover);
+}
+
+.pe-grid-row[data-grid-locked] {
+  color: var(--ink-2);
+}
+
+.pe-grid-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 6px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  outline: none;
+  cursor: cell;
+  user-select: none;
+}
+
+.pe-grid-cell-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pe-grid-cell[data-grid-kind="number"] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pe-grid-cell[data-grid-kind="number"] .pe-grid-cell-value {
+  text-align: right;
+}
+
+/* Explicit non-overlapping flex slot for drift indicator inside 26px/28px rows. */
+.pe-grid-drift-badge {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  padding: 0 4px;
+  border-radius: var(--radius);
+  border: 1px solid var(--pe-grid-drift-badge-line);
+  background-color: var(--pe-grid-drift-badge-bg);
+  color: var(--alarm);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pe-grid-cell[data-grid-staged="human"] {
+  font-weight: var(--font-weight-strong);
+  color: var(--commit);
+}
+
+.pe-grid-cell[data-grid-staged="pea"] {
+  font-weight: var(--font-weight-strong);
+  background-color: var(--pe-grid-pea-tint);
+  color: var(--pea);
+}
+
+.pe-grid-cell[data-grid-pending] {
+  color: var(--ink-mute);
+  font-style: italic;
+}
+
+.pe-grid-cell[data-grid-drift] {
+  background-color: var(--pe-grid-drift-tint);
+  box-shadow: inset 2px 0 0 var(--alarm);
+}
+
+.pe-grid-cell[data-grid-refused] {
+  box-shadow: inset 0 0 0 1px var(--alarm);
+}
+
+/* Selection is a fill; the active cell is a focus ring. */
+.pe-grid-cell[data-grid-selected] {
+  background-color: var(--pe-grid-range-tint);
+}
+
+.pe-grid-cell[data-grid-edge~="top"] {
+  box-shadow: inset 0 1px 0 var(--pe-grid-range-line);
+}
+
+.pe-grid-cell[data-grid-edge~="bottom"] {
+  border-bottom-color: var(--pe-grid-range-line);
+}
+
+.pe-grid-cell[data-grid-edge~="left"] {
+  box-shadow: inset 1px 0 0 var(--pe-grid-range-line);
+}
+
+.pe-grid-cell[data-grid-edge~="right"] {
+  border-right-color: var(--pe-grid-range-line);
+}
+
+.pe-grid-cell[data-grid-edge~="top"][data-grid-edge~="left"] {
+  box-shadow:
+    inset 1px 0 0 var(--pe-grid-range-line),
+    inset 0 1px 0 var(--pe-grid-range-line);
+}
+
+.pe-grid-cell[data-grid-active] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.pe-grid-cell[data-grid-active]:focus-visible {
+  outline-color: var(--commit);
+}
+
+.pe-grid-cell-input {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  padding: 0 5px;
+  border: 0;
+  outline: 2px solid var(--commit);
+  outline-offset: -2px;
+  background-color: var(--page);
+  color: var(--ink);
+  font: inherit;
+  box-shadow: 0 4px 12px -4px var(--cast-near);
+}
+
+.pe-grid-cell[data-grid-kind="number"] .pe-grid-cell-input {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.pe-grid-cell-input[data-grid-invalid] {
+  outline-color: var(--alarm);
+}
+
+.pe-grid-refusal-note {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  z-index: 4;
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  background-color: var(--page);
+  color: var(--alarm);
+  box-shadow: var(--shadow-float);
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+/* Stable-height preview/detail card: reserves min-block-size so hover/focus never moves layout. */
+.pe-grid-card {
+  box-sizing: border-box;
+  min-block-size: var(--pe-grid-card-min-h);
+  padding: var(--spacing-gutter) 10px;
+  border-top: 1px solid var(--line);
+  background-color: var(--artifact);
+  color: var(--ink);
+}
+
+.pe-grid-card-empty {
+  margin: 0;
+  color: var(--ink-mute);
+}
