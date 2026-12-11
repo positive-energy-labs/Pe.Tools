@@ -27,7 +27,7 @@ import {
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { RecordedPoints } from "#/work/history-rail";
-import { useHostRead } from "#/work/host-read";
+import { toReadingState, useRead } from "#/work/use-read";
 import {
   PaneScope,
   RouteWorkBoundary,
@@ -112,29 +112,30 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
     [systemSubject.value, fanScope],
   );
 
-  const roster = useHostRead<DuctsRosterData>(rosterReadDef, target || fixture ? {} : null, {
+  const roster = useRead<DuctsRosterData>(rosterReadDef, target || fixture ? {} : null, {
     target,
     fixture,
-    watchWorks: hvac.watchWorks,
   });
-  const network = useHostRead<DuctsNetworkData>(networkRead, target || fixture ? scopeArgs : null, {
+  const network = useRead<DuctsNetworkData>(networkRead, target || fixture ? scopeArgs : null, {
     target,
     fixture,
-    watchWorks: hvac.watchWorks,
   });
-  const pricing = useHostRead<DuctsPricingData>(pricingRead, target || fixture ? scopeArgs : null, {
+  const pricing = useRead<DuctsPricingData>(pricingRead, target || fixture ? scopeArgs : null, {
     target,
     fixture,
-    watchWorks: hvac.watchWorks,
   });
+  const rosterReading = toReadingState(roster);
+  const networkReading = toReadingState(network);
+  const pricingReading = toReadingState(pricing);
+  const pricingLoading = pricing.status === "loading";
 
   const evidence = () => ({
     page: { stage: "network" as const },
     work: hvac.work.doc as never,
-    heal: pricing.value ? (pricing.value.analysis.heal as never) : null,
+    heal: pricing.data ? (pricing.data.analysis.heal as never) : null,
     readings: {
-      ducts: { value: pricing.value?.network as never },
-      fansWork: { value: pricing.value?.fansWork as never },
+      ducts: { value: pricing.data?.network as never },
+      fansWork: { value: pricing.data?.fansWork as never },
     },
   });
 
@@ -172,8 +173,8 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
 
   const pane: DuctsPaneProps = {
     target,
-    pricing: pricing.reading,
-    network: network.reading,
+    pricing: pricingReading,
+    network: networkReading,
     work: {
       state: hvac.workState,
       revision: hvac.work.revision ?? null,
@@ -190,22 +191,22 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
   };
 
   const attention = useDuctAttention(
-    pricing.value?.network ?? network.value ?? undefined,
+    pricing.data?.network ?? network.data ?? undefined,
     hvac.pose.selectedIds,
   );
   const hasSubject = systemSubject.ids.length > 0 || systemSubject.value.kind === "all";
   const design = (
-    <Pane id="design" title="Design" help={HELP.design} scroll="auto" busy={pricing.loading}>
+    <Pane id="design" title="Design" help={HELP.design} scroll="auto" busy={pricingLoading}>
       <PaneScope
         route="duct-systems"
         documentKey={documentKey}
-        value={pricing.reading}
+        value={pricingReading}
         attention={attention}
       >
         <Sheet
           slot={designCalc}
           work={hvac.work}
-          read={pricing.value}
+          read={pricing.data}
           rows={systemSubject.ids}
           target={target}
           search={search}
@@ -255,15 +256,15 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                 title="Systems"
                 help={HELP.systems}
                 scroll="clip"
-                busy={roster.loading}
+                busy={roster.status === "loading"}
               >
                 <PaneScope
                   route="duct-systems"
                   documentKey={documentKey}
-                  value={roster.reading}
+                  value={rosterReading}
                   attention={attention}
                 >
-                  <SystemsPane pane={pane} roster={roster.reading} systemSearch={systemSearch} />
+                  <SystemsPane pane={pane} roster={rosterReading} systemSearch={systemSearch} />
                 </PaneScope>
               </Pane>
             }
@@ -282,12 +283,12 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                       title="System tree"
                       help={HELP.tree}
                       scroll="clip"
-                      busy={pricing.loading}
+                      busy={pricingLoading}
                     >
                       <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
-                        value={pricing.reading}
+                        value={pricingReading}
                         attention={attention}
                       >
                         <TreePane pane={pane} treeSearch={treeSearch} />
@@ -326,7 +327,7 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                     <PaneScope
                       route="duct-systems"
                       documentKey={documentKey}
-                      value={pricing.reading}
+                      value={pricingReading}
                       attention={attention}
                     >
                       <Suspense fallback={<Loading what="loading 3D duct scene" />}>
@@ -341,8 +342,8 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                               onPage={hvac.pose.setPage}
                               parts={parts}
                               compareDigests
-                              evaluation={network.reading.publication?.evaluation ?? ""}
-                              current={network.reading.state === "ready"}
+                              evaluation={network.evaluation ?? ""}
+                              current={network.status === "ready"}
                             />
                           )}
                         />
@@ -357,12 +358,12 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                       title="This system’s rules"
                       help={HELP.rules}
                       scroll="auto"
-                      busy={pricing.loading}
+                      busy={pricingLoading}
                     >
                       <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
-                        value={pricing.reading}
+                        value={pricingReading}
                         attention={attention}
                       >
                         <RulesBody pane={pane} />
@@ -374,12 +375,12 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                       title="All-systems rules"
                       help={HELP.allRules}
                       scroll="auto"
-                      busy={pricing.loading}
+                      busy={pricingLoading}
                     >
                       <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
-                        value={pricing.reading}
+                        value={pricingReading}
                         attention={attention}
                       >
                         <AllRulesBody pane={pane} />
@@ -395,12 +396,12 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                 title="Rulings"
                 help={HELP.rulings}
                 scroll="clip"
-                busy={pricing.loading}
+                busy={pricingLoading}
               >
                 <PaneScope
                   route="duct-systems"
                   documentKey={documentKey}
-                  value={pricing.reading}
+                  value={pricingReading}
                   attention={attention}
                 >
                   <InboxBody pane={pane} rulingSearch={rulingSearch} />

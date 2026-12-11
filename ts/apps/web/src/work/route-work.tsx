@@ -17,7 +17,7 @@ import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { workCellAt } from "./cell-handle";
 import type { HistorySnapshot } from "./history";
 import { HistoryBoundary } from "./history-rail";
-import type { HostReadResult } from "./host-read";
+import type { ReadResult } from "./use-read";
 import { usePicturePose, useRouteSearchParams } from "./search-params";
 import { useWorkTimeline } from "./use-timeline";
 import { useWork, type WorkOutcome } from "./use-work";
@@ -159,19 +159,19 @@ export function useRouteWork<TSchema extends z.ZodType<Record<string, unknown>>>
   };
 
   const statusOf = (
-    primary: Pick<HostReadResult<unknown>, "error" | "loading" | "value">,
+    primary: Pick<ReadResult<unknown>, "error" | "status" | "data">,
     loadingLabel: string,
   ) => ({
     says:
       notice ??
       work.error ??
       primary.error ??
-      (primary.loading && !primary.value ? loadingLabel : null),
+      (primary.status === "loading" && !primary.data ? loadingLabel : null),
     blocked: Boolean(notice || work.error || primary.error),
     detail: notice ?? work.error ?? primary.error ?? null,
     readiness: (work.error || primary.error
       ? "blocked"
-      : work.loading || primary.loading
+      : work.loading || primary.status === "loading"
         ? "pending"
         : "ready") as "blocked" | "pending" | "ready",
   });

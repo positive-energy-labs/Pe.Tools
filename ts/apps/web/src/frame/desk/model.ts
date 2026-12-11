@@ -8,8 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { registeredPlace } from "#/shell/places";
-import { useEnvironmentReading } from "#/host/environment-state";
-import { previousOf } from "#/work/host-reading";
+import { previousOf, useEnvironmentReading } from "#/host/environment-state";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";

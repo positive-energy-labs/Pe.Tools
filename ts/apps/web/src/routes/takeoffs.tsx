@@ -15,7 +15,7 @@ import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
-import { useHostRead } from "#/work/host-read";
+import { useRead } from "#/work/use-read";
 import { useRouteSearchParams } from "#/work/search-params";
 import { useWorkTimeline } from "#/work/use-timeline";
 import { useWork } from "#/work/use-work";
@@ -98,21 +98,20 @@ function TakeoffsScreen({
   const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
-  const core = useHostRead<TakeoffsCoreData>(declared.core, target || fixture ? { views } : null, {
+  const core = useRead<TakeoffsCoreData>(declared.core, target || fixture ? { views } : null, {
     target,
     fixture,
-    watchWorks,
   });
-  const plans = useHostRead<PlansData>(declared.reads.plans, target || fixture ? {} : null, {
+  const plans = useRead<PlansData>(declared.reads.plans, target || fixture ? {} : null, {
     target,
     fixture,
-    watchWorks,
   });
-  const captures = useHostRead<CapturesData>(
+  const captures = useRead<CapturesData>(
     declared.reads.captures,
     target || fixture ? { capture } : null,
-    { target, fixture, watchWorks },
+    { target, fixture },
   );
+  const coreLoading = core.status === "loading";
   const timeline = useWorkTimeline({
     works: watchWorks,
     document: documentKey,
@@ -121,10 +120,10 @@ function TakeoffsScreen({
     readOnly: Boolean(recorded),
   });
 
-  const rows = core.value?.rows ?? [];
-  const unreadable = core.value?.unreadable ?? [];
-  const levels = plans.value?.levels ?? [];
-  const archive = captures.value;
+  const rows = core.data?.rows ?? [];
+  const unreadable = core.data?.unreadable ?? [];
+  const levels = plans.data?.levels ?? [];
+  const archive = captures.data;
 
   const choose = (row: Row, patch: Partial<Pick<Row, "checked" | "name" | "systemTag">>) =>
     void workCellAt(work, ["adopt", row.key], {
@@ -215,11 +214,11 @@ function TakeoffsScreen({
           notice ??
           work.error ??
           core.error ??
-          (core.loading && !core.value ? "Loading View adoption…" : null),
+          (coreLoading && !core.data ? "Loading View adoption…" : null),
         blocked: Boolean(notice || work.error || core.error),
         detail: notice ?? work.error ?? core.error ?? null,
         readiness:
-          work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
+          work.error || core.error ? "blocked" : work.loading || coreLoading ? "pending" : "ready",
       }}
       timeline={timeline.owner}
       recorded={
@@ -238,10 +237,11 @@ function TakeoffsScreen({
         title="View adoption"
         help="Choose plans and stage designer region names and system tags"
         scroll="auto"
-        busy={core.loading}
+        busy={coreLoading}
       >
         {/* The plans and regions draw once their first reads answer, so arriving rows move nothing. */}
-        {core.reading.state === "reading" || plans.reading.state === "reading" ? null : (
+        {(core.status === "loading" && !core.data) ||
+        (plans.status === "loading" && !plans.data) ? null : (
           <section aria-label="Adopt zoning regions" className="flex flex-col gap-2">
             {unreadable.map((row, index) => (
               <OutcomeLine

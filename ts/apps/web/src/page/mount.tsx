@@ -5,7 +5,7 @@ import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { useHostValue } from "#/route/host-value";
+import { useRead } from "#/work/use-read";
 import { PlainRoute } from "#/route/plain-route";
 import { useRouteFields } from "#/route/route-fields";
 import { useRouteSubject } from "#/route/route-subject";
@@ -185,8 +185,8 @@ function PageFrame({
  */
 export function PageRoute() {
   const { page, target, search, set } = useRouteFields("page");
-  const reading = useHostValue(contracts.roster, {}, target);
-  const pages = reading.value?.pages;
+  const reading = useRead(contracts.roster, {}, { target });
+  const pages = reading.data?.pages;
   useRouteSubject("page", search, {
     field: "page",
     noun: "Page",
@@ -204,10 +204,10 @@ export function PageRoute() {
   return (
     <PlainRoute
       route="page"
-      reading={reading}
+      reading={{ value: reading.data, error: reading.error, loading: reading.status === "loading" }}
       panes={{
         main: {
-          busy: reading.loading,
+          busy: reading.status === "loading",
           node: pages ? (
             <PublishedPage
               slug={nameOf(page.page)}

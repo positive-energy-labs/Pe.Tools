@@ -73,7 +73,7 @@ Estimate: crusade/work-seam-revit-proof-20261211-w1-contracts-work-scope-and-sta
 ### Wave 2 — Host Cutover & Pure Slot Migration (Pending)
 
 Wave: 2 crusade/work-seam-revit-proof-20261211-w2-host-stateless-reads-cutover crusade/work-seam-revit-proof-20261211-w2-host-file-work-and-settings-cutover crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts
-Wave-Status: 2 ACTIVE
+Wave-Status: 2 CLOSED
 Estimate: crusade/work-seam-revit-proof-20261211-w2-host-stateless-reads-cutover 3.0h 350L -
 Estimate: crusade/work-seam-revit-proof-20261211-w2-host-file-work-and-settings-cutover 3.0h 300L 0
 Estimate: crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts 2.0h 200L +
@@ -87,6 +87,7 @@ Estimate: crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts 2
 ### Wave 3 — Radical Web Floor Collapse (`work/`, `frame/`, `@pe/ui/grid`, Single-Owner Place) (Pending)
 
 Wave: 3 crusade/work-seam-revit-proof-20261211-w3-web-stateless-feed-and-hooks crusade/work-seam-revit-proof-20261211-w3-web-active-work-route-and-place crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-cutover
+Wave-Status: 3 ACTIVE
 Estimate: crusade/work-seam-revit-proof-20261211-w3-web-stateless-feed-and-hooks 2.5h 300L -
 Estimate: crusade/work-seam-revit-proof-20261211-w3-web-active-work-route-and-place 2.5h 300L -
 Estimate: crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-cutover 2.0h 220L 0

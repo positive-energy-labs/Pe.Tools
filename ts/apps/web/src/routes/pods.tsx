@@ -37,7 +37,7 @@ import { author, roster } from "#/pods/contract";
 import { RunDetail, runRow } from "#/pods/run-row";
 import { cellProps, workCellAt, type WorkDoor } from "#/work/cell-handle";
 import { ReviewedCommandButton, said } from "#/work/command-button";
-import { useHostRead } from "#/work/host-read";
+import { useRead } from "#/work/use-read";
 import { useRouteSearchParams } from "#/work/search-params";
 import { useSubjectParam } from "#/work/subject-param";
 import { useCommand, type CommandRef } from "#/work/use-command";
@@ -90,16 +90,12 @@ export function PodsRoute() {
   const work = useWork(workBinding, { route: "pods", schema: podsRouteState.schema });
   const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
 
-  const roster = useHostRead<PodsRosterData>(inventory, {}, { target, fixture, watchWorks });
+  const roster = useRead<PodsRosterData>(inventory, {}, { target, fixture });
   const authorArgs = useMemo(
     () => ({ pod: ref?.pod ?? "", path: ref?.path ?? "", runs: runsScope }),
     [ref?.pod, ref?.path, runsScope],
   );
-  const author = useHostRead<PodsAuthorData>(loaded, authorArgs, {
-    target,
-    fixture,
-    watchWorks,
-  });
+  const author = useRead<PodsAuthorData>(loaded, authorArgs, { target, fixture });
 
   const timeline = useWorkTimeline({
     works: watchWorks,
@@ -122,7 +118,7 @@ export function PodsRoute() {
       label="Open saved bytes"
       target={hostTarget}
       refusal={chosen}
-      input={() => ({ member: ref, sha256: author.value?.member?.sha256, replaceEdits: false })}
+      input={() => ({ member: ref, sha256: author.data?.member?.sha256, replaceEdits: false })}
       onDone={() => author.refresh()}
     />,
     <HostVerb
@@ -132,7 +128,7 @@ export function PodsRoute() {
       label="Adopt disk bytes and replace edits"
       target={hostTarget}
       refusal={chosen}
-      input={() => ({ member: ref, sha256: author.value?.member?.sha256, replaceEdits: true })}
+      input={() => ({ member: ref, sha256: author.data?.member?.sha256, replaceEdits: true })}
       onDone={() => author.refresh()}
     />,
     <HostVerb
@@ -171,14 +167,14 @@ export function PodsRoute() {
   const members = useCollection<Member>({
     nodes: useMemo(
       () =>
-        (roster.value?.pods ?? []).map((pod) => ({
+        (roster.data?.pods ?? []).map((pod) => ({
           key: pod.id,
           item: { pod },
           children: pod.members
             .filter((entry) => matchesView(entry.schema, view))
             .map((entry) => ({ key: memberKey(pod.id, entry.path), item: { pod, entry } })),
         })),
-      [roster.value, view],
+      [roster.data, view],
     ),
     text: ({ pod, entry }) => (entry ? `${pod.name} ${entry.path}` : `${pod.name} ${pod.version}`),
     selected: useMemo(() => new Set(ref ? [memberKey(ref.pod, ref.path)] : []), [ref]),
@@ -188,7 +184,7 @@ export function PodsRoute() {
     },
   });
 
-  const runsRead = author.value;
+  const runsRead = author.data;
   const runs =
     runsRead &&
     runsRead.scope.pod === authorArgs.pod &&
@@ -204,7 +200,7 @@ export function PodsRoute() {
   });
   const run = runs.find((r) => r.runId === openRun);
 
-  const read = author.value;
+  const read = author.data;
   const empty = read ? fieldsEmpty(read) : "Pick a member on the left to edit its Work";
   const cells = !empty && read ? memberFields(read, work.doc) : [];
   const note = !empty && read ? fieldsNote(read) : null;
@@ -236,7 +232,7 @@ export function PodsRoute() {
         readiness:
           work.error || author.error || roster.error
             ? "blocked"
-            : author.loading || roster.loading
+            : author.status === "loading" || roster.status === "loading"
               ? "pending"
               : "ready",
       }}
@@ -255,7 +251,7 @@ export function PodsRoute() {
             title="Members"
             help="Browse installed Pod members"
             scroll="auto"
-            busy={roster.loading}
+            busy={roster.status === "loading"}
           >
             {view !== "all" ? (
               <Button
@@ -266,7 +262,7 @@ export function PodsRoute() {
                 Filtered: {view} · Show all
               </Button>
             ) : null}
-            {roster.value?.pods.flatMap((pod) =>
+            {roster.data?.pods.flatMap((pod) =>
               pod.diagnostics.map((diagnostic, i) => (
                 <p key={`${pod.id}:${i}`} role="alert">
                   {pod.name}: {podDiagnostic(diagnostic)}
@@ -316,7 +312,7 @@ export function PodsRoute() {
                     title="Member fields"
                     help="Edit the member’s arbitrary JSON over its saved bytes"
                     scroll="auto"
-                    busy={author.loading}
+                    busy={author.status === "loading"}
                   >
                     <section aria-label="Member fields" className="flex min-w-0 flex-col gap-1">
                       <PodActionsPanel
@@ -447,7 +443,7 @@ export function PodsRoute() {
                 title="Runs"
                 help="Inspect member or Pod runs; open one to see its outcome and outputs"
                 scroll="auto"
-                busy={author.loading}
+                busy={author.status === "loading"}
                 actions={
                   <Button
                     label="Change run scope"

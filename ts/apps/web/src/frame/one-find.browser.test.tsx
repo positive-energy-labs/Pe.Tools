@@ -9,8 +9,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 const host = vi.hoisted(() => ({ admitOp: vi.fn(), readOp: vi.fn() }));
 vi.mock("#/frame/host-call", () => host);
-vi.mock("#/work/host-reading", async (real) => ({
-  ...(await real<typeof import("#/work/host-reading")>()),
+vi.mock("#/host/environment-state", async (real) => ({
+  ...(await real<typeof import("#/host/environment-state")>()),
   useInventory: () => ({
     state: "ready",
     observation: {

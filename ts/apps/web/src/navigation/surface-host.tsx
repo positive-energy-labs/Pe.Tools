@@ -35,7 +35,7 @@ import {
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
 import { placesReadingSchema } from "@pe/host-contracts/agent";
-import { shellReadings } from "#/work/host-reading";
+import { readShellCut } from "#/host/environment-state";
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -241,7 +241,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const remembered = lastTrayLocation.current;
       const id = new URL(remembered, browserAddress().origin).searchParams.get("place");
       if (!id) return remembered;
-      const placesFrame = shellReadings().read()?.Places;
+      const placesFrame = readShellCut()?.Places;
       const parsed =
         placesFrame?.outcome.kind === "success"
           ? placesReadingSchema.safeParse(placesFrame.outcome.value)

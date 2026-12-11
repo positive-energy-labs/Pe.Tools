@@ -14,7 +14,39 @@ import { glyph } from "#/frame/desk/desk";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 
-import { followBeat } from "#/work/host-reading";
+function followBeat(beat: () => Promise<unknown>, everyMs: number): () => void {
+  let failures = 0;
+  let stopped = false;
+  let period: ReturnType<typeof setInterval> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const healthy = () => {
+    clearTimeout(retry);
+    period ??= setInterval(run, everyMs);
+  };
+  const run = () => {
+    if (failures) clearTimeout(retry);
+    else healthy();
+    void beat().then(
+      () => {
+        failures = 0;
+        if (!stopped) healthy();
+      },
+      () => {
+        if (stopped) return;
+        failures += 1;
+        clearInterval(period);
+        period = undefined;
+        retry = setTimeout(run, Math.min(30_000, everyMs * 2 ** Math.min(failures - 1, 4)));
+      },
+    );
+  };
+  run();
+  return () => {
+    stopped = true;
+    clearInterval(period);
+    clearTimeout(retry);
+  };
+}
 import { peClient } from "#/host/pe-client";
 import { followNotices, type Due } from "./notice-follow";
 import { AutomaticUpdates } from "./update";

@@ -173,7 +173,7 @@ test("the web build reaches its plain file routes and no host module", { timeout
     "apps/web/src/routes/rooms.tsx",
     "apps/web/src/routes/fans.tsx",
     "apps/web/src/routes/ops.tsx",
-    "apps/web/src/work/feed-client.ts",
+    "apps/web/src/work/feed.ts",
   ];
   const reads = new Set(routeHostReads());
   // Vite resolves a client build under the `browser` export condition (@pe/runtime/context's browser twin).

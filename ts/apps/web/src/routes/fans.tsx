@@ -15,7 +15,7 @@ import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { RecordedPoints } from "#/work/history-rail";
-import { useHostRead } from "#/work/host-read";
+import { toReadingState, useRead } from "#/work/use-read";
 import {
   PaneScope,
   RouteWorkBoundary,
@@ -71,16 +71,16 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
     [fanSubject.value],
   );
 
-  const rosterRead = useHostRead<FansCalcData>(
-    rosterReadOf,
-    target || fixture ? rosterArgs : null,
-    { target, fixture, watchWorks: hvac.watchWorks },
-  );
-  const calc = useHostRead<FansCalcData>(calcRead, target || fixture ? calcArgs : null, {
+  const rosterRead = useRead<FansCalcData>(rosterReadOf, target || fixture ? rosterArgs : null, {
     target,
     fixture,
-    watchWorks: hvac.watchWorks,
   });
+  const calc = useRead<FansCalcData>(calcRead, target || fixture ? calcArgs : null, {
+    target,
+    fixture,
+  });
+  const rosterReading = toReadingState(rosterRead);
+  const calcReading = toReadingState(calc);
 
   // The one Write to Revit (it was also a second, unread handle on the draw context): press stages
   // the write scope when one fan is in scope, then plans `sheet.apply`.
@@ -93,7 +93,7 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
     refusal: hvac.writeRefusal,
     prepare: async () => {
       if (hvac.work.doc?.writeIntent.edit?.value?.walk) return {};
-      const rows = calc.value?.rows ?? rosterRead.value?.rows ?? [];
+      const rows = calc.data?.rows ?? rosterRead.data?.rows ?? [];
       const fan = fanSubject.value;
       const port =
         fan.kind === "all"
@@ -119,7 +119,7 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
       presentLosses(result as never, {
         page: { stage: "calc" },
         readings: {
-          calcSnapshot: { value: calc.value?.calcSnapshot as never },
+          calcSnapshot: { value: calc.data?.calcSnapshot as never },
           fansWork: { value: hvac.work.doc as never },
         },
       }),
@@ -131,7 +131,7 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
 
   const rosterSearch = useMemo(() => parseListSearch(params.get("rosterSearch")), [params]);
   const rosterSort = parseSort(params.get("rosterSort"));
-  const attention = useDuctAttention(calc.value?.calcSnapshot, hvac.pose.selectedIds);
+  const attention = useDuctAttention(calc.data?.calcSnapshot, hvac.pose.selectedIds);
   const onEdit = (edits: FansCalcEdits, history?: unknown) =>
     hvac.patchWork(fanEditPatches(edits), history);
 
@@ -173,17 +173,17 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
                 title="Fans"
                 help="Open fan ports"
                 scroll="auto"
-                busy={rosterRead.loading}
+                busy={rosterRead.status === "loading"}
               >
                 <PaneScope
                   route="fans"
                   documentKey={documentKey}
-                  value={rosterRead.reading}
+                  value={rosterReading}
                   attention={attention}
                 >
                   <RosterBody
-                    roster={rosterRead.reading}
-                    calc={calc.reading}
+                    roster={rosterReading}
+                    calc={calcReading}
                     target={target}
                     fan={fanSubject.value}
                     rosterSearch={rosterSearch}
@@ -202,18 +202,18 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
                 title="Inputs"
                 help="Edit fan inputs"
                 scroll="auto"
-                busy={calc.loading}
+                busy={calc.status === "loading"}
               >
                 <PaneScope
                   route="fans"
                   documentKey={documentKey}
-                  value={calc.reading}
+                  value={calcReading}
                   attention={attention}
                 >
                   <Sheet
                     slot={fansCalc}
                     work={hvac.work}
-                    read={calc.value}
+                    read={calc.data}
                     rows={fanSubject.ids}
                     target={target}
                     search={search}
@@ -235,12 +235,12 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
               <PaneScope
                 route="fans"
                 documentKey={documentKey}
-                value={calc.reading}
+                value={calcReading}
                 attention={attention}
               >
                 <Suspense fallback={<Loading what="loading 3D fan scene" />}>
                   <FanPicture
-                    calc={calc.reading}
+                    calc={calcReading}
                     target={target}
                     fan={fanSubject.value}
                     pose={hvac.pose.page}
@@ -255,8 +255,8 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
                         onPage={hvac.pose.setPage}
                         parts={parts}
                         compareDigests
-                        evaluation={calc.reading.publication?.evaluation ?? ""}
-                        current={calc.reading.state === "ready"}
+                        evaluation={calc.evaluation ?? ""}
+                        current={calc.status === "ready"}
                       />
                     )}
                   />
@@ -269,16 +269,16 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
                 title="Ledger"
                 help="Inspect ESP and provenance"
                 scroll="auto"
-                busy={calc.loading}
+                busy={calc.status === "loading"}
               >
                 <PaneScope
                   route="fans"
                   documentKey={documentKey}
-                  value={calc.reading}
+                  value={calcReading}
                   attention={attention}
                 >
                   <LedgerBody
-                    calc={calc.reading}
+                    calc={calcReading}
                     target={target}
                     selected={hvac.pose.selectedIds}
                     onSelect={hvac.select}

@@ -1,5 +1,5 @@
 import type { FeedEvent } from "@pe/host-contracts/agent";
-import { FeedClient } from "./feed-client";
+import { FeedClient } from "./feed";
 
 /** One fake `/feed` connection: what the client asked to resume after, and the frames a test sends. */
 class FakeFeedSource {

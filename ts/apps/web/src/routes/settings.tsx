@@ -1,7 +1,14 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { bindFile, writeSettingTier, type Machine, type Reading } from "@pe/host-contracts/agent";
+import {
+  bindFile,
+  feedDepSchema,
+  readWorks,
+  writeSettingTier,
+  type Machine,
+  type Reading,
+} from "@pe/host-contracts/agent";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
@@ -12,7 +19,7 @@ import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "#/settings/contract";
 import { settingsSheet } from "#/settings/sheet";
-import { useHostRead } from "#/work/host-read";
+import { useRead } from "#/work/use-read";
 import { useRouteSearchParams } from "#/work/search-params";
 import { Sheet } from "#/work/sheet";
 import { useCommand } from "#/work/use-command";
@@ -38,16 +45,21 @@ export function SettingsRoute() {
       : SETTINGS_SECTIONS.find((candidate) => candidate === sectionRaw);
   const session = params.get("session") ?? "";
 
-  const core = useHostRead<SettingsData>(loaded, {}, { target, fixture });
+  const core = useRead<SettingsData>(loaded, {}, { target, fixture });
+  const coreLoading = core.status === "loading";
 
+  const coreWorks = useMemo(
+    () => readWorks(core.deps.map((dep) => feedDepSchema.parse(dep))),
+    [core.deps],
+  );
   const timelineWorks = useMemo(
     () =>
-      core.reading.publication?.works?.length
-        ? core.reading.publication.works
+      coreWorks.length
+        ? coreWorks
         : Object.keys(settingOwners).map((owner) =>
             bindFile({ home: "user", path: `Settings/${owner}.json` }),
           ),
-    [core.reading.publication?.works],
+    [coreWorks],
   );
   const timeline = useWorkTimeline({
     works: timelineWorks,
@@ -55,9 +67,9 @@ export function SettingsRoute() {
     route: "settings",
   });
 
-  const machine = core.value?.machine as Machine | undefined;
+  const machine = core.data?.machine as Machine | undefined;
   const reading: Reading<Machine> =
-    core.reading.state === "ready" && machine
+    core.status === "ready" && machine
       ? { state: "ready", observation: machine }
       : machine
         ? { state: "stale", reason: "disconnected", previous: machine }
@@ -70,14 +82,14 @@ export function SettingsRoute() {
       status={{
         says:
           core.error ??
-          (core.loading && !core.value
+          (coreLoading && !core.data
             ? "Loading Settings…"
-            : core.loading
+            : coreLoading
               ? "Refreshing Settings…"
               : null),
         blocked: Boolean(core.error),
         detail: core.error,
-        readiness: core.error ? "blocked" : core.loading ? "pending" : "ready",
+        readiness: core.error ? "blocked" : coreLoading ? "pending" : "ready",
       }}
       timeline={timeline.owner}
     >
@@ -93,7 +105,7 @@ export function SettingsRoute() {
             title="This machine"
             help="Revit, updates, the host and appearance on this machine"
             scroll="auto"
-            busy={core.loading}
+            busy={coreLoading}
           >
             <main aria-label="settings" className="mx-auto w-full max-w-192">
               <SettingsBody
@@ -113,22 +125,18 @@ export function SettingsRoute() {
             title="Settings"
             help="Read and change settings at their saved home"
             scroll="auto"
-            busy={core.loading}
+            busy={coreLoading}
           >
             <div className="flex flex-col gap-3">
               <Sheet
                 slot={settingsSheet}
                 work={null}
-                read={core.value}
+                read={core.data}
                 target={target}
                 search={search}
                 onSettingSaved={() => core.refresh()}
               />
-              <SettingsJsonEditor
-                read={core.value}
-                target={target}
-                onSaved={() => core.refresh()}
-              />
+              <SettingsJsonEditor read={core.data} target={target} onSaved={() => core.refresh()} />
             </div>
           </Pane>
         }

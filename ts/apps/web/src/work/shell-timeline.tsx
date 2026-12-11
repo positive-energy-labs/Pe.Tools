@@ -21,20 +21,71 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { DocumentKey, ShellTimelineEvent } from "@pe/host-contracts/agent";
+import {
+  routeAddress,
+  routeOf,
+  SHELL_TIMELINE_READ,
+  shellTimelineSchema,
+  workKey,
+  type DocumentKey,
+  type ShellTimeline,
+  type ShellTimelineEvent,
+  type ShellTimelineTarget,
+} from "@pe/host-contracts/agent";
 import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
-import {
-  activityTime,
-  timelineDestination,
-  timelineHitWidth,
-  timelineOffset,
-  timelinePositions,
-  useShellTimeline,
-} from "./timeline";
+import { useRead } from "./use-read";
 import "./shell-timeline.css";
+
+const timelineHitWidth = 24;
+const timelineOffset = (age: number, width: number) =>
+  (width * Math.log1p(Math.max(0, age) / 10_000)) / Math.log1p(86_400_000 / 10_000);
+
+function timelinePositions(events: readonly ShellTimelineEvent[], now: number, width = 360) {
+  const right = { work: -timelineHitWidth, pea: -timelineHitWidth, machine: -timelineHitWidth };
+  const offsets = new Array<number>(events.length);
+  for (const [reverseIndex, event] of [...events].reverse().entries()) {
+    right[event.lane] = Math.max(
+      timelineOffset(now - event.at, width),
+      right[event.lane] + timelineHitWidth,
+    );
+    offsets[events.length - 1 - reverseIndex] = right[event.lane];
+  }
+  return offsets;
+}
+
+function timelineDestination(target: ShellTimelineTarget, document: DocumentKey) {
+  switch (target.kind) {
+    case "thread":
+      return routeAddress("chat").link({}, { thread: target.thread, target: document });
+    case "run":
+      return routeAddress("ops").link({ actionId: target.id }, { target: document });
+    case "document":
+      return routeAddress("chat").link({}, { target: target.document });
+    case "work": {
+      const route = routeOf(target.work.route);
+      const carry =
+        target.work.binding === "document"
+          ? { target: target.work.target, work: undefined }
+          : { target: undefined, work: workKey(target.work) };
+      if (route) return routeAddress(route).link(undefined, carry);
+      const path = routeManifest.find((entry) => entry.key === target.work.route)?.path;
+      if (!path) return null;
+      const search = new URLSearchParams();
+      if (carry.target) search.set("target", carry.target);
+      if (carry.work) search.set("work", carry.work);
+      return search.size ? `${path}?${search}` : path;
+    }
+  }
+}
+
+function activityTime(at: number | string) {
+  const date = new Date(at);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "Time unavailable";
+}
 
 const glyphs = {
   "work-edit": [Pencil, "Work edited"],
@@ -218,7 +269,13 @@ export function ShellTimelineBand({
   owner: TimelineOwner;
   recorded?: ReactNode;
 }) {
-  const { value, reason } = useShellTimeline(document);
+  const read = useRead<ShellTimeline>(
+    SHELL_TIMELINE_READ,
+    { document },
+    { schema: shellTimelineSchema },
+  );
+  const value = read.data ?? null;
+  const reason = read.error ?? (read.status === "loading" && !value ? "Reading Timeline" : null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (value && !reason) setNow(Date.now());

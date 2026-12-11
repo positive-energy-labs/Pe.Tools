@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { threadWorkSnapshotSchema, type Reading } from "@pe/host-contracts/agent";
-import { useEnvironmentReading } from "#/host/environment-state";
-import { previousOf } from "#/work/host-reading";
+import { previousOf, useEnvironmentReading } from "#/host/environment-state";
 
 /** The `thread-work` Reading's last good snapshot, checked at the boundary. Nothing yet (or a
  *  malformed payload) is null. */

@@ -5,7 +5,7 @@ import {
   type ShellCut,
   type ShellRuns,
 } from "@pe/host-contracts/agent";
-import { shellReadings } from "#/work/host-reading";
+import { readShellCut, subscribeShellCut } from "#/host/environment-state";
 import { peClient } from "#/host/pe-client";
 
 export function currentRegister(cut: ShellCut | null) {
@@ -30,9 +30,8 @@ const putSeen = (register: Register, { key, revision }: Row) =>
   });
 
 export async function markSeen(row: Row) {
-  const readings = shellReadings();
   const send = (register: Register) => putSeen(register, row);
-  const current = currentRegister(readings.read());
+  const current = currentRegister(readShellCut());
   if (!current || !isUnseen(current, row)) return;
   const result = await send(current);
   if (result.kind !== "refused" || result.reason !== "stale-basis") return;
@@ -45,7 +44,7 @@ export async function markSeen(row: Row) {
       queueMicrotask(() => stop());
       resolve(register);
     };
-    stop = readings.subscribe((cut, fresh) => {
+    stop = subscribeShellCut((cut, fresh) => {
       const register = fresh && currentRegister(cut);
       if (register && register.seq !== current.seq) finish(register);
     });
@@ -54,6 +53,9 @@ export async function markSeen(row: Row) {
 }
 
 export function useShellCut() {
-  const readings = shellReadings();
-  return useSyncExternalStore(readings.subscribe, readings.latest, () => null);
+  return useSyncExternalStore(
+    (listener) => subscribeShellCut(listener),
+    readShellCut,
+    () => null,
+  );
 }

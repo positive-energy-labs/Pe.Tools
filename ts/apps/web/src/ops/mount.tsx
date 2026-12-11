@@ -11,7 +11,7 @@ import { Code, stringify } from "@pe/ui/editor";
 import { List, Scroll, useCollection } from "@pe/ui/list";
 import { ArtifactFrame } from "@pe/ui/pane";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
-import { useHostValue } from "#/route/host-value";
+import { useRead } from "#/work/use-read";
 import { PlainRoute } from "#/route/plain-route";
 import { useRouteFields } from "#/route/route-fields";
 import { useRouteSubject } from "#/route/route-subject";
@@ -32,13 +32,8 @@ type Workspace = z.infer<typeof opsData>;
  */
 export function OpsRoute() {
   const { page, target, search, set } = useRouteFields("ops");
-  const reading = useHostValue(
-    contracts.workspace,
-    { actionId: page.actionId },
-    target,
-    (event) => event.kind === "command",
-  );
-  const data = reading.value;
+  const reading = useRead(contracts.workspace, { actionId: page.actionId }, { target });
+  const data = reading.data;
   const operations = data?.catalog.operations;
   useRouteSubject("ops", search, {
     field: "op",
@@ -57,17 +52,17 @@ export function OpsRoute() {
   return (
     <PlainRoute
       route="ops"
-      reading={reading}
+      reading={{ value: reading.data, error: reading.error, loading: reading.status === "loading" }}
       panes={{
         main: {
-          busy: reading.loading,
+          busy: reading.status === "loading",
           node: data ? (
             <OpsBody
               data={data}
               op={nameOf(page.op)}
               actionId={page.actionId}
               target={target}
-              refusal={reading.loading ? "Reading..." : reading.error}
+              refusal={reading.status === "loading" ? "Reading..." : reading.error}
               onReceipt={(actionId) => set({ actionId })}
               onChanged={reading.refresh}
             />

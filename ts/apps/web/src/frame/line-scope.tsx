@@ -14,8 +14,12 @@ import {
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { move } from "./move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { inventoryOf, previousOf, useInventory } from "#/work/host-reading";
-import { useEnvironmentAccess } from "#/host/environment-state";
+import {
+  inventoryOf,
+  previousOf,
+  useEnvironmentAccess,
+  useInventory,
+} from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";

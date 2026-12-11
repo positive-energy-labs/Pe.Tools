@@ -1,17 +1,16 @@
 import type { MachineNotice, RegisterRow } from "@pe/host-contracts/agent";
-import { shellReadings } from "#/work/host-reading";
+import { subscribeShellCut } from "#/host/environment-state";
 import { currentRegister, isUnseen, markSeen } from "#/navigation/notice-feed";
 
 /** A pop-up's card, and what reading it means to the host. */
 export type Due = { notice: MachineNotice; see: () => Promise<unknown> };
 
 export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => void) {
-  const readings = shellReadings();
   // Rows: exactly the candidates in the last list, popped or not, so an identical reading pops
   // nothing; a row is forgotten only when it leaves the list.
   let known: ReadonlySet<string> | undefined;
-  return readings.subscribe(() => {
-    const current = currentRegister(readings.read());
+  return subscribeShellCut((cut) => {
+    const current = currentRegister(cut);
     if (!current) return;
     const rows = current.rows
       .filter((row) => row.delivery !== "quiet" && isUnseen(current, row))
