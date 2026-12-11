@@ -12,7 +12,7 @@ import {
   type PlaneViewport,
 } from "@pe/host-contracts/agent";
 import { Menu, useCollection } from "@pe/ui/list";
-import { useWork } from "@pe/ui/pane";
+import { useBusy } from "@pe/ui/pane";
 import { Key as Chord } from "@pe/ui/teach";
 import { Button, OutcomeLine, Switcher, useKeys, type Key } from "@pe/ui/write";
 import {
@@ -770,7 +770,7 @@ export function Picture<L extends string, F extends string>({
       : !meshes
         ? "no meshes: choose a system on a Revit document"
         : null);
-  useWork(capture.pending, "capturing meshes…");
+  useBusy(capture.pending, "capturing meshes…");
 
   return (
     <PictureStage

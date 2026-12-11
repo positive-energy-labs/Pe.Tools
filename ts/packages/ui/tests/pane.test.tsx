@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { FaultReport, Pane, Split, Surface, useWork } from "../src/pane/index.tsx";
+import { FaultReport, Pane, Split, Surface, useBusy } from "../src/pane/index.tsx";
 import { clampSize } from "../src/pane/split.tsx";
 
 // Node 25+ ships its own (file-less) global localStorage, which shadows jsdom's.
@@ -142,10 +142,10 @@ describe("fold", () => {
 
 describe("work and fault", () => {
   function Busy({ on }: { on: boolean }) {
-    useWork(on, "fetch");
+    useBusy(on, "fetch");
     return null;
   }
-  it("useWork marks the nearest owner: the pane, else the surface", () => {
+  it("useBusy marks the nearest owner: the pane, else the surface", () => {
     const { container, rerender } = render(
       <Surface>
         <Pane title="P">

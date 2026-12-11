@@ -46,48 +46,112 @@ export const HintHost = () => (
 
 // Module-level, so React runs it once per mount and its returned cleanup once per unmount.
 function host(tip: HTMLSpanElement) {
-  const [frame, ac] = [tip.nextElementSibling as HTMLElement, new AbortController()];
-  let [want, muted, still, timer] = [null as Element | null, null as Element | null, false, 0];
+  const frame = tip.nextElementSibling as HTMLElement;
+  const ac = new AbortController();
+  let want: Element | null = null;
+  let muted: Element | null = null;
+  let still = false;
+  let timer = 0;
   let shown: HTMLElement | null = null;
-  const aim = (t: Element | null) => {
-    if (t === want) return;
-    [want, timer] = [t, (clearTimeout(timer), 0)];
-    const delay = !t ? 200 : document.querySelector("[popover=hint]:popover-open") ? 0 : 350;
+
+  const aim = (target: Element | null) => {
+    if (target === want) return;
+    want = target;
+    clearTimeout(timer);
+    timer = 0;
+    const delay = !target ? 200 : document.querySelector("[popover=hint]:popover-open") ? 0 : 350;
     timer = window.setTimeout(() => {
       shown?.hidePopover();
-      const text = t?.getAttribute("data-hint");
-      shown = text ? tip : t && document.getElementById(t.getAttribute("interestfor")!);
-      if (!t || !shown) return;
+      const text = target?.getAttribute("data-hint");
+      const interestId = target?.getAttribute("interestfor");
+      shown = text ? tip : interestId ? document.getElementById(interestId) : null;
+      if (!target || !shown) return;
       // showPopover({source}) throws for SVG and anchor-name on <g> is ignored (spike row 2)
-      const r = t.getBoundingClientRect();
-      frame.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px`;
+      const rect = target.getBoundingClientRect();
+      frame.style.left = `${rect.x}px`;
+      frame.style.top = `${rect.y}px`;
+      frame.style.width = `${rect.width}px`;
+      frame.style.height = `${rect.height}px`;
       tip.textContent = text ?? "";
-      shown.showPopover({ source: t instanceof HTMLElement ? t : frame });
+      shown.showPopover({ source: target instanceof HTMLElement ? target : frame });
     }, delay);
   };
+
   // A cut text (`data-cut`: a list title, an outcome line) hints its whole text while it is cut.
-  const under = (n: Element, c = n.closest?.<HTMLElement>("[data-cut]")) => (
-    c && (c.scrollWidth > c.clientWidth ? (c.dataset.hint = c.innerText) : delete c.dataset.hint),
-    n.closest?.("[data-hint]") ?? (muted?.contains(n) ? muted : shown?.contains(n) ? want : null)
-  );
-  const on: Record<string, (e: never) => unknown> = {
-    pointerdown: () => ((still = true), aim(null)),
-    keydown: () => (still = false),
-    focusin: (e: FocusEvent) => still || aim(under(el(e))),
-    focusout: () => aim(null),
-    // No movement: the layout moved under a still pointer.
-    pointermove: (e: PointerEvent, t = under(el(e))) =>
-      (e.movementX || e.movementY) && ((still = false), (muted = t === muted ? t : null), aim(t)),
-    interest: (e: Sourced) => still && (e.preventDefault(), (muted = e.source)),
-    // A press on a hover card's trigger pins it; a second press unpins and closes it.
-    command: (e: Sourced) =>
-      e.source.matches("[interestfor][command=show-popover]") &&
-      !el(e).toggleAttribute("data-pinned") &&
-      (e.preventDefault(), el(e).hidePopover()),
-    loseinterest: (e: Event) => el(e).hasAttribute("data-pinned") && e.preventDefault(),
-    toggle: (e: Sourced) => e.newState === "closed" && el(e).removeAttribute("data-pinned"),
+  const under = (node: Element) => {
+    const cut = node.closest?.<HTMLElement>("[data-cut]");
+    if (cut) {
+      if (cut.scrollWidth > cut.clientWidth) {
+        cut.dataset.hint = cut.innerText;
+      } else {
+        delete cut.dataset.hint;
+      }
+    }
+    const hint = node.closest?.("[data-hint]");
+    if (hint) return hint;
+    if (muted?.contains(node)) return muted;
+    if (shown?.contains(node)) return want;
+    return null;
   };
-  for (const [type, f] of Object.entries(on))
-    document.addEventListener(type, f as EventListener, { capture: true, signal: ac.signal });
-  return () => (clearTimeout(timer), ac.abort());
+
+  const on: Record<string, (e: never) => void> = {
+    pointerdown: () => {
+      still = true;
+      aim(null);
+    },
+    keydown: () => {
+      still = false;
+    },
+    focusin: (e: FocusEvent) => {
+      if (!still) {
+        aim(under(el(e)));
+      }
+    },
+    focusout: () => {
+      aim(null);
+    },
+    // No movement: the layout moved under a still pointer.
+    pointermove: (e: PointerEvent) => {
+      if (!e.movementX && !e.movementY) return;
+      const target = under(el(e));
+      still = false;
+      muted = target === muted ? target : null;
+      aim(target);
+    },
+    interest: (e: Sourced) => {
+      if (!still) return;
+      e.preventDefault();
+      muted = e.source;
+    },
+    // A press on a hover card's trigger pins it; a second press unpins and closes it.
+    command: (e: Sourced) => {
+      if (!e.source.matches("[interestfor][command=show-popover]")) return;
+      const target = el(e);
+      if (!target.toggleAttribute("data-pinned")) {
+        e.preventDefault();
+        target.hidePopover();
+      }
+    },
+    loseinterest: (e: Event) => {
+      if (el(e).hasAttribute("data-pinned")) {
+        e.preventDefault();
+      }
+    },
+    toggle: (e: Sourced) => {
+      if (e.newState === "closed") {
+        el(e).removeAttribute("data-pinned");
+      }
+    },
+  };
+
+  for (const [type, listener] of Object.entries(on)) {
+    document.addEventListener(type, listener as EventListener, {
+      capture: true,
+      signal: ac.signal,
+    });
+  }
+  return () => {
+    clearTimeout(timer);
+    ac.abort();
+  };
 }

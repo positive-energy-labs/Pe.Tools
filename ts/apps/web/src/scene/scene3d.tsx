@@ -3,7 +3,7 @@
  * preparation/staging, live orbit/pointer/wheel bindings, and prop synchronization.
  */
 import { viewportCodec } from "@pe/host-contracts/agent";
-import { useWork } from "@pe/ui/pane";
+import { useBusy } from "@pe/ui/pane";
 import { revitTarget } from "@pe/web-kernel/revit/element-target";
 import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
@@ -306,7 +306,7 @@ export function Scene3D(props: Scene3DProps): ReactNode {
   const pending =
     stageState.state === "preparing" ||
     (!!meshes && stageState.display?.plan.meshes !== meshes && !failure);
-  useWork(pending, focusCurrent ? "Preparing nearby context..." : "Preparing model...");
+  useBusy(pending, focusCurrent ? "Preparing nearby context..." : "Preparing model...");
 
   // Mount WebGL renderer and bind orbit, wheel, and pointer/picking listeners.
   useEffect(() => {

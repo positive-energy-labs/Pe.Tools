@@ -13,7 +13,7 @@ import {
 } from "react";
 import { Dialog, Popover } from "../overlay/index.tsx";
 import { EMPTY, type Collection, type Entry, type Key } from "./collection.ts";
-import { CONTROL, useKeys } from "./keys.ts";
+import { CONTROL, useListKeys } from "./keys.ts";
 import { Scroll, useBody, useOwner } from "./scroll.tsx";
 
 /** `sub` wraps under the title, up to two lines (row 25 as amended); `failed` underlines the title (row 28). */
@@ -80,7 +80,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
   const side = (open: boolean) => () =>
     at?.kind === "head" && at.open !== open && of.toggle(at.node.key);
   // Escape is not bound: on the rows it propagates to the overlay or pane.
-  useKeys(root, {
+  useListKeys(root, {
     ArrowDown: () => of.move(1),
     ArrowUp: () => of.move(-1),
     PageDown: () => of.move(f.page()),
@@ -92,7 +92,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
     Enter: () => (at ? (fold(at) ? of.toggle(at.node.key) : of.pick(at.node.key)) : false),
     Space: () => (at && selection === "many" ? of.flip(at.node.key) : false),
   });
-  useKeys(box, {
+  useListKeys(box, {
     ArrowDown: () => (still(root.current), of.move(1)),
     // The top result runs (row 11); with none, Enter goes through.
     Enter: () => of.view.some((e) => e.kind === "row" && (of.pick(e.node.key), true)),
@@ -100,7 +100,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "column
     Escape: () => !!q.keywords && of.setQuery({ ...q, keywords: "" }, "now"),
   });
   // `/` belongs to the focused pane; text fields keep it, since react-hotkeys ignores inputs for `/` (L132)
-  useKeys(pane, { "/": () => still(box.current) });
+  useListKeys(pane, { "/": () => still(box.current) });
   const focus = (e: FocusEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget || of.cursor != null || !e.target.matches(":focus-visible"))
       return;

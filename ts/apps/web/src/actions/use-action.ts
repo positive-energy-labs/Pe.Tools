@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { useWork } from "@pe/ui/pane";
+import { useBusy } from "@pe/ui/pane";
 import { HostCallError } from "@pe/host-contracts/operation-types";
 
 /** The sentence a person reads: a host refusal's own title, never `HostCallError: <op key>: …`. */
@@ -41,7 +41,7 @@ export function useAction<I, T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [run, onSuccess],
   );
-  useWork(state.pending, "saving…");
+  useBusy(state.pending, "saving…");
   return {
     mutate: (input: I) =>
       void mutateAsync(input).catch((error) => {

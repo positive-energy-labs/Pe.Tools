@@ -29,29 +29,67 @@ export function Floater(p: {
   resize?: { key: string; min: Size; max: Size };
   children: ReactNode;
 }) {
-  const [id, ref, r] = [useId(), useRef<HTMLDivElement>(null), p.resize];
-  const size = ([w, h]: Size) =>
-    (ref.current!.style.cssText += `--w:${Math.min(w, r!.max[0])}px;--h:${Math.min(h, r!.max[1])}px`);
-  useEffect(() => quiet(() => size(JSON.parse(localStorage.getItem(r!.key)!))), [r?.key]);
+  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  const resize = p.resize;
+
+  const applySize = ([w, h]: Size) => {
+    const el = ref.current;
+    if (!el || !resize) return;
+    el.style.setProperty("--w", `${Math.min(w, resize.max[0])}px`);
+    el.style.setProperty("--h", `${Math.min(h, resize.max[1])}px`);
+  };
+
+  useEffect(() => {
+    if (!resize) return;
+    quiet(() => {
+      const raw = localStorage.getItem(resize.key);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        typeof parsed[0] === "number" &&
+        typeof parsed[1] === "number"
+      ) {
+        applySize([parsed[0], parsed[1]]);
+      }
+    });
+  }, [resize?.key]);
+
   // The floater's two sides; the grip sits across both, its glyph and drag mirrored to match.
-  const [y, x] = [p.corner[0] === "t" ? "top" : "bottom", p.corner[1] === "l" ? "left" : "right"];
-  const [sx, sy] = [x === "left" ? 1 : -1, y === "top" ? 1 : -1];
+  const y = p.corner[0] === "t" ? "top" : "bottom";
+  const x = p.corner[1] === "l" ? "left" : "right";
+  const sx = x === "left" ? 1 : -1;
+  const sy = y === "top" ? 1 : -1;
+
   const drag = (e: PointerEvent<HTMLElement>) => {
-    const [g, f] = [e.currentTarget, ref.current!];
-    const [w, h] = [f.offsetWidth, f.offsetHeight];
-    g.setPointerCapture(e.pointerId);
-    g.onpointermove = (m) =>
-      size([w + sx * (m.clientX - e.clientX), h + sy * (m.clientY - e.clientY)]);
-    g.onlostpointercapture = () => {
-      g.onpointermove = null;
-      quiet(() => localStorage.setItem(r!.key, JSON.stringify([f.offsetWidth, f.offsetHeight])));
+    const grip = e.currentTarget;
+    const box = ref.current;
+    if (!box || !resize) return;
+    const startW = box.offsetWidth;
+    const startH = box.offsetHeight;
+    grip.setPointerCapture(e.pointerId);
+    grip.onpointermove = (moveEvent) => {
+      applySize([
+        startW + sx * (moveEvent.clientX - e.clientX),
+        startH + sy * (moveEvent.clientY - e.clientY),
+      ]);
+    };
+    grip.onlostpointercapture = () => {
+      grip.onpointermove = null;
+      quiet(() => {
+        localStorage.setItem(resize.key, JSON.stringify([box.offsetWidth, box.offsetHeight]));
+      });
     };
   };
-  const [mw, mh] = r?.min.map((v) => `${v}px`) ?? [];
+
+  const [mw, mh] = resize?.min.map((v) => `${v}px`) ?? [];
   const style = { ...at(y, x, "var(--spacing-gutter)"), "--min-w": mw, "--min-h": mh };
   // The grip glyph: a bottom-right corner of two ink strokes.
   const glyph = "absolute size-3 touch-none border-r-2 border-b-2";
-  const [scale, cursor] = [`${sx} ${sy}`, sx === sy ? "nwse-resize" : "nesw-resize"];
+  const scale = `${sx} ${sy}`;
+  const cursor = sx === sy ? "nwse-resize" : "nesw-resize";
   const gs = { ...at(flip[y], flip[x], 0), scale, cursor };
   return (
     <div ref={ref} className="absolute" style={style}>
@@ -68,7 +106,7 @@ export function Floater(p: {
       >
         {p.children}
       </div>
-      {r && <span className={glyph} style={gs} onPointerDown={drag} />}
+      {resize && <span className={glyph} style={gs} onPointerDown={drag} />}
     </div>
   );
 }

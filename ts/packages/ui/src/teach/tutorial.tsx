@@ -33,42 +33,89 @@ const NONE: Found = { regions: [], unnamed: 0, size: ZERO };
  */
 export function useRegions(root: Element | null, on: boolean, gestures: Gestures = {}): Found {
   const [found, setFound] = useState(NONE);
-  const [last, said] = [useRef(new Map<string, Rect>()), useRef(gestures)];
+  const last = useRef(new Map<string, Rect>());
+  const said = useRef(gestures);
   said.current = gestures;
+
   useEffect(() => {
     if (!root || !on) return;
     const seen = new Set<Element>();
     let frame = 0;
+
     const measure = () => {
-      const [b, live] = [root.getBoundingClientRect(), commands(), (frame = 0)];
-      const rel = ({ x, y, width, height }: DOMRect) => ({ x: x - b.x, y: y - b.y, width, height });
+      frame = 0;
+      const bounds = root.getBoundingClientRect();
+      const live = commands();
+      const rel = ({ x, y, width, height }: DOMRect) => ({
+        x: x - bounds.x,
+        y: y - bounds.y,
+        width,
+        height,
+      });
       let unnamed = 0;
       const all = [...root.querySelectorAll<HTMLElement>("[data-teach]")];
-      const regions = all.flatMap((el): Region[] => {
-        const [{ teach: id = "", refusal }, fold] = [el.dataset, el.closest("[data-folded]")];
+      const regions: Region[] = [];
+
+      for (const el of all) {
+        const id = el.dataset.teach ?? "";
+        const refusal = el.dataset.refusal;
+        const fold = el.closest("[data-folded]");
         const purpose = el.getAttribute("aria-description") ?? undefined;
+        const labelledById = el.getAttribute("aria-labelledby");
         const label =
           el.getAttribute("aria-label") ??
-          document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent;
-        if (!label) return (unnamed++, []);
-        if (!fold && !el.checkVisibility()) return [];
-        if (!seen.has(el)) ro.observe((seen.add(el), el)); // observing twice re-fires forever
-        const r = (fold ?? el).getBoundingClientRect();
-        if (r.width && r.height) last.current.set(id, rel(r));
-        const controls = live.flatMap((c) => {
-          const keys = el.querySelector(`[command="${c.name}"]`)?.getAttribute("aria-keyshortcuts");
-          return keys === undefined ? [] : [{ ...c, keys: keys?.split(" ") ?? [] }]; // undefined: absent
-        });
+          (labelledById ? document.getElementById(labelledById)?.textContent : null);
+        if (!label) {
+          unnamed++;
+          continue;
+        }
+        if (!fold && !el.checkVisibility()) continue;
+        if (!seen.has(el)) {
+          seen.add(el);
+          ro.observe(el); // observing twice re-fires forever
+        }
+        const rect = (fold ?? el).getBoundingClientRect();
+        if (rect.width && rect.height) {
+          last.current.set(id, rel(rect));
+        }
+        const controls: Control[] = [];
+        for (const cmd of live) {
+          const controlEl = el.querySelector(`[command="${cmd.name}"]`);
+          if (!controlEl) continue;
+          const shortcutAttr = controlEl.getAttribute("aria-keyshortcuts");
+          controls.push({
+            ...cmd,
+            keys: shortcutAttr?.split(" ") ?? [],
+          });
+        }
         const state = fold ? "folded" : refusal ? "unavailable" : "shown";
-        const [gestures, rect] = [said.current[id] ?? [], last.current.get(id) ?? ZERO];
-        return [{ id, label, purpose, state, refusal, controls, gestures, rect }];
-      });
-      setFound({ regions, unnamed, size: b });
+        regions.push({
+          id,
+          label,
+          purpose,
+          state,
+          refusal,
+          controls,
+          gestures: said.current[id] ?? [],
+          rect: last.current.get(id) ?? ZERO,
+        });
+      }
+
+      setFound({ regions, unnamed, size: bounds });
     };
-    const ro = new ResizeObserver(() => (frame ||= requestAnimationFrame(measure)));
+
+    const ro = new ResizeObserver(() => {
+      if (!frame) {
+        frame = requestAnimationFrame(measure);
+      }
+    });
     ro.observe(root);
-    return () => (cancelAnimationFrame(frame), ro.disconnect());
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
   }, [root, on]);
+
   return on ? found : NONE;
 }
 
