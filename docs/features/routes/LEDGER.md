@@ -4,6 +4,7 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
 
 ## Decided
 
+- 2026-12-11, owner ([ADR 0071](../../adr/0071-stateless-reads-real-scope-work-and-active-work-route.md), [MAP.md](MAP.md)): Stage 3 adopts stateless reads (`POST /pe/reads/value`), canonical feed `dep` keys, real-scope Work (`document` | `file`), host-computed 7-axis `StateCell` on `@pe/ui/grid`, and active `<WorkRoute>` (`PaneScope` deleted). Reconciles [ADR 0063](../../adr/0063-a-place-is-a-host-record-the-address-names-it.md) by restoring the host Place record as the ONLY writable Place store (`?place=<id>` + window keys; field query string as one-shot opener). `/rooms` and `/takeoffs` drives are best-effort / non-blocking (cut over cleanly to `<WorkRoute>`, park as `Owed` if outdated UX/flow fights us); all other routes are required.
 - 2026-12-07, Live recording capture defaults to off after field 0.7.40 stalled reads with O(N²) work under `takingsLock`. Use `--capture-recording` to opt in.
 
 - 2026-11-20, owner rulings 9 to 11: archive the Schedules, Family and Captures screens and their route-owned Work commands. Recover the pre-cut tree at `archive/routes-20261120` (`8d3a507c`). Families, native operations, schedule readings, saved family evidence and picture storage and readers remain available.
