@@ -81,8 +81,11 @@ export interface GridBand {
 }
 
 export interface GridCellDrift {
-  readonly revitValue: string;
-  /** Optional custom short badge text; defaults to `Revit: ${revitValue}`. */
+  /** What the cell's home holds now, beneath the value drawn. */
+  readonly value: string;
+  /** Who holds it (a model store's "Store"); defaults to Revit. */
+  readonly holder?: string;
+  /** Optional custom short badge text; defaults to `${holder}: ${value}`. */
   readonly label?: string;
 }
 
@@ -119,6 +122,23 @@ export interface GridRefusal {
   readonly text: string;
   readonly reason: string;
 }
+
+/**
+ * One refusal for a whole commit (a paste, a fill): the first refused cell reopens with its own
+ * reason, and that reason counts and says why the other cells were refused. Null when none were.
+ */
+export const gridRefusalOf = (refused: readonly Omit<GridRefusal, "id">[]): GridRefusal | null => {
+  const [first, ...rest] = refused;
+  if (!first) return null;
+  const others = [...new Set(rest.map((r) => r.reason))].filter((r) => r !== first.reason);
+  return {
+    ...first,
+    id: crypto.randomUUID(),
+    reason: !rest.length
+      ? first.reason
+      : `${first.reason} · ${rest.length} more ${rest.length === 1 ? "cell" : "cells"} refused${others.length ? `: ${others.join("; ")}` : " the same way"}`,
+  };
+};
 
 export interface GridActiveCell<TRow> {
   readonly row: TRow;
@@ -641,7 +661,7 @@ export function Grid<TRow>({
   const activeCellValue = activeSnapshot?.cell.value;
   const activeCellStagedBy = activeSnapshot?.cell.stagedBy;
   const activeCellPending = activeSnapshot?.cell.pending;
-  const activeCellDriftRevit = activeSnapshot?.cell.drift?.revitValue;
+  const activeCellDriftValue = activeSnapshot?.cell.drift?.value;
   const activeCellDriftLabel = activeSnapshot?.cell.drift?.label;
   const activeCellEditable = activeSnapshot?.cell.editable;
 
@@ -661,7 +681,7 @@ export function Grid<TRow>({
     activeCellValue,
     activeCellStagedBy,
     activeCellPending,
-    activeCellDriftRevit,
+    activeCellDriftValue,
     activeCellDriftLabel,
     activeCellEditable,
   ]);
@@ -978,7 +998,8 @@ export function Grid<TRow>({
                           refusal.columnKey === col.key;
                         const displayValue = col.format ? col.format(cell.value, row) : cell.value;
                         const driftText = cell.drift
-                          ? (cell.drift.label ?? `Revit: ${cell.drift.revitValue}`)
+                          ? (cell.drift.label ??
+                            `${cell.drift.holder ?? "Revit"}: ${cell.drift.value}`)
                           : null;
                         const settle = () => {
                           draftSettledRef.current = true;
@@ -994,7 +1015,7 @@ export function Grid<TRow>({
                             aria-selected={isSelected || isActive}
                             aria-label={
                               cell.drift
-                                ? `${col.label}: ${displayValue} (Revit has ${cell.drift.revitValue})`
+                                ? `${col.label}: ${displayValue} (${cell.drift.holder ?? "Revit"} has ${cell.drift.value})`
                                 : undefined
                             }
                             aria-description={cell.hint}
@@ -1016,7 +1037,7 @@ export function Grid<TRow>({
                               isSelected && bounds ? edgesOf(bounds, coord) : undefined
                             }
                             data-grid-pending={cell.pending ? "" : undefined}
-                            data-grid-drift={cell.drift ? cell.drift.revitValue : undefined}
+                            data-grid-drift={cell.drift ? cell.drift.value : undefined}
                             data-grid-refused={refused ? "" : undefined}
                             // Revit drift and a Host refusal are the one alarm (ground's damage).
                             data-damage={cell.drift || refused ? "" : undefined}

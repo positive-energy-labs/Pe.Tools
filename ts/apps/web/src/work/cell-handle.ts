@@ -17,6 +17,11 @@ export interface PlainCellHandle {
     history?: { label?: string },
   ): Promise<{ code: string; message: string } | null>;
   clear(history?: { label?: string }): Promise<{ code: string; message: string } | null>;
+  /** What staging `change.value` (or clearing the stage) sends, for a caller applying many cells as one edit. */
+  editOf(change: { readonly value: unknown } | "clear"): {
+    readonly patches: readonly RouteStatePatch[];
+    readonly label: string;
+  };
 }
 
 function readAt(doc: unknown, path: readonly string[]): Record<string, unknown> {
@@ -61,26 +66,34 @@ export function workCellAt(
       : { code: outcome.stale ? "stale_revision" : "refused", message: outcome.error };
   };
 
+  const editOf: PlainCellHandle["editOf"] = (change) =>
+    change === "clear"
+      ? {
+          patches: isDraft
+            ? cellPatches(parentPath, leafKey, held as never, { kind: "clear" })
+            : [{ path: [...path], value: null }],
+          label: `Clear ${leafKey}`,
+        }
+      : {
+          patches: isDraft
+            ? cellPatches(parentPath, leafKey, held as never, {
+                kind: "set",
+                rung: { value: change.value as JsonValue },
+              })
+            : [{ path: [...path], value: change.value as JsonValue }],
+          label: `Edit ${leafKey}`,
+        };
+  const sendEdit = (change: Parameters<typeof editOf>[0], label?: string) => {
+    const planned = editOf(change);
+    return send(planned.patches, label ?? planned.label);
+  };
+
   return {
     value: held as PlainCellHandle["value"],
     refusal,
-    stage: (value, history) =>
-      send(
-        isDraft
-          ? cellPatches(parentPath, leafKey, held as never, {
-              kind: "set",
-              rung: { value: value as JsonValue },
-            })
-          : [{ path: [...path], value: value as JsonValue }],
-        history?.label ?? `Edit ${leafKey}`,
-      ),
-    clear: (history) =>
-      send(
-        isDraft
-          ? cellPatches(parentPath, leafKey, held as never, { kind: "clear" })
-          : [{ path: [...path], value: null }],
-        history?.label ?? `Clear ${leafKey}`,
-      ),
+    stage: (value, history) => sendEdit({ value }, history?.label),
+    clear: (history) => sendEdit("clear", history?.label),
+    editOf,
   };
 }
 

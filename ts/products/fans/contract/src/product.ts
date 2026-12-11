@@ -45,12 +45,15 @@ const esp = {
 } as const;
 const drop = { ...esp, metadata: { source: z.string().optional() } };
 const fanCells = {
+  // A pick among fan scopes: the browser lists the scopes its read offers, and every side
+  // (Host, Pea, Browser) projects the same enum domain.
   writeIntent: cell(
     {
-      kind: "value",
+      kind: "enum",
       shape: z.strictObject({
         walk: z.strictObject({ unitId: z.number().int(), portIndex: z.number().int() }).optional(),
       }),
+      choices: [{ value: null, label: "None", description: "Clear the write scope" }],
     },
     "route",
     { label: "Write scope" },

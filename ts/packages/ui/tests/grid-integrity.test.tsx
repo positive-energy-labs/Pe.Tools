@@ -405,7 +405,7 @@ describe("P39: selected cells preserve drift, refused, and Pea-staged alarm indi
       ...rows[0]!,
       values: {
         ...rows[0]!.values,
-        c2: { value: "420", stagedBy: "pea", drift: { revitValue: "380" } },
+        c2: { value: "420", stagedBy: "pea", drift: { value: "380" } },
       },
     };
     const props = {

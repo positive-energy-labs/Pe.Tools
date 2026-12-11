@@ -111,9 +111,9 @@ const keyOf = (rowId: string, columnKey: string): Key => `${rowId}/${columnKey}`
 type Overlay = Partial<Omit<GridCellData, "value">> & { value?: string };
 /** Seeded marks a drive can find without scrolling: drift on row 2, Pea's staging on row 4. */
 const SEEDED: ReadonlyMap<Key, Overlay> = new Map<Key, Overlay>([
-  [keyOf("row-2", "cfm"), { drift: { revitValue: "1150" } }],
+  [keyOf("row-2", "cfm"), { drift: { value: "1150" } }],
   [keyOf("row-4", "esp"), { value: "0.75", stagedBy: "pea" }],
-  [keyOf("row-40", "cfm"), { drift: { revitValue: "980" } }],
+  [keyOf("row-40", "cfm"), { drift: { value: "980" } }],
 ]);
 
 const why = (columnKey: string, value: string): string | null => {
@@ -148,7 +148,7 @@ function Describe({ active }: { active: GridActiveCell<Row> }) {
           : cell.stagedBy === "pea"
             ? `Pea staged ${cell.value}${unit} for review; it is not in Revit yet.`
             : cell.drift
-              ? `Revit now has ${cell.drift.revitValue}${unit}; this value is stale.`
+              ? `Revit now has ${cell.drift.value}${unit}; this value is stale.`
               : cell.stagedBy === "human"
                 ? "Staged by you."
                 : cell.editable === false || column.editable === false
@@ -231,7 +231,7 @@ export function GridSpecimen() {
     setEvent({ kind: "ok", text: "staged row 3 airflow 1450 CFM", by: "pea" });
   };
   const drift = () => {
-    patch([[keyOf("row-1", "fpm"), { drift: { revitValue: "1875" } }]]);
+    patch([[keyOf("row-1", "fpm"), { drift: { value: "1875" } }]]);
     setEvent({ kind: "ok", text: "Revit changed row 1 velocity to 1875 FPM" });
   };
 

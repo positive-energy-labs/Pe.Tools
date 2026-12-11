@@ -110,7 +110,13 @@ function useSettingsScreen(s: WorkSurface<"settings">): WorkView {
             busy={core.status === "loading"}
           >
             <div className="flex flex-col gap-3">
-              <Sheet slot={settingsSheet} work={null} read={core.data} search={search} />
+              <Sheet
+                slot={settingsSheet}
+                work={null}
+                read={core.data}
+                search={search}
+                settingLock="Saved at its home. Change it in the file editor below"
+              />
               <SettingsJsonEditor read={core.data} target={target} onSaved={() => core.refresh()} />
             </div>
           </Pane>

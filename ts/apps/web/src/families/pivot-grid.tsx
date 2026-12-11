@@ -3,6 +3,7 @@ import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import {
   Grid,
+  gridRefusalOf,
   type GridBand,
   type GridCellEdit,
   type GridColumn,
@@ -122,18 +123,22 @@ export const TypeGrid = memo(function TypeGrid({
   }, [families, types]);
 
   const commit = async (edits: readonly GridCellEdit[]) => {
+    // Each cell proposes on its own (its text parses against its own unit); the refusals of one
+    // edit are told together, so a paste never keeps only its last one.
+    const refused: Omit<GridRefusal, "id">[] = [];
     for (const { rowId, columnKey, value } of edits) {
       const [type, param] = [typeAt.get(columnKey), edit.params.get(rowId)];
       if (!type || !param) continue;
       const reason = await commitParamCell(type, param, value, edit);
-      setRefusal((was) =>
-        reason
-          ? { id: crypto.randomUUID(), rowId, columnKey, text: value, reason }
-          : was?.rowId === rowId && was.columnKey === columnKey
-            ? null
-            : was,
-      );
+      if (reason) refused.push({ rowId, columnKey, text: value, reason });
     }
+    setRefusal(
+      (was) =>
+        gridRefusalOf(refused) ??
+        (was && edits.some((e) => e.rowId === was.rowId && e.columnKey === was.columnKey)
+          ? null
+          : was),
+    );
   };
   const landedRow = landed && rows[landed.row];
   const landedType = landed && types[landed.col];
