@@ -126,10 +126,7 @@ export function publishDepFacts(
   const quiet = quietReadings(facts);
   const shell = () => quiet.dep(feedDep.shell);
   const releases = [
-    sources.files?.((name) =>
-      // The firm watcher names no owner; the firm tier's dep is its whole directory.
-      quiet.dep(name === "firm" ? feedDep.settings("firm", "*") : feedDep.home(name)),
-    ),
+    sources.files?.((name) => quiet.dep(feedDep.ofHome(name))),
     sources.settings?.((tier, owner) => quiet.dep(feedDep.settings(tier, owner))),
     sources.peaSessions?.(shell),
     // A Machine revision is a change of what a Machine read answers; a bare sample is not.

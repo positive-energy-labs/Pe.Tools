@@ -25,7 +25,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect } from "vite-plus/test";
 import { canonicalJson, HostNativeRead } from "@pe/host-internal/native-read";
-import { address, bindWork } from "@pe/host-contracts/agent";
+import { address, bindWork, type Caller } from "@pe/host-contracts/agent";
 import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
 import type { RouteWorkspace } from "@pe/runtime";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
@@ -351,15 +351,16 @@ export async function fixture(
       actAs(who, () =>
         web.handler(request, Context.make(RequestIdentity, admittedRequestIdentity(who, scope))),
       ),
-    probe: async (body: unknown) =>
-      actAs(who, () =>
+    probe: async (body: unknown, init: { signal?: AbortSignal; caller?: Caller } = {}) =>
+      actAs(init.caller ?? who, () =>
         web.handler(
           new Request(new URL(peRouteUrl("reads.value", {}), "http://host"), {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body),
+            signal: init.signal,
           }),
-          Context.make(RequestIdentity, admittedRequestIdentity(who, scope)),
+          Context.make(RequestIdentity, admittedRequestIdentity(init.caller ?? who, scope)),
         ),
       ),
     send,

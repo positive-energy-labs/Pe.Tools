@@ -13,6 +13,8 @@ const response = (failure: DoorFailure) =>
         evidence: failure.evidence,
         nativeOutcome: failure.nativeOutcome,
         ...(failure._tag === "Refused" ? { refusal: failure.refusal } : {}),
+        // A raced read's refusal carries its `{seq, deps}`, so the reader re-reads on their fact.
+        ...("read" in failure && { read: failure.read }),
       },
       {
         status: failure.status,
