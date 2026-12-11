@@ -82,14 +82,14 @@ try {
               assert.deepEqual(exceptions, [], "browser threw during startup");
               observed = await page.evaluate(() => ({
                 ready: document.readyState,
-                tutorial: !!document.querySelector("[data-tutorial-face]"),
+                manual: !!document.querySelector("#pe-manual:popover-open"),
                 alert: document.querySelector('[role="alert"]')?.textContent ?? null,
               }));
               if (observed.alert || observed.ready !== "complete") return;
-              if (observed.tutorial) return observed;
+              if (observed.manual) return observed;
               click = await browserInput.click({
                 role: "button",
-                name: "Tutorial for Home (Alt+/)",
+                name: "How this tool works (Alt+/)",
               });
             },
             "interactive product shell",
