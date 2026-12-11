@@ -3,24 +3,25 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
-  Grid,
-  GridPreviewCard,
   afterCommit,
   boundsOf,
   clampCell,
   edgesOf,
-  fromTsv,
   inBounds,
   initialGridState,
   isPrintableKey,
   reduceGrid,
+  type GridSize,
+  type GridState,
+} from "../src/grid/grid-core.ts";
+import {
+  Grid,
+  fromTsv,
   toTsv,
   type GridCellData,
   type GridCellEdit,
   type GridColumn,
   type GridRefusal,
-  type GridSize,
-  type GridState,
 } from "../src/grid/index.tsx";
 
 let origClientWidth: PropertyDescriptor | undefined;
@@ -176,15 +177,29 @@ describe("grid-core reducer & TSV codec", () => {
 
   it("manages inline draft lifecycle and clears refusal reason on edit", () => {
     let s = reduceGrid(initialGridState, { type: "focus", cell: { row: 0, col: 2 } });
-    s = reduceGrid(s, { type: "edit", text: "-5", refused: "Must be non-negative" });
+    s = reduceGrid(s, {
+      type: "edit",
+      text: "-5",
+      refused: "Must be non-negative",
+      rowId: "row-0",
+      columnKey: "c2",
+    });
     expect(s.draft).toEqual({
       cell: { row: 0, col: 2 },
+      rowId: "row-0",
+      columnKey: "c2",
       text: "-5",
       refused: "Must be non-negative",
     });
 
     s = reduceGrid(s, { type: "draft", text: "50" });
-    expect(s.draft).toEqual({ cell: { row: 0, col: 2 }, text: "50", refused: undefined });
+    expect(s.draft).toEqual({
+      cell: { row: 0, col: 2 },
+      rowId: "row-0",
+      columnKey: "c2",
+      text: "50",
+      refused: undefined,
+    });
 
     s = reduceGrid(s, { type: "settle" });
     expect(s.draft).toBeNull();
@@ -283,8 +298,8 @@ describe("@pe/ui/grid component", () => {
           rows={rows}
           getRowId={(r) => r.id}
           getCell={(r, c) => r.values[c.key]!}
-          onCommitCell={(edit) => {
-            committed.push(edit);
+          onCommit={(edits) => {
+            committed.push(...edits);
           }}
         />
       </div>,
@@ -337,7 +352,7 @@ describe("@pe/ui/grid component", () => {
         rows={rows}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitBatch={(edits) => {
+        onCommit={(edits) => {
           batches.push(edits);
         }}
       />,
@@ -382,7 +397,7 @@ describe("@pe/ui/grid component", () => {
       ],
     ]);
 
-    // Delete on a selected 1x2 range clears those cells via onCommitBatch.
+    // Delete on a selected 1x2 range clears those cells via onCommit.
     fireEvent.keyDown(targetCell, { key: "ArrowRight", shiftKey: true });
     fireEvent.keyDown(targetCell, { key: "Delete" });
     expect(batches[1]).toEqual([
@@ -403,8 +418,8 @@ describe("@pe/ui/grid component", () => {
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
         isRowLocked={(r) => Boolean(r.locked)}
-        onCommitCell={(edit) => {
-          commits.push(edit);
+        onCommit={(edits) => {
+          commits.push(...edits);
         }}
       />,
     );
@@ -424,7 +439,7 @@ describe("@pe/ui/grid component", () => {
     ]);
   });
 
-  it("reopens draft with Host refusal reason and renders drift, Pea staging, and stable preview card", () => {
+  it("reopens draft with Host refusal reason and renders drift and Pea staging", () => {
     const rows = makeRows(10);
     rows[0]!.values.c2 = {
       value: "420",
@@ -452,8 +467,6 @@ describe("@pe/ui/grid component", () => {
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
         refusal={null}
-        refusalCount={1}
-        renderPreviewCard={(active) => (active ? <div>Inspecting {active.rowId}</div> : undefined)}
       />,
     );
 
@@ -473,8 +486,8 @@ describe("@pe/ui/grid component", () => {
     expect(pendingCell.getAttribute("data-grid-staged")).toBe("human");
     expect(pendingCell.hasAttribute("data-grid-pending")).toBe(true);
 
-    // Preview card renders inside stable-height .pe-grid-card container.
-    expect(document.querySelector(".pe-grid-card")).not.toBeNull();
+    // The one refusal input is absent, so no cell is marked refused yet.
+    expect(document.querySelector("[data-grid-refused]")).toBeNull();
 
     // Async Host refusal focuses cell (1, 2) and reopens draft with alert message.
     rerender(
@@ -484,8 +497,6 @@ describe("@pe/ui/grid component", () => {
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
         refusal={refusal}
-        refusalCount={1}
-        renderPreviewCard={(active) => (active ? <div>Inspecting {active.rowId}</div> : undefined)}
       />,
     );
 
@@ -493,12 +504,12 @@ describe("@pe/ui/grid component", () => {
     expect(input.value).toBe("-40");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("alert").textContent).toBe("Flow must be positive");
+    expect(
+      document.querySelector('[data-grid-cell="1:2"]')?.hasAttribute("data-grid-refused"),
+    ).toBe(true);
   });
 
-  it("renders standalone GridPreviewCard and preserves zero @ui-sdk/* imports in src/grid/**", () => {
-    render(<GridPreviewCard emptyText="No element selected." />);
-    expect(screen.getByText("No element selected.").closest(".pe-grid-card")).not.toBeNull();
-
+  it("preserves zero @ui-sdk/* imports in src/grid/** and keeps demo chrome out of the package", () => {
     const gridDir = join(import.meta.dirname, "..", "src", "grid");
     const files = readdirSync(gridDir);
     for (const file of files) {
@@ -506,9 +517,10 @@ describe("@pe/ui/grid component", () => {
       expect(content, `${file} must not import @ui-sdk/*`).not.toMatch(/@ui-sdk\/(core|react)/);
     }
 
-    // Verify grid.css reserves stable card min-block-size and has no ::after drift overlay.
+    // grid.css has no ::after drift overlay, no status-bar/preview-card chrome, and only ground type sizes.
     const css = readFileSync(join(gridDir, "grid.css"), "utf8");
-    expect(css).toContain("min-block-size: var(--pe-grid-card-min-h)");
     expect(css).not.toContain("[data-drift]::after");
+    expect(css).not.toMatch(/\.pe-grid-(bar|card)/);
+    expect(css).not.toMatch(/font-size:\s*\d+px/);
   });
 });

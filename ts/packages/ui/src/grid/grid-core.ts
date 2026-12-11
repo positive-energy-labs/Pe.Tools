@@ -24,8 +24,9 @@ export interface GridSize {
 
 export interface GridDraft {
   readonly cell: GridCellCoord;
-  readonly rowId?: string;
-  readonly columnKey?: string;
+  /** Row and column identity own where the draft commits; `cell` is only its current position. */
+  readonly rowId: string;
+  readonly columnKey: string;
   readonly originalValue?: string;
   readonly text: string;
   /** Set when the Host refused this draft; displayed beside the inline editor. */
@@ -98,7 +99,7 @@ export function edgesOf(bounds: GridBounds, cell: GridCellCoord): string | undef
 }
 
 /** Target coordinate for a navigation key from `from`, or null when the key does not navigate. */
-export function movedCell(
+function movedCell(
   key: string,
   mods: { readonly ctrl: boolean; readonly shift: boolean },
   from: GridCellCoord,
@@ -145,8 +146,8 @@ export type GridAction =
       readonly type: "edit";
       readonly text?: string;
       readonly refused?: string;
-      readonly rowId?: string;
-      readonly columnKey?: string;
+      readonly rowId: string;
+      readonly columnKey: string;
       readonly originalValue?: string;
     }
   | { readonly type: "draft"; readonly text: string }
@@ -197,8 +198,8 @@ export function reduceGrid(state: GridState, action: GridAction): GridState {
       if (!state.active) return state;
       const draft: GridDraft = {
         cell: state.active,
-        ...(action.rowId !== undefined ? { rowId: action.rowId } : {}),
-        ...(action.columnKey !== undefined ? { columnKey: action.columnKey } : {}),
+        rowId: action.rowId,
+        columnKey: action.columnKey,
         ...(action.originalValue !== undefined ? { originalValue: action.originalValue } : {}),
         text: action.text ?? "",
         refused: action.refused,

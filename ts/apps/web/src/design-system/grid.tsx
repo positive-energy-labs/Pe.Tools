@@ -162,7 +162,7 @@ function Describe({ active }: { active: GridActiveCell<Row> }) {
 export function GridSpecimen() {
   const [cells, setCells] = useState<ReadonlyMap<Key, Overlay>>(SEEDED);
   const [refusal, setRefusal] = useState<GridRefusal | null>(null);
-  const [refused, setRefused] = useState(0);
+  const [active, setActive] = useState<GridActiveCell<Row> | null>(null);
   const [event, setEvent] = useState<Event>({ kind: "ok", text: "Host ready" });
   const refusalId = useRef(0);
 
@@ -182,7 +182,7 @@ export function GridSpecimen() {
   );
 
   /** The stand-in Host: one answer per batch after a delay, refusing out-of-range values. */
-  const onCommitBatch = async (edits: readonly GridCellEdit[]) => {
+  const onCommit = async (edits: readonly GridCellEdit[]) => {
     patch(edits.map((e) => [keyOf(e.rowId, e.columnKey), { pending: true }]));
     setEvent({ kind: "busy", text: `Host writing ${edits.length} value(s)` });
     await new Promise((done) => setTimeout(done, HOST_DELAY));
@@ -194,24 +194,31 @@ export function GridSpecimen() {
     patch([
       ...good.map((e): [Key, Overlay] => [
         keyOf(e.rowId, e.columnKey),
-        { value: e.value, pending: false, stagedBy: "human", drift: null, refused: null },
+        { value: e.value, pending: false, stagedBy: "human", drift: null },
       ]),
       ...bad.map(({ edit }): [Key, Overlay] => [
         keyOf(edit.rowId, edit.columnKey),
         { pending: false },
       ]),
     ]);
+    // The newest refusal replaces the last; a write landing on the refused cell answers it.
     const first = bad[0];
-    if (first) {
-      setRefused((n) => n + bad.length);
-      setRefusal({
-        id: ++refusalId.current,
-        rowId: first.edit.rowId,
-        columnKey: first.edit.columnKey,
-        text: first.edit.value,
-        reason: first.reason,
-      });
-    }
+    const next: GridRefusal | null = first
+      ? {
+          id: ++refusalId.current,
+          rowId: first.edit.rowId,
+          columnKey: first.edit.columnKey,
+          text: first.edit.value,
+          reason: first.reason,
+        }
+      : null;
+    setRefusal(
+      (prev) =>
+        next ??
+        (prev && good.some((e) => e.rowId === prev.rowId && e.columnKey === prev.columnKey)
+          ? null
+          : prev),
+    );
     setEvent(
       first
         ? { kind: "refused", text: `Host refused: ${first.reason}` }
@@ -248,13 +255,28 @@ export function GridSpecimen() {
           rows={ROWS}
           getRowId={(row) => row.id}
           getCell={getCell}
-          onCommitBatch={onCommitBatch}
+          onCommit={onCommit}
           refusal={refusal}
-          refusalCount={refused}
-          statusSummary={`${ROWS.length} rows × ${COLUMNS.length} columns · ${staged} staged · ${pending} pending`}
-          renderPreviewCard={(active) => (active ? <Describe active={active} /> : null)}
+          onActiveCellChange={setActive}
           height={440}
         />
+        <p className="flex justify-between gap-2 text-ink-2">
+          <span>
+            {ROWS.length} rows × {COLUMNS.length} columns · {staged} staged · {pending} pending
+          </span>
+          <span className="truncate text-ink-mute">
+            Enter / F2 / type to edit · Tab / Enter advance · Shift+Arrows range · Ctrl+C / Ctrl+V
+            TSV
+          </span>
+        </p>
+        {/* Fixed min height (96px) so moving between cells never shifts the page under the pointer. */}
+        <div className="min-h-24 border-t border-line p-gutter">
+          {active ? (
+            <Describe active={active} />
+          ) : (
+            <p className="text-ink-mute">Select a cell to inspect details.</p>
+          )}
+        </div>
       </div>
     </Section>
   );
