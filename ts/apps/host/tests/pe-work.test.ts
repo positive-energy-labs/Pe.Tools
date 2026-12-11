@@ -185,4 +185,69 @@ describe("pe.js stateless read and opt-in pe.work", () => {
 
     work.dispose();
   });
+
+  it("sends ?file=<home>/<path> wire query for file-bound pe.work", async () => {
+    const file = { home: "workspace", path: "configs/fans.json" };
+    const host = loadPage((url, init) => {
+      if (url.pathname === "/pe/route-state/fans" && (init.method ?? "GET") === "GET") {
+        expect(url.searchParams.get("file")).toBe("workspace/configs/fans.json");
+        expect(url.searchParams.has("home")).toBe(false);
+        expect(url.searchParams.has("path")).toBe(false);
+        return Response.json({ doc: { mode: "file" }, revision: 1, seq: 3 });
+      }
+      return undefined;
+    });
+
+    const work = (await host.pe.work({ route: "fans", file })) as {
+      revision: number;
+      doc: Record<string, unknown>;
+      dispose: () => void;
+    };
+
+    expect(work.revision).toBe(1);
+    expect(work.doc).toEqual({ mode: "file" });
+    expect(host.sent[0]?.url).toBe(
+      `/pe/route-state/fans?file=${encodeURIComponent("workspace/configs/fans.json")}`,
+    );
+
+    work.dispose();
+  });
+
+  it("refreshes when a secondary Work in opts.works emits an event with the same revision as handle.revision", async () => {
+    const doc = fixtureDocumentKey("C");
+    const secondary = { binding: "document", route: "ducts", target: doc };
+    const secondaryDep = `work:ducts/document:${doc}`;
+    let serverSeq = 5;
+    let serverDoc: Record<string, unknown> = { count: 1 };
+
+    const host = loadPage((url, init) => {
+      if (url.pathname === "/pe/route-state/fans" && (init.method ?? "GET") === "GET") {
+        return Response.json({ doc: serverDoc, revision: 4, seq: serverSeq });
+      }
+      return undefined;
+    }, doc);
+
+    const work = (await host.pe.work("fans", { works: [secondary] })) as {
+      revision: number;
+      seq: number;
+      doc: Record<string, unknown>;
+      dispose: () => void;
+    };
+
+    expect(work.revision).toBe(4);
+    expect(work.seq).toBe(5);
+    const callsBefore = host.sent.length;
+
+    // Secondary Work emits a newer seq with the SAME revision (4) as handle.revision -> must refresh.
+    serverSeq = 8;
+    serverDoc = { count: 2 };
+    host.emit("fact", { seq: 8, event: { kind: "work", dep: secondaryDep, revision: 4 } });
+    await flush();
+
+    expect(host.sent.length).toBe(callsBefore + 1);
+    expect(work.seq).toBe(8);
+    expect(work.doc).toEqual({ count: 2 });
+
+    work.dispose();
+  });
 });

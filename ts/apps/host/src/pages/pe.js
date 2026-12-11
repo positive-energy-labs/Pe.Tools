@@ -1476,7 +1476,7 @@
     const key = file
       ? { binding: "file", route, file }
       : { binding: "document", route, target: docTarget };
-    const query = file ? { home: file.home, path: file.path } : { target: docTarget };
+    const query = file ? { file: `${file.home}/${file.path}` } : { target: docTarget };
     const works = [key, ...(opts.works ?? [])];
     const deps = [...new Set(works.map(workDepOf))];
     const subscribers = new Set(opts.onChange ? [opts.onChange] : []);
@@ -1552,7 +1552,12 @@
       if (signal.kind === "gap") return void handle.refresh();
       const fact = signal.fact;
       if (!fact || !(fact.seq > handle.seq) || !deps.includes(fact.event?.dep)) return;
-      if (fact.event?.kind === "work" && fact.event?.revision === handle.revision) return;
+      if (
+        fact.event?.kind === "work" &&
+        fact.event?.dep === deps[0] &&
+        fact.event?.revision === handle.revision
+      )
+        return;
       void handle.refresh();
     };
     workListeners.add(onSignal);
