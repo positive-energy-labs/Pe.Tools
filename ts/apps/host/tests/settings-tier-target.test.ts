@@ -1,3 +1,5 @@
+import { bindFile } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -56,7 +58,7 @@ function homeHistory() {
   });
   const timeline = hostTimeline(workspace, owner);
   const routes = createPeRoutes({ workspace, registrations, journal: owner });
-  const works = [bindWork("duct-systems", null, "home-history")];
+  const works = [bindWork("duct-systems", documentKeySchema.parse("home-history"))];
   return {
     path,
     read: () => timeline.read(works, "human"),
@@ -81,7 +83,7 @@ function homeHistory() {
     async step(expected: unknown, caller = human, direction = "undo") {
       const response = await withInvocationContext({ caller }, () =>
         routes.fetch(
-          new Request("http://host/pe/route-state/duct-systems/history?work=home-history", {
+          new Request("http://host/pe/route-state/duct-systems/history?target=home-history", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ direction, works, expected }),
@@ -235,7 +237,7 @@ test("Pea's first home write records its caller and refuses undo with a reason, 
       },
     });
     const timeline = hostTimeline(workspace, owner);
-    const works = [bindWork("duct-systems", null, "first-write")];
+    const works = [bindWork("duct-systems", documentKeySchema.parse("first-write"))];
     const shown = await timeline.read(works, "pea");
     // Mutant ST7a-human-stamp: replace the saved Caller with a human.
     expect(shown.rows).toContainEqual(
@@ -457,7 +459,7 @@ test("atomic multi-binding save resolves on the /settings Timeline and Undo rest
   });
   const timeline = hostTimeline(workspace, owner);
   const routes = createPeRoutes({ workspace, registrations, journal: owner });
-  const settingsWorks = [bindWork("settings", null)];
+  const settingsWorks = [bindFile({ home: "firm", path: "Settings/ducts.json" })];
   try {
     const wrote = tiers.writeSettingTier(
       {
@@ -489,7 +491,7 @@ test("atomic multi-binding save resolves on the /settings Timeline and Undo rest
 
     const undoResponse = await withInvocationContext({ caller: human }, () =>
       routes.fetch(
-        new Request("http://host/pe/route-state/settings/history", {
+        new Request("http://host/pe/route-state/settings/history?file=firm/Settings/ducts.json", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ direction: "undo", works: settingsWorks, expected: shown.undo }),

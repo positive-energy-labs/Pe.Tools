@@ -17,7 +17,6 @@ import {
   familiesIncluded,
   familyCellAddress,
   familyStagedPatch,
-  memberWork,
   editedEntries,
   parameterLinksRouteState,
   mergeParameterProfile,
@@ -26,7 +25,10 @@ import {
   type ParameterLinkProfile,
   parameterLinksReadingSchema,
   settingsCandidate,
-  settingsRouteState,
+  podsRouteState,
+  podMemberFile,
+  bindFile,
+  fileAddressSchema,
   nativeProcessSchema,
   canonicalRouteInput,
   workKeySchema,
@@ -48,7 +50,6 @@ import {
   familyCatalogProblem,
   familyCatalogRequest,
   stagedFilter,
-  parseContributionKey,
   type FamiliesRouteDocument,
   type WorkPath,
 } from "@pe/host-contracts/agent";
@@ -251,7 +252,7 @@ const preparedFamiliesCaptureSchema = captureSchema.extend({
   input: nativeInputSchema("families.capture"),
 });
 const settingsBasisSchema = z.strictObject({
-  member: z.strictObject({ pod: z.string(), path: z.string() }),
+  file: fileAddressSchema,
   rawContent: z.string(),
   sha256: z.string(),
 });
@@ -261,7 +262,7 @@ const settingsObservationSchema = z.strictObject({
 });
 const settingsWriteSchema = z.strictObject({
   kind: z.literal("settings"),
-  document: settingsRouteState.schema,
+  document: podsRouteState.schema,
   request: z.strictObject({
     pod: z.string(),
     path: z.string(),
@@ -975,7 +976,8 @@ export function familyExecutors(
           cells: [],
           facts: [["basis"], ["fields"]],
         }));
-      if (handle.key.work !== memberWork(input.member))
+      const file = podMemberFile(input.member);
+      if (handle.key.binding !== "file" || workKey(handle.key) !== workKey(bindFile(file)))
         throw refused("Exact member Work and expected revision are required");
       const saved = await runPods(deps, readMember(input.member, await podsFor(ctx)));
       if (input.sha256 && input.sha256 !== saved.sha256)
@@ -995,7 +997,7 @@ export function familyExecutors(
         effects: [],
         prepare: async () => ({
           kind: "settings-observation",
-          basis: { member: input.member, rawContent: saved.content, sha256: saved.sha256 },
+          basis: { file, rawContent: saved.content, sha256: saved.sha256 },
         }),
       };
     },
@@ -1024,10 +1026,11 @@ export function familyExecutors(
         doc = await ctx.selectWork(tools.pods.work, handle, (doc) => ({
           facts: [["basis"], ...(!doc.basis ? [["fields"] as const] : [])],
         })),
-        reference = parseContributionKey(handle.key.work ?? "");
-      if (reference?.kind !== "member") throw refused("Reviewed member Work is required");
-      const member = { pod: reference.packageId, path: reference.path };
-      if (doc.basis && canonicalRouteInput(doc.basis.member) !== canonicalRouteInput(member))
+        key = handle.key;
+      if (key.binding !== "file" || !key.file.home.startsWith("pod:"))
+        throw refused("Reviewed member Work is required");
+      const member = { pod: key.file.home.slice(4), path: key.file.path };
+      if (doc.basis && canonicalRouteInput(doc.basis.file) !== canonicalRouteInput(key.file))
         throw refused("The original member basis changed");
       const destination = ctx.admission.input.destination;
       // Without a basis the candidate is the edits over `{}` and the write has no hash to check, so it
@@ -1066,7 +1069,7 @@ export function familyExecutors(
           {
             path: ["basis"],
             value: {
-              member: { pod: written.pod, path: written.path },
+              file: podMemberFile({ pod: written.pod, path: written.path }),
               rawContent: p.request.content,
               sha256: written.sha256,
             },

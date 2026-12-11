@@ -6,13 +6,10 @@ import { leaf, read } from "./door.ts";
 const targetSchema = z.union([documentKeySchema, executionTargetSchema]);
 export const workBinding = leaf(
   "work-scope",
-  z.object({
-    route: z.string(),
-    target: targetSchema.optional(),
-    work: z.string().nullable().optional(),
-  }),
+  z.object({ route: z.string(), target: targetSchema.optional() }),
+  // Null without a document: document Work has no other binding.
   workKeySchema.nullable(),
-  // A document's binding moves with that document (open, close, move); a named Work binds by id.
+  // A document's binding moves with that document (open, close, move).
   ({ target }) =>
     typeof target === "string"
       ? [feedDep.document(target)]

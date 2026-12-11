@@ -1,7 +1,7 @@
 import type { FansWorkSchema } from "./product.ts";
 import { DUCT_SYSTEMS_ROUTE } from "@pe/ducts-contract/system-work";
 import { z } from "zod";
-import { workHandleSchema, workKey, type WorkHandle } from "@pe/host-contracts/agent";
+import { siblingWork, workHandleSchema, workKey, type WorkHandle } from "@pe/host-contracts/agent";
 
 const ductsRoute = DUCT_SYSTEMS_ROUTE,
   fansRoute = "fans";
@@ -24,10 +24,10 @@ export function admissionPreflight(schema: () => FansWorkSchema) {
         .parse(input.readWorks);
       const handle = asked.key.route === ductsRoute ? asked : siblings?.[ductsRoute];
       const fansHandle = asked.key.route === fansRoute ? asked : siblings?.[fansRoute];
-      const ductsKey = handle?.key ?? { ...asked.key, route: ductsRoute };
+      const ductsKey = handle?.key ?? siblingWork(asked.key, ductsRoute);
       const [ducts, fans] = await Promise.all([
         read(ductsKey),
-        read(fansHandle?.key ?? { ...ductsKey, route: fansRoute }),
+        read(fansHandle?.key ?? siblingWork(ductsKey, fansRoute)),
       ]);
       const same = (a: WorkHandle, b: WorkHandle) =>
         workKey(a.key) === workKey(b.key) && a.revision === b.revision;

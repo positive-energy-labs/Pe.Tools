@@ -10,7 +10,8 @@ import type { WorkEdit, WorkOutcome } from "./use-work";
 
 /** Minimal Work surface needed by Work cells and plain route editors. */
 export interface WorkDoor {
-  readonly key: WorkKey;
+  /** Null when no document or file is bound: nothing loads and every write refuses. */
+  readonly key: WorkKey | null;
   readonly doc: unknown;
   readonly revision: number | undefined;
   readonly loading: boolean;
@@ -140,7 +141,7 @@ export function workCellAt(
   };
 
   return {
-    owner: { route: work.key.route, label: work.key.route },
+    owner: { route: work.key?.route ?? "", label: work.key?.route ?? "No Work" },
     value: currentCell as PlainCellHandle["value"],
     facts: {},
     freshness: "current",

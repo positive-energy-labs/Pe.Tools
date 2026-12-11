@@ -1,8 +1,11 @@
 import type { NavigationReceipt, RouteFacing } from "@pe/host-contracts/agent";
+import { fileWorkRefusal, resolveFileHome } from "./tiered-settings.ts";
 import {
   appRouteByKey,
   appRouteMount,
   bindWork,
+  parseWorkKey,
+  isFileWorkRoute,
   capabilityFindQuerySchema,
   doCapabilityKindOf,
   documentKeySchema,
@@ -344,7 +347,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
       const callerRefusal = workCallerRefusal(caller, url.pathname);
       if (callerRefusal) return callerRefusal;
-      const scope = workKey(url, route, "write");
+      const scope = await workKey(url, route, "write");
       if (scope instanceof Response) return scope;
       try {
         return json(await run({ scope, route, by: workAuthorOf(caller), caller }, body));
@@ -620,8 +623,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "capabilities.find": async ({ request, url, caller }) => {
       if (!options.capabilityCatalog) return json({ error: "no capability catalog" }, 503);
-      const scope = workKey(url, "", "read");
-      if (scope instanceof Response) return scope;
+      const target = url.searchParams.get("target");
+      if (
+        url.searchParams.has("open") ||
+        (target !== null && !documentKeySchema.safeParse(target).success)
+      )
+        return json({ error: "Expected a document key" }, 400);
       try {
         const parsed = capabilityFindQuerySchema.safeParse(Object.fromEntries(url.searchParams));
         if (!parsed.success)
@@ -852,7 +859,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "work.get": async ({ params, url, invocation }) => {
       const route = params.route!;
-      const scope = workKey(url, route, "read");
+      const scope = await workKey(url, route, "read");
       if (scope instanceof Response) return scope;
       try {
         // Read before the Work: a commit between the two reads is then a fact after `seq`, which
@@ -960,23 +967,36 @@ export function createPeRoutes(options: PeRoutesOptions) {
 }
 
 /**
- * A request names a workspace with `?work=<id>` or document Work with `?target=<DocumentKey>`.
- * A request with neither names host-only Work.
+ * A request names document Work with `?target=<DocumentKey>` or a file's Work with
+ * `?file=<home>/<path>`; there is no other binding. A file binds only when its home resolves and
+ * its path names the file with the casing it has on disk (`fileWorkRefusal`).
  */
-function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Response {
-  const invalid = (error: string) =>
-    json(shape === "read" ? { error } : { ok: false, kind: "error", error, hint: error }, 400);
-  const query = (key: string) => url.searchParams.get(key);
-  if (query("open") !== null) return invalid("Expected a document key");
-  const work = query("work")?.trim();
-  const target = query("target");
-  if (work) {
-    if (target || work.length > 200) return invalid("Provide exactly one Work key");
-    return bindWork(route, null, work);
+async function workKey(
+  url: URL,
+  route: string,
+  shape: "read" | "write",
+): Promise<WorkKey | Response> {
+  const invalid = (error: string, status = 400) =>
+    json(shape === "read" ? { error } : { ok: false, kind: "error", error, hint: error }, status);
+  const target = url.searchParams.get("target");
+  const file = url.searchParams.get("file");
+  if (
+    url.searchParams.has("open") ||
+    url.searchParams.has("work") ||
+    (target === null) === (file === null)
+  )
+    return invalid("Provide exactly one of ?target=<document key> or ?file=<home>/<path>");
+  if (file !== null) {
+    const key = parseWorkKey(`file:${file}`);
+    if (!key || key.binding !== "file" || key.route !== route)
+      return invalid(`Expected a ${route} file address <home>/<path>`);
+    const refusal = fileWorkRefusal(key.file, await resolveFileHome(key.file.home));
+    return refusal ? invalid(refusal, 409) : key;
   }
-  if (target === null) return bindWork(route, null);
   const parsed = documentKeySchema.safeParse(target);
-  return parsed.success ? bindWork(route, parsed.data) : invalid("Expected a document key");
+  return parsed.success && !isFileWorkRoute(route)
+    ? bindWork(route, parsed.data)
+    : invalid("Expected a document key");
 }
 
 /** Marks error responses already normalized by `addPeHttpRoutes` so `peApiErrorsLayer` skips rebuild. */

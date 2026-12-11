@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
@@ -7,7 +8,7 @@ import { fakeFeed } from "./feed.test-support";
 import { useWork } from "./use-work";
 
 const tool = { route: "fans", schema: z.object({ name: z.string() }) };
-const key = bindWork("fans", null, "a");
+const key = bindWork("fans", documentKeySchema.parse("a"));
 const address = workKey(key);
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
@@ -86,7 +87,9 @@ function fakeHost(feed = fakeFeed()) {
 }
 
 async function mount(host = fakeHost()) {
-  const hook = renderHook(() => useWork({ work: "a" }, tool, host.ports));
+  const hook = renderHook(() =>
+    useWork({ target: documentKeySchema.parse("a") }, tool, host.ports),
+  );
   await waitFor(() => expect(host.sources).toHaveLength(1));
   act(() => host.source.ping(host.seq));
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
@@ -100,7 +103,9 @@ test("loads the Work's snapshot once the feed is live", async () => {
   const { host, work } = await mount();
   expect(work()).toMatchObject({ doc: { name: "one" }, revision: 1, seq: 10, error: null });
   expect(work().key).toEqual(key);
-  expect(host.calls).toEqual([{ id: "work.get", query: { work: "a" }, body: undefined }]);
+  expect(host.calls).toEqual([
+    { id: "work.get", query: { target: documentKeySchema.parse("a") }, body: undefined },
+  ]);
 });
 
 test("a Work fact from the feed reads the snapshot again; other Works' facts do not", async () => {
@@ -175,7 +180,7 @@ test("undo and redo send the host Timeline's next step back as the fence", async
   expect(release!.body).toEqual({ ...read!.body, release: true });
   expect(stepped).toMatchObject({
     id: "work.history",
-    query: { work: "a" },
+    query: { target: documentKeySchema.parse("a") },
     body: { direction: "undo", works: [key], expected: { work: key, revision: 2, label: "one" } },
   });
 

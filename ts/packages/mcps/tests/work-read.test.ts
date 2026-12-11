@@ -7,6 +7,7 @@ import { renderDuctsSkill } from "@pe/fans-contract/pea/ducts-skill";
 /** Driver C13: the /fans read carried its transport JSON Schema beside a tiny doc. */
 const fansRead = () => ({
   route: "fans",
+  scopeKind: "document" as const,
   title: "Fans",
   description: "Fans",
   doc: fansDocumentSchema.parse({}),

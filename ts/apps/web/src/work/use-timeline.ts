@@ -9,6 +9,7 @@ import {
   type FeedEvent,
   type WorkKey,
   type WorkTimeline,
+  workQuery,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed-client";
@@ -115,8 +116,7 @@ export function useWorkTimeline(options: {
         setStepProblem({ direction, message });
         return { message };
       }
-      const query =
-        key.work !== undefined ? { work: key.work } : key.target ? { target: key.target } : {};
+      const query = workQuery(key);
       const response = await client.response("work.history", {
         params: { route: key.route },
         query,

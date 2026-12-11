@@ -149,6 +149,7 @@ export type ParameterLinksReading = z.infer<typeof parameterLinksReadingSchema>;
 
 export const parameterLinksRouteState = {
   route: "parameter-links",
+  scopeKind: "document",
   title: "Parameter Links",
   description:
     "Either author stages definitions and assignments of the model-owned parameter linkage profile by id, evaluates them, and reconciles them through the host.",

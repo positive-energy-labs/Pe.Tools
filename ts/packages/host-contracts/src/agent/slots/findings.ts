@@ -77,6 +77,7 @@ export const findingsWork = {
   // 2: a statement plus a ruling. Version 1 Work (flat `by`/`at`, `place`) is retired.
   schemaVersion: 2,
   // No generic cell: every write is one of the three doors.
+  scopeKind: "document",
   editable: [],
   authoredThrough: `${FINDINGS_DOORS.say} (or ${FINDINGS_DOORS.rule}, ${FINDINGS_DOORS.retract})`,
 } satisfies RouteStateSpec<typeof findingsWorkSchema>;

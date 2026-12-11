@@ -2,7 +2,13 @@ import * as contracts from "./contract.ts";
 import { body } from "@pe/host-internal/read-graph";
 import { workRead } from "@pe/host-internal/reads/work";
 import { z } from "zod";
-import { memberWork, settingsRouteState, settingsCandidate } from "@pe/host-contracts/agent";
+import {
+  bindFile,
+  canonicalRouteInput,
+  podMemberFile,
+  podsRouteState,
+  settingsCandidate,
+} from "@pe/host-contracts/agent";
 
 import { localRead } from "@pe/host-internal/reads/local";
 import { podMemberOfPage as member } from "@pe/host-contracts/agent";
@@ -17,16 +23,15 @@ export const reads = {
     const selected = ref?.path.endsWith(".json")
       ? { member: ref, ...(await ctx.read(localRead("pod.member.read"), ref)) }
       : null;
-    const stored = ref
-      ? await ctx.read(workRead("pods", settingsRouteState.schema), {
-          route: "pods",
-          binding: "workspace",
-          target: null,
-          work: memberWork(ref),
-        })
+    const file = ref ? podMemberFile(ref) : null;
+    const stored = file
+      ? await ctx.read(workRead("pods", podsRouteState.schema), bindFile(file))
       : null;
     const work = stored?.doc ?? null;
-    const same = work?.basis?.member.pod === ref?.pod && work?.basis?.member.path === ref?.path;
+    const same =
+      file !== null &&
+      work?.basis != null &&
+      canonicalRouteInput(work.basis.file) === canonicalRouteInput(file);
     const draft =
       same && work?.basis
         ? settingsCandidate(work.basis.rawContent, work.fields)

@@ -29,16 +29,16 @@ export type ActionAdmission = z.infer<typeof actionAdmissionSchema>;
 export const ADMISSION_RESEND_HEADER = "x-pe-admission-resend";
 
 import { workCommand, type Tool } from "./command.ts";
-import { settingsRouteState } from "./settings.ts";
+import { podsRouteState, settingsRouteState } from "./settings.ts";
 import { familiesRouteState } from "./families.ts";
 import { catalogWorkCommands } from "./catalog-work.ts";
 import { findingsCommands, findingsWork } from "./slots/findings.ts";
 export const builtinTools = {
   pods: {
     name: "pods",
-    says: settingsRouteState.description,
+    says: podsRouteState.description,
     work: {
-      ...settingsRouteState,
+      ...podsRouteState,
       editable: [
         ["writeIntent", "*"],
         ["fields", "*"],
@@ -48,13 +48,23 @@ export const builtinTools = {
       "settings.observe": workCommand("pods", familyActions["settings.observe"]),
       "settings.write": workCommand("pods", familyActions["settings.write"]),
       ...workWriteCommands("pods", "schedule.apply", podsActions["schedule.apply"], {
-        workspace: true,
         derive: (work) => derivePodsApplyInput(work, "schedule.apply", scheduleApplyInputSchema),
       }),
-      ...workIntent("pods", "schedule.capture", podsActions["schedule.capture"], {
-        workspace: true,
-      }),
+      ...workIntent("pods", "schedule.capture", podsActions["schedule.capture"]),
     },
+  },
+  // One `Settings/<owner>.json` tier file's staged edits: file Work, read and edited like Pods.
+  settings: {
+    name: "settings",
+    says: settingsRouteState.description,
+    work: {
+      ...settingsRouteState,
+      editable: [
+        ["writeIntent", "*"],
+        ["fields", "*"],
+      ],
+    },
+    commands: {},
   },
   families: {
     name: "families",

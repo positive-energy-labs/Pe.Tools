@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
-import { documentKeySchema, settingTiersSchema } from "@pe/host-contracts/agent";
+import { documentKeySchema, settingTiersSchema, siblingWork } from "@pe/host-contracts/agent";
 import { read } from "@pe/host-internal/read-graph";
 // The decoded firm layer: the firm file against this product's schema, or the refusal.
 const firmReading = z.union([
@@ -31,7 +31,7 @@ export const designLayers = read("ducts.design-layers", {
     const scope = await ctx.read(workBinding, { route: "duct-systems", target });
     if (!scope) throw Error("This document has no Work binding");
     const ducts = await ctx.read(workRead("duct-systems", ductsDocumentSchema), scope);
-    const fans = await ctx.read(workRead("fans", fansDocumentSchema), { ...scope, route: "fans" });
+    const fans = await ctx.read(workRead("fans", fansDocumentSchema), siblingWork(scope, "fans"));
     return {
       ducts: ductsDocumentSchema.parse(ducts?.doc ?? {}),
       fans: fansDocumentSchema.parse(fans?.doc ?? {}),

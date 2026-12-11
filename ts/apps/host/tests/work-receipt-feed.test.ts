@@ -1,8 +1,10 @@
+import { bindWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { expect, test, vi } from "vite-plus/test";
 import { actionReceiptSchema, actionStatusSchema, type Receipt } from "@pe/host-contracts/agent";
 import type { ReceiptFeedState } from "../../../packages/host-contracts/src/agent/work-journal-door.ts";
 import { observeWorkReceipts } from "../src/work-receipt-feed.ts";
-const key = { binding: "host", route: "note", target: null } as const;
+const key = bindWork("note", documentKeySchema.parse("test"));
 const row = (id: string, state = "succeeded", revision = 1): Receipt =>
   ({
     revision,

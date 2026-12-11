@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "../src/route-workspace.ts";
 import { bindWork, workWriteAckSchema } from "@pe/host-contracts/agent";
 import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
@@ -34,6 +35,7 @@ type TestDocument = z.infer<typeof documentSchema>;
 function registration(): RouteWorkspaceRegistration {
   const spec = {
     route: "test-route",
+    scopeKind: "document",
     title: "Test Route",
     description: "A test collaborative route.",
     schema: documentSchema,
@@ -312,7 +314,9 @@ test("an unsaved document's Work keys by its SDK identity and never by the empty
     await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0),
   ).toMatchObject({ ok: true });
   expect(state.has(`${workKey(unsaved)}\0test-route`)).toBe(true);
-  expect(state.has(`${workKey(bindWork("test-route", null))}\0test-route`)).toBe(false);
+  expect(
+    state.has(`${workKey(bindWork("test-route", documentKeySchema.parse("test")))}\0test-route`),
+  ).toBe(false);
   // A second unsaved document in the same session shares nothing with the first.
   const other = bindWork("test-route", fixtureDocumentKey("project:unsaved:draft-2"));
   expect(await bind(module, other).read()).toBeNull();
@@ -520,6 +524,7 @@ test("metadata without an admitted schema is refused before creating Work", asyn
 
 const cellSpec = {
   route: "test-route",
+  scopeKind: "document",
   title: "Cells",
   description: "Staged cells.",
   schema: z.object({

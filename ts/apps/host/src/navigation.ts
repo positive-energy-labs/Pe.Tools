@@ -136,10 +136,10 @@ function destination(scope: WorkKey, state: string) {
   const unlinked = (reason: string) => ({ url: null, reason });
   if (state === "unreadable") return unlinked("Saved Work is unreadable.");
   if (state !== "ready") return unlinked("This Work's tool is not registered.");
-  if (scope.binding === "workspace")
-    return unlinked("This tool has no URL that resumes this named Work workspace.");
-  if (scope.binding === "host")
-    return unlinked("This route requires a document; its host-only Work has no document binding.");
+  if (scope.binding === "file")
+    return unlinked(
+      "A file's Work resumes from the file in Settings or Pods, not a document route.",
+    );
   const path = documentRoutes[scope.route];
   if (!path) return unlinked("This Work has no document route that accepts its identity.");
   const target = scope.target;
@@ -152,7 +152,8 @@ function destination(scope: WorkKey, state: string) {
   };
 }
 
-const context = (scope: WorkKey) => scope.target ?? scope.work ?? "Host workspace";
+const context = (scope: WorkKey) =>
+  scope.binding === "document" ? scope.target : `${scope.file.home}/${scope.file.path}`;
 
 /** Work summaries read the workspace census directly. */
 export async function readWorkCensus(workspace: RouteWorkspace) {

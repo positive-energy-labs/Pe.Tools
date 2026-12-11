@@ -24,6 +24,7 @@ const temporary = async () => {
 const registration = (route = "families"): RouteWorkspaceRegistration => ({
   spec: {
     route,
+    scopeKind: "document",
     title: route === "families" ? "Family Foundry" : route,
     description: "Navigation proof",
     schema: z.object({ secret: z.string().default("") }).prefault({}),

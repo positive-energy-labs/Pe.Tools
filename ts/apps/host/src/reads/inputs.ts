@@ -89,14 +89,11 @@ export function inputPort(options: {
         return options.run(options.marks.snapshot(documentKeySchema.parse(raw)));
       }
       if (name === "work-scope") {
-        const request = workBinding.input.parse(raw);
-        if (request.work === null) return null;
-        if (request.work !== undefined) return bindWork(request.route, null, request.work);
-        const target = request.target,
-          ref =
-            target &&
-            (typeof target === "string" ? target : target.kind === "document" ? target.key : null);
-        return ref ? source.workKey(ref, request.route) : bindWork(request.route, null);
+        const { route, target } = workBinding.input.parse(raw);
+        const ref =
+          target &&
+          (typeof target === "string" ? target : target.kind === "document" ? target.key : null);
+        return ref ? source.workKey(ref, route) : null;
       }
       if (name === shellTimelineInput.name) {
         if (!options.shellLog) throw Error("The Timeline needs the host log");

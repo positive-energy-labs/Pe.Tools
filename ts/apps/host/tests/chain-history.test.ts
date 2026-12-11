@@ -1,8 +1,10 @@
+import { bindWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
 import { actionReceiptSchema, type WorkWriteAck } from "@pe/host-contracts/agent";
 import { createWorkJournal } from "@pe/runtime/work-journal";
 
-const key = { binding: "host", route: "pipe-systems", target: null } as const;
+const key = bindWork("pipe-systems", documentKeySchema.parse("test"));
 const edit = (revision: number, value: number): WorkWriteAck => ({
   key,
   kind: "apply",

@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "../src/route-workspace.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -14,7 +15,7 @@ import { createWorkJournal, type JournalWriter } from "../src/work-journal.ts";
 afterEach(() => vi.useRealTimers());
 
 function fixture() {
-  const key = bindWork("journal-proof", null, "one");
+  const key = bindWork("journal-proof", documentKeySchema.parse("one"));
   const initial = {
     settings: { width: 10, height: 4 },
     cells: {
@@ -31,6 +32,7 @@ function fixture() {
   });
   const spec = {
     route: key.route,
+    scopeKind: "document" as const,
     title: "Journal proof",
     description: "Deterministic journal proof",
     schema: z.object({
@@ -338,7 +340,7 @@ test("empty descriptions cannot remove the accepted entry's required label", asy
 });
 
 test("explicit verb labels survive move, late describe and repeated namer registration", () => {
-  const key = { route: "labels", binding: "host" as const, target: null };
+  const key = bindWork("labels", documentKeySchema.parse("test"));
   const journal = createWorkJournal(key);
   journal.name(() => ({ label: "Edit Work" }));
   journal.accept(

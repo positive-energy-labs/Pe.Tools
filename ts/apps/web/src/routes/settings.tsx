@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { bindWork, writeSettingTier, type Machine, type Reading } from "@pe/host-contracts/agent";
+import { bindFile, writeSettingTier, type Machine, type Reading } from "@pe/host-contracts/agent";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
@@ -44,7 +44,9 @@ export function SettingsRoute() {
     () =>
       core.reading.publication?.works?.length
         ? core.reading.publication.works
-        : [bindWork("settings", null)],
+        : Object.keys(settingOwners).map((owner) =>
+            bindFile({ home: "user", path: `Settings/${owner}.json` }),
+          ),
     [core.reading.publication?.works],
   );
   const timeline = useWorkTimeline({

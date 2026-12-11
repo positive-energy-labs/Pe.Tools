@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "../src/route-workspace.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -12,7 +13,7 @@ import { RouteWorkspace } from "../src/route-workspace.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
 
 function fixture(limits?: { maxCount: number; maxBytes: number }) {
-  const key = bindWork("history-proof", null, "one");
+  const key = bindWork("history-proof", documentKeySchema.parse("one"));
   let saved: unknown = null;
   const options = {
     publicationActor: () => ({ kind: "human", via: "local" }) as const,
@@ -22,6 +23,7 @@ function fixture(limits?: { maxCount: number; maxBytes: number }) {
         historyDetail: z.strictObject({ row: z.string() }),
         spec: {
           route: key.route,
+          scopeKind: "document" as const,
           title: "History",
           description: "Proof",
           schema: z.object({ a: z.number().default(0), b: z.number().default(0) }),

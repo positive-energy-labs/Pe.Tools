@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { workStoreFixture } from "./storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
@@ -13,9 +14,10 @@ import { createPeRoutes } from "../src/pe-routes.ts";
 
 test("the thread-work Reading skips an undecodable record silently and keeps it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-discard-"));
-  const key = bindWork("thread-work-discard", null);
+  const key = bindWork("thread-work-discard", documentKeySchema.parse("test"));
   const spec = {
     route: key.route,
+    scopeKind: "document" as const,
     title: "Work",
     description: "Authored Work",
     schemaVersion: 2,
@@ -49,9 +51,9 @@ test("the thread-work Reading skips an undecodable record silently and keeps it"
       ) ?? undefined;
     await expect.poll(() => frames.length, { timeout: 5_000 }).toBeGreaterThan(0);
     expect(unread(frames.at(-1))).toEqual([]);
-    expect((await app.fetch(new Request(`http://host/pe/route-state/${key.route}`))).status).toBe(
-      200,
-    );
+    expect(
+      (await app.fetch(new Request(`http://host/pe/route-state/${key.route}?target=test`))).status,
+    ).toBe(200);
     expect(await store.getState({ targetKey: workKey(key), route: key.route })).toEqual(rejected);
     await expect.poll(() => unread(frames.at(-1)), { timeout: 10_000, interval: 250 }).toEqual([]);
   } finally {
