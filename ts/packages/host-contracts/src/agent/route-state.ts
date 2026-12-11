@@ -8,6 +8,7 @@ import { z } from "zod";
 import { shellTimelineActorSchema, type ShellTimelineActor } from "./caller.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
+import { productPathNames } from "../contracts/product.ts";
 
 export interface RouteStateSpec<TSchema extends z.ZodType> {
   /** Route name, e.g. `parameter-links` — the URL segment transport adapters key on. */
@@ -92,14 +93,27 @@ export const fileHomeSchema: z.ZodType<FileHome, string> = z
     "Expected user, firm, project:<id> or pod:<package id>",
   );
 /**
+ * A user, firm or project home's file Work is one `Settings/<owner>.json`. The folder is spelled as
+ * the contract names it whatever casing it has on disk (a Windows home may hold `settings\`), so
+ * NTFS's case folding cannot give one file a second key; the host's bind resolves the folder.
+ */
+export const HOME_SETTINGS_FILE = new RegExp(
+  `^${productPathNames.homeSettingsDirectoryName}/([^/]+)\\.json$`,
+);
+/**
  * One file, relative to its home: no leading slash, traversal, backslash or encoded separator.
  * `path` keeps its exact casing; on a case-insensitive filesystem (NTFS) the host's bind refuses
- * a path whose casing differs from the file on disk, so one file never mints two Works.
+ * a name whose casing differs from the file on disk, so one file never mints two Works.
  */
-export const fileAddressSchema = z.strictObject({
-  home: fileHomeSchema,
-  path: packageMemberPathSchema,
-});
+export const fileAddressSchema = z
+  .strictObject({
+    home: fileHomeSchema,
+    path: packageMemberPathSchema,
+  })
+  .refine(({ home, path }) => home.startsWith("pod:") || HOME_SETTINGS_FILE.test(path), {
+    message: `A user, firm or project home's file Work is its ${productPathNames.homeSettingsDirectoryName}/<owner>.json`,
+    path: ["path"],
+  });
 export type FileAddress = z.output<typeof fileAddressSchema>;
 
 /**
@@ -145,11 +159,10 @@ export type WorkKey = z.infer<typeof workKeySchema>;
 export type WorkScopeKind = WorkKey["binding"];
 export type DocumentWorkKey = Extract<WorkKey, { binding: "document" }>;
 
-export const bindWork = (route: string, target: DocumentKey): DocumentWorkKey => ({
-  binding: "document",
-  route,
-  target,
-});
+export function bindWork(route: string, target: DocumentKey): DocumentWorkKey {
+  if (isFileWorkRoute(route)) throw Error(`${route} Work binds a file, never a document`);
+  return { binding: "document", route, target };
+}
 export const bindFile = (file: FileAddress): WorkKey => ({
   binding: "file",
   route: fileWorkRoute(file),

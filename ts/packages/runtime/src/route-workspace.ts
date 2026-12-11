@@ -2,6 +2,7 @@ import type { HostWorkRegistration } from "@pe/host-contracts/agent";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
 import {
   bindWork,
+  isFileWorkRoute,
   workCounts,
   workHandle,
   workKey,
@@ -293,11 +294,21 @@ export class RouteWorkspace {
     if (!Number.isSafeInteger(stamp) || stamp < 1) throw new Error("Invalid Work schema version");
     if (route.includes(":")) throw new Error(`route name '${route}' cannot contain ':'`);
     if (this.#registry.has(route)) throw new Error(`duplicate route '${route}'`);
+    // A file route's Work is a file's and every other route's is a document's (`workKeySchema`).
+    if ((registration.spec.scopeKind === "file") !== isFileWorkRoute(route))
+      throw new Error(`route '${route}' cannot bind ${registration.spec.scopeKind} Work`);
     toJsonSchema(registration.spec.schema);
     this.#registry.set(route, registration);
     return () => {
       if (this.#registry.get(route) === registration) this.#registry.delete(route);
     };
+  }
+
+  /** The routes whose Work a document holds: these and `also`, never a file Work route. */
+  #documentRoutes(also: Iterable<string> = []): string[] {
+    return [...new Set([...this.#registry.keys(), ...also])].filter(
+      (route) => !isFileWorkRoute(route),
+    );
   }
 
   admittedRoutes(): import("@pe/host-contracts/agent").AdmittedView[] {
@@ -799,9 +810,9 @@ export class RouteWorkspace {
   async documentWorkHistory(document: import("@pe/host-contracts/agent").DocumentKey) {
     return this.#serialized(async () => {
       const writes: WorkWriteAck[] = [];
-      for (const { spec } of this.#registry.values()) {
-        const key = bindWork(spec.route, document);
-        await this.#load(key, spec, false);
+      for (const route of this.#documentRoutes()) {
+        const key = bindWork(route, document);
+        await this.#load(key, this.#registry.get(route)!.spec, false);
         const records = this.#inverses.get(workKey(key)) ?? [];
         writes.push(...records.map(({ write }) => structuredClone(write)));
       }
@@ -1405,10 +1416,7 @@ export class RouteWorkspace {
         throw Error(
           "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
         );
-      const routes = new Set([
-        ...this.#registry.keys(),
-        ...(saved?.records.map((row) => row.route) ?? []),
-      ]);
+      const routes = this.#documentRoutes(saved?.records.map((row) => row.route));
       // An event this store already landed (its install threw, the host may have restarted) is
       // done; a different event naming the same pair is its own move (WorkCommit.tla landed).
       const landed = new Set(await store.landedMoves());

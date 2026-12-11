@@ -1138,54 +1138,45 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   recipe.scope,
                   writer ? consumption.id : null,
                 ]);
-                try {
-                  const { answer, value } = await door(
-                    share,
-                    graph.definition,
-                    graph.args,
-                    lane,
-                    web.signal,
+                const { answer, value } = await door(
+                  share,
+                  graph.definition,
+                  graph.args,
+                  lane,
+                  web.signal,
+                );
+                if (history && writer && document) {
+                  // Live inventory stays awaited (fail closed); sealing and History.record run
+                  // off the live read path after the read answers (K4).
+                  const row = await scoped(consumption)(
+                    inventory
+                      .document(document)
+                      .pipe(Effect.provideService(RequestIdentity, identity)),
                   );
-                  if (history && writer && document) {
-                    // Live inventory stays awaited (fail closed); sealing and History.record run
-                    // off the live read path after the read answers (K4).
-                    const row = await scoped(consumption)(
-                      inventory
-                        .document(document)
-                        .pipe(Effect.provideService(RequestIdentity, identity)),
-                    );
-                    const raw = web.headers.get("x-pe-history-page");
-                    const pose = raw
-                      ? historyPoseSchema.parse(JSON.parse(decodeURIComponent(raw)))
-                      : {
-                          instance: graph.name,
-                          route: graph.name.split(".")[0]!,
-                          page: {},
-                          href: `/${graph.name.split(".")[0]}`,
-                        };
-                    recordedLater = true;
-                    history.enqueueRecord(
-                      { read: graph.name, key: graph.key, inputs: value.inputs, answer },
-                      pose,
-                      row.key,
-                      async () => {
-                        try {
-                          await complete(consumption);
-                        } finally {
-                          await invoke(consumption.close);
-                        }
-                      },
-                    );
-                  }
-                  return answer;
-                } catch (error) {
-                  if (isDoorFailure(error)) throw error;
-                  throw new InvalidRead({
-                    message: error instanceof Error ? error.message : String(error),
-                    status: 409,
-                    problem: "read.refresh-needed",
-                  });
+                  const raw = web.headers.get("x-pe-history-page");
+                  const pose = raw
+                    ? historyPoseSchema.parse(JSON.parse(decodeURIComponent(raw)))
+                    : {
+                        instance: graph.name,
+                        route: graph.name.split(".")[0]!,
+                        page: {},
+                        href: `/${graph.name.split(".")[0]}`,
+                      };
+                  recordedLater = true;
+                  history.enqueueRecord(
+                    { read: graph.name, key: graph.key, inputs: value.inputs, answer },
+                    pose,
+                    row.key,
+                    async () => {
+                      try {
+                        await complete(consumption);
+                      } finally {
+                        await invoke(consumption.close);
+                      }
+                    },
+                  );
                 }
+                return answer;
               },
             }
           : {}),

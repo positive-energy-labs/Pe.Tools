@@ -13,6 +13,7 @@ import {
   type DocumentKey,
   type WorkAuthor,
 } from "@pe/host-contracts/agent";
+import { InvalidRead } from "@pe/host-internal/read-errors";
 import { fingerprint, type Read } from "@pe/host-internal/reads/evaluator";
 import { z } from "zod";
 import { shellTimelineRead } from "./shell-timeline.ts";
@@ -50,12 +51,12 @@ export function graphRoute(
   document?: DocumentKey,
 ) {
   if (!graphRouteIds.includes(id)) throw Error(`Unknown read door: ${id}`);
-  const request = statelessReadRequest.parse(raw),
+  const request = decode(statelessReadRequest, raw),
     definition = registry.reads.get(request.read);
-  if (!definition) throw Error(`Host read is not registered: ${request.read}`);
+  if (!definition) throw invalid(`Host read is not registered: ${request.read}`);
   const args = withTimelineCaller(request.read, request.args, by);
-  if (!document) return bind(definition, definition.input.parse(args));
-  const fields = z.record(z.string(), z.unknown()).parse(args);
+  if (!document) return bind(definition, decode(definition.input, args));
+  const fields = decode(z.record(z.string(), z.unknown()), args);
   const withExecutionTarget = definition.input.safeParse({
     ...fields,
     target: { kind: "document", key: document },
@@ -64,6 +65,15 @@ export function graphRoute(
     definition,
     withExecutionTarget.success
       ? withExecutionTarget.data
-      : definition.input.parse({ ...fields, target: document }),
+      : decode(definition.input, { ...fields, target: document }),
   );
+}
+
+/** A request the read door cannot decode is the caller's to fix (400), never a host failure. */
+const invalid = (message: string) =>
+  new InvalidRead({ message, status: 400, problem: "read.input" });
+function decode<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw invalid(z.prettifyError(parsed.error));
+  return parsed.data;
 }

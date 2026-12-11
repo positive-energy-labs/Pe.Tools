@@ -2,7 +2,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { bindFile, bindWork, documentKeySchema, workKey } from "@pe/host-contracts/agent";
+import {
+  bindFile,
+  bindWork,
+  documentKeySchema,
+  fileAddressSchema,
+  workKey,
+} from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { settingOwners } from "@pe/mcps/product-contracts";
 import { fileWorkRefusal } from "../src/file-homes.ts";
@@ -17,10 +23,24 @@ test("a file binds Work only under a resolved home and with the casing it has on
     expect(at("Settings/fans.json")).toBeNull();
     // NTFS folds case: a second spelling of one file would mint a second Work for it.
     expect(at("Settings/Fans.json")).toMatch(/"fans.json" on disk as "Fans.json"/);
-    expect(at("settings/fans.json")).toMatch(/"Settings" on disk as "settings"/);
+    // The home's Settings folder is the contract's spelling: no other names a file to bind.
+    expect(fileAddressSchema.safeParse({ home: "user", path: "settings/fans.json" }).success).toBe(
+      false,
+    );
     // A file (or folder) that does not exist yet binds as spelled.
     expect(at("Settings/ducts.json")).toBeNull();
-    expect(at("New/ducts.json")).toBeNull();
+    const pod = (path: string) => fileWorkRefusal({ home: "pod:shelf", path }, root);
+    expect(pod("New/ducts.json")).toBeNull();
+    // A Pod member's every segment is its caller's spelling.
+    expect(pod("settings/fans.json")).toMatch(/"Settings" on disk as "settings"/);
+
+    // A Windows home may hold `settings\`: the contract's `Settings` binds over it.
+    const lower = join(root, "lower");
+    await mkdir(join(lower, "settings"), { recursive: true });
+    await writeFile(join(lower, "settings", "fans.json"), "{}");
+    const under = (path: string) => fileWorkRefusal({ home: "firm", path }, lower);
+    expect(under("Settings/fans.json")).toBeNull();
+    expect(under("Settings/Fans.json")).toMatch(/"fans.json" on disk as "Fans.json"/);
     // An unresolved home (a project id no open model maps) refuses at bind.
     expect(fileWorkRefusal({ home: "project:tower", path: "Settings/fans.json" }, null)).toMatch(
       /project:tower home does not resolve/,
@@ -73,6 +93,12 @@ test("a Timeline read depends on its Works, its document head and every setting 
   expect(workTimelineDeps({ works: [member] }, [])).toContain(feedDep.home("pods"));
   const firm = bindFile({ home: "firm", path: "Settings/fans.json" });
   expect(workTimelineDeps({ works: [firm] }, [])).toContain(feedDep.settings("firm", "fans"));
+  // Any other home file is no file Work at all: no watcher could publish its change.
+  expect(() => feedDep.ofFile({ home: "user", path: "Catalogs/ducts.json" })).toThrow(
+    "No watcher publishes",
+  );
   const unwatched = bindFile({ home: "user", path: "Catalogs/ducts.json" });
-  expect(() => workTimelineDeps({ works: [unwatched] }, [])).toThrow("No watcher publishes");
+  expect(() => workTimelineDeps({ works: [unwatched] }, [])).toThrow(
+    "A user, firm or project home's file Work is its Settings/<owner>.json",
+  );
 });

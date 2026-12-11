@@ -1,5 +1,5 @@
 import { bridgeOpenModels, fileHomes } from "./file-homes.ts";
-import { settingsFileExecutors } from "./tiered-settings.ts";
+import { settingsFileExecutors } from "./settings-file-work.ts";
 import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
