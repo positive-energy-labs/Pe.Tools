@@ -495,7 +495,7 @@ describe("@pe/ui/grid component", () => {
     rows[0]!.values.c2 = {
       value: "420",
       stagedBy: "pea",
-      drift: { revitValue: "380" },
+      drift: { value: "380" },
     };
     rows[0]!.values.c3 = {
       value: "510",

@@ -285,12 +285,12 @@ test("source names the branch that produced the value", () => {
   expect(one(flowCells, "nullModel")).toMatchObject({ value: 5, model: null, source: "default" });
   expect(one(flowCells, "unread")).toMatchObject({ value: 5, source: "default" });
   expect(one(flowCells, "observed")).toMatchObject({ value: 8, source: "model" });
-  // No default: an observed null is the model's; an unread cell has no source to name.
+  // No default: an observed null is the model's; an unread cell says no value was served.
   expect(one(bareCells, "nullModel")).toMatchObject({ value: null, source: "model" });
   expect(one(bareCells, "unread")).toMatchObject({
     value: null,
     freshness: "never",
-    source: "unknown",
+    source: "none",
   });
 });
 

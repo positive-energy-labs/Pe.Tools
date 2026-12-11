@@ -327,12 +327,14 @@ export const writesRevit = (data: SheetSlotData) =>
 
 /**
  * Where a cell's value came from, with Work split by author: `human` and `pea` never collapse to
- * one "work". `unknown` is Work a layer evaluated without saying who staged it.
+ * one "work". `unknown` is Work a layer evaluated without saying who staged it; `none` is a cell
+ * no layer, Work or default served a value for.
  */
 export const stateCellSourceSchema = z.enum([
   "human",
   "pea",
   "unknown",
+  "none",
   "model",
   "model-store",
   ...SETTING_TIERS,
@@ -370,6 +372,12 @@ export const stateCellSchema = z.strictObject({
   source: stateCellSourceSchema,
 });
 export type StateCellData = z.output<typeof stateCellSchema>;
+
+/** A read that carries the Host's own cells; other reads leave the browser to project them. */
+const servedCellsSchema = z.object({ cells: z.array(stateCellSchema) });
+/** The cells the Host computed for this read (Seam 4), or undefined when the read carries none. */
+export const servedCells = (read: unknown): readonly StateCellData[] | undefined =>
+  servedCellsSchema.safeParse(read).data?.cells;
 
 export interface StateCellsInput {
   /** The route subject's rows, from the read's arguments (the Place's subject fields), never view state. */
@@ -456,7 +464,7 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
             ? "default"
             : layer?.value === null
               ? layerSource()
-              : "unknown";
+              : "none";
       return {
         binding,
         ...(row === undefined ? {} : { row }),

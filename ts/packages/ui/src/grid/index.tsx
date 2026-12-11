@@ -6,6 +6,7 @@ export { fromTsv, toTsv, type GridCellCoord } from "./grid-core.ts";
 
 export {
   Grid,
+  gridRefusalOf,
   type GridActiveCell,
   type GridBand,
   type GridCellData,

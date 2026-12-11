@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   schemaOf,
+  servedCells,
   stateCells,
   type EnumChoice,
   type SheetSlot,
@@ -10,6 +11,7 @@ import { subjectRefCodeSchema } from "../../../../packages/host-contracts/src/ag
 import { useMention } from "@pe/web-kernel/attention";
 import {
   Grid,
+  gridRefusalOf,
   type GridCellData,
   type GridCellEdit,
   type GridColumn,
@@ -17,14 +19,16 @@ import {
 } from "@pe/ui/grid";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Empty } from "@pe/ui/write";
-import { cellProps, workCellAt, type WorkDoor } from "./cell-handle";
+import { workCellAt, type WorkDoor } from "./cell-handle";
 import type { WorkOutcome } from "./use-work";
 
 /**
  * Plain `<Sheet>` over `useWork()` (ADR 0067, Contract 3) on `@pe/ui/grid` (ADR 0070 decision 2).
- * Its cells are `stateCells`, the projection Host and Pea read too (Seam 4); this file adds only what
- * the slot's callbacks say beside a cell (label, unit, choices, the layer's ref and refusal) and
- * stages through the Work cell handle. A setting cell reads here and is changed at its home.
+ * Its cells are the ones the Host computed and Pea reads too (Seam 4): a read that carries `cells`
+ * is drawn as served, and only a read that carries none is projected here with `stateCells`. This
+ * file adds only what the slot's callbacks say beside a cell (label, unit, choices, the layer's ref
+ * and refusal) and stages through the Work cell handle. A setting cell reads here and is changed at
+ * its home.
  */
 export interface SheetProps {
   readonly slot: SheetSlot;
@@ -34,6 +38,8 @@ export interface SheetProps {
   readonly rows?: readonly string[];
   readonly search?: Record<string, unknown>;
   readonly readOnly?: string | null;
+  /** Where a setting cell is changed, when this sheet already sits in Settings. */
+  readonly settingLock?: string;
   readonly onWorkOutcome?: (outcome: WorkOutcome) => void;
 }
 
@@ -105,7 +111,7 @@ const bindingPath = ({ binding, row }: StateCellData): [string, ...string[]] => 
 /** Provenance in words: who or what served the value, what the model holds beneath a stage, and a read that is not fresh. */
 const sourceWords = ({ cell, ref }: Row, model: string) =>
   [
-    ref ? `${cell.source} ${ref}` : cell.source,
+    cell.source === "none" ? "no value" : ref ? `${cell.source} ${ref}` : cell.source,
     cell.drift.stagedDiffersFromModel === true && `model ${model || "blank"}`,
     cell.freshness !== "fresh" && cell.freshness,
   ]
@@ -146,15 +152,18 @@ export function Sheet({
   rows = [],
   search = {},
   readOnly,
+  settingLock = "Saved at its home. Change it in Settings",
   onWorkOutcome,
 }: SheetProps) {
   const mention = useMention();
   const [typedOnly, setTypedOnly] = useState(false);
   const [refusal, setRefusal] = useState<GridRefusal | null>(null);
 
-  const all = stateCells(slot, { rows, work: work?.doc ?? null, read }).map((cell) =>
-    drawRow(slot, cell, read),
-  );
+  // The Host's cells are the answer; a served cell this slot does not declare has nothing to draw.
+  const served = useMemo(() => servedCells(read), [read]);
+  const all = (served ?? stateCells(slot, { rows, work: work?.doc ?? null, read }))
+    .filter((cell) => cell.binding in slot.bindings)
+    .map((cell) => drawRow(slot, cell, read));
   const typed = all.filter((row) => row.cell.pending);
   const shown = typedOnly ? typed : all;
   const from = read !== undefined ? slot.from?.(read, search) : null;
@@ -172,7 +181,7 @@ export function Sheet({
   const lockOf = (row: Row) =>
     row.refusal ??
     (row.cell.home.at === "setting"
-      ? "Saved at its home. Change it in Settings"
+      ? settingLock
       : (handle(row)?.refusal ?? (work ? null : (readOnly ?? "Work is unavailable"))));
 
   const cellOf = (row: Row, column: GridColumn<Row>): GridCellData => {
@@ -196,34 +205,48 @@ export function Sheet({
       hint: lock ?? (by && `Staged by ${by === "pea" ? "Pea" : "you"}`),
       // The one alarm: the model moved beneath what Pe last wrote. A stage that merely differs
       // from the model, or a read with no receipt, is told in the source words and never alarms.
-      drift: cell.drift.modelDrift === true ? { revitValue: model || "blank" } : null,
+      drift:
+        cell.drift.modelDrift === true
+          ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }
+          : null,
       pick: row.choices.length
         ? (choose) => <Choices label={row.label} choices={row.choices} choose={choose} />
         : undefined,
     };
   };
 
+  /** A whole edit (one cell, a paste, a fill) is one Work apply, one undo step and one refusal. */
   const commit = async (edits: readonly GridCellEdit[]) => {
-    for (const edit of edits) {
+    const refused: Omit<GridRefusal, "id">[] = [];
+    const no = (edit: GridCellEdit, reason: string) =>
+      refused.push({ rowId: edit.rowId, columnKey: edit.columnKey, text: edit.value, reason });
+    const staged = edits.flatMap((edit) => {
       const row = all.find((candidate) => candidate.id === edit.rowId);
       const door = row && handle(row);
-      if (!door) continue;
-      const schema = schemaOf(slot.bindings[row.cell.binding]!.domain);
-      const no = await cellProps(door, schema).commit(cellValue(row, edit.value));
-      setRefusal((was) =>
-        no
-          ? {
-              id: crypto.randomUUID(),
-              rowId: edit.rowId,
-              columnKey: edit.columnKey,
-              text: edit.value,
-              reason: no.text,
-            }
-          : was?.rowId === edit.rowId
-            ? null
-            : was,
+      if (!door) return [];
+      const value = cellValue(row, edit.value);
+      // The domain decodes before anything is sent; null clears the stage.
+      const parsed =
+        value === null ? null : schemaOf(slot.bindings[row.cell.binding]!.domain).safeParse(value);
+      if (door.refusal) no(edit, door.refusal);
+      else if (parsed && !parsed.success)
+        no(edit, parsed.error.issues[0]?.message ?? "Invalid value");
+      else return [{ edit, ...door.editOf(parsed ? { value: parsed.data } : "clear") }];
+      return [];
+    });
+    if (work && staged.length) {
+      const outcome = await work.apply(
+        staged.flatMap((one) => one.patches),
+        { label: staged.length === 1 ? staged[0]!.label : `Edit ${staged.length} cells` },
       );
+      onWorkOutcome?.(outcome);
+      if (!outcome.ok) for (const { edit } of staged) no(edit, outcome.error);
     }
+    setRefusal(
+      (was) =>
+        gridRefusalOf(refused) ??
+        (was && edits.some((edit) => edit.rowId === was.rowId) ? null : was),
+    );
   };
 
   const note = said ? (

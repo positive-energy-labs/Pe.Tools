@@ -84,13 +84,10 @@ export const fansCalc = {
     ...baseSlot.bindings,
     writeIntent: {
       ...baseSlot.bindings.writeIntent!,
+      // The contract declares the enum; the browser only lists the scopes this read offers.
       domain:
-        baseSlot.bindings.writeIntent!.domain.kind === "value"
-          ? {
-              ...baseSlot.bindings.writeIntent!.domain,
-              kind: "enum" as const,
-              choices: scopeChoices,
-            }
+        baseSlot.bindings.writeIntent!.domain.kind === "enum"
+          ? { ...baseSlot.bindings.writeIntent!.domain, choices: scopeChoices }
           : baseSlot.bindings.writeIntent!.domain,
     },
   },
