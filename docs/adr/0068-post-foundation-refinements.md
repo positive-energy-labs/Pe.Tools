@@ -1,6 +1,6 @@
 # 0068: Post-foundation refinements — real Pea identity, lean Drizzle SQLite, craft-preserving kit distillation, and Three.js viewer commitment
 
-Status: accepted · Date: 2026-12-09
+Status: accepted (partially superseded by [ADR 0069](0069-ui-base-cleanroom.md)→[ADR 0070](0070-hybrid-tactile-ui-base.md) on 2026-12-11: the `@pe/kit` Base UI distillation portion is superseded, while Spine+Whole-Desk and `design-guard` still stand) · Date: 2026-12-09
 Amends: [ADR 0067](0067-sqlite-substrate-and-t3-plugin-host.md) (retains its core SQLite + single-server `t3-pe` architecture while correcting five scope assumptions exposed after Waves 0–3 landed at `a7745b327`). Preserves [ADR 0046](0046-a-product-lives-in-one-folder.md), [ADR 0050](0050-workflow-owns-durable-commands.md), and [ADR 0061](0061-each-fact-has-one-owner-the-timeline-is-a-view.md).
 
 ## Context
