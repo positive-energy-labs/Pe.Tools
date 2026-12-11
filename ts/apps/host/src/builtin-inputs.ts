@@ -712,7 +712,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                     });
                   },
                 ),
-          call: async (key, input, target, version, role, signal, demand, label) => {
+          call: async (key, input, target, version, role, signal, demand, label, opened) => {
             // Interrupt only this native read join. NativeReads retains restoration and terminal custody.
             const take = async <A, E>(
               effect: Effect.Effect<A, E, RequestIdentityKey | HostNativeRead>,
@@ -744,6 +744,9 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               const answer = await take(
                 native.read({ key, input, scope, waitForRetirement: true, demand, label }),
               );
+              // The reply's own target, checked against admission by the native read owner.
+              const lifetime = answer.actualTarget.openDocumentLifetime;
+              if ("key" in lifetime) opened?.(lifetime);
               return new Response(JSON.stringify(answer.value), {
                 // Admission generations fence native flights; sealed read versions describe content.
                 // Keep freshness evidence in the native taking, outside the Value's content identity.
@@ -757,7 +760,11 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 ? { bridgeSessionId: (await invoke(documentRead(ref))).session }
                 : { documentKey: ref };
             return HttpServerResponse.toWeb(
-              await take(retained(current, { key, input, scope }, { version }, role, documentRead)),
+              await take(
+                retained(current, { key, input, scope }, { version }, role, documentRead, (act) =>
+                  Effect.sync(() => opened?.(act)),
+                ),
+              ),
             );
           },
         };

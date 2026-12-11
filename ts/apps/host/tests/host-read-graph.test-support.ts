@@ -25,6 +25,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect } from "vite-plus/test";
 import { canonicalJson, HostNativeRead } from "@pe/host-internal/native-read";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { address, bindWork, type Caller } from "@pe/host-contracts/agent";
 import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -259,6 +260,10 @@ export async function fixture(
                 hold.entered.resolve();
                 yield* Effect.promise(() => hold.release.promise);
               }
+              // As the native read owner does: the caller's recorder hears the opening the reply confirmed.
+              const confirmed =
+                input.key === "ducts.tables" ? undefined : target.openDocumentLifetime;
+              if (confirmed) (yield* NativeReadRecorder)?.(confirmed);
               return {
                 value: Schema.decodeUnknownSync(Schema.Json)(
                   native
@@ -402,6 +407,12 @@ export async function fixture(
         changedDocuments: [here.key],
       });
       this.changed();
+    },
+    /** The document is reopened: native replies and the inventory confirm the new opening. */
+    reopen(openId: string) {
+      here.fence = fixtureFence({ openId });
+      target.openDocumentLifetime = { key: here.key, fence: here.fence };
+      this.documentChanged();
     },
     holdNative() {
       owner.refresh({ key: ref });

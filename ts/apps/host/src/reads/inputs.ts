@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   documentKeySchema,
+  sameOpenFence,
+  type DocumentActTarget,
   type DocumentKey,
   type executionTargetSchema,
   workKeySchema,
@@ -49,6 +51,8 @@ export interface ReadSources {
     signal?: AbortSignal,
     demand?: ReadingDemand,
     label?: string,
+    /** Told the exact document opening the native reply confirmed it ran on. */
+    opened?: (act: DocumentActTarget) => void,
   ) => Promise<Response>;
 }
 export function inputPort(options: {
@@ -65,10 +69,19 @@ export function inputPort(options: {
   peaSessions?: PeaSessionPort;
   timeline?: ReturnType<typeof import("./work-timeline.ts").hostTimeline>;
 }): InputPort {
+  // The one opening this evaluation's native inputs confirmed; null once two disagree.
+  let opening: DocumentActTarget | null | undefined;
+  const opened = (act: DocumentActTarget) => {
+    opening =
+      opening === undefined || (opening?.key === act.key && sameOpenFence(opening.fence, act.fence))
+        ? act
+        : null;
+  };
   const port: InputPort = {
     evaluation: options.evaluation,
     get origin() {
-      return options.origin();
+      const lane = options.origin();
+      return lane.kind === "live" && opening ? { ...lane, document: opening } : lane;
     },
     revision: options.revision,
     async take(name, raw, context, signal, demand, label) {
@@ -145,6 +158,7 @@ export function inputPort(options: {
             signal,
             demand,
             label,
+            opened,
           );
         } catch (error) {
           if (error instanceof BridgeError && error.outcome === "refused")

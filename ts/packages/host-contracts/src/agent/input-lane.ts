@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { documentActTargetSchema } from "./document-key.ts";
 
 /**
  * Where a runtime's inputs come from (ADR 0031): the one lane host and shell share. `Store` is a
@@ -44,6 +45,11 @@ export const sourceProvenanceSchema = z.discriminatedUnion("kind", [
     kind: z.literal("live"),
     capturing: z.boolean(),
     truncated: truncationSchema.optional(),
+    /**
+     * The exact document opening a read's native inputs confirmed they ran on. Absent when the read
+     * touched no document, or touched more than one opening: such a read authorizes no act.
+     */
+    document: documentActTargetSchema.optional(),
   }),
   z.strictObject({ kind: z.literal("fixture"), name: z.string() }),
   z.strictObject({
