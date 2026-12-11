@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { contributionKey, packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
-import { type RouteStateSpec } from "./route-state.ts";
+import { type FileAddress, type RouteStateSpec } from "./route-state.ts";
 import { draftCellSchema } from "./draft.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 
@@ -54,6 +54,11 @@ export const podDraftSourceSchema = z.object({
   content: z.string(),
 });
 export type PodDraftSource = z.infer<typeof podDraftSourceSchema>;
+/** A pod member as a home file: the address its file-scoped Work keys on. */
+export const podMemberFile = (member: PodMember): FileAddress => ({
+  home: `pod:${member.pod}`,
+  path: member.path,
+});
 /** The Work key of an authored member: derived from its address, never stored beside it. */
 export const memberWork = (member: PodMember): string =>
   contributionKey({ kind: "member", packageId: member.pod, path: member.path });
@@ -106,6 +111,8 @@ export type SettingsRouteDocument = z.infer<typeof settingsRouteDocumentSchema>;
 
 export const settingsRouteState = {
   route: "pods",
+  /** A member's Work is its file, open document or not; Pea keys doc-free rules on this, not the route name. */
+  scopeKind: "file",
   title: "Pods",
   description: "Review, validate, and save proposed changes to one pod member.",
   schema: settingsRouteDocumentSchema,

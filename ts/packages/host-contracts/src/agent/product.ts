@@ -167,6 +167,7 @@ function routeTools(
           says,
           work: {
             route,
+            scopeKind: "document",
             title: route,
             description: says,
             schemaVersion: 1,
@@ -562,6 +563,8 @@ export function product<
     readonly schemaVersion: number;
   } = {
     route: declaration.id,
+    // A product's Work is about the open document its cells land in; no product Work is file-scoped.
+    scopeKind: "document",
     title: declaration.work?.title ?? declaration.id,
     description: declaration.says,
     // Another product's settings file that this Work's reads take beside its own cells.

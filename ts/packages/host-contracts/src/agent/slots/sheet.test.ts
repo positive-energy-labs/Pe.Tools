@@ -1,0 +1,199 @@
+import { z } from "zod";
+import { expect, test } from "vite-plus/test";
+import type { SettingTierRead } from "../tiered-setting.ts";
+import {
+  stateCellSchema,
+  stateCells,
+  type CellLayer,
+  type SheetBinding,
+  type SheetSlot,
+  type StateCellData,
+} from "./sheet.ts";
+
+const flow = { kind: "number", unit: "cfm", min: 0 } as const;
+type Read = { layers?: Record<string, CellLayer>; settings?: Record<string, SettingTierRead[]> };
+const modelFrom = (read: Read, row: string | undefined) => read.layers?.[row ?? "route"];
+const parameter: SheetBinding = {
+  domain: flow,
+  per: "subject",
+  home: { at: "parameter", parameter: "Flow" },
+  model: modelFrom,
+};
+const slot = (bindings: SheetSlot["bindings"], draft = true): SheetSlot =>
+  draft ? { draft: true, bindings } : { bindings };
+const at = "2026-12-11T00:00:00Z";
+const staged = (value: unknown, by: "human" | "pea") => ({ edit: { value, by, at } });
+const one = (cells: readonly StateCellData[], row?: string) => {
+  const found = cells.find((c) => c.row === row);
+  if (!found) throw Error(`no cell for ${row}`);
+  // Every cell is wire data: it decodes under the schema and survives JSON.
+  expect(stateCellSchema.parse(JSON.parse(JSON.stringify(found)))).toEqual(found);
+  return found;
+};
+
+test("value, model, pending and source keep human and Pea apart", () => {
+  const cells = stateCells(slot({ flow: parameter }), {
+    rows: ["A", "B", "C"],
+    work: { flow: { A: staged(500, "human"), B: staged(700, "pea") } },
+    read: { layers: { A: { value: 400 }, B: { value: 700 }, C: { value: 300 } } } satisfies Read,
+  });
+  expect(one(cells, "A")).toMatchObject({
+    value: 500,
+    model: 400,
+    pending: { by: "human", value: 500, at },
+    source: "human",
+  });
+  expect(one(cells, "B")).toMatchObject({ value: 700, pending: { by: "pea" }, source: "pea" });
+  expect(one(cells, "C")).toMatchObject({ value: 300, model: 300, pending: null, source: "model" });
+});
+
+test("drift splits model drift from staged-differs-from-model, with unknown on no evidence", () => {
+  const cells = stateCells(slot({ flow: parameter }), {
+    rows: ["differs", "agrees", "moved", "checked", "unread"],
+    work: {
+      flow: {
+        differs: staged(500, "human"),
+        agrees: staged(400, "pea"),
+        unread: staged(1, "human"),
+      },
+    },
+    read: {
+      layers: {
+        differs: { value: 400 },
+        agrees: { value: 400 },
+        moved: { value: 9, drift: true },
+        checked: { value: 9, drift: false },
+      },
+    } satisfies Read,
+  });
+  expect(one(cells, "differs").drift).toEqual({
+    modelDrift: "unknown",
+    stagedDiffersFromModel: true,
+  });
+  expect(one(cells, "agrees").drift).toEqual({
+    modelDrift: "unknown",
+    stagedDiffersFromModel: false,
+  });
+  // The model moved beneath Pe's last write, while nothing is staged.
+  expect(one(cells, "moved").drift).toEqual({ modelDrift: true, stagedDiffersFromModel: false });
+  expect(one(cells, "checked").drift).toEqual({ modelDrift: false, stagedDiffersFromModel: false });
+  // Staged, but no model layer was read: neither drift can be claimed.
+  expect(one(cells, "unread").drift).toEqual({
+    modelDrift: "unknown",
+    stagedDiffersFromModel: "unknown",
+  });
+});
+
+test("freshness follows the layer, the home, or never", () => {
+  const local: SheetBinding = { domain: flow, per: "route", home: { at: "local" } };
+  const cells = stateCells(slot({ flow: parameter, note: local }), {
+    rows: ["stale", "plain", "absent"],
+    work: null,
+    read: {
+      layers: { stale: { value: 1, freshness: "stale" }, plain: { value: 2 } },
+    } satisfies Read,
+  });
+  const flowCells = cells.filter((c) => c.binding === "flow");
+  expect(one(flowCells, "stale").freshness).toBe("stale");
+  expect(one(flowCells, "plain").freshness).toBe("fresh");
+  expect(one(flowCells, "absent")).toMatchObject({ freshness: "never", value: null, model: null });
+  const note = one(cells.filter((c) => c.binding === "note"));
+  expect(note).toMatchObject({
+    freshness: "fresh",
+    drift: { modelDrift: false, stagedDiffersFromModel: false },
+  });
+});
+
+test("home and domain travel as data, never as callbacks or zod schemas", () => {
+  const mode: SheetBinding = {
+    domain: { kind: "enum", shape: z.enum(["auto", "manual"]), choices: () => [] },
+    per: "route",
+    home: { at: "store", store: "fans.mode" },
+    default: "auto",
+  };
+  const [cell] = stateCells(slot({ mode }), { rows: [], work: null });
+  expect(cell).toBeDefined();
+  expect(one([cell!])).toMatchObject({
+    binding: "mode",
+    home: { at: "store", store: "fans.mode" },
+    domain: { kind: "enum", shape: { enum: ["auto", "manual"] } },
+    value: "auto",
+    model: null,
+    source: "default",
+    freshness: "never",
+  });
+  expect(cell).not.toHaveProperty("row");
+});
+
+test("a setting cell is served by its tier and never stages in Work", () => {
+  const tiers: SettingTierRead[] = [
+    { tier: "project", home: "/p", sha256: "a".repeat(64), document: { flow: 12 } },
+  ] as unknown as SettingTierRead[];
+  const setting: SheetBinding = {
+    domain: flow,
+    per: "route",
+    home: { at: "setting", owner: "fans", path: ["flow"], tiers: ["project"] },
+    model: () => ({ value: 12, source: "project", ref: "/p" }),
+  };
+  const [cell] = stateCells(slot({ setting }), {
+    rows: [],
+    work: { setting: staged(99, "pea") },
+    read: { settings: { fans: tiers } } satisfies Read,
+  });
+  expect(one([cell!])).toMatchObject({
+    value: 12,
+    pending: null,
+    source: "project",
+    freshness: "fresh",
+    drift: { modelDrift: false, stagedDiffersFromModel: false },
+  });
+  const [unread] = stateCells(slot({ setting }), { rows: [], work: null, read: {} });
+  expect(unread?.freshness).toBe("never");
+});
+
+test("a layer that evaluated Work names its author, or says it does not know", () => {
+  const carried = (by?: "human" | "pea"): SheetBinding => ({
+    ...parameter,
+    model: () => ({ value: 5, source: "work", ...(by ? { by } : {}) }),
+  });
+  const cellOf = (b: SheetBinding) =>
+    stateCells(slot({ b }), { rows: ["A"], work: null, read: {} })[0]!;
+  expect(one([cellOf(carried("pea"))], "A").source).toBe("pea");
+  expect(one([cellOf(carried())], "A").source).toBe("unknown");
+});
+
+test("only a draft cell stages; a staged null is a value, and rows come from the binding when it has them", () => {
+  const ownRows: SheetBinding = {
+    ...parameter,
+    rows: (read: Read) => Object.keys(read.layers ?? {}),
+  };
+  const cells = stateCells(slot({ flow: ownRows }), {
+    rows: ["ignored"],
+    work: { flow: { X: staged(null, "human") } },
+    read: { layers: { X: { value: 3 } } } satisfies Read,
+  });
+  expect(cells.map((c) => c.row)).toEqual(["X"]);
+  expect(one(cells, "X")).toMatchObject({
+    value: null,
+    pending: { by: "human", value: null },
+    drift: { stagedDiffersFromModel: true },
+  });
+  // A raw (non-draft) Work value names no author, so it is not drawn as staged.
+  const raw = stateCells(slot({ flow: parameter }, false), {
+    rows: ["A"],
+    work: { flow: { A: 9 } },
+    read: { layers: { A: { value: 3 } } } satisfies Read,
+  });
+  expect(one(raw, "A")).toMatchObject({ value: 3, pending: null, source: "model" });
+});
+
+test("stateCells is pure: same inputs, same cells", () => {
+  const input = {
+    rows: ["A"],
+    work: { flow: { A: staged(1, "pea") } },
+    read: { layers: { A: { value: 2 } } } satisfies Read,
+  };
+  const s = slot({ flow: parameter });
+  expect(stateCells(s, input)).toEqual(stateCells(s, input));
+  expect(input.work.flow.A.edit.value).toBe(1);
+});

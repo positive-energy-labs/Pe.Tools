@@ -7,6 +7,7 @@ import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
 import { z } from "zod";
 import { shellTimelineActorSchema, type ShellTimelineActor } from "./caller.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
+import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 
 export interface RouteStateSpec<TSchema extends z.ZodType> {
   /** Route name, e.g. `parameter-links` — the URL segment transport adapters key on. */
@@ -20,6 +21,11 @@ export interface RouteStateSpec<TSchema extends z.ZodType> {
   description: string;
   /** Search words for this route's edit door. */
   finds?: readonly string[];
+  /**
+   * What this route's Work binds to: an open Revit document, or one home file (a Pod member).
+   * Absent reads as `document` until every spec names it (Wave 2 makes it required).
+   */
+  scopeKind?: WorkScopeKind;
   schema: TSchema;
   /**
    * Current decoded Work schema stamp, independent of the transport envelope version. There is no
@@ -99,7 +105,17 @@ export function bindWork(route: string, target: DocumentKey | null, work?: strin
 export const canonicalWorkKey = (key: WorkKey): WorkKey =>
   bindWork(key.route, key.target, key.work);
 
-export function workKey(key: WorkKey): string {
+/**
+ * The storage key of one Work. `parseWorkKey` is its inverse for a `WorkRef`; a document key keeps
+ * the spelling legacy document Work already stores under. The `WorkKey` arm retires in Wave 2.
+ */
+export function workKey(key: WorkKey | WorkRef): string {
+  if (!("binding" in key)) {
+    const ref = workRefSchema.parse(key);
+    return "route" in ref
+      ? `${ref.route}${DOCUMENT_SEP}${ref.scope.document}`
+      : `${FILE_PREFIX}${ref.scope.file.home}/${ref.scope.file.path}`;
+  }
   switch (key.binding) {
     case "workspace":
       return `${key.route}/workspace:${key.work}`;
@@ -109,6 +125,87 @@ export function workKey(key: WorkKey): string {
       return `${key.route}/target:`;
   }
 }
+
+/** The inverse of `workKey` over `WorkRef`; null for anything it did not mint (legacy host/workspace keys too). */
+export function parseWorkKey(key: string): WorkRef | null {
+  if (key.startsWith(FILE_PREFIX)) {
+    const rest = key.slice(FILE_PREFIX.length);
+    const cut = rest.indexOf("/");
+    if (cut < 0) return null;
+    const file = fileAddressSchema.safeParse({
+      home: rest.slice(0, cut),
+      path: rest.slice(cut + 1),
+    });
+    return file.success ? { scope: { kind: "file", file: file.data } } : null;
+  }
+  const cut = key.indexOf("/");
+  if (cut < 0 || !key.startsWith(DOCUMENT_SEP, cut)) return null;
+  const ref = workRefSchema.safeParse({
+    route: key.slice(0, cut),
+    scope: { kind: "document", document: key.slice(cut + DOCUMENT_SEP.length) },
+  });
+  return ref.success ? ref.data : null;
+}
+
+/* ── Real-scope Work: a document or one home file ────────────────────────── */
+
+/** A Work route's name as it appears in a key: no `/` or `:`, so a key splits at its first `/`. */
+export const workRouteSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[^/:\s]+$/, "A Work route has no '/', ':' or whitespace");
+/** A project id names a project home; it never carries a path separator. */
+const projectIdSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,127})$/);
+export type FileHome = "user" | "firm" | `project:${string}` | `pod:${string}`;
+/** The home a file lives under. A project home resolves at bind; an unresolved one refuses there. */
+export const fileHomeSchema: z.ZodType<FileHome, string> = z
+  .string()
+  .refine(
+    (home): home is FileHome =>
+      home === "user" ||
+      home === "firm" ||
+      (home.startsWith("project:") && projectIdSchema.safeParse(home.slice(8)).success) ||
+      (home.startsWith("pod:") && packageIdSchema.safeParse(home.slice(4)).success),
+    "Expected user, firm, project:<id> or pod:<package id>",
+  );
+/** One file, relative to its home: no leading slash, traversal, backslash or encoded separator. */
+export const fileAddressSchema = z.strictObject({
+  home: fileHomeSchema,
+  path: packageMemberPathSchema,
+});
+export type FileAddress = z.output<typeof fileAddressSchema>;
+
+/** What one Work is about: an open document, or one home file. There is no host or workspace scope. */
+export const workScopeSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("document"), document: documentKeySchema }),
+  z.strictObject({ kind: z.literal("file"), file: fileAddressSchema }),
+]);
+export type WorkScope = z.output<typeof workScopeSchema>;
+export type WorkScopeKind = WorkScope["kind"];
+
+/**
+ * One Work's identity. Document Work is route-scoped; file Work is not (one file = one Work, whatever
+ * route opened it), so its arm has no route to disagree about.
+ */
+export type WorkRef =
+  | { readonly route: string; readonly scope: Extract<WorkScope, { kind: "document" }> }
+  | { readonly scope: Extract<WorkScope, { kind: "file" }> };
+export const workRefSchema: z.ZodType<WorkRef> = z.union([
+  z.strictObject({ route: workRouteSchema, scope: workScopeSchema.options[0] }),
+  z.strictObject({ scope: workScopeSchema.options[1] }),
+]);
+
+const DOCUMENT_SEP = "/document:";
+const FILE_PREFIX = "file:";
+
+/** A spec's scope kind; absent is `document` (see `RouteStateSpec.scopeKind`). */
+export const routeScopeKind = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): WorkScopeKind =>
+  spec.scopeKind ?? "document";
+/** What a caller must supply before this route's Work opens: an open document, or nothing. */
+export const routeNeeds = (
+  spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">,
+): "document" | "nothing" => (routeScopeKind(spec) === "file" ? "nothing" : "document");
 
 /** The document type a spec's schema parses to. */
 export type RouteDocOf<TSpec> =
