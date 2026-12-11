@@ -17,8 +17,6 @@ import {
   routeAddress,
   routeFacingSchema,
   routeOf,
-  routeViewOpenSchema,
-  routeViewSetSchema,
   sdkSessionSelectionSchema,
   shellRefusalText,
   viewOpenFields,
@@ -40,7 +38,6 @@ import {
   normalizePeError,
   peProblem,
   serveDeclaredRoute,
-  threadPresenceSchema,
   type DeclaredPeRoute,
   type ParsedPeInput,
   type ThreadPresence,
@@ -183,11 +180,6 @@ export type PeOwnerRouteHandler = (
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const readJsonBody = (request: Request) =>
-  request.json().catch((error) => {
-    console.error("pe-routes: asynchronous operation failed", error);
-    return null;
-  });
 
 const RECORDED_PE_ROUTES = new Set([
   ...graphRouteIds,
@@ -226,16 +218,26 @@ const telemetryOf = (options: { telemetry?: ReceiptExporter }): ReceiptExporter 
   return options.telemetry;
 };
 
-type RouteContext = {
+type RouteContext<B = unknown> = {
   readonly id: string;
   readonly params: Record<string, string>;
+  /** The body `serveDeclaredRoute` already validated against this route's declared schema. */
+  readonly body: B;
   readonly request: Request;
   readonly url: URL;
   readonly caller: Caller;
   readonly invocation: PeRouteInvocation;
 };
 
-type RouteHandler = (ctx: RouteContext) => Promise<Response> | Response;
+type RouteHandler<B = unknown> = (ctx: RouteContext<B>) => Promise<Response> | Response;
+type PeRouteId = keyof typeof peRoutes;
+type DeclaredBody<K extends PeRouteId> = (typeof peRoutes)[K] extends {
+  body: infer S extends z.ZodType;
+}
+  ? z.output<S>
+  : unknown;
+/** One handler per declared route id, typed by the body that route declares. */
+type RouteHandlers = { [K in PeRouteId]?: RouteHandler<DeclaredBody<K>> };
 
 /** The host doors for typed route Work, readings, and discovery. */
 export function createPeRoutes(options: PeRoutesOptions) {
@@ -332,32 +334,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
   const runWorkWrite =
     <T>(
-      schema: z.ZodType<T>,
-      hint: string,
       run: (
         input: { scope: WorkKey; route: string; by: "pea" | "human"; caller: Caller },
         write: T,
       ) => Promise<unknown>,
-    ): RouteHandler =>
-    async ({ params, url, request, caller }) => {
+    ): RouteHandler<T> =>
+    async ({ params, url, request, caller, body }) => {
       const route = params.route;
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
       const callerRefusal = workCallerRefusal(caller, url.pathname);
       if (callerRefusal) return callerRefusal;
       const scope = workKey(url, route, "write");
       if (scope instanceof Response) return scope;
-      const parsed = schema.safeParse(await readJsonBody(request));
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        const field = issue?.path
-          .map((key) => (typeof key === "number" ? `[${key}]` : `.${String(key)}`))
-          .join("")
-          .replace(/^\./, "");
-        const error = `invalid body at ${field || "the body"}: ${issue?.message ?? "Invalid value"}`;
-        return json({ ok: false, kind: "error", error, hint }, 400);
-      }
       try {
-        return json(await run({ scope, route, by: workAuthorOf(caller), caller }, parsed.data));
+        return json(await run({ scope, route, by: workAuthorOf(caller), caller }, body));
       } catch (error) {
         return json(
           {
@@ -372,7 +362,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
     };
 
   const humanTelemetry =
-    (run: (ctx: RouteContext, telemetry: ReceiptExporter) => Promise<Response>): RouteHandler =>
+    <B>(
+      run: (ctx: RouteContext<B>, telemetry: ReceiptExporter) => Promise<Response>,
+    ): RouteHandler<B> =>
     async (ctx) => {
       if (ctx.caller.kind !== "human")
         return Response.json(
@@ -383,14 +375,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
     };
 
   const leasedView =
-    (
+    <B>(
       run: (
-        ctx: RouteContext,
+        ctx: RouteContext<B>,
         route: string,
         leased: NonNullable<ReturnType<typeof viewRoute>>,
         conversation: (thread: string | null) => string | null,
       ) => Promise<Response> | Response,
-    ): RouteHandler =>
+    ): RouteHandler<B> =>
     (ctx) => {
       const route = ctx.params.route;
       const leased = route ? viewRoute(route, null) : null;
@@ -408,7 +400,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       : json({ error: "Host read graph is unavailable" }, 503);
   };
 
-  const routeHandlers: Record<string, RouteHandler> = {
+  const routeHandlers: RouteHandlers = {
     ...Object.fromEntries(graphRouteIds.map((id) => [id, graphHandler])),
 
     "space.scene-artifact": async ({ params }) => {
@@ -445,10 +437,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
         : json({ error: outcome.error }, 503);
     },
 
-    "places.put": async ({ request }) => {
+    "places.put": async ({ body }) => {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
       try {
-        return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
+        return json(await shell.answer(body));
       } catch (error) {
         if (error instanceof StateUnavailable)
           return json({ error: "Could not read your saved tabs. Trying again." }, 503);
@@ -497,12 +489,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
         : json(saved);
     },
 
-    "notices.presence": async ({ params, request, url }) => {
+    "notices.presence": async ({ params, body, request, url }) => {
       if (!options.noticesPresence || params.caller === undefined)
         return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-      const presence = threadPresenceSchema.safeParse(await request.json().catch(() => null));
-      if (!presence.success) return json({ error: "Invalid presence" }, 400);
-      options.noticesPresence(params.caller, presence.data);
+      options.noticesPresence(params.caller, body);
       return json({ ok: true });
     },
 
@@ -566,28 +556,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "turn.element-names": async ({ request }) => {
+    "turn.element-names": async ({ body }) => {
       if (!options.turnElementNames)
         return json({ error: "Turn element names are unavailable" }, 503);
       try {
-        const input = peRoutes["turn.element-names"].body.parse(await request.json());
-        return json(await options.turnElementNames(input));
+        return json(await options.turnElementNames(body));
       } catch (error) {
-        return json(
-          { error: message(error) },
-          error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 409,
-        );
+        return json({ error: message(error) }, 409);
       }
     },
 
-    "capabilities.act": async ({ id, request, caller, invocation }) => {
+    "capabilities.act": async ({ id, body, caller, invocation }) => {
       const { capabilityAct } = options;
       if (!capabilityAct)
         return json(actRefusal("capability.unavailable", "The act resolver is unavailable."));
-      const parsed = peRoutes["capabilities.act"].body.safeParse(await readJsonBody(request));
-      if (!parsed.success)
-        return json({ error: "Invalid Do request", diagnostics: parsed.error.issues }, 400);
-      const outcome = await actCapability(parsed.data, caller, {
+      const outcome = await actCapability(body, caller, {
         ...capabilityAct,
         postRevit: (actionId, target, commandId, actCaller) =>
           catalogCommandContext.run(`route:${id}`, () =>
@@ -706,8 +689,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "reading.get": async ({ request, invocation }) => {
-      const parsed = resourceReadingSchema.safeParse(await readJsonBody(request));
+    "reading.get": async ({ body, request, invocation }) => {
+      // The declared body is any object; the reading shape is narrower and checked here.
+      const parsed = resourceReadingSchema.safeParse(body);
       if (!parsed.success) return json({ ok: false, error: "Invalid reading request" }, 400);
       const outcome = await readOneShotResource(
         invocation.observe ?? observe,
@@ -718,14 +702,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
     },
 
     // Agent feedback (owner ruling 2026-10-14): any admitted caller may file; the host stamps it.
-    "agent-feedback.submit": async ({ request, caller }) => {
-      const parsed = peRoutes["agent-feedback.submit"].body.safeParse(await readJsonBody(request));
-      if (!parsed.success) return json({ error: "invalid agent feedback" }, 400);
+    "agent-feedback.submit": async ({ body, caller }) => {
       const run = caller.kind === "pea" ? caller.run : undefined;
       try {
         return json(
           await telemetryOf(options).submitAgentFeedback(
-            parsed.data,
+            body,
             caller.kind,
             callerThread(caller),
             run ? { turnId: run.turn, provider: null, model: null } : null,
@@ -736,11 +718,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "diagnostics.submit": humanTelemetry(async ({ request, invocation }, telemetry) => {
-      const parsed = peRoutes["diagnostics.submit"].body.safeParse(await readJsonBody(request));
-      if (!parsed.success) return json({ error: "invalid diagnostics" }, 400);
+    "diagnostics.submit": humanTelemetry(async ({ body, request, invocation }, telemetry) => {
       try {
-        const { facts, browserSessionId } = parsed.data;
+        const { facts, browserSessionId } = body;
         for (const { body } of facts)
           if (body.kind === "diagnostic" && body.navigation)
             options.navigationLog?.(body.navigation, {
@@ -749,7 +729,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             });
         await telemetry.diagnostics(
           {
-            ...parsed.data,
+            ...body,
             facts: facts.filter(
               ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
             ),
@@ -769,43 +749,35 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
     }),
 
-    "feedback.submit": humanTelemetry(async ({ request }, telemetry) => {
-      const parsed = peRoutes["feedback.submit"].body.safeParse(await readJsonBody(request));
-      if (!parsed.success) return json({ error: "invalid feedback" }, 400);
+    "feedback.submit": humanTelemetry(async ({ body, request }, telemetry) => {
       try {
-        return json(
-          await telemetry.submitFeedback(parsed.data, request.headers.get("x-pe-web-build")),
-        );
+        return json(await telemetry.submitFeedback(body, request.headers.get("x-pe-web-build")));
       } catch {
         return json({ error: "Feedback could not be kept locally" }, 503);
       }
     }),
 
-    "view.open": leasedView(async ({ request, caller }, route, leased, conversation) => {
-      const parsed = routeViewOpenSchema.safeParse(await readJsonBody(request));
-      if (!parsed.success) return json({ ok: false, error: `invalid ${route} open command` }, 400);
-      const thread = conversation(parsed.data.thread);
+    "view.open": leasedView(async ({ body: open, caller }, route, leased, conversation) => {
+      const thread = conversation(open.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
       if (caller.kind === "pea" && caller.thread !== thread)
         return json(
           { ok: false, error: "A Pea context may only open a tool for its own conversation" },
           403,
         );
-      const fields = viewOpenFields(leased, parsed.data.subject);
+      const fields = viewOpenFields(leased, open.subject);
       if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
-      const document = parsed.data.target
-        ? documentKeySchema.safeParse(parsed.data.target).data
-        : null;
+      const document = open.target ? documentKeySchema.safeParse(open.target).data : null;
       if (document === undefined)
-        return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-      const { requestId, hostStart, ticket } = parsed.data;
+        return json({ ok: false, error: `not a document key: ${open.target}` }, 400);
+      const { requestId, hostStart, ticket } = open;
       const result = await openPlace(
         { requestId, hostStart, ticket },
         route,
         document,
         fields.fields,
         caller.kind === "pea" ? "pea" : "typed",
-        { thread, facing: parsed.data.facing },
+        { thread, facing: open.facing },
       );
       if (!result.ok) {
         const { status, ...refusal } = result;
@@ -844,10 +816,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
       });
     }),
 
-    "view.set": leasedView(async ({ request, caller }, route, leased, conversation) => {
-      const parsed = routeViewSetSchema.safeParse(await readJsonBody(request));
-      if (!parsed.success) return json({ ok: false, error: `invalid ${route} view command` }, 400);
-      const thread = conversation(parsed.data.thread);
+    "view.set": leasedView(async ({ body: set, caller }, route, leased, conversation) => {
+      const thread = conversation(set.thread);
       if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
       if (caller.kind === "pea" && caller.thread !== thread)
         return json(
@@ -858,19 +828,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const keys = leased.builtin
         ? Object.keys(routeAddress(leased.builtin).agent.fields.shape)
         : [];
-      const named = Object.keys(parsed.data.patch);
+      const named = Object.keys(set.patch);
       if (!named.length || named.some((key) => !keys.includes(key)))
         return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
-      const place = shell.place(parsed.data.place);
+      const place = shell.place(set.place);
       if (place?.route !== route)
-        return json({ ok: false, error: `no open ${route} Place ${parsed.data.place}` }, 409);
+        return json({ ok: false, error: `no open ${route} Place ${set.place}` }, 409);
       const result = await shell.answer({
         kind: "patch-place",
         reads: {},
         id: place.id,
         on: place.document,
         basis: shell.journal(),
-        patch: parsed.data.patch,
+        patch: set.patch,
         at: new Date().toISOString(),
       });
       return result.kind === "place-saved"
@@ -900,29 +870,22 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "work.apply": runWorkWrite(
-      peRoutes["work.apply"].body,
-      "expected { patches, expectedRevision, press, kind? }",
-      ({ scope, route, caller }, write) => {
-        const hostAuthored = hostAuthoredRefusal(work.spec(route));
-        if (hostAuthored) throw Error(hostAuthored);
-        return work.write(
-          scope,
-          route,
-          workActorOf(caller),
-          write,
-          write.kind === "restore" ? receiptsNow : undefined,
-        );
-      },
-    ),
+    "work.apply": runWorkWrite(({ scope, route, caller }, write) => {
+      const hostAuthored = hostAuthoredRefusal(work.spec(route));
+      if (hostAuthored) throw Error(hostAuthored);
+      return work.write(
+        scope,
+        route,
+        workActorOf(caller),
+        write,
+        write.kind === "restore" ? receiptsNow : undefined,
+      );
+    }),
 
-    "work.history": runWorkWrite(
-      peRoutes["work.history"].body,
-      "expected { direction: undo | redo, works, expected }: read work.timeline and send back its undo or redo",
-      ({ by, caller }, write) =>
-        hostTimeline(work, receiptsNow, async () =>
-          z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
-        ).step(write, caller, by),
+    "work.history": runWorkWrite(({ by, caller }, write) =>
+      hostTimeline(work, receiptsNow, async () =>
+        z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
+      ).step(write, caller, by),
     ),
   };
 
@@ -954,19 +917,18 @@ export function createPeRoutes(options: PeRoutesOptions) {
   /** Direct dispatch by already-matched `(id, params)` — zero path re-matching. */
   async function dispatch(
     id: string,
-    params: Record<string, string>,
+    { params, body }: Pick<ParsedPeInput, "params" | "body">,
     request: Request,
     invocation: PeRouteInvocation = {},
   ): Promise<Response> {
-    const handler = routeHandlers[id];
+    // `serveDeclaredRoute` validated `body` against this id's declared schema before dispatch.
+    const handler = routeHandlers[id as PeRouteId] as RouteHandler | undefined;
     const url = new URL(request.url);
     if (!handler) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-    const denied = historicalPeRefusal(options.inputs, request.method, id);
-    if (denied) throw denied;
-    return handler({ id, params, request, url, caller: currentCaller(), invocation });
+    return handler({ id, params, body, request, url, caller: currentCaller(), invocation });
   }
 
-  /** Direct Request entrypoint for unit tests and non-router callers. */
+  /** Direct Request entrypoint for unit tests: the same validate/dispatch/output-check path the router serves. */
   async function fetch(request: Request, invocation: PeRouteInvocation = {}): Promise<Response> {
     const url = new URL(request.url);
     if (
@@ -979,7 +941,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (!checked.ok) return invalidParamEncoding();
     const declared = checked.match;
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
-    return dispatch(declared.id, declared.params, request, invocation);
+    return serveDeclaredRoute(
+      declared.id,
+      declared.route,
+      declared.params,
+      request,
+      (req, _, input) => dispatch(declared.id, input, req, invocation),
+    );
   }
 
   return {
@@ -1075,7 +1043,7 @@ export const peOwnerHandler =
     let result: { response: Response } | { error: unknown };
     try {
       result = {
-        response: await routes.dispatch(matched.id, matched.params, request, {
+        response: await routes.dispatch(matched.id, matched.input, request, {
           ...ports,
           requestId: Context.get(context, RequestIdentity).requestId,
         }),

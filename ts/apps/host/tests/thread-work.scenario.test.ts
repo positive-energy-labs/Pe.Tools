@@ -68,7 +68,9 @@ test("explicit Pea opens travel live through world and cannot address another co
     expect(await same.json()).toEqual({ ok: true, place });
     const conflict = await open("self", "families", { ...identity, facing: "tutorial" });
     expect(conflict.status).toBe(409);
-    expect(await conflict.json()).toMatchObject({ reason: "open-conflict" });
+    expect(await conflict.json()).toMatchObject({
+      error: { details: { reason: "open-conflict" } },
+    });
     // A face travels beside the Place, never in it: a second open finds the same Place.
     const faced = await open("selected-chat", "families", { facing: "tutorial" });
     expect(faced.status).toBe(200);
@@ -84,8 +86,7 @@ test("explicit Pea opens travel live through world and cannot address another co
     const replay = await open("self", "families", identity);
     expect(replay.status).toBe(409);
     expect(await replay.json()).toMatchObject({
-      reason: "missing",
-      error: "This Place was closed.",
+      error: { message: "This Place was closed.", details: { reason: "missing" } },
     });
     expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
     const restarted = openShellState(stateTree(root));
@@ -102,7 +103,7 @@ test("explicit Pea opens travel live through world and cannot address another co
     expect((await attempt()).status).toBe(400);
     const expired = await attempt(shell.hostStart);
     expect(expired.status).toBe(409);
-    expect(await expired.json()).toMatchObject({ reason: "open-expired" });
+    expect(await expired.json()).toMatchObject({ error: { details: { reason: "open-expired" } } });
     expect(restarted.read().Places.outcome).toMatchObject({ value: { places: [] } });
   } finally {
     await rm(root, { recursive: true, force: true });

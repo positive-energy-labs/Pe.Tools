@@ -5,11 +5,14 @@ import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
  * (`request-identity.ts`): what Pe claims is exactly what Pe admits and routes. Decodes once,
  * turns backslashes into slashes, collapses repeated slashes and resolves dot segments, so
  * `/pe/../api/auth/session` is `/api/auth/session` (T3's) and never `/pe/...` (ours).
- * Null when the target is not an origin-form path or cannot be decoded.
+ * Null when the target is not an origin-form path, cannot be decoded, or carries an encoded
+ * slash (`%2F`/`%5C`): decoding one here would split a segment that the router (which matches
+ * the raw segment) keeps whole, so admission would judge a different route than the one served.
  */
 export function normalizePePath(rawUrl: string | undefined): string | null {
   if (!rawUrl?.startsWith("/")) return null;
   const raw = rawUrl.split(/[?#]/, 1)[0]!;
+  if (/%(2f|5c)/i.test(raw)) return null;
   const flat = (path: string) => path.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
   try {
     const parsed = new URL(flat(raw), "http://pe.invalid").pathname;

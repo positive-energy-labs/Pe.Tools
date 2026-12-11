@@ -473,6 +473,26 @@ test("one normalizer: a dot segment never reaches Pe as a Pe path", async () => 
   expect(normalizePePath("/a%ZZ")).toBeNull();
 });
 
+test("one normalizer: an encoded slash is refused, never split into segments the router keeps whole", async () => {
+  const { normalizePePath } = await import("../src/pe-path.ts");
+  for (const slash of ["%2F", "%2f", "%5C", "%5c"]) {
+    expect(normalizePePath(`/pe/plugins/pod${slash}x`)).toBeNull();
+    expect(normalizePePath(`/pe/feedback/a${slash}b/deliver?x=1`)).toBeNull();
+    // Admission refuses before permission matching can judge a route other than the one served.
+    const options = behindT3({ kind: "absent" });
+    expect(await admit(loopback, `/pe/plugins/pod${slash}x`, options, "PUT")).toMatchObject({
+      refusal: { code: "identity.path" },
+    });
+    expect(await admit(loopback, `/pe/feedback/a${slash}b/deliver`, options, "POST")).toMatchObject(
+      { refusal: { code: "identity.path" } },
+    );
+  }
+  // An encoded slash in the query is not part of the path.
+  expect(normalizePePath("/pe/sign-in?next=%2Ffans")).toBe("/pe/sign-in");
+  // Double-encoded stays one literal segment, as the router sees it.
+  expect(normalizePePath("/pe/plugins/pod%252Fx")).toBe("/pe/plugins/pod%2Fx");
+});
+
 test("already-normalized percent literals keep declared route permissions without double-decoding", async () => {
   const pea = {
     kind: "pea" as const,

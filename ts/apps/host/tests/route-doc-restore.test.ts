@@ -215,7 +215,10 @@ test("ordinary restore still validates the inverse against the current Work sche
 
 test("the wire requires a press field and a human apply requires a nonempty dispatch identity", async () => {
   const h = await fixture();
-  expect(await h.post({ patches: width(20), expectedRevision: 0 })).toMatchObject({ ok: false });
+  // The declared wire refuses a missing press; the handler refuses an empty one.
+  expect(await h.post({ patches: width(20), expectedRevision: 0 })).toMatchObject({
+    error: { code: "route.input" },
+  });
   expect(await h.post({ patches: width(20), expectedRevision: 0, press: null })).toMatchObject({
     ok: false,
   });
