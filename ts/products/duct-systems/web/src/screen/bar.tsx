@@ -18,7 +18,7 @@ import { Button, Empty, OutcomeLine } from "@pe/ui/write";
  */
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { tableOf, type Priced } from "@pe/ducts-web/priced";
+import { tableOf, type Priced } from "./priced.ts";
 import type { LossesWork } from "@pe/ducts-web/work";
 import { assignFamilyRule } from "./rule-assignment.tsx";
 import { barRows, ruleConditions, selectedBarRow, type BarRow } from "./bar-model.ts";

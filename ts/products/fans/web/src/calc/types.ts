@@ -5,7 +5,7 @@ import type { Immutable } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 export type OpenCalc = Immutable<z.output<typeof openFanCalcSchema>>;
 import type { Closer } from "./closer.ts";
-import type { FanPort, CalcInputs } from "@pe/ducts-web/calc/model";
+import type { FanPort, CalcInputs } from "./model.ts";
 import type { CalcBlocker } from "./tiers.ts";
 
 /** Presentation leaves receive only the data their own pane draws. */

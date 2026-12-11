@@ -6,7 +6,7 @@ import { fansCalcData, openFanCalcSchema } from "@pe/fans-contract/fans-read";
 import { networkFixtures } from "@pe/ducts-web/network-fixtures";
 import fixture from "@pe/ducts-web/fixtures/fan-sheet.json";
 import { calcState } from "./state.ts";
-import { stableFanKey } from "@pe/ducts-web/calc/model";
+import { stableFanKey } from "./model.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 /** Providers answer the same semantic read; selection changes never reuse a per-route seed. */

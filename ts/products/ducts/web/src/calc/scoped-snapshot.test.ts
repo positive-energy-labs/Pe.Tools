@@ -1,10 +1,8 @@
 /** An ids read draws under one sheet group; absence never claims native evidence. */
 import { expect, it } from "vite-plus/test";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
-import { fansCalcData } from "@pe/fans-contract/fans-read";
 import { snapshot as networkSnapshot } from "@pe/ducts-domain/test-fixture";
 import { indexOf, sceneOf } from "../scene.ts";
-import { EMPTY_SNAPSHOT, CALC_GROUP, calcSnapshot, calcSystems } from "./scoped-snapshot.ts";
+import { CALC_GROUP, calcSnapshot, calcSystems } from "./scoped-snapshot.ts";
 
 it("a raw ids read draws every element under the one sheet group", () => {
   const raw = {
@@ -21,17 +19,6 @@ it("a raw ids read draws every element under the one sheet group", () => {
   const scene = sceneOf(indexOf(snapshot), [CALC_GROUP], () => true);
   expect(scene.nodes.map((n) => n.node.id).sort()).toEqual([1, 2]);
   expect(scene.segments.map((s) => s.segment.id)).toEqual([3]);
-});
-
-it("decodes absence separately and keeps native timestamp validation strict", () => {
-  expect(fansCalcData.shape.calcSnapshot.parse({ kind: "absent" })).toEqual({ kind: "absent" });
-  expect(fansCalcData.shape.calcSnapshot.safeParse(EMPTY_SNAPSHOT).success).toBe(false);
-  const native = {
-    ...networkSnapshot,
-    document: { ...networkSnapshot.document, readAt: "2026-11-04T13:25:39.031595+00:00" },
-  };
-  expect(nativeResponseSchema("ducts.snapshot.walk").safeParse(native).success).toBe(true);
-  expect(fansCalcData.shape.calcSnapshot.safeParse(native).success).toBe(true);
 });
 
 it("owner links scope only canonical roster entries and omit scope for bounded ids snapshots", () => {

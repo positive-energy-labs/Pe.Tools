@@ -36,7 +36,7 @@ import { paintOfDucts } from "@pe/ducts-web/selection";
 import { subjectNamer } from "@pe/ducts-web/subject-text";
 import type { LossesWork } from "@pe/ducts-web/work";
 import { blockerElements, calcIssues, calcLayers } from "./layers.ts";
-import type { Detail, FanPort } from "@pe/ducts-web/calc/model";
+import type { Detail, FanPort } from "./model.ts";
 import type { CalcBlocker } from "./tiers.ts";
 export interface CalcPictureProps {
   /** What the walk reads of the kernel's pose: the layers on, how context draws, the encoding, and the focused blocker. */

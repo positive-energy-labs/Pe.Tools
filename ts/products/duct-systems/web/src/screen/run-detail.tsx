@@ -10,7 +10,7 @@ import { hint, revit } from "./words.tsx";
  */
 import { runsOf, type Row } from "@pe/ducts-domain/calc-runs";
 
-import type { Priced } from "@pe/ducts-web/priced";
+import type { Priced } from "./priced.ts";
 
 import { fmt, fmtFt } from "./bar.tsx";
 

@@ -61,6 +61,7 @@ export interface DuctsWorkAccess {
 
 export interface DuctsPaneProps {
   readonly target: ExecutionTarget | null;
+  readonly search?: Readonly<Record<string, unknown>>;
   readonly pricing: ReadingState<DuctsPricingData>;
   readonly network: ReadingState<DuctsNetworkData>;
   readonly work: DuctsWorkAccess;

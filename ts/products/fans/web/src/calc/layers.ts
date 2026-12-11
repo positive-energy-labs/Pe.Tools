@@ -17,7 +17,7 @@ import type { DuctsCalcOverview } from "@pe/fans-contract/calc-read";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { findingLayers, findingShapes, type FindingShapes } from "@pe/ducts-web/finding-layers";
 import type { StageIssue } from "@pe/ducts-domain/stage-issue";
-import type { Detail } from "@pe/ducts-web/calc/model";
+import type { Detail } from "./model.ts";
 import { isConsequence, presentIds, type CalcBlocker } from "./tiers.ts";
 
 type Kind = DuctsCalcOverview["blockers"][number]["kind"];

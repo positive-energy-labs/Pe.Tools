@@ -3,7 +3,7 @@ import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { designOf } from "@pe/ducts-domain/test-design";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import type { Priced } from "@pe/ducts-web/priced";
+import type { Priced } from "./priced.ts";
 import { calcOf, legOf } from "@pe/ducts-web/calcs.test-support";
 import { nodeOf, snapshotOf } from "@pe/ducts-domain/test-snapshot";
 import { RulesTree } from "./rules-pane.tsx";

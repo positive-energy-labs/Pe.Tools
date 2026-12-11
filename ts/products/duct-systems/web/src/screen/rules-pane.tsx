@@ -1,4 +1,4 @@
-import { unpriced, type Priced } from "@pe/ducts-web/priced";
+import { unpriced, type Priced } from "./priced.ts";
 import {
   AttentionDocument,
   useMembers,

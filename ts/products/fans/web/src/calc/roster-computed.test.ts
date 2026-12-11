@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { withComputed, type FanPort } from "@pe/ducts-web/calc/model";
+import { withComputed, type FanPort } from "./model.ts";
 
 const fan = (unitId: number, extra: Partial<FanPort> = {}) =>
   ({

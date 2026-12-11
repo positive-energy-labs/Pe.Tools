@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { applyPatches } from "@pe/host-contracts/agent";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
+import { stagedDucts } from "@pe/duct-systems-contract/ducts";
+import { neutralFansWork } from "@pe/fans-contract/fans";
 import { designOf } from "@pe/ducts-domain/test-design";
 import { SystemColours } from "./settings.tsx";
 import { FIRM_COLOURS } from "@pe/ducts-web/colours";
@@ -33,6 +35,7 @@ test("the compact colour picker stages one validated Work palette and survives r
   view.unmount();
   render(<SystemColours work={{ ...work, doc: designOf(doc) }} />);
   expect((screen.getByLabelText("Supply air colour") as HTMLInputElement).value).toBe("#123456");
+  expect(stagedDucts(designOf(doc), neutralFansWork)).not.toHaveProperty("systemColours");
 });
 
 test("a refused palette write explains why instead of silently losing the edit", async () => {

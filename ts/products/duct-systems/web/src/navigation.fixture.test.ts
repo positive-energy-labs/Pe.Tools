@@ -7,7 +7,7 @@ import { NAVIGATION_FIXTURE } from "@pe/ducts-web/navigation.fixture";
 import { SCENE_FIXTURE } from "@pe/ducts-web/scene.fixture";
 import { designOf } from "@pe/ducts-domain/test-design";
 import { pricingValue, pricingWire } from "@pe/duct-systems-domain/pricing-value";
-import { ductsLink, systemCode } from "@pe/ducts-web/identity";
+import { ductsLink, linkSearch, systemCode } from "@pe/ducts-web/identity";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { fields, network, pricing } from "./context.ts";
 
@@ -67,4 +67,17 @@ test("navigation fixture reaches production pricing with three systems, long lis
   // The scene story remains its original ungrouped trace.
   expect(SCENE_FIXTURE.snapshot.groups).toEqual([]);
   expect(SCENE_FIXTURE.snapshot.systems).toEqual([]);
+});
+
+test("linkSearch carries place.search and document target without reading raw URL query fields", () => {
+  const fromTarget = linkSearch({ kind: "document", key: "doc:a" });
+  expect(fromTarget).toEqual({ target: "doc:a" });
+  const fromPlace = linkSearch(
+    { kind: "document", key: "doc:a" },
+    { target: "doc:b", fixture: "nav" },
+  );
+  expect(fromPlace).toEqual({ target: "doc:b", fixture: "nav" });
+  const href = new URL(ductsLink(["SA Lab"], fromPlace), "https://fixture.invalid");
+  expect(href.searchParams.get("target")).toBe("doc:b");
+  expect(href.searchParams.get("fixture")).toBe("nav");
 });

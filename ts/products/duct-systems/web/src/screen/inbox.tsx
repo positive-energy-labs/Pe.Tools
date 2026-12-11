@@ -13,7 +13,7 @@ import {
   type ShowElementsResult,
 } from "@pe/web-kernel/revit/element-target";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
-import { rulingPatches, verdictPatches } from "@pe/ducts-web/assumptions";
+import { rulingPatches, verdictPatches } from "./assumptions.tsx";
 import { encounterPatches } from "@pe/duct-systems-contract/ducts";
 import {
   compactStatus,

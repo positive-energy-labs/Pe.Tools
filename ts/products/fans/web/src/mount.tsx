@@ -1,7 +1,6 @@
 import { workElementId } from "@pe/ducts-domain/work-subject";
-import { ductElements } from "@pe/ducts-web/identity";
+import { ductElements, linkSearch } from "@pe/ducts-web/identity";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
-import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 
 import type { FansCalcEdits } from "@pe/fans-contract/product";
@@ -32,7 +31,7 @@ import {
 import { fittingGroups } from "./calc/fitting-groups.ts";
 import { FittingReadouts } from "./calc/fitting-readouts.tsx";
 import { editLabel, type EditMeta } from "@pe/ducts-web/calc/input-history.neutral";
-import { rosterOrder, stableFanKey, type FanPort } from "@pe/ducts-web/calc/model";
+import { rosterOrder, stableFanKey, type FanPort } from "./calc/model.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { calcSystems } from "@pe/ducts-web/calc/scoped-snapshot";
 import { EMPTY_CALC_STATE } from "./calc/state.ts";
@@ -41,6 +40,7 @@ export interface FansRosterProps {
   readonly roster: ReadingState<FansCalcData>;
   readonly calc: ReadingState<FansCalcData>;
   readonly target: ExecutionTarget | null;
+  readonly search?: Readonly<Record<string, unknown>>;
   readonly fan: Many<string>;
   readonly rosterSearch: ListSearch;
   readonly rosterSort: "" | "name";
@@ -51,6 +51,7 @@ export interface FansRosterProps {
 export interface FansLedgerProps {
   readonly calc: ReadingState<FansCalcData>;
   readonly target: ExecutionTarget | null;
+  readonly search?: Readonly<Record<string, unknown>>;
   readonly selected: readonly string[];
   readonly onSelect: (id: string) => void;
   readonly onEdit: (edits: FansCalcEdits, history?: EditMeta) => Promise<WorkPatchError>;
@@ -103,6 +104,7 @@ export function RosterBody({
   roster: rosterRead,
   calc,
   target,
+  search: placeSearch,
   fan,
   rosterSearch,
   rosterSort,
@@ -122,7 +124,7 @@ export function RosterBody({
   const subject = useAdmittedSubject();
   const open = (row: FanPort) => subject?.toggle(stableFanKey(row));
   const pickedFans = fan.kind === "all" ? [] : fan.ids;
-  const search = useRouteSearchSlice((search) => search);
+  const search = linkSearch(target, placeSearch);
   const ownPane = (
     <>
       <Roster
@@ -174,6 +176,7 @@ export function LedgerBody(props: FansLedgerProps) {
 function LedgerContent({
   calc,
   target,
+  search: placeSearch,
   selected: selectedIds,
   onSelect,
   onEdit,
@@ -193,7 +196,7 @@ function LedgerContent({
     fan &&
     roster.find(({ unitId, portIndex }) => unitId === fan.unitId && portIndex === fan.portIndex);
   const state = value?.calcView ?? EMPTY_CALC_STATE;
-  const search = useRouteSearchSlice((search) => search);
+  const search = linkSearch(target, placeSearch);
   const closerOf = (
     blocker: import("./calc/tiers.ts").CalcBlocker,
     typed: number | null,

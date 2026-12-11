@@ -1,5 +1,5 @@
-import type { Tier } from "@pe/ducts-web/calc/model";
-export { TIERS, type Tier } from "@pe/ducts-web/calc/model";
+import type { Tier } from "./model.ts";
+export { TIERS, type Tier } from "./model.ts";
 export * from "@pe/fans-domain/calc/tiers";
 const TIER_TONE: Record<Tier, "done" | "caution" | "alarm"> = {
   taken: "done",

@@ -16,9 +16,15 @@ type ReviewEvidence = {
     readonly ducts?: { readonly value?: unknown };
     readonly calcSnapshot?: { readonly value?: unknown };
     readonly fansWork?: {
-      readonly value?: import("@pe/host-contracts/agent").Immutable<
-        import("@pe/fans-contract/fans").FansDocument
-      >;
+      readonly value?: Readonly<
+        Record<
+          string,
+          | Readonly<Record<string, { readonly edit?: { readonly by?: string } } | undefined>>
+          | undefined
+        >
+      > & {
+        readonly componentDrops?: Readonly<Record<string, { readonly edit?: unknown } | undefined>>;
+      };
     };
   };
 };
@@ -173,9 +179,9 @@ const spoken = (value: string | null | undefined) =>
 export function presentLosses(result: unknown, scope: ReviewEvidence) {
   const response = responseOf<DuctsApply.Res.Response>(result);
   const envelope = result as {
-    derivedRequest?: import("@pe/duct-systems-contract/ducts").DuctsApplyInput;
+    derivedRequest?: DuctsApply.Req.Request;
     receipt?: {
-      result?: { derivedRequest?: import("@pe/duct-systems-contract/ducts").DuctsApplyInput };
+      result?: { derivedRequest?: DuctsApply.Req.Request };
     };
   };
   const request = envelope.derivedRequest ?? envelope.receipt?.result?.derivedRequest;

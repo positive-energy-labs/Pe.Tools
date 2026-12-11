@@ -1,4 +1,4 @@
-import { appliedTableOf, tableOf, type Priced } from "@pe/ducts-web/priced";
+import { appliedTableOf, tableOf, type Priced } from "./priced.ts";
 /** proto: copied from losses-view.tsx (round 3, E2 Rules section). */
 import { cellPatches, type RouteStatePatch } from "@pe/host-contracts/agent";
 import { type DuctsDesign } from "@pe/duct-systems-contract/ducts";

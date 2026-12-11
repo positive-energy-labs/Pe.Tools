@@ -1,7 +1,6 @@
 /** Sheet presentation on the kernel's in-memory Work journal; the route owns no undo stack. */
 import { z } from "zod";
 import { decode } from "@pe/host-contracts/agent";
-import type { FansCalcEdits } from "@pe/fans-contract/product";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
 import { CRITERION_WORDS } from "@pe/ducts-contract/criterion-words.neutral";
 
@@ -40,7 +39,7 @@ const NOUNS: Record<string, string> = {
 
 /** A short name for an edit made outside the inputs list (a worksheet cell, a ledger closer). */
 export function editLabel(
-  edits: DuctsCalcEdits & FansCalcEdits,
+  edits: DuctsCalcEdits & Partial<Record<string, Readonly<Record<string, unknown>> | undefined>>,
   nameOf: (subject: string) => string | null,
 ): string {
   for (const [field, noun] of Object.entries(NOUNS)) {

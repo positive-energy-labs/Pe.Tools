@@ -1,4 +1,4 @@
-import type { CalcInputs } from "@pe/ducts-web/calc/model";
+import type { CalcInputs } from "./model.ts";
 /**
  * The worksheet (ducts LEDGER 2026-10-29, "TS"): per side, one row per run from the fan to an end,
  * critical first; a row opens into its sections, the stretches of constant flow between
@@ -14,7 +14,7 @@ import { delivers } from "@pe/fans-domain/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attention";
 import { ElementText } from "@pe/ducts-web/subject-text";
 import { useContext, useState } from "react";
-import { pressure, type Detail } from "@pe/ducts-web/calc/model";
+import { pressure, type Detail } from "./model.ts";
 import { useHint } from "@pe/ui/overlay";
 import { CalcCell } from "./calc-cell.tsx";
 
