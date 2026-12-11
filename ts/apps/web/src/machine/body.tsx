@@ -1,7 +1,7 @@
 /** One canonical Settings renderer on web, PWA, and tray: every machine group, then appearance. */
+import type { ReactNode } from "react";
 import type { AppSurface, Machine, Reading } from "@pe/agent-contracts";
-import { Accordion, type AccordionGroup } from "@pe/kit/lang/section";
-import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeLine } from "@pe/ui/write";
 import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
 import { attention } from "@pe/agent-contracts";
 import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
@@ -17,22 +17,31 @@ import { UpdateGroup } from "./update";
 import { updateSaid } from "./update-state";
 import { SEED_REFUSAL } from "./use-machine";
 
+type Group = {
+  key: GroupKey;
+  label: string;
+  state: string;
+  tone?: "caution" | "done";
+  body: ReactNode;
+};
+
 /**
  * This window's caught faults and whether the host heard them. It reads the diagnostic owner,
  * never `/host/status`, so a host that is down still has its silence drawn here.
  */
 function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
   if (state.delivery === "idle")
-    return <OutcomeLine kind="advisory" label="This window has detected no problems." />;
+    return <OutcomeLine kind="advisory" text="This window has detected no problems." />;
   if (state.delivery === "delivered" && !state.pending && !state.dropped && !state.refused)
-    return <OutcomeLine kind="receipt" label="All problem reports were sent." />;
+    return <OutcomeLine kind="ok" text="All problem reports were sent." />;
   if (state.delivery === "sending")
-    return <OutcomeLine kind="busy" label="This window is sending a problem report." />;
+    return <OutcomeLine kind="busy" text="This window is sending a problem report." />;
   return (
-    <div>
-      <OutcomeLine kind="error" label="Some problem reports weren’t delivered." />
-      <OutcomeDetails detail={JSON.stringify(state, null, 2)} />
-    </div>
+    <OutcomeLine
+      kind="error"
+      text="Some problem reports weren’t delivered."
+      detail={JSON.stringify(state, null, 2)}
+    />
   );
 }
 
@@ -66,22 +75,23 @@ export function SettingsBody({
     : gap
       ? "Settings are out of date. This action is unavailable."
       : null;
-  const unread = (key: GroupKey, label: string): AccordionGroup => ({
+  const unread = (key: GroupKey, label: string): Group => ({
     key,
     label,
     tone: "caution",
     state: reading.state === "failed" ? "Unavailable" : "Loading…",
     body:
       reading.state === "failed" ? (
-        <div>
-          <OutcomeLine kind="error" label="Settings can’t connect. Check that Tools is running." />
-          <OutcomeDetails detail={reading.message} />
-        </div>
+        <OutcomeLine
+          kind="error"
+          text="Settings can’t connect. Check that Tools is running."
+          detail={reading.message}
+        />
       ) : (
-        <OutcomeLine kind="busy" label="Loading settings…" />
+        <OutcomeLine kind="busy" text="Loading settings…" />
       ),
   });
-  const machineGroups: AccordionGroup[] = machine
+  const machineGroups: Group[] = machine
     ? [
         {
           key: "revit",
@@ -118,13 +128,13 @@ export function SettingsBody({
         },
       ]
     : [unread("revit", "Revit"), unread("update", "Update"), unread("host", "Host")];
-  const groups: AccordionGroup[] = [
+  const groups: Group[] = [
     ...machineGroups,
     ...(shell === "tray"
       ? []
       : [
           {
-            key: "notices",
+            key: "notices" as const,
             label: "Notifications",
             state: "this browser",
             body: <OsNoticeSettings />,
@@ -133,7 +143,7 @@ export function SettingsBody({
     ...(appearance
       ? [
           {
-            key: "appearance",
+            key: "appearance" as const,
             label: "Appearance",
             state: "theme",
             body: <AppearanceSettings />,
@@ -162,14 +172,37 @@ export function SettingsBody({
                 ? `${waits.join(". ")}.`
                 : "Nothing waits on you."}
       </p>
-      <Accordion
-        label="Settings sections"
-        open={open}
-        onOpen={(key) => {
-          onGroup?.(key as GroupKey | null);
-        }}
-        groups={groups}
-      />
+      {/* One open at a time (`name`); the address owns which, so a closed group stays closed. */}
+      <div role="group" aria-label="Settings sections">
+        {groups.map((g) => (
+          <details
+            key={g.key}
+            name="settings"
+            open={open === g.key}
+            aria-label={g.label}
+            className="border-t border-line"
+            // React's own `open` writes fire toggle too; only a change of hand reaches the address.
+            onToggle={(e) =>
+              e.newState === "open"
+                ? open !== g.key && onGroup?.(g.key)
+                : open === g.key &&
+                  !e.currentTarget.parentElement!.querySelector("[open]") &&
+                  onGroup?.(null)
+            }
+          >
+            <summary className="cursor-pointer py-1">
+              <span className="font-strong">{g.label}</span>
+              <span
+                data-tone={g.tone}
+                className={g.tone ? "float-right" : "float-right text-ink-2"}
+              >
+                {g.state}
+              </span>
+            </summary>
+            {open === g.key && <div className="pb-2 pl-4">{g.body}</div>}
+          </details>
+        ))}
+      </div>
       <Diagnostics />
       {appearance && <SettingsActions />}
     </div>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import type { DocumentKey, HistoryPoint } from "@pe/agent-contracts";
 import { RecordedPoints, type HistoryAddressPort } from "./history-rail";
@@ -46,6 +46,13 @@ const samplePoint: HistoryPoint = {
 
 beforeEach(() => {
   vi.mocked(hostFetch).mockReset();
+  // The list renders virtual rows against a measured scroll viewport. jsdom has no layout.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(192);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
 });
 
 test("RecordedPoints states plainly that capture is off when no points exist", async () => {
@@ -79,7 +86,7 @@ test("RecordedPoints shows existing recorded points alongside the capture-off st
   await waitFor(() => {
     expect(screen.getByText("Capture off")).toBeTruthy();
   });
-  const link = screen.getByRole("link", { name: "Captured" });
+  const link = await screen.findByRole("link", { name: "Captured" });
   expect(link.getAttribute("href")).toContain(`at=${samplePoint.id}`);
   expect(screen.queryByRole("button", { name: /Capture/i })).toBeNull();
 });

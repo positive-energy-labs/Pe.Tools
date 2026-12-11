@@ -12,8 +12,7 @@ import {
   type Place,
 } from "@pe/agent-contracts";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
-import { move } from "@pe/kit/lang/pane";
-import { activeOverlay } from "@pe/kit/lang/popover";
+import { move } from "./move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { inventoryOf, previousOf, useInventory } from "#/work/host-reading";
 import { useEnvironmentAccess } from "#/host/environment-state";
@@ -237,19 +236,9 @@ function useLineValue(compact: boolean) {
       event.stopPropagation();
       runChord(chord);
     };
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== "Escape") return;
-      if (state.picker || !state.find || activeOverlay()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      act({ kind: "escape" });
-    };
+    // Escape is the find dialog's own close request (frame/find.tsx), so the frame binds none.
     window.addEventListener("keydown", onChord, true);
-    window.addEventListener("keydown", onEscape, false);
-    return () => {
-      window.removeEventListener("keydown", onChord, true);
-      window.removeEventListener("keydown", onEscape, false);
-    };
+    return () => window.removeEventListener("keydown", onChord, true);
   });
   /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
    *  line's own reset (the find closes) is flushed before that commit paints. */

@@ -1,7 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import { canonicalRouteInput, decodePageField, type RouteGraph } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/agent-contracts";
 
-type Declaration = Pick<RouteGraph<any, any>, "fields" | "subjectField" | "name">;
 export type SubjectState = Readonly<{
   ready: boolean;
   refusal: string | null;
@@ -75,40 +74,6 @@ export function subjectPicker(route: string): SubjectPicking | null {
   for (const reader of [...(readers.get(route) ?? [])].reverse())
     if (reader.current()) return reader.picker?.() ?? null;
   return null;
-}
-
-/** A refused subject never becomes input to the next roster pick. Wait for a current roster. */
-export function admittedSubject(
-  graph: Declaration,
-  page: Record<string, unknown>,
-  roster?: unknown,
-) {
-  const subject = graph.subjectField;
-  if (!subject) return null;
-  const field = graph.fields[subject.field]!;
-  const raw = page[subject.field];
-  const { decoded } = decodePageField(field, page, subject.field);
-  if (!decoded.success)
-    return {
-      patch: { [subject.field]: field.schema.parse(undefined) },
-      refusal: `${subject.noun} ${JSON.stringify(raw)} is malformed`,
-    };
-  if (!field.picker || roster === undefined || decoded.data === "all") return null;
-  const options = field.picker.options(roster);
-  const ids = Array.isArray(decoded.data) ? decoded.data : decoded.data ? [decoded.data] : [];
-  const refused = ids.filter((id) => !options.some((option) => option.id === id));
-  if (!refused.length) return null;
-  const kept = ids.filter((id) => !refused.includes(id));
-  return {
-    patch: {
-      [subject.field]:
-        field.cardinality === "many" ? kept : (kept[0] ?? field.schema.parse(undefined)),
-    },
-    refusal:
-      subject.keyKind === "UniqueId"
-        ? `Dropped ${refused.length} ${subject.noun} link${refused.length === 1 ? "" : "s"} not in this model`
-        : `${subject.noun} ${refused.join(", ")} not in this model`,
-  };
 }
 
 /** What a pane body may do to the subject: open, close and add, through the one subject field the

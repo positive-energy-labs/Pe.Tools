@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vite-plus/test";
 import { size, fromRevit } from "../../../../examples/pods/hydronic/pages/sizing/size.mjs";
 
-// Execute the shipped Page's actual module and click its Apply handler. The tiny kit records
+// Execute the shipped Page's actual module and press its Apply handler. The tiny UI stub records
 // its element tree; this proves handler behavior, not a browser's layout.
 // ADR 0060: a page knows its document by key; a reopen of the same document keeps its binding.
 const oldFence = { incarnationId: "revit", openId: "first", keyEpoch: 0 };
@@ -56,18 +56,20 @@ test.each([
     },
   };
   const pe = {
-    kitReady: Promise.resolve(),
-    kit: {
+    uiReady: Promise.resolve(),
+    ui: {
       h,
       createRoot: () => ({
         render: (next: any) => {
           tree = next;
         },
       }),
-      React: { Fragment: "fragment" },
+      Fragment: "fragment",
       Button: "button",
       Input: "input",
       Code: "code",
+      ArtifactFrame: "figure",
+      HintHost: "hints",
     },
     target: async () => target,
     documentAct: async () => ({ key: target.key, fence }),
@@ -91,10 +93,10 @@ test.each([
       ? []
       : [node, ...(node.children ?? []).flat(Infinity).flatMap(nodes)];
   const apply = nodes(tree).find(
-    (node) => node.type === "button" && node.children.includes("Apply chosen diameters"),
+    (node) => node.type === "button" && node.props?.label === "Apply chosen diameters",
   );
   expect(apply).toBeTruthy();
-  await apply.props.onClick();
+  await apply.props.onPress();
   expect(pe.diff).not.toHaveBeenCalled();
   expect(JSON.stringify(tree)).toContain("The document changed. Read again before applying.");
 });

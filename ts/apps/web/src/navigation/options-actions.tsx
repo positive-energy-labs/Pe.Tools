@@ -1,42 +1,22 @@
-import { Gauge, MessageCircle } from "lucide-react";
-import { Button } from "@pe/kit/lang/button";
-import { HotkeyCommand } from "../components/lang/hotkey-command";
+import { MessageCircle } from "lucide-react";
+import { Key } from "@pe/ui/teach";
+import { Button } from "@pe/ui/write";
 import { startFeedback } from "../components/feedback-picker";
-import { RouteControlsOutlet, useRouteControlPresence } from "./route-controls";
+import { glyph } from "#/frame/desk/desk";
 
-/** Commands retain their real callbacks and never become persisted options. */
-export function SettingsActions({ close }: { close?: () => void }) {
-  const inspector = useRouteControlPresence("inspector");
-  const feedback = () => {
-    close?.();
-    startFeedback();
-  };
+/** Feedback from Settings; its chord is bound once, in `useWindowChrome`. */
+export function SettingsActions() {
   return (
-    <div className="flex flex-col gap-1" aria-label="Settings commands">
-      <RouteControlsOutlet slot="inspector" />
-      {!inspector && (
-        <span>
-          <Button
-            kind="quiet"
-            label="Inspector"
-            icon={Gauge}
-            refusal="This page exposes no route inspector"
-          >
-            Inspector
-          </Button>
-        </span>
-      )}
-      <span>
-        <HotkeyCommand
-          bind={false}
-          label="Feedback"
-          word="Feedback"
-          face="full"
-          hotkey={{ key: ".", mod: true, shift: true }}
-          icon={MessageCircle}
-          invoke={feedback}
-        />
-      </span>
-    </div>
+    <span>
+      <Button
+        kind="quiet"
+        label="Feedback"
+        icon={glyph(MessageCircle)}
+        aria-keyshortcuts="Control+Shift+."
+        onPress={startFeedback}
+      >
+        Feedback <Key chord="Mod+Shift+." />
+      </Button>
+    </span>
   );
 }

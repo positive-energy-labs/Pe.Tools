@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react";
-import { FactChip } from "@pe/kit/lang/chip";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Button } from "@pe/kit/lang/button";
-import { Code, stringify } from "@pe/kit/lang/code";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Code, seedText, stringify } from "@pe/ui/editor";
+import { ArtifactFrame } from "@pe/ui/pane";
+import { Button, Chip, Empty, OutcomeLine } from "@pe/ui/write";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { documentKeySchema, type ExecutionTarget } from "@pe/agent-contracts";
 import { z } from "zod";
 import { submitCommand, useCommand } from "#/work/use-command";
-import { OpForm, requestOf, seedJson } from "./form";
+import { OpForm, requestOf } from "./form";
 import { isMutation, type HostOperationCatalogEntry } from "./manifest";
 import { outputRenderers } from "./renderers";
 
@@ -47,7 +45,7 @@ export function Operation({
   useEffect(() => {
     if (selected)
       setText(
-        seedJson(
+        seedText(
           selected.requestSchemaJson,
           selected.requestExamples?.[0]?.json ?? selected.safeDefaultRequestJson ?? undefined,
         ),
@@ -55,41 +53,37 @@ export function Operation({
     setValue(null);
   }, [selected?.key]);
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-256 flex-col gap-4">
       {/* The band holds the op chooser (OpsRoute); this pane draws no second one. */}
       {note ? <p role="status">{note}</p> : null}
       {selected ? (
         <section className="flex flex-col gap-4">
           <header>
             <div className="flex flex-wrap items-center gap-2">
-              <h1>{selected.displayName ?? selected.key}</h1>
-              <FactChip
+              <h1 className="text-head">{selected.displayName ?? selected.key}</h1>
+              <Chip
                 tone={isMutation(selected) ? "caution" : undefined}
-                title={isMutation(selected) ? "changes external state" : "read-only"}
+                hint={isMutation(selected) ? "changes external state" : "read-only"}
               >
                 {selected.effect}
-              </FactChip>
-              <FactChip title="host-declared cost tier">
-                {selected.costTier ?? "unknown cost"}
-              </FactChip>
+              </Chip>
+              <Chip hint="host-declared cost tier">{selected.costTier ?? "unknown cost"}</Chip>
             </div>
-            <p>{selected.key}</p>
-            <p className="max-w-2xl">{selected.description}</p>
+            <p className="font-mono text-ink-2">{selected.key}</p>
+            <p className="max-w-168">{selected.description}</p>
           </header>
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <h2>Request</h2>
+              <h2 className="text-title">Request</h2>
               <span className="flex gap-1">
                 {(selected.requestExamples ?? []).map((example) => (
                   <Button
                     kind="quiet"
                     key={example.name}
                     label={example.name}
-                    reason={example.description}
-                    onClick={() => setText(seedJson(selected.requestSchemaJson, example.json))}
-                  >
-                    {example.name}
-                  </Button>
+                    hint={example.description ?? undefined}
+                    onPress={() => setText(seedText(selected.requestSchemaJson, example.json))}
+                  />
                 ))}
               </span>
             </div>
@@ -100,45 +94,51 @@ export function Operation({
               target={target}
             />
           </section>
-          <Button
-            label="Run operation read"
-            refusal={
-              isMutation(selected)
-                ? "Use a semantic command with Plan and Apply for mutations"
-                : refusal
-            }
-            busy={read.pending}
-            onClick={() =>
-              void Promise.resolve()
-                // `requestOf` is the request's only parser: text that is not JSON is refused here.
-                .then(() =>
-                  read.run({ key: "ops.read" }, target, { op: selected, request: requestOf(text) }),
-                )
-                .then((outcome) => {
-                  if (outcome.kind !== "done")
-                    throw Error(
-                      outcome.kind === "failed"
-                        ? outcome.error
-                        : outcome.kind === "held"
-                          ? outcome.notice
-                          : "This tab stopped waiting for the read",
-                    );
-                  setValue(readValue.parse(outcome.result));
-                  setFailure(null);
-                  onRan();
-                })
-                .catch((error) =>
-                  setFailure(error instanceof Error ? error.message : String(error)),
-                )
-            }
-          >
-            Run read
-          </Button>
-          {failure && <OutcomeLine kind="refused" label="Read refused" says={failure} />}
+          {/* The outcome shares the button's row, so a landing refusal moves nothing below it. */}
+          <div className="flex min-h-row items-center gap-2">
+            <Button
+              label="Run operation read"
+              refusal={
+                isMutation(selected)
+                  ? "Use a semantic command with Plan and Apply for mutations"
+                  : refusal
+              }
+              busy={read.pending}
+              onPress={() =>
+                void Promise.resolve()
+                  // `requestOf` is the request's only parser: text that is not JSON is refused here.
+                  .then(() =>
+                    read.run({ key: "ops.read" }, target, {
+                      op: selected,
+                      request: requestOf(text),
+                    }),
+                  )
+                  .then((outcome) => {
+                    if (outcome.kind !== "done")
+                      throw Error(
+                        outcome.kind === "failed"
+                          ? outcome.error
+                          : outcome.kind === "held"
+                            ? outcome.notice
+                            : "This tab stopped waiting for the read",
+                      );
+                    setValue(readValue.parse(outcome.result));
+                    setFailure(null);
+                    onRan();
+                  })
+                  .catch((error) =>
+                    setFailure(error instanceof Error ? error.message : String(error)),
+                  )
+              }
+            >
+              Run read
+            </Button>
+            {failure && <OutcomeLine kind="refused" text={`Read refused: ${failure}`} />}
+          </div>
           {value ? (
             <section className="flex flex-col gap-2">
-              <h2>
-                Result <span className="t-small face-mono text-ink-2">{value.elapsedMs}ms</span>
+              <h2 className="text-title">
+                Result <span className="font-mono text-ink-2">{value.elapsedMs}ms</span>
               </h2>
               {Output ? (
                 <NativeObservationScope
@@ -154,18 +154,17 @@ export function Operation({
               ) : null}
               <details open={!Output}>
                 <summary className="cursor-pointer">raw response</summary>
-                <Code code={stringify(value.value)} lang="json" />
+                <ArtifactFrame>
+                  <Code code={stringify(value.value)} lang="json" title="response" />
+                </ArtifactFrame>
               </details>
             </section>
           ) : null}
         </section>
       ) : (
-        <EmptyState
-          story="scope"
-          exit="choose an operation in the head; a session lists its Revit ops"
-        >
+        <Empty story="scope" exit="choose an operation in the head; a session lists its Revit ops">
           no operation selected
-        </EmptyState>
+        </Empty>
       )}
     </div>
   );

@@ -7,7 +7,7 @@
 import { systemScope } from "@pe/ducts-domain/system-scope";
 import { espWord } from "@pe/agent-contracts/slots";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import type { SubjectKey } from "@pe/kit/lang/attention";
+import type { SubjectKey } from "@pe/web-kernel/attention";
 import { useRef } from "react";
 import { CalcPicture } from "./calc/picture.tsx";
 import type { PictureOverlayProps } from "@pe/web-kernel/scene/picture/content";

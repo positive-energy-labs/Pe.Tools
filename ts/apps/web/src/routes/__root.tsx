@@ -3,10 +3,8 @@ import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/open-controls";
 import { ShellNavigationProvider } from "../frame/navigation";
 import { useEffect, useState } from "react";
-import { WorkOwner } from "@pe/kit/lang/pane";
-import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
-import { referenceTeaching } from "#/route/teaching";
-import { PaneFaultProvider } from "@pe/kit/lang/pane";
+import { FaultReport } from "@pe/ui/pane";
+import { themeBoot } from "@pe/ui/ground";
 import { reportFault } from "#/host/diagnostics";
 import {
   HeadContent,
@@ -23,13 +21,10 @@ import { appAtomRegistry } from "#/state/atom-registry";
 import { AppUtilities } from "../route/app-chrome";
 import { LoadingContext } from "#/route/loading-context";
 import { NoticeShell } from "#/machine/notice-shell";
-import { RouteControlsProvider } from "#/navigation/route-controls";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
-import { SettingsProvider } from "../navigation/options";
 import { appRouteByPath } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
-
-import { TooltipProvider } from "@pe/kit/lang/tooltip";
+import { Button } from "@pe/ui/write";
+import { HintHost } from "@pe/ui/overlay";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
 import { R4Frame } from "#/frame/r4";
@@ -69,9 +64,6 @@ const isT3Path = (pathname: string) => pathname === "/_t3" || pathname.startsWit
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
 interface MyRouterContext {}
-
-// The Revit pane ignores the saved theme and follows Revit; same check as followsRevit in @pe/kit/theme.
-const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URL(document.URL).searchParams.has('shell')?'auto':window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
   validateSearch: (
@@ -123,14 +115,10 @@ export function RootComponent() {
   return (
     <>
       <ShellNavigationProvider>
-        <RouteControlsProvider>
-          <SettingsProvider>
-            <R4Frame renderRoute={renderSurfaceRoute}>
-              <SurfaceOutlet />
-            </R4Frame>
-            <ElementMenu />
-          </SettingsProvider>
-        </RouteControlsProvider>
+        <R4Frame renderRoute={renderSurfaceRoute}>
+          <SurfaceOutlet />
+        </R4Frame>
+        <ElementMenu />
       </ShellNavigationProvider>
     </>
   );
@@ -143,31 +131,24 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const pathnameNow = useRouterState({ select: (state) => state.location.pathname });
   const scope = useRouteActivity();
   const pathname = scope?.pathname ?? pathnameNow;
+  // The route's work registers with the tools `Pane` around it (pane B21); this column only lays out.
   if (surfaceMountsPath(host.surface, pathname))
-    return (
-      <TeachPage value={pathname}>
-        {/* The route's work owner: a flex column, so a route root that fills by `flex-1` still fills. */}
-        <WorkOwner owner="surface" className="flex size-full min-h-0 min-w-0 flex-col">
-          {children ?? <Outlet />}
-        </WorkOwner>
-      </TeachPage>
-    );
+    return <div className="flex size-full min-h-0 min-w-0 flex-col">{children ?? <Outlet />}</div>;
   return (
     <div className="flex flex-col gap-3 p-3">
       <p>{appRouteByPath(pathname)?.label ?? "This tool"} opens in a full window.</p>
       <Button
         kind="quiet"
         label="Open in full window"
-        onClick={() => host.openFullWindow(browserAddress().href)}
-      >
-        Open in full window
-      </Button>
+        onPress={() => host.openFullWindow(browserAddress().href)}
+      />
     </div>
   );
 }
 
+const report = (error: unknown) => reportFault({ code: "pane.failed" }, error);
+
 function RootDocument({ children }: { children: React.ReactNode }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
     setHydrated(true);
@@ -183,39 +164,32 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-pe data-pe-app suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <HeadContent />
       </head>
       <body>
         <script dangerouslySetInnerHTML={{ __html: startupWatch }} />
         <RegistryContext.Provider value={appAtomRegistry}>
-          <PaneFaultProvider onFault={(error) => reportFault({ code: "pane.failed" }, error)}>
+          <FaultReport value={report}>
             <ElementActionSubmission value={submitAction}>
-              <WorkOwner owner="root" className="contents">
-                {/* The app draws in the browser only. The prerendered page is its loading shell, the
-                    same for every address (it is prerendered once), which the startup watch
-                    reports into. */}
-                {!hydrated ? (
-                  <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
-                ) : bare ? (
-                  <TooltipProvider>{children}</TooltipProvider>
-                ) : (
-                  <SurfaceHostProvider>
-                    <OpenControlsFactory value={OpenControls}>
-                      <TooltipProvider>
-                        <TeachTarget value={pathname}>
-                          <TeachReference value={referenceTeaching(pathname)}>
-                            {children}
-                            <AppUtilities />
-                          </TeachReference>
-                        </TeachTarget>
-                      </TooltipProvider>
-                    </OpenControlsFactory>
-                  </SurfaceHostProvider>
-                )}
-              </WorkOwner>
+              {/* The app draws in the browser only. The prerendered page is its loading shell, the
+              same for every address (it is prerendered once), which the startup watch reports into. */}
+              {!hydrated ? (
+                <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
+              ) : bare ? (
+                children
+              ) : (
+                <SurfaceHostProvider>
+                  <OpenControlsFactory value={OpenControls}>
+                    {children}
+                    <AppUtilities />
+                  </OpenControlsFactory>
+                </SurfaceHostProvider>
+              )}
+              {/* @pe/ui's one hover controller. */}
+              {hydrated && <HintHost />}
             </ElementActionSubmission>
-          </PaneFaultProvider>
+          </FaultReport>
         </RegistryContext.Provider>
         {KnobsFloater && (
           <Suspense fallback={null}>

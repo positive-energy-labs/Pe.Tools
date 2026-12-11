@@ -26,6 +26,14 @@ import { suggestRoster } from "@pe/ducts-domain/roster";
 import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { healPlan } from "@pe/ducts-domain/heal";
 
+// Virtual rows measure their scroller; jsdom has no layout.
+Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.hasAttribute("data-scroll") ? 2000 : 0;
+  },
+});
+
 /** Two discharge grilles, one shared intake louver. Typed tee drop isolates projection behavior. */
 function example(shared = false) {
   const c = (index: number, to: [number, number], classification?: string) =>

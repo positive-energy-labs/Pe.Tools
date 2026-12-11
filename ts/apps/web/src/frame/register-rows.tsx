@@ -1,10 +1,9 @@
 import { useAddressVisit, type Visit } from "#/route/url";
 import type { RegisterRow } from "@pe/agent-contracts";
+import { useState } from "react";
 import { Copy } from "lucide-react";
-import { Button } from "@pe/kit/lang/button";
-import { RunMark } from "@pe/kit/lang/outcome";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { useCopy } from "@pe/kit/lib/utils";
+import { Button, Empty } from "@pe/ui/write";
+import { glyph } from "./desk/desk";
 import { type currentRegister, isUnseen, markSeen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { useDeskDoor } from "./desk";
@@ -28,8 +27,12 @@ export function useOpenRegisterRow(afterOpen?: () => void) {
 export function RowState({ row, unread }: { row: RegisterRow; unread: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
-      {unread ? <RunMark state="unread" /> : null}
-      <span className="t-small face-mono truncate">{row.verb}</span>
+      {unread ? (
+        <span data-tone="done" role="img" aria-label="Finished, not yet read">
+          ●
+        </span>
+      ) : null}
+      <span className="text-small font-mono truncate">{row.verb}</span>
     </span>
   );
 }
@@ -44,12 +47,12 @@ export function RegisterRows({
   afterOpen?: () => void;
 }) {
   const open = useOpenRegisterRow(afterOpen);
-  const { copied, copy } = useCopy();
+  const [copied, setCopied] = useState<string | null>(null);
   if (!register)
     return (
-      <EmptyState story="scope" exit="wait for the host">
+      <Empty story="scope" exit="wait for the host">
         Reading the Register…
-      </EmptyState>
+      </Empty>
     );
   return groupedRuns(register).map(({ group, name, rows }) => (
     <section key={group} data-tt-group="" aria-label={name}>
@@ -66,9 +69,9 @@ export function RegisterRows({
             <Button
               kind="quiet"
               label={runTitle(row)}
-              reason={row.detail}
+              hint={row.detail ?? undefined}
               refusal={row.refusal}
-              onClick={() => open(row)}
+              onPress={() => open(row)}
             >
               <span className="min-w-0 truncate">{runTitle(row)}</span>
             </Button>
@@ -83,9 +86,12 @@ export function RegisterRows({
               {raw && (
                 <Button
                   kind="quiet"
-                  icon={Copy}
-                  label={copied ? "Copied the details" : "Copy the details"}
-                  onClick={() => void copy(raw)}
+                  icon={glyph(Copy)}
+                  iconOnly
+                  label={copied === row.key ? "Copied the details" : "Copy the details"}
+                  onPress={() =>
+                    void navigator.clipboard.writeText(raw).then(() => setCopied(row.key))
+                  }
                 />
               )}
             </span>

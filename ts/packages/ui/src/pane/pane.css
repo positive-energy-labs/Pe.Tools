@@ -1,0 +1,36 @@
+/* pane/: what Tailwind utilities cannot say. Planes, fills and the control ring are ground's. */
+:root {
+  --rail-h: 40px; /* control plus gutter (COHESION 7) */
+}
+/* The drag preview: not inherited, so no descendant restyles while the seam moves (L91). */
+@property --drag {
+  syntax: "*";
+  inherits: false;
+}
+/* The active pane marks its scope in the gutter, stronger with help open (B20). */
+.pe-pane:focus-within {
+  outline: 1px solid var(--line-2);
+  outline-offset: calc(var(--spacing-gutter) / 2);
+}
+:root[data-help] .pe-pane:focus-within {
+  outline-color: var(--ink);
+}
+/* Busy sweeps the owner's top edge, drawn by the outermost busy owner only (B21). */
+[data-working]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  block-size: 2px;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, var(--ink-2), transparent) -70% 0 / 40% 100%
+    no-repeat;
+  animation: pe-sweep 1.2s linear infinite;
+}
+[data-working] [data-working]::before {
+  display: none;
+}
+@keyframes pe-sweep {
+  to {
+    background-position-x: 170%;
+  }
+}

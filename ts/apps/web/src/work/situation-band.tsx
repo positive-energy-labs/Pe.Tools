@@ -1,12 +1,13 @@
 /**
- * ADR 0027 rule 3: the Situation is one line. The route's name and context lead, one primary verb
- * stands framed, the rest wait in an overflow, and the Timeline closes the line.
+ * ADR 0027 rule 3: the Situation is one row. The route's context leads, one primary verb stands
+ * framed (the rest one press away), the status line follows, and the Timeline closes the row. The row is a
+ * grid of tracks no press resizes, so an outcome landing in a verb's slot moves nothing (S3).
  */
-import { useSyncExternalStore, type ReactNode } from "react";
-import { MoreHorizontal, Redo2, Undo2 } from "lucide-react";
-import type { ActionStatus, WorkTimeline } from "@pe/agent-contracts";
-import { Button, ButtonOutcome } from "@pe/kit/lang/button";
-import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
+import type { ReactNode } from "react";
+import { Redo2, Undo2 } from "lucide-react";
+import type { WorkTimeline } from "@pe/agent-contracts";
+import { Popover } from "@pe/ui/overlay";
+import { Button } from "@pe/ui/write";
 import "./situation-band.css";
 
 export function SituationBand({
@@ -21,96 +22,84 @@ export function SituationBand({
   context: ReactNode;
   /** Declared order is the ranking: the first is the primary verb, the rest overflow. */
   verbs: readonly ReactNode[];
-  /** Conflict, unaccepted edit, Stop and refusals: they interrupt, so they never overflow. */
+  /** Conflict, refusals and readiness: they interrupt, so they never overflow. */
   alerts: ReactNode;
   timeline?: ReactNode;
 }) {
   const [primary, ...rest] = verbs;
   return (
-    <section aria-label={label} data-slot="situation-band" data-surface="page">
-      <span data-slot="situation-context">{context}</span>
-      <span data-slot="situation-alerts">{alerts}</span>
-      <span data-slot="situation-verbs">
-        {primary}
-        {rest.length > 0 && (
-          <Popover>
-            <PopoverTrigger aria-label={`${rest.length} more verbs`} data-slot="situation-more">
-              <MoreHorizontal aria-hidden className="size-4" />
-              {rest.length}
-            </PopoverTrigger>
-            <SubjectPopoverContent aria-label="More verbs">
-              <span data-slot="situation-overflow">{rest}</span>
-            </SubjectPopoverContent>
-          </Popover>
-        )}
-      </span>
-      {timeline}
+    <section aria-label={label} data-slot="situation-band" className="pe-band">
+      <div className="pe-band-row">
+        <span className="flex min-w-0 items-center gap-2 overflow-hidden text-ink-2">
+          {context}
+        </span>
+        {/* A named verb goes last: its outcome slot takes the rest of this track. */}
+        <span className="flex min-w-0 items-center gap-1">
+          {rest.length > 0 && (
+            <Popover
+              label="More verbs"
+              trigger={(t) => <Button {...t} kind="quiet" label={`${rest.length} more verbs`} />}
+            >
+              <div className="grid gap-1 p-1">{rest}</div>
+            </Popover>
+          )}
+          {primary}
+        </span>
+        <span className="flex min-w-0 items-center">{alerts}</span>
+        {timeline}
+      </div>
     </section>
   );
 }
 
-interface PendingEditRow {
-  readonly id: string;
-  readonly label: string;
-  readonly reason?: string | null;
-  readonly status: string;
-  readonly input: unknown;
-}
-
-type CommandStatusFrame =
-  | { readonly kind: "ready"; readonly receipts: { readonly rows: readonly ActionStatus[] } }
-  | { readonly kind: "receipt"; readonly receipt: ActionStatus }
-  | { readonly kind: string };
-
+/** What the band's step controls read; the route's `useWorkTimeline` owns it. */
 export interface TimelineOwner {
-  subscribe(listener: () => void): () => void;
-  revision(): number;
-  stepTimeline(direction: "undo" | "redo"): Promise<{ message: string } | null>;
-  timelineRefusal(): string | null;
-  pendingEdits(): readonly PendingEditRow[];
-  discardIntent(id: string): void;
-  commandStatuses(): {
-    subscribe(deliver: (frame: CommandStatusFrame) => void, end: () => void): () => void;
-  } | null;
-  reviewProblem(id: string): string | null;
-  stopCommand(id: string): Promise<unknown>;
   timeline(): Pick<WorkTimeline, "undo" | "redo" | "refusal"> | null;
+  timelineRefusal(): string | null;
+  stepTimeline(direction: "undo" | "redo"): Promise<{ message: string } | null>;
 }
 
+const said = { undo: "undone", redo: "redone" } as const;
+
+/**
+ * Undo and redo as the write family's reserved commands (`--pe.work.undo|redo`), so a key, a press
+ * and Pea share one busy and one outcome that the line can read. Their slots stack after both.
+ */
 export function TimelineButtons({ owner }: { owner: TimelineOwner }) {
-  useSyncExternalStore(owner.subscribe, owner.revision, owner.revision);
   const timeline = owner.timeline();
   return (
-    <>
+    <span className="pe-steps">
       {(["undo", "redo"] as const).map((direction) => {
-        const message = owner.reviewProblem(`work.${direction}`);
+        const step = timeline?.[direction];
+        const verb = direction === "undo" ? "Undo" : "Redo";
         return (
-          <ButtonOutcome.Provider
+          <Button
             key={direction}
-            value={message ? { kind: "refused", label: message } : null}
-          >
-            <Button
-              kind="quiet"
-              icon={direction === "undo" ? Undo2 : Redo2}
-              label={
-                timeline?.[direction]
-                  ? `${direction === "undo" ? "Undo" : "Redo"} ${timeline[direction]!.label}`
-                  : direction === "undo"
-                    ? "Undo"
-                    : "Redo"
-              }
-              refusal={
-                owner.timelineRefusal() ??
-                timeline?.refusal[direction] ??
-                (timeline?.[direction] ? null : `Nothing to ${direction}`)
-              }
-              onPress={async () => {
-                await owner.stepTimeline(direction);
-              }}
-            />
-          </ButtonOutcome.Provider>
+            name={`--pe.work.${direction}`}
+            kind="quiet"
+            iconOnly
+            icon={
+              direction === "undo" ? (
+                <Undo2 aria-hidden size={16} />
+              ) : (
+                <Redo2 aria-hidden size={16} />
+              )
+            }
+            label={step ? `${verb} ${step.label}` : verb}
+            refusal={
+              owner.timelineRefusal() ??
+              timeline?.refusal[direction] ??
+              (step ? null : `Nothing to ${direction}`)
+            }
+            act={async () => {
+              const problem = await owner.stepTimeline(direction);
+              return problem
+                ? { kind: "refused", text: problem.message }
+                : { kind: "ok", text: said[direction] };
+            }}
+          />
         );
       })}
-    </>
+    </span>
   );
 }

@@ -1,9 +1,8 @@
 import type { RevitDetailParameterLinks, RevitDetailSheets } from "@pe/host-contracts/generated";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance, Section } from "@pe/kit/lang/section";
-import { FactChip } from "@pe/kit/lang/chip";
-import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
-import { SheetCanvas, issueLine } from "./schedules";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Chip, Empty } from "@pe/ui/write";
+import { Issues, type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
+import { SheetCanvas } from "./schedules";
 
 export function SheetsView({ data }: OpViewProps) {
   const rec = asRecord(data);
@@ -11,9 +10,9 @@ export function SheetsView({ data }: OpViewProps) {
   const res = rec as unknown as RevitDetailSheets.Res.Response;
   if (res.sheets.length === 0)
     return (
-      <EmptyState story="filter" exit="widen the sheet reference query">
+      <Empty story="filter" exit="widen the sheet reference query">
         no sheets resolved
-      </EmptyState>
+      </Empty>
     );
 
   return (
@@ -27,11 +26,11 @@ export function SheetsView({ data }: OpViewProps) {
             label={`${s.sheetNumber} — ${s.sheetName}`}
             aside={
               <>
-                <FactChip title="viewports placed on the sheet">{s.viewportCount} views</FactChip>
-                <FactChip title="schedule instances placed on the sheet">
+                <Chip hint="viewports placed on the sheet">{s.viewportCount} views</Chip>
+                <Chip hint="schedule instances placed on the sheet">
                   {s.scheduleInstanceCount} schedules
-                </FactChip>
-                <FactChip title="text notes on the sheet">{s.textNoteCount} notes</FactChip>
+                </Chip>
+                <Chip hint="text notes on the sheet">{s.textNoteCount} notes</Chip>
               </>
             }
           >
@@ -39,9 +38,9 @@ export function SheetsView({ data }: OpViewProps) {
             {unplaced.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {unplaced.map((a, i) => (
-                  <FactChip key={i} title={`${a.kind} — no bounding box in response`}>
+                  <Chip key={i} hint={`${a.kind} — no bounding box in response`}>
                     {a.label}
-                  </FactChip>
+                  </Chip>
                 ))}
               </div>
             )}
@@ -50,15 +49,11 @@ export function SheetsView({ data }: OpViewProps) {
                 {unplaced.length} anchors carried no bounding box and are listed, not drawn
               </Provenance>
             )}
-            {entry.issues.map((issue, i) => (
-              <div key={i}>{issueLine(issue)}</div>
-            ))}
+            <Issues issues={entry.issues} />
           </Section>
         );
       })}
-      {res.issues.map((issue, i) => (
-        <div key={i}>{issueLine(issue)}</div>
-      ))}
+      <Issues issues={res.issues} />
       <Provenance>
         {res.page.returnedCount} of {res.page.totalCount} sheets
         {res.page.isTruncated ? " · truncated by budget" : ""} · anchor boxes in sheet coordinates

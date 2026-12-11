@@ -4,7 +4,9 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
  * E's picture content: what the ducts picture is of and what it marks, as parts for the kernel's
  * picture pane (`route/slots/picture`). Every picture behaviour (capture, camera, selection, hover,
  * readout and pane furniture) is the kernel's; this file mounts no picture.
- */ import type { Members, SubjectKey } from "@pe/kit/lang/attention";
+ */ import type { Members, SubjectKey } from "@pe/web-kernel/attention";
+// Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text scope yet.
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
 
@@ -22,10 +24,8 @@ import type { Neighbour } from "@pe/ducts-domain/neighbours";
 import { noRunBranches } from "@pe/duct-systems-domain/no-runs";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { scopeOf, systemScope } from "@pe/ducts-domain/system-scope";
-import { SubjectTextContext } from "@pe/kit/lang/attention";
-import { SubjectText } from "@pe/kit/lang/revit-target";
 import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { hint, Prose } from "./words.tsx";
 
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/duct-systems-domain/equivalent-length";
@@ -414,8 +414,7 @@ function Content({
         ) : null}
         {noRuns.has(readId) ? (
           <p>
-            No run:{" "}
-            <SubjectText text={noRunParts(noRuns.get(readId)!, snapshot)} revit={[readId]} />
+            No run: <Prose text={noRunParts(noRuns.get(readId)!, snapshot)} revit={[readId]} />
           </p>
         ) : null}
         {segFacts ? (
@@ -426,8 +425,8 @@ function Content({
           <p className="text-ink-2">element {nameOfId(readId) ?? readId} is not drawn here</p>
         )}
         <p data-pe-loss={readId}>
-          Pe loss <span className="face-mono">{fmt(index.loss.get(readId), 4)}</span> in-wg · from
-          fan <span className="face-mono">{fmtFt(cumulative.get(readId))}</span> eq ft
+          Pe loss <span className="font-mono">{fmt(index.loss.get(readId), 4)}</span> in-wg · from
+          fan <span className="font-mono">{fmtFt(cumulative.get(readId))}</span> eq ft
           {priced ? null : <span className="text-ink-2"> (unpriced: no ASHRAE tables read)</span>}
         </p>
         {sub?.legOf.get(readId) ? <p>on leg {sub.legOf.get(readId)!.name}</p> : null}
@@ -437,7 +436,7 @@ function Content({
   const summary =
     identity.system == null ? (
       <span className="truncate" data-e-census="">
-        <span className="face-mono">{identity.census.systems}</span> systems
+        <span className="font-mono">{identity.census.systems}</span> systems
         {identity.census.partial ? ` · ${identity.census.partial}` : null}
       </span>
     ) : (
@@ -477,23 +476,23 @@ function Content({
                 split={identity.breakdown.split}
                 scale={identity.breakdown.scale}
                 head={identity.breakdown.fans}
-                className="inline-flex! underline decoration-dotted decoration-line-2 underline-offset-2"
+                className="inline-flex underline decoration-dotted decoration-(--line-2) underline-offset-2"
               >
-                ESP <span className="face-mono">{fmt(solved.fan, 3)} in-wg</span>
+                ESP <span className="font-mono">{fmt(solved.fan, 3)} in-wg</span>
               </BarPopover>
             ) : (
               <>
-                ESP <span className="face-mono">{fmt(solved.fan, 3)} in-wg</span>
+                ESP <span className="font-mono">{fmt(solved.fan, 3)} in-wg</span>
               </>
             )}
             {solved.critical != null ? (
               <>
                 {" "}
-                · TEL <span className="face-mono">{fmtFt(solved.criticalTel)} ft</span> to{" "}
+                · TEL <span className="font-mono">{fmtFt(solved.criticalTel)} ft</span> to{" "}
                 {/* A name in text: the alias-click, which brings it into view. */}
                 <button
                   type="button"
-                  className="underline decoration-line-2 underline-offset-2"
+                  className="underline decoration-(--line-2) underline-offset-2"
                   onClick={() =>
                     subjects?.go ? subjects.go(solved.critical!) : pick(solved.critical!)
                   }
@@ -509,15 +508,13 @@ function Content({
   const idle =
     identity.system == null ? (
       <span className="truncate">
-        <span className="face-mono">{identity.census.priced}</span> priced ·{" "}
-        <span className="face-mono">{identity.census.fix}</span> need a fix
+        <span className="font-mono">{identity.census.priced}</span> priced ·{" "}
+        <span className="font-mono">{identity.census.fix}</span> need a fix
       </span>
     ) : (
-      <TooltipHint content={identity.system.sub}>
-        <span className="truncate text-ink-2" data-e-identity="">
-          {identity.system.sub}
-        </span>
-      </TooltipHint>
+      <span className="truncate text-ink-2" data-e-identity="" {...hint(identity.system.sub)}>
+        {identity.system.sub}
+      </span>
     );
   const marksOn = new Set<string>(on);
   const overlay = (frame: PictureOverlayFrame) => (

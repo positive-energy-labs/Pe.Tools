@@ -1,0 +1,9 @@
+/* The picture field is overlay's `field` container: its floaters fold by its size. */
+[data-picture-field] {
+  container: field / size;
+}
+/* Floaters sharing a corner stack in its dock. Relative, so each one's own corner inset (the
+   gutter) offsets it from the dock's edge instead of placing it over its neighbour. */
+[data-dock] > [data-docked] > div {
+  position: relative;
+}

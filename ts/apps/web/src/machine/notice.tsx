@@ -9,8 +9,8 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 
-import { Button } from "@pe/kit/lang/button";
-import { Row } from "@pe/kit/lang/list";
+import { Button } from "@pe/ui/write";
+import { glyph } from "#/frame/desk/desk";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 
@@ -19,7 +19,11 @@ import { peClient } from "#/host/pe-client";
 import { followNotices, type Due } from "./notice-follow";
 import { AutomaticUpdates } from "./update";
 
+// The WebView2 bridge's type is the app's (kit's `theme.ts` declared the same `chrome` until ADR 0069).
 declare global {
+  interface Window {
+    chrome?: PeBrowserChrome;
+  }
   interface PeBrowserChrome {
     webview?: NativeWebView & {
       postMessage(
@@ -145,32 +149,33 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
       ref={card}
       role="status"
       aria-label="notice"
-      className="fixed right-0 bottom-0 z-notice w-[min(420px,100vw)]"
+      className="fixed right-0 bottom-0 w-full max-w-105"
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
       onFocusCapture={() => setHeld(true)}
       onBlurCapture={() => setHeld(false)}
     >
       <div
-        data-surface="artifact"
-        className="hairline t-small flex max-h-96 flex-col gap-1.5 overflow-auto rounded-lg px-2 pt-1.5"
+        data-ground="artifact"
+        className="flex max-h-96 flex-col gap-1.5 overflow-auto rounded-(--radius) border border-line px-2 pt-1.5"
       >
-        <div data-row="" className="flex min-w-0 shrink-0 items-center gap-1">
-          <div className="min-w-0 grow">
-            <Row
-              role="button"
-              tabIndex={0}
+        <div className="flex min-w-0 shrink-0 items-center gap-1">
+          <span className="min-w-0 grow truncate">
+            <Button
+              kind="quiet"
               label={item.title}
-              title={item.href ? "open it in the app window" : "open the tray panel"}
-              onClick={open}
-              onKeyDown={(event) => event.key === "Enter" && open()}
+              hint={item.href ? "open it in the app window" : "open the tray panel"}
+              onPress={open}
             />
-          </div>
-          <span className="t-small face-mono text-ink-2">{`${at + 1}/${items.length}`}</span>
-          <Button kind="nav" direction="back" label="previous" onClick={() => step(-1)} />
-          <Button kind="nav" direction="forward" label="next" onClick={() => step(1)} />
+          </span>
+          <span className="font-mono text-ink-2">{`${at + 1}/${items.length}`}</span>
+          <Button kind="quiet" nav="back" iconOnly label="previous" onPress={() => step(-1)} />
+          <Button kind="quiet" nav="forward" iconOnly label="next" onPress={() => step(1)} />
           {/* A dismissed card stays unread in Activity. */}
-          <Button icon={X} label="dismiss" onClick={() => close({ type: "notice-hide" })} />
+          <Button
+            {...{ kind: "quiet", icon: glyph(X), iconOnly: true, label: "dismiss" }}
+            onPress={() => close({ type: "notice-hide" })}
+          />
         </div>
         <div className="min-h-0 overflow-auto">
           <FailureNote text={item.body} onDoor={door} />
@@ -181,7 +186,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
         {/* The drain: what is left of this item's hold. */}
         <div
           aria-hidden
-          className="boundary-t -mx-2 shrink-0"
+          className="-mx-2 shrink-0 border-t border-line-2"
           style={{ width: `${100 - (elapsed / NOTICE_DRAIN_MS) * 100}%` }}
         />
       </div>

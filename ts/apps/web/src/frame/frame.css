@@ -3,10 +3,10 @@
 .pe-frame-caption[data-overlay="true"] {
   margin-left: var(--frame-caption-x, env(titlebar-area-x, 0px));
   width: var(--frame-caption-width, env(titlebar-area-width, 100%));
-  height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
+  height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--spacing-row) + 0.5rem)));
 }
 .pe-frame-caption[data-overlay="true"] > * {
-  height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
+  height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--spacing-row) + 0.5rem)));
 }
 
 .pe-frame-caption[data-overlay="true"] {

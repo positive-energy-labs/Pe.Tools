@@ -1,0 +1,13 @@
+/* Motion lives in ground (COHESION 3); no rule here reads :popover-open as exit state. */
+
+/* Hints and hover cards (#8, #9): a sweep across hinted triggers opens the next at once. An open hint
+   marks the sweep, as in `HintHost` (lightningcss does not know `:interest-source`). */
+[interestfor] {
+  interest-delay: 350ms 200ms;
+}
+[interestfor][command="show-popover"] {
+  interest-delay: 500ms 200ms;
+}
+:root:has([popover="hint"]:popover-open) [interestfor]:not([command="show-popover"]) {
+  interest-delay-start: 0s;
+}

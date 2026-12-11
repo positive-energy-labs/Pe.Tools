@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
-import type { useElementAttention } from "@pe/web-kernel/attention";
-import { revitTarget } from "@pe/kit/lang/revit-target";
+import type { useElementAttention } from "@pe/web-kernel/scene/attention";
+import { revitTarget } from "@pe/web-kernel/revit/element-target";
 import { viewportCodec } from "@pe/agent-contracts";
 import type { NativeObservation } from "@pe/web-kernel/revit/observation";
 import type { LiveOrbit, OrbitGesture } from "#/scene/live-orbit";

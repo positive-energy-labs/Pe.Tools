@@ -5,7 +5,8 @@
  * The focused blocker is the page's `issue`, so a mark picked here focuses its row and a row's hover
  * lights its mark.
  */
-import { useElementAttention } from "@pe/web-kernel/attention";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
+import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import {
   layersOn,
   type PictureLayer,
@@ -17,7 +18,6 @@ import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import type { PicturePage } from "@pe/agent-contracts";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import type { Members, SubjectKey } from "@pe/kit/lang/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useMemo, type ReactNode, type RefObject } from "react";
@@ -378,7 +378,7 @@ export function CalcPicture({
   // With no fan open there is nothing to capture; say what to do instead of the network picture's words.
   if (!fan)
     return (
-      <p className="t-small p-3 text-ink-2" data-calc-picture="">
+      <p className="text-small p-3 text-ink-2" data-calc-picture="">
         Pick a fan in the Fans list, or choose one in its header, to draw its walk.
       </p>
     );
@@ -396,7 +396,7 @@ export function CalcPicture({
           <span className="text-ink-2">incomplete: no required ESP</span>
         ) : (
           <>
-            required ESP <span className="face-mono">{fmt(esp)} in-wg</span>
+            required ESP <span className="font-mono">{fmt(esp)} in-wg</span>
           </>
         )}{" "}
         · {blockers.length} blocker{blockers.length === 1 ? "" : "s"}
@@ -450,10 +450,10 @@ export function CalcPicture({
               <dt>
                 {path.side} {run ? "run" : "section"} {run?.critical ? "· critical" : ""}
               </dt>
-              <dd className="face-mono">
+              <dd className="font-mono">
                 {path.cfm ?? "missing"} cfm · {path.telFt.toFixed(1)} eq ft
               </dd>
-              <dd className="face-mono">
+              <dd className="font-mono">
                 {path.knownInWg.toFixed(4)} in-wg known ·{" "}
                 {run
                   ? run.complete
@@ -483,10 +483,10 @@ export function CalcPicture({
               .map((leg) => (
                 <dl key={leg.id} data-leg-facts={leg.id}>
                   <dt>Calc leg · {leg.flowSource ?? "flow source missing"}</dt>
-                  <dd className="face-mono">
+                  <dd className="font-mono">
                     {leg.flowCfm ?? "missing"} cfm · {leg.velocityFpm ?? "missing"} fpm
                   </dd>
-                  <dd className="face-mono">
+                  <dd className="font-mono">
                     {leg.lossInWg == null ? "missing" : leg.lossInWg.toFixed(4)} in-wg ·{" "}
                     {leg.lossSource.kind}: {leg.lossSource.ref}
                   </dd>

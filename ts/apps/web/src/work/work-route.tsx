@@ -1,10 +1,7 @@
-import { useContext, useMemo, type ReactNode } from "react";
+import { useContext, useRef, type ReactNode } from "react";
 import type { DocumentKey } from "@pe/agent-contracts";
-import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
-import { AttentionDocument } from "@pe/kit/lang/attention";
-import { OutcomeDetails } from "@pe/kit/lang/outcome";
-import { declaredTeaching, type TeachingLayout } from "@pe/kit/lang/teach";
-import { TeachReference } from "@pe/kit/lang/use-teach";
+import { AttentionDocument } from "@pe/web-kernel/attention";
+import { OutcomeLine, press, useKeys } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { SubjectDoor, type AdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { RouteBand } from "#/navigation/route-controls";
@@ -13,16 +10,13 @@ import { HistoryControls, ShellTimelineBand } from "./shell-timeline";
 
 /**
  * Shared chrome shell for every plain migrated Work route (ADR 0067, Contract 3).
- * Renders inside `R4Frame` using plain `<PaneSplit>` children (ZERO `GraphLayoutView`,
- * ZERO `TypedMount`, ZERO `TypedShell`), wiring:
- * - `SituationBand` (revision `r{N}`, status/alerts, route verbs, shared undo/redo + timeline)
- * - `Mod+Z` / `Mod+Shift+Z` / `Mod+Y` undo/redo hotkeys
- * - `declaredTeaching(layout)` for `Alt+/` Tutorial
+ * Renders inside `R4Frame` around the route's panes, wiring:
+ * - `SituationBand` (revision `r{N}`, the status line, route verbs, shared undo/redo + timeline)
+ * - `Mod+Z` / `Mod+Shift+Z` / `Mod+Y` press the band's named undo/redo, scoped to the shown route
  * - `AttentionDocument` and optional `SubjectDoor` for One Find & sentence line
  */
 export function WorkRoute({
   route,
-  teaching,
   documentKey,
   revision,
   context,
@@ -34,7 +28,6 @@ export function WorkRoute({
   children,
 }: {
   readonly route: string;
-  readonly teaching: TeachingLayout;
   readonly documentKey: DocumentKey | null;
   readonly revision?: number;
   readonly context?: ReactNode;
@@ -51,7 +44,18 @@ export function WorkRoute({
   readonly children: ReactNode;
 }) {
   const visible = useContext(RouteVisibility);
-  const reference = useMemo(() => declaredTeaching(teaching), [teaching]);
+  const scope = useRef<HTMLDivElement>(null);
+  // The key presses the band's command, so it shows the same busy and outcome as the button.
+  const step = (direction: "undo" | "redo") => () => void press(`--pe.work.${direction}`, "human");
+  useKeys(
+    [
+      { chord: "Mod+Z", label: "undo", run: step("undo") },
+      { chord: "Mod+Shift+Z", label: "redo", run: step("redo") },
+      { chord: "Mod+Y", label: "redo", run: step("redo") },
+    ],
+    scope,
+    { enabled: visible && !!timeline },
+  );
   const doc = documentKey ?? `${route}:unbound`;
   const timelineNode =
     visible && timeline ? (
@@ -63,74 +67,52 @@ export function WorkRoute({
           recorded={recorded}
         />
       ) : (
-        <>
+        <span className="flex items-center gap-1 justify-self-end">
+          <HistoryControls recorded={recorded} />
           <TimelineButtons owner={timeline} />
-          <HistoryControls owner={timeline} document={null} recorded={recorded} />
-        </>
+        </span>
       )
     ) : null;
 
   const content = (
     <AttentionDocument value={doc}>
-      <TeachReference value={reference}>
-        <KeyScopeHost
-          id={`route:${route}`}
-          hidden={!visible}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          {timeline ? (
-            <ScopeKeys
-              keys={actionScopeKeys(
-                (["undo", "redo"] as const).map((direction) => ({
-                  id: `work.${direction}`,
-                  label: direction,
-                  bindings: direction === "undo" ? ["Mod+Z"] : ["Mod+Shift+Z", "Mod+Y"],
-                  options: { ignoreInputs: true },
-                  invoke: () => {
-                    if (visible) void timeline.stepTimeline(direction);
-                  },
-                })),
-              )}
-            />
-          ) : null}
-          {!status?.says && (
-            <span
-              hidden
-              aria-label="Route readiness"
-              data-readiness={status?.readiness ?? "ready"}
-            />
-          )}
-          <RouteBand route={route}>
-            <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
-              <SituationBand
-                context={
-                  <>
-                    {context}
-                    {revision !== undefined ? <span>{`r${revision}`}</span> : null}
-                  </>
-                }
-                alerts={
-                  status?.says ? (
-                    <div className="min-w-0 whitespace-normal wrap-anywhere">
-                      <span
-                        role={status.blocked ? "alert" : "status"}
-                        aria-label="Route readiness"
-                        data-readiness={status.readiness ?? (status.blocked ? "blocked" : "ready")}
-                      >
-                        {status.says}
-                      </span>
-                      <OutcomeDetails detail={status.detail ?? null} />
-                    </div>
-                  ) : null
-                }
-                verbs={verbs}
-                timeline={timelineNode}
-              />
-            </div>
-          </RouteBand>
-          <div className="flex size-full min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-        </KeyScopeHost>
-      </TeachReference>
+      <div ref={scope} className="flex min-h-0 flex-1 flex-col">
+        {!status?.says && (
+          <span hidden aria-label="Route readiness" data-readiness={status?.readiness ?? "ready"} />
+        )}
+        <RouteBand>
+          <SituationBand
+            context={
+              <>
+                {/* A Work route reserves its revision before the Work arrives, so no track moves;
+                    it leads, so a long context is what the band cuts. */}
+                {revision !== undefined || timeline ? (
+                  <span data-revision>{revision === undefined ? "" : `r${revision}`}</span>
+                ) : null}
+                {context}
+              </>
+            }
+            alerts={
+              status?.says ? (
+                <span
+                  aria-label="Route readiness"
+                  data-readiness={status.readiness ?? (status.blocked ? "blocked" : "ready")}
+                  className="flex min-w-0 flex-1"
+                >
+                  <OutcomeLine
+                    kind={status.blocked ? "error" : "advisory"}
+                    text={status.says}
+                    detail={status.detail ?? undefined}
+                  />
+                </span>
+              ) : null
+            }
+            verbs={verbs}
+            timeline={timelineNode}
+          />
+        </RouteBand>
+        <div className="flex size-full min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      </div>
     </AttentionDocument>
   );
 

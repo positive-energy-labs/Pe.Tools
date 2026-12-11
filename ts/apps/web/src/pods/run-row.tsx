@@ -2,7 +2,8 @@
  * A pod's run receipts on the one List. Scoped to the open member, or to the whole pod: a run made
  * from a draft (origin `SuppliedDraft`) belongs to no member, so only the pod scope can show it.
  */
-import type { ListRowParts } from "@pe/kit/lang/list";
+import type { RowParts } from "@pe/ui/list";
+import { OutcomeLine, type Outcome } from "@pe/ui/write";
 import type { Immutable } from "@pe/agent-contracts";
 import type { Run } from "#/route/pods";
 
@@ -17,16 +18,16 @@ function runSource(run: Immutable<Run>, memberSha256?: string): string {
   return `${receipt.memberSha256.slice(0, 12)}${memberSha256 ? bytes : ""}`;
 }
 
-/** Receipt presentation only; Value lifecycle belongs to the kit list. */
+/** Receipt presentation only; the collection owns the rows. */
 export function runRow(
   run: Immutable<Run>,
   scope: "member" | "pod",
   memberSha256?: string,
-): ListRowParts {
+): RowParts {
+  const id = <span className="font-mono">{run.runId}</span>;
   return run.receipt
     ? {
-        label: `${run.receipt.operation} · ${run.receipt.outcome}`,
-        lines: 2,
+        title: `${run.receipt.operation} · ${run.receipt.outcome}`,
         sub: [
           runSource(run, memberSha256),
           scope === "pod" && run.receipt.memberPath ? run.receipt.memberPath : null,
@@ -34,14 +35,39 @@ export function runRow(
         ]
           .filter(Boolean)
           .join(" · "),
-        meta: <span className="face-mono">{run.runId}</span>,
+        meta: id,
       }
-    : {
-        // A crashed run leaves its folder on disk; the op reports it, not hides it.
-        label: "receipt unreadable",
-        lines: 2,
-        sub: run.error ?? "unreadable",
-        meta: <span className="face-mono">{run.runId}</span>,
-        failed: true,
-      };
+    : // A crashed run leaves its folder on disk; the op reports it, not hides it.
+      { title: "receipt unreadable", sub: run.error ?? "unreadable", meta: id, failed: true };
+}
+
+const KIND = { Succeeded: "ok", Failed: "error", Cancelled: "advisory" } as const;
+
+/** One opened run: its outcome as the one line, where it came from, and what it wrote. */
+export function RunDetail({ run, memberSha256 }: { run: Immutable<Run>; memberSha256?: string }) {
+  const r = run.receipt;
+  const outcome: Outcome = r
+    ? {
+        kind: KIND[r.outcome],
+        text: `${r.operation} · ${r.outcome}`,
+        detail: r.reason ?? undefined,
+      }
+    : { kind: "error", text: "receipt unreadable", detail: run.error ?? undefined };
+  return (
+    <section
+      aria-label={`Run ${run.runId}`}
+      className="flex flex-col gap-1 border-t border-line py-2"
+    >
+      <OutcomeLine {...outcome} />
+      <p className="text-ink-2">{runSource(run, memberSha256)}</p>
+      <ul>
+        {(r?.outputs ?? []).map((output) => (
+          <li key={output} className="font-mono">
+            {output}
+          </li>
+        ))}
+      </ul>
+      <p className="truncate font-mono text-ink-2">{run.receiptPath}</p>
+    </section>
+  );
 }

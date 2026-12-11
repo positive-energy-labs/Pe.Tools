@@ -1,0 +1,38 @@
+/* Subject reach (COHESION 5): paint only, one property per state, so focus (ground's outline),
+   damage (ground's box-shadow) and reach (background-color) show together. Selection wins hover.
+   SVG marks read the same rung as a stroke. */
+@layer base {
+  :is([data-reach="lit"], [data-reach="cited"]) {
+    background-color: var(--indirect);
+    --reach-ink: var(--line-2);
+  }
+  [data-reach="cited"] {
+    text-decoration: underline var(--ink);
+    --reach-ink: var(--ink-2);
+    --reach-dash: var(--dash-seam);
+  }
+  :is([data-reach="hover"], [data-subject]:hover) {
+    background-color: var(--hover);
+    --reach-ink: var(--ink-2);
+    --reach-dash: none;
+  }
+  [data-subject][data-reach="selected"] {
+    background-color: var(--select);
+    --reach-ink: var(--ink);
+  }
+  [data-reach="landed"] {
+    outline: 1px dashed var(--ink-2);
+    outline-offset: -1px;
+    --reach-ink: var(--ink);
+    --reach-dash: var(--dash-reference);
+  }
+  svg :is([data-reach], [data-subject]:hover) {
+    stroke: var(--reach-ink);
+    stroke-dasharray: var(--reach-dash, none);
+  }
+  /* The tutorial's ring (drawn by the sheet's own stylesheet) sits inside its region, so an
+     overflow-hidden pane cannot clip it. */
+  [data-teach] {
+    outline-offset: -2px;
+  }
+}

@@ -1,0 +1,44 @@
+/* list/: what Tailwind utilities cannot say. Fills, focus of controls and damage paint are ground's (COHESION 4, 5). */
+[role="listbox"] .pe-row,
+.pe-head {
+  padding-inline: calc(
+      var(--spacing-gutter) + min(max(attr(data-depth type(<number>), 0) - 1, 0), 4) * 12px
+    )
+    var(--spacing-gutter);
+}
+.pe-head {
+  inset-block-start: calc(
+    (var(--chrome, 0) + attr(data-depth type(<number>), 0)) * var(--spacing-row)
+  );
+  z-index: 1; /* stacking inside the scroller: the bar over column heads over group heads */
+}
+/* Meta keeps up to 6ch; the title's 12ch floor gives way first (row 25). */
+.pe-title {
+  min-inline-size: min(12ch, 100% - 6ch - 2em);
+}
+.pe-meta {
+  min-inline-size: calc-size(max-content, min(size, 6ch));
+}
+/* The ring belongs to the cursor row, not the box (ground's :focus-visible yields); landing is a hairline. */
+.pe-rows:focus-visible {
+  outline: none;
+}
+.pe-rows:focus-visible [data-cursor] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.pe-rows [data-landed] {
+  outline: 1px solid var(--ink-2);
+  outline-offset: -1px;
+}
+.pe-cols {
+  z-index: 2;
+}
+.pe-bar {
+  z-index: 3;
+}
+/* A failed row's title: a wavy underline at offset 0, which the title's own line box never clips (row 28, L21). */
+[data-failed] .pe-title {
+  text-decoration: underline wavy var(--alarm) 1px;
+  text-underline-offset: 0;
+}

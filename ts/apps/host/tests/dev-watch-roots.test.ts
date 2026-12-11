@@ -84,7 +84,7 @@ test("host watch roots follow runtime dependencies, including transitive optiona
         "product-host": "workspace:*",
         "product-web": "workspace:*",
       },
-      devDependencies: { kit: "workspace:*" },
+      devDependencies: { ui: "workspace:*" },
     });
     put("packages/a", { name: "a", optionalDependencies: { b: "workspace:*" } });
     put("packages/b", {
@@ -92,7 +92,7 @@ test("host watch roots follow runtime dependencies, including transitive optiona
       peerDependencies: { a: "workspace:*", c: "workspace:*", external: "1" },
     });
     put("packages/c", { name: "c" });
-    put("packages/kit", { name: "kit" });
+    put("packages/ui", { name: "ui" });
     put("packages/browser", { name: "browser" });
     put("products/example/host", {
       name: "product-host",
@@ -119,11 +119,11 @@ test("host watch roots follow runtime dependencies, including transitive optiona
   }
 });
 
-test("current checkout watches runtime packages and leaves kit updates to the frontend", () => {
+test("current checkout watches runtime packages and leaves UI updates to the frontend", () => {
   const roots = devWatchRoots(new URL("../", import.meta.url)).map((root) => root.pathname);
   expect(roots.some((root) => root.endsWith("/packages/host-contracts/src/"))).toBe(true);
   expect(roots.some((root) => root.endsWith("/packages/runtime/src/"))).toBe(true);
-  expect(roots.some((root) => root.endsWith("/packages/kit/src/"))).toBe(false);
+  expect(roots.some((root) => root.endsWith("/packages/ui/src/"))).toBe(false);
   expect(roots.some((root) => root.endsWith("/products/fans/host/src/"))).toBe(true);
   expect(roots.some((root) => root.endsWith("/products/duct-systems/host/src/"))).toBe(true);
   expect(roots.some((root) => /\/products\/[^/]+\/web\//.test(root))).toBe(false);

@@ -27,14 +27,16 @@ test.each(["key"] as const)(
       limits: { maxVelocity: 1.5, maxFriction: 400 },
     };
     const pe = {
-      kitReady: Promise.resolve(),
-      kit: {
+      uiReady: Promise.resolve(),
+      ui: {
         h: () => ({}),
         createRoot: () => ({ render() {} }),
-        React: {},
+        Fragment: "Fragment",
         Button: "Button",
         Input: "Input",
         Code: "Code",
+        ArtifactFrame: "ArtifactFrame",
+        HintHost: "HintHost",
       },
       state: async () => ({
         state,

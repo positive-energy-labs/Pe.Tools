@@ -14,7 +14,6 @@ import type { CameraBounds } from "./orbit.ts";
 
 export type { PlaneViewport };
 export type PlaneAxis = "top" | "north" | "east";
-export const PLANE_AXES: readonly PlaneAxis[] = ["top", "north", "east"];
 export const AXIS_LABEL: Record<PlaneAxis, string> = { top: "Top", north: "North", east: "East" };
 
 /** An axis frame's extent in feet: u, v span the drawing plane, w is the depth toward the viewer. */

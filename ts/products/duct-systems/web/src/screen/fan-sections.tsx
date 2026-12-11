@@ -3,10 +3,9 @@ import { DuctsOwner } from "../pane-context.tsx";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { fansLink } from "@pe/fans-contract/link";
 import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { LeaderDiagram } from "../leader-diagram";
-import { RevitTarget } from "@pe/kit/lang/revit-target";
-import { useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { hint, revit } from "./words.tsx";
 /**
  * A system's fans, in words: one line per fan calc that reaches one of the system's terminals, in
  * roster order, each with its own flow, TEL and required ESP. A calc that is not complete says so and
@@ -95,23 +94,19 @@ export function FanFacts({
                 at: [share / 2],
                 size: share,
                 label: (
-                  <RevitTarget scope={observation.scope} ids={[fact.unit]}>
-                    <TooltipHint content={fact.says}>
-                      <span>
-                        <a
-                          href={fansLink(
-                            roster.filter((row) => row.unitId === fact.unit).map(stableFanKey),
-                            search,
-                          )}
-                        >
-                          {nameOf(fact.unit)}
-                        </a>{" "}
-                        <span className="text-ink-2">
-                          {fact.role} {fact.end}
-                        </span>
-                      </span>
-                    </TooltipHint>
-                  </RevitTarget>
+                  <span {...revit(observedElements(observation, [fact.unit]))} {...hint(fact.says)}>
+                    <a
+                      href={fansLink(
+                        roster.filter((row) => row.unitId === fact.unit).map(stableFanKey),
+                        search,
+                      )}
+                    >
+                      {nameOf(fact.unit)}
+                    </a>{" "}
+                    <span className="text-ink-2">
+                      {fact.role} {fact.end}
+                    </span>
+                  </span>
                 ),
                 value: (
                   <>

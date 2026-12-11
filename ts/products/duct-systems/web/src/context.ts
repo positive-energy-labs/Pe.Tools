@@ -39,13 +39,21 @@ type FieldsValue = Omit<RawFieldsValue, "layers" | "picture"> & {
 type PricingData = NonNullable<z.output<typeof pricing.output>["value"]>["data"];
 type RosterData = NonNullable<z.output<typeof roster.output>["value"]>["data"];
 type WorkDoc = z.output<typeof product.work.schema>;
+/** A Work cell as `cells.at` hands it (the app's `workCellAt`): what this screen reads of it. */
+type CellHandle = {
+  readonly value: { readonly edit?: { readonly value?: unknown; readonly by?: "human" | "pea" } };
+  readonly refusal: string | null;
+  stage(value: unknown, history?: { label?: string }): Promise<{ message: string } | null>;
+  clear(history?: { label?: string }): Promise<{ message: string } | null>;
+};
 
 export type DuctsDrawContext = ProductDrawContext<
   FieldsValue,
   PricingData,
   WorkDoc,
-  DuctsCalcEdits
+  DuctsCalcEdits,
+  CellHandle
 >;
 export type DuctsReads = Omit<DuctsDrawContext, "value">;
 export type DuctsSystemsContext = DuctsReads &
-  Pick<ProductDrawContext<FieldsValue, RosterData, WorkDoc, DuctsCalcEdits>, "value">;
+  Pick<ProductDrawContext<FieldsValue, RosterData, WorkDoc, DuctsCalcEdits, CellHandle>, "value">;

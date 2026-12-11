@@ -1,21 +1,14 @@
-import { PANE_OBSTACLES } from "@pe/kit/lang/pane";
-import {
-  createElement,
-  Fragment,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { PlaneViewport } from "@pe/agent-contracts";
 import type { Bounds2, Viewport2 } from "../lib/affine-frame.ts";
-import { ScopeGestures } from "@pe/kit/keys";
-import { captureGestures, createWheelReader, PLANE_GESTURES, wheelPlane } from "./gestures.ts";
+import { captureGestures, createWheelReader, wheelPlane } from "./gestures.ts";
 import { fitView } from "./plane.ts";
 
 export const PLAN_CLICK_PX = 5;
+/** A picture's field (the `field` container overlay's floaters fold by) and what docks over it: its
+ * floaters, each wrapped in a `data-docked` box, and the readout. A fit or a framing stays clear. */
+export const FIELD = "[data-picture-field]";
+export const DOCKED = "[data-docked] > *, [data-picture-readout]";
 
 /** What docked surfaces take: a band at the top and the bottom (the readout, the key legend), and
  * the right edge of a top-left one (the readout), which a fit may clear sideways instead. */
@@ -27,9 +20,7 @@ function measureInset(host: HTMLElement): Inset {
   let top = 0,
     bottom = 0,
     left = 0;
-  for (const el of (host.closest("[data-slot='pane-field']") ?? host).querySelectorAll(
-    PANE_OBSTACLES,
-  )) {
+  for (const el of (host.closest(FIELD) ?? host).querySelectorAll(DOCKED)) {
     const r = el.getBoundingClientRect();
     if (!r.height) continue;
     if (r.top - h.top < h.height / 2) {
@@ -112,9 +103,9 @@ export function usePlaneViewport(
     observer.observe(host);
     // The docked surfaces resize on their own (a selection fills the readout): re-measure the bands.
     const docks = new ResizeObserver(inset);
-    const field = host.closest("[data-slot='pane-field']") ?? host;
+    const field = host.closest(FIELD) ?? host;
     const observeDocks = () => {
-      field.querySelectorAll(PANE_OBSTACLES).forEach((el) => docks.observe(el));
+      field.querySelectorAll(DOCKED).forEach((el) => docks.observe(el));
       inset();
     };
     observeDocks();
@@ -144,12 +135,7 @@ export function usePlaneViewport(
     };
   }, [host, move]);
   return {
-    readout: createElement(
-      Fragment,
-      null,
-      createElement(ScopeGestures, { gestures: PLANE_GESTURES, host }),
-      readout,
-    ),
+    readout,
     setHost,
     host,
     size,

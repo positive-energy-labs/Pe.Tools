@@ -1,4 +1,4 @@
-import type { Move } from "@pe/kit/lang/pane";
+import type { Move } from "./move";
 import type { SlotName } from "./sentence";
 
 export type LineState = Readonly<{
@@ -13,7 +13,7 @@ export type LineEvent =
   | { kind: "walk"; slot: SlotName }
   | { kind: "close"; slot: SlotName }
   | { kind: "address" }
-  | { kind: "escape" | "find-close" }
+  | { kind: "find-close" }
   | { kind: "find-open"; text?: string };
 
 export function line(state: LineState, event: LineEvent): LineState {
@@ -22,8 +22,6 @@ export function line(state: LineState, event: LineEvent): LineState {
       return { ...state, picker: null, refusal: null, find: { text: event.text ?? "" } };
     case "find-close":
       return { ...state, find: null };
-    case "escape":
-      return state.find ? { ...state, find: null } : LINE_START;
     case "slot":
       return event.refusal
         ? { ...LINE_START, picker: null, refusal: { slot: event.slot, says: event.refusal } }

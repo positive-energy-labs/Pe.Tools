@@ -3,15 +3,15 @@ import type {
   RevitMatrixParameterCoverage,
   RevitMatrixScheduleCoverage,
 } from "@pe/host-contracts/generated";
-import { CoverageBar } from "#/ops/coverage-bar";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance, Section } from "@pe/kit/lang/section";
-import { FactChip } from "@pe/kit/lang/chip";
-import { SubjectText } from "@pe/kit/lang/revit-target";
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectText } from "@pe/ui/teach";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Chip, Empty } from "@pe/ui/write";
+import { mention } from "@pe/web-kernel/attention";
+import { elementKey } from "@pe/web-kernel/element-index";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
-import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
-import { issueLine, pageNote } from "./schedules";
+import { CoverageBar } from "#/ops/coverage-bar";
+import { Issues, type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
+import { pageNote } from "./schedules";
 
 /**
  * Sample elements as named Subjects (I1): each by its Revit name with a footnote, never its id,
@@ -26,26 +26,19 @@ function Samples({
 }) {
   const refProps = useRevitSubjectProps();
   const doc = useNativeObservation().scope?.document ?? "unbound:ops";
-  const names = new Map(handles.map((h) => [h.elementId, h.displayName]));
-  const uniqueIds = new Map(handles.map((h) => [h.elementId, h.uniqueId]));
+  const byId = new Map(handles.map((h) => [String(h.elementId), h]));
   return (
-    <SubjectTextContext
-      value={{
-        doc,
-        nameOf: (id) => names.get(id) ?? null,
-        uniqueIdOf: (id) => uniqueIds.get(id) ?? null,
-        refProps,
-      }}
-    >
-      <Provenance>
-        {label}:{" "}
-        <SubjectText
-          text={handles.flatMap((h, i) =>
-            i ? [", ", { id: h.elementId }] : [{ id: h.elementId }],
-          )}
-        />
-      </Provenance>
-    </SubjectTextContext>
+    <Provenance>
+      {label}:{" "}
+      <SubjectText
+        parts={handles.flatMap((h, i) => [...(i ? [", "] : []), { id: String(h.elementId) }])}
+        word={({ id }) => {
+          const h = byId.get(id)!;
+          const mark = mention({ doc, key: elementKey(h.uniqueId) });
+          return { mark, revit: refProps(h.elementId), name: h.displayName, kind: "element" };
+        }}
+      />
+    </Provenance>
   );
 }
 
@@ -55,9 +48,9 @@ export function ParameterCoverageView({ data }: OpViewProps) {
   const res = rec as unknown as RevitMatrixParameterCoverage.Res.Response;
   if (res.parameters.length === 0)
     return (
-      <EmptyState story="filter" exit="widen the parameter or category scope">
+      <Empty story="filter" exit="widen the parameter or category scope">
         no parameters in scope
-      </EmptyState>
+      </Empty>
     );
 
   return (
@@ -65,9 +58,9 @@ export function ParameterCoverageView({ data }: OpViewProps) {
       {res.parameters.map((entry) => (
         <div key={`${entry.identity.key}:${entry.categoryName ?? ""}`}>
           <div className="mb-1 flex items-baseline gap-2">
-            <span className="">{entry.identity.name}</span>
-            {entry.categoryName && <FactChip title="category">{entry.categoryName}</FactChip>}
-            <span className="">{entry.elementCount} elements</span>
+            <span>{entry.identity.name}</span>
+            {entry.categoryName && <Chip hint="category">{entry.categoryName}</Chip>}
+            <span className="text-ink-2">{entry.elementCount} elements</span>
           </div>
           {entry.elementCount > 0 ? (
             <CoverageBar
@@ -79,9 +72,9 @@ export function ParameterCoverageView({ data }: OpViewProps) {
               ]}
             />
           ) : (
-            <EmptyState story="scope" exit="no elements carry this parameter — widen the scope">
+            <Empty story="scope" exit="no elements carry this parameter — widen the scope">
               nothing to measure
-            </EmptyState>
+            </Empty>
           )}
           {entry.samples.length > 0 && <Samples label="samples" handles={entry.samples} />}
           {entry.missingCount > 0 && (
@@ -91,9 +84,7 @@ export function ParameterCoverageView({ data }: OpViewProps) {
           )}
         </div>
       ))}
-      {res.issues.map((issue, i) => (
-        <div key={i}>{issueLine(issue)}</div>
-      ))}
+      <Issues issues={res.issues} />
       <Provenance>
         {res.totalElements} elements in scope{pageNote(res.page)}
       </Provenance>
@@ -121,17 +112,17 @@ export function ScheduleCoverageView({ data }: OpViewProps) {
             ]}
           />
         ) : (
-          <EmptyState story="scope" exit="widen the category scope, or model something first">
+          <Empty story="scope" exit="widen the category scope, or model something first">
             no elements in scope
-          </EmptyState>
+          </Empty>
         )}
       </Section>
       {(res.roleSummaries?.length ?? 0) > 0 && (
         <div className="flex flex-wrap gap-1">
           {res.roleSummaries?.map((role) => (
-            <FactChip key={role.role} title={role.scheduleNames.join(", ")}>
+            <Chip key={role.role} hint={role.scheduleNames.join(", ")}>
               {role.role}: {role.scheduleCount} sched / {role.coveredElementCount} elems
-            </FactChip>
+            </Chip>
           ))}
         </div>
       )}
@@ -141,9 +132,7 @@ export function ScheduleCoverageView({ data }: OpViewProps) {
       {res.missingHandles?.length ? (
         <Samples label="unscheduled samples" handles={res.missingHandles} />
       ) : null}
-      {res.issues.map((issue, i) => (
-        <div key={i}>{issueLine(issue)}</div>
-      ))}
+      <Issues issues={res.issues} />
       <Provenance>
         {res.totalElements} elements in scope{pageNote(res.page)}
       </Provenance>

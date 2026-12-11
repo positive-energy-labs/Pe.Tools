@@ -7,9 +7,11 @@ export const DuctsOwner = createContext<{
   cells: import("./context.ts").DuctsDrawContext["cells"];
   fanRoster: readonly FanPort[];
   meshes?: SceneMeshes;
-  commands?: (row?: unknown) => ReactNode;
+  commands?: (row?: unknown, compact?: boolean) => ReactNode;
 } | null>(null);
-export function PaneCommands({ row }: { row?: unknown }) {
-  return useContext(DuctsOwner)?.commands?.(row) ?? null;
+export function PaneCommands({ row, compact }: { row?: unknown; compact?: boolean }) {
+  return useContext(DuctsOwner)?.commands?.(row, compact) ?? null;
 }
-export const commands = (row?: unknown): ReactNode => <PaneCommands row={row} />;
+export const commands = (row?: unknown, compact?: boolean): ReactNode => (
+  <PaneCommands row={row} compact={compact} />
+);

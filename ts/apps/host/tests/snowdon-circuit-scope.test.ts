@@ -31,12 +31,15 @@ function calcBreakdown(refusal?: string) {
     },
   };
   const Page = createInstruments({
-    React,
-    kit: Object.fromEntries(
-      ["ArtifactFrame", "Switcher", "Picker", "Input", "Table", "Code", "Mermaid", "Button"].map(
-        (key) => [key, key],
+    ui: {
+      ...React,
+      ...Object.fromEntries(
+        ["Fragment", "ArtifactFrame", "Switcher", "Input", "Code", "Button"].map((key) => [
+          key,
+          key,
+        ]),
       ),
-    ),
+    },
     useState: () => ({
       state: structuredClone(initialCircuitState),
       fire: async (event: any) => calls.push(event),
@@ -73,10 +76,10 @@ function calcBreakdown(refusal?: string) {
 
 test("circuit reads require panel names and send only that scope to the roster", async () => {
   const page = calcBreakdown();
-  await page.control("Read circuits").props.onClick();
+  await page.control("Read circuits").props.onPress();
   expect(page.calls).toEqual([]);
   page.control("Panel names").props.onChange({ target: { value: " C6P, C7P, C6P, " } });
-  await page.control("Read circuits").props.onClick();
+  await page.control("Read circuits").props.onPress();
   expect(page.calls[0]).toEqual({
     key: "revit.catalog.electrical-circuits.roster",
     input: { filter: { panelNames: ["C6P", "C7P"] } },
@@ -92,7 +95,7 @@ test("a circuit read displays the host refusal verbatim and publishes no reading
   const message = "'revit.catalog.electrical-circuits.roster' refused by the host.";
   const page = calcBreakdown(message);
   page.control("Panel names").props.onChange({ target: { value: "C6P" } });
-  await page.control("Read circuits").props.onClick();
+  await page.control("Read circuits").props.onPress();
   expect(page.find(page.render(), (node) => node.children.includes(message))).toBeTruthy();
   expect(page.calls).toHaveLength(1);
 });

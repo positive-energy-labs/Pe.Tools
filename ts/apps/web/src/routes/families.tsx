@@ -12,12 +12,9 @@ import {
 } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
 import { hostRead } from "@pe/agent-contracts/route";
-import { Button, ButtonGroup } from "@pe/kit/lang/button";
-import { useCellCollection } from "@pe/kit/lang/cell";
-import { Command, type CommandItem } from "@pe/kit/lang/command";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Pane } from "@pe/kit/lang/pane";
-import type { TeachingLayout } from "@pe/kit/lang/teach";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Pane } from "@pe/ui/pane";
+import { Button, OutcomeLine } from "@pe/ui/write";
 import { useMeasuredParse } from "#/host/measured-parse";
 import { refuse } from "#/route/refusal";
 import { joinRows } from "#/families/families-matrix";
@@ -35,12 +32,6 @@ import { WorkRoute } from "#/work/work-route";
 
 const view = hostRead(viewContract);
 type FamiliesViewData = NonNullable<z.output<typeof view.output>["value"]>["data"];
-
-const FAMILIES_TEACHING: TeachingLayout = {
-  id: "main",
-  label: "Families",
-  purpose: "Audit family values",
-};
 
 export const Route = createFileRoute("/families")({
   component: FamiliesRoute,
@@ -109,21 +100,43 @@ function FamiliesScreen({
   });
   const catalog = data?.catalog.families ?? [];
   const categories = data?.categories ?? [];
-  const choices = [
-    ...categories.map((name) => ({ key: `c:${name}`, name, group: "Categories" as const })),
-    ...catalog.map((family) => ({
-      key: `f:${family.familyId}`,
-      name: family.familyName,
-      group: "Families" as const,
-    })),
-  ];
-
-  const live = useCellCollection(work.doc?.cells ?? {}, (key) =>
-    workCellAt(work, ["cells", key], {
-      readOnly: readOnly ?? data?.editRefusal ?? null,
-      onOutcome: (outcome) => setFailure(outcome.ok ? null : outcome.error),
-    }),
-  );
+  type Choice = { group: "Categories" | "Families"; name: string };
+  const group = (name: Choice["group"], names: readonly string[]) => ({
+    key: name,
+    item: { group: name, name },
+    children: names.map((n) => ({ key: `${name}:${n}`, item: { group: name, name: n } })),
+  });
+  const scopeChoices = useCollection<Choice>({
+    nodes: useMemo(
+      () => [
+        group("Categories", categories),
+        group(
+          "Families",
+          catalog.map((f) => f.familyName),
+        ),
+      ],
+      [categories, catalog],
+    ),
+    text: (c) => c.name,
+    mode: "fuzzy",
+    refused: () => scopeCell.refusal,
+    onPick: (key) => {
+      const [kind, ...rest] = key.split(":");
+      const name = rest.join(":");
+      setScoping(true);
+      void scopeCell
+        .stage(
+          kind === "Categories"
+            ? { ...filter, categoryNames: [name], familyNames: [] }
+            : { ...filter, categoryNames: [...filter.categoryNames], familyNames: [name] },
+          { label: "Choose families" },
+        )
+        .then((refused) => refused && setFailure(refused.message))
+        .catch((error) => setFailure(error instanceof Error ? error.message : String(error)))
+        .finally(() => setScoping(false));
+    },
+  });
+  const scopeWords = [...filter.categoryNames, ...filter.familyNames].join(", ") || "all loaded";
 
   const focusParam = params.get("focus") ?? "";
   let landed: { row: number; col: number; n: number } | null = null;
@@ -193,10 +206,10 @@ function FamiliesScreen({
         ? "Refreshing Families…"
         : null);
 
+  const refusal = readOnly ?? (target ? null : "Open a Revit project document");
   return (
     <WorkRoute
       route="families"
-      teaching={FAMILIES_TEACHING}
       documentKey={documentKey}
       revision={work.revision}
       status={{
@@ -218,134 +231,85 @@ function FamiliesScreen({
         />
       }
     >
-      <Pane title="Families" scroll="auto" ground="artifact" busy={core.loading}>
-        <div role="group" aria-label="Family scope" className="flex flex-col">
-          {scopeCell.refusal ? (
-            <OutcomeLine kind="refused" label="Family scope unavailable" says={scopeCell.refusal} />
-          ) : null}
-          <Command<CommandItem & { group: "Categories" | "Families"; name: string }>
-            label="Family scope choices"
-            placeholder="search categories and families…"
-            empty="no categories or families read yet"
-            groups={[
-              {
-                key: "Categories",
-                label: "Categories",
-                items: choices
-                  .filter((c) => c.group === "Categories")
-                  .map((c) => ({
-                    value: c.key,
-                    label: c.name,
-                    name: c.name,
-                    group: c.group,
-                    refusal: scopeCell.refusal,
-                  })),
-              },
-              {
-                key: "Families",
-                label: "Families",
-                items: choices
-                  .filter((c) => c.group === "Families")
-                  .map((c) => ({
-                    value: c.key,
-                    label: c.name,
-                    name: c.name,
-                    group: c.group,
-                    refusal: scopeCell.refusal,
-                  })),
-              },
-            ]}
-            onPick={(choice) => {
-              setScoping(true);
-              void scopeCell
-                .stage(
-                  choice.group === "Categories"
-                    ? { ...filter, categoryNames: [choice.name], familyNames: [] }
-                    : {
-                        ...filter,
-                        categoryNames: [...filter.categoryNames],
-                        familyNames: [choice.name],
-                      },
-                  { label: "Choose families" },
-                )
-                .then((refused) => refused && setFailure(refused.message))
-                .catch((error) =>
-                  setFailure(error instanceof Error ? error.message : String(error)),
-                )
-                .finally(() => setScoping(false));
-            }}
-          />
-        </div>
-        <ButtonGroup label="Family verbs">
-          <Button
-            label="Read families"
-            busy={readCmd.pending}
-            refusal={
-              readOnly ??
-              (scoping
-                ? "Saving the family scope"
-                : target
-                  ? null
-                  : "Open a Revit project document")
-            }
-            onClick={() => void runRead()}
-          >
-            Read families
-          </Button>
-          <Button
-            label="Stop family read"
-            busy={stopCmd.pending}
-            refusal={readOnly ?? (target ? null : "Open a Revit project document")}
-            onClick={() => void runStop()}
-          >
-            Stop
-          </Button>
-          <ReviewedCommandButton
-            command={handle("families.apply")}
-            label="Apply families"
-            target={target}
-            refusal={readOnly ?? (target ? null : "Open a Revit project document")}
-            present={() => ({
-              sentence: "Review family parameter changes",
-              rows: work.doc?.patch.edit
-                ? [
-                    "pod" in work.doc.patch.edit.value && work.doc.patch.edit.value.pod
-                      ? `Patch ${work.doc.patch.edit.value.pod}:${work.doc.patch.edit.value.path}`
-                      : `Patch ${work.doc.patch.edit.value.path}`,
-                  ]
-                : Object.entries(work.doc?.cells ?? {}).flatMap(([key, cell]) => {
-                    if (!cell.edit) return [];
-                    const { familyName, typeName, parameter } = familyCellAddress(key);
-                    return [
-                      `${familyName} / ${typeName} / ${parameter}: observed value to ${showFamilyCell(cell.edit.value)}`,
-                    ];
-                  }),
-            })}
-            onDone={() => core.refresh()}
-          />
-        </ButtonGroup>
+      <Pane
+        id="families"
+        title="Families"
+        help="Audit family values: choose a scope, read it, stage type values in the grid and apply them"
+        scroll="clip"
+        body="flush"
+        ground="artifact"
+        busy={core.loading}
+        actions={
+          <>
+            <Menu
+              of={scopeChoices}
+              label="Family scope choices"
+              search
+              row={(c) => ({ title: c.name })}
+              trigger={(t) => (
+                <Button {...t} label="Family scope" hint={scopeCell.refusal ?? undefined}>
+                  scope: {scopeWords}
+                </Button>
+              )}
+            />
+            <Button
+              label="Read families"
+              busy={readCmd.pending}
+              refusal={readOnly ?? (scoping ? "Saving the family scope" : refusal)}
+              onPress={() => void runRead()}
+            />
+            <Button
+              label="Stop family read"
+              busy={stopCmd.pending}
+              refusal={refusal}
+              onPress={() => void runStop()}
+            >
+              Stop
+            </Button>
+            <ReviewedCommandButton
+              name="--pe.families.apply"
+              command={handle("families.apply")}
+              label="Apply families"
+              target={target}
+              work={work}
+              refusal={refusal}
+              present={() => ({
+                sentence: "Review family parameter changes",
+                rows: work.doc?.patch.edit
+                  ? [
+                      "pod" in work.doc.patch.edit.value && work.doc.patch.edit.value.pod
+                        ? `Patch ${work.doc.patch.edit.value.pod}:${work.doc.patch.edit.value.path}`
+                        : `Patch ${work.doc.patch.edit.value.path}`,
+                    ]
+                  : Object.entries(work.doc?.cells ?? {}).flatMap(([key, cell]) => {
+                      if (!cell.edit) return [];
+                      const { familyName, typeName, parameter } = familyCellAddress(key);
+                      return [
+                        `${familyName} / ${typeName} / ${parameter}: observed value to ${showFamilyCell(cell.edit.value)}`,
+                      ];
+                    }),
+              })}
+              onDone={() => core.refresh()}
+            />
+          </>
+        }
+      >
         {shown?.progress && shown.progress.state !== "complete" ? (
           <OutcomeLine
             kind={shown.progress.state === "failed" ? "error" : "advisory"}
-            label="Family read"
-            says={[
+            text={[
+              "Family read",
               shown.progress.phase,
               shown.progress.total ? `${shown.progress.completed}/${shown.progress.total}` : null,
               shown.progress.message,
             ]
               .filter(Boolean)
-              .join(" - ")}
+              .join(" · ")}
           />
         ) : null}
         {(data?.outcomes ?? []).map((outcome) => (
-          <OutcomeLine
-            key={outcome.id}
-            kind={outcome.kind}
-            label="Family receipt"
-            says={outcome.message}
-          />
+          <OutcomeLine key={outcome.id} kind={outcome.kind} text={outcome.message} />
         ))}
-        {failure ? <OutcomeLine kind="error" label="Families" says={failure} /> : null}
         <TypeGrid
           rows={pivot.pivotRows}
           types={rows}
@@ -353,20 +317,28 @@ function FamiliesScreen({
           scroller={scroller}
           landed={landed}
           edit={{
-            live,
+            cells: work.doc?.cells ?? {},
             params: new Map(paramsList.map((p) => [p.key, p])),
             readOnly: Boolean(readOnly) || work.doc === undefined || !!data?.editRefusal,
             parse,
             propose: async (address, value, current) => {
               if (data?.editRefusal) return refuse("not-ready", data.editRefusal);
               const key = familyCellKey(address);
-              const patches = cellPatches(["cells"], key, (work.doc?.cells[key] ?? {}) as never, {
-                kind: "set",
-                rung: { value },
-                baseline: { value: { value: current, storageType: value.storageType } },
-              });
+              const label = `${address.familyName} / ${address.typeName} / ${address.parameter}`;
+              const patches = cellPatches(
+                ["cells"],
+                key,
+                (work.doc?.cells[key] ?? {}) as never,
+                value
+                  ? {
+                      kind: "set",
+                      rung: { value },
+                      baseline: { value: { value: current, storageType: value.storageType } },
+                    }
+                  : { kind: "clear" },
+              );
               const outcome = await work.apply(patches, {
-                label: `${address.familyName} / ${address.typeName} / ${address.parameter} to ${value.value}`,
+                label: value ? `${label} to ${value.value}` : `Clear ${label}`,
               });
               if (!outcome.ok) {
                 setFailure(outcome.error);

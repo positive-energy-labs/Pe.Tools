@@ -1,51 +1,47 @@
 import type { ReactNode } from "react";
-import type { ListRowParts } from "@pe/kit/lang/list";
-import type { ListSearchable } from "@pe/kit/lang/list";
-import type { Ref } from "@pe/kit/lang/attention";
-import { compactStatus, type InboxGroup } from "../inbox-rows.ts";
+import { compactStatus, type InboxGroup, type WriteRow } from "../inbox-rows.ts";
+import { Prose } from "./words.tsx";
 
-export type RulingRow = Omit<ListRowParts, "actions" | "subject"> & {
+/** One ruling as the inbox list draws it: plain text for search, the row's parts, and its detail. */
+export type RulingRow = {
   key: string;
-  subject?: Ref;
-  title: string;
   group: InboxGroup;
   kind: string;
+  title: string;
   statusText: string;
-  search: ListSearchable;
+  text: string;
+  label: ReactNode;
+  meta?: ReactNode;
+  damage?: string | null;
+  lead?: ReactNode;
   actions?: () => ReactNode;
   detail?: () => ReactNode;
-  lit?: boolean;
 };
-import type { WriteRow } from "../inbox-rows.ts";
-import { SubjectText } from "@pe/kit/lang/revit-target";
 
 /** The Write row uses the same kernel placement and ticket as the Situation. */
 export interface WriteVerbs {
   control: ReactNode;
   row: WriteRow;
 }
-export function inboxWriteRows(write: WriteVerbs) {
-  const writeSpec: RulingRow = {
-    key: "write",
-    group: "write",
-    kind: "write",
-    statusText: write.row.status,
-    search: { text: [write.row.title, write.row.status] },
-    label: write.row.title,
-    title: write.row.title,
-    meta: (
-      <span className="inline-flex min-w-0 items-center gap-1.5" data-inbox-write="">
-        <span>{compactStatus(write.row.status)}</span>
-        {write.control}
-      </span>
-    ),
-    detail: write.row.held
-      ? () => (
-          <p data-inbox-write-held="">
-            <SubjectText text={write.row.held!} />
-          </p>
-        )
-      : undefined,
-  };
-  return { writeSpec };
-}
+export const writeRow = (write: WriteVerbs): RulingRow => ({
+  key: "write",
+  group: "write",
+  kind: "write",
+  statusText: write.row.status,
+  text: `${write.row.title} ${write.row.status}`,
+  label: write.row.title,
+  title: write.row.title,
+  meta: (
+    <span className="inline-flex min-w-0 items-center gap-1.5" data-inbox-write="">
+      <span>{compactStatus(write.row.status)}</span>
+      {write.control}
+    </span>
+  ),
+  detail: write.row.held
+    ? () => (
+        <p data-inbox-write-held="">
+          <Prose text={write.row.held!} />
+        </p>
+      )
+    : undefined,
+});

@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { SwitchRow } from "@pe/kit/lang/switch";
+import { Switch } from "@pe/ui/write";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { captureVisit, followExternalAddress, type AddressHistory, type Visit } from "#/route/url";
 import { followNotices, type Due } from "./notice-follow";
@@ -9,11 +9,15 @@ const ENABLED = "pe.notices.os";
 const BODY = 240;
 
 const listeners = new Set<() => void>();
-const supported = () => typeof Notification !== "undefined";
-const enabled = () =>
-  supported() &&
-  Notification.permission === "granted" &&
-  window.localStorage.getItem(ENABLED) === "on";
+/** One snapshot of the opt-in and the browser's answer, so a refusal draws on the render it lands. */
+const state = () =>
+  typeof Notification === "undefined"
+    ? "unsupported"
+    : Notification.permission === "denied"
+      ? "denied"
+      : Notification.permission === "granted" && window.localStorage.getItem(ENABLED) === "on"
+        ? "on"
+        : "off";
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -26,19 +30,18 @@ async function openNotice(visit: Visit, { notice, see }: Due) {
 }
 
 /** On a person's gesture: ask the browser, and keep the answer only if it was yes. */
-async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied" | "unsupported"> {
-  if (!supported()) return "unsupported";
-  let answer: "on" | "off" | "denied" = on ? "on" : "off";
-  if (on && Notification.permission !== "granted")
-    answer = (await Notification.requestPermission()) === "granted" ? "on" : "denied";
-  window.localStorage.setItem(ENABLED, answer === "on" ? "on" : "off");
+async function setOsNotices(on: boolean) {
+  const granted =
+    on &&
+    (Notification.permission === "granted" ||
+      (await Notification.requestPermission()) === "granted");
+  window.localStorage.setItem(ENABLED, granted ? "on" : "off");
   listeners.forEach((listener) => listener());
-  return answer;
 }
 
 export function OsNotices({ history }: { history: AddressHistory }) {
   const host = useSurfaceHost();
-  const on = useSyncExternalStore(subscribe, enabled, () => false);
+  const on = useSyncExternalStore(subscribe, state, () => "off") === "on";
   // The tray's own WebView is the card; a native shell has its own delivery.
   const follows = on && host.surface !== "tray" && !host.native;
   useEffect(() => {
@@ -62,18 +65,18 @@ export function OsNotices({ history }: { history: AddressHistory }) {
 
 /** The opt-in, drawn in Settings on the surfaces that can raise an OS notification. */
 export function OsNoticeSettings() {
-  const on = useSyncExternalStore(subscribe, enabled, () => false);
-  const denied = supported() && Notification.permission === "denied";
+  const now = useSyncExternalStore(subscribe, state, () => "off");
   return (
-    <SwitchRow
+    <Switch
+      row
       label="Notify me in this browser"
       says="Raises Pea finished turns, approvals and updates as system notifications while the tray is not running"
-      checked={on}
-      onCheckedChange={(next) => void setOsNotices(next)}
+      checked={now === "on"}
+      act={setOsNotices}
       refusal={
-        !supported()
+        now === "unsupported"
           ? "This browser cannot raise notifications."
-          : denied
+          : now === "denied"
             ? "Notifications are blocked for this site in the browser settings."
             : null
       }

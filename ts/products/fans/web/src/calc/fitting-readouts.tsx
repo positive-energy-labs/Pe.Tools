@@ -1,7 +1,7 @@
-import { Button } from "@pe/kit/lang/button";
-import { SubjectText } from "@pe/kit/lang/revit-target";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { ElementText } from "@pe/ducts-web/subject-text";
+import { Button } from "@pe/ui/write";
 import { useState } from "react";
+import { useHint } from "@pe/ui/overlay";
 import type { FittingGroup } from "./fitting-groups.ts";
 
 /*
@@ -15,21 +15,21 @@ function Group({ group, ductsHref }: { group: FittingGroup; ductsHref: string })
   const [open, setOpen] = useState(false);
   return (
     <div
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,7.5rem)_auto] items-center gap-x-2 gap-y-1 hairline-t pt-1"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,7.5rem)_auto] items-center gap-x-2 gap-y-1 border-t border-line pt-1"
       data-fitting-group={group.key}
       data-fitting-source={group.source}
     >
-      <TooltipHint content={group.title}>
-        <span className="min-w-0 truncate">{group.title}</span>
-      </TooltipHint>
-      <span className="face-mono text-right">
+      <span {...useHint(group.title)} className="min-w-0 truncate">
+        {group.title}
+      </span>
+      <span className="font-mono text-right">
         {inWg(group.lossInWg)} in-wg
         {group.lossInWg != null && group.unpriced > 0 && <span data-tone="caution"> partial</span>}
       </span>
-      <a href={ductsHref} className="t-small text-ink-2">
+      <a href={ductsHref} className="text-small text-ink-2">
         {group.table ?? "unpriced"} · on /ducts
       </a>
-      <span className="col-span-3 flex min-w-0 items-center gap-2 t-small">
+      <span className="col-span-3 flex min-w-0 items-center gap-2 text-small">
         <Button
           kind="quiet"
           label={`${open ? "Hide" : "Show"} the ${group.members.length} fittings`}
@@ -46,12 +46,12 @@ function Group({ group, ductsHref }: { group: FittingGroup; ductsHref: string })
         group.members.map((m) => (
           <div key={m.key} className="contents" data-fitting={m.key}>
             <span className="min-w-0 truncate pl-4">
-              <SubjectText text={m.subject} revit={m.ids} owner={`fitting:${m.key}`} />
+              <ElementText text={m.subject} ids={m.ids} />
             </span>
-            <span className="face-mono text-right">{inWg(m.lossInWg)}</span>
-            <TooltipHint content={m.note}>
-              <span className="t-small min-w-0 truncate text-ink-2">{m.note ?? ""}</span>
-            </TooltipHint>
+            <span className="font-mono text-right">{inWg(m.lossInWg)}</span>
+            <span {...useHint(m.note)} className="text-small min-w-0 truncate text-ink-2">
+              {m.note ?? ""}
+            </span>
           </div>
         ))}
     </div>
@@ -68,8 +68,12 @@ export function FittingReadouts({
   waiting: string | null;
 }) {
   return (
-    <section aria-label="Fittings" data-ledger-fittings="" className="flex flex-col gap-1 t-small">
-      <h3 className="t-head">Fittings</h3>
+    <section
+      aria-label="Fittings"
+      data-ledger-fittings=""
+      className="flex flex-col gap-1 text-small"
+    >
+      <h3 className="text-head">Fittings</h3>
       {groups.length ? (
         groups.map((g) => <Group key={g.key} group={g} ductsHref={ductsHref} />)
       ) : (

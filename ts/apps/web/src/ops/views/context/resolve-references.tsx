@@ -1,7 +1,8 @@
-import { token } from "@pe/kit/lib/token";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance } from "@pe/kit/lang/section";
+import { useHint } from "@pe/ui/overlay";
+import { Provenance } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
 import {
+  Issues,
   type OpViewProps,
   UnrecognizedShape,
   asNumber,
@@ -10,28 +11,26 @@ import {
   asString,
   text,
 } from "#/ops/registry";
-import { HandleChip, IssueLines, handleId } from "./kind-viz";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { HandleChip, handleId } from "./kind-viz";
 
 function ScoreBar({ score, max, muted }: { score: number; max: number; muted: boolean }) {
   const frac = max > 0 ? Math.max(0, Math.min(1, score / max)) : 0;
   return (
-    <TooltipHint content={`score ${score} of max ${max} in this set`}>
-      <span className="inline-flex shrink-0 items-center gap-1.5">
-        <span className="inline-block h-[3px] w-[72px]">
-          <span
-            className="block h-full"
-            style={{
-              width: `${frac * 100}%`,
-              backgroundColor: muted ? token("ink-mute") : token("viz-1"),
-            }}
-          />
-        </span>
-        <span className="" style={{ color: muted ? token("ink-mute") : undefined }}>
-          {score}
-        </span>
+    <span
+      {...useHint(`score ${score} of max ${max} in this set`)}
+      className="inline-flex shrink-0 items-center gap-1.5"
+    >
+      <span className="inline-block h-1 w-18">
+        <span
+          className="block h-full"
+          style={{
+            width: `${frac * 100}%`,
+            backgroundColor: muted ? "var(--ink-mute)" : "var(--viz-1)",
+          }}
+        />
       </span>
-    </TooltipHint>
+      <span className={muted ? "font-mono text-ink-2" : "font-mono"}>{score}</span>
+    </span>
   );
 }
 
@@ -48,20 +47,10 @@ export function ResolveReferencesView({ data }: OpViewProps) {
   return (
     <div className="flex flex-col gap-3">
       <div className="min-w-0">
-        <div className="">REFERENCE</div>
+        <div className="caps text-ink-2">reference</div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-2">
           <span className="min-w-0">“{text(res.referenceText)}”</span>
-          <span
-            className=""
-            style={{
-              color:
-                candidateCount === 1
-                  ? token("done")
-                  : candidateCount === 0
-                    ? token("caution")
-                    : token("caution"),
-            }}
-          >
+          <span data-tone={candidateCount === 1 ? "done" : "caution"}>
             {candidateCount === 0
               ? "no matches"
               : candidateCount === 1
@@ -72,12 +61,9 @@ export function ResolveReferencesView({ data }: OpViewProps) {
       </div>
 
       {candidates.length === 0 ? (
-        <EmptyState
-          story="scope"
-          exit="loosen the reference text, or check the model has the thing"
-        >
+        <Empty story="scope" exit="loosen the reference text, or check the model has the thing">
           nothing in the model matched this reference
-        </EmptyState>
+        </Empty>
       ) : (
         <div className="flex flex-col">
           {candidates.map((candidate, i) => {
@@ -92,10 +78,10 @@ export function ResolveReferencesView({ data }: OpViewProps) {
                 className="flex min-w-0 flex-col gap-1 px-2.5 py-2"
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className="w-6 shrink-0">#{i + 1}</span>
+                  <span className="w-6 shrink-0 font-mono text-ink-2">#{i + 1}</span>
                   {handle && <HandleChip handle={handle} />}
                   <span className="min-w-0 truncate">{text(candidate.label)}</span>
-                  {handle && <span className="">{handleId(handle)}</span>}
+                  {handle && <span className="font-mono text-ink-2">{handleId(handle)}</span>}
                   {score !== undefined && (
                     <span className="ml-auto">
                       <ScoreBar score={score} max={maxScore} muted={!top && ambiguous} />
@@ -135,7 +121,7 @@ export function ResolveReferencesView({ data }: OpViewProps) {
           {maxScore}) — scores are relative evidence, not absolute confidence
         </Provenance>
       )}
-      <IssueLines issues={res.issues} />
+      <Issues issues={res.issues} />
     </div>
   );
 }

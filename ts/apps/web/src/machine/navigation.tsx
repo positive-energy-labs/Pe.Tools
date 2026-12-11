@@ -1,5 +1,5 @@
 import { useAddressVisit } from "#/route/url";
-import { Button } from "@pe/kit/lang/button";
+import { Button } from "@pe/ui/write";
 import { useDestination } from "#/navigation/state";
 import { chipText, runtimeIdentity, settingsDestination } from "./model";
 import { useMachine } from "./use-machine";
@@ -14,8 +14,8 @@ export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
     <Button
       kind="quiet"
       label="Settings"
-      reason={runtimeIdentity(reading, fixture).detail}
-      onClick={() => {
+      hint={runtimeIdentity(reading, fixture).detail}
+      onPress={() => {
         onOpen?.();
         go(settingsDestination(), visit());
       }}

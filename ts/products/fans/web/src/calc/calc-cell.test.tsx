@@ -12,7 +12,7 @@ it("Enter then blur commits once while the write is in flight (2026-10-30: the s
     <CalcCell
       label="Terminal drop in-wg"
       value={0.03}
-      unit={{ label: "in-wg" }}
+      unit="in-wg"
       digits={4}
       source="firm seed"
       refusal={null}
@@ -20,7 +20,7 @@ it("Enter then blur commits once while the write is in flight (2026-10-30: the s
     />,
   );
   const input = container.querySelector("input")!;
-  await act(async () => input.focus());
+  await act(async () => fireEvent.click(input));
   fireEvent.change(input, { target: { value: "0.08" } });
   await act(async () => fireEvent.keyDown(input, { key: "Enter", code: "Enter" }));
   await act(async () => fireEvent.blur(input));

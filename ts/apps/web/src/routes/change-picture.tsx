@@ -7,9 +7,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { createFileRoute } from "@tanstack/react-router";
-import { Button } from "@pe/kit/lang/button";
+import { Button, OutcomeLine } from "@pe/ui/write";
 import { useLiveOrbit } from "#/scene/live-orbit";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines } from "@pe/web-kernel/scene/marks";
 import {
@@ -237,13 +236,11 @@ function ChangePicture() {
             link.click();
             URL.revokeObjectURL(link.href);
           }}
-        >
-          PNG
-        </Button>
+        />
         {status ? (
-          <OutcomeLine kind={error || merged ? "error" : "advisory"} label={status} />
+          <OutcomeLine kind={error || merged ? "error" : "advisory"} text={status} />
         ) : null}
-        {notes.length ? <OutcomeLine kind="advisory" label={notes.join(" / ")} /> : null}
+        {notes.length ? <OutcomeLine kind="advisory" text={notes.join(" / ")} /> : null}
       </div>
       <div ref={picture} className="flex min-h-0 flex-1 flex-col">
         <Scene3D
@@ -265,7 +262,7 @@ function ChangePicture() {
           {dimension && label ? (
             <span
               data-in-png
-              className="t-small text-ink pointer-events-none absolute"
+              className="pointer-events-none absolute text-small text-ink"
               style={{ left: label[0], top: label[1] }}
             >
               {dimension.feet.toFixed(2)} ft
@@ -274,7 +271,7 @@ function ChangePicture() {
         </Scene3D>
         {caption ? (
           <div className="shrink-0 px-2 py-1">
-            <span data-in-png className="t-small text-ink-2">
+            <span data-in-png className="text-small text-ink-2">
               {caption}
             </span>
           </div>

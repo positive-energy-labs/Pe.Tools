@@ -1,10 +1,8 @@
-/** Settings shares the host?s update evidence and result copy with the root banner. */
+/** Settings shares the host’s update evidence and result copy with the root banner. */
 import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 
-import { Button } from "@pe/kit/lang/button";
-import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
-import { SwitchRow } from "@pe/kit/lang/switch";
+import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
 import { dirty } from "#/work/host-reading";
 import { useAction } from "#/actions/use-action";
 import {
@@ -48,11 +46,12 @@ export function AutomaticUpdates({
   const { pausedVersion } = machine.update;
   return (
     <>
-      <SwitchRow
+      <Switch
+        row
         label="Update automatically"
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
-        onCheckedChange={(enabled) => toggle.mutate(enabled)}
+        act={(enabled) => toggle.mutateAsync(enabled)}
         refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
       {machine.update.automatic && pausedVersion ? (
@@ -66,16 +65,11 @@ export function AutomaticUpdates({
               label="Resume"
               kind="quiet"
               busy={resume.isPending}
-              onClick={() => resume.mutate(pausedVersion)}
-            >
-              Resume
-            </Button>
+              onPress={() => resume.mutate(pausedVersion)}
+            />
           ) : null}
-          {resume.error ? <OutcomeLine kind="error" label={resume.error.message} /> : null}
+          {resume.error ? <OutcomeLine kind="error" text={resume.error.message} /> : null}
         </div>
-      ) : null}
-      {toggle.error ? (
-        <OutcomeLine kind="error" label="The automatic update setting couldn’t be saved." />
       ) : null}
     </>
   );
@@ -142,12 +136,15 @@ export function UpdateResultLine({
             ? "error"
             : outcome.status === "ok" &&
                 (evidence.kind === "up-to-date" || recovery?.installation === "succeeded")
-              ? "receipt"
+              ? "ok"
               : "advisory"
         }
-        label={installation}
+        text={installation}
       />
-      {evidence.reason && evidence.reason !== installation ? <p>{evidence.reason}</p> : null}
+      {/* The host's reason may come unpunctuated; every line here is a sentence. */}
+      {evidence.reason && evidence.reason !== installation ? (
+        <p>{/[.!?]$/.test(evidence.reason) ? evidence.reason : `${evidence.reason}.`}</p>
+      ) : null}
       {recovery ? (
         <>
           <p>{revitStart}</p>
@@ -207,11 +204,9 @@ function Receipt({
             label="Abandon update request"
             kind="quiet"
             busy={abandon.isPending}
-            onClick={() => abandon.mutate(lifecycle.requestId)}
-          >
-            Abandon update request
-          </Button>
-          {abandon.error ? <OutcomeLine kind="error" label={abandon.error.message} /> : null}
+            onPress={() => abandon.mutate(lifecycle.requestId)}
+          />
+          {abandon.error ? <OutcomeLine kind="error" text={abandon.error.message} /> : null}
         </div>
       ) : null}
     </div>
@@ -256,22 +251,12 @@ export function UpdateGroup({
     <>
       <Button
         label="recheck"
-        reason={
-          fixture ? SEED_REFUSAL : "Check for updates and check which Revit windows are open."
-        }
-        refusal={
-          fixture || gap
-            ? fixture
-              ? SEED_REFUSAL
-              : "Check for updates and check which Revit windows are open."
-            : null
-        }
+        hint="Check for updates and check which Revit windows are open."
+        refusal={fixture ? SEED_REFUSAL : gap ? "Tools is disconnected." : null}
         busy={check.isPending}
-        onClick={() => check.mutate()}
-      >
-        recheck
-      </Button>
-      {check.error ? <OutcomeLine kind="error" label="The update check failed." /> : null}
+        onPress={() => check.mutate()}
+      />
+      {check.error ? <OutcomeLine kind="error" text="The update check failed." /> : null}
     </>
   );
   if (
@@ -286,16 +271,16 @@ export function UpdateGroup({
       <div className="flex flex-col gap-1" aria-label={`update ${status.state}`}>
         <span className="flex items-center gap-2">
           {status.state === "checking" ? (
-            <OutcomeLine kind="busy" label="Checking for updates…" />
+            <OutcomeLine kind="busy" text="Checking for updates…" />
           ) : status.state === "failed" ? (
             // An apply's reason is the receipt's own line below; a check has no receipt to say it.
             status.during === "check" ? (
-              <OutcomeLine kind="error" label="Update information is unavailable." />
+              <OutcomeLine kind="error" text="Update information is unavailable." />
             ) : null
           ) : status.state === "idle" && plan && !plan.available ? (
             <>
               <span>
-                Pe.Tools is up to date. <span className="face-mono">{plan.current}</span>
+                Pe.Tools is up to date. <span className="font-mono">{plan.current}</span>
               </span>
               <span className="text-ink-2">checked {hhmm(plan.observedAtUtc)}</span>
             </>
@@ -305,7 +290,7 @@ export function UpdateGroup({
           <span className="ml-auto">{recheck}</span>
         </span>
         {status.state === "idle" && status.checkError ? (
-          <OutcomeLine kind="error" label="The last update check failed." />
+          <OutcomeLine kind="error" text="The last update check failed." />
         ) : null}
         <AutomaticUpdates reading={reading} fixture={fixture} />
         <Receipt machine={machine} gap={gap} timings={timings} />
@@ -316,7 +301,7 @@ export function UpdateGroup({
     return (
       <div className="flex flex-col gap-1" aria-label={`update ${status.state}`}>
         <span className="flex items-center gap-2">
-          <OutcomeLine kind="busy" label={status.label} />
+          <OutcomeLine kind="busy" text={status.label} />
           <span className="ml-auto">{recheck}</span>
         </span>
         <AutomaticUpdates reading={reading} fixture={fixture} />
@@ -332,11 +317,11 @@ export function UpdateGroup({
   return (
     <div className="flex flex-col gap-1" aria-label="update plan">
       <span className="flex flex-wrap items-baseline gap-2">
-        <span className="font-semibold">
-          Update to <span className="face-mono">{plan.latest}</span>
+        <span className="font-strong">
+          Update to <span className="font-mono">{plan.latest}</span>
         </span>
         <span className="text-ink-2">
-          from <span className="face-mono">{plan.current}</span>
+          from <span className="font-mono">{plan.current}</span>
           {plan.msi ? ` · ${mb(plan.msi.size)}` : ""}
         </span>
       </span>
@@ -349,7 +334,7 @@ export function UpdateGroup({
           <span className="flex flex-wrap items-center gap-1.5">
             <span data-tone="caution">Blocked by</span>
             {revit ? (
-              <span className="font-semibold">
+              <span className="font-strong">
                 {revit.documents.find((document) => document.isModified)?.title ??
                   `Revit ${revit.year}`}
               </span>
@@ -386,15 +371,11 @@ export function UpdateGroup({
               ? "Update"
               : `close ${closing} Revit${closing === 1 ? "" : "s"} and update`
           }
-          reason={consent.refusal ?? "Install this update."}
+          hint="Install this update."
           refusal={consent.refusal}
           busy={consent.pending}
-          onClick={() => void consent.consent()}
-        >
-          {blockedByRevit
-            ? "Update"
-            : `close ${closing} Revit${closing === 1 ? "" : "s"} and update`}
-        </Button>
+          onPress={() => void consent.consent()}
+        />
         {recheck}
       </span>
       {consent.refusal && blockers.length ? (

@@ -13,6 +13,20 @@ if (!existsSync(src)) {
   console.error(`web build not found at ${src} — run \`pnpm --filter @pe/web build\` first`);
   process.exit(1);
 }
+// light-dark() lowered to a prefers-color-scheme query ignores a saved theme (ground's inline
+// color-scheme): the web and Pages CSS must be built for Chromium (apps/web/vite.config.ts).
+// Any @supports left is a branch for another engine the build did not strip (tools/chromium-css.ts).
+const lowered = (file: string) => {
+  const css = readFileSync(file, "utf8");
+  if (css.includes("--lightningcss-dark"))
+    throw Error(`${file} lowers light-dark(); build its CSS for Chromium 123+ (cssTarget)`);
+  if (css.includes("@supports"))
+    throw Error(
+      `${file} carries an @supports branch; strip it for Chromium (tools/chromium-css.ts)`,
+    );
+};
+for (const name of readdirSync(join(src, "assets")).filter((n) => n.endsWith(".css")))
+  lowered(join(src, "assets", name));
 // Maps stay private: outside dist-installed (the installer payload), keyed by chunk debug id.
 const maps = join(here, "..", "dist", "web-maps");
 const split = splitWebMaps(src, dest, maps);
@@ -36,11 +50,10 @@ for (const [name, source] of Object.entries(PAGE_LIBRARY_SOURCES)) {
   );
   const to = join(pages, name);
   mkdirSync(dirname(to), { recursive: true });
-  // A kit built outside NODE_ENV=production calls jsxDEV, which production React lacks: no kit component would draw.
-  if (name === "kit/pe-kit.js" && readFileSync(from, "utf8").includes("jsxDEV"))
-    throw Error(
-      `${from} is a development build (jsxDEV); rebuild @pe/kit with NODE_ENV=production`,
-    );
+  // A UI bundle built outside NODE_ENV=production calls jsxDEV, which production React lacks: no control would draw.
+  if (name === "ui/pe-ui.css") lowered(from);
+  if (name === "ui/pe-ui.js" && readFileSync(from, "utf8").includes("jsxDEV"))
+    throw Error(`${from} is a development build (jsxDEV); rebuild @pe/ui with NODE_ENV=production`);
   cpSync(from, to);
 }
 console.log(`staged page assets -> ${pages}`);

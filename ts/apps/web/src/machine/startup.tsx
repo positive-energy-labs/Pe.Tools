@@ -1,7 +1,7 @@
 /** Existing Windows startup observation and browser install capability. */
 import { useEffect, useState } from "react";
 import type { Machine } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
+import { Button } from "@pe/ui/write";
 import { useSurfaceHost } from "#/navigation/surface-host";
 
 type InstallChoice = { outcome: "accepted" | "dismissed" };
@@ -110,9 +110,7 @@ export function StartupSettings({
         </>
       )}
       {prompt && !fixture && !host.native && host.surface === "web" && status !== "installed" && (
-        <Button label="Install in Edge" onClick={() => void install()}>
-          Install in Edge
-        </Button>
+        <Button label="Install in Edge" onPress={() => void install()} />
       )}
     </div>
   );

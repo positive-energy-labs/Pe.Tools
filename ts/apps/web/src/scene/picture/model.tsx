@@ -5,8 +5,8 @@ import type {
 } from "@pe/web-kernel/scene/picture/content";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { RegistryContext } from "@effect/atom-react";
-import { holdCitation } from "@pe/kit/lang/attention";
-import { useWork } from "@pe/kit/lang/pane";
+import { holdCitation } from "@pe/web-kernel/attention";
+import { useWork } from "@pe/ui/pane";
 /** The subject's real meshes, section and completeness; a surface's marks arrive as layers and the
  * overlay. Camera policy belongs to useStage. */
 import {
@@ -57,10 +57,9 @@ import {
   type PlaneViewport,
 } from "@pe/agent-contracts";
 import { type LiveOrbit } from "#/scene/live-orbit";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { PaneOverlay } from "@pe/kit/lang/pane";
-import { Switcher } from "@pe/kit/lang/switcher";
+import { OutcomeLine, Switcher } from "@pe/ui/write";
 import { DetailedRead } from "./detail";
+import { Docked } from "./floaters";
 
 const NONE: ReadonlySet<string> = new Set();
 const CONTEXT_LIMITS: Record<string, string> = {
@@ -368,7 +367,11 @@ export function ModelPicture({
       onPointerMove={() => holdCitation(registry)}
     >
       {!read.pending && status && (
-        <OutcomeLine kind={read.error ? "error" : "advisory"} label={status} />
+        <Docked corner="tl">
+          <div className="flex min-w-0 p-1">
+            <OutcomeLine kind={read.error ? "error" : "advisory"} text={status} />
+          </div>
+        </Docked>
       )}
       <Scene3D
         readout={readout}
@@ -420,92 +423,94 @@ export function ModelPicture({
       read.contextError ||
       read.omittedElements ||
       read.unavailableElements ? (
-        <PaneOverlay label="section and context" place="tr">
-          {sectionSubject && (
-            <SectionControls
-              view={shownView}
-              subject={sectionSubject}
-              padding={look.section.paddingFt}
-              proximity={
-                contextRadiusFt === undefined
-                  ? undefined
-                  : {
-                      radiusFt: contextRadiusFt,
-                      onChange: (radius) => setPage({ contextRadiusFt: radius }),
-                    }
-              }
-              onChange={(next) => {
-                editor.cancel();
-                setSectionDraft(undefined);
-                setPage({ sceneView: next });
-              }}
-              onEdit={() => {
-                editor.cancel();
-                setSectionDraft(undefined);
-                setEditing(!editing);
-                setAxis(editing ? null : "top");
-              }}
+        <Docked corner="tr" label="section and context">
+          <div className="flex max-w-112 flex-col items-start gap-1 p-1">
+            {sectionSubject && (
+              <SectionControls
+                view={shownView}
+                subject={sectionSubject}
+                padding={look.section.paddingFt}
+                proximity={
+                  contextRadiusFt === undefined
+                    ? undefined
+                    : {
+                        radiusFt: contextRadiusFt,
+                        onChange: (radius) => setPage({ contextRadiusFt: radius }),
+                      }
+                }
+                onChange={(next) => {
+                  editor.cancel();
+                  setSectionDraft(undefined);
+                  setPage({ sceneView: next });
+                }}
+                onEdit={() => {
+                  editor.cancel();
+                  setSectionDraft(undefined);
+                  setEditing(!editing);
+                  setAxis(editing ? null : "top");
+                }}
+              />
+            )}
+            <Switcher
+              label="Context style"
+              value={contextMode ?? "off"}
+              options={[
+                { value: "off", label: "off", hint: "Hide context" },
+                { value: "lines", label: "lines", hint: "Context edges" },
+                { value: "glass", label: "glass", hint: "Transparent context" },
+              ]}
+              onChange={(style) => onContextMode?.(style as ContextMode)}
             />
-          )}
-          <Switcher
-            ariaLabel="Context style"
-            value={contextMode ?? "off"}
-            options={[
-              { value: "off", label: "off", title: "Hide context" },
-              { value: "lines", label: "lines", title: "Context edges" },
-              { value: "glass", label: "glass", title: "Transparent context" },
-            ]}
-            onChange={(style) => onContextMode?.(style as ContextMode)}
-          />
-          <OutcomeLine
-            kind="advisory"
-            label={[
-              onContextRepresentation
-                ? contextRepresentation === "meshes"
-                  ? "Detailed context"
-                  : "Overview"
-                : "",
-              read.notice ?? "",
-              read.contextError
-                ? `context: ${read.contextError instanceof Error ? read.contextError.message : JSON.stringify(read.contextError)}`
-                : "",
-              read.completeness?.complete === false
-                ? (CONTEXT_LIMITS[read.completeness.limitReason ?? ""] ?? "Context limited")
-                : "",
-              read.completeness?.deferredCandidates === null
-                ? "Additional context deferred"
-                : read.completeness?.deferredCandidates
-                  ? `${read.completeness.deferredCandidates} deferred`
+            <OutcomeLine
+              kind="advisory"
+              text={[
+                onContextRepresentation
+                  ? contextRepresentation === "meshes"
+                    ? "Detailed context"
+                    : "Overview"
                   : "",
-              read.completeness?.acquisitionLimitedElements
-                ? `${read.completeness.acquisitionLimitedElements} geometry limited`
-                : "",
-              read.omittedElements ? `${read.omittedElements} omitted at the geometry limit` : "",
-              read.unavailableElements ? `${read.unavailableElements} unavailable` : "",
-            ]
-              .filter(Boolean)
-              .join(" / ")}
-          />
-          {onContextRepresentation ? (
-            <DetailedRead
-              refusal={detailRefusal}
-              metadata={read.metadata}
-              pending={!detailRefusal && contextRepresentation === "meshes" && read.pending}
-              overview={contextRepresentation === "meshes"}
-              onRead={() =>
-                onContextRepresentation(
-                  contextRepresentation === "meshes" ? CONTEXT_DEFAULT : "meshes",
-                )
-              }
+                read.notice ?? "",
+                read.contextError
+                  ? `context: ${read.contextError instanceof Error ? read.contextError.message : JSON.stringify(read.contextError)}`
+                  : "",
+                read.completeness?.complete === false
+                  ? (CONTEXT_LIMITS[read.completeness.limitReason ?? ""] ?? "Context limited")
+                  : "",
+                read.completeness?.deferredCandidates === null
+                  ? "Additional context deferred"
+                  : read.completeness?.deferredCandidates
+                    ? `${read.completeness.deferredCandidates} deferred`
+                    : "",
+                read.completeness?.acquisitionLimitedElements
+                  ? `${read.completeness.acquisitionLimitedElements} geometry limited`
+                  : "",
+                read.omittedElements ? `${read.omittedElements} omitted at the geometry limit` : "",
+                read.unavailableElements ? `${read.unavailableElements} unavailable` : "",
+              ]
+                .filter(Boolean)
+                .join(" / ")}
             />
-          ) : null}
-        </PaneOverlay>
+            {onContextRepresentation ? (
+              <DetailedRead
+                refusal={detailRefusal}
+                metadata={read.metadata}
+                pending={!detailRefusal && contextRepresentation === "meshes" && read.pending}
+                overview={contextRepresentation === "meshes"}
+                onRead={() =>
+                  onContextRepresentation(
+                    contextRepresentation === "meshes" ? CONTEXT_DEFAULT : "meshes",
+                  )
+                }
+              />
+            ) : null}
+          </div>
+        </Docked>
       ) : null}
       {overlay && annotationProject ? (
         <div
           inert={read.pending || undefined}
           ref={fade}
-          className="pointer-events-none absolute inset-0 transition-opacity duration-150 data-flying:opacity-0"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-(--motion-release) data-flying:opacity-0"
         >
           {meshes && (
             <svg className="pointer-events-none absolute inset-0 size-full">

@@ -1,33 +1,19 @@
 import { Suspense, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
-import { KeyScopeHost } from "@pe/kit/keys";
-import { Button } from "@pe/kit/lang/button";
-import { OutcomeDetails } from "@pe/kit/lang/outcome";
-import { Pane, PaneSplit, type PaneItem } from "@pe/kit/lang/pane";
+import { Loading, Pane } from "@pe/ui/pane";
+import { OutcomeDetails } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { BandDestination } from "#/navigation/route-controls";
-import { SituationBand } from "#/work/situation-band";
 
-interface PlainRouteDecl {
-  readonly panes: Readonly<Record<string, { readonly body: "scroll" | "fill" }>>;
-}
-
+/** Each plain route's panes and how their bodies lay out: a scroller, or a fill that owns its own. */
 const plainRoutes = {
-  home: { panes: { main: { body: "scroll" } } },
-  versions: { panes: { versions: { body: "scroll" } } },
-  "design-system": { panes: { main: { body: "scroll" } } },
-  page: { panes: { main: { body: "fill" } } },
-  ops: { panes: { main: { body: "scroll" } } },
-  "duct-loss": {
-    panes: {
-      wheel: { body: "scroll" },
-      inputs: { body: "scroll" },
-      charts: { body: "scroll" },
-    },
-  },
-} as const satisfies Readonly<Record<string, PlainRouteDecl>>;
+  versions: { versions: "scroll" },
+  "design-system": { main: "scroll" },
+  page: { main: "fill" },
+  ops: { main: "scroll" },
+} as const satisfies Readonly<Record<string, Readonly<Record<string, "scroll" | "fill">>>>;
 
 export type PlainRouteKey = keyof typeof plainRoutes;
 
@@ -56,6 +42,7 @@ function readinessOf(name: string, reading: RouteReading | undefined) {
   return { kind: "ready", says: null, detail: null } as const;
 }
 
+/** Draws into the frame's band slot (the line above the tool), wherever the route renders. */
 function Band({ children }: { children: ReactNode }) {
   const node = useContext(BandDestination)?.node ?? null;
   const [host] = useState(() => (browserHasDocument() ? document.createElement("div") : null));
@@ -68,20 +55,19 @@ function Band({ children }: { children: ReactNode }) {
   return node && host ? createPortal(children, host) : null;
 }
 
-/** Where a lazily loaded route surface suspends: `aria-busy` holds the page unsettled meanwhile. */
+/** Where a lazily loaded route surface suspends: busy on its owner meanwhile (pane B21). */
 export const DrawingBoundary = ({ children }: { children: ReactNode }) => (
-  <Suspense fallback={<div aria-busy aria-label="Loading drawing" />}>{children}</Suspense>
+  <Suspense fallback={<Loading what="drawing" />}>{children}</Suspense>
 );
 
 interface PaneContent {
   readonly node: ReactNode;
   readonly busy?: boolean;
-  readonly head?: readonly PaneItem[];
 }
 
 /**
  * A plain file route's panes (ADR 0067, Contract 3): the Route Manifest's titles and purposes,
- * rendered directly with `Pane` / `PaneSplit`. Zero Route-Kernel mount.
+ * rendered directly with pane's `Pane`; each pane's purpose is its manual region's help.
  */
 export function PlainRoute<K extends PlainRouteKey>({
   route,
@@ -89,118 +75,52 @@ export function PlainRoute<K extends PlainRouteKey>({
   reading,
 }: {
   route: K;
-  panes: Readonly<Record<keyof (typeof plainRoutes)[K]["panes"], PaneContent>>;
+  panes: Readonly<Record<keyof (typeof plainRoutes)[K], PaneContent>>;
   reading?: RouteReading;
 }) {
   const bodies: Readonly<Record<string, PaneContent>> = panes;
-  const kinds: Readonly<Record<string, { readonly body: "scroll" | "fill" }>> =
-    plainRoutes[route].panes;
+  const kinds: Readonly<Record<string, "scroll" | "fill">> = plainRoutes[route];
   const visible = useContext(RouteVisibility);
-  const busy = visible && Object.values(bodies).some((pane) => pane.busy);
   const entry = routeManifest.find((item) => item.key === route);
   const name = entry?.title ?? route;
   const words: Readonly<Record<string, { title: string; purpose: string }>> = entry?.panes ?? {};
   const status = readinessOf(name, reading);
 
-  const renderPane = (id: string) => {
-    const content = bodies[id];
-    const meta = words[id];
-    const fill = kinds[id]?.body === "fill";
+  const pane = (id: string) => {
+    const fill = kinds[id] === "fill";
     return (
       <Pane
         key={id}
         id={id}
-        title={meta?.title ?? id}
-        help={meta?.purpose}
-        actions={
-          content?.head?.length ? (
-            <>
-              {content.head.map((item) => (
-                <Button
-                  key={item.label}
-                  kind="quiet"
-                  label={item.label}
-                  icon={item.icon}
-                  refusal={item.refusal}
-                  busy={item.busy}
-                  onPress={item.press}
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </>
-          ) : undefined
-        }
-        busy={visible && content?.busy}
+        title={words[id]?.title ?? id}
+        help={words[id]?.purpose}
+        busy={visible && bodies[id]?.busy}
         scroll={fill ? "clip" : "auto"}
-        flush={fill}
+        body={fill ? "flush" : "inset"}
       >
-        {content?.node}
+        {bodies[id]?.node}
       </Pane>
     );
   };
-
-  const layout =
-    route === "duct-loss" ? (
-      <PaneSplit
-        id="duct-loss-root"
-        axis="horizontal"
-        grow
-        resize={{ target: "end", defaultSize: 320, minSize: 260 }}
-        start={
-          <PaneSplit
-            id="duct-loss-main"
-            axis="vertical"
-            grow
-            resize={{ target: "end", defaultSize: 360, minSize: 220 }}
-            start={renderPane("wheel")}
-            end={renderPane("charts")}
-          />
-        }
-        end={renderPane("inputs")}
-      />
-    ) : (
-      renderPane(Object.keys(bodies)[0] ?? "main")
-    );
 
   return (
     <section
       data-findings-route={route}
       data-url-settled=""
-      aria-busy={busy || undefined}
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <KeyScopeHost
-        id={`route:${route}`}
-        hidden={!visible}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        <Band>
-          <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0">
-            <SituationBand
-              context={null}
-              verbs={[]}
-              alerts={
-                status.says ? (
-                  <div className="min-w-0 whitespace-normal wrap-anywhere">
-                    <span
-                      role={status.kind === "blocked" ? "alert" : "status"}
-                      aria-label="Route readiness"
-                      data-readiness={status.kind}
-                    >
-                      {status.says}
-                    </span>
-                    <OutcomeDetails detail={status.detail} />
-                  </div>
-                ) : (
-                  <span hidden aria-label="Route readiness" data-readiness="ready" />
-                )
-              }
-            />
-          </div>
-        </Band>
-        <div className="flex size-full min-h-0 min-w-0 flex-1 flex-col">{layout}</div>
-      </KeyScopeHost>
+      <Band>
+        <span
+          role={status.kind === "blocked" ? "alert" : "status"}
+          aria-label="Route readiness"
+          data-readiness={status.kind}
+          hidden={!status.says}
+          className="min-w-0 wrap-anywhere"
+        >
+          {status.says} <OutcomeDetails detail={status.detail} />
+        </span>
+      </Band>
+      {pane(Object.keys(bodies)[0] ?? "main")}
     </section>
   );
 }

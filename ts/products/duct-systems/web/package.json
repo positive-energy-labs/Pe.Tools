@@ -44,7 +44,7 @@
     "@pe/ducts-domain": "workspace:*",
     "@pe/ducts-web": "workspace:*",
     "@pe/fans-contract": "workspace:*",
-    "@pe/kit": "workspace:*",
+    "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "lucide-react": "1.21.0",
     "react": "^19.2.0",

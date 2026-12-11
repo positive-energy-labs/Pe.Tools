@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { Members, SubjectKey } from "@pe/kit/lang/attention";
-import type { Chord } from "@pe/kit/keys";
+import type { Members, SubjectKey } from "../../attention.tsx";
+import type { Key } from "@pe/ui/write";
 import type { PicturePage } from "@pe/agent-contracts";
 import type { ColourMode, IssueTarget, Kinds, Layer3D, PaintOf, SceneMeshes } from "../types";
 import type { Project, Size } from "../projection";
@@ -99,7 +99,7 @@ export interface PictureContent<L extends string = string, F extends string = st
 export type LayerOption<L extends string = string> = {
   key: L;
   label: string;
-  chord?: Chord;
+  chord?: Key["chord"];
   says?: string;
   off?: true;
 };

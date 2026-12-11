@@ -5,39 +5,39 @@
  */
 import { routeAddress } from "@pe/agent-contracts";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
-import { Button } from "@pe/kit/lang/button";
-import { Code } from "@pe/kit/lang/code";
+import { Code } from "@pe/ui/editor";
+import { ArtifactFrame } from "@pe/ui/pane";
+import { Button } from "@pe/ui/write";
 
 export function FailureNote({ text, onDoor }: { text: string; onDoor: (href: string) => void }) {
-  const failure = summarizeFailure(text);
-  const door = failure.door;
+  const { summary, door, detail } = summarizeFailure(text);
   return (
     <div className="flex min-h-0 flex-col items-start gap-1">
-      <p className="m-0">{failure.summary}</p>
+      <p>{summary}</p>
       {door && (
         <Button
           label={door.label}
-          onClick={() =>
+          onPress={() =>
             onDoor(
               `${routeAddress("settings").link({ section: door.section })}${door.hash ? `#${door.hash}` : ""}`,
             )
           }
-        >
-          {door.label}
-        </Button>
+        />
       )}
-      {failure.detail && (
-        <details className="w-full min-h-0">
-          <summary className="t-small text-ink-2">Details</summary>
+      {detail && (
+        <details className="min-h-0 w-full">
+          <summary className="text-small text-ink-2">Details</summary>
           <div className="max-h-40 overflow-auto">
-            <Code
-              code={failure.detail}
-              lang="plaintext"
-              tone="caution"
-              wrap
-              head="copy"
-              copyLabel="Copy the details"
-            />
+            <ArtifactFrame>
+              <Code
+                code={detail}
+                lang="plaintext"
+                tone="caution"
+                wrap
+                head="copy"
+                copyLabel="Copy the details"
+              />
+            </ArtifactFrame>
           </div>
         </details>
       )}

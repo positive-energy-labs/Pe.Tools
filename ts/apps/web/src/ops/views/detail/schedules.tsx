@@ -1,13 +1,9 @@
-import { SvgTip } from "@pe/kit/lang/tooltip";
-import { token } from "@pe/kit/lib/token";
-import type { ReactNode } from "react";
 import type { RevitDetailSchedules, RevitDetailSheets } from "@pe/host-contracts/generated";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance } from "@pe/kit/lang/section";
-import { type Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table";
-import { type VizIndex, vizVar } from "#/ops/primitives";
-import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
+import { useHint } from "@pe/ui/overlay";
+import { Provenance } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
+import { OpTable, type OpColumn, type VizIndex, vizVar } from "#/ops/primitives";
+import { Issues, type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { contentViewport, fitFrame } from "@pe/web-kernel/lib/affine-frame";
 
 function numericish(value: string): boolean {
@@ -28,17 +24,6 @@ function columnIsNumeric(rows: string[][], columnIndex: number): boolean {
   return nonEmpty > 0 && numeric / nonEmpty >= 0.6;
 }
 
-export function issueLine(issue: { severity: string; code: string; message: string }): ReactNode {
-  return (
-    <span
-      className=""
-      style={{ color: issue.severity === "Info" ? token("ink-2") : token("caution") }}
-    >
-      {issue.severity.toLowerCase()} {issue.code}: {issue.message}
-    </span>
-  );
-}
-
 export function pageNote(
   page?: { totalCount: number; returnedCount: number; isTruncated: boolean } | null,
 ): string {
@@ -54,9 +39,9 @@ export function SchedulesView({ data }: OpViewProps) {
   const res = rec as unknown as RevitDetailSchedules.Res.Response;
   if (res.entries.length === 0)
     return (
-      <EmptyState story="filter" exit="widen the schedule reference query">
+      <Empty story="filter" exit="widen the schedule reference query">
         no schedules resolved
-      </EmptyState>
+      </Empty>
     );
 
   return (
@@ -64,23 +49,18 @@ export function SchedulesView({ data }: OpViewProps) {
       {res.entries.map((entry) => {
         const bodyRows = entry.rows ?? [];
         const values = bodyRows.map((r) => r.values);
-        const columns: Column<RevitDetailSchedules.Res.ScheduleRenderedRow>[] = (
+        const columns: OpColumn<RevitDetailSchedules.Res.ScheduleRenderedRow>[] = (
           entry.columns ?? []
         ).map((col, colIndex) => ({
-          key: col.key || String(col.columnNumber),
+          field: col.key || String(col.columnNumber),
           label: col.headerText || col.fieldName,
-          right: columnIsNumeric(values, colIndex),
-          cell: (row) => {
-            const v = row.values[colIndex] ?? "";
-            return row.kind === "GroupFooter" ? <span className="">{v}</span> : v;
-          },
+          numeric: columnIsNumeric(values, colIndex),
+          value: (row) => row.values[colIndex] ?? "",
         }));
         return (
           <div key={entry.scheduleUniqueId}>
-            <Table
+            <OpTable
               label={entry.scheduleName}
-              caption={entry.scheduleName}
-              maxHeight="28rem"
               columns={columns}
               rows={bodyRows}
               rowKey={(row) => String(row.rowNumber)}
@@ -96,9 +76,7 @@ export function SchedulesView({ data }: OpViewProps) {
           </div>
         );
       })}
-      {res.issues.map((issue, i) => (
-        <div key={i}>{issueLine(issue)}</div>
-      ))}
+      <Issues issues={res.issues} />
       <Provenance>
         {res.documentTitle} · query {res.queryKind} · {res.resolvedScheduleCount} of{" "}
         {res.requestedScheduleCount} schedules resolved{pageNote(res.page)}
@@ -148,7 +126,7 @@ export function SheetCanvas({ entry }: { entry: RevitDetailSheets.Res.SheetDetai
   return (
     <svg
       viewBox={`0 0 ${viewport.width} ${viewport.height}`}
-      className="block w-full max-w-[720px]"
+      className="block w-full max-w-180"
       role="img"
       aria-label={`sheet ${entry.summary.sheetNumber} anchor map`}
     >
@@ -158,7 +136,7 @@ export function SheetCanvas({ entry }: { entry: RevitDetailSheets.Res.SheetDetai
         width={w}
         height={h}
         fill="none"
-        stroke={token("line-2")}
+        stroke="var(--line-2)"
         strokeWidth={0.75}
         vectorEffect="non-scaling-stroke"
       />
@@ -173,6 +151,7 @@ export function SheetCanvas({ entry }: { entry: RevitDetailSheets.Res.SheetDetai
         return (
           <g key={`${anchor.handle.uniqueId ?? anchor.handle.elementId ?? i}`}>
             <rect
+              {...useHint(anchor.kind)}
               x={x}
               y={y}
               width={bw}
@@ -181,16 +160,8 @@ export function SheetCanvas({ entry }: { entry: RevitDetailSheets.Res.SheetDetai
               stroke={`color-mix(in srgb, ${hue} 45%, transparent)`}
               strokeWidth={0.5}
               vectorEffect="non-scaling-stroke"
-            >
-              <SvgTip content={anchor.kind} />
-            </rect>
-            <text
-              x={x + bw * 0.03}
-              y={y + fontSize * 1.3}
-              fontSize={fontSize}
-              fill={hue}
-              className=""
-            >
+            />
+            <text x={x + bw * 0.03} y={y + fontSize * 1.3} fontSize={fontSize} fill={hue}>
               {anchor.label.length > 28 ? `${anchor.label.slice(0, 27)}…` : anchor.label}
             </text>
           </g>

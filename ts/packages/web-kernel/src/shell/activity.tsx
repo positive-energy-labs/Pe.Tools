@@ -93,16 +93,3 @@ export function useRouteSearch(): Record<string, unknown> & Carry;
 export function useRouteSearch(route?: RouteKey) {
   return useRouteSearchSlice((search) => (route ? searchOf(search, route) : search));
 }
-
-export function useRouteFixture(): string | null {
-  return useRouteSearchSlice((search) =>
-    typeof search.fixture === "string" ? search.fixture : null,
-  );
-}
-
-/** Retained callbacks can outlive the effect that installed them. Check custody when invoked. */
-export function useRouteCurrent(): () => boolean {
-  const scope = useRouteActivity();
-  return scope?.current ?? alwaysCurrent;
-}
-const alwaysCurrent = () => true;

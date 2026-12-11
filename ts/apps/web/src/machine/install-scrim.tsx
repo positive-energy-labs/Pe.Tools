@@ -1,5 +1,5 @@
 import { reloadSystemAddress } from "#/route/url";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   updateAppReady,
   updateInProgress,
@@ -8,9 +8,8 @@ import {
   type UpdateResult,
 } from "@pe/agent-contracts";
 
-import { Button } from "@pe/kit/lang/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Dialog } from "@pe/ui/overlay";
+import { Button, OutcomeLine } from "@pe/ui/write";
 import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
 
 import { disconnected, machineOf, updateProgressWords } from "./model";
@@ -84,16 +83,14 @@ function InstallGate({
     // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone, version, processId]);
+  const id = useId();
   if (gone && dismissed && expired)
     return (
-      <aside
-        role="status"
-        className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center"
-      >
-        <p data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+      <Banners>
+        <p role="status" data-ground="artifact" className="px-3 py-2">
           {recoveryWords}
         </p>
-      </aside>
+      </Banners>
     );
   const results = machine?.update.previousResults ?? [];
   const currentResult =
@@ -107,55 +104,63 @@ function InstallGate({
   const ready = state && reading.state === "ready" && updateAppReady(state);
   if (ready || (!blocked && notices.length))
     return (
-      <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex flex-col items-center gap-2">
+      <Banners>
         {notices}
         {ready ? (
-          <p role="status" data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+          <p role="status" data-ground="artifact" className="px-3 py-2">
             {updateProgressWords(state)}
           </p>
         ) : null}
-      </aside>
+      </Banners>
     );
   return (
-    <Dialog open={blocked} onOpenChange={() => {}} disablePointerDismissal>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>{state?.version ? `Updating to ${state.version}` : "Updating"}</DialogTitle>
-        </DialogHeader>
-        <div role="status" className="flex flex-col gap-2">
-          {gone ? (
-            <>
-              <p>
-                This window lost its connection. The update may still be running. We will keep
-                checking.
-              </p>
-              {expired ? <p>{recoveryWords}</p> : null}
-            </>
-          ) : state ? (
-            <OutcomeLine kind="busy" label={updateProgressWords(state)} />
-          ) : null}
-          {dismiss.error && !gone ? (
-            <OutcomeLine kind="error" label={dismiss.error.message} />
-          ) : null}
-          {notices}
-          {gone || mayDismiss ? (
-            <Button
-              label="Dismiss"
-              kind="quiet"
-              busy={dismiss.isPending}
-              onClick={() => {
-                if (gone) setDismissed(true);
-                else if (requestId) dismiss.mutate(requestId);
-              }}
-            >
-              Dismiss
-            </Button>
-          ) : null}
-        </div>
-      </DialogContent>
+    <Dialog
+      id={id}
+      heading={state?.version ? `Updating to ${state.version}` : "Updating"}
+      dismiss="none"
+      open={blocked}
+    >
+      <div role="status" className="flex flex-col gap-2">
+        {gone ? (
+          <>
+            <p>
+              This window lost its connection. The update may still be running. We will keep
+              checking.
+            </p>
+            {expired ? <p>{recoveryWords}</p> : null}
+          </>
+        ) : state ? (
+          <OutcomeLine kind="busy" text={updateProgressWords(state)} />
+        ) : null}
+        {dismiss.error && !gone ? <OutcomeLine kind="error" text={dismiss.error.message} /> : null}
+        {notices}
+        {gone || mayDismiss ? (
+          <Button
+            label="Dismiss"
+            kind="quiet"
+            busy={dismiss.isPending}
+            onPress={() => {
+              if (gone) setDismissed(true);
+              else if (requestId) dismiss.mutate(requestId);
+            }}
+          />
+        ) : null}
+      </div>
     </Dialog>
   );
 }
+
+/** Over every page and under nothing: the top layer, pressed through, bottom centre. */
+const Banners = ({ children }: { children: ReactNode }) => (
+  <aside
+    popover="manual"
+    ref={(el) => void (el?.matches(":popover-open") || el?.showPopover())}
+    className="pointer-events-none inset-x-3 top-auto bottom-3 w-auto flex-col items-center gap-2 open:flex"
+    style={{ background: "none" }}
+  >
+    {children}
+  </aside>
+);
 
 function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: boolean }) {
   useEffect(() => {
@@ -178,7 +183,7 @@ function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: 
     };
   }, [result.requestId]);
   return (
-    <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+    <div data-ground="artifact" className="px-3 py-2">
       {abandoned ? (
         <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
       ) : null}

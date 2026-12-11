@@ -1,8 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { declutter, type Box } from "@pe/web-kernel/declutter";
-import { token } from "@pe/kit/lib/token";
 import type { Project } from "@pe/web-kernel/scene/projection";
-import { DASH_CLASS, inferredInk } from "./encoding.tsx";
+import { dashOf, ink, inferredInk } from "./encoding.tsx";
 import type { Scene } from "./scene.ts";
 import { LOOK } from "@pe/web-kernel/scene/grounds";
 
@@ -209,13 +208,13 @@ export function SubjectLabels({
           stroke={ink}
           strokeWidth={width}
           strokeOpacity={opacity}
-          className={dash}
+          strokeDasharray={dash}
         />,
       );
   };
   if (sub) {
     for (const span of sub.gaps)
-      reference(span, [span.from, span.to], "gap", token("ink-2"), 1.5, "dash-void");
+      reference(span, [span.from, span.to], "gap", ink("ink-2"), 1.5, dashOf("void"));
     for (const span of sub.inferred)
       reference(
         span,
@@ -228,9 +227,9 @@ export function SubjectLabels({
         span,
         span.line,
         `skipped ${span.skipped.length}`,
-        token("ink"),
+        ink("ink"),
         3,
-        DASH_CLASS.reference,
+        dashOf("reference"),
         0.5,
       );
     for (const leg of sub.cut.legs) {
@@ -262,15 +261,15 @@ export function SubjectLabels({
             <path
               d={`M${label.anchor[0]} ${label.anchor[1]}L${label.end[0]} ${label.end[1]}`}
               fill="none"
-              stroke={token("ink-2")}
+              stroke={ink("ink-2")}
             />
           )}
           <text
             x={label.x}
             y={label.y}
-            className="face-mono"
-            fill={token(label.priced || label.stub ? "ink" : "ink-2")}
-            stroke={token("page")}
+            className="font-mono"
+            fill={ink(label.priced || label.stub ? "ink" : "ink-2")}
+            stroke={ink("page")}
             strokeWidth={3}
             paintOrder="stroke"
           >

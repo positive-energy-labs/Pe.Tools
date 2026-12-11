@@ -8,10 +8,10 @@ import {
   sameRef,
   useAttention,
   type Ref,
-} from "@pe/kit/lang/attention";
+} from "../attention.tsx";
 import { declutter, type Box } from "@pe/web-kernel/declutter";
-import { SvgTip } from "@pe/kit/lang/tooltip";
-import { token } from "@pe/kit/lib/token";
+import { varOf } from "@pe/ui/ground";
+import { useHint } from "@pe/ui/overlay";
 type Point = { x: number; y: number };
 type Anchor = { at: Point; ghost?: string | null; drawn: boolean };
 export type FootnoteProject = (ref: Ref) => Anchor | null;
@@ -90,7 +90,7 @@ export function Footnotes({
               <path
                 d={ghost}
                 fill="none"
-                stroke={token("ink-2")}
+                stroke={varOf("ink-2")}
                 strokeWidth={3}
                 strokeLinecap="round"
                 className="dash-reference"
@@ -101,7 +101,7 @@ export function Footnotes({
                 cy={at.y}
                 r={6}
                 fill="none"
-                stroke={token("ink-2")}
+                stroke={varOf("ink-2")}
                 strokeWidth={2}
               />
             ) : null}
@@ -111,7 +111,7 @@ export function Footnotes({
               y1={chip.y}
               x2={at.x}
               y2={at.y}
-              stroke={token("page")}
+              stroke={varOf("page")}
               strokeOpacity={0.75}
               strokeWidth={3.5}
             />
@@ -120,15 +120,15 @@ export function Footnotes({
               y1={chip.y}
               x2={at.x}
               y2={at.y}
-              stroke={token("ink")}
+              stroke={varOf("ink")}
               strokeWidth={1.25}
             />
             <circle
               cx={at.x}
               cy={at.y}
               r={2.75}
-              fill={token("ink")}
-              stroke={token("page")}
+              fill={varOf("ink")}
+              stroke={varOf("page")}
               strokeWidth={1.5}
             />
             {/* The kit's subject mark: the same chip the text draws after the name, lit together.
@@ -138,6 +138,7 @@ export function Footnotes({
               data-lit={sameRef(cited.focus, ref) ? "" : undefined}
               transform={`translate(${chip.x} ${chip.y})`}
               style={HIT}
+              {...useHint("go")}
               {...mention(ref)}
               onMouseEnter={() =>
                 cite(registry, { ...cited, focus: { doc: ref.doc, key: ref.key } })
@@ -148,7 +149,6 @@ export function Footnotes({
               }}
               onClick={() => onGo?.(ref)}
             >
-              <SvgTip content={"? go"} />
               <circle r={CHIP / 2} />
               <text y={3.5} textAnchor="middle">
                 {ref.number}

@@ -115,8 +115,7 @@ const steps: Step[] = [
   ...(modelChecks
     ? [["TLA+", TS, [process.execPath, "tools/kernel-tla/run-tlc.ts"]] satisfies Step]
     : []),
-  // @pe/host test owns kit preparation (globalSetup) and plugin bundling (pretest), including when
-  // run outside verify.
+  // Host tests prepare the Pages bundle (globalSetup) and the plugin (pretest).
   // One package at a time and uncached: parallel suites starve each other (a 0.1 s test took 5 s
   // and tripped its timeout), and with the task cache on, `vp run` sat idle with no children
   // after the host suite finished (observed solo: 2+ min, until killed) while the same run

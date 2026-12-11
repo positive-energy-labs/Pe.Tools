@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDownLeft,
   ArrowRightLeft,
@@ -21,17 +21,10 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { Button } from "@pe/kit/lang/button";
-import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
-import {
-  routeAddress,
-  type ActionStatus,
-  type DocumentKey,
-  type ShellTimelineEvent,
-} from "@pe/agent-contracts";
+import type { DocumentKey, ShellTimelineEvent } from "@pe/agent-contracts";
 import { isActiveRun } from "@pe/agent-contracts/pea-session";
-import { PendingEdits } from "./pending-edits";
+import { Popover } from "@pe/ui/overlay";
+import { Button } from "@pe/ui/write";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import {
   activityTime,
@@ -121,7 +114,8 @@ function Mark({
   ]
     .filter(Boolean)
     .join(" · ");
-  const content = <Glyph aria-hidden className="size-3.5" />;
+  const content = <Glyph aria-hidden size={14} />;
+  // The frame's one HintHost opens `data-hint`; the label is the accessible name too.
   return (
     <span
       data-slot="shell-timeline-mark"
@@ -130,17 +124,15 @@ function Mark({
       data-phase={event.kind === "pea-run" ? event.phase : undefined}
       data-crowded={crowded || undefined}
     >
-      <TooltipHint content={label} side="bottom">
-        {destination ? (
-          <a href={destination} aria-label={label}>
-            {content}
-          </a>
-        ) : (
-          <span role="img" tabIndex={0} aria-label={label}>
-            {content}
-          </span>
-        )}
-      </TooltipHint>
+      {destination ? (
+        <a href={destination} aria-label={label} data-hint={label}>
+          {content}
+        </a>
+      ) : (
+        <span role="img" tabIndex={0} aria-label={label} data-hint={label}>
+          {content}
+        </span>
+      )}
     </span>
   );
 }
@@ -159,12 +151,20 @@ const ticks = [
 ] as const;
 const emptyEvents: readonly ShellTimelineEvent[] = [];
 
-function TimelineLanes({ events, now }: { events: readonly ShellTimelineEvent[]; now: number }) {
+function TimelineLanes({
+  events,
+  now,
+  says,
+}: {
+  events: readonly ShellTimelineEvent[];
+  now: number;
+  says: string | null;
+}) {
   const offsets = timelinePositions(events, now);
   const width = Math.max(360, ...offsets) + timelineHitWidth;
   return (
     <div data-slot="shell-timeline-tape">
-      <div data-slot="shell-timeline-labels" className="t-small text-ink-2">
+      <div data-slot="shell-timeline-labels" className="text-small text-ink-2">
         <span aria-hidden />
         {lanes.map(([lane, name]) => (
           <span key={lane}>{name}</span>
@@ -172,7 +172,7 @@ function TimelineLanes({ events, now }: { events: readonly ShellTimelineEvent[];
       </div>
       <div data-slot="shell-timeline-scroll">
         <div data-slot="shell-timeline-track" style={{ minWidth: width }}>
-          <div data-slot="shell-timeline-ticks" className="t-small text-ink-2">
+          <div data-slot="shell-timeline-ticks" className="text-small text-ink-2">
             {ticks.map(([age, name]) => (
               <span key={age} style={{ right: timelineOffset(age, 360) }}>
                 {name}
@@ -198,6 +198,12 @@ function TimelineLanes({ events, now }: { events: readonly ShellTimelineEvent[];
           ))}
         </div>
       </div>
+      {/* Over the tape, so its width never moves the row. */}
+      {says && (
+        <span role="status" data-slot="shell-timeline-says" className="text-small text-ink-2">
+          {says}
+        </span>
+      )}
     </div>
   );
 }
@@ -223,94 +229,39 @@ export function ShellTimelineBand({
   }, []);
   const events = value?.events ?? emptyEvents;
   return (
-    <section aria-label="Timeline" data-slot="shell-timeline">
-      <TimelineLanes events={events} now={now} />
-      <div data-slot="shell-timeline-controls">
-        {(reason || !events.length) && (
-          <TooltipHint content={reason}>
-            <span role="status" tabIndex={reason ? 0 : undefined} className="t-small text-ink-2">
-              {reason ?? "No activity yet"}
-            </span>
-          </TooltipHint>
-        )}
-        <TimelineButtons owner={owner} />
-        <HistoryControls owner={owner} document={document} recorded={recorded} />
-      </div>
+    <section
+      aria-label="Timeline"
+      data-slot="shell-timeline"
+      className="flex min-w-0 items-center gap-1"
+    >
+      <TimelineLanes
+        events={events}
+        now={now}
+        says={reason ?? (events.length ? null : "No activity yet")}
+      />
+      <HistoryControls recorded={recorded} />
+      <TimelineButtons owner={owner} />
     </section>
   );
 }
 
-function stoppable(status: ActionStatus) {
+/** The route's recorded points, one press away. */
+export function HistoryControls({ recorded }: { recorded?: ReactNode }) {
+  if (!recorded) return null;
   return (
-    status.outcome?.state === "outcome-unknown" ||
-    (status.state === "running" && !status.cancellationRequested)
-  );
-}
-
-export function HistoryControls({
-  owner,
-  document,
-  recorded,
-}: {
-  owner: TimelineOwner;
-  document: DocumentKey | null;
-  recorded?: ReactNode;
-}) {
-  useSyncExternalStore(owner.subscribe, owner.revision, owner.revision);
-  const [commands, setCommands] = useState<ReadonlyMap<string, ActionStatus>>(() => new Map());
-  useEffect(
-    () =>
-      owner.commandStatuses()?.subscribe(
-        (frame) => {
-          if (frame.kind === "ready" && "receipts" in frame) {
-            setCommands(
-              new Map(frame.receipts.rows.filter(stoppable).map((status) => [status.id, status])),
-            );
-          } else if (frame.kind === "receipt" && "receipt" in frame) {
-            const { receipt } = frame;
-            setCommands((prior) => {
-              if (stoppable(receipt)) return new Map(prior).set(receipt.id, receipt);
-              if (!prior.has(receipt.id)) return prior;
-              const next = new Map(prior);
-              next.delete(receipt.id);
-              return next;
-            });
-          } else {
-            setCommands(new Map());
-          }
-        },
-        () => setCommands(new Map()),
-      ),
-    [owner, document],
-  );
-  if (!recorded && !commands.size && !owner.pendingEdits().length) return null;
-  return (
-    <Popover>
-      <PopoverTrigger aria-label="Timeline controls">
-        <Diamond aria-hidden className="size-3.5" /> History
-      </PopoverTrigger>
-      <SubjectPopoverContent
-        aria-label="Timeline controls"
-        className="max-h-(--available-height) overflow-y-auto p-(--gutter)"
-      >
-        {recorded}
-        <PendingEdits owner={owner} />
-        {[...commands.values()].map(({ id, key }) => (
-          <div key={id} className="flex items-center justify-between gap-(--gutter)">
-            <a href={routeAddress("ops").link({ actionId: id }, { target: document ?? undefined })}>
-              {key}
-            </a>
-            <Button
-              label="Stop command"
-              onPress={async () => {
-                await owner.stopCommand(id);
-              }}
-            >
-              Stop
-            </Button>
-          </div>
-        ))}
-      </SubjectPopoverContent>
+    <Popover
+      label="Timeline controls"
+      trigger={(t) => (
+        <Button
+          {...t}
+          kind="quiet"
+          iconOnly
+          label="History"
+          icon={<Diamond aria-hidden size={14} />}
+        />
+      )}
+    >
+      <div className="p-gutter">{recorded}</div>
     </Popover>
   );
 }

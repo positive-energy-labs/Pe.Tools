@@ -19,7 +19,7 @@ function AppChrome() {
     <>
       <MachineAttention />
       <OsNotices history={history} />
-      <FeedbackPicker hideTrigger />
+      <FeedbackPicker />
     </>
   );
 }

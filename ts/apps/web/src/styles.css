@@ -1,8 +1,10 @@
-@import "tailwindcss";
-@plugin '@tailwindcss/typography';
-
-@import "tw-animate-css";
-@import "@pe/kit/base.css";
-@import "@pe/kit/design-lang.css";
+/* The app's one Tailwind entry: @pe/ui's ground (ADR 0069), then the Revit facsimile, scanning the
+   app, the product web packages and the kernel. Ground scans @pe/ui itself. */
+@import "tailwindcss" source(none);
+@import "@pe/ui/ground.css";
 @import "./revit/revit.css";
+@source ".";
+@source "../../../products/ducts/web/src";
+@source "../../../products/duct-systems/web/src";
+@source "../../../products/fans/web/src";
 @source "../../../packages/web-kernel/src";

@@ -1,4 +1,3 @@
-import type { ReachRung } from "@pe/kit/lang/attention";
 /**
  * The one 3D renderer's vocabulary: what it draws (`SceneMeshes`), what an answer adds on top
  * (`Layer3D`), and what the pointer is over (`Pick`). Coordinates are host internal feet, z up.
@@ -110,7 +109,7 @@ export type IssueTarget = {
 };
 /** Where an issue mark stands, weakest first: the pointer within reach (about 24 px), over it, or
  * the issue open (picked here or in the inbox). */
-export type IssueState = ReachRung;
+export type IssueState = "rest" | "reach" | "hover" | "focus";
 export type LayerFrame = {
   ink?: THREE.Color;
   /** Current section/polygon and instance visibility, shared with mesh drawing. */

@@ -63,7 +63,7 @@ export default defineConfig(({ mode }) => ({
   fmt: {},
   test: {
     ...testDefaults,
-    globalSetup: ["../../tests/isolated-home/global-setup.ts", "./tests/build-kit.global-setup.ts"],
+    globalSetup: ["../../tests/isolated-home/global-setup.ts", "./tests/build-ui.global-setup.ts"],
     ...(mode === "browser"
       ? {
           include: browserTestFiles,
