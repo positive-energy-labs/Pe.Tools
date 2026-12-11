@@ -1,4 +1,4 @@
-import type { RegisterRow } from "@pe/agent-contracts";
+import type { RegisterRow } from "@pe/host-contracts/agent";
 
 export type SlotName = "revit" | "document" | "tool" | "page" | "subject";
 export type Slot = Readonly<{

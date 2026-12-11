@@ -3,7 +3,7 @@ import {
   type JsonValue,
   type RouteStatePatch,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { Outcome } from "@pe/ui/write";
 import type { WorkEdit, WorkOutcome } from "./use-work";

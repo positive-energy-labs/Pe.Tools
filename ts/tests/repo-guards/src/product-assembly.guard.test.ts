@@ -63,8 +63,8 @@ const fixtureFiles = {
   "contract/package.json": JSON.stringify(contractManifest),
   "contract/src/product.ts": [
     'import { z } from "zod";',
-    'import { homeFile, product as declare } from "@pe/agent-contracts/product";',
-    'import { contract } from "@pe/agent-contracts/handle";',
+    'import { homeFile, product as declare } from "@pe/host-contracts/agent/product";',
+    'import { contract } from "@pe/host-contracts/agent/handle";',
     "export const product = declare({",
     '  id: "proof",',
     '  says: "Fixture tool",',
@@ -117,17 +117,17 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
 
 function loadFixtureModules(root: string, commandTable?: string) {
   const modules = [
-    "@pe/agent-contracts/semantic-actions",
-    "@pe/agent-contracts/setting-owners",
-    "@pe/agent-contracts/pe-api",
-    "@pe/agent-contracts/product",
-    "@pe/agent-contracts/handle",
-    "@pe/agent-contracts/native-output-read",
-    "@pe/agent-contracts/route-state",
-    "@pe/agent-contracts/target",
-    "@pe/agent-contracts/tiered-setting",
-    "@pe/agent-contracts/slots",
-    "@pe/agent-contracts",
+    "@pe/host-contracts/agent/semantic-actions",
+    "@pe/host-contracts/agent/setting-owners",
+    "@pe/host-contracts/agent/pe-api",
+    "@pe/host-contracts/agent/product",
+    "@pe/host-contracts/agent/handle",
+    "@pe/host-contracts/agent/native-output-read",
+    "@pe/host-contracts/agent/route-state",
+    "@pe/host-contracts/agent/target",
+    "@pe/host-contracts/agent/tiered-setting",
+    "@pe/host-contracts/agent/slots",
+    "@pe/host-contracts/agent",
     "@pe/host-contracts/catalog",
     "@pe/host-contracts/operation-types",
     "@pe/host-contracts/pe-api",
@@ -138,7 +138,7 @@ function loadFixtureModules(root: string, commandTable?: string) {
     // The production generator loads the catalog in a fresh process after writing the table.
     moduleCache: !commandTable,
     alias: {
-      "@pe/agent-contracts": fileURLToPath(import.meta.resolve("@pe/agent-contracts")),
+      "@pe/host-contracts/agent": fileURLToPath(import.meta.resolve("@pe/host-contracts/agent")),
       ...Object.fromEntries(
         modules.map((name) => [name, fileURLToPath(import.meta.resolve(name))]),
       ),
@@ -188,7 +188,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     await expect(load(productAssemblyPaths.catalog).then(() => undefined)).rejects.toThrow(
       `Command ${freshCommand} has no declared catalog axes`,
     );
-    const table = "ts/packages/agent-contracts/src/generated/command-axes.generated.ts";
+    const table = "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts";
     write(table, commandTableSource(generateCommandTable(actions.hostActions)));
     const { load: loadWithGeneratedTable } = loadFixtureModules(root, join(root, table));
     const catalog = await loadWithGeneratedTable<typeof import("@pe/mcps/product-catalog")>(

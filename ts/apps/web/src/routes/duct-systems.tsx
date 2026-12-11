@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import type { Many, SubjectRefCode } from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
+import type { Many, SubjectRefCode } from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
 import { DUCTS_DETAIL_LIMIT } from "@pe/duct-systems-contract/ducts-read";
 import { ductSystemsWork } from "@pe/duct-systems-contract/product";
 import { presentFan, presentHeal, presentLosses } from "@pe/ducts-web/reviews";

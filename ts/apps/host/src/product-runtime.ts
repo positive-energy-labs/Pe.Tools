@@ -1,8 +1,8 @@
-import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";
+import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import type { CommandExecutor } from "@pe/host-internal/command-executor";
 import type { HostOffers, implement } from "@pe/host-internal/product";
-import { platformFiles, type ProductDeclaration } from "@pe/agent-contracts/product";
+import { platformFiles, type ProductDeclaration } from "@pe/host-contracts/agent/product";
 type SheetOwner = Record<(typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS], CommandExecutor>;
 export type SheetExecutors = ReadonlyMap<string, SheetOwner>;
 

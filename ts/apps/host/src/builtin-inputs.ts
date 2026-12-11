@@ -1,5 +1,9 @@
 import { requireHostMount } from "./command-registry.ts";
-import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/agent-contracts";
+import {
+  documentKeySchema,
+  documentRequestSchema,
+  valueReadRequest,
+} from "@pe/host-contracts/agent";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { currentCaller, workActorOf } from "./control.ts";
 import {
@@ -24,7 +28,7 @@ import {
   retainedReadings,
   retainedRequest,
 } from "@pe/host-internal/sqlite";
-import { bindWork, type RetainedReadingEnvelope } from "@pe/agent-contracts";
+import { bindWork, type RetainedReadingEnvelope } from "@pe/host-contracts/agent";
 import { productFiles } from "./product-executors.generated.ts";
 import { readLocal } from "./local-inputs.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
@@ -36,7 +40,7 @@ import {
   NATIVE_BODY_VERSION_HEADER,
   sameAddress,
   type DocumentKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -54,11 +58,11 @@ import type {
 import { inputPort, type ReadSources } from "./reads/inputs.ts";
 import { fingerprint, RefreshNeeded } from "@pe/host-internal/reads/evaluator";
 import { Publications, type Publication } from "./reads/publications.ts";
-import type { QueueHolder } from "@pe/agent-contracts/value";
+import type { QueueHolder } from "@pe/host-contracts/agent/value";
 import { History, localHistory } from "./reads/history.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
-import { historyPoseSchema, addressSchema } from "@pe/agent-contracts";
-import type { HostFactEntry } from "@pe/agent-contracts";
+import { historyPoseSchema, addressSchema } from "@pe/host-contracts/agent";
+import type { HostFactEntry } from "@pe/host-contracts/agent";
 import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
 import { peaSessionPort } from "./reads/shell-timeline.ts";
@@ -75,7 +79,7 @@ import {
   type WorkInputRunner,
 } from "./work-inputs.ts";
 
-import { readingKey } from "@pe/agent-contracts";
+import { readingKey } from "@pe/host-contracts/agent";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { canonicalJson, HostNativeRead, type NativeReadInput } from "@pe/host-internal/native-read";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
@@ -136,7 +140,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       recipe: ConsumerRecipe,
       id: ReadSetId,
       requestId: string | undefined,
-      caller: import("@pe/agent-contracts").Caller | undefined,
+      caller: import("@pe/host-contracts/agent").Caller | undefined,
     ) => void;
     readonly initialize?: (workspace: RouteWorkspace) => Promise<void>;
     readonly registrations?: HostWork["registrations"];
@@ -1422,9 +1426,9 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       );
     });
   const commandRead = async <A>(
-    admission: import("@pe/agent-contracts").ActionAdmission,
+    admission: import("@pe/host-contracts/agent").ActionAdmission,
     method: "read" | "view",
-    key: import("@pe/agent-contracts").WorkKey,
+    key: import("@pe/host-contracts/agent").WorkKey,
     route: string,
     read: (context: import("@pe/runtime").WorkReadContext) => Promise<A>,
   ) => {

@@ -1,7 +1,11 @@
 import { fixtureFence } from "./document-fixture.ts";
-import type { DocumentKey } from "../src/document-key.ts";
-import type { DiscoveryMachine } from "../src/discovery-machine.ts";
-import type { Machine, MachineAttachment, MachineAttachmentDocument } from "../src/machine.ts";
+import type { DocumentKey } from "../../src/agent/document-key.ts";
+import type { DiscoveryMachine } from "../../src/agent/discovery-machine.ts";
+import type {
+  Machine,
+  MachineAttachment,
+  MachineAttachmentDocument,
+} from "../../src/agent/machine.ts";
 
 const at = "2026-10-12T12:00:00.000Z";
 const leg = { observedAtUtc: at, attemptedAtUtc: at, error: null };

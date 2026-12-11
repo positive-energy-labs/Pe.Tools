@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { Machine, MachineNotice, Reading } from "@pe/agent-contracts";
+import type { Machine, MachineNotice, Reading } from "@pe/host-contracts/agent";
 import {
   nativeMessageSchema,
   postRendererMessage,
@@ -31,7 +31,7 @@ declare global {
           | { kind: "pe.focus-return" }
           | {
               kind: "pe.pane-presented";
-              presentation: import("@pe/agent-contracts/browser").PanePresentation;
+              presentation: import("@pe/host-contracts/agent/browser").PanePresentation;
             },
       ): void;
     };

@@ -17,7 +17,6 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-domain": "workspace:*",

@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { actionReceiptSchema, type WorkWriteAck } from "@pe/agent-contracts";
+import { actionReceiptSchema, type WorkWriteAck } from "@pe/host-contracts/agent";
 import { createWorkJournal } from "@pe/runtime/work-journal";
 
 const key = { binding: "host", route: "pipe-systems", target: null } as const;

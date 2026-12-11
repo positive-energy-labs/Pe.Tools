@@ -3,8 +3,8 @@ import {
   actionStatusSchema,
   type ExecutionTarget,
   type opsData,
-} from "@pe/agent-contracts";
-import { nameOf, subjectCode } from "@pe/agent-contracts/subject-ref";
+} from "@pe/host-contracts/agent";
+import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useMemo, useState } from "react";
 import type { z } from "zod";
 import { Code, stringify } from "@pe/ui/editor";

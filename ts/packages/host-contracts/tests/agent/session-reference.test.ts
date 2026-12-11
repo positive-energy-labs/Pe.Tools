@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { bridgeSessionFor } from "../src/target.ts";
+import { bridgeSessionFor } from "../../src/agent/target.ts";
 
 // The turn that failed: instances.open printed the SDK id (`pe.app-25`) and Pea sent it back as
 // target.ref.session, but the inventory is keyed by the bridge id (`session-a6e3...`).

@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -15,12 +15,12 @@ import { z } from "zod";
 import { takeoffCaptureSchema, takeoffSnapshotInput } from "@pe/rooms-contract/takeoffs";
 
 import { canonicalJson, HostNativeRead } from "@pe/host-internal/native-read";
-import { historyPointSchema } from "@pe/agent-contracts";
+import { historyPointSchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { History } from "../src/reads/history.ts";
 import { nativeRead } from "@pe/host-internal/reads/evaluator";
 import { registeredReads } from "../src/reads/routes.ts";
-import { familiesViewArgs } from "@pe/agent-contracts";
+import { familiesViewArgs } from "@pe/host-contracts/agent";
 import {
   read,
   leaf,
@@ -51,9 +51,9 @@ import {
   bounds,
   snapshot,
 } from "./host-read-graph.test-support.ts";
-import { subjectCode, type UniqueId } from "@pe/agent-contracts";
-import { contract } from "@pe/agent-contracts/handle";
-import { nativeArgs } from "@pe/agent-contracts/native-output-read";
+import { subjectCode, type UniqueId } from "@pe/host-contracts/agent";
+import { contract } from "@pe/host-contracts/agent/handle";
+import { nativeArgs } from "@pe/host-contracts/agent/native-output-read";
 import { body } from "@pe/host-internal/read-graph";
 const fanCode = (row: { uniqueId: string; portIndex: number }) =>
   subjectCode({ keyKind: "UniqueId", key: row.uniqueId as UniqueId, sub: { port: row.portIndex } });

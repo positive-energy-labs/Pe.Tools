@@ -5,7 +5,7 @@ import {
   type FeedFact,
   type HostEvent,
   type HostFactEntry,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Effect } from "effect";

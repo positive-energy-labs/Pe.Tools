@@ -12,7 +12,7 @@ public sealed class ReceiptEnvelopeTests {
 
     [Test]
     public void Mirrored_event_ids_belong_to_the_TS_registry() {
-        var ts = File.ReadAllText(Path.Combine(this._root, "ts/packages/agent-contracts/src/receipts.ts"));
+        var ts = File.ReadAllText(Path.Combine(this._root, "ts/packages/host-contracts/src/agent/receipts.ts"));
         var registry = Regex.Match(ts, @"receiptUsageEventSchema = z.enum\(\[([\s\S]*?)\]\)").Groups[1].Value;
         var ids = Regex.Matches(registry, "\"([^\"]+)\"").Select(match => match.Groups[1].Value).ToArray();
         Assert.That(ids, Is.Not.Empty);
@@ -70,7 +70,7 @@ public sealed class ReceiptEnvelopeTests {
     private static string FindRoot() {
         foreach (var start in new[] { TestContext.CurrentContext.TestDirectory, Environment.CurrentDirectory })
             for (var directory = new DirectoryInfo(start); directory != null; directory = directory.Parent)
-                if (File.Exists(Path.Combine(directory.FullName, "ts/packages/agent-contracts/src/receipts.ts"))) return directory.FullName;
+                if (File.Exists(Path.Combine(directory.FullName, "ts/packages/host-contracts/src/agent/receipts.ts"))) return directory.FullName;
         throw new DirectoryNotFoundException("The receipt registry checkout was not found.");
     }
 }

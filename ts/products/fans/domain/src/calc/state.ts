@@ -1,4 +1,4 @@
-import type { Immutable } from "@pe/agent-contracts";
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { openFanCalcSchema } from "@pe/fans-contract/fans-read";
 type OpenCalc = Immutable<z.output<typeof openFanCalcSchema>>;

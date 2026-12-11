@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { createPluginRuntime } from "@pe/agent-contracts";
+import { createPluginRuntime } from "@pe/host-contracts/agent";
 
 test("failed activation and duplicate keys roll back only the failed scope", async () => {
   const runtime = createPluginRuntime<string>();

@@ -9,7 +9,7 @@ export type Field<T> = {
   of: (item: T) => string | readonly string[];
   kind?: "text" | "number";
 };
-/** The search address as `@pe/agent-contracts` list-search shapes it, so the app passes it through unchanged. */
+/** The search address as `@pe/host-contracts/agent/list-search` shapes it, so the app passes it through unchanged. */
 export type Query = {
   v: number;
   keywords: string;

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { SETTING_TIERS, type SettingTier, type SettingTierRead } from "@pe/agent-contracts";
+import { SETTING_TIERS, type SettingTier, type SettingTierRead } from "@pe/host-contracts/agent";
 import {
   firmHome,
   noFirmHomeText,

@@ -12,7 +12,7 @@ import type {
   Many,
   ReadingState,
   SubjectRefCode,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { SubjectTextContext } from "@pe/web-kernel/attention";

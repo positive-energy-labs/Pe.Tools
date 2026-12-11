@@ -5,7 +5,7 @@ import {
   type DocumentActTarget,
   type DocumentKey,
   type NativeProcess,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type {
   FileBody,
@@ -13,7 +13,7 @@ import type {
   HttpRequest,
   OwedBodies,
   ProductDeclaration,
-} from "@pe/agent-contracts/product";
+} from "@pe/host-contracts/agent/product";
 import type { AttemptHost } from "./action-execution.ts";
 import type { RevitBridge } from "./bridge.ts";
 import type { CommandExecutor } from "./command-executor.ts";

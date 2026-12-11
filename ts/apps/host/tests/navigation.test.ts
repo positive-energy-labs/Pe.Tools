@@ -1,12 +1,12 @@
 import { workStoreFixture } from "./storage.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { address, bindWork, workKey } from "@pe/agent-contracts";
+import { address, bindWork, workKey } from "@pe/host-contracts/agent";
 import type { RouteWorkspaceRegistration } from "@pe/runtime";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { readWorkCensus } from "../src/navigation.ts";

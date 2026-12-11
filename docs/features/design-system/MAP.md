@@ -33,11 +33,12 @@ Estimate: w1-host-floor 1.5h -400L -
 Estimate: w1-dev-proxy-localhost 0.5h +45L +
 
 Wave: 2a w2a-scene-cache w2a-desk-middle-drop-hvac
-Wave-Status: 2a ACTIVE
+Wave-Status: 2a CLOSED
 Estimate: w2a-scene-cache 1.0h -970L -
 Estimate: w2a-desk-middle-drop-hvac 1.5h -300L -
 
 Wave: 2b w2b-contracts-fold
+Wave-Status: 2b ACTIVE
 Estimate: w2b-contracts-fold 1.5h -350L -
 
 Wave: 3a w3a-ui-manifest-contract
@@ -64,7 +65,7 @@ Estimate: w4-design-system-swatch 2.0h +250L +
 | `w3a-ui-manifest-contract` | `ts/pnpm-workspace.yaml`, `ts/packages/ui/package.json`, `ts/packages/ui/tests/ceiling.test.ts` (delete), `ts/packages/ui/tests/net-delta.test.ts` (retire UI line cap) | Pin `@ui-sdk/core@0.1.0-beta.24` and `@ui-sdk/react@0.1.0-beta.24` (plus `@types/react >= 19.2.10`), declare `@pe/ui/tactile` + `@pe/ui/grid` exports, retire `ceiling.test.ts` + UI LOC cap in `net-delta.test.ts`; workspace install + typecheck green. |
 | `w3b-ui-sdk-tactile-controls` | `ts/packages/ui/src/tactile/**` (wrap `@ui-sdk/react@0.1.0-beta.24` Popover, Dialog/Drawer, Combobox, Cascading Menu, Slider, Sortable/DnD + entry/exit motion + backdrop blur) | Controls work in headless Chromium: nested popover Escape chain, `AttentionScope` reach from inside popovers, blurred drawer exit anim, combobox click-open stays open, drag-drop reorder clean. |
 | `w3b-ui-cleanroom-grid` | `ts/packages/ui/src/grid/**` (promote `4cb8b804f` `variant-native/grid-core.ts` + `grid.tsx` on `@tanstack/react-virtual`, fixing 28px drift label overlap) | Grid tests + Chromium drive prove 350×12 virtual scroll, Arrow/Tab/Enter nav, typed-char edit, Shift+Arrow 2×2 range, Ctrl+C/V TSV, async Host refusal + drift + Pea staging. |
-| `w3b-ui-guards-ungolf` | Fix code-golf smells (`floater.tsx` `style.cssText +=` leak, `hint.tsx`, `tutorial.tsx`); restore `design-guard.test.ts` for `@pe/ui` + facade guard (no direct `@ui-sdk/*` outside `@pe/ui`, no `createHistory`) | Repo guards pass; negative guard tests confirm direct `@ui-sdk/*` import in `apps/web` or `createHistory` import fails CI. |
+| `w3b-ui-guards-ungolf` | Fix code-golf smells (`floater.tsx` `style.cssText +=` leak, `hint.tsx`, `tutorial.tsx`); extend `ts/packages/ui/tests/ground.test.ts` + `ts/scripts/oxlint-boundaries.js` (single owner) + facade guard (no direct `@ui-sdk/*` outside `@pe/ui`, no `createHistory`) | Repo guards pass; negative guard tests confirm direct `@ui-sdk/*` import in `apps/web` or `createHistory` import fails CI. |
 | `w4-visual-regressions` | Fix Fable visual regressions (Newsreader serif, clean non-permanent scrollbars, `/fans` floaters & collapsed-globe resize grip, manual map label collisions, duplicate `All-systems rules` pane) | Headless Chromium visual + interactive pass across `/`, `/fans`, `/duct-systems`, `/duct-loss`, `/rooms`, `/takeoffs`, `/families`, `/settings`, `/pods` in light & dark modes (0 console errors, 0 layout-shift loops). |
 | `w4-design-system-swatch` | Upgrade `/design-system` Swatch showcasing every `@pe/ui/tactile` control & `@pe/ui/grid` + verify `/design-system/revit` intact | Headless Chromium visual + interactive pass across `/design-system` and `/design-system/revit` in light & dark modes (0 console errors, 0 layout-shift loops). |
 

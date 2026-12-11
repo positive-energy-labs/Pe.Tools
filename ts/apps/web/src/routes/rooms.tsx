@@ -8,10 +8,10 @@ import {
   writePreviewSchema,
   type JsonValue,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
-import { sheetCells as productSheetCells } from "@pe/agent-contracts/product";
-import type { SheetBinding, SheetSlot } from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
+import { sheetCells as productSheetCells } from "@pe/host-contracts/agent/product";
+import type { SheetBinding, SheetSlot } from "@pe/host-contracts/agent/slots";
 import {
   product,
   ROOM_FIELDS,

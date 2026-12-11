@@ -2,8 +2,16 @@ import { minimumKnownCredentialLength } from "@pe/host-contracts/credential-read
 import type { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { stripVTControlCharacters } from "node:util";
 import { Brand, Effect, Option, Schema } from "effect";
-import type { Lane, LaneIdentity, LaneNeed, SendDelivery } from "@pe/agent-contracts/pea-session";
-import type { AgentSettingsAct, ProviderInstallation } from "@pe/agent-contracts/agent-settings";
+import type {
+  Lane,
+  LaneIdentity,
+  LaneNeed,
+  SendDelivery,
+} from "@pe/host-contracts/agent/pea-session";
+import type {
+  AgentSettingsAct,
+  ProviderInstallation,
+} from "@pe/host-contracts/agent/agent-settings";
 import {
   boundDiagnosticText,
   currentDiagnosticSecrets,
@@ -11,12 +19,12 @@ import {
   redactDiagnosticText,
   redactSignInOutput,
   redacted,
-} from "@pe/agent-contracts/diagnostic-redaction";
+} from "@pe/host-contracts/agent/diagnostic-redaction";
 import {
   passesCredentialScreen,
   projectGatewayOrigin,
   type GatewayHost,
-} from "@pe/agent-contracts/gateway";
+} from "@pe/host-contracts/agent/gateway";
 
 const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
 

@@ -17,10 +17,10 @@ import {
   type RouteStatePatch,
   type ScheduleApplyResult,
   type ScheduleCaptureResult,
-} from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
-import { hostRead } from "@pe/agent-contracts/route";
-import type { Closer, Goal } from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
+import { hostRead } from "@pe/host-contracts/agent/route";
+import type { Closer, Goal } from "@pe/host-contracts/agent/slots";
 import { JsonEditor } from "@pe/ui/editor";
 import { List, useCollection } from "@pe/ui/list";
 import { ArtifactFrame, Pane, Split } from "@pe/ui/pane";

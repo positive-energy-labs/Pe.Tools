@@ -1,7 +1,7 @@
 import { timelineReads } from "./product-contracts.generated.ts";
-import { callCatalogRoute } from "@pe/agent-contracts/pe-api";
+import { callCatalogRoute } from "@pe/host-contracts/agent/pe-api";
 import { linkedCatalog } from "./product-catalog.generated.ts";
-import { createPeClient } from "@pe/agent-contracts/pe-api";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { peRoutes } from "./product-catalog.generated.ts";
 import { pagePublicationSchema, pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
 import { scriptSourceBundleRevision } from "@pe/host-contracts/script-revision";
@@ -30,7 +30,7 @@ import {
   type ActionReceipt,
   type DetachedAction,
   actionReceiptSchema,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { receiptForModel, submitAction } from "../shared/action-client.ts";
 import {
   runCapability,
@@ -63,7 +63,7 @@ import {
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   HostRpcCaller,
   type HostOperationCallResult,

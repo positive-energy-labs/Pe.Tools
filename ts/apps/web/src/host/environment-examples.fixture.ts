@@ -1,4 +1,4 @@
-import type { Reading } from "@pe/agent-contracts";
+import type { Reading } from "@pe/host-contracts/agent";
 import { MACHINE_SEEDS } from "../machine/open-examples";
 
 /** `?fixture=<name>` draws a named machine moment; every other reading is absent there. */

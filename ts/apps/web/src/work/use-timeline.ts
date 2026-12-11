@@ -9,7 +9,7 @@ import {
   type FeedEvent,
   type WorkKey,
   type WorkTimeline,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed-client";
 import { useReading } from "./use-reading";

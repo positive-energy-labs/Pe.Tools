@@ -15,7 +15,7 @@ import {
   type DocumentKey,
   type DocumentLineageEvent,
   type OpenFence,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { BridgeError } from "@pe/host-internal/dispatch";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import {

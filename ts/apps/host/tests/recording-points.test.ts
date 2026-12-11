@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { openCacheDbSync } from "@pe/host-internal/sqlite";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -17,7 +17,7 @@ import {
   documentKeySchema,
   type RecordingPointId,
   type RecordingConsumer,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { CurrentInputConsumption, type InputConsumption } from "@pe/host-internal/input-occurrence";
 import { HostInputReadSets } from "../src/input-occurrence.ts";
 import {

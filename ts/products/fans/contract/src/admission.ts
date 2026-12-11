@@ -1,7 +1,7 @@
 import type { FansWorkSchema } from "./product.ts";
 import { DUCT_SYSTEMS_ROUTE } from "@pe/ducts-contract/system-work";
 import { z } from "zod";
-import { workHandleSchema, workKey, type WorkHandle } from "@pe/agent-contracts";
+import { workHandleSchema, workKey, type WorkHandle } from "@pe/host-contracts/agent";
 
 const ductsRoute = DUCT_SYSTEMS_ROUTE,
   fansRoute = "fans";

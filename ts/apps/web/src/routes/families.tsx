@@ -9,9 +9,9 @@ import {
   showFamilyCell,
   type JsonValue,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
-import { hostRead } from "@pe/agent-contracts/route";
+} from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
+import { hostRead } from "@pe/host-contracts/agent/route";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Pane } from "@pe/ui/pane";
 import { Button, OutcomeLine } from "@pe/ui/write";

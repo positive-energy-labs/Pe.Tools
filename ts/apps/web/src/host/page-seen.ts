@@ -1,4 +1,4 @@
-import { pageKeyOf } from "@pe/agent-contracts";
+import { pageKeyOf } from "@pe/host-contracts/agent";
 import type { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "./pe-client";
 

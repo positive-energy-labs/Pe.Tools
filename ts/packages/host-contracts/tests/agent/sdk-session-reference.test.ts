@@ -3,7 +3,7 @@ import {
   sdkSessionReferenceSchema,
   sdkSessionSelectionSchema,
   sdkSessionTargetSchema,
-} from "../src/sdk-session.ts";
+} from "../../src/agent/sdk-session.ts";
 
 const exact = { session: "4242", processIncarnation: { pid: 42, startedAt: 1000 } };
 

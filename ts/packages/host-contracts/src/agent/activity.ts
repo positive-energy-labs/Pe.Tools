@@ -51,7 +51,10 @@ function parseArgs(raw: unknown): Record<string, unknown> | null {
     try {
       raw = JSON.parse(raw);
     } catch (error) {
-      console.warn("ts/packages/agent-contracts/src/activity.ts: fallback after failure", error);
+      console.warn(
+        "ts/packages/host-contracts/src/agent/activity.ts: fallback after failure",
+        error,
+      );
       return null;
     }
   }

@@ -1,5 +1,5 @@
-import { sheetCells } from "@pe/agent-contracts/product";
-import { sheetSlotData } from "@pe/agent-contracts/slots";
+import { sheetCells } from "@pe/host-contracts/agent/product";
+import { sheetSlotData } from "@pe/host-contracts/agent/slots";
 import type { RouteWorkspace } from "@pe/runtime";
 import { product, ROOM_FIELDS } from "@pe/rooms-contract/product";
 

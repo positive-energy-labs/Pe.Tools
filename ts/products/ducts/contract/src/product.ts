@@ -1,8 +1,8 @@
 import { result } from "./duct-loss-read.ts";
-import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
+import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { z } from "zod";
-import { documentKeySchema } from "@pe/agent-contracts/target";
-import { contract } from "@pe/agent-contracts/handle";
+import { documentKeySchema } from "@pe/host-contracts/agent/target";
+import { contract } from "@pe/host-contracts/agent/handle";
 import {
   cell,
   documentRecord,
@@ -14,8 +14,8 @@ import {
   product as define,
   revitEntity,
   sheetCells,
-} from "@pe/agent-contracts/product";
-import { settingLayer, type Domain } from "@pe/agent-contracts/slots/sheet";
+} from "@pe/host-contracts/agent/product";
+import { settingLayer, type Domain } from "@pe/host-contracts/agent/slots/sheet";
 import { ductCatalogReadingSchema } from "./duct-catalog.ts";
 import { peaGuide } from "./pea-guide.ts";
 import { DUCTS_REFRESH_HEADER, snapshotReading, tablesReading } from "./reading.ts";

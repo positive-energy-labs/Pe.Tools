@@ -10,7 +10,7 @@ import {
   type DocumentKey,
   type PicturePage,
   type PlaneViewport,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { Menu, useCollection } from "@pe/ui/list";
 import { useWork } from "@pe/ui/pane";
 import { Key as Chord } from "@pe/ui/teach";

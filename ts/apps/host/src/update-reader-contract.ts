@@ -1,4 +1,4 @@
-import type { FinalUpdateOutcome } from "@pe/agent-contracts";
+import type { FinalUpdateOutcome } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import type { Receipt, updateAdmissionKind } from "./update-record.ts";
 import type { UpdateRunner } from "./update-sdk.ts";

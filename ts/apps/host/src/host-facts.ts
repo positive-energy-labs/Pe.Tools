@@ -4,7 +4,7 @@ import {
   projectReceipt,
   type HostEvent,
   type HostFactEntry,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { and, asc, desc, eq, gt, inArray, lte, max, min, or, sql } from "drizzle-orm";
 import {
   peDbSchema,

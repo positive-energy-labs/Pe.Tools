@@ -3,7 +3,7 @@
  * one human line, the one door that fixes it when one exists, and the raw text folded behind
  * Details with copy. The words come from `summarizeFailure` in host-contracts, never from here.
  */
-import { routeAddress } from "@pe/agent-contracts";
+import { routeAddress } from "@pe/host-contracts/agent";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import { Code } from "@pe/ui/editor";
 import { ArtifactFrame } from "@pe/ui/pane";

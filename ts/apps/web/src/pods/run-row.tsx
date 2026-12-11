@@ -4,7 +4,7 @@
  */
 import type { RowParts } from "@pe/ui/list";
 import { OutcomeLine, type Outcome } from "@pe/ui/write";
-import type { Immutable } from "@pe/agent-contracts";
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { Run } from "#/route/pods";
 
 /** Where a run's source came from, said as the person reads it. */

@@ -1,8 +1,8 @@
-import { createPeClient } from "@pe/agent-contracts/pe-api";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
 import { retainedScriptIntent } from "./script-intent.ts";
-import { refusalSchema } from "@pe/agent-contracts";
+import { refusalSchema } from "@pe/host-contracts/agent";
 import {
   contextFetch as fetch,
   invocationContext,
@@ -26,7 +26,7 @@ import {
   type ActionReceipt,
   type DetachedAction,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   commands,
   commandTarget,

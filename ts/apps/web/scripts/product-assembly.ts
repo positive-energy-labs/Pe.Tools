@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { assertProductDoor } from "@pe/agent-contracts/pe-api";
+import { assertProductDoor } from "@pe/host-contracts/agent/pe-api";
 
 export const productAssemblyPaths = {
   actions: "ts/packages/mcps/src/pea/product-actions.generated.ts",
@@ -82,11 +82,11 @@ export function renderProductAssembly(checkout: string) {
         "export const isAnyOperationKey = (key: string): key is AnyOperationKey => isHostOperationKey(key) || isTsOnlyOperationKey(key);",
       ),
       [productAssemblyPaths.actions]: source(
-        'import { builtinCommands, builtinTools, targetForCommand, withHostActions, type CommandDocument } from "@pe/agent-contracts/semantic-actions";',
-        'import { assertProductCatalogKeys, assertProductDoor } from "@pe/agent-contracts/pe-api";',
-        'import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";',
-        'import type { Tool } from "@pe/agent-contracts";',
-        'import type { ProductDeclaration } from "@pe/agent-contracts/product";',
+        'import { builtinCommands, builtinTools, targetForCommand, withHostActions, type CommandDocument } from "@pe/host-contracts/agent/semantic-actions";',
+        'import { assertProductCatalogKeys, assertProductDoor } from "@pe/host-contracts/agent/pe-api";',
+        'import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";',
+        'import type { Tool } from "@pe/host-contracts/agent";',
+        'import type { ProductDeclaration } from "@pe/host-contracts/agent/product";',
         'import { assertUniqueProductKeys } from "./assembly-checks.ts";',
         'import { tsOnlyOperationCatalog } from "./product-operations.generated.ts";',
         ...contractImports,
@@ -115,7 +115,7 @@ export function renderProductAssembly(checkout: string) {
         "}",
       ),
       [productAssemblyPaths.catalog]: source(
-        'import { createPeCatalog, type PeCatalog } from "@pe/agent-contracts/pe-api";',
+        'import { createPeCatalog, type PeCatalog } from "@pe/host-contracts/agent/pe-api";',
         'import { assertUniqueProductKeys } from "./assembly-checks.ts";',
         'import { hostActions } from "./product-actions.generated.ts";',
         'import { tsOnlyOperationCatalog } from "./product-operations.generated.ts";',
@@ -149,8 +149,8 @@ export function renderProductAssembly(checkout: string) {
         ),
       ),
       [productAssemblyPaths.contracts]: source(
-        'import { NATIVE_BODY_VERSION_HEADER, readingRequestSchema } from "@pe/agent-contracts";',
-        'import { platformSettingOwners, type SettingOwner } from "@pe/agent-contracts/setting-owners";',
+        'import { NATIVE_BODY_VERSION_HEADER, readingRequestSchema } from "@pe/host-contracts/agent";',
+        'import { platformSettingOwners, type SettingOwner } from "@pe/host-contracts/agent/setting-owners";',
         'import { z } from "zod";',
         'import { assertOneHomeOwner, assertUniqueProductKeys } from "./assembly-checks.ts";',
         ...contractImports,
@@ -160,7 +160,7 @@ export function renderProductAssembly(checkout: string) {
         "export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);",
         // Each import by name: a declaration file cannot name the type of the unexported list.
         `type Declared = ${products.map((product) => `z.infer<(typeof ${product})["resourceInputs"][number]>`).join(" | ")};`,
-        'declare module "@pe/agent-contracts" {',
+        'declare module "@pe/host-contracts/agent" {',
         "  /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */",
         "  interface ProductReadings { declared: Declared }",
         "}",

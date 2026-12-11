@@ -58,7 +58,7 @@ window.kernelEvidence = {
       { path: "ts/products/fans/contract/src/product.ts", line: 43, label: "Fans declares staged write intent in its Work schema" },
       { path: "ts/apps/host/src/command-registry.ts", line: 131, label: "Assemble executors for declared command keys" },
       { path: "ts/apps/host/src/command-executor.ts", line: 15, label: "Declare executor resources and environment" },
-      { path: "ts/packages/agent-contracts/src/draft.ts", line: 179, label: "Retire a staged edit only at a covered revision" },
+      { path: "ts/packages/host-contracts/src/agent/draft.ts", line: 179, label: "Retire a staged edit only at a covered revision" },
     ],
   },
   admission: {
@@ -66,7 +66,7 @@ window.kernelEvidence = {
     sources: [
       { path: "ts/apps/host/src/call-route.ts", line: 707, label: "Capture caller and admit semantic command" },
       { path: "ts/apps/host/src/read-fences.ts", line: 49, label: "Fence an agent write to the document open it last read" },
-      { path: "ts/packages/agent-contracts/src/route-doc.ts", line: 152, label: "Refuse a stale Work edit" },
+      { path: "ts/packages/host-contracts/src/agent/route-doc.ts", line: 152, label: "Refuse a stale Work edit" },
     ],
     limits: "An admission response establishes receipt state. A native answer and a later Work retirement carry their own evidence.",
   },
@@ -87,7 +87,7 @@ window.kernelEvidence = {
     sources: [
       { path: "ts/apps/host/src/action-journal.ts", line: 1686, label: "Bind a native step to dispatch validation and receipt evidence" },
       { path: "ts/apps/host/src/action-journal.ts", line: 1941, label: "Fork command under journal ownership" },
-      { path: "ts/packages/agent-contracts/src/draft.ts", line: 179, label: "Check consumed and latest writer revisions" },
+      { path: "ts/packages/host-contracts/src/agent/draft.ts", line: 179, label: "Check consumed and latest writer revisions" },
     ],
   },
   demand: {

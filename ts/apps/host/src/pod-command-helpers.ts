@@ -6,7 +6,7 @@ import type {
   DocumentKey,
   PodDraftSource,
   PodMemberSource,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type {
   HostSessionScope,
   PodMemberSaveRequest,

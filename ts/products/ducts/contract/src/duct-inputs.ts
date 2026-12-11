@@ -1,14 +1,14 @@
 import { z } from "zod";
-import { decode, subjectRefCodeSchema } from "@pe/agent-contracts/subject-ref";
+import { decode, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import {
   VALUE_SOURCES,
   validValueSchema,
   sourcedValueSchema as resolved,
   type ValueResolution,
-} from "@pe/agent-contracts/work-value";
-import type { Author } from "@pe/agent-contracts/draft";
-import { settingWrittenSchema } from "@pe/agent-contracts/tiered-setting";
-import { schemaOf, type Domain } from "@pe/agent-contracts/slots/sheet";
+} from "@pe/host-contracts/agent/work-value";
+import type { Author } from "@pe/host-contracts/agent/draft";
+import { settingWrittenSchema } from "@pe/host-contracts/agent/tiered-setting";
+import { schemaOf, type Domain } from "@pe/host-contracts/agent/slots/sheet";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 export { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 export type { DuctUnitKind } from "@pe/host-contracts/generated";

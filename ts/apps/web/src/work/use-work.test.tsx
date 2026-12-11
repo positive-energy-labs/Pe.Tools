@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, workKey, type RouteStatePatch, type StepRef } from "@pe/agent-contracts";
+import { bindWork, workKey, type RouteStatePatch, type StepRef } from "@pe/host-contracts/agent";
 import { fakeFeed } from "./feed.test-support";
 import { useWork } from "./use-work";
 

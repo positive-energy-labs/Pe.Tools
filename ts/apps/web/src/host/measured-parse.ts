@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 
-import type { MeasuredDisplayUnit, MeasuredValue } from "@pe/agent-contracts";
+import type { MeasuredDisplayUnit, MeasuredValue } from "@pe/host-contracts/agent";
 
 import { callHostRpc, type HostCallOptions } from "#/host/client";
 

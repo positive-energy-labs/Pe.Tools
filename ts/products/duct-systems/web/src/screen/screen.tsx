@@ -18,7 +18,7 @@ import {
   type ListSearch,
   type ReadingState,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 import { neutralFansWork } from "@pe/fans-contract/fans";
 import { stagedValues } from "@pe/duct-systems-contract/ducts";

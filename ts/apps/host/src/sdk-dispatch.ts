@@ -1,6 +1,6 @@
-import type { DocumentActTarget } from "@pe/agent-contracts";
+import type { DocumentActTarget } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import { nativeProcessSchema, type ActionStep } from "@pe/agent-contracts";
+import { nativeProcessSchema, type ActionStep } from "@pe/host-contracts/agent";
 import {
   opCancelArgv,
   opResultArgv,

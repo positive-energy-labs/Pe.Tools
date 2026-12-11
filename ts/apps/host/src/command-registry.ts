@@ -1,8 +1,8 @@
-import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
-import { FEED_PATH } from "@pe/agent-contracts";
-import { usesOf } from "@pe/agent-contracts/handle";
+import { FEED_PATH } from "@pe/host-contracts/agent";
+import { usesOf } from "@pe/host-contracts/agent/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
@@ -42,8 +42,8 @@ import { readNativeReceipt } from "./native-receipts.ts";
 import { Effect } from "effect";
 import type { HttpRouter } from "effect/http";
 import { commandLeafRefusal } from "./bridge.ts";
-import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
-import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/agent-contracts";
+import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
+import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/host-contracts/agent";
 import { commands } from "@pe/mcps/product-actions";
 
 type HostDoorKind = "Reading" | "Act" | "Command" | "File";
@@ -191,7 +191,7 @@ interface HostReadDefinition {
   readonly input: import("zod").ZodType;
   readonly output: import("zod").ZodType;
   readonly run: (context: any, args: any) => unknown;
-  readonly contract?: import("@pe/agent-contracts/handle").AnyReadHandle;
+  readonly contract?: import("@pe/host-contracts/agent/handle").AnyReadHandle;
 }
 export interface HostReadModule {
   readonly reads?: Readonly<Record<string, HostReadDefinition>>;

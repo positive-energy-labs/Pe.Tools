@@ -10,7 +10,11 @@
  * session (host ledger 2026-10-09 ruling 9). hr restarts and discards, so it arms first too.
  */
 import { useId, useState, type ReactNode } from "react";
-import { instancesActions, nativeProcessSchema, type MachineSession } from "@pe/agent-contracts";
+import {
+  instancesActions,
+  nativeProcessSchema,
+  type MachineSession,
+} from "@pe/host-contracts/agent";
 import { Popover } from "@pe/ui/overlay";
 import { Button, Chip, OutcomeLine, type Outcome } from "@pe/ui/write";
 import {

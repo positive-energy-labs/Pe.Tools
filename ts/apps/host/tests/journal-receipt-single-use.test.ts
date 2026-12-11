@@ -1,5 +1,5 @@
 import { seedJournalEntries } from "./storage.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import {
   persistedActionReceiptSchema,
   persistedReceiptSchema,
   type Claim,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { command } from "@pe/host-internal/command-executor";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";

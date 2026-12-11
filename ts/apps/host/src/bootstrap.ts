@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { win32 } from "node:path";
-import { sdkInstallationSchema, type Caller, type Consumed } from "@pe/agent-contracts";
+import { sdkInstallationSchema, type Caller, type Consumed } from "@pe/host-contracts/agent";
 import { bootstrapAlignmentSchema, bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import {
   GENERATED_FROM,

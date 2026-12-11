@@ -4,7 +4,7 @@ import {
   valueReadResponse,
   type ExecutionTarget,
   type FeedEvent,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { useReading } from "#/work/use-reading";
 

@@ -7,7 +7,7 @@ import {
   type CapabilityIcon,
   type PackageProjection,
   type RouteStateSpec,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import { z } from "zod";
@@ -18,7 +18,7 @@ import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operatio
 import type { SkillSnapshot } from "./skill-publication.ts";
 
 type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/agent-contracts").Principal[];
+  principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
 
 export interface CapabilitySources {

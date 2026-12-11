@@ -14,7 +14,7 @@ import {
   persistedReceiptSchema,
   type ActionStep,
   type Touched,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { command, refused, type CommandExecutor } from "@pe/host-internal/command-executor";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { readNativeReceipt } from "../src/native-receipts.ts";

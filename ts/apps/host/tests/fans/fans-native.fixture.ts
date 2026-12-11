@@ -1,5 +1,5 @@
 import { workStoreFixture } from "../storage.ts";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { NativeReads } from "../../src/native-reads.ts";
@@ -16,7 +16,7 @@ import {
   NATIVE_BODY_VERSION_HEADER,
   type Address,
   type Caller,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,

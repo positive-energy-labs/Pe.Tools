@@ -1,6 +1,6 @@
 import { Suspense, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Loading, Pane } from "@pe/ui/pane";
 import { OutcomeDetails } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";

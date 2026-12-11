@@ -1,5 +1,5 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
-import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/agent-contracts";
+import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";

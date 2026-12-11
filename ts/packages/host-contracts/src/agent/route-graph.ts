@@ -150,11 +150,9 @@ export interface SplitOptions {
   size: number;
 }
 
-/** The kernel reduces gated empty branches bottom-up; a single survivor fills its branch. */
 export type LayoutNode =
   | ({ kind: "split"; id: string; children: readonly LayoutNode[] } & SplitOptions)
-  | { kind: "pane"; id: string }
-  | { kind: "gate"; when: string | import("./route-types.ts").GateWhen; child: LayoutNode };
+  | { kind: "pane"; id: string };
 
 export const split = (
   id: string,
@@ -162,11 +160,6 @@ export const split = (
   ...children: [LayoutNode, LayoutNode, ...LayoutNode[]]
 ): LayoutNode => ({ kind: "split", id, ...options, children });
 export const pane = (id: string): LayoutNode => ({ kind: "pane", id });
-export const gate = (when: string, child: LayoutNode): LayoutNode => ({
-  kind: "gate",
-  when,
-  child,
-});
 
 export interface StageDecl {
   word: string;

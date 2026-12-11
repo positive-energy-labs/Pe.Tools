@@ -1,4 +1,4 @@
-import type { Author } from "@pe/agent-contracts";
+import type { Author } from "@pe/host-contracts/agent";
 /** A person's verdict on one encounter, by where it sits. */
 export interface EncounterRuling {
   at: { elementId: number; connector: number };

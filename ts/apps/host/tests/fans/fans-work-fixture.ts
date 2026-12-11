@@ -1,5 +1,5 @@
 import { workStoreFixture } from "../storage.ts";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { actAs } from "../callers.ts";
@@ -21,7 +21,7 @@ import {
   NATIVE_BODY_VERSION_HEADER,
   type Address,
   type Caller,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,

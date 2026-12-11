@@ -1,23 +1,23 @@
 import type { Cause, Context, Effect, Schema } from "effect";
-import type { Caller } from "../../agent-contracts/src/caller.ts";
-import type { Refusal } from "../../agent-contracts/src/caller.ts";
-import type { CommandRefusal } from "../../agent-contracts/src/command.ts";
+import type { Caller } from "../../host-contracts/src/agent/caller.ts";
+import type { Refusal } from "../../host-contracts/src/agent/caller.ts";
+import type { CommandRefusal } from "../../host-contracts/src/agent/command.ts";
 import type {
   NativeReadDoor,
   NativeReadResult,
   ResolvedReadDescriptor,
   ReadCost,
-} from "../../agent-contracts/src/native-read-door.ts";
+} from "../../host-contracts/src/agent/native-read-door.ts";
 import type {
   Immutable,
   InvocationBasis,
   JournalCommandHandle,
-} from "../../agent-contracts/src/route-types.ts";
+} from "../../host-contracts/src/agent/route-types.ts";
 type NativeWriteCapability = { readonly lifetime: "command" };
 type ReadingsSubscriptionCapability = { readonly lifetime: "subscription" };
 import type { HostSessionScope } from "../../host-contracts/src/operation-types.ts";
 import type { Resolved } from "../../host-contracts/src/sdk-contract.ts";
-import type { NativeOutcome } from "../../agent-contracts/src/work-journal-door.ts";
+import type { NativeOutcome } from "../../host-contracts/src/agent/work-journal-door.ts";
 
 export type {
   ResolvedReadDescriptor,
@@ -32,11 +32,11 @@ export type {
   Observation,
   WorkFeedState,
   WorkJournalDoor,
-} from "../../agent-contracts/src/work-journal-door.ts";
+} from "../../host-contracts/src/agent/work-journal-door.ts";
 export type NativeReadCapability<Request, A> = NativeReadDoor<Request, A>;
 export type SubscriptionCapability = ReadingsSubscriptionCapability;
 export type WorkSubscriptionCapability = Pick<
-  import("../../agent-contracts/src/work-journal-door.ts").WorkJournalDoor,
+  import("../../host-contracts/src/agent/work-journal-door.ts").WorkJournalDoor,
   "lifetime" | "open"
 >;
 
@@ -115,7 +115,7 @@ export type CausalTerminalState =
     };
 /** Host-only. The parent cannot settle while any policy-required descendant lacks terminal
  * evidence, including unknown native outcomes. Committed writes remain committed.
- * Promotion to an agent-contracts wire contract requires a separate counsel ruling. */
+ * Promotion to a host-contracts/agent wire contract requires a separate counsel ruling. */
 export interface CausalOwnership {
   readonly owner: ValidatedOwner;
   readonly causalParent: InvocationBasis["causalParent"];

@@ -10,7 +10,7 @@ import { FetchHttpClient } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import type { ActionStep } from "@pe/agent-contracts";
+import type { ActionStep } from "@pe/host-contracts/agent";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { command, StepFailure } from "@pe/host-internal/command-executor";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";

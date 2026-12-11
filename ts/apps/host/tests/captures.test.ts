@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { z } from "zod";
-import { bindWork, draftCellSchema, type Caller } from "@pe/agent-contracts";
+import { bindWork, draftCellSchema, type Caller } from "@pe/host-contracts/agent";
 import { RouteWorkspace } from "@pe/runtime";
 import { bindControl } from "../src/control.ts";
 import { testRegistry, journalAt, callRouteOver } from "./effect-test.ts";

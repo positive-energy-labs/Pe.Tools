@@ -4,7 +4,7 @@ import {
   type RegisterRow,
   type ShellCut,
   type ShellRuns,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { shellReadings } from "#/work/host-reading";
 import { peClient } from "#/host/pe-client";
 

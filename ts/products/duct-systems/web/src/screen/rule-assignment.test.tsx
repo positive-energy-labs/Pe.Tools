@@ -2,7 +2,7 @@
 import { designOf } from "@pe/ducts-domain/test-design";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { type RouteStatePatch } from "@pe/agent-contracts";
+import { type RouteStatePatch } from "@pe/host-contracts/agent";
 import { assignFamilyRule, RuleAssignment } from "./rule-assignment.tsx";
 
 afterEach(cleanup);

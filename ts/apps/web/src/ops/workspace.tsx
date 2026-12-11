@@ -3,7 +3,7 @@ import { Code, seedText, stringify } from "@pe/ui/editor";
 import { ArtifactFrame } from "@pe/ui/pane";
 import { Button, Chip, Empty, OutcomeLine } from "@pe/ui/write";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
-import { documentKeySchema, type ExecutionTarget } from "@pe/agent-contracts";
+import { documentKeySchema, type ExecutionTarget } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { submitCommand, useCommand } from "#/work/use-command";
 import { OpForm, requestOf } from "./form";

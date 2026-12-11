@@ -23,7 +23,7 @@ Object.defineProperty(HTMLElement.prototype, "clientHeight", {
   },
 });
 const { BareFind, OneFind, clearFindSnapshotCache } = await import("./one-find");
-const { emptyListSearch } = await import("@pe/agent-contracts/list-search");
+const { emptyListSearch } = await import("@pe/host-contracts/agent/list-search");
 const level = { ...emptyListSearch(), keywords: "level" };
 
 const reads: Record<string, unknown> = {

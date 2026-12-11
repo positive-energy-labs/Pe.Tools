@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { Cause, Context, Effect, Layer, Option, Schema } from "effect";
 import { describe, expect, test } from "vite-plus/test";
-import { address, type HistoryPose } from "@pe/agent-contracts";
+import { address, type HistoryPose } from "@pe/host-contracts/agent";
 import { createCasStore } from "@pe/host-internal/cas";
 import { CurrentInputConsumption } from "@pe/host-internal/input-occurrence";
 import {
@@ -28,7 +28,7 @@ import { openCacheDbSync, reading } from "@pe/host-internal/sqlite";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { HostInputReadSets } from "../src/input-occurrence.ts";
 import {

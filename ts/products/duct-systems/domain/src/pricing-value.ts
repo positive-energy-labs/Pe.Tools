@@ -5,7 +5,7 @@
  * it to the wire; a fixture that stands in for the read calls this same function.
  */
 import { ductsPricingData, type DuctsPricingData } from "@pe/duct-systems-contract/ducts-read";
-import { serveSetting, type SettingTierRead } from "@pe/agent-contracts";
+import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent";
 import { stagedValues, type DuctsDesign } from "@pe/duct-systems-contract/ducts";
 import type { Calc } from "@pe/fans-contract/fan-calc";
 import { fanSubjectCells } from "@pe/fans-contract/product";

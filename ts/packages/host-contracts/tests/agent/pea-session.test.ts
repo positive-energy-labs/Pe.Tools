@@ -1,7 +1,7 @@
-import { projectGatewayOrigin } from "../src/gateway.ts";
+import { projectGatewayOrigin } from "../../src/agent/gateway.ts";
 import { Schema } from "effect";
 import { expect, test } from "vite-plus/test";
-import { Lane, SessionView } from "../src/pea-session.ts";
+import { Lane, SessionView } from "../../src/agent/pea-session.ts";
 
 test("a blocked engine choice accepts a cause and rejects arbitrary diagnostic text", () => {
   const decode = Schema.decodeUnknownOption(Lane.fields.state, { onExcessProperty: "error" });

@@ -1,8 +1,8 @@
 import { memoryLanding } from "@pe/runtime";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, publicationSchema, workKeySchema } from "@pe/agent-contracts";
+import { bindWork, publicationSchema, workKeySchema } from "@pe/host-contracts/agent";
 import { evaluate, leaf, read, workInput } from "@pe/host-internal/reads/evaluator";
 import { workRead } from "@pe/host-internal/reads/work";
 import { RouteWorkspace } from "@pe/runtime";

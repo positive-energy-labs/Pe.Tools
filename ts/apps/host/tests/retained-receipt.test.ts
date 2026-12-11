@@ -1,8 +1,8 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { documentKeySchema } from "@pe/agent-contracts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -27,7 +27,7 @@ import {
   retainedWorkKeySchema,
   projectRetainedWork,
   sameReceiptWork,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { effectTest } from "./effect-test.ts";
 

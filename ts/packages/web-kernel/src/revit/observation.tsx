@@ -11,8 +11,8 @@ import {
   sameOpenFence,
   type DocumentActTarget,
   type DocumentKey,
-} from "@pe/agent-contracts";
-import { createPeClient } from "@pe/agent-contracts/pe-api";
+} from "@pe/host-contracts/agent";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import {
   HOST_RPC_DOCUMENT_KEY_HEADER,

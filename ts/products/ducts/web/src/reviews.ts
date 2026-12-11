@@ -5,10 +5,10 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { HealPlan } from "@pe/ducts-domain/heal";
 import { healSystems, healWords, networkWord, outcomeWords } from "@pe/ducts-domain/words";
 type ReviewEvidence = {
-  readonly heal?: import("@pe/agent-contracts").Immutable<Pick<HealPlan, "groups">> | null;
+  readonly heal?: import("@pe/host-contracts/agent").Immutable<Pick<HealPlan, "groups">> | null;
   readonly page?: { readonly stage?: "network" | "calc" };
   readonly work?:
-    | import("@pe/agent-contracts").Immutable<
+    | import("@pe/host-contracts/agent").Immutable<
         import("@pe/ducts-contract/system-work").DuctsRouteDocument
       >
     | null;
@@ -16,7 +16,7 @@ type ReviewEvidence = {
     readonly ducts?: { readonly value?: unknown };
     readonly calcSnapshot?: { readonly value?: unknown };
     readonly fansWork?: {
-      readonly value?: import("@pe/agent-contracts").Immutable<
+      readonly value?: import("@pe/host-contracts/agent").Immutable<
         import("@pe/fans-contract/fans").FansDocument
       >;
     };

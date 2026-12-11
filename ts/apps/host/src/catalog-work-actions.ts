@@ -17,7 +17,7 @@ import {
   nativeProcessSchema,
   type CatalogWork,
   type Command,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,

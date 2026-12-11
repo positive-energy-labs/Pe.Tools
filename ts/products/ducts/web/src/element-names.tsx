@@ -1,7 +1,7 @@
 /** Element names. SubjectText owns prose references and attention. A claim is a finding now (ADR 0035 rule 9). */
 import { snapshotById } from "@pe/ducts-domain/readiness";
-export { familyTypeName as typeName } from "@pe/agent-contracts/subject-ref";
-import { familyTypeName as typeName } from "@pe/agent-contracts/subject-ref";
+export { familyTypeName as typeName } from "@pe/host-contracts/agent/subject-ref";
+import { familyTypeName as typeName } from "@pe/host-contracts/agent/subject-ref";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { Place } from "./legs.ts";
 import type { SubjectDrawn } from "./scene.ts";

@@ -7,7 +7,7 @@ import {
   invocationOutcome,
   refusalText,
   type WorkWriteAck,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
 
@@ -315,8 +315,10 @@ test("a fresh history acquisition during undo interrupts the old cursor without 
   const snapshot = { revision: 1, doc: { a: 1, b: 0 } };
   const history = { from: 1, acks: [first.write] };
   journal.restoreView(snapshot, history);
-  let request: import("@pe/agent-contracts").WorkWrite | undefined;
-  let finish: ((value: import("@pe/agent-contracts").RouteStateWriteResult) => void) | undefined;
+  let request: import("@pe/host-contracts/agent").WorkWrite | undefined;
+  let finish:
+    | ((value: import("@pe/host-contracts/agent").RouteStateWriteResult) => void)
+    | undefined;
   const undo = journal.undo((write) => {
     request = write;
     return new Promise((resolve) => {

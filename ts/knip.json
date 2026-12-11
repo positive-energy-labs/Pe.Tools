@@ -24,11 +24,8 @@
       "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"],
       "ignoreDependencies": ["@pe/rooms-web"]
     },
-    "packages/agent-contracts": {
-      "entry": ["src/tests/*.typecheck.ts"]
-    },
     "packages/host-contracts": {
-      "entry": ["scripts/*.ts"]
+      "entry": ["scripts/*.ts", "src/agent/tests/*.typecheck.ts"]
     },
     "packages/host-internal": {
       "entry": ["src/request-contracts.typecheck.ts", "src/tests/*.typecheck.ts"]

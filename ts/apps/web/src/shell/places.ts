@@ -1,5 +1,10 @@
-import { appRouteByKey, placeSearch, type Place, type RegisteredPlace } from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import {
+  appRouteByKey,
+  placeSearch,
+  type Place,
+  type RegisteredPlace,
+} from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { subjectState } from "@pe/web-kernel/shell/subject";
 
 const manifestByKey = new Map<string, (typeof routeManifest)[number]>(

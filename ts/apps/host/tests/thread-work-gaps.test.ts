@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, workKey } from "@pe/agent-contracts";
+import { bindWork, workKey } from "@pe/host-contracts/agent";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { openThreadWork } from "../src/thread-work-context.ts";
 

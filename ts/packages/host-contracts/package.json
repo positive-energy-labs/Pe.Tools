@@ -88,7 +88,67 @@
     "./decoders": "./src/decoders.ts",
     "./native-schemas": "./src/native-schemas.ts",
     "./native-homes": "./generated/native-homes.generated.ts",
-    "./native-commands": "./generated/native-commands.generated.ts"
+    "./native-commands": "./generated/native-commands.generated.ts",
+    "./agent": {
+      "types": "./src/agent/index.ts",
+      "import": "./src/agent/index.ts",
+      "default": "./src/agent/index.ts"
+    },
+    "./agent/code-format": {
+      "types": "./src/agent/code-format.ts",
+      "import": "./src/agent/code-format.ts",
+      "default": "./src/agent/code-format.ts"
+    },
+    "./agent/pe-api": {
+      "types": "./src/agent/pe-api.ts",
+      "import": "./src/agent/pe-api.ts",
+      "default": "./src/agent/pe-api.ts"
+    },
+    "./agent/agent-settings": "./src/agent/agent-settings.ts",
+    "./agent/gateway": "./src/agent/gateway.ts",
+    "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
+    "./agent/pea-session": "./src/agent/pea-session.ts",
+    "./agent/route": "./src/agent/route.ts",
+    "./agent/route-manifest": "./src/agent/route-manifest.ts",
+    "./agent/route-types": "./src/agent/route-types.ts",
+    "./agent/subject-ref": {
+      "types": "./src/agent/subject-ref.ts",
+      "import": "./src/agent/subject-ref.ts",
+      "default": "./src/agent/subject-ref.ts"
+    },
+    "./agent/route-state": {
+      "types": "./src/agent/route-state.ts",
+      "import": "./src/agent/route-state.ts",
+      "default": "./src/agent/route-state.ts"
+    },
+    "./agent/semantic-actions": {
+      "types": "./src/agent/semantic-actions.ts",
+      "import": "./src/agent/semantic-actions.ts",
+      "default": "./src/agent/semantic-actions.ts"
+    },
+    "./agent/handle": "./src/agent/handle.ts",
+    "./agent/catalog": "./src/agent/catalog.ts",
+    "./agent/write-intent": "./src/agent/write-intent.ts",
+    "./agent/command-axes": {
+      "types": "./src/agent/command-axes.ts",
+      "import": "./src/agent/command-axes.ts",
+      "default": "./src/agent/command-axes.ts"
+    },
+    "./agent/work-value": "./src/agent/work-value.ts",
+    "./agent/space-view": "./src/agent/space-view.ts",
+    "./agent/value": "./src/agent/value.ts",
+    "./agent/slots": "./src/agent/slots/index.ts",
+    "./agent/target": "./src/agent/target.ts",
+    "./agent/tiered-setting": "./src/agent/tiered-setting.ts",
+    "./agent/native-output-read": "./src/agent/native-output-read.ts",
+    "./agent/setting-owners": "./src/agent/setting-owners.ts",
+    "./agent/draft": "./src/agent/draft.ts",
+    "./agent/slots/sheet": "./src/agent/slots/sheet.ts",
+    "./agent/command-handle": "./src/agent/command-handle.ts",
+    "./agent/list-search": "./src/agent/list-search.ts",
+    "./agent/page-keys": "./src/agent/page-keys.ts",
+    "./agent/browser": "./src/agent/browser.ts",
+    "./agent/product": "./src/agent/product.ts"
   },
   "publishConfig": {
     "access": "public"

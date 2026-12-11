@@ -22,7 +22,7 @@ import { AppUtilities } from "../route/app-chrome";
 import { LoadingContext } from "#/route/loading-context";
 import { NoticeShell } from "#/machine/notice-shell";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
-import { appRouteByPath } from "@pe/agent-contracts";
+import { appRouteByPath } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";
 import { HintHost } from "@pe/ui/overlay";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";

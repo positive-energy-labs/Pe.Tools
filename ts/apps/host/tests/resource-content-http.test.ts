@@ -1,13 +1,18 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { z } from "zod";
-import { documentRows, readingRequestSchema, recentRows, type Machine } from "@pe/agent-contracts";
+import {
+  documentRows,
+  readingRequestSchema,
+  recentRows,
+  type Machine,
+} from "@pe/host-contracts/agent";
 import type { ResourceObserver } from "../src/resource-adapters.ts";
-import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { machineFixture } from "../../../packages/host-contracts/tests/agent/machine-fixture.ts";
 import {
   buildCapabilities,
   createCapabilityCatalogSource,

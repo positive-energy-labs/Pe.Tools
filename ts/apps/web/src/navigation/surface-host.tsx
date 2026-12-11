@@ -25,7 +25,7 @@ import {
   withoutWindowKeys,
   type AppSurface,
   type SurfaceShell,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { admittedDestination } from "./model";
 import {
@@ -34,7 +34,7 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-import { placesReadingSchema } from "@pe/agent-contracts";
+import { placesReadingSchema } from "@pe/host-contracts/agent";
 import { shellReadings } from "#/work/host-reading";
 
 export interface SurfaceHost {

@@ -7,7 +7,7 @@ import {
   ductsRosterArgs,
   ductsRosterData,
 } from "./ducts-read.ts";
-import { contract } from "@pe/agent-contracts/handle";
+import { contract } from "@pe/host-contracts/agent/handle";
 import { fanScopeSchema } from "@pe/ducts-contract/fan-scope.neutral";
 const scopedNetworkArgs = ductsNetworkArgs.extend({ fan: fanScopeSchema.nullable().optional() });
 

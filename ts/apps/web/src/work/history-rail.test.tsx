@@ -2,7 +2,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
-import type { DocumentKey, HistoryPoint } from "@pe/agent-contracts";
+import type { DocumentKey, HistoryPoint } from "@pe/host-contracts/agent";
 import { RecordedPoints, type HistoryAddressPort } from "./history-rail";
 
 vi.mock("@pe/web-kernel/host/runtime", () => ({ hostFetch: vi.fn() }));

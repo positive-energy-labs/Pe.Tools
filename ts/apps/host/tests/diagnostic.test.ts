@@ -14,7 +14,7 @@ import {
   redactDiagnosticLines,
   redactDiagnosticText,
   registerDiagnosticSecrets,
-} from "@pe/agent-contracts/diagnostic-redaction";
+} from "@pe/host-contracts/agent/diagnostic-redaction";
 import {
   catalogModelForAudit,
   makeEngineDiagnostics,
@@ -22,10 +22,10 @@ import {
   unknownEvidence,
   type FrameSink,
 } from "../src/diagnostics/diagnostic.ts";
-import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
-import { readingKey } from "@pe/agent-contracts";
+import { gatewayHostForAudit } from "@pe/host-contracts/agent/gateway";
+import { readingKey } from "@pe/host-contracts/agent";
 import { readOneShotResource } from "../src/resource-adapters.ts";
-import { LaneId } from "@pe/agent-contracts/pea-session";
+import { LaneId } from "@pe/host-contracts/agent/pea-session";
 import { captureLogs, effectTest } from "./effect-test.ts";
 
 test.each([false, true])(

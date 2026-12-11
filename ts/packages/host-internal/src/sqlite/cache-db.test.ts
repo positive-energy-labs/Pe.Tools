@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
-import { documentKeySchema } from "@pe/agent-contracts";
-import { contract } from "@pe/agent-contracts/handle";
-import { product } from "@pe/agent-contracts/product";
+import { documentKeySchema } from "@pe/host-contracts/agent";
+import { contract } from "@pe/host-contracts/agent/handle";
+import { product } from "@pe/host-contracts/agent/product";
 import { effectTest } from "../tests/effect-test.ts";
 import { RetainedReadings, declareRetained, openCacheDbSync } from "./index.ts";
 

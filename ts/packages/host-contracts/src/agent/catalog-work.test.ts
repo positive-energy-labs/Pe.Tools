@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../tests/agent/document-fixture.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { catalogWorks, CatalogWorkRefused, mergeParameterProfile } from "./catalog-work.ts";
 import type { ParameterLinkProfile } from "./parameter-links.ts";

@@ -1,4 +1,4 @@
-import { parseContributionKey } from "@pe/agent-contracts";
+import { parseContributionKey } from "@pe/host-contracts/agent";
 
 /** Compare canonical script identity with sealed source; never reopen a mutable Pod folder. */
 export function retainedScriptIntent(

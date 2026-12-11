@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/agent-contracts";
+import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
 import { useCommand, type CommandOutcome, type CommandRef } from "./use-command";

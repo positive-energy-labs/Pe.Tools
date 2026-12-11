@@ -18,7 +18,7 @@ import { hostOwnership } from "../src/host-ownership.ts";
 import { requestIdentityLayer, type IdentityOptions } from "../src/request-identity.ts";
 import { SdkBridgeDiscovery } from "../src/sdk-bridge-discovery.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import { TestClock } from "effect/testing";
 
 /**

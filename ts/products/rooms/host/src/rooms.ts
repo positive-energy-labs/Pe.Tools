@@ -7,11 +7,11 @@ import {
   io,
   type RetirementDeclaration,
 } from "@pe/host-internal/command-executor";
-import { workHandleSchema } from "@pe/agent-contracts";
+import { workHandleSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { Effect } from "effect";
 import { z } from "zod";
-import { builtinCommands } from "@pe/agent-contracts/semantic-actions";
+import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
 import type { CommandBody } from "@pe/host-internal/product";
 import {
   product,

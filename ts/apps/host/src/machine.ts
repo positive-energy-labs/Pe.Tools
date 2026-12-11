@@ -20,7 +20,7 @@ import {
   keptMachineLegAt,
   updateInProgress,
   isOfferedUpdate,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
   ActionReceipt,
@@ -34,8 +34,8 @@ import type {
   MachineReadingLeg,
   MachinePeer,
   MachineSession,
-} from "@pe/agent-contracts";
-import { sameOpenFence } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
+import { sameOpenFence } from "@pe/host-contracts/agent";
 import {
   docListArgv,
   doctorArgv,

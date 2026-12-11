@@ -1,4 +1,4 @@
-import { FAMILY_MEMBER_DIR } from "@pe/agent-contracts";
+import { FAMILY_MEMBER_DIR } from "@pe/host-contracts/agent";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, posix, relative, resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";

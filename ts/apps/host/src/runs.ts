@@ -8,7 +8,7 @@ import {
   type NavigationWork,
   type NoticeRow,
   type RegisterRow,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
 

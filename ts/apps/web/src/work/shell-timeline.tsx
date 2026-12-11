@@ -21,8 +21,8 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { DocumentKey, ShellTimelineEvent } from "@pe/agent-contracts";
-import { isActiveRun } from "@pe/agent-contracts/pea-session";
+import type { DocumentKey, ShellTimelineEvent } from "@pe/host-contracts/agent";
+import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
 import { Popover } from "@pe/ui/overlay";
 import { Button } from "@pe/ui/write";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";

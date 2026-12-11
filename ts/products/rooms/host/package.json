@@ -16,7 +16,6 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
     "@pe/rooms-contract": "workspace:*",

@@ -1,4 +1,4 @@
-import { documentKeyOf, type OpenFence } from "@pe/agent-contracts";
+import { documentKeyOf, type OpenFence } from "@pe/host-contracts/agent";
 import { submitAction } from "@pe/mcps/actions";
 import { callHostOp } from "#/host/client";
 

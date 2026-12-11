@@ -24,7 +24,6 @@
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@lucide/icons": "catalog:",
-    "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/duct-systems-host": "workspace:*",

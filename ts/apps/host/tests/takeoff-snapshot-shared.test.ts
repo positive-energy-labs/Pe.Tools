@@ -2,8 +2,8 @@ import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import type { DocumentKey } from "@pe/agent-contracts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

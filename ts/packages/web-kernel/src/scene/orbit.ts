@@ -8,7 +8,7 @@ import { Quaternion, Vector3, type Camera } from "three";
 import { LOOK } from "./grounds.ts";
 import { instanceBounds } from "./geometry.ts";
 
-import { orbitLooks, type OrbitLook, type OrbitViewport } from "@pe/agent-contracts";
+import { orbitLooks, type OrbitLook, type OrbitViewport } from "@pe/host-contracts/agent";
 export type { OrbitLook, OrbitViewport };
 
 type Vec3 = [number, number, number];

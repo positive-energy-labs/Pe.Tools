@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import type { ComponentProps } from "react";
 import { Floater } from "@pe/ui/overlay";
 import type { Key } from "@pe/ui/write";
-import type { PicturePage } from "@pe/agent-contracts";
+import type { PicturePage } from "@pe/host-contracts/agent";
 import { StageGlobe } from "#/scene/stage-globe";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import type { LiveOrbit } from "#/scene/live-orbit";

@@ -6,8 +6,8 @@ import {
   ownerBlob,
   product,
   type ReadingLoad,
-} from "@pe/agent-contracts/product";
-import { contract } from "@pe/agent-contracts/handle";
+} from "@pe/host-contracts/agent/product";
+import { contract } from "@pe/host-contracts/agent/handle";
 
 export function productTypeRefusals() {
   // @ts-expect-error Settings paths have string segments.

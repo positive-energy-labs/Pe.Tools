@@ -12,7 +12,7 @@ import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
 import {
   diagnosticStdioCapture,
   redactDiagnosticLines,
-} from "@pe/agent-contracts/diagnostic-redaction";
+} from "@pe/host-contracts/agent/diagnostic-redaction";
 import { appendConsoleLog } from "./console-log.ts";
 
 // The installer stub and the login Run key start the installed host with no stdio anyone reads, so

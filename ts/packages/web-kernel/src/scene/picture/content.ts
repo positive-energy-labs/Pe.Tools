@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Members, SubjectKey } from "../../attention.tsx";
 import type { Key } from "@pe/ui/write";
-import type { PicturePage } from "@pe/agent-contracts";
+import type { PicturePage } from "@pe/host-contracts/agent";
 import type { ColourMode, IssueTarget, Kinds, Layer3D, PaintOf, SceneMeshes } from "../types";
 import type { Project, Size } from "../projection";
 
@@ -121,6 +121,6 @@ export type PictureParts = Omit<PictureContent, "focus" | "layerOptions"> & {
 
 export interface PictureOverlayProps<C> {
   readonly ctx: C;
-  readonly scope: import("@pe/agent-contracts/slots").PictureScope;
+  readonly scope: import("@pe/host-contracts/agent/slots").PictureScope;
   picture(parts: PictureParts): ReactNode;
 }

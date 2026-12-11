@@ -1,4 +1,4 @@
-import type { GraphJsonValue as JsonValue } from "../../agent-contracts/src/route-graph.ts";
+import type { GraphJsonValue as JsonValue } from "../../host-contracts/src/agent/route-graph.ts";
 import {
   canonicalRouteInput,
   refusalText,
@@ -9,8 +9,8 @@ import {
   type WorkKey,
   type WorkWrite,
   type WorkWriteAck,
-} from "@pe/agent-contracts";
-import type { InvocationOutcome, ActionStatus } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
+import type { InvocationOutcome, ActionStatus } from "@pe/host-contracts/agent";
 import { compareRevision } from "./basis.ts";
 export interface TimelineEntry {
   kind: "invocation" | "receipt" | "checkpoint" | "feed";
@@ -579,7 +579,7 @@ export function createWorkJournal(key: WorkKey) {
     restoreView(
       snapshot: { revision: number; doc: unknown },
       history: Extract<
-        import("../../agent-contracts/src/work-journal-door.ts").WorkFeedState,
+        import("../../host-contracts/src/agent/work-journal-door.ts").WorkFeedState,
         { kind: "ready" }
       >["history"],
     ) {

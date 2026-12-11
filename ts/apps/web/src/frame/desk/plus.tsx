@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type { Node } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
-import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/agent-contracts";
+import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/host-contracts/agent";
 import { previousOf, useReading } from "#/work/host-reading";
 import { useShellLine } from "../line-scope";
 import { Picker, type PickRow } from "../line-slots";

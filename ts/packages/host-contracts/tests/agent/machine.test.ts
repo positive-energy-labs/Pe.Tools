@@ -1,8 +1,8 @@
 import { expect, test } from "vite-plus/test";
-import { discoveryMachine } from "../src/discovery-machine.ts";
-import { settingsValue } from "../src/settings-read.ts";
-import { capabilityCatalogSchema } from "../src/capability.ts";
-import { machineSchema } from "../src/machine.ts";
+import { discoveryMachine } from "../../src/agent/discovery-machine.ts";
+import { settingsValue } from "../../src/agent/settings-read.ts";
+import { capabilityCatalogSchema } from "../../src/agent/capability.ts";
+import { machineSchema } from "../../src/agent/machine.ts";
 import { machineFixture } from "./machine-fixture.ts";
 
 const machine = () => machineFixture([{ session: "revit", documents: [] }]);

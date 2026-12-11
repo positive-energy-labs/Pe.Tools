@@ -1,4 +1,4 @@
-import { decode, documentKeySchema } from "../../agent-contracts/src/subject-ref.ts";
+import { decode, documentKeySchema } from "../../host-contracts/src/agent/subject-ref.ts";
 import type {
   DiffJson,
   DiffPort,
@@ -8,7 +8,7 @@ import type {
   RecordingDiffResult,
   RecordingDiffIncomparableReason,
   RecordingFacetDifference,
-} from "../../agent-contracts/src/recording-diff.ts";
+} from "../../host-contracts/src/agent/recording-diff.ts";
 
 const object = (v: DiffJson | undefined): v is { readonly [key: string]: DiffJson } =>
   v !== null && typeof v === "object" && !Array.isArray(v);

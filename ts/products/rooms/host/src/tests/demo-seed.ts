@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addressSchema, podMemberSchema, workKeySchema } from "@pe/agent-contracts";
+import { addressSchema, podMemberSchema, workKeySchema } from "@pe/host-contracts/agent";
 import {
   takeoffSnapshotSchema,
   candidateRegionSchema,

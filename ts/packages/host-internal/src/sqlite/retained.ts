@@ -10,8 +10,8 @@ import {
   type DocumentActTarget,
   type DocumentKey,
   type RetainedReadingEnvelope,
-} from "@pe/agent-contracts";
-import type { ProductDeclaration } from "@pe/agent-contracts/product";
+} from "@pe/host-contracts/agent";
+import type { ProductDeclaration } from "@pe/host-contracts/agent/product";
 import { BridgeError, staleBy, type HostBridgeEvent, type RevitBridge } from "../bridge.ts";
 import { BridgeError as DispatchBridgeError } from "../dispatch.ts";
 import { attemptFor, CurrentInputAttempt, CurrentInputConsumption } from "../input-occurrence.ts";

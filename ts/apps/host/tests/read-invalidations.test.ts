@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { memoryLanding } from "@pe/runtime";
 import { RouteWorkspace } from "@pe/runtime";
 import { expect, test, vi } from "vite-plus/test";

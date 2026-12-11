@@ -1,5 +1,5 @@
-import type { DetachedAction } from "@pe/agent-contracts";
-import { createPeClient } from "@pe/agent-contracts/pe-api";
+import type { DetachedAction } from "@pe/host-contracts/agent";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
 import {
@@ -8,7 +8,7 @@ import {
   type ActionReceipt,
   type DocumentActTarget,
   type Touched,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { recoverAction } from "./action-client.ts";
 import { runCapability, CANCEL_KEY, opWrites } from "./admission.ts";
 import { Effect } from "effect";

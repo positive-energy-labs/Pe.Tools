@@ -1,5 +1,5 @@
 /** Runtime census and repair controls. Open owns document selection and binding. */
-import type { Machine, MachineSession } from "@pe/agent-contracts";
+import type { Machine, MachineSession } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { PidChip, useLifecycle } from "./lifecycle";
 import { useDeskDoor } from "#/frame/desk";

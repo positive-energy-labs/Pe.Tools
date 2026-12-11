@@ -1,4 +1,4 @@
-import type { DocumentActTarget } from "@pe/agent-contracts";
+import type { DocumentActTarget } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
 import type {

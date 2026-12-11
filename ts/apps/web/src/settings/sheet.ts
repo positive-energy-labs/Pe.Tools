@@ -1,5 +1,5 @@
-import { settingLayer, type SheetSlot } from "@pe/agent-contracts/slots";
-import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
+import { settingLayer, type SheetSlot } from "@pe/host-contracts/agent/slots";
+import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { settingOwners } from "@pe/mcps/product-contracts";
 
 type SettingsRead = { settings?: Record<string, readonly SettingTierRead[]> } | null;

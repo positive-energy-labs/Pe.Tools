@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { bindWork, writeSettingTier, type Machine, type Reading } from "@pe/agent-contracts";
-import { hostRead } from "@pe/agent-contracts/route";
-import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/settings-sections.ts";
+import { bindWork, writeSettingTier, type Machine, type Reading } from "@pe/host-contracts/agent";
+import { hostRead } from "@pe/host-contracts/agent/route";
+import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
 import { JsonEditor, problemsOf } from "@pe/ui/editor";
 import { Pane, Split } from "@pe/ui/pane";
@@ -149,7 +149,7 @@ function SettingsJsonEditor({
   onSaved,
 }: {
   read: SettingsData | undefined;
-  target: import("@pe/agent-contracts").ExecutionTarget | null;
+  target: import("@pe/host-contracts/agent").ExecutionTarget | null;
   onSaved: () => void;
 }) {
   const owners = useMemo(

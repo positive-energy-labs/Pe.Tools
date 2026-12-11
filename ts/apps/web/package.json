@@ -21,7 +21,6 @@
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
-    "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/duct-systems-web": "workspace:*",

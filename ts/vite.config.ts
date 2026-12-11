@@ -24,8 +24,8 @@ const config = {
       // host-typegen build output (ignored by git); never formatted
       "packages/host-contracts/generated/**",
       // Route and product codegen compare these projections byte for byte.
-      "packages/agent-contracts/src/generated/command-axes.generated.ts",
-      "packages/agent-contracts/src/routes/table.generated.ts",
+      "packages/host-contracts/src/agent/generated/command-axes.generated.ts",
+      "packages/host-contracts/src/agent/routes/table.generated.ts",
       "apps/host/src/product-executors.generated.ts",
       "packages/mcps/src/pea/core-skills.generated.ts",
       "packages/mcps/src/pea/guides.generated.ts",

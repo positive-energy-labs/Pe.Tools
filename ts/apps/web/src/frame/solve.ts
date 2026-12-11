@@ -1,4 +1,4 @@
-import type { LayoutNode } from "@pe/agent-contracts";
+import type { LayoutNode } from "@pe/host-contracts/agent";
 
 /** The frame is compact below this viewport width: the Situation band leaves the bar for the drawer. */
 const COMPACT_WIDTH = 700;
@@ -19,7 +19,6 @@ export type Measured = Readonly<{
 export type Pose = Readonly<{ sizes: Readonly<Record<string, number>>; folded: readonly string[] }>;
 export type Interaction = Readonly<{ focused: string | null; expanded: string | null }>;
 export type FrameInput = Readonly<{
-  /** Already reduced (`reduceLayout`): closed gates are gone. */
   tree: LayoutNode | null;
   measured: Measured;
   pose: Pose;
@@ -76,12 +75,11 @@ function railable(split: Split, index: number) {
 }
 
 function foldedChild(split: Split, child: LayoutNode, index: number, open: ReadonlySet<string>) {
-  return child.kind !== "gate" && railable(split, index) && !open.has(child.id);
+  return railable(split, index) && !open.has(child.id);
 }
 
 function splits(node: LayoutNode | null): Split[] {
   if (!node || node.kind === "pane") return [];
-  if (node.kind === "gate") return splits(node.child);
   return [node, ...node.children.flatMap(splits)];
 }
 
@@ -103,7 +101,6 @@ function minimumExtent(
   measured: Measured,
   declared = true,
 ): number {
-  if (node.kind === "gate") return minimumExtent(node.child, axis, open, measured, declared);
   if (node.kind === "pane")
     return open.has(node.id) ? (measured.minimums[node.id]?.[axis] ?? 0) : 0;
   const children = node.children.map((child, index) =>
@@ -136,7 +133,7 @@ function fits(input: FrameInput, open: ReadonlySet<string>, room = input.measure
 function holdsBeside(split: Split, index: number, measured: Measured) {
   const axis = along(split);
   const child = split.children[index];
-  const id = child && child.kind !== "gate" ? child.id : "";
+  const id = child?.id ?? "";
   return (
     Math.max(declaredFloor(split, index, measured), measured.minimums[id]?.[axis] ?? 0) +
       (measured.rail + measured.gutter) * (split.children.length - 1) <=
@@ -251,7 +248,6 @@ function layout(
   input: FrameInput,
   out: Record<string, SplitSolution>,
 ) {
-  if (node.kind === "gate") return layout(node.child, extent, open, input, out);
   if (node.kind === "pane") return;
   const { measured, pose } = input;
   const axis = along(node);
@@ -326,9 +322,7 @@ export function solveFrame(input: FrameInput): FrameSolution {
   if (tree) layout(tree, measured.viewport, open, input, out);
   const leaves = Object.values(out).length
     ? splits(tree).flatMap((split) =>
-        split.children.flatMap((c, i) =>
-          c.kind !== "gate" && foldedChild(split, c, i, open) ? [c.id] : [],
-        ),
+        split.children.flatMap((c, i) => (foldedChild(split, c, i, open) ? [c.id] : [])),
       )
     : [];
   const { viewport, caption } = measured;

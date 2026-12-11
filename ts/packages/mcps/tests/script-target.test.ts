@@ -1,4 +1,7 @@
-import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../host-contracts/tests/agent/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
@@ -6,7 +9,7 @@ import { peDo, pePageAppend, peRead } from "../src/pea/capability-tools.ts";
 import { peRoutes } from "../src/pea/product-catalog.generated.ts";
 import { canonicalDo } from "../../../apps/host/tests/canonical-do-fixture.mjs";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
-import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
+import { machineFixture } from "../../host-contracts/tests/agent/machine-fixture.ts";
 import { createHash } from "node:crypto";
 
 afterEach(() => {

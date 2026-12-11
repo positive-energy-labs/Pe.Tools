@@ -1,8 +1,8 @@
 /** Host identity, the existing service-token repair controls, and this machine's content homes. */
 import { useEffect, useState, useTransition } from "react";
 import type { z } from "zod";
-import type { AppSurface, Machine } from "@pe/agent-contracts";
-import type { httpRoutes } from "@pe/agent-contracts/pe-api";
+import type { AppSurface, Machine } from "@pe/host-contracts/agent";
+import type { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
 import { hostAdmin } from "#/host/machine";

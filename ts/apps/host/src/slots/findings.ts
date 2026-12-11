@@ -1,6 +1,6 @@
 import { hostState } from "../host-ownership.ts";
 import { Effect } from "effect";
-import { subjectName } from "@pe/agent-contracts/subject-ref";
+import { subjectName } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
 import {
   bindWork,
@@ -11,7 +11,7 @@ import {
   type Caller,
   type RouteStatePatch,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { commands } from "@pe/mcps/product-actions";
 import {
   FINDING_KINDS,
@@ -22,7 +22,7 @@ import {
   findingsWorkSchema,
   type Finding,
   type Stamp,
-} from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent/slots";
 import type { RouteWorkspace } from "@pe/runtime";
 import {
   command,

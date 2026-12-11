@@ -8,12 +8,12 @@ import {
   type ActionReceipt,
   type ActionStatus,
   type Receipt,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type {
   ReceiptFeedState,
   ReceiptCursor,
   WorkScope,
-} from "../../../packages/agent-contracts/src/work-journal-door.ts";
+} from "../../../packages/host-contracts/src/agent/work-journal-door.ts";
 import type { ActionJournal } from "./action-journal.ts";
 
 type Journal = Pick<ActionJournal, "read" | "subscribe">;

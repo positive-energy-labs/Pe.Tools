@@ -7,7 +7,7 @@ import {
   type InputLane,
   type Truncation,
   type RecordingPoint,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { canonicalJson, type NativeReadInput } from "./native-read.ts";
 import { BridgeError } from "./dispatch.ts";
 import { InvalidRead, ReadBusy, ReadRetiring } from "./read-errors.ts";

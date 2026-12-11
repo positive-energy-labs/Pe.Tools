@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     "./context": "./src/context.ts",
-    "./bindings": "./src/bindings.ts",
     "./calc": "./src/calc.ts",
     "./calc/blocker-row": "./src/calc/blocker-row.tsx",
     "./calc/calc-breakdown-table": "./src/calc/calc-breakdown-table.tsx",
@@ -28,12 +27,12 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-domain": "workspace:*",
     "@pe/ducts-web": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-domain": "workspace:*",
+    "@pe/host-contracts": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "react": "^19.2.0",

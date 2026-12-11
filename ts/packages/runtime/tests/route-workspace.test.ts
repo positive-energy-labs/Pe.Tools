@@ -1,6 +1,6 @@
 import { memoryLanding } from "../src/route-workspace.ts";
-import { bindWork, workWriteAckSchema } from "@pe/agent-contracts";
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { bindWork, workWriteAckSchema } from "@pe/host-contracts/agent";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { isDeepStrictEqual } from "node:util";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,8 +8,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { z } from "zod";
-import { address, draftCellSchema, routeBindingsSchema, workKey } from "@pe/agent-contracts";
-import type { WorkAuthor, RouteStatePatch, RouteStateSpec, WorkKey } from "@pe/agent-contracts";
+import { address, draftCellSchema, routeBindingsSchema, workKey } from "@pe/host-contracts/agent";
+import type {
+  WorkAuthor,
+  RouteStatePatch,
+  RouteStateSpec,
+  WorkKey,
+} from "@pe/host-contracts/agent";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 import type {
   RouteDocumentStore,

@@ -21,7 +21,7 @@ import {
   truncationSchema,
   type InputKind,
   type RecordingPoint,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { createCasStore, type CasPutResult } from "@pe/host-internal/cas";

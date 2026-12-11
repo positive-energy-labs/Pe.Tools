@@ -9,7 +9,7 @@ import {
   type MachineSession,
   type Reading,
   unsaved,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type {
   DocumentInfo,
   SessionShape,

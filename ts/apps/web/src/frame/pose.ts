@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
-import type { LayoutNode } from "@pe/agent-contracts";
+import type { LayoutNode } from "@pe/host-contracts/agent";
 
 type GraphFrameAct =
   | { readonly kind: "size"; readonly split: string; readonly size: number }

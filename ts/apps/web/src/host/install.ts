@@ -7,7 +7,7 @@ import {
   updateTimingReportSchema,
   type AppSurface,
   type UpdateTimingReport,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 const updateReply = z.object({
   accepted: z.boolean().optional(),
   requestId: z.string().optional(),

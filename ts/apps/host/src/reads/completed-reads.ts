@@ -1,4 +1,4 @@
-import { nativeArgs } from "@pe/agent-contracts/native-output-read";
+import { nativeArgs } from "@pe/host-contracts/agent/native-output-read";
 import {
   fingerprint,
   type InputPort,

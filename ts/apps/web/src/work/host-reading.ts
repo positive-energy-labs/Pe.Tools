@@ -13,7 +13,7 @@ import {
   type ReadingRequest,
   type ShellCut,
   type TargetInventory,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { Custody, Lane } from "@pe/host-contracts/contracts";
 import {
   bridgeSessionsListSchema,

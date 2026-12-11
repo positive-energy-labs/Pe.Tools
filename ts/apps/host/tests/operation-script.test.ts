@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,9 +25,9 @@ import type { CommandContext } from "@pe/host-internal/command-executor";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import type { PictureCaptures } from "../src/captures-route.ts";
-import type { Caller } from "@pe/agent-contracts";
-import { invocationOutcome } from "@pe/agent-contracts";
-import { documentActTargetSchema } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
+import { invocationOutcome } from "@pe/host-contracts/agent";
+import { documentActTargetSchema } from "@pe/host-contracts/agent";
 import { writeAct } from "../src/read-fences.ts";
 import { selectedAct } from "./effect-test.ts";
 const act = documentActTargetSchema.parse({
@@ -269,7 +269,7 @@ it("stamps the trusted script caller over supplied caller bytes", async () => {
 const scriptEvidenceCases: Array<
   readonly [
     "Succeeded" | "RuntimeFailed" | "CompilationFailed",
-    import("@pe/agent-contracts").Touched | undefined,
+    import("@pe/host-contracts/agent").Touched | undefined,
     "succeeded" | "failed" | "incomplete",
   ]
 > = [

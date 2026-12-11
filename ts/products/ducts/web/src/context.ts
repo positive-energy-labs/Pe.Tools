@@ -1,5 +1,5 @@
-import type { Immutable, Many, ReadingState, SubjectRefCode } from "@pe/agent-contracts";
-import { subjectOf } from "@pe/agent-contracts/subject-ref";
+import type { Immutable, Many, ReadingState, SubjectRefCode } from "@pe/host-contracts/agent";
+import { subjectOf } from "@pe/host-contracts/agent/subject-ref";
 
 /** Reason text for a refused/stale reading state. */
 export const reasonOf = (reading: ReadingState<unknown>): string =>

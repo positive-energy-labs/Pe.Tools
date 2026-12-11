@@ -12,7 +12,7 @@ import {
   settingsRouteState,
   type ActionReceipt,
   type PodMember,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostBridgeEvent } from "@pe/host-internal/bridge";
 import { nativeRequestSchema } from "@pe/host-contracts/decoders";
 import type { ScheduleApply } from "@pe/host-contracts/generated";
@@ -41,7 +41,7 @@ afterAll(() => {
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 
 const tempDirs: string[] = [];
 afterEach(async () => {

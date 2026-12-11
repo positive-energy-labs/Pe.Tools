@@ -1,4 +1,4 @@
-import type { SceneView } from "@pe/agent-contracts";
+import type { SceneView } from "@pe/host-contracts/agent";
 import type { Look } from "@pe/web-kernel/scene/grounds";
 
 export const PRESETS = [

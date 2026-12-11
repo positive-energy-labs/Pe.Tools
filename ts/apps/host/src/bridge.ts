@@ -9,7 +9,7 @@ import {
   type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
-import { type DocumentKey, type OpenFence } from "@pe/agent-contracts";
+import { type DocumentKey, type OpenFence } from "@pe/host-contracts/agent";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
 import { linkedCatalog } from "@pe/mcps/product-catalog";

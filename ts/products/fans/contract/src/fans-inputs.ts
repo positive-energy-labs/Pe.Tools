@@ -1,7 +1,7 @@
-import { sourcedValueSchema, authoredValueSchema } from "@pe/agent-contracts/work-value";
-export { sourcedValueSchema, authoredValueSchema } from "@pe/agent-contracts/work-value";
-import type { SourcedValue, AuthoredValue } from "@pe/agent-contracts/work-value";
-export type { SourcedValue, AuthoredValue } from "@pe/agent-contracts/work-value";
+import { sourcedValueSchema, authoredValueSchema } from "@pe/host-contracts/agent/work-value";
+export { sourcedValueSchema, authoredValueSchema } from "@pe/host-contracts/agent/work-value";
+import type { SourcedValue, AuthoredValue } from "@pe/host-contracts/agent/work-value";
+export type { SourcedValue, AuthoredValue } from "@pe/host-contracts/agent/work-value";
 import type { FanBlockerKind } from "@pe/host-contracts/generated";
 import { FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import { z } from "zod";

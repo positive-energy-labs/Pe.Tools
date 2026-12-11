@@ -2,7 +2,7 @@ import { memoryLanding } from "@pe/runtime";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { Effect, Queue } from "effect";
 import { RouteWorkspace } from "@pe/runtime";
-import { address, bindWork, catalogWorkSpecs } from "@pe/agent-contracts";
+import { address, bindWork, catalogWorkSpecs } from "@pe/host-contracts/agent";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { settle, testDocumentMarks } from "./effect-test.ts";

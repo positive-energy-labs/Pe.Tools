@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cell, product as declare, workSchema, type Cell } from "@pe/agent-contracts/product";
+import { cell, product as declare, workSchema, type Cell } from "@pe/host-contracts/agent/product";
 import {
   localField,
   listFields,
@@ -7,20 +7,20 @@ import {
   stageField,
   subjectSchema,
   targetSubject,
-} from "@pe/agent-contracts/route";
-import { schemaOf, type Domain, type DomainValue } from "@pe/agent-contracts/slots/sheet";
-import type { Immutable, RouteStatePatch } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent/route";
+import { schemaOf, type Domain, type DomainValue } from "@pe/host-contracts/agent/slots/sheet";
+import type { Immutable, RouteStatePatch } from "@pe/host-contracts/agent";
 import { DUCT_UNIT_ROLES, elementSubjectRecord } from "@pe/ducts-contract/duct-inputs";
 import { lossSheetNative, product as ducts, type LossHome } from "@pe/ducts-contract/product";
 import { admissionPreflight } from "./admission.ts";
 import { peaGuide } from "./pea/ducts-skill.ts";
-import { contract } from "@pe/agent-contracts/handle";
-import { publicationRequest, publicationSchema } from "@pe/agent-contracts/value";
+import { contract } from "@pe/host-contracts/agent/handle";
+import { publicationRequest, publicationSchema } from "@pe/host-contracts/agent/value";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { ductsDocumentSchema, ductSlotSourcesSchema } from "@pe/ducts-contract/system-work";
-import { subjectRefCodeSchema } from "@pe/agent-contracts/subject-ref";
-import { settingTiersSchema } from "@pe/agent-contracts/tiered-setting";
-import { documentKeySchema } from "@pe/agent-contracts/target";
+import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
+import { settingTiersSchema } from "@pe/host-contracts/agent/tiered-setting";
+import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { ductsBaseSchema } from "@pe/ducts-contract/duct-inputs";
 import { catalogTableSchema } from "@pe/ducts-contract/duct-catalog";

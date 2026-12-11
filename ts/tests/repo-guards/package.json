@@ -6,9 +6,7 @@
   "scripts": {
     "test": "vp test"
   },
-  "dependencies": {
-    "@pe/agent-contracts": "workspace:*"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@pe/host-contracts": "workspace:*",
     "@pe/mcps": "workspace:*",

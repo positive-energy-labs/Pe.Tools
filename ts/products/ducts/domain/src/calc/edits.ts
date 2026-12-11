@@ -1,6 +1,6 @@
 import { criteriaCellOf } from "@pe/ducts-contract/duct-inputs";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
-import type { RouteStatePatch } from "@pe/agent-contracts";
+import type { RouteStatePatch } from "@pe/host-contracts/agent";
 import { END_KEY, FITTING_DROP_CELL, JOIN_KEY } from "./inputs.ts";
 
 /**

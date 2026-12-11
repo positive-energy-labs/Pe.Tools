@@ -7,11 +7,11 @@ import {
   documentKeySchema,
   nativeOutputSchema,
   type Caller,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { type PictureCaptures, PictureStoreFull } from "./captures-route.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { callPolicies } from "../../../packages/agent-contracts/src/call-policy.ts";
+import { callPolicies } from "../../../packages/host-contracts/src/agent/call-policy.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
 /** One operation-owned asset projection, before native recording and public response delivery. */
@@ -44,7 +44,7 @@ export const projectNativeOutput = (
       }
       if (!raw.filePath) throw Error("View image has no PNG path and no refusal reasons");
       const focus =
-        (request as { focus?: import("@pe/agent-contracts").CaptureReceipt["focus"] } | null)
+        (request as { focus?: import("@pe/host-contracts/agent").CaptureReceipt["focus"] } | null)
           ?.focus ?? null;
       const capture = await pictures.keep(await readFile(raw.filePath), {
         origin: /^(?:web|page):./.test(origin)

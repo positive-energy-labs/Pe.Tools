@@ -54,7 +54,7 @@ public sealed class ScriptRunScope : IDisposable {
 
     /// <summary>
     ///     The one reason for everything this run held, in the host's held wording
-    ///     (`held` in ts/packages/agent-contracts/src/guards.ts); null when nothing was held.
+    ///     (`held` in ts/packages/host-contracts/src/agent/guards.ts); null when nothing was held.
     /// </summary>
     public string? Held => this._held.Count == 0
         ? null

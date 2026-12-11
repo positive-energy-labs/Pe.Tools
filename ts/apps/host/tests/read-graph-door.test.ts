@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
 
-// A Pod bundles only what it imports; the evaluator drags effect in through the agent-contracts
+// A Pod bundles only what it imports; the evaluator drags effect in through the host-contracts/agent
 // barrel, so the Pod's read door has its own effect-free module (the subject-ref door's rule).
 test("the Pod read door imports only zod and effect-free subpaths", () => {
   const door = new URL(import.meta.resolve("@pe/host-internal/read-graph"));
@@ -25,9 +25,9 @@ test("the Pod read door imports only zod and effect-free subpaths", () => {
   });
   expect(imports).toEqual([
     "zod",
-    "@pe/agent-contracts/target",
-    "@pe/agent-contracts/tiered-setting", // Imports only zod, already admitted by this door.
-    "@pe/agent-contracts/native-output-read",
+    "@pe/host-contracts/agent/target",
+    "@pe/host-contracts/agent/tiered-setting", // Imports only zod, already admitted by this door.
+    "@pe/host-contracts/agent/native-output-read",
     "../native-declaration.ts",
   ]);
   expect(door.href).toBe(

@@ -1,7 +1,7 @@
 import {
   maskKnownSecretsInText,
   maskSerializedSecrets,
-} from "@pe/agent-contracts/diagnostic-redaction";
+} from "@pe/host-contracts/agent/diagnostic-redaction";
 import { stateKind } from "@pe/host-contracts/kinds";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
