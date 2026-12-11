@@ -1,8 +1,6 @@
 /**
- * Unified GPU-budgeted LRU resource cache for decoded PSC1 scenes, prepared worker geometry,
- * and active WebGL/CPU allocations. Owns admission, eviction, disposal hooks, and diagnostics.
+ * Budgeted LRU resource cache for decoded PSC1 scenes and prepared worker geometry.
  */
-import * as THREE from "three";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { browserAddress } from "#/route/url";
@@ -14,9 +12,7 @@ const MAX_DECODED_SCENES = 32;
 const MAX_PREPARED_BYTES = 32 * 1024 * 1024;
 
 export type CachedSceneData = { metadata: Psc1Metadata; positions: Float32Array };
-export type ResourceHandle = { release(): void };
-export type GpuObjectHandle = { refresh(): void; release(): void };
-type Entry<T> = { value: T; bytes: number; optional: boolean; onEvict?: () => void };
+type Entry<T> = { value: T; bytes: number; optional: boolean };
 
 const sumBytes = <T>(map: Map<string, Entry<T>>) => {
   let n = 0;
@@ -57,39 +53,6 @@ const sourcesChanged = (a: Psc1Metadata["evidence"], b: Psc1Metadata["evidence"]
       ),
   );
 
-export function gpuBytesOf(root: THREE.Object3D, textures: readonly THREE.Texture[] = []): number {
-  const seen = new Set<object>();
-  let total = 0;
-  const add = (owner: object, bytes: number) => {
-    if (!seen.has(owner)) {
-      seen.add(owner);
-      total += bytes;
-    }
-  };
-  const addTex = (tex: THREE.Texture) => {
-    const data: unknown = tex.image && Reflect.get(tex.image, "data");
-    if (ArrayBuffer.isView(data)) add(tex, data.byteLength);
-  };
-  root.traverse((obj) => {
-    const geo = (obj as THREE.Mesh).geometry;
-    if (geo) {
-      for (const attr of [...Object.values(geo.attributes), geo.index]) {
-        if (!attr) continue;
-        const s = attr instanceof THREE.InterleavedBufferAttribute ? attr.data : attr;
-        add(s, s.array.byteLength);
-      }
-    }
-    if (obj instanceof THREE.BatchedMesh) {
-      for (const k of ["_matricesTexture", "_indirectTexture", "_colorsTexture"]) {
-        const v: unknown = Reflect.get(obj, k);
-        if (v instanceof THREE.Texture) addTex(v);
-      }
-    }
-  });
-  for (const tex of textures) addTex(tex);
-  return total;
-}
-
 function evictOne<T>(map: Map<string, Entry<T>>): boolean {
   let victim: string | undefined;
   for (const [key, entry] of map) {
@@ -100,9 +63,7 @@ function evictOne<T>(map: Map<string, Entry<T>>): boolean {
     victim ??= key;
   }
   if (victim === undefined) return false;
-  const entry = map.get(victim)!;
   map.delete(victim);
-  entry.onEvict?.();
   return true;
 }
 
@@ -114,8 +75,6 @@ export class SceneResourceCache {
   #prepared = new Map<string, Entry<PreparedGeometry>>();
   #meshIds = new WeakMap<SceneMeshes, number>();
   #meshSeq = 0;
-  #gpu = new Map<object, number>();
-  #activeBuffers = new Set<readonly ArrayBufferLike[]>();
 
   constructor(
     opts: { maxDecodedBytes?: number; maxDecodedScenes?: number; maxPreparedBytes?: number } = {},
@@ -133,7 +92,7 @@ export class SceneResourceCache {
     return entry.value as T;
   }
 
-  putDecoded<T extends CachedSceneData>(id: string, data: T, onEvict?: () => void): T {
+  putDecoded<T extends CachedSceneData>(id: string, data: T): T {
     const bytes = decodedBytesOf(data);
     if (bytes > this.maxDecodedBytes)
       throw Error("Scene exceeds the resident geometry budget. Narrow the scope.");
@@ -145,7 +104,6 @@ export class SceneResourceCache {
         (prev.revision !== ev.revision || sourcesChanged(prev, ev))
       ) {
         this.#decoded.delete(key);
-        entry.onEvict?.();
       }
     }
     this.#decoded.delete(id);
@@ -154,7 +112,6 @@ export class SceneResourceCache {
       value: data,
       bytes,
       optional: data.metadata.elements.some((e) => !e.focus),
-      onEvict,
     });
     this.#trim();
     return data;
@@ -186,47 +143,15 @@ export class SceneResourceCache {
     return entry?.value;
   }
 
-  putPrepared(key: string, data: PreparedGeometry, optional = false, onEvict?: () => void): void {
+  putPrepared(key: string, data: PreparedGeometry, optional = false): void {
     this.#prepared.delete(key);
-    this.#prepared.set(key, { value: data, bytes: preparedBytesOf(data), optional, onEvict });
+    this.#prepared.set(key, { value: data, bytes: preparedBytesOf(data), optional });
     this.#trim();
-  }
-
-  trackGpu(key: object, bytes: number): ResourceHandle {
-    this.#gpu.set(key, bytes);
-    return { release: () => void this.#gpu.delete(key) };
-  }
-
-  ownGpu(root: THREE.Object3D): GpuObjectHandle {
-    const key = {};
-    const refresh = () => void this.#gpu.set(key, gpuBytesOf(root));
-    const release = () => void this.#gpu.delete(key);
-    refresh();
-    (root as THREE.Mesh).geometry?.addEventListener("dispose", release);
-    return { refresh, release };
-  }
-
-  trackBuffers(buffers: readonly ArrayBufferLike[]): ResourceHandle {
-    this.#activeBuffers.add(buffers);
-    return { release: () => void this.#activeBuffers.delete(buffers) };
-  }
-
-  clear(): void {
-    for (const e of this.#decoded.values()) e.onEvict?.();
-    for (const e of this.#prepared.values()) e.onEvict?.();
-    this.#decoded.clear();
-    this.#prepared.clear();
   }
 
   snapshot() {
     const decodedBytes = sumBytes(this.#decoded);
     const preparedBytes = sumBytes(this.#prepared);
-    let gpuEstimateBytes = 0;
-    for (const b of this.#gpu.values()) gpuEstimateBytes += b;
-    const unique = new Set<ArrayBufferLike>();
-    for (const list of this.#activeBuffers) for (const b of list) unique.add(b);
-    let activeBufferBytes = 0;
-    for (const b of unique) activeBufferBytes += b.byteLength;
     const preparedLimitBytes = Math.min(
       this.maxPreparedBytes,
       Math.max(0, this.maxDecodedBytes - decodedBytes),
@@ -237,22 +162,7 @@ export class SceneResourceCache {
       preparedBytes,
       preparedEntries: this.#prepared.size,
       preparedLimitBytes,
-      gpuEstimateBytes,
-      activeBufferBytes,
       maxDecodedBytes: this.maxDecodedBytes,
-      overageBytes: Math.max(
-        0,
-        decodedBytes + preparedBytes + gpuEstimateBytes - this.maxDecodedBytes,
-      ),
-      driverBytes: null,
-    };
-  }
-
-  diagnostics() {
-    return {
-      memory: this.snapshot(),
-      policy:
-        "512MiB decoded artifact budget (32MiB derived prepared cap); active workspace may exceed it. Not a process-memory or VRAM cap.",
     };
   }
 

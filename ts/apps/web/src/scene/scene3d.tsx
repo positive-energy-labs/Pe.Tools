@@ -40,7 +40,6 @@ import { isClick, pickAt } from "./picking";
 import { prepareScene } from "./preparation";
 import { presetLook, type ScenePreset } from "./presets";
 import { createRenderer, type SceneRenderer } from "./renderer";
-import { sceneCache, type ResourceHandle } from "./scene-cache";
 import { samePlan, scenePlan, type ScenePlan } from "./scene-plan";
 import { sceneTarget } from "./scene-target";
 
@@ -93,6 +92,25 @@ type StageState =
   | { state: "displayed"; display: Display }
   | { state: "failed"; display: Display | null; target: ScenePlan; error: string };
 const EMPTY: StageState = { state: "empty", display: null };
+
+function createStageStore(initial: StageState) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    set: (next: StageState) => {
+      if (Object.is(current, next)) return;
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
 
 const perfMark = (phase: string, instances: number) => {
   if (browserHasDocument() && browserAddress().searchParams.has("scenePerf"))
@@ -180,21 +198,15 @@ export function Scene3D(props: Scene3DProps): ReactNode {
   const publishedPlane = useRef<PlaneViewport | null>(null);
   const gesturing = useRef(false);
   const [failed, setFailed] = useState<{ meshes: SceneMeshes; message: string } | null>(null);
-  const [stageState, setStageState] = useState<StageState>(EMPTY);
+  const [stage] = useState(() => createStageStore(EMPTY));
+  const stageState = useSyncExternalStore(stage.subscribe, stage.read, stage.read);
 
   // One async replacement owner per viewport.
   const stager = useRef({
     wanted: null as SceneRequest | null,
     job: null as { plan: ScenePlan; focus: SceneMeshes; abort: AbortController } | null,
-    displayLease: undefined as ResourceHandle | undefined,
     appearance: undefined as PaintOf | undefined,
-    state: EMPTY as StageState,
   });
-
-  const publishStage = (next: StageState) => {
-    stager.current.state = next;
-    setStageState(next);
-  };
 
   const advance = useRef<() => void>(() => {});
   advance.current = () => {
@@ -211,13 +223,12 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       cancel();
       renderer.canvas.hidden = true;
       renderer.clear();
-      s.displayLease?.release();
-      s.displayLease = undefined;
-      publishStage(EMPTY);
+      stage.set(EMPTY);
       return;
     }
     renderer.canvas.hidden = false;
-    const display = s.state.display;
+    const current = stage.read();
+    const display = current.display;
     const focusChanged = display?.focus !== req.focus.meshes;
     const plan = focusChanged ? req.focus : req.context;
     if (display && samePlan(display.plan, plan)) {
@@ -226,40 +237,32 @@ export function Scene3D(props: Scene3DProps): ReactNode {
         renderer.setAppearance(display.plan, req.appearance);
         s.appearance = req.appearance;
       }
-      if (s.state.state !== "displayed") publishStage({ state: "displayed", display });
+      if (current.state !== "displayed") stage.set({ state: "displayed", display });
       return;
     }
     if (s.job && samePlan(s.job.plan, plan)) return;
-    if (s.state.state === "failed" && samePlan(s.state.target, plan)) return;
+    if (current.state === "failed" && samePlan(current.target, plan)) return;
     cancel();
     const job = { plan, focus: req.focus.meshes, abort: new AbortController() };
     s.job = job;
-    publishStage({ state: "preparing", display, target: plan });
+    stage.set({ state: "preparing", display, target: plan });
     const preserve = !focusChanged;
     void (async () => {
       const signal = job.abort.signal;
-      let prepared: Awaited<ReturnType<typeof prepareScene>> | undefined;
-      let sourceLease: ResourceHandle | undefined = sceneCache.trackBuffers([
-        job.plan.meshes.positions.buffer,
-        job.focus.positions.buffer,
-      ]);
       let edit: Awaited<ReturnType<SceneRenderer["stage"]>> | undefined;
       try {
         if (preserve) await waitTwoFrames(signal);
         signal.throwIfAborted();
         perfMark("prepare-start", job.plan.meshes.instances.length);
-        prepared = await prepareScene(job.plan, signal);
+        const prepared = await prepareScene(job.plan, signal);
         signal.throwIfAborted();
         perfMark("prepare-ready", job.plan.meshes.instances.length);
-        edit = await renderer.stage(job.plan, prepared.geometry, signal, preserve);
+        edit = await renderer.stage(job.plan, prepared, signal, preserve);
         signal.throwIfAborted();
         edit.commit(s.wanted?.appearance);
         s.appearance = s.wanted?.appearance;
-        s.displayLease?.release();
-        s.displayLease = sourceLease;
-        sourceLease = undefined;
         s.job = null;
-        publishStage({ state: "displayed", display: { focus: job.focus, plan: job.plan } });
+        stage.set({ state: "displayed", display: { focus: job.focus, plan: job.plan } });
         if (!preserve && !gesturing.current) {
           const pose = latest.current.orbit.read();
           if (
@@ -275,16 +278,14 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       } catch (error) {
         if (s.job !== job || signal.aborted) return;
         s.job = null;
-        publishStage({
+        stage.set({
           state: "failed",
-          display: s.state.display,
+          display: stage.read().display,
           target: job.plan,
           error: `Scene preparation failed: ${String(error)}`,
         });
       } finally {
         edit?.release();
-        prepared?.release();
-        sourceLease?.release();
       }
     })();
   };
@@ -325,7 +326,7 @@ export function Scene3D(props: Scene3DProps): ReactNode {
     core.current = r;
     advance.current();
     const isFocusLive = () =>
-      stager.current.state.display?.focus === (latest.current.focusMeshes ?? latest.current.meshes);
+      stage.read().display?.focus === (latest.current.focusMeshes ?? latest.current.meshes);
     r.setOnFrame(
       (project, size, ray) =>
         isFocusLive() && latest.current.onProject?.(project, size, ray, gesturing.current),
@@ -533,9 +534,7 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       s.job?.abort.abort();
       s.job = null;
       s.wanted = null;
-      s.displayLease?.release();
-      s.displayLease = undefined;
-      publishStage(EMPTY);
+      stage.set(EMPTY);
       r.dispose();
       core.current = null;
       publishedPlane.current = null;
@@ -577,47 +576,57 @@ export function Scene3D(props: Scene3DProps): ReactNode {
 
   const live = focusCurrent ? core.current : null;
   useEffect(() => {
-    live?.setOrbitPivot(props.orbitPivot ?? null);
-  }, [live, props.orbitPivot, props.wheelHost]);
+    if (!live || !commitVersion) return;
+    live.setOrbitPivot(props.orbitPivot ?? null);
+  }, [live, commitVersion, props.orbitPivot, props.wheelHost]);
   useEffect(() => {
-    if (!live || gesturing.current) return;
+    if (!live || !commitVersion || gesturing.current) return;
     const next = props.plane ?? null;
     if (next && publishedPlane.current && samePlane(publishedPlane.current, next.viewport)) return;
     publishedPlane.current = null;
     live.setPlane(next);
-  }, [live, props.plane]);
+  }, [live, commitVersion, props.plane]);
   useEffect(() => {
-    live?.setThumbs(props.thumbs ?? {});
-  }, [live, props.thumbs]);
+    if (!live || !commitVersion) return;
+    live.setThumbs(props.thumbs ?? {});
+  }, [live, commitVersion, props.thumbs]);
   useEffect(() => {
-    live?.paint(selected, props.hidden, props.isolated, lit);
-  }, [live, selected, props.hidden, props.isolated, lit]);
+    if (!live || !commitVersion) return;
+    live.paint(selected, props.hidden, props.isolated, lit);
+  }, [live, commitVersion, selected, props.hidden, props.isolated, lit]);
   useEffect(() => {
+    if (!live || !commitVersion) return;
     const key =
       hovered == null
         ? null
         : (props.meshes?.instances.find((i) => i.revitId === hovered)?.key ?? null);
-    live?.hoverElement(key);
-  }, [live, hovered, props.meshes]);
+    live.hoverElement(key);
+  }, [live, commitVersion, hovered, props.meshes]);
   useEffect(() => {
-    live?.setLayers(props.layers);
-  }, [live, props.layers]);
+    if (!live || !commitVersion) return;
+    live.setLayers(props.layers);
+  }, [live, commitVersion, props.layers]);
   useEffect(() => {
-    live?.lightIssue(props.hoveredIssue ?? null, props.focusedIssue ?? null);
-  }, [live, props.hoveredIssue, props.focusedIssue]);
+    if (!live || !commitVersion) return;
+    live.lightIssue(props.hoveredIssue ?? null, props.focusedIssue ?? null);
+  }, [live, commitVersion, props.hoveredIssue, props.focusedIssue]);
   useEffect(() => {
-    live?.setClip(props.clipVolume, meshes?.bounds);
-  }, [live, props.clipVolume, meshes]);
+    if (!live || !commitVersion) return;
+    live.setClip(props.clipVolume, meshes?.bounds);
+  }, [live, commitVersion, props.clipVolume, meshes]);
   useEffect(() => {
-    if (props.contextRadiusFt === undefined) live?.setContextMode(contextMode);
-    else live?.setContextMode(contextMode, props.contextRadiusFt);
-  }, [live, contextMode, props.contextRadiusFt]);
+    if (!live || !commitVersion) return;
+    if (props.contextRadiusFt === undefined) live.setContextMode(contextMode);
+    else live.setContextMode(contextMode, props.contextRadiusFt);
+  }, [live, commitVersion, contextMode, props.contextRadiusFt]);
   useEffect(() => {
-    live?.setHues(props.kinds ?? NO_KINDS, props.colour ?? "firm");
-  }, [live, props.kinds, props.colour]);
+    if (!live || !commitVersion) return;
+    live.setHues(props.kinds ?? NO_KINDS, props.colour ?? "firm");
+  }, [live, commitVersion, props.kinds, props.colour]);
   useEffect(() => {
-    live?.setLook(shownLook);
-  }, [live, shownLook]);
+    if (!live || !commitVersion) return;
+    live.setLook(shownLook);
+  }, [live, commitVersion, shownLook]);
   useEffect(() => {
     if (props.pickingEnabled !== false) return;
     const canvas = live?.canvas;

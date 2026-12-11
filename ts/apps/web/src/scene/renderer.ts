@@ -7,7 +7,6 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/url";
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
-import { gpuBytesOf, sceneCache, type ResourceHandle } from "./scene-cache";
 import { planPaint, type ScenePlan } from "./scene-plan";
 import { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { instancePositions } from "@pe/web-kernel/scene/primitives";
@@ -199,9 +198,8 @@ function preparedEdges(
   edges: PreparedGeometry["edges"],
   angles: PreparedGeometry["angles"],
   ids: ReadonlyMap<string, number>,
-  allocated: (buffers: ArrayBufferLike[]) => void,
 ) {
-  const fallback = surfaceEdges(meshes, allocated);
+  const fallback = surfaceEdges(meshes);
   return (instance: SceneInstance, angle: number) => {
     const id = ids.get(instance.key)!;
     return angles[id] === angle && edges[id] ? edges[id]! : fallback(instance, angle);
@@ -472,7 +470,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       cap.material.opacity = alpha;
     }
   };
-  let geometryAccountPending = true;
   let field: VeilField;
   // Viewport construction has no membership work. Replacements are prepared off-thread below.
   field = { data: new Uint8Array([255]), dims: [1, 1, 1], min: [0, 0, 0], cellFt: 1 };
@@ -739,7 +736,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       if (appearanceChanged && markBatch?.sync()) fitLines(markBatch.group);
       // Update transforms once, including any frame callback's changes, before all passes.
       scene.updateMatrixWorld();
-      accountGeometry();
       if (thumbsStale) drawThumbs();
       const shown = active();
       drawScene(shown, () => {
@@ -926,7 +922,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   motion.addEventListener("change", motionChanged);
   /** The one re-apply path: a theme change or a look change re-reads grounds and re-tints. */
   const applyLook = () => {
-    geometryAccountPending = true;
     layerRevision++;
     routeGeometryDirty = true;
     const next = sceneGrounds(mount, look);
@@ -1018,12 +1013,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   scene.add(outlined);
   const envelopes = new THREE.Group();
   scene.add(envelopes);
-  let fallbackEdgeStorage: ArrayBufferLike[] = [];
-  const ownFallbackEdges = (buffers: ArrayBufferLike[]) => {
-    fallbackEdgeStorage = buffers;
-    geometryAccountPending = true;
-  };
-  let edgesOf = surfaceEdges(meshes, ownFallbackEdges);
+  let edgesOf = surfaceEdges(meshes);
   const routes = new THREE.Group();
   scene.add(routes);
   let routeStamp = "";
@@ -1147,7 +1137,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   let painted: Paint = [undefined, undefined, undefined, undefined];
   let routeGeometryDirty = true;
   const paintNow = (...[selected, hidden, isolated, lit]: Paint) => {
-    geometryAccountPending = true;
     layerRevision++;
     hasContext = false;
     hasShell = false;
@@ -1239,7 +1228,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const pickPriority = (i: SceneInstance) => (paintOf(i, paintBy).tier === "context" ? 0 : 1);
   let pick = createFacePicker(batch, pickPriority);
   const rebuildCaps = () => {
-    geometryAccountPending = true;
     const stamp = JSON.stringify([clipVolume?.section, look.section.cap]);
     if (clipVolume?.preview) {
       caps.forEach((cap) => {
@@ -1300,19 +1288,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   };
   const capRay = new THREE.Raycaster();
   capRay.layers.enableAll();
-  const gpuSceneKey = {};
-  let edgeLease: ResourceHandle | null = null;
-  let edgeStorage: ArrayBufferLike[] = [];
-  const accountGeometry = () => {
-    if (!geometryAccountPending) return;
-    geometryAccountPending = false;
-    sceneCache.trackGpu(gpuSceneKey, gpuBytesOf(scene, [veil.veilField.value]));
-    edgeLease?.release();
-    edgeLease = sceneCache.trackBuffers([...edgeStorage, ...fallbackEdgeStorage]);
-  };
   const api = {
     meshes: () => meshes,
-    diagnostics: () => sceneCache.diagnostics(),
     clear() {
       api.setLayers([]);
       batch.disposeExcept();
@@ -1334,15 +1311,11 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       batchIdByKey.clear();
       meshes = new SceneMeshes(new Float32Array(), bounds, []);
       paintBy = undefined;
-      geometryAccountPending = true;
-      edgeStorage = [];
-      fallbackEdgeStorage = [];
       edgesOf = () => new Float32Array();
       pick = createFacePicker(batch, pickPriority);
       field = { data: new Uint8Array([255]), dims: [1, 1, 1], min: [0, 0, 0], cellFt: 1 };
       fieldRevision++;
       setVeilField(veil, field);
-      accountGeometry();
     },
     frameBounds: () => bounds,
     /** Camera zoom belongs to the caller's picture, independently of edit geometry bounds. */
@@ -1369,7 +1342,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         material,
         preserveLayers ? batch : undefined,
         check,
-        sceneCache,
       );
       try {
         await uploadFaceBatches(renderer, incoming, batch, active(), check);
@@ -1460,15 +1432,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           field = ready.field;
           fieldRevision++;
           setVeilField(veil, field);
-          edgeStorage = ready.edges.flatMap((edge) => (edge ? [edge.buffer] : []));
-          fallbackEdgeStorage = [];
-          edgesOf = preparedEdges(
-            meshes,
-            ready.edges,
-            ready.angles,
-            batchIdByKey,
-            ownFallbackEdges,
-          );
+          edgesOf = preparedEdges(meshes, ready.edges, ready.angles, batchIdByKey);
           // Edge angles are structural: publish them with their prepared edge storage. Theme,
           // colour and opacity still apply immediately to the accepted geometry.
           if (
@@ -1504,7 +1468,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           thumbsStale = true;
           moves.dispatchEvent({ type: "change" });
           mark("membership", { instances: byId.length, focus: byId.filter((i) => i.focus).length });
-          accountGeometry();
           render();
         },
       };
@@ -1765,7 +1728,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     },
     /** One group per key, rebuilt when its layer object is replaced, disposed when its key leaves. */
     setLayers(next: readonly Layer3D[] = []) {
-      geometryAccountPending = true;
       // An equal layer list must not schedule three thumbnail renders and GPU readbacks.
       if (
         layers.size === next.length &&
@@ -1833,9 +1795,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     dispose() {
       mark("dispose");
       api.clear();
-      sceneCache.trackGpu(gpuSceneKey, 0).release();
-      edgeLease?.release();
-      edgeLease = null;
       onFrame = null;
       cancelAnimationFrame(frame);
       motion.removeEventListener("change", motionChanged);
