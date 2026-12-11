@@ -840,13 +840,6 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
     return undefined;
   }
 
-  function peProblem(status: number, code: string, message: string, details?: unknown) {
-    return Response.json(
-      { error: { code, message, ...(details === undefined ? {} : { details }) } },
-      { status },
-    );
-  }
-
   /** The transport boundary preserves domain refusal evidence in the one error envelope. */
   async function servePeRoute(
     request: Request,
@@ -861,51 +854,7 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
     }
     if (!match)
       return peProblem(404, "route.not-found", `No route ${request.method} ${url.pathname}`);
-    const { route, params } = match;
-    let body: unknown;
-    if (request.method !== "GET" && request.method !== "DELETE") {
-      const text = await request.clone().text();
-      if (text || route.encoding === "text") {
-        try {
-          body = route.encoding === "text" ? text : JSON.parse(text);
-        } catch {
-          return peProblem(400, "route.input", "Expected a JSON body");
-        }
-      }
-    }
-    const parsed = route.input.safeParse({
-      params,
-      query: Object.fromEntries(url.searchParams),
-      body,
-    });
-    if (!parsed.success)
-      return peProblem(
-        400,
-        "route.input",
-        parsed.error.issues[0]?.message ?? "Invalid route input",
-        parsed.error.issues,
-      );
-    try {
-      const response = await handle(request);
-      if (!response.ok) return normalizePeError(response);
-      if (
-        response.status !== 204 &&
-        route.format === "json" &&
-        response.headers.get("content-type")?.includes("application/json")
-      ) {
-        const result = route.output.safeParse(await response.clone().json());
-        if (!result.success)
-          return peProblem(
-            500,
-            "route.output",
-            `Invalid response for ${match.id}`,
-            result.error.issues,
-          );
-      }
-      return response;
-    } catch (error) {
-      return peProblem(500, "route.failed", error instanceof Error ? error.message : String(error));
-    }
+    return serveDeclaredRoute(match.id, match.route, match.params, request, (req) => handle(req));
   }
 
   function createPeClient(
@@ -1044,6 +993,76 @@ function createPeWire(
     return value;
   }
   return { url, response, call, read };
+}
+
+export type DeclaredPeRoute = {
+  readonly method: string;
+  readonly path: string;
+  readonly input: z.ZodType;
+  readonly output: z.ZodType;
+  readonly format: "json" | "stream" | "asset";
+  readonly encoding: "json" | "text";
+};
+
+function peProblem(status: number, code: string, message: string, details?: unknown) {
+  return Response.json(
+    { error: { code, message, ...(details === undefined ? {} : { details }) } },
+    { status },
+  );
+}
+
+/** Validate, dispatch, check output, and normalize errors once for an already-matched route. */
+export async function serveDeclaredRoute(
+  id: string,
+  route: DeclaredPeRoute,
+  rawParams: Readonly<Record<string, string | undefined>>,
+  request: Request,
+  handle: (request: Request, params: Record<string, string>) => Promise<Response>,
+): Promise<Response> {
+  const params: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawParams)) {
+    if (v !== undefined) params[k] = v;
+  }
+  const url = new URL(request.url);
+  let body: unknown;
+  if (request.method !== "GET" && request.method !== "DELETE") {
+    const text = await request.clone().text();
+    if (text || route.encoding === "text") {
+      try {
+        body = route.encoding === "text" ? text : JSON.parse(text);
+      } catch {
+        return peProblem(400, "route.input", "Expected a JSON body");
+      }
+    }
+  }
+  const parsed = route.input.safeParse({
+    params,
+    query: Object.fromEntries(url.searchParams),
+    body,
+  });
+  if (!parsed.success)
+    return peProblem(
+      400,
+      "route.input",
+      parsed.error.issues[0]?.message ?? "Invalid route input",
+      parsed.error.issues,
+    );
+  try {
+    const response = await handle(request, params);
+    if (!response.ok) return normalizePeError(response);
+    if (
+      response.status !== 204 &&
+      route.format === "json" &&
+      response.headers.get("content-type")?.includes("application/json")
+    ) {
+      const result = route.output.safeParse(await response.clone().json());
+      if (!result.success)
+        return peProblem(500, "route.output", `Invalid response for ${id}`, result.error.issues);
+    }
+    return response;
+  } catch (error) {
+    return peProblem(500, "route.failed", error instanceof Error ? error.message : String(error));
+  }
 }
 
 export async function normalizePeError(response: Response): Promise<Response> {

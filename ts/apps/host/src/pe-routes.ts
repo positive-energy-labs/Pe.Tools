@@ -1,5 +1,7 @@
 import type { NavigationReceipt, RouteFacing } from "@pe/agent-contracts";
 import {
+  appRouteByKey,
+  appRouteMount,
   bindWork,
   capabilityFindQuerySchema,
   doCapabilityKindOf,
@@ -7,16 +9,20 @@ import {
   documentRows,
   findCapabilities,
   hostAuthoredRefusal,
+  isDoToolRoute,
   workKeySchema as mountedWorkKeySchema,
   parseContributionKey,
   readingKey,
   recentRows,
+  routeAddress,
+  routeFacingSchema,
   routeOf,
   routeViewOpenSchema,
   routeViewSetSchema,
   sdkSessionSelectionSchema,
   shellRefusalText,
   viewOpenFields,
+  viewRoute,
   type Caller,
   type DocumentKey,
   type JsonValue,
@@ -26,83 +32,80 @@ import {
   type TurnElementNamesRequest,
   type WorkKey,
 } from "@pe/agent-contracts";
-import { StateUnavailable } from "@pe/host-contracts/kinds";
-import { resourceReadingSchema } from "@pe/mcps/product-contracts";
-import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
-import { homesStatus, writeHomesConfig } from "./content-roots.ts";
-import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
-import { workCallerRefusal } from "./control.ts";
-import type { ShellState } from "./shell-state.ts";
-
-import {
-  appRouteByKey,
-  appRouteMount,
-  isDoToolRoute,
-  routeAddress,
-  routeFacingSchema,
-  viewRoute,
-} from "@pe/agent-contracts";
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
 import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
+import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { normalizePeError } from "@pe/host-contracts/pe-api";
+import {
+  normalizePeError,
+  serveDeclaredRoute,
+  threadPresenceSchema,
+  type ThreadPresence,
+} from "@pe/host-contracts/pe-api";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
-import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
+import { InvalidRead } from "@pe/host-internal/read-errors";
+import type {
+  DoorFailure,
+  RequestIdentity as RequestIdentityKey,
+} from "@pe/host-internal/request-contracts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { type CapabilityCatalogSource } from "@pe/mcps";
-import { matchPeRoute, servePeRoute } from "@pe/mcps/product-catalog";
+import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import {
   Demand,
   RouteWorkspace,
   type RouteDocumentStore,
   type RouteWorkspaceRegistration,
+  type TimelineReceipts,
 } from "@pe/runtime";
-import {
-  observeResources,
-  readOneShotResource,
-  resourceSnapshot,
-  type ResourceObserver,
-} from "./resource-adapters.ts";
 import { Context, Effect, Layer } from "effect";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
+import type { ActionJournal } from "./action-journal.ts";
+import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { alignBootstrap } from "./bootstrap.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
-import {
-  callerThread,
-  currentCaller,
-  pageCatalogSession,
-  REFUSAL_HEADER,
-  refusalHeaders,
-  workActorOf,
-  workAuthorOf,
-} from "./control.ts";
-import { familySpecAsset } from "./family-spec.ts";
-import { resolveHostVersion } from "./host-lifecycle.ts";
-import { hostOwnership } from "./host-ownership.ts";
-import { httpProblems, isDoorFailure } from "./http-problems.ts";
-import { HostInputContext } from "./input-context.ts";
-
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import type { TimelineReceipts } from "@pe/runtime";
-import type { ActionJournal } from "./action-journal.ts";
 import {
   graphRouteIds,
   peMountKind,
   requireHostMount,
   requirePeMount,
 } from "./command-registry.ts";
+import { homesStatus, writeHomesConfig } from "./content-roots.ts";
+import {
+  callerThread,
+  currentCaller,
+  pageCatalogSession,
+  refusalHeaders,
+  workActorOf,
+  workAuthorOf,
+  workCallerRefusal,
+} from "./control.ts";
+import { familySpecAsset } from "./family-spec.ts";
+import { resolveHostVersion } from "./host-lifecycle.ts";
+import { hostOwnership } from "./host-ownership.ts";
+import { httpProblems, isDoorFailure } from "./http-problems.ts";
+import { HostInputContext } from "./input-context.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { podIconResponse, type AdmittedPackage } from "./packages.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
+import {
+  observeResources,
+  readOneShotResource,
+  resourceSnapshot,
+  type ResourceObserver,
+} from "./resource-adapters.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
+import type { ShellState } from "./shell-state.ts";
 
 export interface HostWork {
   workspace: RouteWorkspace;
@@ -137,14 +140,13 @@ export interface PeRoutesOptions {
   markReadings?: (observe: ResourceObserver) => ResourceObserver;
   telemetry?: ReceiptExporter;
   navigationLog?: (
-    receipt: import("@pe/agent-contracts").NavigationReceipt,
-    join?: {
-      browserSessionId?: string;
-      requestId?: string;
-    },
+    receipt: NavigationReceipt,
+    join?: { browserSessionId?: string; requestId?: string },
   ) => void;
   readGraph?: (request: unknown) => Promise<unknown>;
+  noticesPresence?: (caller: string, presence: ThreadPresence) => void;
 }
+
 export interface PeRouteInvocation {
   readonly requestId?: string;
   readonly readGraph?: (request: unknown) => Promise<unknown>;
@@ -155,24 +157,35 @@ export interface PeRouteInvocation {
   readonly work?: import("@pe/runtime").WorkReadContext;
   readonly finish?: (result: { response: Response } | { error: unknown }) => Promise<void>;
 }
+
 export type PeInvocationFactory = (
   context: Context.Context<RequestIdentityKey>,
   request: Request,
   fallback: ResourceObserver,
 ) => Promise<PeRouteInvocation>;
 
-const feedbackSchema = peRoutes["feedback.submit"].body;
-const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
-const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
-const applyBody = peRoutes["work.apply"].body;
-const historyBody = peRoutes["work.history"].body;
+export type PeOwnerRouteHandler = (
+  request: Request,
+  context: Context.Context<RequestIdentityKey>,
+  matched: { readonly id: string; readonly params: Record<string, string> },
+) => Promise<Response>;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
-const capabilityActResponse = (outcome: Awaited<ReturnType<typeof actCapability>>) =>
-  outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded"
-    ? json({ ...outcome, notDispatched: true }, 503)
-    : json(outcome);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const readJsonBody = (request: Request) =>
+  request.json().catch((error) => {
+    console.error("pe-routes: asynchronous operation failed", error);
+    return null;
+  });
+
+const RECORDED_PE_ROUTES = new Set([
+  ...graphRouteIds,
+  "work.get",
+  "work.list",
+  "reading.get",
+  "features.get",
+]);
+const HISTORICAL_PE_ROUTES = new Set([...graphRouteIds, "features.get", "capabilities.list"]);
 
 const historicalPeRefusal = (
   inputs: HostInputContext["Service"] | undefined,
@@ -180,7 +193,7 @@ const historicalPeRefusal = (
   id: string,
 ) => {
   if (inputs?.lane.kind !== "recording") return null;
-  if (![...graphRouteIds, "work.get", "work.list", "reading.get", "features.get"].includes(id))
+  if (!RECORDED_PE_ROUTES.has(id))
     return method === "GET"
       ? new InvalidRead({
           message: "Recording does not cover this route owner",
@@ -188,24 +201,32 @@ const historicalPeRefusal = (
           problem: "recording.coverage",
         })
       : inputs.check({ kind: "work", verb: "edit" });
-  const needs = id.startsWith("work.") ? ["work" as const] : [];
-  for (const input of needs) {
-    const refusal = inputs.check({ kind: "input", input });
-    if (refusal) return refusal;
-  }
-  return null;
+  return id.startsWith("work.") ? inputs.check({ kind: "input", input: "work" }) : null;
 };
 
-/** The host doors for typed route Work, readings, and discovery. */
 /** A Place act's refusal, in words Pea and a person can act on. */
-function placeRefusal(result: ShellActResult) {
-  if (result.kind !== "refused") return { error: `unexpected ${result.kind}` };
-  return {
-    reason: result.reason,
-    error: shellRefusalText(result.reason),
-  };
-}
+const placeRefusal = (result: ShellActResult) =>
+  result.kind !== "refused"
+    ? { error: `unexpected ${result.kind}` }
+    : { reason: result.reason, error: shellRefusalText(result.reason) };
 
+const telemetryOf = (options: { telemetry?: ReceiptExporter }): ReceiptExporter => {
+  if (!options.telemetry) throw Error("Receipt export is unavailable: provide ReceiptExport.");
+  return options.telemetry;
+};
+
+type RouteContext = {
+  readonly id: string;
+  readonly params: Record<string, string>;
+  readonly request: Request;
+  readonly url: URL;
+  readonly caller: Caller;
+  readonly invocation: PeRouteInvocation;
+};
+
+type RouteHandler = (ctx: RouteContext) => Promise<Response> | Response;
+
+/** The host doors for typed route Work, readings, and discovery. */
 export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
   if (!options.workspace && !options.store)
@@ -217,6 +238,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       store: options.store!,
       publicationActor: () => workActorOf(currentCaller()),
     });
+
   async function openPlace(
     identity: PlaceOpenIdentity,
     route: string,
@@ -249,9 +271,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
       { requestId: identity.requestId },
     );
     return result.kind === "place-saved"
-      ? { ok: true as const, place: result.place, revision: result.bases.Places }
+      ? { ok: true as const, place: result.place, revision: result.bases }
       : { ok: false as const, status: 409, ...placeRefusal(result) };
   }
+
   const workReads = new Demand();
   const resources = observeResources(work, (request, publish, after) => {
     if (request.kind === "shell" && shell)
@@ -263,11 +286,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return shell.subscribe(({ frames }) => {
         const frame = frames.find((entry) => entry.domain === domain);
         if (!frame) return;
-        const result = frame.outcome;
         const key = readingKey(request);
-        if (result.kind === "failure")
-          return publish({ kind: "failure", key, error: result.error });
-        publish({ kind: "snapshot", key, value: result.value });
+        publish(
+          frame.outcome.kind === "failure"
+            ? { kind: "failure", key, error: frame.outcome.error }
+            : { kind: "snapshot", key, value: frame.outcome.value },
+        );
       });
     if (request.kind !== "thread-work")
       return options.observeHostResource?.(request, publish, after) ?? (() => {});
@@ -294,90 +318,90 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const receiptsNow: TimelineReceipts =
     options.timelineReceipts ??
     (() => timelineReceipts(options.journal ?? telemetryOf(options).journal));
-  type WriteInput = { scope: WorkKey; route: string; by: "pea" | "human"; caller: Caller };
-  const prepareWrite =
+
+  const runWorkWrite =
     <T>(
       schema: z.ZodType<T>,
       hint: string,
-      run: (input: WriteInput, write: T) => Promise<unknown>,
-    ) =>
-    (body: unknown) => {
-      const parsed = schema.safeParse(body);
-      if (parsed.success)
-        return { ok: true as const, run: (input: WriteInput) => run(input, parsed.data) };
-      const issue = parsed.error.issues[0];
-      const field = issue?.path
-        .map((key) => (typeof key === "number" ? `[${key}]` : `.${String(key)}`))
-        .join("")
-        .replace(/^\./, "");
-      const error = `invalid body at ${field || "the body"}: ${issue?.message ?? "Invalid value"}`;
-      return { ok: false as const, response: json({ ok: false, kind: "error", error, hint }, 400) };
+      run: (
+        input: { scope: WorkKey; route: string; by: "pea" | "human"; caller: Caller },
+        write: T,
+      ) => Promise<unknown>,
+    ): RouteHandler =>
+    async ({ params, url, request, caller }) => {
+      const route = params.route;
+      if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
+      const callerRefusal = workCallerRefusal(caller, url.pathname);
+      if (callerRefusal) return callerRefusal;
+      const scope = workKey(url, route, "write");
+      if (scope instanceof Response) return scope;
+      const parsed = schema.safeParse(await readJsonBody(request));
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const field = issue?.path
+          .map((key) => (typeof key === "number" ? `[${key}]` : `.${String(key)}`))
+          .join("")
+          .replace(/^\./, "");
+        const error = `invalid body at ${field || "the body"}: ${issue?.message ?? "Invalid value"}`;
+        return json({ ok: false, kind: "error", error, hint }, 400);
+      }
+      try {
+        return json(await run({ scope, route, by: workAuthorOf(caller), caller }, parsed.data));
+      } catch (error) {
+        return json(
+          {
+            ok: false,
+            kind: "error",
+            error: message(error),
+            hint: "re-read the document before retrying.",
+          },
+          403,
+        );
+      }
     };
-  const writes: ReadonlyMap<string, ReturnType<typeof prepareWrite>> = new Map([
-    [
-      "work.apply",
-      prepareWrite(
-        applyBody,
-        "expected { patches, expectedRevision, press, kind? }",
-        ({ scope, route, caller }, write) => {
-          // A host-authored Work (findings, ADR 0035 rule 9) has no generic door: its spec names the one command.
-          const hostAuthored = hostAuthoredRefusal(work.spec(route));
-          if (hostAuthored) throw Error(hostAuthored);
-          // A raw restore (the browser journal's undo, until it moves to the step door) meets the same
-          // Timeline admission as the step door: own step, next step, no Revit write holding it.
-          return work.write(
-            scope,
-            route,
-            workActorOf(caller),
-            write,
-            write.kind === "restore" ? receiptsNow : undefined,
-          );
-        },
-      ),
-    ],
-    [
-      "work.history",
-      prepareWrite(
-        historyBody,
-        "expected { direction: undo | redo, works, expected }: read work.timeline and send back its undo or redo",
-        ({ by, caller }, write) =>
-          hostTimeline(work, receiptsNow, async () =>
-            z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
-          ).step(write, caller, by),
-      ),
-    ],
-  ]);
 
-  async function handle(request: Request, invocation: PeRouteInvocation = {}): Promise<Response> {
-    const caller = currentCaller();
-    const url = new URL(request.url);
-    const method = request.method;
-    if (method === "GET" && url.pathname.startsWith("/pe/pod-icons/"))
-      return options.podIconPackages
-        ? podIconResponse(
-            url.pathname,
-            await options.podIconPackages(readSessionScope(Object.fromEntries(request.headers))),
-          )
-        : new Response(null, { status: 404 });
-    if (method === "GET" && url.pathname.startsWith("/pe/revit-command-icons/")) {
-      const hash = /^\/pe\/revit-command-icons\/([a-f0-9]{64})\.png$/.exec(url.pathname)?.[1];
-      const png = hash && options.revitCommandIcon?.(hash);
-      return png
-        ? new Response(Uint8Array.from(png), {
-            headers: {
-              "content-type": "image/png",
-              "cache-control": "private, no-cache",
-              "x-content-type-options": "nosniff",
-            },
-          })
-        : new Response(null, { status: 404 });
-    }
-    const declared = matchPeRoute(method, url.pathname);
-    if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
-    const denied = historicalPeRefusal(options.inputs, method, declared.id);
-    if (denied) throw denied;
-    if (declared.id === "space.scene-artifact") {
-      const id = declared.params.id!;
+  const humanTelemetry =
+    (run: (ctx: RouteContext, telemetry: ReceiptExporter) => Promise<Response>): RouteHandler =>
+    async (ctx) => {
+      if (ctx.caller.kind !== "human")
+        return Response.json(
+          { error: "human.only: Feedback and browser diagnostics require a human caller." },
+          { status: 403, headers: refusalHeaders("human.only") },
+        );
+      return run(ctx, telemetryOf(options));
+    };
+
+  const leasedView =
+    (
+      run: (
+        ctx: RouteContext,
+        route: string,
+        leased: NonNullable<ReturnType<typeof viewRoute>>,
+        conversation: (thread: string | null) => string | null,
+      ) => Promise<Response> | Response,
+    ): RouteHandler =>
+    (ctx) => {
+      const route = ctx.params.route;
+      const leased = route ? viewRoute(route, null) : null;
+      if (!route || !leased)
+        return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
+      return run(ctx, route, leased, (thread) =>
+        thread === "self" ? callerThread(ctx.caller) : thread,
+      );
+    };
+
+  const graphHandler: RouteHandler = async ({ request, invocation }) => {
+    const read = invocation.readGraph ?? options.readGraph;
+    return read
+      ? json(await read(await request.json()))
+      : json({ error: "Host read graph is unavailable" }, 503);
+  };
+
+  const routeHandlers: Record<string, RouteHandler> = {
+    ...Object.fromEntries(graphRouteIds.map((id) => [id, graphHandler])),
+
+    "space.scene-artifact": async ({ params }) => {
+      const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
       try {
         const bytes = await readFile(
@@ -397,25 +421,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
           404,
         );
       }
-    }
-    if (graphRouteIds.includes(declared.id)) {
-      const read = invocation.readGraph ?? options.readGraph;
-      if (!read) return json({ error: "Host read graph is unavailable" }, 503);
-      return json(await read(await request.json()));
-    }
-    if (declared.id === "places.get") {
+    },
+
+    "places.get": () => {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
       const { outcome } = shell.read().Places;
       return outcome.kind === "success"
         ? Response.json(
             { ...outcome.value, ...shell.issuePlaceTicket() },
-            {
-              headers: { "cache-control": "no-store" },
-            },
+            { headers: { "cache-control": "no-store" } },
           )
         : json({ error: outcome.error }, 503);
-    }
-    if (declared.id === "places.put") {
+    },
+
+    "places.put": async ({ request }) => {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
       try {
         return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
@@ -424,8 +443,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
           return json({ error: "Could not read your saved tabs. Trying again." }, 503);
         throw error;
       }
-    }
-    if (declared.id === "homes.get") {
+    },
+
+    "homes.get": async () => {
       try {
         return json(await homesStatus());
       } catch (error) {
@@ -436,8 +456,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
           );
         throw error;
       }
-    }
-    if (declared.id === "homes.put") {
+    },
+
+    "homes.put": async ({ request }) => {
       const body = await request.json();
       try {
         return json(await writeHomesConfig(body));
@@ -447,41 +468,44 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { error: "Could not read your saved content homes. Try again shortly." },
             503,
           );
-        return json(
-          {
-            error: {
-              code: "homes.refused",
-              message: error instanceof Error ? error.message : String(error),
-            },
-          },
-          400,
-        );
+        return json({ error: { code: "homes.refused", message: message(error) } }, 400);
       }
-    }
-    if (declared.id === "aperture.get" || declared.id === "aperture.put") {
-      const saved =
-        declared.id === "aperture.get"
-          ? await apertureStatus()
-          : await saveApertureGateway(await request.json().catch(() => null));
+    },
+
+    "aperture.get": async () => {
+      const saved = await apertureStatus();
       return "refused" in saved
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);
-    }
-    if (declared.id === "features.get")
-      return Response.json(hostDescriptor(resolveHostVersion()), {
+    },
+
+    "aperture.put": async ({ request }) => {
+      const saved = await saveApertureGateway(await request.json().catch(() => null));
+      return "refused" in saved
+        ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
+        : json(saved);
+    },
+
+    "notices.presence": async ({ params, request, url }) => {
+      if (!options.noticesPresence || params.caller === undefined)
+        return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
+      const presence = threadPresenceSchema.safeParse(await request.json().catch(() => null));
+      if (!presence.success) return json({ error: "Invalid presence" }, 400);
+      options.noticesPresence(params.caller, presence.data);
+      return json({ ok: true });
+    },
+
+    "features.get": () =>
+      Response.json(hostDescriptor(resolveHostVersion()), {
         headers: options.inputs
           ? { "x-pe-source": JSON.stringify(options.inputs.source) }
           : undefined,
-      });
-    if (declared.id === "machine.bootstrap") {
-      const receipt = await alignBootstrap(
-        await request.json(),
-        caller,
-        telemetryOf(options).journal,
-      );
-      return json(receipt);
-    }
-    if (method === "GET" && declared.id === "family.spec") {
+      }),
+
+    "machine.bootstrap": async ({ request, caller }) =>
+      json(await alignBootstrap(await request.json(), caller, telemetryOf(options).journal)),
+
+    "family.spec": async ({ request, url }) => {
       const scope = readSessionScope(Object.fromEntries(request.headers));
       if (scope.documentKey) {
         const document = (await options.navigation?.documents()) ?? [];
@@ -499,41 +523,39 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
       // No key names no document, so no project home: the spec resolves from the member homes alone.
       return familySpecAsset(url, undefined, undefined);
-    }
-    const body = () =>
-      request.json().catch((error) => {
-        console.error("pe-routes: asynchronous operation failed", error);
-        return null;
-      });
+    },
 
-    if (method === "GET" && declared.id === "contributions.read") {
+    "contributions.read": async ({ url }) => {
       const key = url.searchParams.get("key") ?? "";
       if (!parseContributionKey(key))
         return json({ error: "Expected a canonical contribution key" }, 400);
-      const value = await Promise.resolve()
-        .then(() => options.contributionRead?.(key, url.searchParams.get("sha256") ?? undefined))
-        .catch((error: unknown) => {
-          if (error instanceof PackageDiscoveryExceeded)
-            return json({ code: error.code, error: error.message, message: error.message }, 503);
-          throw error;
-        });
-      if (value instanceof Response) return value;
-      return value
-        ? json(value)
-        : json(
-            { error: "Admitted contribution revision unavailable; rediscover before reading." },
-            409,
-          );
-    }
+      try {
+        const value = await options.contributionRead?.(
+          key,
+          url.searchParams.get("sha256") ?? undefined,
+        );
+        return value
+          ? json(value)
+          : json(
+              { error: "Admitted contribution revision unavailable; rediscover before reading." },
+              409,
+            );
+      } catch (error) {
+        if (error instanceof PackageDiscoveryExceeded)
+          return json({ code: error.code, error: error.message, message: error.message }, 503);
+        throw error;
+      }
+    },
 
-    if (method === "GET" && declared.id === "thread-work.get") {
+    "thread-work.get": async () => {
       try {
         return json(await readThreadWork(work, options.navigation));
       } catch (error) {
         return json({ error: message(error) }, 502);
       }
-    }
-    if (declared.id === "turn.element-names") {
+    },
+
+    "turn.element-names": async ({ request }) => {
       if (!options.turnElementNames)
         return json({ error: "Turn element names are unavailable" }, 503);
       try {
@@ -545,61 +567,64 @@ export function createPeRoutes(options: PeRoutesOptions) {
           error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 409,
         );
       }
-    }
-    if (declared.id === "capabilities.act") {
+    },
+
+    "capabilities.act": async ({ id, request, caller, invocation }) => {
       const { capabilityAct } = options;
       if (!capabilityAct)
         return json(actRefusal("capability.unavailable", "The act resolver is unavailable."));
-      const parsed = peRoutes["capabilities.act"].body.safeParse(await body());
+      const parsed = peRoutes["capabilities.act"].body.safeParse(await readJsonBody(request));
       if (!parsed.success)
         return json({ error: "Invalid Do request", diagnostics: parsed.error.issues }, 400);
-      return capabilityActResponse(
-        await actCapability(parsed.data, caller, {
-          ...capabilityAct,
-          postRevit: (id, target, commandId, caller) =>
-            catalogCommandContext.run(`route:${declared.id}`, () =>
-              capabilityAct.postRevit(id, target, commandId, caller, invocation.requestId),
-            ),
-          tool: (route) => {
-            const builtin = appRouteByKey(route);
-            return builtin
-              ? builtin.key === route && isDoToolRoute(builtin)
-                ? { address: builtin.path }
-                : undefined
-              : work.admittedRoutes().find((entry) => entry.key === route);
-          },
-          open: async ({ route, document, fields, identity }, sent, principal) => {
-            const builtin = appRouteByKey(route);
-            const path =
-              builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
-            if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
-            if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
-              return actRefusal(
-                "capability.no-surface",
-                "This tool is unavailable in the Revit pane.",
-              );
-            const facing = routeFacingSchema.optional().parse(sent.input?.facing);
-            const result = await openPlace(
-              identity,
-              route,
-              document,
-              fields,
-              principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
-              principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
+      const outcome = await actCapability(parsed.data, caller, {
+        ...capabilityAct,
+        postRevit: (actionId, target, commandId, actCaller) =>
+          catalogCommandContext.run(`route:${id}`, () =>
+            capabilityAct.postRevit(actionId, target, commandId, actCaller, invocation.requestId),
+          ),
+        tool: (route) => {
+          const builtin = appRouteByKey(route);
+          return builtin
+            ? builtin.key === route && isDoToolRoute(builtin)
+              ? { address: builtin.path }
+              : undefined
+            : work.admittedRoutes().find((entry) => entry.key === route);
+        },
+        open: async ({ route, document, fields, identity }, sent, principal) => {
+          const builtin = appRouteByKey(route);
+          const path =
+            builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
+          if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
+          if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
+            return actRefusal(
+              "capability.no-surface",
+              "This tool is unavailable in the Revit pane.",
             );
-            if (!result.ok)
-              return actRefusal(result.reason ?? "capability.open-failed", result.error);
-            return {
-              kind: "opened",
-              place: result.place,
-              revision: result.revision,
-              href: `${path}?place=${result.place.id}`,
-            };
-          },
-        }),
-      );
-    }
-    if (method === "GET" && declared.id === "capabilities.find") {
+          const facing = routeFacingSchema.optional().parse(sent.input?.facing);
+          const result = await openPlace(
+            identity,
+            route,
+            document,
+            fields,
+            principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
+            principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
+          );
+          if (!result.ok)
+            return actRefusal(result.reason ?? "capability.open-failed", result.error);
+          return {
+            kind: "opened",
+            place: result.place,
+            revision: result.revision,
+            href: `${path}?place=${result.place.id}`,
+          };
+        },
+      });
+      return outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded"
+        ? json({ ...outcome, notDispatched: true }, 503)
+        : json(outcome);
+    },
+
+    "capabilities.find": async ({ request, url, caller }) => {
       if (!options.capabilityCatalog) return json({ error: "no capability catalog" }, 503);
       const scope = workKey(url, "", "read");
       if (scope instanceof Response) return scope;
@@ -647,7 +672,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
                       ({ attachment }) => attachment?.session === nativeSession,
                     ) ?? null,
                   unclassifiedAttachments: read.machine.revit.unclassifiedAttachments.filter(
-                    ({ session }) => session === nativeSession,
+                    ({ session: s }) => s === nativeSession,
                   ),
                 },
               },
@@ -668,9 +693,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
       } catch (error) {
         return json({ error: message(error) }, 502);
       }
-    }
-    if (method === "POST" && declared.id === "reading.get") {
-      const parsed = resourceReadingSchema.safeParse(await body());
+    },
+
+    "reading.get": async ({ request, invocation }) => {
+      const parsed = resourceReadingSchema.safeParse(await readJsonBody(request));
       if (!parsed.success) return json({ ok: false, error: "Invalid reading request" }, 400);
       const outcome = await readOneShotResource(
         invocation.observe ?? observe,
@@ -678,72 +704,62 @@ export function createPeRoutes(options: PeRoutesOptions) {
         request.signal,
       );
       return json(outcome, outcome.ok ? 200 : 502);
-    }
+    },
+
     // Agent feedback (owner ruling 2026-10-14): any admitted caller may file; the host stamps it.
-    if (method === "POST" && declared.id === "agent-feedback.submit") {
-      const parsed = agentFeedbackSchema.safeParse(await body());
+    "agent-feedback.submit": async ({ request, caller }) => {
+      const parsed = peRoutes["agent-feedback.submit"].body.safeParse(await readJsonBody(request));
       if (!parsed.success) return json({ error: "invalid agent feedback" }, 400);
-      const thread = callerThread(caller);
-      // The turn is the one T3's bearer named for this call (control.ts `bindT3Runs`); the harness
-      // is T3's to know, so Pe stamps none.
       const run = caller.kind === "pea" ? caller.run : undefined;
       try {
         return json(
           await telemetryOf(options).submitAgentFeedback(
             parsed.data,
             caller.kind,
-            thread,
+            callerThread(caller),
             run ? { turnId: run.turn, provider: null, model: null } : null,
           ),
         );
       } catch {
         return json({ error: "Agent feedback could not be kept locally" }, 503);
       }
-    }
-    if (
-      method === "POST" &&
-      (declared.id === "feedback.submit" ||
-        declared.id === "diagnostics.submit" ||
-        declared.id === "feedback.deliver")
-    ) {
-      if (caller.kind !== "human")
-        return Response.json(
-          { error: "human.only: Feedback and browser diagnostics require a human caller." },
-          { status: 403, headers: refusalHeaders("human.only") },
+    },
+
+    "diagnostics.submit": humanTelemetry(async ({ request, invocation }, telemetry) => {
+      const parsed = peRoutes["diagnostics.submit"].body.safeParse(await readJsonBody(request));
+      if (!parsed.success) return json({ error: "invalid diagnostics" }, 400);
+      try {
+        const { facts, browserSessionId } = parsed.data;
+        for (const { body } of facts)
+          if (body.kind === "diagnostic" && body.navigation)
+            options.navigationLog?.(body.navigation, {
+              browserSessionId,
+              requestId: invocation.requestId,
+            });
+        await telemetry.diagnostics(
+          {
+            ...parsed.data,
+            facts: facts.filter(
+              ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
+            ),
+          },
+          request.headers.get("x-pe-web-build"),
         );
-      const telemetry = telemetryOf(options);
-      if (declared.id === "diagnostics.submit") {
-        const parsed = diagnosticsSchema.safeParse(await body());
-        if (!parsed.success) return json({ error: "invalid diagnostics" }, 400);
-        try {
-          const { facts, browserSessionId } = parsed.data;
-          for (const { body } of facts)
-            if (body.kind === "diagnostic" && body.navigation)
-              options.navigationLog?.(body.navigation, {
-                browserSessionId,
-                requestId: invocation.requestId,
-              });
-          await telemetry.diagnostics(
-            {
-              ...parsed.data,
-              facts: facts.filter(
-                ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
-              ),
-            },
-            request.headers.get("x-pe-web-build"),
-          );
-          return json({ accepted: true });
-        } catch {
-          return json({ error: "Diagnostic receipt persistence failed" }, 503);
-        }
+        return json({ accepted: true });
+      } catch {
+        return json({ error: "Diagnostic receipt persistence failed" }, 503);
       }
-      if (declared.id === "feedback.deliver") {
-        const id = z.uuid().safeParse(declared.params.id);
-        if (!id.success) return json({ error: "invalid feedback id" }, 400);
-        const result = await telemetry.deliverFeedback(id.data);
-        return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
-      }
-      const parsed = feedbackSchema.safeParse(await body());
+    }),
+
+    "feedback.deliver": humanTelemetry(async ({ params }, telemetry) => {
+      const id = z.uuid().safeParse(params.id);
+      if (!id.success) return json({ error: "invalid feedback id" }, 400);
+      const result = await telemetry.deliverFeedback(id.data);
+      return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
+    }),
+
+    "feedback.submit": humanTelemetry(async ({ request }, telemetry) => {
+      const parsed = peRoutes["feedback.submit"].body.safeParse(await readJsonBody(request));
       if (!parsed.success) return json({ error: "invalid feedback" }, 400);
       try {
         return json(
@@ -752,184 +768,213 @@ export function createPeRoutes(options: PeRoutesOptions) {
       } catch {
         return json({ error: "Feedback could not be kept locally" }, 503);
       }
-    }
+    }),
 
-    // One channel for every builtin route that leases a view (`viewRoute`).
-    const { route } = declared.params;
-    const leased = route ? viewRoute(route, null) : null;
-    if (route && declared.id.startsWith("view.") && leased) {
-      const conversation = (thread: string | null) =>
-        thread === "self" ? callerThread(caller) : thread;
-      if (declared.id === "view.open") {
-        const parsed = routeViewOpenSchema.safeParse(await body());
-        if (!parsed.success)
-          return json({ ok: false, error: `invalid ${route} open command` }, 400);
-        const thread = conversation(parsed.data.thread);
-        if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
-        if (caller.kind === "pea" && caller.thread !== thread)
-          return json(
-            { ok: false, error: "A Pea context may only open a tool for its own conversation" },
-            403,
-          );
-        const fields = viewOpenFields(leased, parsed.data.subject);
-        if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
-        const document = parsed.data.target
-          ? documentKeySchema.safeParse(parsed.data.target).data
-          : null;
-        if (document === undefined)
-          return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-        const { requestId, hostStart, ticket } = parsed.data;
-        const result = await openPlace(
-          { requestId, hostStart, ticket },
-          route,
-          document,
-          fields.fields,
-          caller.kind === "pea" ? "pea" : "typed",
-          { thread, facing: parsed.data.facing },
+    "view.open": leasedView(async ({ request, caller }, route, leased, conversation) => {
+      const parsed = routeViewOpenSchema.safeParse(await readJsonBody(request));
+      if (!parsed.success) return json({ ok: false, error: `invalid ${route} open command` }, 400);
+      const thread = conversation(parsed.data.thread);
+      if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
+      if (caller.kind === "pea" && caller.thread !== thread)
+        return json(
+          { ok: false, error: "A Pea context may only open a tool for its own conversation" },
+          403,
         );
-        if (!result.ok) {
-          const { status, ...refusal } = result;
-          return json(refusal, status);
-        }
-        return json({ ok: true, place: result.place });
+      const fields = viewOpenFields(leased, parsed.data.subject);
+      if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
+      const document = parsed.data.target
+        ? documentKeySchema.safeParse(parsed.data.target).data
+        : null;
+      if (document === undefined)
+        return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
+      const { requestId, hostStart, ticket } = parsed.data;
+      const result = await openPlace(
+        { requestId, hostStart, ticket },
+        route,
+        document,
+        fields.fields,
+        caller.kind === "pea" ? "pea" : "typed",
+        { thread, facing: parsed.data.facing },
+      );
+      if (!result.ok) {
+        const { status, ...refusal } = result;
+        return json(refusal, status);
       }
-      if (declared.id === "view.get") {
-        const thread = conversation(url.searchParams.get("thread"));
-        if (!thread) return json({ error: "thread required" }, 400);
-        if (caller.kind === "pea" && caller.thread !== thread)
-          return json(
-            { error: "A Pea context may only read a view for its own conversation" },
-            403,
-          );
-        const places = shell?.read().Places.outcome;
-        const openPlaceRow =
-          places?.kind === "success" &&
-          places.value &&
-          typeof places.value === "object" &&
-          "places" in places.value &&
-          Array.isArray((places.value as { places?: unknown }).places)
-            ? (
-                places.value as {
-                  places: {
-                    id: string;
-                    route: string;
-                    document: string | null;
-                    work: string | null;
-                    fields: Record<string, unknown>;
-                  }[];
-                }
-              ).places.find((p) => p.route === route)
-            : undefined;
-        if (!openPlaceRow)
-          return json({ ok: false, error: "view unavailable", instances: [] }, 409);
-        const mounted = mountedWorkKeySchema.safeParse(openPlaceRow.work);
-        const mountedWork =
-          mounted.success && mounted.data.route === route
-            ? await (invocation.work
-                ? work.view(mounted.data, route, invocation.work)
-                : work.viewUncaptured(mounted.data, route))
-            : null;
-        return json({
-          route,
-          thread,
-          instance: openPlaceRow.id,
-          surface: "route",
-          page: openPlaceRow.fields,
-          context: { document: openPlaceRow.document, work: openPlaceRow.work },
-          facts: {},
-          ...(mountedWork ? { work: mountedWork } : {}),
-        });
-      }
-      if (declared.id === "view.set") {
-        const parsed = routeViewSetSchema.safeParse(await body());
-        if (!parsed.success)
-          return json({ ok: false, error: `invalid ${route} view command` }, 400);
-        const thread = conversation(parsed.data.thread);
-        if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
-        if (caller.kind === "pea" && caller.thread !== thread)
-          return json(
-            { ok: false, error: "A Pea context may only move a view for its own conversation" },
-            403,
-          );
-        if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
-        const keys = leased.builtin
-          ? Object.keys(routeAddress(leased.builtin).agent.fields.shape)
-          : [];
-        const named = Object.keys(parsed.data.patch);
-        if (!named.length || named.some((key) => !keys.includes(key)))
-          return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
-        const place = shell.place(parsed.data.place);
-        if (place?.route !== route)
-          return json({ ok: false, error: `no open ${route} Place ${parsed.data.place}` }, 409);
-        const result = await shell.answer({
-          kind: "patch-place",
-          reads: {},
-          id: place.id,
-          on: place.document,
-          basis: shell.journal(),
-          patch: parsed.data.patch,
-          at: new Date().toISOString(),
-        });
-        return result.kind === "place-saved"
-          ? json({ ok: true, place: result.place })
-          : json({ ok: false, ...placeRefusal(result) }, 409);
-      }
-    }
+      return json({ ok: true, place: result.place });
+    }),
 
-    // Discovery is unscoped; every document read or write names one Work key.
-    if (declared.id.startsWith("work.")) {
-      // Door 9: the author is the host-minted caller, never the path. Reads are free.
-      if (declared.id === "work.list") return json(work.list());
-      if (declared.id === "work.get" && route) {
-        const scope = workKey(url, route, "read");
-        if (scope instanceof Response) return scope;
-        try {
-          // Read before the Work: a commit between the two reads is then a fact after `seq`, which
-          // `/feed?after=<seq>` delivers, never one the reader's cursor has already passed.
-          const seq = options.seq?.();
-          // Direct inspection compositions have no read graph. HTTP composition supplies invocation.work.
-          const view = await (invocation.work
-            ? work.view(scope, route, invocation.work)
-            : work.viewUncaptured(scope, route));
-          return view
-            ? json(seq === undefined ? view : { ...view, seq })
-            : json({ error: `unknown route '${route}'` }, 404);
-        } catch (error) {
-          if (isDoorFailure(error)) throw error;
-          return json({ error: message(error) }, 403);
-        }
+    "view.get": leasedView(async ({ url, caller, invocation }, route, _leased, conversation) => {
+      const thread = conversation(url.searchParams.get("thread"));
+      if (!thread) return json({ error: "thread required" }, 400);
+      if (caller.kind === "pea" && caller.thread !== thread)
+        return json({ error: "A Pea context may only read a view for its own conversation" }, 403);
+      const places = shell?.read().Places.outcome;
+      const openPlaceRow =
+        places?.kind === "success" && Array.isArray(places.value?.places)
+          ? places.value.places.find((p) => p.route === route)
+          : undefined;
+      if (!openPlaceRow) return json({ ok: false, error: "view unavailable", instances: [] }, 409);
+      const mounted = mountedWorkKeySchema.safeParse(openPlaceRow.work);
+      const mountedWork =
+        mounted.success && mounted.data.route === route
+          ? await (invocation.work
+              ? work.view(mounted.data, route, invocation.work)
+              : work.viewUncaptured(mounted.data, route))
+          : null;
+      return json({
+        route,
+        thread,
+        instance: openPlaceRow.id,
+        surface: "route",
+        page: openPlaceRow.fields,
+        context: { document: openPlaceRow.document, work: openPlaceRow.work },
+        facts: {},
+        ...(mountedWork ? { work: mountedWork } : {}),
+      });
+    }),
+
+    "view.set": leasedView(async ({ request, caller }, route, leased, conversation) => {
+      const parsed = routeViewSetSchema.safeParse(await readJsonBody(request));
+      if (!parsed.success) return json({ ok: false, error: `invalid ${route} view command` }, 400);
+      const thread = conversation(parsed.data.thread);
+      if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
+      if (caller.kind === "pea" && caller.thread !== thread)
+        return json(
+          { ok: false, error: "A Pea context may only move a view for its own conversation" },
+          403,
+        );
+      if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
+      const keys = leased.builtin
+        ? Object.keys(routeAddress(leased.builtin).agent.fields.shape)
+        : [];
+      const named = Object.keys(parsed.data.patch);
+      if (!named.length || named.some((key) => !keys.includes(key)))
+        return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
+      const place = shell.place(parsed.data.place);
+      if (place?.route !== route)
+        return json({ ok: false, error: `no open ${route} Place ${parsed.data.place}` }, 409);
+      const result = await shell.answer({
+        kind: "patch-place",
+        reads: {},
+        id: place.id,
+        on: place.document,
+        basis: shell.journal(),
+        patch: parsed.data.patch,
+        at: new Date().toISOString(),
+      });
+      return result.kind === "place-saved"
+        ? json({ ok: true, place: result.place })
+        : json({ ok: false, ...placeRefusal(result) }, 409);
+    }),
+
+    "work.list": () => json(work.list()),
+
+    "work.get": async ({ params, url, invocation }) => {
+      const route = params.route!;
+      const scope = workKey(url, route, "read");
+      if (scope instanceof Response) return scope;
+      try {
+        // Read before the Work: a commit between the two reads is then a fact after `seq`, which
+        // `/feed?after=<seq>` delivers, never one the reader's cursor has already passed.
+        const seq = options.seq?.();
+        const view = await (invocation.work
+          ? work.view(scope, route, invocation.work)
+          : work.viewUncaptured(scope, route));
+        return view
+          ? json(seq === undefined ? view : { ...view, seq })
+          : json({ error: `unknown route '${route}'` }, 404);
+      } catch (error) {
+        if (isDoorFailure(error)) throw error;
+        return json({ error: message(error) }, 403);
       }
-      const write = writes.get(declared.id);
-      const callerRefusal = write && route ? workCallerRefusal(caller, url.pathname) : undefined;
-      if (callerRefusal) return callerRefusal;
-      if (write && route) {
-        const by = workAuthorOf(caller);
-        const scope = workKey(url, route, "write");
-        if (scope instanceof Response) return scope;
-        const parsed = write(await body());
-        if (!parsed.ok) return parsed.response;
-        try {
-          return json(await parsed.run({ scope, route, by, caller }));
-        } catch (error) {
-          return json(
-            {
-              ok: false,
-              kind: "error",
-              error: message(error),
-              hint: "re-read the document before retrying.",
+    },
+
+    "work.apply": runWorkWrite(
+      peRoutes["work.apply"].body,
+      "expected { patches, expectedRevision, press, kind? }",
+      ({ scope, route, caller }, write) => {
+        const hostAuthored = hostAuthoredRefusal(work.spec(route));
+        if (hostAuthored) throw Error(hostAuthored);
+        return work.write(
+          scope,
+          route,
+          workActorOf(caller),
+          write,
+          write.kind === "restore" ? receiptsNow : undefined,
+        );
+      },
+    ),
+
+    "work.history": runWorkWrite(
+      peRoutes["work.history"].body,
+      "expected { direction: undo | redo, works, expected }: read work.timeline and send back its undo or redo",
+      ({ by, caller }, write) =>
+        hostTimeline(work, receiptsNow, async () =>
+          z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
+        ).step(write, caller, by),
+    ),
+  };
+
+  async function icon(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname.startsWith("/pe/pod-icons/"))
+      return options.podIconPackages
+        ? podIconResponse(
+            url.pathname,
+            await options.podIconPackages(readSessionScope(Object.fromEntries(request.headers))),
+          )
+        : new Response(null, { status: 404 });
+    if (request.method === "GET" && url.pathname.startsWith("/pe/revit-command-icons/")) {
+      const hash = /^\/pe\/revit-command-icons\/([a-f0-9]{64})\.png$/.exec(url.pathname)?.[1];
+      const png = hash && options.revitCommandIcon?.(hash);
+      return png
+        ? new Response(Uint8Array.from(png), {
+            headers: {
+              "content-type": "image/png",
+              "cache-control": "private, no-cache",
+              "x-content-type-options": "nosniff",
             },
-            403,
-          );
-        }
-      }
+          })
+        : new Response(null, { status: 404 });
     }
-    return json({ error: `No route ${method} ${url.pathname}` }, 404);
+    return new Response(null, { status: 404 });
+  }
+
+  /** Direct dispatch by already-matched `(id, params)` — zero path re-matching. */
+  async function dispatch(
+    id: string,
+    params: Record<string, string>,
+    request: Request,
+    invocation: PeRouteInvocation = {},
+  ): Promise<Response> {
+    const handler = routeHandlers[id];
+    const url = new URL(request.url);
+    if (!handler) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
+    const denied = historicalPeRefusal(options.inputs, request.method, id);
+    if (denied) throw denied;
+    return handler({ id, params, request, url, caller: currentCaller(), invocation });
+  }
+
+  /** Direct Request entrypoint for unit tests and non-router callers. */
+  async function fetch(request: Request, invocation: PeRouteInvocation = {}): Promise<Response> {
+    const url = new URL(request.url);
+    if (
+      request.method === "GET" &&
+      (url.pathname.startsWith("/pe/pod-icons/") ||
+        url.pathname.startsWith("/pe/revit-command-icons/"))
+    )
+      return icon(request);
+    const declared = matchPeRoute(request.method, url.pathname);
+    if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
+    return dispatch(declared.id, declared.params, request, invocation);
   }
 
   return {
     workspace: work,
     observe,
-    fetch: handle,
+    icon,
+    dispatch,
+    fetch,
   };
 }
 
@@ -953,21 +998,13 @@ function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Re
   return parsed.success ? bindWork(route, parsed.data) : invalid("Expected a document key");
 }
 
-const missingTelemetry = (): ReceiptExporter => {
-  throw Error("Receipt export is unavailable: provide ReceiptExport.");
-};
-const telemetryOf = (options: { telemetry?: ReceiptExporter }) =>
-  options.telemetry ?? missingTelemetry();
+/** Marks error responses already normalized by `addPeHttpRoutes` so `peApiErrorsLayer` skips rebuild. */
+const normalizedPeResponses = new WeakSet<HttpServerResponse.HttpServerResponse>();
 
-/** Same declared Pe doors, with request-local source ports and no surrounding live services. */
+/** Single-pass Effect `HttpRouter` registration for every declared Pe door. */
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
-  handlers: Readonly<
-    Record<
-      string,
-      (request: Request, context: Context.Context<RequestIdentityKey>) => Promise<Response>
-    >
-  >,
+  handlers: Readonly<Record<string, PeOwnerRouteHandler>>,
   inputs?: HostInputContext["Service"],
 ) =>
   Effect.gen(function* () {
@@ -982,10 +1019,8 @@ export const addPeHttpRoutes = (
       yield* router.add(method, path, (request) =>
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentityKey>();
-          if (
-            request.headers["x-pe-history-point"] &&
-            ![...graphRouteIds, "features.get", "capabilities.list"].includes(id)
-          )
+          const rawParams = yield* HttpRouter.params;
+          if (request.headers["x-pe-history-point"] && !HISTORICAL_PE_ROUTES.has(id))
             return yield* new InvalidRead({
               message: "needs live Revit",
               status: 409,
@@ -993,24 +1028,24 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
-          let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
+          let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
-            servePeRoute(web, (req) =>
-              handle(req, context).catch((error) => {
+            serveDeclaredRoute(id, route, rawParams, web, (req, params) =>
+              handle(req, context, { id, params }).catch((error) => {
                 if (error instanceof StateUnavailable)
                   return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
-                // The contract adapter normalizes thrown errors to 500. Return the typed failure to
-                // the surrounding Effect so the host's one DoorFailure mapper retains its status/evidence.
+                // Return the typed failure to the surrounding Effect so `httpProblems` retains its status/evidence.
                 failure = error;
                 return new Response(null, { status: error.status });
               }),
-            ).then((response) => {
-              if (inputs) response.headers.set("x-pe-source", JSON.stringify(inputs.source));
-              return response;
+            ).then((res) => {
+              if (inputs) res.headers.set("x-pe-source", JSON.stringify(inputs.source));
+              return res;
             }),
           );
           if (failure) return yield* Effect.fail(failure);
+          if (response.status >= 400) normalizedPeResponses.add(response);
           return response;
         }),
       );
@@ -1018,13 +1053,16 @@ export const addPeHttpRoutes = (
   });
 
 export const peOwnerHandler =
-  (routes: ReturnType<typeof createPeRoutes>, invocation?: PeInvocationFactory) =>
-  async (request: Request, context: Context.Context<RequestIdentityKey>) => {
+  (
+    routes: ReturnType<typeof createPeRoutes>,
+    invocation?: PeInvocationFactory,
+  ): PeOwnerRouteHandler =>
+  async (request, context, matched) => {
     const ports = await invocation?.(context, request, routes.observe);
     let result: { response: Response } | { error: unknown };
     try {
       result = {
-        response: await routes.fetch(request, {
+        response: await routes.dispatch(matched.id, matched.params, request, {
           ...ports,
           requestId: Context.get(context, RequestIdentity).requestId,
         }),
@@ -1047,7 +1085,7 @@ export const addCapabilityIconRoutes = (
       yield* router.add(
         mount.method,
         mount.path,
-        HttpEffect.fromWebHandler((request) => routes.fetch(request)),
+        HttpEffect.fromWebHandler((request) => routes.icon(request)),
       );
     }
   });
@@ -1072,14 +1110,15 @@ export const recordedPeRoutes = (
     inputs,
   );
 
-/** Outside request admission too: every declared HTTP door has the same refusal envelope. */
+/** One error-envelope boundary for errors produced outside `addPeHttpRoutes` (identity, `httpProblems`, non-Pe owners). */
 export const peApiErrorsLayer = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const response = yield* handler;
+      if (response.status < 400 || normalizedPeResponses.has(response)) return response;
       const path = new URL(request.originalUrl, "http://host").pathname;
-      if (response.status < 400 || !matchPeRoute(request.method, path)) return response;
+      if (!matchPeRoute(request.method, path)) return response;
       return HttpServerResponse.fromWeb(
         yield* Effect.promise(() => normalizePeError(HttpServerResponse.toWeb(response))),
       );
