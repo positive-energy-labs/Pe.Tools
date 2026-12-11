@@ -579,7 +579,7 @@ export function settingsFileExecutors(bridge: Pick<RevitBridge["Service"], "list
           facts: [["basis"], ["fields"]],
         }));
       const saved = settingsFileBytes(await settingsFileOf(handle.key.file, bridge));
-      if (input.sha256 && input.sha256 !== saved.sha256)
+      if (input.sha256 !== undefined && input.sha256 !== saved.sha256)
         throw refused("The settings file changed; read it and adopt the current bytes");
       if (!input.replaceEdits && Object.values(doc.fields).some((cell) => cell.edit))
         throw refused(

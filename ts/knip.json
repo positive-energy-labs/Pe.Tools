@@ -21,8 +21,7 @@
       "ignoreIssues": { "src/engine/host.ts": ["exports"] }
     },
     "apps/web": {
-      "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"],
-      "ignoreDependencies": ["@pe/rooms-web"]
+      "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"]
     },
     "packages/host-contracts": {
       "entry": ["scripts/*.ts", "src/agent/tests/*.typecheck.ts"]

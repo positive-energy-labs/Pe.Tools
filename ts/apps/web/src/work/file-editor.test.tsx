@@ -3,7 +3,7 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { bindFile, settingsRouteState, type RouteStatePatch } from "@pe/host-contracts/agent";
-import { FileEditor, fileStage, type SavedFile } from "./file-editor";
+import { basisDoor, FileEditor, fileStage, type SavedFile } from "./file-editor";
 
 afterEach(cleanup);
 
@@ -18,13 +18,12 @@ vi.mock("@pe/ui/editor", () => ({
 const saved = { text: '{\n  "a": 1\n}', sha256: "now" };
 const doc = (value: object) => settingsRouteState.schema.parse(value);
 
-test("no Work stages nothing: the candidate is the saved file on its own hash", () => {
+test("no Work stages nothing: the candidate is the saved file", () => {
   expect(fileStage(undefined, saved)).toMatchObject({
     text: saved.text,
     staged: [],
     authors: [],
     drift: false,
-    expectedSha256: "now",
   });
 });
 
@@ -51,7 +50,7 @@ test("edits keep the basis they were staged on: a moved file is drift, never a r
     }),
     saved,
   );
-  expect(stage).toMatchObject({ drift: true, expectedSha256: "then" });
+  expect(stage).toMatchObject({ drift: true });
   expect(JSON.parse(stage.text)).toEqual({ a: 5 });
 });
 
@@ -67,12 +66,19 @@ const file = { home: "user", path: "Settings/fans.json" } as const;
 const basisOf = (sha256: string) => ({ file, rawContent: '{"a":0}', sha256 });
 
 /** `FileEditor` over an in-memory Work: `apply` lands edit patches as the host would. */
-function mount(initial: object, disk: SavedFile, adopt: () => string | null = () => null) {
+function mount(initial: object, onDisk: SavedFile, adopt: () => string | null = () => null) {
   const calls: string[] = [];
-  const seen: { doc?: ReturnType<typeof doc>; adopt?: () => void; error?: string } = {};
+  const seen: {
+    doc?: ReturnType<typeof doc>;
+    adopt?: () => void;
+    move?: (disk: SavedFile) => void;
+    error?: string;
+  } = {};
   function Harness() {
     const [value, setValue] = useState(() => doc(initial));
+    const [disk, setDisk] = useState(onDisk);
     seen.doc = value;
+    seen.move = setDisk;
     seen.adopt = () => setValue({ ...value, basis: basisOf(disk.sha256!), fields: {} });
     const apply = async (patches: readonly RouteStatePatch[]) => {
       calls.push(`apply ${JSON.stringify(patches.map((patch) => patch.value))}`);
@@ -125,7 +131,7 @@ test("a file that moves after Stage is drift on the staged basis, shown, never r
     fields: { "/a": { edit: { value: 5, by: "human" } } },
   };
   const { seen, press } = mount(staged, disk);
-  expect(fileStage(seen.doc, disk)).toMatchObject({ drift: true, expectedSha256: "sha-old" });
+  expect(fileStage(seen.doc, disk)).toMatchObject({ drift: true });
   expect(screen.getByText(/changed on disk after these edits were staged/)).toBeTruthy();
 
   await press("Discard staged fans");
@@ -134,13 +140,42 @@ test("a file that moves after Stage is drift on the staged basis, shown, never r
 });
 
 test("Stage over a stale basis with nothing staged adopts the current bytes first", async () => {
-  const { calls, press, type } = mount(
-    { basis: basisOf("sha-old") },
-    { text: "{}", sha256: "sha-new" },
-  );
+  const disk = { text: "{}", sha256: "sha-new" };
+  const { calls, press, type } = mount({ basis: basisOf("sha-old") }, disk);
+  expect(fileStage(doc({ basis: basisOf("sha-old") }), disk).text).toBe(disk.text);
   type('{"a":1}');
   await press("Stage fans");
   expect(calls).toEqual(["adopt sha-new"]);
+});
+
+test("typing after Discard pins the bytes it began over: a file that moves again refuses", async () => {
+  const staged = {
+    basis: basisOf("sha-old"),
+    fields: { "/a": { edit: { value: 5, by: "human" } } },
+  };
+  const refusal = "The settings file changed; read it and adopt the current bytes";
+  const { calls, seen, press, type } = mount(
+    staged,
+    { text: '{"a":9}', sha256: "sha-new" },
+    () => refusal,
+  );
+  await press("Discard staged fans");
+  // The editor shows the file as it is now, never the stale basis the discarded edits sat on.
+  expect(screen.getByLabelText<HTMLTextAreaElement>("json").value).toBe('{"a":9}');
+
+  type('{"a":10}');
+  act(() => seen.move!({ text: '{"a":11}', sha256: "sha-newer" }));
+  await press("Stage fans");
+  // The adoption carries the hash the typing began over, so the host refuses the moved file.
+  expect(calls).toEqual(["apply [null]", "adopt sha-new"]);
+  expect(seen).toMatchObject({ error: refusal, doc: { basis: { sha256: "sha-old" }, fields: {} } });
+});
+
+test("basisDoor pins an absent file as a null hash", async () => {
+  const run = vi.fn(async () => ({ kind: "done", id: "1", result: null }) as const);
+  const key = bindFile(file);
+  expect(await basisDoor(run, { key, revision: 3 })(null)).toBeNull();
+  expect(run).toHaveBeenCalledWith({ sha256: null, work: { key, revision: 3 } });
 });
 
 test("edits staged with no basis are blocked until discarded", () => {
