@@ -1,10 +1,28 @@
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { contract } from "@pe/host-contracts/agent/handle";
-import { feedDep, type FeedDep, type HostFactEntry } from "@pe/host-contracts/agent";
+import {
+  feedDep,
+  type DocumentActTarget,
+  type FeedDep,
+  type HostFactEntry,
+} from "@pe/host-contracts/agent";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { body, leaf, leafDeps, type InputPort } from "@pe/host-internal/reads/evaluator";
+import {
+  body,
+  leaf,
+  leafDeps,
+  nativeRead,
+  type InputPort,
+} from "@pe/host-internal/reads/evaluator";
+import { hostMarks } from "../src/document-marks.ts";
+import { settle, unavailableFieldOptions } from "./effect-test.ts";
 import { depClock, readDoor, type ReadLane } from "../src/reads/door.ts";
+import { inputPort } from "../src/reads/inputs.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const port = (take: InputPort["take"], revision: InputPort["revision"] = () => 0): InputPort => ({
@@ -252,4 +270,58 @@ test("only a raced machine input asks the Machine for its retry fact", async () 
     // Mutant M26 (no `raced()` on a refusal): a machine race waits for a fact nothing publishes.
     expect(raced, dep).toBe(asked);
   }
+});
+
+/** A source this read never takes: any use of it fails the test. */
+const untaken = <T extends object>(): T =>
+  new Proxy<T>(Object.create(null), {
+    get: (_target, name) => {
+      throw Error(`The read took '${String(name)}'`);
+    },
+  });
+
+test("a read retried across a reopen names the opening its answering run confirmed", async () => {
+  const model = fixtureDocumentKey("C:/models/door.rvt");
+  const act = (openId: string): DocumentActTarget => ({
+    key: model,
+    fence: fixtureFence({ openId }),
+  });
+  let revision = 0;
+  const openings = [act("first"), act("reopened")];
+  const refuse = () => Promise.reject(Error("not a source this read takes"));
+  const inputs = inputPort({
+    source: {
+      workKey: refuse,
+      resource: refuse,
+      file: refuse,
+      // The first run's reply confirms the first opening, and the document reopens under it.
+      call: async (_key, _request, _target, _version, _role, _signal, _demand, _label, opened) => {
+        const opening = openings.shift()!;
+        if (openings.length) revision++;
+        opened?.(opening);
+        return Response.json(unavailableFieldOptions);
+      },
+    },
+    workspace: untaken(),
+    marks: hostMarks({
+      observedSince: 1,
+      changedAt: () => null,
+      generation: () => 0,
+      subscribe: () => () => {},
+    }),
+    run: settle,
+    evaluation: "door-test",
+    origin: () => ({ kind: "live", capturing: false }),
+    revision: (name) => (name === "native" ? revision : 0),
+  });
+  const { answer } = await readDoor({ last: () => 1 })(
+    "s",
+    nativeRead("revit.catalog.field-options"),
+    { target: { kind: "document", key: model }, request: { key: "parameter-identities" } },
+    async () => ({ port: inputs }),
+    new AbortController().signal,
+  );
+  expect(openings).toEqual([]);
+  // Mutant: keep one opening across attempts → the two disagree and `ranOn` names no document.
+  expect(answer.ranOn).toEqual({ kind: "live", capturing: false, document: act("reopened") });
 });

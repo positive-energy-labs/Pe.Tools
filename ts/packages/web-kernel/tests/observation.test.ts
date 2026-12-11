@@ -2,7 +2,7 @@
  * The native observation fence comes from the displayed read's own `ranOn`, never from the document
  * list's opening of now: a matching opening acts, a missing or stale one refuses.
  */
-import { documentKeySchema, type DocumentActTarget, type RanOn } from "@pe/host-contracts/agent";
+import { documentKeySchema, ranOnSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
 import { expect, test, vi } from "vite-plus/test";
 import { showInRevit } from "../src/revit/element-menu.tsx";
 import { observationOf } from "../src/revit/observation.tsx";
@@ -16,9 +16,10 @@ const opening = (openId: string): DocumentActTarget => ({
   key: model,
   fence: { incarnationId: "revit-1", openId, keyEpoch: 0 },
 });
-const live: RanOn = { kind: "live", capturing: false };
+// Both fixtures pass the wire contract, so a `ranOn` that drifts from it fails here.
+const live = ranOnSchema.parse({ kind: "live", capturing: false });
 /** A live read whose answer names the exact opening it ran on. */
-const ranOn = (document: DocumentActTarget) => ({ ...live, document });
+const ranOn = (document: DocumentActTarget) => ranOnSchema.parse({ ...live, document });
 /** The submission port: it records the admission, then the host is not there to answer. */
 const port = () =>
   vi.fn(async (_admission: unknown): Promise<never> => {

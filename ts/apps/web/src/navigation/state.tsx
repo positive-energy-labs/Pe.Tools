@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/url";
-import { shellWorkSchema, withoutWindowKeys } from "@pe/host-contracts/agent";
+import { shellWorkSchema, windowHeldKeys, withoutWindowKeys } from "@pe/host-contracts/agent";
 import { useShellCut } from "./notice-feed";
 import { refreshResource } from "#/host/environment-state";
 import { admittedDestination } from "./model";
@@ -35,9 +35,9 @@ export function useDestination() {
       const query = withoutWindowKeys(url.searchParams);
       const current = rawQuery(router);
       // Tool entry neither creates nor switches a conversation: it carries the selected `?thread`
-      // unchanged; only an explicit conversation link names its own. The root's other carries
-      // (`work`, `fixture`) ride along as its retention middleware did; `target` is never inferred.
-      for (const key of ["thread", "work", "fixture"])
+      // unchanged; only an explicit conversation link names its own. The fixture rides along the
+      // same way; `target` and `work` are the link's own, never inferred.
+      for (const key of windowHeldKeys)
         if (!query.has(key) && current.has(key)) query.set(key, current.get(key)!);
       if (host.surface === "tray") query.set("shell", "tray");
       const options = {
