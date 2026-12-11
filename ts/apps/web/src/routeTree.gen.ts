@@ -24,6 +24,7 @@ import { Route as PodsRouteImport } from "./routes/pods";
 import { Route as RoomsRouteImport } from "./routes/rooms";
 import { Route as SettingsRouteImport } from "./routes/settings";
 import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
+import { Route as UiSpikeProtoRouteImport } from "./routes/ui-spike-proto";
 import { Route as VersionsRouteImport } from "./routes/versions";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
 
@@ -102,6 +103,11 @@ const TakeoffsRoute = TakeoffsRouteImport.update({
   path: "/takeoffs",
   getParentRoute: () => rootRouteImport,
 } as any);
+const UiSpikeProtoRoute = UiSpikeProtoRouteImport.update({
+  id: "/ui-spike-proto",
+  path: "/ui-spike-proto",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const VersionsRoute = VersionsRouteImport.update({
   id: "/versions",
   path: "/versions",
@@ -129,6 +135,7 @@ export interface FileRoutesByFullPath {
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
+  "/ui-spike-proto": typeof UiSpikeProtoRoute;
   "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
@@ -148,6 +155,7 @@ export interface FileRoutesByTo {
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
+  "/ui-spike-proto": typeof UiSpikeProtoRoute;
   "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
@@ -168,6 +176,7 @@ export interface FileRoutesById {
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
+  "/ui-spike-proto": typeof UiSpikeProtoRoute;
   "/versions": typeof VersionsRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
 }
@@ -189,6 +198,7 @@ export interface FileRouteTypes {
     | "/rooms"
     | "/settings"
     | "/takeoffs"
+    | "/ui-spike-proto"
     | "/versions"
     | "/design-system/revit";
   fileRoutesByTo: FileRoutesByTo;
@@ -208,6 +218,7 @@ export interface FileRouteTypes {
     | "/rooms"
     | "/settings"
     | "/takeoffs"
+    | "/ui-spike-proto"
     | "/versions"
     | "/design-system/revit";
   id:
@@ -227,6 +238,7 @@ export interface FileRouteTypes {
     | "/rooms"
     | "/settings"
     | "/takeoffs"
+    | "/ui-spike-proto"
     | "/versions"
     | "/design-system_/revit";
   fileRoutesById: FileRoutesById;
@@ -247,6 +259,7 @@ export interface RootRouteChildren {
   RoomsRoute: typeof RoomsRoute;
   SettingsRoute: typeof SettingsRoute;
   TakeoffsRoute: typeof TakeoffsRoute;
+  UiSpikeProtoRoute: typeof UiSpikeProtoRoute;
   VersionsRoute: typeof VersionsRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
 }
@@ -358,6 +371,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof TakeoffsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/ui-spike-proto": {
+      id: "/ui-spike-proto";
+      path: "/ui-spike-proto";
+      fullPath: "/ui-spike-proto";
+      preLoaderRoute: typeof UiSpikeProtoRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/versions": {
       id: "/versions";
       path: "/versions";
@@ -391,6 +411,7 @@ const rootRouteChildren: RootRouteChildren = {
   RoomsRoute: RoomsRoute,
   SettingsRoute: SettingsRoute,
   TakeoffsRoute: TakeoffsRoute,
+  UiSpikeProtoRoute: UiSpikeProtoRoute,
   VersionsRoute: VersionsRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,
 };

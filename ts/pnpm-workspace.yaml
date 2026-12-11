@@ -50,6 +50,8 @@ catalog:
   "@lezer/highlight": ^1.2.5
   "@lezer/common": ^1.5.0
   drizzle-orm: 1.0.0-rc.6
+  "@ui-sdk/core": 0.1.0-beta.24
+  "@ui-sdk/react": 0.1.0-beta.24
 overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3

@@ -60,6 +60,9 @@ const routeSearch = (search: Record<string, unknown>): RootSearch => ({
 
 /** T3's own address space. Pe only ever draws here when no T3 server is in front of this host. */
 const isT3Path = (pathname: string) => pathname === "/_t3" || pathname.startsWith("/_t3/");
+/** Pages that draw alone, without the frame: One Find's overlay, and a protoui round that needs
+ *  the whole viewport to be judged (`-proto` routes are disposable; fixture-census tracks them). */
+const isBarePath = (pathname: string) => pathname === "/find" || pathname.endsWith("-proto");
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
@@ -106,7 +109,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 export function RootComponent() {
   useEffect(() => bindActionFeed(), []);
   const shell = useRouterState({ select: (state) => state.location.search.shell });
-  const find = useRouterState({ select: (state) => state.location.pathname === "/find" });
+  const find = useRouterState({ select: (state) => isBarePath(state.location.pathname) });
   const t3 = useRouterState({ select: (state) => isT3Path(state.location.pathname) });
   if (shell === "card") return <NoticeShell />;
   if (t3) return <T3Absent />;
@@ -158,7 +161,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   const bare = useRouterState({
     select: ({ location }) =>
       location.search.shell === "card" ||
-      location.pathname === "/find" ||
+      isBarePath(location.pathname) ||
       isT3Path(location.pathname),
   });
   return (

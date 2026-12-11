@@ -1,0 +1,268 @@
+/* Variant B: native popovers placed by CSS anchor positioning, entering through @starting-style
+   and leaving through transition-behavior: allow-discrete. No script positions anything. */
+.nat-pop {
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--artifact) 92%, transparent);
+  color: var(--ink);
+  backdrop-filter: var(--spike-blur);
+  box-shadow: var(--spike-pop-shadow);
+  inset: auto;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  margin-block-start: 6px;
+  transform-origin: top left;
+  opacity: 0;
+  scale: 0.96;
+  translate: 0 -4px;
+  transition:
+    opacity 140ms var(--spring),
+    scale 180ms var(--spring),
+    translate 180ms var(--spring),
+    display 180ms allow-discrete,
+    overlay 180ms allow-discrete;
+}
+.nat-pop:popover-open {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  @starting-style {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -4px;
+  }
+}
+.nat-pop-list {
+  padding: 0;
+  min-width: anchor-size(width);
+  max-height: 300px;
+  overflow: hidden;
+}
+.nat-pop-dialog {
+  width: 300px;
+}
+.nat-empty {
+  padding: 8px 10px;
+}
+.nat-plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nat-icon-btn {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--ink-mute);
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.nat-icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* anchors: one name per trigger, one popover per name */
+.nat-anchor-nat-pick {
+  anchor-name: --nat-pick;
+}
+.nat-pop-nat-pick {
+  position-anchor: --nat-pick;
+}
+.nat-anchor-cfg {
+  anchor-name: --nat-cfg;
+}
+.nat-pop-cfg {
+  position-anchor: --nat-cfg;
+}
+.nat-anchor-priority {
+  anchor-name: --nat-priority;
+}
+.nat-pop-priority {
+  position-anchor: --nat-priority;
+}
+.nat-anchor-write {
+  anchor-name: --nat-write;
+}
+.nat-pop-write {
+  position-anchor: --nat-write;
+  position-area: block-end span-inline-start;
+  transform-origin: top right;
+}
+.nat-anchor-nat-actions-menu {
+  anchor-name: --nat-actions-menu;
+}
+.nat-pop-nat-actions-menu {
+  position-anchor: --nat-actions-menu;
+}
+.nat-anchor-nat-actions-menu-assign {
+  anchor-name: --nat-actions-assign;
+}
+.nat-pop-nat-actions-menu-assign {
+  position-anchor: --nat-actions-assign;
+  position-area: inline-end span-block-end;
+  position-try-fallbacks:
+    flip-inline,
+    flip-block,
+    flip-inline flip-block;
+  margin: -4px 0 0 2px;
+  translate: -4px 0;
+}
+.nat-pop-nat-actions-menu-assign:popover-open {
+  translate: 0 0;
+  @starting-style {
+    translate: -4px 0;
+  }
+}
+
+/* menu */
+.nat-menu {
+  padding: 4px;
+  min-width: 190px;
+}
+.nat-menu-item {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  outline: none;
+  cursor: default;
+}
+.nat-menu-item:hover,
+.nat-menu-item:focus-visible {
+  background: var(--hover);
+}
+.nat-sub:has(> [popover]:popover-open) > .nat-menu-item {
+  background: var(--select);
+}
+
+/* drawer: a modal dialog that slides from the right; the backdrop blurs the page */
+.nat-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(380px, 92vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 16px 18px 18px;
+  border: 0;
+  overflow: auto;
+  background: var(--artifact);
+  color: var(--ink);
+  box-shadow: var(--spike-drawer-shadow);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+  transform-origin: right center;
+  translate: 100% 0;
+  scale: 0.985;
+  opacity: 0;
+  transition:
+    translate 320ms var(--spring),
+    scale 320ms var(--spring),
+    opacity 200ms var(--spring),
+    display 320ms allow-discrete,
+    overlay 320ms allow-discrete;
+}
+.nat-drawer[open] {
+  translate: 0 0;
+  scale: 1;
+  opacity: 1;
+  @starting-style {
+    translate: 100% 0;
+    scale: 0.985;
+    opacity: 0;
+  }
+}
+.nat-drawer::backdrop {
+  background: var(--scrim);
+  backdrop-filter: var(--spike-blur);
+  opacity: 0;
+  transition:
+    opacity 260ms var(--spring),
+    display 320ms allow-discrete,
+    overlay 320ms allow-discrete;
+}
+.nat-drawer[open]::backdrop {
+  opacity: 1;
+  @starting-style {
+    opacity: 0;
+  }
+}
+.nat-drawer-foot {
+  margin-top: 18px;
+}
+
+/* slider */
+.nat-slider {
+  padding: 8px 0;
+}
+.nat-slider-track {
+  position: relative;
+  height: 20px;
+  touch-action: none;
+}
+.nat-slider-track::before {
+  content: "";
+  position: absolute;
+  inset: 8px 0;
+  border-radius: 2px;
+  background: var(--line-2);
+  box-shadow: var(--shadow-well);
+}
+.nat-slider-fill {
+  position: absolute;
+  top: 8px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--commit);
+}
+.nat-slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: var(--page);
+  box-shadow:
+    0 0 0 1px var(--ink-2),
+    inset 0 1px 0 var(--lift),
+    0 2px 4px -1px var(--cast-near);
+  transition:
+    scale 120ms var(--spring),
+    box-shadow 120ms var(--spring);
+}
+.nat-slider-thumb:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.nat-slider-thumb[data-dragging] {
+  scale: 1.15;
+  box-shadow:
+    0 0 0 1px var(--ink),
+    inset 0 1px 0 var(--lift),
+    0 6px 12px -4px var(--cast-far);
+}
+
+/* reorder: siblings slide through `translate` while the lifted rule follows the pointer */
+.nat-rule[data-lifted] {
+  position: relative;
+  transition:
+    box-shadow 160ms var(--spring),
+    scale 160ms var(--spring);
+}

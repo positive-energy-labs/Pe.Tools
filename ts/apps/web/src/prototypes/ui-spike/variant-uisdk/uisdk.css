@@ -1,0 +1,174 @@
+/* Variant A: UI SDK parts styled from their data-* state. Popups enter and exit through
+   data-starting-style / data-ending-style, scaling from --transform-origin. */
+.uisdk-pop {
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--artifact) 92%, transparent);
+  color: var(--ink);
+  backdrop-filter: var(--spike-blur);
+  box-shadow: var(--spike-pop-shadow);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 140ms var(--spring),
+    scale 180ms var(--spring),
+    translate 180ms var(--spring);
+}
+.uisdk-pop[data-starting-style],
+.uisdk-pop[data-ending-style] {
+  opacity: 0;
+  scale: 0.96;
+}
+.uisdk-pop[data-side="bottom"][data-starting-style],
+.uisdk-pop[data-side="bottom"][data-ending-style] {
+  translate: 0 -4px;
+}
+.uisdk-pop[data-side="top"][data-starting-style],
+.uisdk-pop[data-side="top"][data-ending-style] {
+  translate: 0 4px;
+}
+.uisdk-pop-list {
+  padding: 0;
+  min-width: var(--anchor-width, 200px);
+  max-height: min(var(--available-height, 300px), 300px);
+  overflow: hidden;
+}
+.uisdk-pop-dialog {
+  width: 300px;
+}
+.uisdk-empty {
+  padding: 8px 10px;
+}
+.uisdk-combo-field {
+  gap: 2px;
+}
+.uisdk-icon-btn {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--ink-mute);
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.uisdk-icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* menu */
+.uisdk-menu {
+  padding: 4px;
+  min-width: 190px;
+}
+.uisdk-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  outline: none;
+  cursor: default;
+}
+.uisdk-menu-item[data-highlighted] {
+  background: var(--hover);
+}
+.uisdk-menu-item[data-open] {
+  background: var(--select);
+}
+.uisdk-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+/* drawer: the SDK drives translate and backdrop opacity; we draw depth, blur and corners */
+.uisdk-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  backdrop-filter: var(--spike-blur);
+}
+.uisdk-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(380px, 92vw);
+  padding: 16px 18px 18px;
+  overflow: auto;
+  background: var(--artifact);
+  color: var(--ink);
+  box-shadow: var(--spike-drawer-shadow);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+  /* Depth as it travels: a touch of scale on entry and exit, the slide itself is the SDK's. */
+  transform-origin: right center;
+  transition: scale 260ms var(--spring);
+}
+.uisdk-drawer[data-starting-style],
+.uisdk-drawer[data-ending-style] {
+  scale: 0.985;
+}
+.uisdk-drawer-foot {
+  margin-top: 18px;
+}
+
+/* slider */
+.uisdk-slider {
+  display: block;
+  padding: 8px 0;
+}
+.uisdk-slider-control {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+}
+.uisdk-slider-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-2);
+  box-shadow: var(--shadow-well);
+}
+.uisdk-slider-indicator {
+  position: absolute;
+  inset-block: 0;
+  background: var(--commit);
+  border-radius: 2px;
+}
+.uisdk-slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: var(--page);
+  box-shadow:
+    0 0 0 1px var(--ink-2),
+    inset 0 1px 0 var(--lift),
+    0 2px 4px -1px var(--cast-near);
+  transition:
+    scale 120ms var(--spring),
+    box-shadow 120ms var(--spring);
+}
+.uisdk-slider-thumb:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.uisdk-slider-thumb[data-dragging] {
+  scale: 1.15;
+  box-shadow:
+    0 0 0 1px var(--ink),
+    inset 0 1px 0 var(--lift),
+    0 6px 12px -4px var(--cast-far);
+}
+
+/* reorder: the SDK writes --drag-x/--drag-y so the lifted rule stays under the pointer */
+.uisdk-rule[data-dragging] {
+  position: relative;
+  translate: var(--drag-x, 0) var(--drag-y, 0);
+}
