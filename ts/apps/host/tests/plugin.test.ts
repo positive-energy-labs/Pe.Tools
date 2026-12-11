@@ -99,6 +99,9 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/pe/../api/auth/session",
     "/pe/%2e%2e/api/auth/session",
     "/pe/%2E%2E%2Fapi/auth/session",
+    // Encoded slashes never ride Pe: admission and routing would see different segments.
+    "/pe/plugins/pod%2Fx",
+    "/pe/plugins/pod%5cx",
     "/pe\\..\\api/auth/session",
     "/work/../../_t3/pair",
   ]) {

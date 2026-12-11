@@ -570,7 +570,7 @@ test("HTTP authored writes enforce short local revision checks", async () => {
   expect(await absent.json()).toMatchObject({ route: "test-route", revision: 0, doc: {} });
   const unknown = await asHuman(app)(new Request(`http://local/pe/route-state/nope?${queryA}`));
   expect(unknown.status).toBe(404);
-  expect(await unknown.json()).toEqual({ error: "unknown route 'nope'" });
+  expect(await unknown.json()).toMatchObject({ error: { message: "unknown route 'nope'" } });
 
   const post = (path: string, body: unknown, as: Caller = human) =>
     actAs(as, () =>
@@ -603,13 +603,24 @@ test("HTTP authored writes enforce short local revision checks", async () => {
   );
   expect(stringPath.status).toBe(400);
   expect(await stringPath.json()).toMatchObject({
-    ok: false,
-    kind: "error",
-    error: 'invalid body at patches[0].path: must be a segment array, e.g. ["scope","edit"]',
+    error: {
+      code: "route.input",
+      message: 'must be a segment array, e.g. ["scope","edit"]',
+      details: expect.arrayContaining([
+        expect.objectContaining({ path: ["body", "patches", 0, "path"] }),
+      ]),
+    },
   });
   expect(
     await (await post("/pe/route-state/test-route/apply", { patches: [] }, pea())).json(),
-  ).toMatchObject({ error: expect.stringMatching(/^invalid body at expectedRevision: /) });
+  ).toMatchObject({
+    error: {
+      code: "route.input",
+      details: expect.arrayContaining([
+        expect.objectContaining({ path: ["body", "expectedRevision"] }),
+      ]),
+    },
+  });
   const edit = {
     patches: [{ path: ["count"], value: 1 }],
     expectedRevision: 1,

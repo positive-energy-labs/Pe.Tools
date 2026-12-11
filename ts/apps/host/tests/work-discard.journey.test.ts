@@ -84,7 +84,7 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
     });
     const failed = await io.fetch(request("GET"));
     expect(failed.status).toBe(403);
-    expect(await failed.json()).toMatchObject({ error: "disk access denied" });
+    expect(await failed.json()).toMatchObject({ error: { message: "disk access denied" } });
     expect(stored()).toMatchObject({ revision: 1, doc: { note: "First edit" } });
   } finally {
     await rm(dir, { recursive: true, force: true });
