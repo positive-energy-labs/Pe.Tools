@@ -732,16 +732,26 @@ def doctor(as_json=False):
 
 
 def setup():
-    def run(*args, cwd=ROOT, env=None):
-        print(f"Setup: {' '.join(args[:4])}", flush=True)
-        return run_command(*args, cwd=cwd, env=env)
-
     for wired in clone_wiring(fix=True):
         if wired.state != "ok":
             print(f"Setup: {wired.check}: {wired.detail}", flush=True)
 
     ensure_hook_modes(ROOT)
     hide_artifacts_from_search(ROOT)
+
+    if os.name == "nt":
+        return setup_dependencies()
+    reservation = ROOT / ".agents" / "skills" / "execute" / "reservation.py"
+    os.execv(sys.executable, [
+        sys.executable, str(reservation), "run", "setup", "--",
+        sys.executable, str(Path(__file__).resolve()), "setup", "--dependencies",
+    ])
+
+
+def setup_dependencies():
+    def run(*args, cwd=ROOT, env=None):
+        print(f"Setup: {' '.join(args[:4])}", flush=True)
+        return run_command(*args, cwd=cwd, env=env)
 
     failed = run(*WORKSPACE_INSTALL, cwd=ROOT / "ts")
     if BROWSER.is_dir() and not chromium_launches():
@@ -798,14 +808,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("doctor").add_argument("--json", action="store_true", help="emit doctor results as JSON")
-    actions.add_parser("setup")
+    setup_parser = actions.add_parser("setup")
+    setup_parser.add_argument("--dependencies", action="store_true", help=argparse.SUPPRESS)
     sdk_source = actions.add_parser("with-sdk-source", help="run a command with the pinned SDK's NuGet source")
     sdk_source.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.action == "doctor":
         return doctor(args.json)
     if args.action == "setup":
-        return setup()
+        return setup_dependencies() if args.dependencies else setup()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         sdk_source.error("a command is required")
