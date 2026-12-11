@@ -112,7 +112,7 @@ function RoomsScreen({
 
   const core = useHostRead<RoomsCoreData>(
     declared.core,
-    target || fixture ? { view, rooms: roomSubject.ids } : null,
+    target || fixture ? declared.core.args({ view, room: roomSubject.value }) : null,
     {
       target,
       fixture,

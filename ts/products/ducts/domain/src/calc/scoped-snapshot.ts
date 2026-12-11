@@ -4,6 +4,7 @@
  * bridge's 16 MiB frame on cloud Chadds (2026-10-29). An `ids` read is raw (no groups, flows or
  * issues), so every element joins one `sheet` group: the picture and namer draw by group.
  */
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { DuctSnapshot } from "../types.ts";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 
@@ -59,6 +60,6 @@ export function calcSnapshot(raw: DuctSnapshot): DuctSnapshot {
 }
 
 /** Bounded ids reads have no roster identity; display labels cannot scope an owner link. */
-export function calcSystems(snapshot: DuctSnapshot): string[] {
+export function calcSystems(snapshot: Immutable<Pick<DuctSnapshot, "systems">>): string[] {
   return snapshot.systems.map((system) => system.name);
 }

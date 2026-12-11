@@ -2,23 +2,16 @@ import { routeAddress, subjectCode } from "@pe/host-contracts/agent";
 import { NO_SHARED_ROOT } from "@pe/host-contracts/agent/setting-owners";
 import type { EnumChoice, SheetSlot } from "@pe/host-contracts/agent/slots";
 import { ENGINE_DEFAULT_NO_SHARED_ROOT } from "@pe/ducts-contract/product";
-import {
-  createFansCalcSlot,
-  snapshotOf,
-  type FanCellDraws,
-  type FansSlotRead,
-} from "@pe/fans-contract/slots";
+import { snapshotOf, type FanCellDraws, type FansSlotRead } from "@pe/fans-contract/slots";
+import { createFansDomainSlot } from "@pe/fans-domain/slots";
 import { fanWriteCells } from "@pe/ducts-domain/staged";
-import { suggestKind, suggestRole } from "@pe/ducts-domain/roster";
-import { receiptDrift } from "@pe/ducts-domain/calc/inputs";
 import { calcSystems } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { elementLabeler } from "@pe/ducts-domain/element-label";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 export type { FanCellDraws };
 
 const scopeChoices = (read: FansSlotRead): readonly EnumChoice[] => {
-  const snapshot = snapshotOf(read) as DuctSnapshot | null;
+  const snapshot = snapshotOf(read);
   const fan = read?.open?.overview.fan,
     standing = read?.fansWork.writeIntent.edit?.value?.walk;
   const mine = (walk: { unitId: number; portIndex: number }) =>
@@ -48,16 +41,8 @@ const scopeChoices = (read: FansSlotRead): readonly EnumChoice[] => {
   ];
 };
 
-const baseSlot = createFansCalcSlot({
-  receiptDrift: (snapshot, segment, id) =>
-    receiptDrift(snapshot as unknown as DuctSnapshot, segment, id),
-  suggestRole: (node) =>
-    suggestRole(
-      node as unknown as DuctSnapshot["nodes"][number],
-      suggestKind(node as unknown as DuctSnapshot["nodes"][number]).kind,
-    ),
-  rowLabel: (snapshot, id, word) =>
-    `${elementLabeler(snapshot as unknown as DuctSnapshot)(id)} · ${word}`,
+const baseSlot = createFansDomainSlot({
+  rowLabel: (snapshot, id, word) => `${elementLabeler(snapshot)(id)} · ${word}`,
 });
 
 export const fansCalc = {
@@ -66,7 +51,7 @@ export const fansCalc = {
   from: (read: FansSlotRead, search) => {
     if (read?.ductSystemsRevision == null) return null;
     const firm = read.calcView.firm;
-    const snapshot = snapshotOf(read) as DuctSnapshot | null;
+    const snapshot = snapshotOf(read);
     const systems = snapshot ? calcSystems(snapshot) : [];
     return {
       says: `Priced with the /ducts design, Work r${read.ductSystemsRevision}${

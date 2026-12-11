@@ -653,6 +653,33 @@ class J3DisplayAndStoreTests(unittest.TestCase):
                 self.j3.require_store(store, "fix")
 
 
+class FindVpTest(unittest.TestCase):
+    def test_prefers_windows_vp_cmd_in_node_modules(self):
+        with tempfile.TemporaryDirectory() as td:
+            checkout = Path(td)
+            vp_cmd = checkout / "ts" / "node_modules" / ".bin" / "vp.cmd"
+            touch(vp_cmd)
+            with patch.object(a.os, "name", "nt"), patch.object(a.shutil, "which", return_value="/global/vp"):
+                self.assertEqual(a.find_vp(checkout), str(vp_cmd))
+
+    def test_prefers_posix_vp_in_node_modules(self):
+        with tempfile.TemporaryDirectory() as td:
+            checkout = Path(td)
+            vp_bin = checkout / "ts" / "node_modules" / ".bin" / "vp"
+            touch(vp_bin)
+            vp_bin.chmod(0o755)
+            with patch.object(a.os, "name", "posix"):
+                self.assertEqual(a.find_vp(checkout), str(vp_bin))
+
+    def test_falls_back_to_path_then_literal(self):
+        with tempfile.TemporaryDirectory() as td:
+            checkout = Path(td)
+            with patch.object(a.shutil, "which", return_value="/usr/local/bin/vp"):
+                self.assertEqual(a.find_vp(checkout), "/usr/local/bin/vp")
+            with patch.object(a.shutil, "which", return_value=None):
+                self.assertEqual(a.find_vp(checkout), "vp")
+
+
 class Acquired(Exception):
     pass
 

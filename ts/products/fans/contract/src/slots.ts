@@ -21,12 +21,14 @@ export type FansSlotSnapshot = Exclude<
 >;
 export type FansSlotDriftSegment = "equipmentFlows" | "flows" | "terminalDrops";
 
+export type ReceiptDriftResult = { readonly drift: boolean; readonly note?: string };
+
 export interface FansSlotHelpers {
   readonly receiptDrift?: (
     snapshot: FansSlotSnapshot,
     segment: FansSlotDriftSegment,
     id: number,
-  ) => string | null;
+  ) => ReceiptDriftResult | null;
   readonly suggestRole?: (node: FansSlotSnapshot["nodes"][number]) => "fan" | "passive";
   readonly rowLabel?: (snapshot: FansSlotSnapshot, id: number, word: string) => string;
 }
@@ -133,9 +135,14 @@ export function createFansCalcSlot(helpers: FansSlotHelpers = {}): SheetSlot {
     const snapshot = snapshotOf(read),
       id = idOf(read, row),
       base = layer(resolved, wrap, read);
-    const note =
+    const receipt =
       snapshot && id != null ? (helpers.receiptDrift?.(snapshot, segment, id) ?? null) : null;
-    return note ? { ...(base ?? { value: null }), note, drift: true } : base;
+    if (!receipt) return base;
+    return {
+      ...(base ?? { value: null }),
+      drift: receipt.drift,
+      ...(receipt.note ? { note: receipt.note } : {}),
+    };
   };
 
   return {
