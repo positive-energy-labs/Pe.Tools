@@ -22,7 +22,13 @@ and returns its exit code.
 Use machine.py run for reservations, and the sdk and call verbs for guarded dispatch.
 SDK launches that may use Revit 2026 reserve the shared desktop until teardown verifies the stop.
 --wait-admission re-reads the machine every 30 s until it admits or the minutes run out, so a
-drive starts when memory frees. Teardown stops only the sessions and host it already owns.
+drive starts when memory frees.
+On a host without windows-desk, setup prints the admission reading's one `NEEDS {...}` line
+unchanged and exits 5 before it creates a run or acquires anything. That request replays only
+`machine.py admit <kind> --json` at its ref: a remote preflight that reads whether a windows-desk
+host could admit the drive now. It reserves nothing and does not run setup, copy models, name
+the run, or carry these arguments; after it the caller still owns `acceptance.py setup <run> ...`
+on that host. Teardown stops only the sessions and host it already owns.
 It prints and writes ev/teardown.json with observed stops, surviving recorded PIDs and
 listeners, checkout status, and private home existence after cleanup. Owned browser receipts
 in the isolated home supply PIDs and ports. A browser started outside that home can be
@@ -45,7 +51,9 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = Path(".artifacts/revit/detached/MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt")
 DEV_REVIT_YEAR = "2026"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
-LOCAL = Path(os.environ["LOCALAPPDATA"]) / "Positive Energy" / "Pe.Tools"
+# The product's OS-user root (host-contracts osUserProductRoot): LOCALAPPDATA, else ~/AppData/Local.
+# Read without indexing so a host without LOCALAPPDATA can still import this and answer NEEDS.
+LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Positive Energy" / "Pe.Tools"
 
 
 def run_dir(run: str) -> Path:
@@ -631,6 +639,22 @@ def require_setup_admission(kind: str, wait_minutes: float = 0) -> None:
         time.sleep(30)
 
 
+def needs_request(reading: subprocess.CompletedProcess) -> str | None:
+    """The child's one `NEEDS {...}` stdout line when it exited 5 with a well-formed request, else None."""
+    if reading.returncode != 5:
+        return None
+    lines = [line for line in reading.stdout.splitlines() if line.startswith("NEEDS ")]
+    if len(lines) != 1:
+        return None
+    try:
+        request = json.loads(lines[0][len("NEEDS "):])
+    except ValueError:
+        return None
+    well_formed = (isinstance(request, dict) and isinstance(request.get("capability"), str)
+                   and isinstance(request.get("ref"), str) and isinstance(request.get("argv"), list))
+    return lines[0] if well_formed else None
+
+
 def admission_refusal(kind: str) -> str | None:
     try:
         reading = subprocess.run(
@@ -638,8 +662,17 @@ def admission_refusal(kind: str) -> str | None:
              "admit", kind, "--json"],
             capture_output=True, text=True, timeout=8,
         )
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"HOLD setup: machine admission failed: {error}"
+    # A missing capability is not a wait: forward the request byte-for-byte and stop (see the docstring).
+    request = needs_request(reading)
+    if request is not None:
+        print(reading.stderr, end="", file=sys.stderr, flush=True)
+        print(request, flush=True)
+        raise SystemExit(5)
+    try:
         verdict = json.loads(reading.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except ValueError as error:
         return f"HOLD setup: machine admission failed: {error}"
     if (reading.returncode != 0 or not isinstance(verdict, dict)
             or verdict.get("verdict") != "ADMIT" or verdict.get("kind") != kind

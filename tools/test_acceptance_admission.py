@@ -1,11 +1,14 @@
 """Deterministic setup boundary tests. No discovery, copies or native processes may escape."""
+import io
 import json
 import ctypes
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -161,12 +164,54 @@ class AdmissionTests(unittest.TestCase):
             sdk.assert_called_once_with("guard", "guide", ["session", "--help"])
             command.assert_not_called()
 
+    def test_imports_without_localappdata(self):
+        env = {k: v for k, v in os.environ.items() if k != "LOCALAPPDATA"}
+        probe = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import acceptance; print(acceptance.LOCAL)"
+        result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(result.stdout.strip()), Path.home() / "AppData" / "Local" / "Positive Energy" / "Pe.Tools")
+
+    def test_needs_exit_5_passes_through_unchanged_before_acquisition(self):
+        line = ('NEEDS {"capability": "windows-desk", "ref": "deadbeef", '
+                '"argv": ["python", ".agents/skills/execute/machine.py", "admit", "revit-drive", "--json"]}')
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            barriers(stack)
+            stack.enter_context(patch.object(a, "run_dir", return_value=Path(directory)))
+            sleep = stack.enter_context(patch.object(a.time, "sleep"))
+            command = stack.enter_context(patch.object(
+                a.subprocess, "run", return_value=subprocess.CompletedProcess([], 5, line + "\n", "NEEDS carries HEAD only\n")))
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                a.main(["setup", "guard", "--wait-admission", "5"])
+            self.assertEqual(stop.exception.code, 5)
+            self.assertEqual(out.getvalue(), line + "\n")  # byte-for-byte, nothing else on stdout
+            self.assertIn("NEEDS carries HEAD only", err.getvalue())
+            self.assertEqual((command.call_count, sleep.call_count), (1, 0))  # no HOLD retry loop
+
+    def test_malformed_exit_5_stays_a_hold(self):
+        for bad in ("", "not needs", "NEEDS {broken}", "NEEDS []", 'NEEDS {"capability": "linux"}',
+                    'NEEDS {"capability": "a", "ref": "r", "argv": []}\nNEEDS {"capability": "b", "ref": "r", "argv": []}'):
+            with self.subTest(bad=bad), ExitStack() as stack:
+                barriers(stack)
+                stack.enter_context(patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 5, bad, "")))
+                with self.assertRaises(SystemExit) as stop:
+                    a.setup("guard", [])
+                self.assertIsInstance(stop.exception.code, str)
+                self.assertIn("HOLD", stop.exception.code)
+
+    def test_docstring_states_what_a_dispatched_needs_promises(self):
+        self.assertIn("remote preflight", a.__doc__)
+        self.assertIn("does not run setup", a.__doc__)
+
     def test_outer_shell_pipeline_cannot_bypass_internal_hold(self):
-        script = str(Path(__file__).resolve()).replace("'", "''")
-        python = sys.executable.replace("'", "''")
-        result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-            f"& '{python}' '{script}' --hold-probe | Select-Object -First 1; exit 0"],
-            capture_output=True, text=True, timeout=10)
+        if sys.platform == "win32":
+            script = str(Path(__file__).resolve()).replace("'", "''")
+            python = sys.executable.replace("'", "''")
+            command = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                       f"& '{python}' '{script}' --hold-probe | Select-Object -First 1; exit 0"]
+        else:
+            command = ["sh", "-c", f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} --hold-probe | head -n 1; exit 0"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0)  # shell exit status deliberately hides the setup refusal
         self.assertIn("HOLD", result.stderr)
         self.assertNotIn("ACQUISITION", result.stdout + result.stderr)
