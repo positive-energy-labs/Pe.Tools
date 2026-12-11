@@ -33,7 +33,7 @@ export const Route = createFileRoute("/fans")({
   component: FansRoute,
 });
 
-export function FansRoute() {
+function FansRoute() {
   return (
     <WorkRoute
       route="fans"
@@ -131,10 +131,6 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
           fansWork: { value: hvac.work.doc as never },
         },
       }),
-    onDone: () => {
-      calc.refresh();
-      rosterRead.refresh();
-    },
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
   const attention = useDuctAttention(calc.data?.calcSnapshot, selected);
@@ -142,6 +138,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
   const onEdit = (edits: FansCalcEdits, history?: unknown) =>
     hvac.patchWork(fanEditPatches(edits), history);
 
+  // Each body draws once its first read answers, so arriving data moves nothing.
   return {
     ...displayed,
     status: hvac.statusOf(calc, "Loading Fans…"),
@@ -169,22 +166,19 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                 scroll="auto"
                 busy={rosterRead.status === "loading"}
               >
-                {/* The body draws once its first read answers, so arriving data moves nothing. */}
-                {rosterReading.state === "reading" ? null : (
-                  <>
-                    <RosterBody
-                      roster={rosterReading}
-                      calc={calcReading}
-                      target={target}
-                      fan={fanSubject.value}
-                      rosterSearch={page.rosterSearch}
-                      rosterSort={page.rosterSort}
-                      onQuery={(nextSearch, nextSort) =>
-                        void patch({ rosterSearch: nextSearch, rosterSort: nextSort })
-                      }
-                      onSelect={onSelect}
-                    />
-                  </>
+                {rosterReading.state !== "reading" && (
+                  <RosterBody
+                    roster={rosterReading}
+                    calc={calcReading}
+                    target={target}
+                    fan={fanSubject.value}
+                    rosterSearch={page.rosterSearch}
+                    rosterSort={page.rosterSort}
+                    onQuery={(nextSearch, nextSort) =>
+                      void patch({ rosterSearch: nextSearch, rosterSort: nextSort })
+                    }
+                    onSelect={onSelect}
+                  />
                 )}
               </Pane>
             }
@@ -196,19 +190,16 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                 scroll="auto"
                 busy={calc.status === "loading"}
               >
-                {/* The body draws once its first read answers, so arriving data moves nothing. */}
-                {calcReading.state === "reading" ? null : (
-                  <>
-                    <Sheet
-                      slot={fansCalc}
-                      work={hvac.work}
-                      read={calc.data}
-                      rows={fanSubject.ids}
-                      search={search}
-                      readOnly={hvac.readOnly}
-                      onWorkOutcome={hvac.onWorkOutcome}
-                    />
-                  </>
+                {calcReading.state !== "reading" && (
+                  <Sheet
+                    slot={fansCalc}
+                    work={hvac.work}
+                    read={calc.data}
+                    rows={fanSubject.ids}
+                    search={search}
+                    readOnly={hvac.readOnly}
+                    onWorkOutcome={hvac.onWorkOutcome}
+                  />
                 )}
               </Pane>
             }
@@ -221,32 +212,30 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
             sized={{ side: "start", px: 360 }}
             startSide={{ floor: 200 }}
             start={
-              calcReading.state === "reading" ? null : (
-                <>
-                  <Suspense fallback={<Loading what="loading 3D fan scene" />}>
-                    <FanPicture
-                      calc={calcReading}
-                      target={target}
-                      fan={fanSubject.value}
-                      pose={pose.page}
-                      onPose={pose.setPage}
-                      selected={selected}
-                      onSelect={onSelect}
-                      picture={(parts) => (
-                        <ModelPictureView
-                          doc={documentKey}
-                          name="Fans"
-                          page={pose.page}
-                          onPage={pose.setPage}
-                          parts={parts}
-                          compareDigests
-                          evaluation={calc.evaluation ?? ""}
-                          current={calc.status === "ready"}
-                        />
-                      )}
-                    />
-                  </Suspense>
-                </>
+              calcReading.state !== "reading" && (
+                <Suspense fallback={<Loading what="loading 3D fan scene" />}>
+                  <FanPicture
+                    calc={calcReading}
+                    target={target}
+                    fan={fanSubject.value}
+                    pose={pose.page}
+                    onPose={pose.setPage}
+                    selected={selected}
+                    onSelect={onSelect}
+                    picture={(parts) => (
+                      <ModelPictureView
+                        doc={documentKey}
+                        name="Fans"
+                        page={pose.page}
+                        onPage={pose.setPage}
+                        parts={parts}
+                        compareDigests
+                        evaluation={calc.evaluation ?? ""}
+                        current={calc.status === "ready"}
+                      />
+                    )}
+                  />
+                </Suspense>
               )
             }
             end={
@@ -257,17 +246,14 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                 scroll="auto"
                 busy={calc.status === "loading"}
               >
-                {/* The body draws once its first read answers, so arriving data moves nothing. */}
-                {calcReading.state === "reading" ? null : (
-                  <>
-                    <LedgerBody
-                      calc={calcReading}
-                      target={target}
-                      selected={selected}
-                      onSelect={onSelect}
-                      onEdit={onEdit}
-                    />
-                  </>
+                {calcReading.state !== "reading" && (
+                  <LedgerBody
+                    calc={calcReading}
+                    target={target}
+                    selected={selected}
+                    onSelect={onSelect}
+                    onEdit={onEdit}
+                  />
                 )}
               </Pane>
             }

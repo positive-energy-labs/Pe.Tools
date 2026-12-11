@@ -84,10 +84,10 @@ Estimate: crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts 2
 | `w2-host-file-work-and-settings-cutover` | `ts/packages/host-internal/src/sqlite/{pe-db.schema.ts,pe-db-work.ts,retained.ts}`, `ts/apps/host/src/{route-workspace.ts,settings.ts,tiered-settings.ts,work-receipt-feed.ts,schedule-actions.ts,action-journal.ts,reads/work-timeline.ts,pe-routes.ts}` | Unified file-scoped Work for Settings + Pods with atomic temp→SQLite→rename; `host`/`workspace` bindings deleted; orphaned rows cleaned via ADR 0065. |
 | `w2-product-slots-to-contracts` | `ts/products/{fans,duct-systems,rooms}/contract/src/**` | Pure slot declarations live in product contracts; Host reads project `StateCell[]` from Place `rows` args. |
 
-### Wave 3 — Radical Web Floor Collapse (`work/`, `frame/`, `@pe/ui/grid`, Single-Owner Place) (Pending)
+### Wave 3 — Radical Web Floor Collapse (`work/`, `frame/`, `@pe/ui/grid`, Single-Owner Place) (Closed)
 
 Wave: 3 crusade/work-seam-revit-proof-20261211-w3-web-stateless-feed-and-hooks crusade/work-seam-revit-proof-20261211-w3-web-active-work-route-and-place crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-cutover
-Wave-Status: 3 ACTIVE
+Wave-Status: 3 CLOSED
 Estimate: crusade/work-seam-revit-proof-20261211-w3-web-stateless-feed-and-hooks 2.5h 300L -
 Estimate: crusade/work-seam-revit-proof-20261211-w3-web-active-work-route-and-place 2.5h 300L -
 Estimate: crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-cutover 2.0h 220L 0
@@ -98,9 +98,10 @@ Estimate: crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-
 | `w3-web-active-work-route-and-place` | `ts/apps/web/src/work/{work-route.tsx,search-params.ts}`, `ts/apps/web/src/frame/{navigation.tsx,line-scope.tsx}`, `ts/packages/web-kernel/src/revit/{observation.tsx,element-target.ts,element-menu.tsx}` | `route-work.tsx`, `subject-param.ts`, `PaneScope` deleted; URL holds `?place=<id>` + window keys; `ranOn` observation fence threaded. |
 | `w3-web-sheet-and-families-grid-cutover` | `ts/apps/web/src/work/{sheet.tsx,sheet-model.ts}`, `ts/products/families/web/src/pivot-grid.tsx` | Host-computed `StateCell[]` renders on `@pe/ui/grid` with distinct `human`/`pea` badges and `modelDrift` alarm; ADR 0070 decision 2 closed. |
 
-### Wave 4 — Route Cutovers, Product Boundary Cleanup & Minimal `pe.js` (Pending)
+### Wave 4 — Route Cutovers, Product Boundary Cleanup & Minimal `pe.js` (Active)
 
 Wave: 4 crusade/work-seam-revit-proof-20261211-w4-routes-fans-ducts-settings crusade/work-seam-revit-proof-20261211-w4-routes-families-pods-root crusade/work-seam-revit-proof-20261211-w4-routes-rooms-takeoffs-packages crusade/work-seam-revit-proof-20261211-w4-ducts-boundary-and-pe-js
+Wave-Status: 4 ACTIVE
 Estimate: crusade/work-seam-revit-proof-20261211-w4-routes-fans-ducts-settings 1.5h 180L -
 Estimate: crusade/work-seam-revit-proof-20261211-w4-routes-families-pods-root 1.5h 180L -
 Estimate: crusade/work-seam-revit-proof-20261211-w4-routes-rooms-takeoffs-packages 1.5h 180L 0
