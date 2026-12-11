@@ -360,16 +360,282 @@ describe("P38 & P40: IME composition guard, no-op commits, blur-commit, and inli
 });
 
 describe("P39: selected cells preserve drift, refused, and Pea-staged alarm indicators", () => {
-  it("layers selection wash and composes box-shadows without clobbering drift or refused rings", () => {
-    const css = readFileSync(join(import.meta.dirname, "..", "src", "grid", "grid.css"), "utf8");
-    // Selection uses a layered background-image wash rather than overwriting semantic background-color.
-    expect(css).toMatch(/\.pe-grid-cell\[data-grid-selected\]\s*\{[^}]*background-image:/s);
-    expect(css).not.toMatch(/\.pe-grid-cell\[data-grid-selected\]\s*\{[^}]*background-color:/s);
-    // Drift, refused, and selection edges compose via box-shadow custom properties.
-    expect(css).toContain("--pe-grid-shadow-drift");
-    expect(css).toContain("--pe-grid-shadow-refused");
-    expect(css).toContain("--pe-grid-shadow-edge-top");
-    expect(css).toContain("--pe-grid-shadow-edge-left");
+  const uncomment = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = (text: string) =>
+    [...uncomment(text).matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+      sel: sel!.trim(),
+      body: body!,
+    }));
+  const src = join(import.meta.dirname, "..", "src");
+  const gridCss = readFileSync(join(src, "grid", "grid.css"), "utf8");
+  const groundCss = readFileSync(join(src, "ground", "ground.css"), "utf8");
+
+  it("leaves a cell's box-shadow and background-image to ground, so damage paints over the selection wash", () => {
+    // Ground draws the alarm as inset box-shadow layers (ring, glow, fill) and selection as a
+    // background-image wash; inset shadows paint above any background, so damage always shows.
+    const ground = (sel: string) => blocks(groundCss).find((b) => b.sel === sel)?.body ?? "";
+    expect(ground("[data-damage]")).toMatch(/box-shadow:\s*inset/);
+    expect(
+      ground(':is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"])'),
+    ).toMatch(/background-image:/);
+
+    // No grid rule on the cell itself competes for those two properties.
+    const cellRules = blocks(gridCss).filter(
+      (b) => /\.pe-grid-cell\b/.test(b.sel) && !/::before|>\s*label/.test(b.sel),
+    );
+    expect(cellRules.length).toBeGreaterThan(0);
+    for (const { sel, body } of cellRules)
+      expect(body, sel).not.toMatch(/box-shadow|background(-image|-color)?\s*:/);
+
+    // The range perimeter is a transparent ::before frame that takes no pointer and paints no fill.
+    const frame = blocks(gridCss).find((b) => b.sel === ".pe-grid-cell[data-grid-edge]::before");
+    expect(frame?.body).toMatch(/pointer-events:\s*none/);
+    expect(frame?.body).not.toMatch(/background/);
+
+    // Token discipline: no private colour mixes, colour/shadow/layer variables or literal colours.
+    const text = uncomment(gridCss);
+    expect(text).not.toMatch(/color-mix|--pe-grid-|#[0-9a-f]{3,8}\b|rgba?\(|z-index:\s*var/i);
+    for (const { body } of blocks(gridCss).filter((b) => /box-shadow/.test(b.body)))
+      expect(body).toMatch(/box-shadow:\s*var\(--shadow-[a-z]+\);/);
+  });
+
+  it("a selected range over drifted and Pea-staged cells, and a refused cell, keep every marker", () => {
+    const rows = makeRows(5);
+    rows[0] = {
+      ...rows[0]!,
+      values: {
+        ...rows[0]!.values,
+        c2: { value: "420", stagedBy: "pea", drift: { revitValue: "380" } },
+      },
+    };
+    const props = {
+      columns: COLS,
+      rows,
+      getRowId: (r: TestRow) => r.id,
+      getCell: (r: TestRow, c: GridColumn<TestRow>) => r.values[c.key]!,
+    };
+    const { rerender } = render(<Grid {...props} />);
+
+    const start = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]')!;
+    fireEvent.pointerDown(start, { button: 0 });
+    fireEvent.keyDown(start, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(start, { key: "ArrowDown", shiftKey: true });
+
+    const drifted = document.querySelector<HTMLElement>('[data-grid-cell="0:2"]')!;
+    expect(drifted.getAttribute("aria-selected")).toBe("true");
+    expect(drifted.getAttribute("data-grid-edge")).toBe("top right");
+    expect(drifted.hasAttribute("data-damage")).toBe(true);
+    expect(drifted.getAttribute("data-tone")).toBe("pea");
+    expect(drifted.hasAttribute("data-wash")).toBe(true);
+    // Value and drift text are separate flex slots of the cell: nothing overlays the value.
+    const [value, badge] = [...drifted.children];
+    expect(value?.className).toBe("pe-grid-cell-value");
+    expect(badge?.className).toBe("pe-grid-drift-badge");
+    expect(badge?.getAttribute("data-tone")).toBe("alarm");
+    expect(drifted.children).toHaveLength(2);
+
+    // An undrifted selected neighbour wears the wash only.
+    const plain = document.querySelector<HTMLElement>('[data-grid-cell="1:1"]')!;
+    expect(plain.getAttribute("aria-selected")).toBe("true");
+    expect(plain.hasAttribute("data-damage")).toBe(false);
+
+    const refusal: GridRefusal = {
+      id: 7,
+      rowId: "row-1",
+      columnKey: "c2",
+      text: "-1",
+      reason: "No",
+    };
+    rerender(<Grid {...props} refusal={refusal} />);
+    const refused = document.querySelector<HTMLElement>('[data-grid-cell="1:2"]')!;
+    expect(refused.getAttribute("aria-selected")).toBe("true");
+    expect(refused.hasAttribute("data-damage")).toBe(true);
+    expect(refused.hasAttribute("data-grid-refused")).toBe(true);
+  });
+});
+
+describe("P38: the grid rides @pe/ui's single owners for keys, scroll, alarm and field frame", () => {
+  const twoGrids = (onCommit: (edits: readonly GridCellEdit[]) => void) => {
+    const rows = makeRows(40);
+    const props = {
+      columns: COLS,
+      rows,
+      getRowId: (r: TestRow) => r.id,
+      getCell: (r: TestRow, c: GridColumn<TestRow>) => r.values[c.key]!,
+      onCommit,
+    };
+    render(
+      <>
+        <Grid {...props} ariaLabel="A" />
+        <Grid {...props} ariaLabel="B" />
+      </>,
+    );
+    const a = screen.getByRole("grid", { name: "A" });
+    const b = screen.getByRole("grid", { name: "B" });
+    const active = (g: HTMLElement) =>
+      g.querySelector("[data-grid-active]")?.getAttribute("data-grid-cell") ?? null;
+    /** Press a key on grid A's active cell; true when the key went through (not consumed). */
+    const press = (key: string, init: Record<string, unknown> = {}) =>
+      fireEvent.keyDown(a.querySelector<HTMLElement>("[data-grid-active]")!, { key, ...init });
+    return { a, b, active, press };
+  };
+
+  it("moves, grows and collapses through the key door, scoped to its own grid", () => {
+    const { a, b, active, press } = twoGrids(() => {});
+    fireEvent.pointerDown(a.querySelector<HTMLElement>('[data-grid-cell="0:1"]')!, { button: 0 });
+
+    const walk: [string, Record<string, unknown>, string][] = [
+      ["ArrowDown", {}, "1:1"],
+      ["ArrowRight", {}, "1:2"],
+      ["ArrowLeft", {}, "1:1"],
+      ["ArrowUp", {}, "0:1"],
+      ["End", {}, "0:3"],
+      ["Home", {}, "0:0"],
+      ["PageDown", {}, "16:0"],
+      ["PageUp", {}, "0:0"],
+      ["End", { ctrlKey: true }, "39:3"],
+      ["Home", { ctrlKey: true }, "0:0"],
+      ["Tab", {}, "0:1"],
+      ["Tab", { shiftKey: true }, "0:0"],
+    ];
+    for (const [key, init, to] of walk) {
+      expect(press(key, init), key).toBe(false); // consumed
+      expect(active(a), `${key} ${JSON.stringify(init)}`).toBe(to);
+    }
+    // Shift+Tab at the first column changes nothing, so it leaves the grid (no focus trap).
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+
+    // Shift+Arrow grows the range; Escape collapses it, then goes through to the page.
+    press("ArrowRight", { shiftKey: true });
+    press("ArrowDown", { shiftKey: true });
+    expect(a.querySelectorAll("[data-grid-edge]")).toHaveLength(4);
+    expect(press("Escape")).toBe(false);
+    expect(a.querySelectorAll("[data-grid-edge]")).toHaveLength(0);
+    expect(press("Escape")).toBe(true);
+
+    // Mod+A selects every rendered cell; Mod+C and Mod+V stay with the native clipboard events.
+    expect(press("a", { ctrlKey: true })).toBe(false);
+    expect(a.querySelector('[data-grid-cell="0:3"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(press("c", { ctrlKey: true })).toBe(true);
+    expect(press("v", { ctrlKey: true })).toBe(true);
+
+    // Nothing reached the sibling grid.
+    expect(active(b)).toBeNull();
+    expect(b.querySelector("[data-grid-edge]")).toBeNull();
+  });
+
+  it("opens the draft by F2, Enter or a printable key (IME-guarded) and clears by Delete or Backspace", () => {
+    const batches: (readonly GridCellEdit[])[] = [];
+    const { a, active, press } = twoGrids((edits) => batches.push(edits));
+    const cell = a.querySelector<HTMLElement>('[data-grid-cell="2:1"]')!;
+    fireEvent.pointerDown(cell, { button: 0 });
+
+    // A composing keystroke (or the IME's Process key) never opens a draft.
+    press("z", { isComposing: true });
+    press("Process", { keyCode: 229 });
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    // F2 opens; structural keys inside the editor do not move the grid; Escape cancels.
+    expect(press("F2")).toBe(false);
+    const editor = screen.getByRole("textbox", { name: "Zone value" });
+    expect(fireEvent.keyDown(editor, { key: "ArrowDown" })).toBe(true);
+    fireEvent.keyDown(editor, { key: "Home", ctrlKey: true });
+    expect(active(a)).toBe("2:1");
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    // Enter opens on an editable cell; on the read-only Mark column it moves down instead.
+    press("Enter");
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Zone value" }), { key: "Escape" });
+    press("Home");
+    press("Enter");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(active(a)).toBe("3:0");
+
+    // A printable key seeds the draft with itself.
+    press("ArrowRight");
+    press("q");
+    expect((screen.getByRole("textbox", { name: "Zone value" }) as HTMLInputElement).value).toBe(
+      "q",
+    );
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+
+    expect(press("Delete")).toBe(false);
+    expect(press("Backspace")).toBe(false);
+    expect(batches).toEqual([
+      [{ rowId: "row-3", columnKey: "c1", coord: { row: 3, col: 1 }, value: "" }],
+      [{ rowId: "row-3", columnKey: "c1", coord: { row: 3, col: 1 }, value: "" }],
+    ]);
+  });
+
+  it("renders its viewport through list's Scroll, and its body virtualizes against that owner", () => {
+    const rows = makeRows(350);
+    render(
+      <Grid
+        columns={COLS}
+        rows={rows}
+        getRowId={(r) => r.id}
+        getCell={(r, c) => r.values[c.key]!}
+        ariaLabel="Owned"
+      />,
+    );
+    const grid = screen.getByRole("grid", { name: "Owned" });
+    const scrollers = grid.querySelectorAll<HTMLElement>("[data-scroll]");
+    expect(scrollers).toHaveLength(1);
+    const scroller = scrollers[0]!;
+    // `Scroll`'s own face: the container and the grid's sizing class.
+    expect(scroller.classList).toContain("@container/scroll");
+    expect(scroller.classList).toContain("pe-grid-scroller");
+
+    const rendered = () =>
+      [...grid.querySelectorAll(".pe-grid-row")].map((r) =>
+        Number(r.getAttribute("aria-rowindex")),
+      );
+    expect(Math.min(...rendered())).toBe(2);
+
+    // The body has no ref to the scroller: it gets it from `useOwner()`. Scrolling the owner
+    // re-windows the rows, which only happens if the virtualizer is attached to it.
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, value: 200 * 24 });
+    fireEvent.scroll(scroller);
+    const after = rendered();
+    expect(Math.min(...after)).toBeGreaterThan(150);
+    expect(after).toContain(202);
+    expect(after.length).toBeLessThan(60);
+  });
+
+  it("edits in write's framed field and commits the raw text to its (rowId, columnKey)", () => {
+    const rows = makeRows(5);
+    const batches: (readonly GridCellEdit[])[] = [];
+    render(
+      <Grid
+        columns={COLS}
+        rows={rows}
+        getRowId={(r) => r.id}
+        getCell={(r, c) => r.values[c.key]!}
+        onCommit={(edits) => {
+          batches.push(edits);
+        }}
+      />,
+    );
+    const cell = document.querySelector<HTMLElement>('[data-grid-cell="2:3"]')!;
+    fireEvent.pointerDown(cell, { button: 0 });
+    fireEvent.keyDown(cell, { key: "F2" });
+
+    const input = screen.getByRole("textbox", { name: "Size value" }) as HTMLInputElement;
+    const frame = input.closest("label");
+    expect(frame?.hasAttribute("data-control")).toBe(true);
+    expect(frame?.parentElement).toBe(cell);
+    expect(frame?.hasAttribute("data-damage")).toBe(false);
+
+    // A press inside the frame is the editor's own: it does not refocus or move the cell.
+    fireEvent.pointerDown(input, { button: 0 });
+    expect(screen.getByRole("textbox", { name: "Size value" })).toBe(input);
+
+    fireEvent.change(input, { target: { value: '  24"x12"  ' } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(batches).toEqual([
+      [{ rowId: "row-2", columnKey: "c3", coord: { row: 2, col: 3 }, value: '  24"x12"  ' }],
+    ]);
   });
 });
 

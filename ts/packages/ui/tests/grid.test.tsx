@@ -522,8 +522,11 @@ describe("@pe/ui/grid component", () => {
     );
 
     // Drift cell renders value and drift badge as separate flex siblings (no overlapping ::after).
+    // Pea's stage wears ground's pea tone; drift wears ground's damage (the one alarm).
     const driftCell = document.querySelector<HTMLElement>('[data-grid-cell="0:2"]')!;
-    expect(driftCell.getAttribute("data-grid-staged")).toBe("pea");
+    expect(driftCell.getAttribute("data-staged")).toBe("pea");
+    expect(driftCell.getAttribute("data-tone")).toBe("pea");
+    expect(driftCell.hasAttribute("data-damage")).toBe(true);
     expect(driftCell.getAttribute("data-grid-drift")).toBe("380");
     const valueSpan = driftCell.querySelector(".pe-grid-cell-value");
     const driftBadge = driftCell.querySelector(".pe-grid-drift-badge");
@@ -534,11 +537,16 @@ describe("@pe/ui/grid component", () => {
 
     // Pending human-staged cell attributes.
     const pendingCell = document.querySelector<HTMLElement>('[data-grid-cell="0:3"]')!;
-    expect(pendingCell.getAttribute("data-grid-staged")).toBe("human");
+    expect(pendingCell.getAttribute("data-staged")).toBe("human");
+    expect(pendingCell.hasAttribute("data-tone")).toBe(false);
+    expect(pendingCell.hasAttribute("data-damage")).toBe(false);
     expect(pendingCell.hasAttribute("data-grid-pending")).toBe(true);
 
     // The one refusal input is absent, so no cell is marked refused yet.
     expect(document.querySelector("[data-grid-refused]")).toBeNull();
+    expect(document.querySelector('[data-grid-cell="1:2"]')?.hasAttribute("data-damage")).toBe(
+      false,
+    );
 
     // Async Host refusal focuses cell (1, 2) and reopens draft with alert message.
     rerender(
@@ -555,9 +563,11 @@ describe("@pe/ui/grid component", () => {
     expect(input.value).toBe("-40");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("alert").textContent).toBe("Flow must be positive");
-    expect(
-      document.querySelector('[data-grid-cell="1:2"]')?.hasAttribute("data-grid-refused"),
-    ).toBe(true);
+    const refusedCell = document.querySelector('[data-grid-cell="1:2"]');
+    expect(refusedCell?.hasAttribute("data-grid-refused")).toBe(true);
+    expect(refusedCell?.hasAttribute("data-damage")).toBe(true);
+    // The reopened draft's frame is write's field, damaged while its text stands refused.
+    expect(input.closest("[data-control]")?.hasAttribute("data-damage")).toBe(true);
   });
 
   it("preserves zero @ui-sdk/* imports in src/grid/** and keeps demo chrome out of the package", () => {
