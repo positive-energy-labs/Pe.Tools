@@ -1,10 +1,14 @@
-/**
- * The Vitest worker cap every Vite config reads. `machine.py run` exports PE_LOCAL_MAX_WORKERS from
- * the host's CPUs and memory (reservation.worker_cap). CI and `0` mean uncapped: Vitest's own default.
- */
+/** Worker counts use ASCII decimal safe integers. Invalid values count as unset. */
+function workerCount(raw: string | undefined): number | undefined {
+  const text = raw?.trim();
+  if (!text || !/^[0-9]+$/.test(text)) return undefined;
+  const count = Number(text);
+  return Number.isSafeInteger(count) ? count : undefined;
+}
+
+/** Managed launches set the cap before Vite loads. CI and zero use Vitest's own default. */
 export function localMaxWorkers(env: NodeJS.ProcessEnv = process.env): { maxWorkers?: number } {
-  const raw = env.PE_LOCAL_MAX_WORKERS?.trim();
-  if (env.CI || raw === "0") return {};
-  const cap = Number(raw);
-  return { maxWorkers: raw && Number.isInteger(cap) && cap > 0 ? cap : 4 };
+  const cap = workerCount(env.PE_LOCAL_MAX_WORKERS);
+  if (env.CI || cap === 0) return {};
+  return { maxWorkers: cap ?? 4 };
 }
