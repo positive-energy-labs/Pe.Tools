@@ -155,8 +155,17 @@ export const workRouteSchema = z
   .min(1)
   .max(100)
   .regex(/^[^/:\s]+$/, "A Work route has no '/', ':' or whitespace");
-/** A project id names a project home; it never carries a path separator. */
-const projectIdSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,127})$/);
+/**
+ * A project id names a project home; it never carries a path separator. Lowercase only, never ending
+ * in `.`: a project home is a folder, and NTFS folds case and strips a trailing dot, so `Tower`,
+ * `tower.` and `tower` would otherwise mint three Works for one folder.
+ */
+const projectIdSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9_-])?$/,
+    "A project id is lowercase, not ending in '.'",
+  );
 export type FileHome = "user" | "firm" | `project:${string}` | `pod:${string}`;
 /** The home a file lives under. A project home resolves at bind; an unresolved one refuses there. */
 export const fileHomeSchema: z.ZodType<FileHome, string> = z
@@ -169,7 +178,12 @@ export const fileHomeSchema: z.ZodType<FileHome, string> = z
       (home.startsWith("pod:") && packageIdSchema.safeParse(home.slice(4)).success),
     "Expected user, firm, project:<id> or pod:<package id>",
   );
-/** One file, relative to its home: no leading slash, traversal, backslash or encoded separator. */
+/**
+ * One file, relative to its home: no leading slash, traversal, backslash or encoded separator.
+ * `path` keeps its exact casing, so on a case-insensitive filesystem (NTFS) `Fans.json` and
+ * `fans.json` still name two Works for one file. Wave 2 closes that at bind: binding refuses a
+ * FileAddress whose path casing differs from the casing on disk.
+ */
 export const fileAddressSchema = z.strictObject({
   home: fileHomeSchema,
   path: packageMemberPathSchema,
