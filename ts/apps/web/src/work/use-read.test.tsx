@@ -48,7 +48,8 @@ test("surfaces seq, deps, ranOn, evaluation and enforces stale <=> fact.seq > he
     ),
   );
   await waitFor(() => expect(feed.sources).toHaveLength(1));
-  act(() => feed.source.ping(10));
+  // Feed cursor (5) trails the read's snapshot seq (10) so facts at seq 9 and 10 reach useRead directly (kills M31).
+  act(() => feed.source.ping(5));
   await waitFor(() => expect(hook.result.current.status).toBe("ready"));
 
   expect(hook.result.current).toMatchObject({
@@ -61,7 +62,7 @@ test("surfaces seq, deps, ranOn, evaluation and enforces stale <=> fact.seq > he
     error: null,
   });
 
-  // Fact with seq <= held.seq (even with matching dep) MUST NOT re-read.
+  // Facts with seq <= held.seq (even with matching dep and delivered past feed.cursor) MUST NOT re-read.
   act(() => feed.source.fact(9, { kind: "reading", key: "doc:a", dep: depA }));
   act(() => feed.source.fact(10, { kind: "reading", key: "doc:a", dep: depA }));
   // Fact with seq > held.seq but non-matching dep MUST NOT re-read.
@@ -102,7 +103,7 @@ test("gap on FeedClient triggers re-read-all across active useRead hooks", async
   await waitFor(() => expect(b.result.current.data).toBe(101));
 });
 
-test("409 read.refresh-needed adopts { seq, deps } from error.details and auto-retries on matching fact (P22b)", async () => {
+test("409 read.refresh-needed adopts top-level read { seq, deps } and auto-retries on matching fact (P25)", async () => {
   const feed = fakeFeed();
   const dep = feedDep.document(docA);
   const response = vi
@@ -110,13 +111,13 @@ test("409 read.refresh-needed adopts { seq, deps } from error.details and auto-r
     .mockResolvedValueOnce(
       Response.json(
         {
-          error: {
-            code: "read.refresh-needed",
-            message: "Input moved mid-evaluation",
-            details: { seq: 20, deps: [dep] },
-          },
+          kind: "InvalidRead",
+          problem: "read.refresh-needed",
+          status: 409,
+          message: "Input moved mid-evaluation",
+          read: { seq: 20, deps: [dep] },
         },
-        { status: 409 },
+        { status: 409, headers: { "content-type": "application/problem+json" } },
       ),
     )
     .mockResolvedValueOnce(answer({ ok: true }, 25, [dep], "eval-recovered"));
@@ -129,6 +130,7 @@ test("409 read.refresh-needed adopts { seq, deps } from error.details and auto-r
   act(() => feed.source.ping(20));
   await waitFor(() => expect(hook.result.current.status).toBe("error"));
 
+  expect(hook.result.current.error).toBe("Input moved mid-evaluation");
   expect(hook.result.current.seq).toBe(20);
   expect(hook.result.current.deps).toEqual([dep]);
 
@@ -142,6 +144,123 @@ test("409 read.refresh-needed adopts { seq, deps } from error.details and auto-r
   expect(hook.result.current.data).toEqual({ ok: true });
   expect(hook.result.current.seq).toBe(25);
   expect(response).toHaveBeenCalledTimes(2);
+});
+
+test("first-load non-409 error recovers automatically on the next feed fact (P25)", async () => {
+  const feed = fakeFeed();
+  const dep = feedDep.document(docA);
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ message: "Host temporarily busy" }, { status: 503 }))
+    .mockResolvedValueOnce(answer({ ok: true }, 12, [dep], "eval-recovered"));
+  const client = fakeClient(response);
+
+  const hook = renderHook(() =>
+    useRead("fans.calc", {}, { schema: z.object({ ok: z.boolean() }), feed: feed.feed, client }),
+  );
+  await waitFor(() => expect(feed.sources).toHaveLength(1));
+  act(() => feed.source.ping(10));
+  await waitFor(() => expect(hook.result.current.status).toBe("error"));
+
+  expect(hook.result.current).toMatchObject({
+    status: "error",
+    data: undefined,
+    seq: undefined,
+    error: "Host temporarily busy",
+  });
+
+  // Any later fact (> failedAtSeq 10) triggers a recovery re-read.
+  act(() => feed.source.fact(11, { kind: "reading", key: "machine", dep: feedDep.machine }));
+  await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+  expect(hook.result.current).toMatchObject({
+    status: "ready",
+    data: { ok: true },
+    seq: 12,
+    deps: [dep],
+    error: null,
+  });
+  expect(response).toHaveBeenCalledTimes(2);
+});
+
+test("mid-flight matching fact or gap triggers an immediate follow-up re-read on settle (M30)", async () => {
+  const feed = fakeFeed();
+  const depA = feedDep.document(docA);
+  let resolveFirst!: (res: Response) => void;
+  let resolveSecond!: (res: Response) => void;
+  const response = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveSecond = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(answer({ n: 3 }, 30, [depA], "eval-3"));
+  const client = fakeClient(response);
+
+  const hook = renderHook(() =>
+    useRead("fans.calc", {}, { schema: z.object({ n: z.number() }), feed: feed.feed, client }),
+  );
+  await waitFor(() => expect(feed.sources).toHaveLength(1));
+  act(() => feed.source.ping(10));
+  await waitFor(() => expect(response).toHaveBeenCalledTimes(1));
+
+  // Matching fact arrives while the first read is still in flight.
+  act(() => feed.source.fact(12, { kind: "reading", key: "doc:a", dep: depA }));
+  act(() => resolveFirst(answer({ n: 1 }, 10, [depA], "eval-1")));
+  await waitFor(() => expect(response).toHaveBeenCalledTimes(2));
+
+  // Gap arrives while the second read is still in flight.
+  act(() => feed.source.gap(25));
+  act(() => resolveSecond(answer({ n: 2 }, 12, [depA], "eval-2")));
+  await waitFor(() => expect(hook.result.current.data).toEqual({ n: 3 }));
+  expect(response).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.seq).toBe(30);
+});
+
+test("failed refresh keeps the last good data, seq, and deps while surfacing error", async () => {
+  const feed = fakeFeed();
+  const depA = feedDep.document(docA);
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(answer({ n: 1 }, 10, [depA], "eval-1"))
+    .mockResolvedValueOnce(Response.json({ message: "Revit session busy" }, { status: 503 }))
+    .mockResolvedValueOnce(answer({ n: 2 }, 12, [depA], "eval-2"));
+  const client = fakeClient(response);
+
+  const hook = renderHook(() =>
+    useRead("fans.calc", {}, { schema: z.object({ n: z.number() }), feed: feed.feed, client }),
+  );
+  await waitFor(() => expect(feed.sources).toHaveLength(1));
+  act(() => feed.source.ping(10));
+  await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+
+  act(() => feed.source.fact(11, { kind: "reading", key: "doc:a", dep: depA }));
+  await waitFor(() => expect(hook.result.current.status).toBe("error"));
+  expect(hook.result.current).toMatchObject({
+    status: "error",
+    data: { n: 1 },
+    seq: 10,
+    deps: [depA],
+    error: "Revit session busy",
+  });
+
+  // A subsequent matching fact still triggers recovery.
+  act(() => feed.source.fact(12, { kind: "reading", key: "doc:a", dep: depA }));
+  await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+  expect(hook.result.current).toMatchObject({
+    status: "ready",
+    data: { n: 2 },
+    seq: 12,
+    deps: [depA],
+    error: null,
+  });
 });
 
 test("file:firm/Settings, file:pods/., and saved-capture deps trigger refresh via staleUnder (P22b)", async () => {

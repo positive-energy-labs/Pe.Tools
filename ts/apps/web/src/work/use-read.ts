@@ -173,9 +173,18 @@ async function postReadsValue(
   const response = await client.response("reads.value", { body }, { signal });
   if (response.ok) return response.json();
   const raw = await response.json().catch(() => null);
-  const text = readableRefusal(raw?.error ?? raw, `Reading ${key} refused (${response.status})`);
+  const fallback = `Reading ${key} refused (${response.status})`;
+  const rawMessage =
+    typeof raw?.message === "string"
+      ? raw.message
+      : typeof raw?.error?.message === "string"
+        ? raw.error.message
+        : typeof raw?.error === "string"
+          ? raw.error
+          : fallback;
+  const text = readableRefusal(rawMessage, fallback);
   if (response.status === 409) {
-    const details = refreshDetailsSchema.safeParse(raw?.error?.details);
+    const details = refreshDetailsSchema.safeParse(raw?.read);
     if (details.success) throw new RefreshRefusal(text, details.data.seq, details.data.deps);
   }
   throw Error(text);
@@ -218,6 +227,7 @@ export function useRead<T>(
     let inflight: AbortController | null = null;
     let arrived: FeedFact[] = [];
     let missed = false;
+    let failedAtSeq: number | null = null;
 
     const publish = (next: ReadState<T>) => {
       state = next;
@@ -225,7 +235,9 @@ export function useRead<T>(
     };
 
     const isStale = (held: ReadState<T>, fact: FeedFact): boolean =>
-      held.seq !== undefined && staleUnder({ seq: held.seq, deps: held.deps }, fact);
+      held.seq !== undefined
+        ? staleUnder({ seq: held.seq, deps: held.deps }, fact)
+        : failedAtSeq !== null && fact.seq > failedAtSeq;
 
     const settle = (next: ReadState<T>) => {
       inflight = null;
@@ -247,9 +259,11 @@ export function useRead<T>(
         isHostRead(current.read) &&
         Boolean(current.read.source.provide);
       const wait = isFixture ? Promise.resolve() : source.ready();
+      let startedSeq = 0;
       void wait
-        .then(() =>
-          fetchStateless<T>(
+        .then(() => {
+          startedSeq = source.seq ?? 0;
+          return fetchStateless<T>(
             current.read,
             { ...(current.args ?? {}) },
             {
@@ -259,11 +273,12 @@ export function useRead<T>(
               client: current.client,
             },
             controller.signal,
-          ),
-        )
+          );
+        })
         .then(
           (answer) => {
             if (controller.signal.aborted) return;
+            failedAtSeq = null;
             settle({
               status: "ready",
               data: answer.data,
@@ -277,6 +292,7 @@ export function useRead<T>(
           (error: unknown) => {
             if (controller.signal.aborted) return;
             if (error instanceof RefreshRefusal) {
+              failedAtSeq = null;
               settle({
                 ...state,
                 status: "error",
@@ -286,6 +302,7 @@ export function useRead<T>(
               });
               return;
             }
+            if (state.seq === undefined) failedAtSeq = startedSeq;
             settle({
               ...state,
               status: "error",
