@@ -15,6 +15,17 @@ export type DuctsDestination =
   | { kind: "route" }
   | { kind: "rule"; key: string }
   | { kind: "subject"; code: SubjectRefCode };
+/** Place carry fields for cross-product links: reads `place.search` (and `target`), never raw URL query fields. */
+export function linkSearch(
+  target: { readonly kind: string; readonly key?: string } | null | undefined,
+  search?: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  return {
+    ...(target?.kind === "document" && target.key ? { target: target.key } : {}),
+    ...search,
+  };
+}
+
 export function ductsLink(
   ids: readonly string[] | FanScope | null,
   search: Readonly<Record<string, unknown>>,

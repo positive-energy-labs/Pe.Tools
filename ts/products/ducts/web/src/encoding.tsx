@@ -9,7 +9,7 @@
  */
 import { legendWord, type LegendWord } from "./legend";
 import type { Blocks } from "@pe/ducts-domain/issues";
-import type { DuctInferenceGrade } from "@pe/duct-systems-contract/ducts-pricing-read";
+import type { DuctInferenceGrade } from "@pe/ducts-contract/finding";
 import { ISSUE_KINDS } from "./issues.tsx";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { Leg } from "./legs.ts";

@@ -29,7 +29,7 @@ import { hint, Prose } from "./words.tsx";
 
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/duct-systems-domain/equivalent-length";
-import type { Priced } from "@pe/ducts-web/priced";
+import type { Priced } from "./priced.ts";
 import { fanFacts } from "./fan-sections.tsx";
 import type { DuctsPaneProps } from "../context.ts";
 import { ReadingAbsent } from "../pane-context.tsx";

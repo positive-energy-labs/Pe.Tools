@@ -16,7 +16,7 @@ import { Fragment, useMemo } from "react";
 import { BlockerRow } from "./blocker-row.tsx";
 import { settled } from "./calc-cell.tsx";
 import type { Closer } from "./closer.ts";
-import { fanLabel, pressure, stableFanKey, type FanPort } from "@pe/ducts-web/calc/model";
+import { fanLabel, pressure, stableFanKey, type FanPort } from "./model.ts";
 import {
   isConsequence,
   presentIds,

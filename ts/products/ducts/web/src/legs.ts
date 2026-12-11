@@ -1,6 +1,5 @@
 /** Ordered subject cuts. Snapshot connectivity owns omissions; tolerated connectivity owns inferences. */
-import type { DuctInferenceGrade } from "@pe/duct-systems-contract/ducts-pricing-read";
-import type { DuctsDesign } from "@pe/duct-systems-contract/ducts";
+import type { DuctInferenceGrade } from "@pe/ducts-contract/finding";
 import { subjectName } from "@pe/ducts-domain/words";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { verdictOf } from "@pe/ducts-domain/proximity";
@@ -13,10 +12,12 @@ type Node = DuctSnapshot["nodes"][number];
 type Segment = DuctSnapshot["segments"][number];
 type Element = Node | Segment;
 
+type DuctWork = NonNullable<Parameters<typeof tolerated>[1]>;
+
 export interface Run {
   ids: readonly number[];
   /** The Work whose edit ignore verdicts the cut's proximity inferences honor; null honors none. */
-  work?: DuctsDesign | null;
+  work?: DuctWork | null;
 }
 
 export interface Place {
@@ -115,7 +116,7 @@ export function legsOf(
   snapshot: DuctSnapshot,
   ids: readonly number[],
   labelOf: (id: number) => string | null = () => null,
-  work: DuctsDesign | null = null,
+  work: DuctWork | null = null,
 ): SubjectCut {
   const { nodes: nodeById, segments: segmentById } = snapshotById(snapshot);
   const levelName = new Map(snapshot.levels.map((level) => [level.id, level.name]));

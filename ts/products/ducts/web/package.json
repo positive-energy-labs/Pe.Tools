@@ -10,7 +10,6 @@
     "./network-fixtures": "./src/network-fixtures.ts",
     "./airflow": "./src/airflow.ts",
     "./annotations": "./src/annotations.tsx",
-    "./assumptions": "./src/assumptions.tsx",
     "./attention": "./src/attention.ts",
     "./calc/input-history.neutral": "./src/calc/input-history.neutral.ts",
     "./calc/kind-meaning": "./src/calc/kind-meaning.ts",
@@ -40,7 +39,6 @@
     "./paint": "./src/paint.ts",
     "./picture-content": "./src/picture-content.tsx",
     "./picture-options": "./src/picture-options.ts",
-    "./priced": "./src/priced.ts",
     "./reviews": "./src/reviews.ts",
     "./scene.fixture": "./src/scene.fixture.ts",
     "./scene": "./src/scene.ts",
@@ -69,8 +67,6 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
-    "@pe/duct-systems-contract": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^25.6.2",
     "@types/react": "^19.2.7",

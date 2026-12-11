@@ -4,11 +4,19 @@ import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { z } from "zod";
 import type { CellRef } from "@pe/ducts-domain/stage-issue";
-import { fanWriteSegments } from "@pe/fans-contract/product";
+
+const CELL_FOCUS_SEGMENTS = [
+  "roles",
+  "componentDrops",
+  "equipmentFlows",
+  "flows",
+  "terminalDrops",
+  "esp",
+] as const;
 
 const address = z.tuple([
   z.literal("cell"),
-  z.enum([...fanWriteSegments, "esp"]),
+  z.enum(CELL_FOCUS_SEGMENTS),
   z.coerce.number().int().positive(),
   z.enum(["inputs", "this", "all"]),
 ]);

@@ -322,11 +322,17 @@
       ...(actions ? { actions: "true" } : {}),
     });
 
-  /** Run a read on the address's document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
+  /**
+   * Run a read on the address's document (`/pages/<slug>/call`), or a stateless Host read
+   * (`POST /pe/reads/value` with `{ read, args }`, returning `{ value, seq, deps, ranOn, evaluation }`).
+   * A mutation is refused here by the host; use `pe.do`.
+   */
   pe.read = async (key, request = {}, expectedDocument) =>
     json(
       await whenDiscovered(() =>
-        client.response("page.call", doorInput({ key, request, expectedDocument })),
+        key && typeof key === "object"
+          ? client.response("reads.value", { body: { read: key.read, args: key.args ?? {} } })
+          : client.response("page.call", doorInput({ key, request, expectedDocument })),
       ),
     );
 
@@ -1049,7 +1055,7 @@
             // is the one that answer was read for (`answeredFor`): no separate read of it from Revit.
             if (!seed) {
               // A page that mounts the element and then hands it a `pe.find` row in the same task reads nothing.
-              await null;
+              null;
               if (seen !== this.#seen) return;
             }
             catalog = seed ? { capabilities: [seed] } : await readCatalog({ key, actions: "true" });
@@ -1312,18 +1318,51 @@
   let heard = Date.now();
   let retry;
   let watchdog;
+  const workListeners = new Set();
+  const workStreams = new WeakSet();
+  const notifyWork = (signal) => {
+    for (const listener of workListeners) listener(signal);
+  };
+  const attachWorkStream = (es) => {
+    if (!es || workStreams.has(es)) return;
+    workStreams.add(es);
+    const onFact = (message) => {
+      heard = Date.now();
+      try {
+        notifyWork({ kind: "fact", fact: JSON.parse(message.data) });
+      } catch {}
+    };
+    es.addEventListener("fact", onFact);
+    es.addEventListener("work", onFact);
+    es.addEventListener("gap", () => {
+      heard = Date.now();
+      notifyWork({ kind: "gap" });
+    });
+  };
+  const workDepOf = (entry) =>
+    typeof entry === "string"
+      ? entry.startsWith("work:")
+        ? entry
+        : `work:${entry}`
+      : entry.binding === "file"
+        ? `work:file:${entry.file.home}/${entry.file.path}`
+        : `work:${entry.route}/document:${entry.target}`;
   const follow = () => {
     if (stopped) return;
     const es = new EventSource(
       streamUrl(client.url("page.events", { ...pageInput(), query: { after: streamSeq } })),
     );
     pe.events = es;
+    if (workListeners.size) attachWorkStream(es);
     heard = Date.now();
     es.onopen = () => {
       retryMs = 1000;
       heard = Date.now();
       // A change may have come while the stream was down: a reopened stream starts a new catalog answer.
-      if (streamOpened) catalogChanged();
+      if (streamOpened) {
+        catalogChanged();
+        if (workListeners.size) notifyWork({ kind: "gap" });
+      }
       streamOpened = true;
     };
     es.onmessage = (message) => {
@@ -1422,6 +1461,105 @@
     };
     return k;
   };
+  /**
+   * Opt-in Host Work binding over `pe.events`. Zero overhead for Pages that never call it:
+   * exposes Work `doc`, `revision`, `seq`, `deps`, `works`, `refresh`, `undo`, `redo`, and `subscribe`.
+   */
+  pe.work = async (routeOrOptions, options = {}) => {
+    const opts =
+      typeof routeOrOptions === "string" ? { ...options, route: routeOrOptions } : routeOrOptions;
+    const route = opts?.route;
+    if (!route) throw new Error("pe.work requires a route name.");
+    const file = opts.file ?? null;
+    const docTarget = file ? null : (opts.target ?? target);
+    if (!file && !docTarget) throw new Error("pe.work requires a document target or file.");
+    const key = file
+      ? { binding: "file", route, file }
+      : { binding: "document", route, target: docTarget };
+    const query = file ? { home: file.home, path: file.path } : { target: docTarget };
+    const works = [key, ...(opts.works ?? [])];
+    const deps = [...new Set(works.map(workDepOf))];
+    const subscribers = new Set(opts.onChange ? [opts.onChange] : []);
+    const handle = {
+      route,
+      key,
+      works,
+      deps,
+      doc: null,
+      revision: null,
+      seq: 0,
+      subscribe(listener) {
+        subscribers.add(listener);
+        return () => void subscribers.delete(listener);
+      },
+      async refresh() {
+        const view = await json(
+          await whenDiscovered(() => client.response("work.get", { params: { route }, query })),
+        );
+        handle.doc = view.doc;
+        handle.revision = view.revision;
+        handle.seq = view.seq ?? handle.seq;
+        for (const listener of subscribers) listener(handle);
+        return handle;
+      },
+      async undo() {
+        return step("undo");
+      },
+      async redo() {
+        return step("redo");
+      },
+      dispose() {
+        workListeners.delete(onSignal);
+        subscribers.clear();
+      },
+    };
+    const step = async (direction) => {
+      const timeline = await pe.read({ read: "work.timeline", args: { works } });
+      const expected = timeline?.value?.[direction];
+      if (!expected)
+        return {
+          ok: false,
+          stale: false,
+          error: timeline?.value?.refusal?.[direction] ?? `Nothing to ${direction}`,
+        };
+      const response = await sendAct(() =>
+        client.response("work.history", {
+          params: { route },
+          query,
+          body: { direction, works, expected },
+        }),
+      );
+      const wire = await response.json().catch(() => null);
+      const result = response.ok ? wire : wire?.error?.details;
+      if (!result?.ok) {
+        const stale = result?.code === "stale_revision";
+        if (stale) void handle.refresh();
+        return {
+          ok: false,
+          stale,
+          error:
+            result?.error ??
+            wire?.error?.message ??
+            `Work ${direction} failed (${response.status})`,
+        };
+      }
+      handle.doc = result.doc;
+      handle.revision = result.revision;
+      for (const listener of subscribers) listener(handle);
+      return { ok: true, revision: result.revision };
+    };
+    const onSignal = (signal) => {
+      if (signal.kind === "gap") return void handle.refresh();
+      const fact = signal.fact;
+      if (!fact || !(fact.seq > handle.seq) || !deps.includes(fact.event?.dep)) return;
+      if (fact.event?.kind === "work" && fact.event?.revision === handle.revision) return;
+      void handle.refresh();
+    };
+    workListeners.add(onSignal);
+    if (pe.events) attachWorkStream(pe.events);
+    await handle.refresh();
+    return handle;
+  };
   if (pe.slug && typeof EventSource === "function") follow();
   window.addEventListener(
     "pagehide",
@@ -1429,8 +1567,8 @@
       stopped = true;
       clearTimeout(retry);
       clearInterval(watchdog);
+      workListeners.clear();
       pe.events?.close();
-      catalogStream?.close();
     },
     { once: true },
   );

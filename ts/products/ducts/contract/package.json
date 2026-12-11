@@ -13,6 +13,7 @@
     "./duct-inputs": "./src/duct-inputs.ts",
     "./duct-loss-read": "./src/duct-loss-read.ts",
     "./fan-scope.neutral": "./src/fan-scope.neutral.ts",
+    "./finding": "./src/finding.ts",
     "./product": "./src/product.ts"
   },
   "scripts": {

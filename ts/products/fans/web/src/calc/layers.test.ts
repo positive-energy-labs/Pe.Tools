@@ -12,7 +12,7 @@ import {
   systemOf,
   type Connector,
 } from "@pe/ducts-domain/test-snapshot";
-import type { Detail } from "@pe/ducts-web/calc/model";
+import type { Detail } from "./model.ts";
 import {
   blockerShapes,
   centrelineLayers,

@@ -1,4 +1,4 @@
-import type { CalcFitting, CalcInputs } from "@pe/ducts-web/calc/model";
+import type { CalcFitting, CalcInputs } from "./model.ts";
 /**
  * The Fittings census grouped by what a choice keys on (kaitpw 2026-10-30: "fittings list should
  * probably be grouped"). A table choice is per rule and document-wide (Work `rules`), so a matched

@@ -2,7 +2,6 @@ import { useContext } from "react";
 import { DuctsOwner } from "../pane-context.tsx";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { fansLink } from "@pe/fans-contract/link";
-import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { LeaderDiagram } from "../leader-diagram";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { hint, revit } from "./words.tsx";
@@ -13,7 +12,7 @@ import { hint, revit } from "./words.tsx";
  */
 import { reaches, runsOf, worstRun, type RunScope } from "@pe/ducts-domain/calc-runs";
 
-import type { Priced } from "@pe/ducts-web/priced";
+import type { Priced } from "./priced.ts";
 import { fmtFt } from "./bar.tsx";
 
 export interface FanFact {
@@ -76,7 +75,7 @@ export function FanFacts({
 }) {
   const observation = useNativeObservation();
   const owner = useContext(DuctsOwner);
-  const search = useRouteSearchSlice((search) => search);
+  const search = owner?.search ?? {};
   const roster = owner?.fanRoster ?? [];
   if (!facts.length) return null;
   const scale = Math.max(...facts.map((fact) => fact.esp), 0);

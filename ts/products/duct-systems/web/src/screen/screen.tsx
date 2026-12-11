@@ -4,13 +4,12 @@ import { List, Scroll, useCollection } from "@pe/ui/list";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Cell, Empty, type CommandName } from "@pe/ui/write";
-import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fansLink } from "@pe/fans-contract/link";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text
 // scope yet, and the ducts picture furniture mounted here reads kit's.
 import { SubjectTextContext } from "@pe/web-kernel/attention";
-import { ductElements } from "@pe/ducts-web/identity";
+import { ductElements, linkSearch } from "@pe/ducts-web/identity";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
@@ -69,7 +68,7 @@ import type { SystemNote } from "../system-list-search.ts";
 import { systemReadCoverage } from "@pe/ducts-domain/system-reads";
 import type { TreeNode } from "../network/model.ts";
 import { buildCalcTree, runNodesOf } from "../network/calc-model.ts";
-import type { Priced } from "@pe/ducts-web/priced";
+import type { Priced } from "./priced.ts";
 import { useGroupEncoding } from "@pe/ducts-web/encoding/use-encoding";
 import { BarRules, systemNoteCount, systemRowParts } from "./bar.tsx";
 import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
@@ -93,6 +92,7 @@ function useNetworkData(pane: DuctsPaneProps) {
   const active = activeName(pane.system, []);
   const selected = pane.selected.join(",");
   const doc = target?.kind === "document" ? target.key : null;
+  const search = useMemo(() => linkSearch(target, pane.search), [target, pane.search]);
   // The existing drawing views accept mutable arrays; decoded Values stay immutable.
   const snapshot = ("value" in networkRead ? networkRead.value : null) as
     | import("@pe/duct-systems-contract/ducts-read").DuctsNetworkData
@@ -208,6 +208,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     scopeCommand,
     fanRoster: held?.fanRows ?? [],
     edit: pendingCount(workDoc ?? null, snapshot?.store, snapshot ?? { nodes: [], segments: [] }),
+    search,
     coverage: coverage
       ? {
           ...coverage,
@@ -251,6 +252,7 @@ function NetworkFrame({
         select: data.select,
         commands: data.scopeCommand,
         fanRoster: data.fanRoster,
+        search: data.search,
       }}
     >
       <SubjectTextContext.Provider
@@ -312,9 +314,8 @@ export function SystemsPane({
   roster: ReadingState<DuctsRosterData>;
   systemSearch: ListSearch;
 }) {
-  const search = useRouteSearchSlice((search) => search);
   const data = useNetworkData(pane);
-  const { snapshot, priced, systems, active, work, analysis, coverage } = data;
+  const { snapshot, priced, systems, active, work, analysis, coverage, search } = data;
   const { drawn, nameOf } = useTreeProjection(snapshot, priced, work.doc, systems);
   const overview = useDrawing("value" in roster ? roster.value : undefined);
   const systemRows =

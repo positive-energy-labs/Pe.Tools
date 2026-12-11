@@ -4,7 +4,6 @@
  * three. It changes only with the key or the data: picking a key recolours and never refits.
  */
 import { useMemo } from "react";
-import type { Priced } from "../priced.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 import { snapshotById } from "@pe/ducts-domain/readiness";
@@ -24,7 +23,7 @@ export interface GroupEncoding {
 
 export function useGroupEncoding(
   snapshot: DuctSnapshot | null,
-  priced: Priced | null,
+  priced: Parameters<typeof indexOf>[1],
   /** The system's groups (stable per snapshot and system, `systemScope`). */
   groups: readonly string[],
   key: string,

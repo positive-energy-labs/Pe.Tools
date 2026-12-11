@@ -1,4 +1,4 @@
-import type { CalcFitting } from "@pe/ducts-web/calc/model";
+import type { CalcFitting } from "./model.ts";
 /**
  * One blocker's closer, described once for every row and batch verb: the verb text that names
  * the action and the value it will apply, why it cannot run (null when live), the inline input

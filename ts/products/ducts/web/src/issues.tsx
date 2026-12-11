@@ -6,7 +6,7 @@ import { legendWord, type LegendWord } from "./legend";
  * meaning rides `data-tone`); `shade` orders the kinds inside a class. Shades have no tokens yet
  * (owed in the design-system ledger), so a view draws `tone` and may use `shade` only as order.
  */
-import type { DuctFinding } from "@pe/duct-systems-contract/ducts-pricing-read";
+import type { DuctFinding } from "@pe/ducts-contract/finding";
 import { ISSUE_BLOCKS, type Blocks, type IssueKind } from "@pe/ducts-domain/issues";
 import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
 import { ElementText } from "./subject-text.tsx";

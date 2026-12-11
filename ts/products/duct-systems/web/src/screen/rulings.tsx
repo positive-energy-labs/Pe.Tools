@@ -6,7 +6,7 @@ import { healFindings } from "@pe/ducts-domain/heal";
 import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-import type { Priced } from "@pe/ducts-web/priced";
+import type { Priced } from "./priced.ts";
 import type { Label, Ruling } from "@pe/ducts-web/annotations";
 import { FindingsList, ISSUE_KINDS } from "@pe/ducts-web/issues";
 import type { Scene } from "@pe/ducts-web/scene";
