@@ -8,7 +8,8 @@
     "./ducts-pricing-read": "./src/ducts-pricing-read.ts",
     "./ducts-read": "./src/ducts-read.ts",
     "./ducts": "./src/ducts.ts",
-    "./product": "./src/product.ts"
+    "./product": "./src/product.ts",
+    "./slots": "./src/slots.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

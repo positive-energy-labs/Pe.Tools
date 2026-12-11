@@ -8,7 +8,12 @@ import {
   subjectSchema,
   targetSubject,
 } from "@pe/host-contracts/agent/route";
-import { schemaOf, type Domain, type DomainValue } from "@pe/host-contracts/agent/slots/sheet";
+import {
+  schemaOf,
+  stateCellSchema,
+  type Domain,
+  type DomainValue,
+} from "@pe/host-contracts/agent/slots/sheet";
 import type { Immutable, RouteStatePatch } from "@pe/host-contracts/agent";
 import { DUCT_UNIT_ROLES, elementSubjectRecord } from "@pe/ducts-contract/duct-inputs";
 import { lossSheetNative, product as ducts, type LossHome } from "@pe/ducts-contract/product";
@@ -139,6 +144,8 @@ export const fansCalcData = fanCalcSchema.extend({
       ),
     z.object({ kind: z.literal("absent") }),
   ]),
+  /** Host-computed 7-axis sheet cells (Seam 4). */
+  cells: z.array(stateCellSchema).default([]),
 });
 export const fansReadResponse = publicationSchema(fansCalcData);
 

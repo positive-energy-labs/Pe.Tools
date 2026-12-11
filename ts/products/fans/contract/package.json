@@ -14,7 +14,8 @@
     "./fans": "./src/fans.ts",
     "./link": "./src/link.ts",
     "./pea/ducts-skill": "./src/pea/ducts-skill.ts",
-    "./product": "./src/product.ts"
+    "./product": "./src/product.ts",
+    "./slots": "./src/slots.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

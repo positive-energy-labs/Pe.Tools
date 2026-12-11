@@ -11,7 +11,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { sheetCells as productSheetCells } from "@pe/host-contracts/agent/product";
-import type { SheetBinding, SheetSlot } from "@pe/host-contracts/agent/slots";
 import {
   product,
   ROOM_FIELDS,
@@ -20,6 +19,7 @@ import {
   roomsWork,
   stagedRegions,
 } from "@pe/rooms-contract/product";
+import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 import { AttentionScope, type SubjectKey } from "@pe/web-kernel/attention";
 import { List, useCollection } from "@pe/ui/list";
 import { Pane, Split } from "@pe/ui/pane";
@@ -52,33 +52,6 @@ const factsOf = (row: Pick<Region, "locked" | "stale" | "touched" | "reason">) =
     row.touched && "edited",
     row.reason && `held: ${row.reason}`,
   ].filter((fact): fact is string => !!fact);
-
-const regionOf = (read: RoomsCoreData | null | undefined, row: string | undefined) =>
-  read?.regions.find((region) => region.subject === row);
-
-const roomsSheetSlot: SheetSlot = {
-  draft: true,
-  bindings: Object.fromEntries(
-    ROOM_FIELDS.map((name): [string, SheetBinding] => {
-      const { domain, label, home } = fieldLabels[name];
-      return [
-        name,
-        {
-          domain,
-          label,
-          home,
-          per: "subject",
-          rowLabel: (read, row) =>
-            `${label} of ${regionOf(read as RoomsCoreData | null | undefined, row)?.name || "room"}`,
-          model: (read, row) => {
-            const region = regionOf(read as RoomsCoreData | null | undefined, row);
-            return region ? { value: region[name] } : null;
-          },
-        },
-      ];
-    }),
-  ),
-};
 
 const replacementSchema = z.object({ owner: z.string(), reason: z.string() }).nullish();
 const evidenceSchema = z.object({ regions: replacementSchema, registry: replacementSchema });
@@ -137,11 +110,15 @@ function RoomsScreen({
   const watchWorks = useMemo(() => [work.key], [work.key]);
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
-  const core = useHostRead<RoomsCoreData>(declared.core, target || fixture ? { view } : null, {
-    target,
-    fixture,
-    watchWorks,
-  });
+  const core = useHostRead<RoomsCoreData>(
+    declared.core,
+    target || fixture ? { view, rooms: roomSubject.ids } : null,
+    {
+      target,
+      fixture,
+      watchWorks,
+    },
+  );
   const plans = useHostRead<PlansData>(declared.reads.plans, target || fixture ? {} : null, {
     target,
     fixture,

@@ -7,6 +7,7 @@
  * contract a Pod decodes at the boundary (rule 4).
  */
 export * from "./sheet.ts";
+export * from "./settings-slot.ts";
 export * from "./goal.ts";
 export * from "./picture.ts";
 export * from "./findings.ts";

@@ -31,6 +31,8 @@ import {
 } from "@pe/host-contracts/agent/subject-ref";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
+import { stateCellSchema } from "@pe/host-contracts/agent/slots";
+import type { Immutable } from "@pe/host-contracts/agent";
 
 const target = documentKeySchema;
 /** A plan view's `UniqueId`. The native boundary resolves it; a name is display only. */
@@ -71,7 +73,7 @@ const planIds = (roster: z.output<typeof plans.data>) =>
   roster.levels.flatMap((level) => level.views.map(({ view }) => view));
 const regions = contract("rooms.regions", {
   // An empty view is the screen before a plan is chosen: it reads nothing and lists nothing.
-  input: z.object({ target, view: z.string() }),
+  input: z.object({ target, view: z.string(), rooms: z.array(region).optional() }),
   data: z.object({
     /** Why the chosen plan cannot be read from this document. The plan chooser stays usable. */
     missing: z.string().nullable(),
@@ -101,6 +103,8 @@ const regions = contract("rooms.regions", {
     ),
     /** Record entries this build cannot read. The read lists them and goes on. */
     unreadable,
+    /** Host-computed 7-axis sheet cells for the requested rooms (Seam 4). */
+    cells: z.array(stateCellSchema).default([]),
   }),
   uses: ["rooms.snapshot"],
   keyedBy: { regions: { kind: "UniqueId" } },
@@ -516,7 +520,13 @@ export const product = define({
         options: (data: z.output<typeof regions.data>) =>
           data.regions.map((row) => ({ id: row.subject, label: row.name })),
       },
-      core: ["regions", onPlan],
+      core: [
+        "regions",
+        (page: { view: string; room: Immutable<z.output<typeof room>> }) => ({
+          view: page.view,
+          ...(page.room.kind === "ids" ? { rooms: [...page.room.ids] } : {}),
+        }),
+      ],
       reads: { plans: "plans", evidence: ["evidence", onPlan], planImage: ["planImage", onPlan] },
       panes: ["roster", "plan", "fields"],
     },
