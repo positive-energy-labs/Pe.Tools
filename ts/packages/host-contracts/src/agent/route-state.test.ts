@@ -22,9 +22,9 @@ test("every file home kind and a document round-trip through workKey and parseWo
     bindWork("fans", doc),
     // A document key is opaque: it may itself hold the separator.
     bindWork("fans", "x/document:y" as DocumentKey),
-    file("user", "settings/fans.json"),
-    file("firm", "standards/ducts.json"),
-    file("project:tower-a_2", "schedules/rooms.json"),
+    file("user", "Settings/fans.json"),
+    file("firm", "Settings/ducts.json"),
+    file("project:tower-a_2", "Settings/rooms.json"),
     file("pod:mech-pack", "members/fan-defaults.json"),
   ];
   for (const ref of refs) {
@@ -66,35 +66,47 @@ test("parseWorkKey refuses keys it did not mint", () => {
     "file:",
     "file:user",
     "file:user/",
-    "file:nowhere/a.json",
+    "file:nowhere/Settings/a.json",
     "file:pod:pages/a.json",
-    "file:project:/a.json",
-    "file:user/../a.json",
-    "file:user//a.json",
-    "file:user/a%2Fb.json",
-    "file:user/a\\b.json",
+    "file:project:/Settings/a.json",
+    "file:user/Settings/../a.json",
+    "file:user/Settings//a.json",
+    "file:user/Settings/a%2Fb.json",
+    "file:user/Settings/a\\b.json",
+    "file:user/settings/a.json",
   ])
     expect(parseWorkKey(key), key).toBeNull();
 });
 
 test("FileAddress admits only home-relative, non-traversing paths", () => {
   const ok = (home: string, path: string) => fileAddressSchema.safeParse({ home, path }).success;
-  expect(ok("user", "a/b.json")).toBe(true);
-  expect(ok("firm", "a.json")).toBe(true);
-  expect(ok("project:p1", "a.json")).toBe(true);
+  expect(ok("user", "Settings/b.json")).toBe(true);
+  expect(ok("firm", "Settings/a.json")).toBe(true);
+  expect(ok("project:p1", "Settings/a.json")).toBe(true);
   expect(ok("pod:mech-pack", "a.json")).toBe(true);
+  expect(ok("pod:mech-pack", "settings/a/b.json")).toBe(true);
   expect(ok("pod:pages", "a.json")).toBe(false);
   expect(ok("pod:Mech", "a.json")).toBe(false);
-  expect(ok("project:a/b", "a.json")).toBe(false);
-  expect(ok("host", "a.json")).toBe(false);
+  expect(ok("project:a/b", "Settings/a.json")).toBe(false);
+  expect(ok("host", "Settings/a.json")).toBe(false);
   for (const path of ["", "/a.json", "a/", "../a.json", "a/./b", "a//b", "a%2Fb", "a\\b", "C:a"])
+    expect(ok("pod:mech-pack", path), path).toBe(false);
+  // A home's file Work is one `Settings/<owner>.json`, its folder spelled as the contract names it:
+  // NTFS folds case, so `settings/` would be a second key for the same file.
+  for (const path of [
+    "a.json",
+    "settings/a.json",
+    "SETTINGS/a.json",
+    "Settings/a/b.json",
+    "Settings/a",
+  ])
     expect(ok("user", path), path).toBe(false);
   expect(fileAddressSchema.safeParse({ home: "user", path: "a", extra: 1 }).success).toBe(false);
 });
 
 test("a project id is as coarse as an NTFS folder: lowercase, never ending in a dot", () => {
   const ok = (id: string) =>
-    fileAddressSchema.safeParse({ home: `project:${id}`, path: "a.json" }).success;
+    fileAddressSchema.safeParse({ home: `project:${id}`, path: "Settings/a.json" }).success;
   for (const id of ["tower", "tower-a_2", "t", "0", "tower.v2", "a".repeat(128)])
     expect(ok(id), id).toBe(true);
   for (const id of ["Tower", "TOWER", "tower.", "t.", ".tower", "-tower", "", "a".repeat(129)])

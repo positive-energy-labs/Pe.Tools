@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
-import type { FileAddress } from "./route-state.ts";
+import { HOME_SETTINGS_FILE, type FileAddress } from "./route-state.ts";
 
 /**
  * The one change stream (ADR 0067, Contract 3): `GET /feed?after=<seq>` is Server-Sent Events over
@@ -65,7 +65,7 @@ export const feedDep = {
    */
   ofFile: ({ home, path }: FileAddress): FeedDep => {
     if (home.startsWith("pod:")) return feedDep.home("pods");
-    const owner = /^Settings\/([^/]+)\.json$/.exec(path)?.[1];
+    const owner = HOME_SETTINGS_FILE.exec(path)?.[1];
     if (!owner) throw Error(`No watcher publishes a change of ${home}/${path}`);
     return feedDep.settings(home === "user" || home === "firm" ? home : "project", owner);
   },

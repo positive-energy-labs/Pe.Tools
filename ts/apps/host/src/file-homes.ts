@@ -69,28 +69,30 @@ async function resolveFileHome(
 }
 
 /**
- * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment of its path
- * must match a directory entry exactly: NTFS folds case, so `Fans.json` and `fans.json` would
- * otherwise mint two Works for one file. A segment that does not exist yet binds as spelled.
+ * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment its caller
+ * spells must match a directory entry exactly: NTFS folds case, so `Fans.json` and `fans.json`
+ * would otherwise mint two Works for one file. A segment that does not exist yet binds as spelled.
+ * A home's `Settings` folder is the contract's spelling, never the caller's (`HOME_SETTINGS_FILE`
+ * admits no other), so it binds over whatever casing that folder has on disk.
  */
 export function fileWorkRefusal(file: FileAddress, root: string | null): string | null {
   if (root === null) return `The ${file.home} home does not resolve here; no Work was bound.`;
+  const contractSpelled = file.home.startsWith("pod:") ? 0 : 1;
   let folder = root;
-  for (const segment of file.path.split("/")) {
+  for (const [index, segment] of file.path.split("/").entries()) {
     let names: string[];
     try {
       names = readdirSync(folder);
     } catch {
       return null;
     }
-    if (names.includes(segment)) {
-      folder = join(folder, segment);
-      continue;
-    }
-    const actual = names.find((name) => name.toUpperCase() === segment.toUpperCase());
-    return actual
-      ? `${file.path} names "${actual}" on disk as "${segment}"; bind it with the casing it has there.`
-      : null;
+    const actual = names.includes(segment)
+      ? segment
+      : names.find((name) => name.toUpperCase() === segment.toUpperCase());
+    if (actual === undefined) return null;
+    if (actual !== segment && index >= contractSpelled)
+      return `${file.path} names "${actual}" on disk as "${segment}"; bind it with the casing it has there.`;
+    folder = join(folder, actual);
   }
   return null;
 }

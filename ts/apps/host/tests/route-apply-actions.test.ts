@@ -54,7 +54,13 @@ test.each(writes)(
       id,
       key,
       target: { kind: "document" as const, key: documentKey, fence: fixtureFence({ openId: "A" }) },
-      input: { work: { key: bindWork(route, fixtureDocumentKey("A/B")), revision: 1 } },
+      // Forged by hand: `bindWork` mints no document key for a file route.
+      input: {
+        work: {
+          key: { binding: "document", route, target: fixtureDocumentKey("A/B") },
+          revision: 1,
+        },
+      },
     };
     // A file route's Work is a file's: a document-keyed handle for it does not even parse.
     if (isFileWorkRoute(route)) {

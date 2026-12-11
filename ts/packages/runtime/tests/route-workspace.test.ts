@@ -342,6 +342,26 @@ test("Save As moves Work to the new SDK key once and silently", async () => {
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A", b: "B" } });
 });
 
+// D06: a file Work route (Settings, Pods) registered beside the document routes is never bound to
+// a document: the document's history and its Save As walk only the document routes.
+test("document history and Save As skip the file Work routes", async () => {
+  const { store } = memoryStore();
+  const file = { ...registration().spec, route: "settings", scopeKind: "file" as const };
+  const module = new RouteWorkspace({ registrations: [registration(), { spec: file }], store });
+  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0);
+  expect(await module.documentWorkHistory(draftKey)).toHaveLength(1);
+  await module.applyDocumentLineage([lineageMove], () => {});
+  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A" } });
+  expect(() => bindWork("settings", draftKey)).toThrow("binds a file, never a document");
+  // A route's binding is its name's: a document spec cannot take a file route, nor the reverse.
+  expect(() =>
+    module.register({ spec: { ...file, route: "pods", scopeKind: "document" } }),
+  ).toThrow("cannot bind document Work");
+  expect(() => module.register({ spec: { ...file, route: "fans" } })).toThrow(
+    "cannot bind file Work",
+  );
+});
+
 test("Save As refuses an occupied destination and keeps both Works accessible", async () => {
   const { store } = memoryStore();
   const module = workspace(store);
