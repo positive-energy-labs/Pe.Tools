@@ -4,11 +4,13 @@ import {
   projectSettingsHomeId,
   readSettingTiers,
   readTier,
-  tierHome,
 } from "@pe/host-internal/settings-files";
-import { applyHomeFile, homeWriteFile } from "./home-apply.ts";
+import { applyHomeFile, homeWriteFile, publishRecorded } from "./home-apply.ts";
+import { fileHomes } from "./file-homes.ts";
+import { throughPodUndoDoor } from "./settings.ts";
+import { Effect } from "effect";
+import { NodeServices } from "@effect/platform-node";
 import { reconcilePackageChanges } from "./package-lifecycle.ts";
-import { productPodsRoots, readPackage, type PodsRoots } from "./packages.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
@@ -16,24 +18,17 @@ import { settingOwners } from "@pe/mcps/product-contracts";
  * with the home it came from, so a sheet can say which tier served a value. A write goes through
  * the one file Apply door (`applyHomeFile`), which records its `home_write` row before it lands.
  */
-import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
+import { existsSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import type {
-  Caller,
-  FileAddress,
-  FileHome,
-  HomeWriteRow,
-  SettingTier,
-} from "@pe/host-contracts/agent";
+import type { Caller, HomeWriteRow, SettingTier } from "@pe/host-contracts/agent";
 import { homeWriteRowSchema } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { firmOwner } from "@pe/host-internal/read-graph";
-import { homeKind, rested, writeHome, type HomeWrite } from "@pe/host-contracts/kinds";
-import type { DocumentRow } from "./session-inventory.ts";
+import { homeKind, rested, type HomeWrite, type StoredFile } from "@pe/host-contracts/kinds";
 import { hostPeDb, hostState } from "./host-ownership.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 const tierFileKind = homeKind({
@@ -47,7 +42,7 @@ const tierFileKind = homeKind({
 
 export interface HomeWriteSource {
   rows(filter: { owner: string; homes: readonly string[] }): HomeWriteRow[];
-  step(ref: { home: string; sha256: string }, by: Caller): HomeWrite;
+  step(ref: { home: string; sha256: string }, by: Caller): Promise<HomeWrite>;
 }
 /** One saved home write (`pe.db` `home_write`), and when its undo landed. */
 type HomeWriteEvent = {
@@ -92,16 +87,25 @@ const activeWrites = (log = events()) => {
   }
   return active.filter((row) => !restored.has(row));
 };
-const ownerUndoRefusal = (ownerName: string): string | null => {
-  const owner = Object.hasOwn(settingOwners, ownerName) ? settingOwners[ownerName] : undefined;
+/**
+ * A Settings row is exactly a write of its owner's `Settings/<owner>.json` in its home. Pod member
+ * saves share the `home_write` log with the Pod id as owner, so a Pod named `fans` is told apart by
+ * its path, never by owner name alone: it never reaches /settings or a setting owner's undo policy.
+ */
+const isSettingRow = (row: HomeWriteRow) =>
+  Object.hasOwn(settingOwners, row.owner) &&
+  row.path ===
+    tierFileKind.in(hostState().home({ root: row.home, tier: row.tier }), row.owner).path;
+const ownerUndoRefusal = (row: HomeWriteRow): string | null => {
+  const owner = isSettingRow(row) ? settingOwners[row.owner] : undefined;
   if (!owner) return null;
   if (owner.undoRefusal) return owner.undoRefusal;
   if (owner.managedBy)
-    return `${ownerName} settings are managed through ${owner.managedBy} and cannot be undone from Settings.`;
+    return `${row.owner} settings are managed through ${owner.managedBy} and cannot be undone from Settings.`;
   return null;
 };
 const undoRefusal = (row: HomeWriteRow): string | null => {
-  const managed = ownerUndoRefusal(row.owner);
+  const managed = ownerUndoRefusal(row);
   if (managed) return managed;
   if (row.priorSha256 === null)
     return "This file was new. Undo of a first home write is not supported; the file is kept.";
@@ -119,8 +123,8 @@ export const homeWriteSource: HomeWriteSource = {
   rows: ({ owner, homes }) =>
     events()
       .map(({ row }) => row)
-      .filter((row) => row.owner === owner && homes.includes(row.home)),
-  step(ref, by) {
+      .filter((row) => isSettingRow(row) && row.owner === owner && homes.includes(row.home)),
+  async step(ref, by) {
     // StepRef.home identifies the file, as C2's second-source door requires, not just its root.
     const log = events();
     const active = new Set(activeWrites(log));
@@ -134,31 +138,41 @@ export const homeWriteSource: HomeWriteSource = {
       throw Error("Only the save's author can undo it.");
     const refusal = undoRefusal(row);
     if (refusal) throw Error(refusal);
-    const setting = Object.hasOwn(settingOwners, row.owner);
-    const file = homeWriteFile(row);
-    if (
-      !file ||
-      (setting &&
-        file.path !==
-          tierFileKind.in(hostState().home({ root: row.home, tier: row.tier }), row.owner).path)
-    )
-      throw Error("The home write path does not match its owner. The file is kept.");
     const prior = row.priorSha256 === null ? null : rested(hostState(), row.priorSha256);
     if (prior?.kind !== "ok")
       throw Error("The prior bytes are unavailable or damaged. The file is kept.");
-    // The undo mark lands with the restore: one transaction, recorded before the rename.
-    const wrote = hostPeDb().transaction("home-undo", (tx) =>
-      writeHome(file, prior.bytes, row.sha256, () =>
+    // The undo mark commits before the restore publishes; a restore that fails to publish clears it.
+    const db = hostPeDb();
+    const mark = (undone: { at: string; by: string } | null) =>
+      db.transaction(undone ? "home-undo" : "home-undo-retract", (tx) =>
         tx
           .update(homeWrite)
-          .set({ undoneAt: new Date().toISOString(), undoneByJson: JSON.stringify(by) })
+          .set({ undoneAt: undone?.at ?? null, undoneByJson: undone?.by ?? null })
           .where(eq(homeWrite.seq, found.seq))
           .run(),
-      ),
+      );
+    const restore = (file: StoredFile<unknown, "home">) =>
+      publishRecorded(
+        file,
+        prior.bytes,
+        row.sha256,
+        () => mark({ at: new Date().toISOString(), by: JSON.stringify(by) }),
+        () => mark(null),
+      );
+    if (isSettingRow(row)) {
+      const file = homeWriteFile(row);
+      if (!file) throw Error("The home write path does not match its owner. The file is kept.");
+      const wrote = restore(file);
+      if (wrote.ok)
+        for (const listener of listeners) listener({ tier: row.tier, owner: row.owner });
+      return wrote;
+    }
+    // Any other row is a Pod member save: its undo passes the Pod write door, as the save did.
+    // effect-edge: island, phase 5
+    const wrote = await Effect.runPromise(
+      throughPodUndoDoor(row.owner, row.path, restore).pipe(Effect.provide(NodeServices.layer)),
     );
-    if (wrote.ok && setting)
-      for (const listener of listeners) listener({ tier: row.tier, owner: row.owner });
-    else if (wrote.ok) void reconcilePackageChanges();
+    if (wrote.ok) await reconcilePackageChanges();
     return wrote;
   },
 };
@@ -176,15 +190,19 @@ const timelineSettingsOwners = (
 registerTimelineSource({
   async read(works, by, documents, settingsOwners) {
     const roots = new Set(homes().map((home) => home.root));
+    // ponytail: the Timeline source is handed open models but not the runtime's Pods root, so a Pod
+    // file resolves under the product's Pods roots; pass the runtime's `fileHomes` in when the
+    // Timeline composition carries one.
+    const resolver = fileHomes(() => documents);
     // A Pod member's file Work reads the home writes of that one file.
     const podFiles = new Set(
       await Promise.all(
         works.flatMap((work) =>
           work.binding === "file" && work.route === "pods"
             ? [
-                resolveFileHome(work.file.home, documents).then(
-                  (root) => root && join(root, ...work.file.path.split("/")),
-                ),
+                resolver
+                  .resolve(work.file.home)
+                  .then((root) => root && join(root, ...work.file.path.split("/"))),
               ]
             : [],
         ),
@@ -201,7 +219,9 @@ registerTimelineSource({
     const all = events();
     const active = new Set(activeWrites(all));
     const log = all.filter(
-      ({ row }) => (owners.has(row.owner) && roots.has(row.home)) || podFiles.has(row.path),
+      ({ row }) =>
+        (isSettingRow(row) && owners.has(row.owner) && roots.has(row.home)) ||
+        podFiles.has(row.path),
     );
     const rows = log.map(({ row }) => row);
     const latest = rows.findLast((row) => active.has(row) && row.by.kind === by);
@@ -231,68 +251,6 @@ registerTimelineSource({
     return homeWriteSource.step(ref, caller);
   },
 });
-
-/**
- * The folder a file address is relative to, or null when it does not resolve here (ADR 0071
- * Seam 3: an unresolved home refuses at bind). `project:<id>` resolves through the open model whose
- * accepted project home has that id (`projectSettingsHomeId`); no open model, no project home. A
- * Pod resolves to its folder; the write door still re-checks that the Pod is enabled.
- */
-export async function resolveFileHome(
-  home: FileHome,
-  documents: readonly Pick<DocumentRow, "projectHome">[],
-  podsRoots: PodsRoots = productPodsRoots(null),
-): Promise<string | null> {
-  if (home === "user" || home === "firm") return tierHome(home, null).home;
-  if (home.startsWith("pod:"))
-    return readPackage(home.slice(4), { podsRoots }).then(
-      (pod) => pod.directory,
-      () => null,
-    );
-  const id = home.slice("project:".length);
-  const pointer = documents.find(
-    ({ projectHome }) => projectHome && projectSettingsHomeId(projectHome) === id,
-  )?.projectHome;
-  return pointer ? tierHome("project", pointer).home : null;
-}
-
-/**
- * The one bind check every file-Work door runs (the route-state doors and command admission): its
- * home resolves here and its path has the casing it has on disk. Null admits.
- */
-export const fileWorkAdmission = async (
-  file: FileAddress,
-  documents: readonly Pick<DocumentRow, "projectHome">[],
-  podsRoots?: PodsRoots,
-): Promise<string | null> =>
-  fileWorkRefusal(file, await resolveFileHome(file.home, documents, podsRoots));
-
-/**
- * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment of its path
- * must match a directory entry exactly: NTFS folds case, so `Fans.json` and `fans.json` would
- * otherwise mint two Works for one file. A segment that does not exist yet binds as spelled.
- */
-export function fileWorkRefusal(file: FileAddress, root: string | null): string | null {
-  if (root === null) return `The ${file.home} home does not resolve here; no Work was bound.`;
-  let folder = root;
-  for (const segment of file.path.split("/")) {
-    let names: string[];
-    try {
-      names = readdirSync(folder);
-    } catch {
-      return null;
-    }
-    if (names.includes(segment)) {
-      folder = join(folder, segment);
-      continue;
-    }
-    const actual = names.find((name) => name.toUpperCase() === segment.toUpperCase());
-    return actual
-      ? `${file.path} names "${actual}" on disk as "${segment}"; bind it with the casing it has there.`
-      : null;
-  }
-  return null;
-}
 
 /** Watch the concrete user/project files consumed by this read owner, including absent files. */
 export function watchSettingTiers(changed: (tier: SettingTier, owner: string) => void) {

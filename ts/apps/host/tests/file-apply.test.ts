@@ -14,7 +14,8 @@ import { applyHomeFile, homeFileKind } from "../src/home-apply.ts";
 import { hostPeDb, hostState } from "../src/host-ownership.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
-import { resolveFileHome, writeSettingTier } from "../src/tiered-settings.ts";
+import { writeSettingTier } from "../src/tiered-settings.ts";
+import { fileHomes } from "../src/file-homes.ts";
 import { human } from "./callers.ts";
 import { removeTestRoot } from "./storage.ts";
 
@@ -222,13 +223,13 @@ test("a project home binds only when an open model's accepted project home has t
     const id = projectSettingsHomeId(pointer)!;
     const home = `project:${id}` as const;
     // Resolved: the open model names this project home.
-    expect(await resolveFileHome(home, [{ projectHome: pointer }])).toBe(
+    expect(await fileHomes(() => [{ projectHome: pointer }]).resolve(home)).toBe(
       tierHome("project", pointer).home,
     );
     // Unresolved: no open model, or one whose project home is another, refuses at bind.
-    expect(await resolveFileHome(home, [])).toBeNull();
-    expect(await resolveFileHome(home, [{ projectHome: null }])).toBeNull();
-    expect(await resolveFileHome("project:other", [{ projectHome: pointer }])).toBeNull();
+    expect(await fileHomes(() => []).resolve(home)).toBeNull();
+    expect(await fileHomes(() => [{ projectHome: null }]).resolve(home)).toBeNull();
+    expect(await fileHomes(() => [{ projectHome: pointer }]).resolve("project:other")).toBeNull();
   } finally {
     vi.unstubAllEnvs();
     await removeTestRoot(root);

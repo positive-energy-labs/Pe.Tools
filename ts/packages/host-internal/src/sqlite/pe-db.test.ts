@@ -1225,6 +1225,8 @@ describe("pe.db Work and Save As", () => {
   test("a document Work holding every schedule's staged cells fits MAX_SAVED_BYTES with headroom", async () => {
     // Schedules fold into their document's Work, keyed by schedule UniqueId (ADR 0071 Seam 3). A
     // heavy model: 40 schedules, 300 staged cells each, every cell edited and full undo history.
+    // This proves the size budget only: no `schedules` route is registered yet, so nothing here
+    // drives a Schedules edit through a Work door.
     const schedule = (s: number) =>
       scheduleGridDocumentSchema.parse({
         basis: { captureId: "c".repeat(64) },

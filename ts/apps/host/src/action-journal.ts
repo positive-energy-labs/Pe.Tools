@@ -20,7 +20,7 @@ import {
   refused,
 } from "@pe/host-internal/command-executor";
 import { recordRead, writeAct } from "./read-fences.ts";
-import { fileWorkAdmission } from "./tiered-settings.ts";
+import { fileHomes } from "./file-homes.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
@@ -793,7 +793,7 @@ async function admitWorkTarget(
   admitFile: CommandResources["admitFile"],
 ) {
   if (key.binding === "file") {
-    const refusal = await (admitFile ?? ((file) => fileWorkAdmission(file, [])))(key.file);
+    const refusal = await (admitFile ?? fileHomes(() => []).admit)(key.file);
     if (refusal) throw refused(refusal, "work.target");
     return;
   }

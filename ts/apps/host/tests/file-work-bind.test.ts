@@ -5,7 +5,7 @@ import { expect, test } from "vite-plus/test";
 import { bindFile, bindWork, documentKeySchema, workKey } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { settingOwners } from "@pe/mcps/product-contracts";
-import { fileWorkRefusal } from "../src/tiered-settings.ts";
+import { fileWorkRefusal } from "../src/file-homes.ts";
 import { workTimelineDeps } from "../src/reads/work-timeline.ts";
 
 test("a file binds Work only under a resolved home and with the casing it has on disk", async () => {

@@ -38,6 +38,7 @@ export {
   rest,
   rested,
   type HomeWrite,
+  type StagedHomeWrite,
 } from "./store.ts";
 export { writeGenerated } from "./store.ts";
 

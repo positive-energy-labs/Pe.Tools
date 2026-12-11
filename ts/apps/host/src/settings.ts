@@ -3,7 +3,7 @@ import { lstat, stat } from "node:fs/promises";
 import { readFileSync, unlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { Effect, FileSystem, Semaphore } from "effect";
 import type {
@@ -49,6 +49,7 @@ import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
 import { hostState } from "./host-ownership.ts";
 import { applyHomeFile, homeFileKind } from "./home-apply.ts";
+import { fileWorkRefusal } from "./file-homes.ts";
 import { invocationContext } from "@pe/runtime/context";
 import {
   sha256Hex,
@@ -551,11 +552,7 @@ const writablePath = Effect.fnUntraced(function* (
   ctx: PodContext,
   key: string,
 ) {
-  yield* memberFile(request, ctx, key);
-  if (/^(output\/|pod\.json$)/i.test(normalizeMemberPath(request.path)))
-    return yield* Effect.fail(
-      new LocalOpError(key, "Runs and the manifest are not writable members.", 400),
-    );
+  const target = yield* memberTarget(request, ctx, key);
   if (new TextDecoder().decode(new TextEncoder().encode(request.content)) !== request.content)
     return yield* Effect.fail(
       new LocalOpError(
@@ -564,19 +561,71 @@ const writablePath = Effect.fnUntraced(function* (
         400,
       ),
     );
+  return target;
+});
+
+/**
+ * Where a member write lands, after every check the Pod write door owns: the Pod is enabled and was
+ * read completely, no segment follows a link, the member is not a run or the manifest, and each
+ * existing segment has the casing it has on disk (NTFS folds case, so `Fans.json` would otherwise
+ * save over `fans.json` under another name). Saves and Pod undo both pass here.
+ */
+const memberTarget = Effect.fnUntraced(function* (
+  request: PodMember,
+  ctx: PodContext,
+  key: string,
+) {
+  yield* memberFile(request, ctx, key);
+  const member = normalizeMemberPath(request.path);
+  if (/^(output\/|pod\.json$)/i.test(member))
+    return yield* Effect.fail(
+      new LocalOpError(key, "Runs and the manifest are not writable members.", 400),
+    );
   const directory = yield* podFolder(request.pod, ctx, true);
+  const casing = fileWorkRefusal({ home: `pod:${request.pod}`, path: member }, directory);
+  if (casing) return yield* Effect.fail(new LocalOpError(key, casing, 409));
   const root = dirname(dirname(directory));
   const tier = podHome(directory, ctx.pointer)?.tier ?? "user";
   const file = homeFileKind.in(
     stateTree(dirname((ctx.machine ?? hostState()).state)).home({ root, tier }),
-    [
-      basename(dirname(directory)),
-      basename(directory),
-      ...normalizeMemberPath(request.path).split("/"),
-    ],
+    [basename(dirname(directory)), basename(directory), ...member.split("/")],
   );
-  return { file, root, tier };
+  return { file, root, tier, directory };
 });
+
+/**
+ * Pod undo (ADR 0071 Seam 3) through the Pod write door: under its write lock, `path` must still
+ * be a member of the enabled Pod at the place it was saved, and pass every member write check;
+ * then `restore` writes the door's own file for it. A Pod that moved, was disabled, or now reaches the file through a link
+ * keeps the file.
+ */
+export const throughPodUndoDoor = <A>(
+  pod: string,
+  path: string,
+  restore: (file: StoredFile<unknown, "home">) => A,
+  ctx: PodContext = {},
+) =>
+  writeLock.withPermit(
+    Effect.gen(function* () {
+      const key = "pod.member.undo";
+      const directory = yield* podFolder(pod, ctx, true);
+      const under = relative(directory, path);
+      if (!under || isAbsolute(under) || under.split(sep)[0] === "..")
+        return yield* Effect.fail(
+          new LocalOpError(
+            key,
+            `${path} is no longer a member of Pod '${pod}'. The file is kept.`,
+            409,
+          ),
+        );
+      const target = yield* memberTarget({ pod, path: under.split(sep).join("/") }, ctx, key);
+      if (target.file.path !== path)
+        return yield* Effect.fail(
+          new LocalOpError(key, `${path} no longer names that member. The file is kept.`, 409),
+        );
+      return restore(target.file);
+    }),
+  );
 
 const written = (request: PodMember & { content: string }): PodMemberWritten => ({
   pod: request.pod,

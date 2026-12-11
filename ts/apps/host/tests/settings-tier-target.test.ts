@@ -109,7 +109,7 @@ test("home-write step doors refuse Pea naming a human save, preserving the file"
     expect(await f.step(ref, caller)).toMatchObject({ ok: false });
     expect(readFileSync(f.path)).toEqual(before);
     // ST7b-no-author: the source door must guard even when called without the outer selector.
-    expect(() => tiers.homeWriteSource.step(ref, caller)).toThrow("Only the save's author");
+    await expect(tiers.homeWriteSource.step(ref, caller)).rejects.toThrow("Only the save's author");
     expect(readFileSync(f.path)).toEqual(before);
   } finally {
     await f.close();

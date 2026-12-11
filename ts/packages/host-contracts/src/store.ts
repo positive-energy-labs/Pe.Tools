@@ -524,7 +524,11 @@ export function writeHome<T>(
   file: StoredFile<T, "home">,
   bytes: Uint8Array | string,
   expectSha256: string | null,
-  /** Records the write after its bytes are staged and before they publish (ADR 0071 apply(file)). */
+  /**
+   * Records the write after its bytes are staged and before they publish (ADR 0071 apply(file)).
+   * The caller commits its record here and holds no transaction across this call; if publishing
+   * then throws, the caller retracts what it recorded (`publishRecorded`).
+   */
   staged?: (write: StagedHomeWrite) => void,
 ): HomeWrite {
   StoredFile.assert(file, ["home"]);

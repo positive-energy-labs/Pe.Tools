@@ -1,4 +1,4 @@
-import { fileWorkAdmission } from "./tiered-settings.ts";
+import { fileHomes } from "./file-homes.ts";
 import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
@@ -443,7 +443,7 @@ export function bindCommandRuntime(
     readOwnership: owned.readOwnership,
     // ponytail: command admission has no open-model source yet, so a `project:<id>` file refuses
     // here even where the route-state door binds it; thread the open models in when one exists.
-    admitFile: (file) => fileWorkAdmission(file, [], deps.podsRoot),
+    admitFile: fileHomes(() => [], deps.podsRoot).admit,
     resolve: commandRegistry(
       bridge,
       offer,
