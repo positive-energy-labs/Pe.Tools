@@ -63,6 +63,9 @@ import {
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
+  bindFile,
+  fileAddressSchema,
+  workQuery,
 } from "@pe/host-contracts/agent";
 import {
   HostRpcCaller,
@@ -111,6 +114,21 @@ async function openToolPlace(
     },
   });
   return (await opened.json()) as Awaited<ReturnType<typeof openToolPlace>>;
+}
+
+/** `<home>/<path>` as the file Work of `route`; a file whose home holds another route refuses. */
+function fileWorkKey(address: string, route: string) {
+  const cut = address.indexOf("/");
+  const file = fileAddressSchema.safeParse({
+    home: address.slice(0, cut),
+    path: address.slice(cut + 1),
+  });
+  if (cut < 1 || !file.success)
+    throw new Error(`Expected a file address <home>/<path>, not "${address}".`);
+  const key = bindFile(file.data);
+  if (key.route !== route)
+    throw new Error(`${address} holds route:${key.route} Work, not route:${route}.`);
+  return key;
 }
 
 async function routeWorkScope(
@@ -194,12 +212,14 @@ const runInputSchema = z.object({
     .describe(
       "Retry the original command id after a lost response; omitted ids use this tool call's immutable identity.",
     ),
-  workspaceId: z
+  file: z
     .string()
-    .min(1)
-    .max(200)
+    .min(3)
+    .max(400)
     .optional()
-    .describe("Work address: Pods uses the member's Work key."),
+    .describe(
+      "File Work address <home>/<path>, for a route whose Work is one file (route:pods, route:settings). Pods: pod:<id>/<member path> from op:pod.list. Settings: user, firm or project:<id>, then Settings/<owner>.json.",
+    ),
   key: z.string().min(1).describe("A capability key from pe_find."),
   input: z.unknown().optional().describe("Matches the row's input schema."),
   documentKey: documentKeySchema
@@ -809,18 +829,16 @@ async function dispatch(
       if (!parsed) throw new Error(`Malformed route key '${row.key}'.`);
       // A route whose Work is one file (`routeNeeds` "nothing") is named by that file, not a document.
       const fileWork = row.needs === "nothing";
-      if (fileWork && !input.workspaceId)
+      if (fileWork && input.file === undefined)
         throw new Error(
-          "Use op:pod.list to find members and supply workspaceId for the member's Work opened by the editor.",
+          `route:${parsed.route} is one file's Work: pass file "<home>/<path>" (op:pod.list names Pods members; Settings is <user|firm|project:<id>>/Settings/<owner>.json).`,
         );
-      if (input.workspaceId && !fileWork) throw new Error("workspaceId targets Pods Work only.");
-      const workspaceId = input.workspaceId;
+      if (input.file !== undefined && !fileWork)
+        throw new Error(`file names a file's Work; route:${parsed.route} binds a document.`);
+      const file = input.file === undefined ? undefined : fileWorkKey(input.file, parsed.route);
       const document = documentTarget(input.target);
-      const scope = workspaceId
-        ? {
-            query: new URLSearchParams({ work: workspaceId }).toString(),
-            target: unresolvedTarget(),
-          }
+      const scope = file
+        ? { query: new URLSearchParams(workQuery(file)).toString(), target: unresolvedTarget() }
         : document
           ? await routeWorkScope(document)
           : { query: "", target: unresolvedTarget() };

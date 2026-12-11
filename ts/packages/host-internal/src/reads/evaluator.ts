@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   canonicalRouteInput as canonicalJson,
+  siblingWork,
   workKey,
   workKeySchema,
   type WorkKey,
@@ -177,12 +178,19 @@ export interface ReadContext {
   ): Promise<readonly O[]>;
   compute<I, O>(schema: z.ZodType<O>, inputs: I, pure: (inputs: I) => O): O;
 }
+/**
+ * `owner`'s Work beside `scope`: a document's sibling Work, or the file Work itself when `owner` is
+ * its route. A file Work has no sibling, so another owner refuses (`siblingWork`).
+ */
+const ownerWork = (scope: unknown, owner: string): WorkKey => {
+  const key = workKeySchema.parse(scope);
+  return key.binding === "file" && key.route === owner ? key : siblingWork(key, owner);
+};
 export const workInput = leaf(
   "work",
   z.object({ owner: z.string(), scope: z.unknown() }),
   z.unknown(),
-  ({ owner, scope }) =>
-    feedDep.work(workKey(workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner }))),
+  ({ owner, scope }) => feedDep.work(workKey(ownerWork(scope, owner))),
 );
 
 /** A recipe executes once per evaluation; input starts are owned by the real input services. */
@@ -222,7 +230,7 @@ export async function evaluate<I, O>(
         for (const dep of leafDeps(definition.dep, args, definition.name)) deps.add(dep);
       if ("leaf" in definition && definition.name === workInput.name) {
         const { owner, scope } = workInput.input.parse(args);
-        const member = workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner });
+        const member = ownerWork(scope, owner);
         works.set(workKey(member), member);
       }
       const recipe = fingerprint([
@@ -273,7 +281,7 @@ export async function evaluate<I, O>(
       const key = document.success
         ? await ctx.read(workBinding, { route: owner, target: document.data })
         : scope;
-      const member = workKeySchema.parse({ ...workKeySchema.parse(key), route: owner });
+      const member = ownerWork(key, owner);
       return ctx.read(workInput, { owner, scope: member });
     },
     native: (key, args) => ctx.read(nativeRead(key), args),
