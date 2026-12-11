@@ -187,7 +187,7 @@ test("ductsPricing projects 7-axis StateCells preserving human vs pea provenance
         firm: { refused: "no-shared-root" },
       },
     ],
-    ["file:home-file:Catalogs", { tables: {}, findings: [] }],
+    ["home:home-file:Catalogs", { tables: {}, findings: [] }],
     ["fans.roster", { target, slots: [], activeSlot: "", rows: [] }],
     ["fans.network-calcs", []],
   ]);

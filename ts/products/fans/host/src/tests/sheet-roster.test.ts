@@ -271,7 +271,7 @@ test("fansCalc projects 7-axis StateCells preserving human vs pea provenance and
           return { refused: "no-shared-root" };
         case "file:settings":
           return [];
-        case "file:home-file:Catalogs":
+        case "home:home-file:Catalogs":
           return { tables: {}, findings: [] };
         case "document-mark":
           return { observedSince: 0, changedAt: null, generation: 0 };

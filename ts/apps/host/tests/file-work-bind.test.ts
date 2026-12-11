@@ -66,4 +66,13 @@ test("a Timeline read depends on its Works, its document head and every setting 
     ]),
   );
   expect(named).toHaveLength(3 + settings.length);
+
+  // A file Work's file dep is the fact its watcher publishes: a pod member moves with the Pods home,
+  // a firm settings file with the firm directory; a file no watcher covers refuses.
+  const member = bindFile({ home: "pod:shelf", path: "pod.json" });
+  expect(workTimelineDeps({ works: [member] }, [])).toContain(feedDep.home("pods"));
+  const firm = bindFile({ home: "firm", path: "Settings/fans.json" });
+  expect(workTimelineDeps({ works: [firm] }, [])).toContain(feedDep.settings("firm", "fans"));
+  const unwatched = bindFile({ home: "user", path: "Catalogs/ducts.json" });
+  expect(() => workTimelineDeps({ works: [unwatched] }, [])).toThrow("No watcher publishes");
 });
