@@ -14,6 +14,8 @@ import {
   peApiErrorsLayer,
   peCoreRoutes,
   peOwnerHandler,
+  type PeInvocationFactory,
+  type PeMatchedRoute,
   type PeRoutesOptions,
 } from "../src/pe-routes.ts";
 import { createShellState } from "../src/shell-state.ts";
@@ -21,7 +23,7 @@ import { httpProblems } from "../src/http-problems.ts";
 import { PackageDiscoveryExceeded } from "../src/pod-capture.ts";
 import { routeViewRoutes, type Caller } from "@pe/host-contracts/agent";
 import { actAs, human as HUMAN, pea } from "./callers.ts";
-import { requestIdentityLayer } from "../src/request-identity.ts";
+import { readRequestIdentity, requestIdentityLayer } from "../src/request-identity.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { placesKind } from "../src/places.ts";
 import { mcpRoute } from "../src/mcp-route.ts";
@@ -760,6 +762,150 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
       expect(seenCallers).toEqual(["a%b", "a%41"]);
     } finally {
       await app.dispose();
+    }
+  });
+
+  test("router threads single-matched route into invocation and rejects malformed percent-encoding cleanly (P15)", async () => {
+    const seen: PeMatchedRoute[] = [];
+    const routes = createPeRoutes({
+      registrations: [],
+      store: makeStore(),
+      observeHostResource: (_req, publish) => {
+        publish({ kind: "snapshot", key: "machine", value: { ok: true } });
+        return () => {};
+      },
+      readGraph: async () => ({
+        key: "k",
+        generation: 1,
+        version: 1,
+        value: null,
+        state: "superseded",
+      }),
+    });
+    const invocation: PeInvocationFactory = async (_ctx, _req, _fallback, matched) => {
+      seen.push(matched);
+      return {};
+    };
+    const ctx = Context.make(RequestIdentity, admittedRequestIdentity(HUMAN, {}));
+    const layer = HttpRouter.use((router) =>
+      addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }),
+    ).pipe(Layer.provide(httpProblems), Layer.provide(peApiErrorsLayer));
+    const web = HttpRouter.toWebHandler(layer);
+    const send = (input: string, init?: RequestInit) =>
+      actAs(HUMAN, () => web.handler(new Request(`http://127.0.0.1:5180${input}`, init), ctx));
+
+    const identity = requestIdentityLayer({
+      port: () => 5180,
+      frontendOrigin: Effect.succeed(undefined),
+    });
+    const identityLayer = HttpRouter.use((router) =>
+      addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }),
+    ).pipe(Layer.provide(httpProblems), Layer.provide(identity), Layer.provide(peApiErrorsLayer));
+    const identityWeb = HttpRouter.toWebHandler(identityLayer);
+    try {
+      // 1. work.get receives single-decoded params and pre-parsed input via router match
+      const workRes = await send("/pe/route-state/a%25b?work=w1");
+      expect(workRes.status).toBe(404);
+      expect(seen.at(-1)).toMatchObject({
+        id: "work.get",
+        params: { route: "a%b" },
+        input: { params: { route: "a%b" }, query: { work: "w1" }, body: undefined },
+      });
+      expect(seen.at(-1)?.route.path).toBe("/pe/route-state/:route");
+
+      // 2. reading.get receives matched route metadata and pre-parsed body
+      const readingRes = await send("/pe/reading", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "machine" }),
+      });
+      expect(readingRes.status).toBe(200);
+      expect(seen.at(-1)).toMatchObject({
+        id: "reading.get",
+        params: {},
+        input: { params: {}, query: {}, body: { kind: "machine" } },
+      });
+
+      // 3. graph route (reads.value) receives matched route metadata and pre-parsed body
+      const graphBody = {
+        read: "families",
+        args: {},
+        subscription: "s1",
+        generation: 1,
+      };
+      const graphRes = await send("/pe/reads/value", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(graphBody),
+      });
+      expect(graphRes.status).toBe(200);
+      expect(seen.at(-1)).toMatchObject({
+        id: "reads.value",
+        params: {},
+        input: { params: {}, query: {}, body: graphBody },
+      });
+
+      // 4. Malformed percent-encoding fails cleanly with HTTP 400 and never reaches invocation
+      const seenBeforeMalformed = seen.length;
+      const badRouter = await snap(await send("/pe/route-state/%E0%A4%A"));
+      expect(badRouter.status).toBe(400);
+      expect(badRouter.body).toEqual({
+        error: { code: "route.input", message: "Invalid route parameter encoding" },
+      });
+      expect(seen).toHaveLength(seenBeforeMalformed);
+
+      // 5. Malformed percent-encoding through requestIdentityLayer:
+      //    - identity normalization refuses with identity.path (never throws URIError)
+      //    - peApiErrorsLayer preserves that 403 refusal instead of masking it as 400
+      const loopbackIdentity = await readRequestIdentity(
+        { host: "127.0.0.1:5180" },
+        "/pe/route-state/%E0%A4%A",
+        { port: () => 5180, frontendOrigin: undefined },
+        "GET",
+        false,
+        "127.0.0.1",
+      );
+      expect(loopbackIdentity).toEqual({
+        refusal: { code: "identity.path", detail: "Request path cannot be normalized." },
+      });
+      const badIdentity = await snap(
+        await identityWeb.handler(new Request("http://127.0.0.1:5180/pe/route-state/%E0%A4%A")),
+      );
+      expect(badIdentity.status).toBe(403);
+      expect(badIdentity.refusalHeader).toBe("identity.path");
+      expect(seen).toHaveLength(seenBeforeMalformed);
+
+      // 6. Direct routes.fetch also returns HTTP 400 cleanly instead of throwing URIError
+      const badFetch = await snap(
+        await routes.fetch(new Request("http://127.0.0.1:5180/pe/route-state/%E0%A4%A")),
+      );
+      expect(badFetch.status).toBe(400);
+      expect(badFetch.body).toEqual({
+        error: { code: "route.input", message: "Invalid route parameter encoding" },
+      });
+
+      // 7. An unrelated typed failure is NOT masked as a 400
+      const maskedCheckLayer = HttpRouter.add("GET", "/pe/route-state/ops", () =>
+        Effect.fail(
+          new InvalidRead({
+            message: "Unrelated domain refusal",
+            status: 409,
+            problem: "domain.refused",
+          }),
+        ),
+      ).pipe(Layer.provide(peApiErrorsLayer), Layer.provide(httpProblems));
+      const maskedCheckWeb = HttpRouter.toWebHandler(maskedCheckLayer);
+      try {
+        const unrelated = await snap(
+          await maskedCheckWeb.handler(new Request("http://127.0.0.1:5180/pe/route-state/ops")),
+        );
+        expect(unrelated.status).toBe(409);
+      } finally {
+        await maskedCheckWeb.dispose();
+      }
+    } finally {
+      await web.dispose();
+      await identityWeb.dispose();
     }
   });
 });

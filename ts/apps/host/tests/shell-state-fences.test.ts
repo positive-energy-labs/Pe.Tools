@@ -318,4 +318,50 @@ describe("ShellCut collapsed onto seq + all 3 safety fences", () => {
     expect(transfers).toHaveLength(transfersBeforeFailure);
     expect(shell.read().Places.basis).toEqual(basisBeforeFailure);
   });
+
+  test("unchanged open-place returns Places basis after other domains advance (P14)", async () => {
+    const { shell, transfers } = makeShell();
+    const first = shell.act(
+      shellActSchema.parse({
+        kind: "open-place",
+        reads: {},
+        requestId: P,
+        ...shell.issuePlaceTicket(),
+        destination: { route: "ops", document: null, work: null },
+      }),
+    );
+    expect(first.kind).toBe("place-saved");
+    if (first.kind !== "place-saved") throw new Error("expected place-saved");
+    const placesBasis = shell.read().Places.basis;
+    expect(first.bases).toEqual(placesBasis);
+
+    // Advance Inventory and Runs so global cutBasis() moves ahead of cut.Places.basis.
+    await shell.ingest(roster([{ key: A, fence: fence(A) }]));
+    shell.project({
+      Machine: { kind: "failure", error: "none" },
+      Work: { kind: "failure", error: "none" },
+      rows: [{ key: "run:1", revision: 1, kind: "action", state: "running" } as never],
+      delivery: { tray: false, looking: [] },
+    });
+    expect(shell.read().Places.basis).toEqual(placesBasis);
+    expect(shell.read().Runs.basis.rev).toBeGreaterThan(placesBasis.rev);
+
+    const transfersBefore = transfers.length;
+    const second = shell.act(
+      shellActSchema.parse({
+        kind: "open-place",
+        reads: {},
+        requestId: "94605661-b0f5-4b6c-9169-ade6c9a4e929",
+        ...shell.issuePlaceTicket(),
+        destination: { route: "ops", document: null, work: null },
+      }),
+    );
+    expect(second.kind).toBe("place-saved");
+    if (second.kind !== "place-saved") throw new Error("expected place-saved");
+    expect(second.place.id).toBe(first.place.id);
+    expect(second.bases).toEqual(placesBasis);
+    expect(second.bases).not.toEqual(shell.read().Runs.basis);
+    expect(shell.matches({ Places: second.bases })).toBe(true);
+    expect(transfers).toHaveLength(transfersBefore);
+  });
 });

@@ -329,7 +329,7 @@ export function createShellState({
         );
         if (result.kind === "refused") return result;
         const { places: rows, ...receipt } = result;
-        if (rows === shared.places.places) return { ...receipt, bases: cutBasis() };
+        if (rows === shared.places.places) return { ...receipt, bases: cut.Places.basis };
         // Validate the whole file before it is stored.
         const stored = placesFileSchema.safeParse({ places: rows });
         if (!stored.success)

@@ -1,5 +1,4 @@
 import { StateUnavailable } from "@pe/host-contracts/kinds";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import type { createContributionContent } from "./content-catalog.ts";
 
@@ -8,8 +7,11 @@ export function createPluginsHandler(
   content: ReturnType<typeof createContributionContent>,
   publishCatalog = async () => {},
 ) {
-  return async (request: Request) => {
-    const declared = matchPeRoute(request.method, new URL(request.url).pathname)!;
+  return async (
+    request: Request,
+    _context: unknown,
+    matched: { readonly id: string; readonly params: Record<string, string> },
+  ) => {
     await content.lifecycle.ready;
     const json = (value: unknown, status = 200) => Response.json(value, { status });
     try {
@@ -25,7 +27,7 @@ export function createPluginsHandler(
       return json(content.lifecycle.inventory());
     }
     await content.lifecycle.refresh();
-    const id = declared.params.id;
+    const id = matched.params.id;
     if (!content.lifecycle.inventory().some((p) => p.id === id))
       return json({ error: "Unknown plugin" }, 404);
     // A Pod's folder is the user's; only its activation is host state, and PUT is its one door.

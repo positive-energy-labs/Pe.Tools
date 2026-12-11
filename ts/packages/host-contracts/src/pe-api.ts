@@ -788,6 +788,7 @@ export interface PeApi<T extends Record<string, PeRouteLike>> {
   matchPeRoute(
     method: string,
     path: string,
+    options?: { readonly decodeParams?: boolean },
   ): { id: keyof T & string; route: T[keyof T]; params: Record<string, string> } | undefined;
   servePeRoute(
     request: Request,
@@ -820,7 +821,12 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
     return createPeWire(peRoutes, base, globalThis.fetch).url(id, input);
   }
 
-  function matchPeRoute(method: string, path: string) {
+  function matchPeRoute(
+    method: string,
+    path: string,
+    options?: { readonly decodeParams?: boolean },
+  ) {
+    const decodeParams = options?.decodeParams ?? true;
     for (const id in peRoutes) {
       const route = peRoutes[id];
       if (!route || route.method !== method) continue;
@@ -834,7 +840,12 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
         return {
           id: id as PeRouteId,
           route,
-          params: Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(match[i + 1]!)])),
+          params: Object.fromEntries(
+            names.map((n, i) => [
+              n,
+              decodeParams ? decodeURIComponent(match[i + 1]!) : match[i + 1]!,
+            ]),
+          ),
         };
     }
     return undefined;
@@ -1004,7 +1015,18 @@ export type DeclaredPeRoute = {
   readonly encoding: "json" | "text";
 };
 
-function peProblem(status: number, code: string, message: string, details?: unknown) {
+export type ParsedPeInput = {
+  readonly params: Record<string, string>;
+  readonly query: Record<string, string>;
+  readonly body: unknown;
+};
+
+export function peProblem(
+  status: number,
+  code: string,
+  message: string,
+  details?: unknown,
+): Response {
   return Response.json(
     { error: { code, message, ...(details === undefined ? {} : { details }) } },
     { status },
@@ -1017,7 +1039,11 @@ export async function serveDeclaredRoute(
   route: DeclaredPeRoute,
   rawParams: Readonly<Record<string, string | undefined>>,
   request: Request,
-  handle: (request: Request, params: Record<string, string>) => Promise<Response>,
+  handle: (
+    request: Request,
+    params: Record<string, string>,
+    input: ParsedPeInput,
+  ) => Promise<Response>,
 ): Promise<Response> {
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(rawParams)) {
@@ -1048,7 +1074,7 @@ export async function serveDeclaredRoute(
       parsed.error.issues,
     );
   try {
-    const response = await handle(request, params);
+    const response = await handle(request, params, parsed.data as ParsedPeInput);
     if (!response.ok) return normalizePeError(response);
     if (
       response.status !== 204 &&

@@ -38,8 +38,11 @@ import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   normalizePeError,
+  peProblem,
   serveDeclaredRoute,
   threadPresenceSchema,
+  type DeclaredPeRoute,
+  type ParsedPeInput,
   type ThreadPresence,
 } from "@pe/host-contracts/pe-api";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
@@ -158,16 +161,24 @@ export interface PeRouteInvocation {
   readonly finish?: (result: { response: Response } | { error: unknown }) => Promise<void>;
 }
 
+export type PeMatchedRoute = {
+  readonly id: string;
+  readonly route: DeclaredPeRoute;
+  readonly params: Record<string, string>;
+  readonly input: ParsedPeInput;
+};
+
 export type PeInvocationFactory = (
   context: Context.Context<RequestIdentityKey>,
   request: Request,
   fallback: ResourceObserver,
+  matched: PeMatchedRoute,
 ) => Promise<PeRouteInvocation>;
 
 export type PeOwnerRouteHandler = (
   request: Request,
   context: Context.Context<RequestIdentityKey>,
-  matched: { readonly id: string; readonly params: Record<string, string> },
+  matched: PeMatchedRoute,
 ) => Promise<Response>;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
@@ -964,7 +975,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         url.pathname.startsWith("/pe/revit-command-icons/"))
     )
       return icon(request);
-    const declared = matchPeRoute(request.method, url.pathname);
+    const checked = matchPeRouteChecked(request.method, url.pathname);
+    if (!checked.ok) return invalidParamEncoding();
+    const declared = checked.match;
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
     return dispatch(declared.id, declared.params, request, invocation);
   }
@@ -1030,8 +1043,8 @@ export const addPeHttpRoutes = (
           if (denied) return yield* denied;
           let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
-            serveDeclaredRoute(id, route, rawParams, web, (req, params) =>
-              handle(req, context, { id, params }).catch((error) => {
+            serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
+              handle(req, context, { id, route, params, input }).catch((error) => {
                 if (error instanceof StateUnavailable)
                   return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
@@ -1058,7 +1071,7 @@ export const peOwnerHandler =
     invocation?: PeInvocationFactory,
   ): PeOwnerRouteHandler =>
   async (request, context, matched) => {
-    const ports = await invocation?.(context, request, routes.observe);
+    const ports = await invocation?.(context, request, routes.observe, matched);
     let result: { response: Response } | { error: unknown };
     try {
       result = {
@@ -1110,15 +1123,50 @@ export const recordedPeRoutes = (
     inputs,
   );
 
+const invalidParamEncoding = () =>
+  peProblem(400, "route.input", "Invalid route parameter encoding");
+
+function isRouteNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "HttpServerError" &&
+    "reason" in error &&
+    typeof error.reason === "object" &&
+    error.reason !== null &&
+    "_tag" in error.reason &&
+    error.reason._tag === "RouteNotFound"
+  );
+}
+
+function matchPeRouteChecked(method: string, path: string) {
+  try {
+    return { ok: true as const, match: matchPeRoute(method, path) };
+  } catch (error) {
+    if (error instanceof URIError) return { ok: false as const };
+    throw error;
+  }
+}
+
 /** One error-envelope boundary for errors produced outside `addPeHttpRoutes` (identity, `httpProblems`, non-Pe owners). */
 export const peApiErrorsLayer = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const response = yield* handler;
-      if (response.status < 400 || normalizedPeResponses.has(response)) return response;
       const path = new URL(request.originalUrl, "http://host").pathname;
-      if (!matchPeRoute(request.method, path)) return response;
+      const outcome = yield* Effect.result(handler);
+      if (outcome._tag === "Failure") {
+        // Effect's HttpRouter turns malformed percent-encoding in :param segments into RouteNotFound.
+        // Only inspect RouteNotFound here so unrelated typed failures are never masked as 400.
+        if (isRouteNotFound(outcome.failure) && !matchPeRouteChecked(request.method, path).ok)
+          return HttpServerResponse.fromWeb(invalidParamEncoding());
+        return yield* Effect.fail(outcome.failure);
+      }
+      const response = outcome.success;
+      if (response.status < 400 || normalizedPeResponses.has(response)) return response;
+      const checked = matchPeRouteChecked(request.method, path);
+      if (!checked.ok || !checked.match) return response;
       return HttpServerResponse.fromWeb(
         yield* Effect.promise(() => normalizePeError(HttpServerResponse.toWeb(response))),
       );
