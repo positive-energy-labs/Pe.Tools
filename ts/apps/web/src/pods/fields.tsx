@@ -14,7 +14,10 @@ function objectOf(text: string) {
   }
 }
 
-function editsHiddenFromGrid(doc: FileWorkDocument | null | undefined, under?: string) {
+function editsHiddenFromGrid(
+  doc: Pick<FileWorkDocument, "fields"> | null | undefined,
+  under?: string,
+) {
   return Object.entries(doc?.fields ?? {}).flatMap(([at, { edit }]) => {
     const hidden =
       under === undefined ? !at || at.includes("/", 1) || edit?.delete : at.startsWith(`${under}/`);
