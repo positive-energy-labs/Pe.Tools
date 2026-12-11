@@ -1,15 +1,11 @@
 import { z } from "zod";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import {
   generatedJsonSchema,
   nativeRequestSchema,
   nativeResponseSchema,
-} from "@pe/host-contracts/native-schemas";
-import type {
-  HostOperationKey,
-  OpRequestOf,
-  OpResponseOf,
-} from "@pe/host-contracts/operation-types";
+} from "../native-schemas.ts";
+import type { HostOperationKey, OpRequestOf, OpResponseOf } from "../operation-types.ts";
 import {
   captureReceiptSchema,
   VIEW_IMAGE_KEY,

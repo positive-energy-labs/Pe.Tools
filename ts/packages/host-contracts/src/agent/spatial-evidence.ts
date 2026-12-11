@@ -1,4 +1,4 @@
-import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
+import { nativeResponseSchema } from "../native-schemas.ts";
 import { observedSchema } from "./action-receipts.ts";
 
 /** Newtonsoft omits null members. Absence is unknown, never a numeric clearance. */

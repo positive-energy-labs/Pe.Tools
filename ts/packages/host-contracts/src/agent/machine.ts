@@ -4,10 +4,10 @@ import {
   machineUpdatePlanSchema,
   sdkSchema,
   type MachineUpdatePlan,
-} from "@pe/host-contracts/decoders";
-import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
-import type { NativeNotice } from "@pe/host-contracts/native-adapter";
-import type { UpdateBlocker } from "@pe/host-contracts/pe-revit-contract";
+} from "../decoders.ts";
+import { DOCUMENT_IDENTITY_AUTHORITY } from "../contracts/index.ts";
+import type { NativeNotice } from "../native-adapter.ts";
+import type { UpdateBlocker } from "../sdk-contract.ts";
 import type { DiscoveryMachine } from "./discovery-machine.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
 import { addressSchema, type TargetInventory } from "./target.ts";

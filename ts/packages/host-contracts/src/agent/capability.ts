@@ -19,7 +19,7 @@ import {
 } from "./contribution.ts";
 import { machineSchema } from "./machine.ts";
 import { principalSchema, type Principal } from "./principal.ts";
-import type { HostOperationActor } from "@pe/host-contracts/contracts";
+import type { HostOperationActor } from "../contracts/index.ts";
 
 /** Project C# source metadata once; Work and semantic commands use actual principals. */
 export const nativePrincipals = (actor: HostOperationActor | undefined): Principal[] | undefined =>

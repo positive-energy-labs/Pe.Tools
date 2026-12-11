@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "../decoders.ts";
 import { documentReadTargetSchema } from "./target.ts";
 import {
   familiesObservationSchema,

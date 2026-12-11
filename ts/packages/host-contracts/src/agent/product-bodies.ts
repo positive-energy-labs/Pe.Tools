@@ -1,10 +1,7 @@
 /** The host half of the declaration grammar: the bodies a product owes for what it declares. */
 import type { z } from "zod";
 import type { Effect, Schema } from "effect";
-import type {
-  BridgeSessionsListData,
-  HostLocalCatalogEntry,
-} from "@pe/host-contracts/operation-types";
+import type { BridgeSessionsListData, HostLocalCatalogEntry } from "../operation-types.ts";
 import type { AnyReadHandle } from "./handle.ts";
 import type { ProductDeclaration } from "./product.ts";
 import type { SHEET_COMMANDS } from "./slots/sheet.ts";

@@ -4,9 +4,9 @@ import {
   opEffect as nativeOpEffect,
   opCardinality,
   opCost,
-} from "@pe/host-contracts/generated";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
+} from "../../generated/host-ops.generated.ts";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
+import type { HostOperationDefinition } from "../contracts/index.ts";
 export const opEffect = { ...nativeOpEffect, WorkWrite: "WorkWrite" } as const;
 export { opSubject, opTouches, opCardinality, opCost };
 type Value<T> = T[keyof T];

@@ -68,8 +68,8 @@ export { threadSearchDefault } from "./routes/shared.ts";
 export * from "./route-graph.ts";
 
 import { z } from "zod";
-import { nativeResponseDefinitionSchema } from "@pe/host-contracts/decoders";
-import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
+import { nativeResponseDefinitionSchema } from "../decoders.ts";
+import type { RevitMatrixLoadedFamilies } from "../../generated/host-ops.generated.ts";
 import { familiesObservationSchema } from "./families.ts";
 export const familyRecordSchema =
   nativeResponseDefinitionSchema<RevitMatrixLoadedFamilies.Res.FamilySnapshotRecord>(

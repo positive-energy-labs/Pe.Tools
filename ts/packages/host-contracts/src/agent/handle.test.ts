@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import { z } from "zod";
-import type { OpRequestOf } from "@pe/host-contracts/operation-types";
+import type { OpRequestOf } from "../operation-types.ts";
 import { contract, handle, native, type CommandHandle, type InputOf } from "./handle.ts";
 import { minted } from "./command-handle.ts";
 

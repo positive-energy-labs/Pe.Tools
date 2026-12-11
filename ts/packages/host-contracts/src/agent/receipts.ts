@@ -1,5 +1,5 @@
 import { documentActTargetSchema } from "./document-key.ts";
-import { OP_RESULT_STATES } from "@pe/host-contracts/pe-revit-contract";
+import { OP_RESULT_STATES } from "../sdk-contract.ts";
 import { z } from "zod";
 import { documentKeySchema } from "./document-key.ts";
 import {

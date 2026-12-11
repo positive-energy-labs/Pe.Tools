@@ -4,7 +4,7 @@ const errorsOf = (entries: readonly CatalogLink[]) => {
   const result = link(entries);
   return result.ok ? [] : [...result.errors];
 };
-import { httpRoutes, createPeCatalog, noProducts } from "./pe-api.ts";
+import { httpRoutes, createPeCatalog, noProducts } from "./command-catalog.ts";
 import { builtinHostActions } from "./semantic-actions.ts";
 const { linkedCatalog, peRoutes } = createPeCatalog(builtinHostActions, noProducts);
 const catalogEntries = [...linkedCatalog().entries.values()];
@@ -89,7 +89,7 @@ describe("catalog dependency graph", () => {
   });
 });
 
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import { callPolicies } from "./call-policy.ts";
 import { isViewImage, nativeOutputSchema } from "./native-output-read.ts";
 // The host projects a call's picture when its policy says capture, and a command step when

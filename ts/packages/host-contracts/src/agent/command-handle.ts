@@ -4,11 +4,11 @@
  * generated table and types only, never the native catalog or a schema. `handle.ts` re-exports it.
  */
 import type { z } from "zod";
-import { opEffect } from "@pe/host-contracts/generated";
-import type { OpKey, OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
-import type { PeRouteInput, PeRouteOutput } from "@pe/host-contracts/pe-api";
+import { opEffect } from "../../generated/host-ops.generated.ts";
+import type { OpKey, OpRequestOf, OpResponseOf } from "../operation-types.ts";
+import type { PeRouteInput, PeRouteOutput } from "../pe-api.ts";
 import { commandTable, type CommandKey } from "./command-axes.ts";
-import type { httpRoutes } from "./pe-api.ts";
+import type { httpRoutes } from "./command-catalog.ts";
 import type { builtinHostActions } from "./semantic-actions.ts";
 
 export type Effect = Exclude<(typeof opEffect)[keyof typeof opEffect], "Unset"> | "WorkWrite";

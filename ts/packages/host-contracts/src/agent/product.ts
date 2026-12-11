@@ -5,9 +5,9 @@
  * missing or extra body is a compile error. Runtime-neutral: nothing here imports a host or web package.
  */
 import { z } from "zod";
-import type { HttpRead } from "./pe-api.ts";
-import type { AnyOperationKey } from "@pe/host-contracts/operation-types";
-import type { HostOperationKey } from "@pe/host-contracts/operation-types";
+import type { HttpRead } from "./command-catalog.ts";
+import type { AnyOperationKey } from "../operation-types.ts";
+import type { HostOperationKey } from "../operation-types.ts";
 import type { Command, Tool, WorkHandle } from "./command.ts";
 import type { CallPolicy } from "./call-policy.ts";
 import type { CellKey, Home, OwnedHome } from "./product-homes.ts";

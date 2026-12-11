@@ -7,7 +7,7 @@ import {
   podListResponseSchema,
   podRunsResponseSchema,
   podMemberComposeResponseSchema,
-} from "@pe/host-contracts/operation-types";
+} from "../operation-types.ts";
 
 // The kernel speaks Zod; host payload meaning stays in its canonical Effect decoder.
 function decoded<T>(decode: (input: unknown) => T) {

@@ -6,8 +6,8 @@
 import { documentKeySchema } from "./document-key.ts";
 import { sdkSessionReferenceSchema } from "./sdk-session.ts";
 import { z } from "zod";
-import type { OpResponseOf } from "@pe/host-contracts/operation-types";
-import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
+import type { OpResponseOf } from "../operation-types.ts";
+import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 
 export const VIEW_IMAGE_KEY = "revit.context.view-image";
 export const FOCUSED_VIEW_IMAGE_KEY = "revit.context.view-image.focus";

@@ -100,9 +100,9 @@
       "default": "./src/agent/code-format.ts"
     },
     "./agent/pe-api": {
-      "types": "./src/agent/pe-api.ts",
-      "import": "./src/agent/pe-api.ts",
-      "default": "./src/agent/pe-api.ts"
+      "types": "./src/agent/command-catalog.ts",
+      "import": "./src/agent/command-catalog.ts",
+      "default": "./src/agent/command-catalog.ts"
     },
     "./agent/agent-settings": "./src/agent/agent-settings.ts",
     "./agent/gateway": "./src/agent/gateway.ts",

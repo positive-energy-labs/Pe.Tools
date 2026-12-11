@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { commandLink, link, type CatalogLink } from "./catalog.ts";
 import { commandCatalogAxes } from "./command-axes.ts";
-import { createPeCatalog, noProducts } from "./pe-api.ts";
+import { createPeCatalog, noProducts } from "./command-catalog.ts";
 import { builtinHostActions } from "./semantic-actions.ts";
 const { linkedCatalog } = createPeCatalog(builtinHostActions, noProducts);
 const catalogEntries = [...linkedCatalog().entries.values()];

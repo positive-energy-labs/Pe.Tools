@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sdkSchema } from "@pe/host-contracts/decoders";
+import { sdkSchema } from "../decoders.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { machineSchema, machineSessionSchema, type Machine } from "./machine.ts";

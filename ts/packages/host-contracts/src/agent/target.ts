@@ -1,7 +1,7 @@
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 import { z } from "zod";
 import { capabilityNeedsSchema } from "./capability-needs.ts";
-import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
+import type { BridgeStateSnapshot } from "../contracts/index.ts";
 import {
   documentKeySchema,
   documentActTargetSchema,

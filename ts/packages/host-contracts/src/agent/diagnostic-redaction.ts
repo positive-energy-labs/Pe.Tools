@@ -1,11 +1,5 @@
-import {
-  currentDiagnosticSecrets,
-  minimumKnownCredentialLength,
-} from "@pe/host-contracts/credential-read";
-export {
-  currentDiagnosticSecrets,
-  registerDiagnosticSecrets,
-} from "@pe/host-contracts/credential-read";
+import { currentDiagnosticSecrets, minimumKnownCredentialLength } from "../credential-read.ts";
+export { currentDiagnosticSecrets, registerDiagnosticSecrets } from "../credential-read.ts";
 
 export const redacted = "[redacted]";
 const fieldLimit = 8 * 1024;

@@ -2,7 +2,7 @@ import type { EntryContract } from "./route-types.ts";
 import type { UseSource } from "./reading-source.ts";
 import { z } from "zod";
 import type { ExecutionTarget } from "./target.ts";
-import type { PeRouteId } from "./pe-api.ts";
+import type { PeRouteId } from "./command-catalog.ts";
 import type { Publication, ReadingLoad } from "./value.ts";
 import type { ReadHandle } from "./handle.ts";
 export interface HostRead {
