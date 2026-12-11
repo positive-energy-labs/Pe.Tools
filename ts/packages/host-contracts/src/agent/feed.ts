@@ -52,28 +52,29 @@ export const feedDep = {
   settings: (tier: "firm" | "user" | "project", owner: string) =>
     tier === "firm" ? fileDep("firm", "Settings") : fileDep(tier, `Settings/${owner}.json`),
   receipts: (document: DocumentKey) => feedDepSchema.parse(`receipts:${document}`),
+  /**
+   * One entry of the host's own capture store (`cache.db`): what a saved families capture, families
+   * matrix or family capture moves, or (no `id`) a whole store such as every kept capture. Its own
+   * home, so a saved capture never reads as a model change.
+   */
+  capture: (store: "family" | "families-reading" | "families-matrix" | "kept", id?: string) =>
+    fileDep("captures", id === undefined ? store : `${store}/${id}`),
   machine: feedDepSchema.parse("machine"),
   inventory: feedDepSchema.parse("inventory"),
   shell: feedDepSchema.parse("shell"),
 } as const;
 
-/**
- * Every variant carries `dep` when the host can name what the fact moves; the host stamps it on each
- * fact it publishes. Optional on the wire while readers still key on `key` (Wave 2 cutover).
- */
+/** Every variant carries the `dep` it moves; the host stamps it on each fact it publishes (Seam 2). */
 export const feedEventSchema = z.discriminatedUnion("kind", [
   /** A Work reached `revision`. `key` is its address (`workKey`). */
   z.strictObject({
     kind: z.literal("work"),
     key: z.string(),
     revision: z.number().int().nonnegative(),
-    dep: feedDepSchema.optional(),
+    dep: feedDepSchema,
   }),
-  /**
-   * A value read under `key` is out of date. `dep` is present when the key is a canonical dep;
-   * a stored-reading key (`family:…`, `families-matrix:…`) names none yet.
-   */
-  z.strictObject({ kind: z.literal("reading"), key: z.string(), dep: feedDepSchema.optional() }),
+  /** A value read under `key` is out of date; `dep` is the canonical dep the change moves. */
+  z.strictObject({ kind: z.literal("reading"), key: z.string(), dep: feedDepSchema }),
   /** A command's receipt moved. `held` is the notice of a guarded act (ADR 0038, ADR 0052). */
   z.strictObject({
     kind: z.literal("command"),
@@ -81,15 +82,15 @@ export const feedEventSchema = z.discriminatedUnion("kind", [
     key: z.string(),
     state: z.enum(["running", "succeeded", "failed", "unknown", "incomplete", "cancelled"]),
     held: z.string().nullable(),
-    /** `receipts:<DocumentKey>` for a document-targeted command; absent for a host or session one. */
-    dep: feedDepSchema.optional(),
+    /** `receipts:<DocumentKey>` for a document-targeted command; `shell` for a host or session one. */
+    dep: feedDepSchema,
   }),
   z.strictObject({
     kind: z.literal("document"),
     action: z.enum(["document-opened", "document-closed", "document-moved"]),
     document: documentKeySchema,
     next: documentKeySchema.nullable(),
-    dep: feedDepSchema.optional(),
+    dep: feedDepSchema,
   }),
 ]);
 export type FeedEvent = z.infer<typeof feedEventSchema>;
@@ -109,5 +110,4 @@ export const documentReadingKey = (document: DocumentKey): string => feedDep.doc
 export const staleUnder = (
   held: { readonly seq: number; readonly deps: readonly string[] },
   fact: FeedFact,
-): boolean =>
-  fact.seq > held.seq && fact.event.dep !== undefined && held.deps.includes(fact.event.dep);
+): boolean => fact.seq > held.seq && held.deps.includes(fact.event.dep);

@@ -1,4 +1,3 @@
-import { z } from "zod";
 import {
   routeAddress,
   routeOf,
@@ -9,13 +8,14 @@ import {
   type ShellTimeline,
   type ShellTimelineEvent,
   type ShellTimelineTarget,
+  statelessReadResponse,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { peClient } from "#/host/pe-client";
 import { useReading } from "./use-reading";
 import { feed, type FeedClient } from "./feed-client";
 
-const shellTimelineEnvelope = z.object({ value: z.object({ data: shellTimelineSchema }) });
+const shellTimelineEnvelope = statelessReadResponse(shellTimelineSchema);
 
 /**
  * Read a document's shell timeline via `reads.value` and keep it fresh over `/feed` (ADR 0067,
@@ -33,17 +33,10 @@ export function useShellTimeline(
     document ? `${SHELL_TIMELINE_READ}:${document}` : null,
     async (signal) => {
       if (!document) throw Error("No document");
-      const subscription = crypto.randomUUID();
-      const body = {
-        subscription,
-        generation: 0,
-        read: SHELL_TIMELINE_READ,
-        args: { document },
-      };
+      const body = { read: SHELL_TIMELINE_READ, args: { document } };
       const response = await client.response("reads.value", { body }, { signal });
-      void client.response("reads.value", { body: { ...body, release: true } }).catch(() => {});
       if (!response.ok) throw Error(`Timeline read refused (${response.status})`);
-      return shellTimelineEnvelope.parse(await response.json()).value.data;
+      return shellTimelineEnvelope.parse(await response.json()).value;
     },
     {
       feed: ports.feed ?? feed,

@@ -85,8 +85,6 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
         body: JSON.stringify({
           read: definition.name,
           args: { name, args },
-          subscription: crypto.randomUUID(),
-          generation: 0,
         }),
       }),
       Context.make(RequestIdentity, admittedRequestIdentity({ kind: "human", via: "local" }, {})),
@@ -94,7 +92,7 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
     expect(response.status, await response.clone().text()).toBe(200);
     const value = await response.json();
     expect(value.value, JSON.stringify(value)).toBeTruthy();
-    return value.value.data;
+    return value.value;
   };
   expect(await take("home-file:Catalogs", f.target.key)).toMatchObject({
     findings: [expect.stringContaining("site")],

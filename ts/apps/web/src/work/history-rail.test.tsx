@@ -30,11 +30,9 @@ const samplePoint: HistoryPoint = {
     poses: [{ instance: "fans.read", route: "fans", page: {}, href: "/fans" }],
     publications: [
       {
-        subscription: "sub-1",
         instance: "fans.read",
         read: "fans.read",
         key: "k1",
-        version: 1,
         evaluation: "eval-1",
         inputs: "inputs-1",
         taking: "taking-1",

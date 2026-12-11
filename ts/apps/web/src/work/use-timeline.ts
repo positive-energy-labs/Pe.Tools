@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 import {
   WORK_TIMELINE_READ,
   canonicalRouteInput,
@@ -9,6 +8,7 @@ import {
   type FeedEvent,
   type WorkKey,
   type WorkTimeline,
+  statelessReadResponse,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed-client";
@@ -16,7 +16,7 @@ import { useReading } from "./use-reading";
 import type { WorkDoor } from "./cell-handle";
 import type { TimelineOwner } from "./situation-band";
 
-const timelineEnvelope = z.object({ value: z.object({ data: workTimelineSchema }) });
+const timelineEnvelope = statelessReadResponse(workTimelineSchema);
 
 /**
  * Shared Timeline + Undo/Redo over `work.timeline`, `work.history` and `/feed` (ADR 0067, Contract 3).
@@ -65,17 +65,13 @@ export function useWorkTimeline(options: {
   const { value, error, refresh } = useReading<WorkTimeline>(
     readKey,
     async (signal) => {
-      const subscription = crypto.randomUUID();
       const body = {
-        subscription,
-        generation: 0,
         read: WORK_TIMELINE_READ,
         args: { works: options.works, ...(documentScope ? { document: documentScope } : {}) },
       };
       const response = await client.response("reads.value", { body }, { signal });
-      void client.response("reads.value", { body: { ...body, release: true } }).catch(() => {});
       if (!response.ok) throw Error(`Timeline read refused (${response.status})`);
-      return timelineEnvelope.parse(await response.json()).value.data;
+      return timelineEnvelope.parse(await response.json()).value;
     },
     {
       feed: source,

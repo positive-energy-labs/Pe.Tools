@@ -8,7 +8,8 @@ import {
   type FeedDep,
   type FeedFact,
 } from "../../src/agent/feed.ts";
-import { statelessReadRequest, statelessReadResponse } from "../../src/agent/value.ts";
+import { readWorks, statelessReadRequest, statelessReadResponse } from "../../src/agent/value.ts";
+import { bindWork, workKey } from "../../src/agent/route-state.ts";
 import { z } from "zod";
 import { fixtureDocumentKey } from "./document-fixture.ts";
 
@@ -60,8 +61,8 @@ test("a held read is stale only under a later fact naming a dep it holds", () =>
   expect(staleUnder(held, fact(10, reading(feedDep.machine))), "not after held.seq").toBe(false);
   expect(staleUnder(held, fact(12, reading(feedDep.shell))), "a dep it does not hold").toBe(false);
   expect(
-    staleUnder(held, fact(12, { kind: "reading", key: "family:x" })),
-    "a fact naming no dep",
+    feedFactSchema.safeParse({ seq: 12, event: { kind: "reading", key: "family:x" } }).success,
+    "every invalidating fact names its dep",
   ).toBe(false);
 });
 
@@ -86,4 +87,19 @@ test("the stateless read door takes {read, args} and answers a typed RanOn, seq 
   expect(response.safeParse({ ...answer, ranOn: { kind: "elsewhere" } }).success).toBe(false);
   expect(response.safeParse({ ...answer, deps: ["settings.machine"] }).success).toBe(false);
   expect(response.safeParse({ ...answer, value: "3" }).success).toBe(false);
+});
+
+test("a reader recovers every Work binding a read took from its work deps alone", () => {
+  // Mutant: invert only document keys (parseWorkKey) and drop host and workspace Works.
+  const works = [
+    bindWork("fans", fixtureDocumentKey("C:/Models/A.rvt")),
+    bindWork("settings", null),
+    bindWork("duct-systems", null, "one"),
+  ];
+  const deps = [
+    ...works.map((work) => feedDep.work(workKey(work))),
+    feedDep.shell,
+    feedDep.capture("kept"),
+  ];
+  expect(readWorks(deps)).toEqual(works);
 });

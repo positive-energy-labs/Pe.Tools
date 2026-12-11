@@ -22,9 +22,9 @@ import { useWork } from "#/work/use-work";
 import { WorkRoute } from "#/work/work-route";
 
 const declared = product.routes.takeoffs;
-type TakeoffsCoreData = NonNullable<z.output<typeof declared.core.output>["value"]>["data"];
-type PlansData = NonNullable<z.output<typeof declared.reads.plans.output>["value"]>["data"];
-type CapturesData = NonNullable<z.output<typeof declared.reads.captures.output>["value"]>["data"];
+type TakeoffsCoreData = z.output<typeof declared.core.output>["value"];
+type PlansData = z.output<typeof declared.reads.plans.output>["value"];
+type CapturesData = z.output<typeof declared.reads.captures.output>["value"];
 type Row = TakeoffsCoreData["rows"][number];
 
 /** The region table's sortable, searchable columns (list's table sorts only a declared field). */

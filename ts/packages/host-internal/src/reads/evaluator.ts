@@ -10,6 +10,7 @@ import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent/ta
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import type { ReadHandle } from "@pe/host-contracts/agent/handle";
 import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
+import type { RanOn } from "@pe/host-contracts/agent/value";
 import type { ReadingDemand } from "../native-read.ts";
 import {
   bodyOf,
@@ -117,12 +118,13 @@ export interface Value<T> {
   readonly deps: readonly FeedDep[];
   readonly trace: readonly Trace[];
   readonly coverage: Coverage;
-  readonly origin: unknown;
+  /** The input lane the Value was read on. */
+  readonly origin: RanOn;
   readonly freshness: "current" | "refresh-needed";
 }
 export interface InputPort {
   readonly evaluation: string;
-  readonly origin: unknown;
+  readonly origin: RanOn;
   /** `signal` is the read's own lifetime: aborted when its last subscriber released. Never a write's or a restoration's. */
   readonly take: (
     name: string,
@@ -134,12 +136,6 @@ export interface InputPort {
   ) => Promise<unknown>;
   /** Synchronous event revision: also fences a change while final validation is awaiting I/O. */
   readonly revision: (name: string, args: unknown) => number;
-  readonly reuse?: {
-    readonly target: DocumentKey;
-    readonly scope: string;
-    readonly ready: (nativeKeys: readonly string[]) => Promise<boolean>;
-    readonly current: () => boolean;
-  };
 }
 export type InputRevision = Readonly<{ name: string; args: unknown; revision: number }>;
 export class RefreshNeeded extends Error {
@@ -222,7 +218,8 @@ export async function evaluate<I, O>(
         return Promise.reject(error);
       }
       const args = immutable(wireValue(definition.input.parse(input)));
-      if ("leaf" in definition) for (const dep of leafDeps(definition.dep, args)) deps.add(dep);
+      if ("leaf" in definition)
+        for (const dep of leafDeps(definition.dep, args, definition.name)) deps.add(dep);
       if ("leaf" in definition && definition.name === workInput.name) {
         const { owner, scope } = workInput.input.parse(args);
         const member = workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner });

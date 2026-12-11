@@ -4,7 +4,7 @@ import { picturePoseSchemas } from "./slots/picture.ts";
 import { hostRead, type HostRead } from "./host-read.ts";
 import type { ReadHandle } from "./handle.ts";
 import type { DocumentKey } from "./document-key.ts";
-import type { Publication } from "./value.ts";
+import type { StatelessRead } from "./value.ts";
 import { subjectSchema } from "./route-types.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 export { hostRead, type HostRead } from "./host-read.ts";
@@ -85,7 +85,7 @@ export type TargetFocus = {
 
 /** A model focus is admitted only by the reading that establishes its selection scope. */
 export function targetFocus<D>(
-  read: HostRead & { output: z.ZodType<Publication<D>> },
+  read: HostRead & { output: z.ZodType<StatelessRead<D>> },
   members: (data: NoInfer<D>) => ((id: string) => boolean) | null,
   owns: (id: string) => boolean = () => true,
 ): TargetFocus {

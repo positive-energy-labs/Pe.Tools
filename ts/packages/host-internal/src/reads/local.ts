@@ -17,10 +17,11 @@ type JsonData<T> = T extends readonly (infer U)[]
 type LocalOutput<K extends LocalReadKey> = JsonData<
   K extends "pod.list" ? Extract<OpResponseOf<K>, { pods: unknown }> : OpResponseOf<K>
 >;
+const podsDep = () => feedDep.home("pods");
 export const localRead = <K extends LocalReadKey>(key: K) => {
   const contract = builtinLocalSchemas[key];
   const input = effectDecoder(contract.request) as unknown as z.ZodType<OpRequestOf<K>>;
   const output = effectDecoder(contract.response) as unknown as z.ZodType<LocalOutput<K>>;
-  // Pod files live in the pods home; nothing publishes its changes yet (Wave 2 owes the watch).
-  return leaf(`local:${key}`, input, output, () => feedDep.home("pods"));
+  // Pod files live in the pods home; the host's contribution watch publishes its changes.
+  return leaf(`local:${key}`, input, output, podsDep);
 };

@@ -37,7 +37,7 @@ import {
   openRecordingWriter,
 } from "../src/native-recording.ts";
 import { History } from "../src/reads/history.ts";
-import type { Publication } from "../src/reads/publications.ts";
+import type { Answered } from "../src/reads/history.ts";
 import { settle, settleExit } from "./effect-test.ts";
 
 const hostDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -219,24 +219,19 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
       await settle(root.seal);
       await settle(root.close);
 
-      const pub: Publication<unknown> = {
+      const pub: Answered = {
+        read: "main",
         key: `pub.${label}`,
-        version,
-        generation: version,
-        state: "current",
-        value: {
-          evaluation: `eval-${label}-${version}`,
-          inputs: root.id,
-          works: [],
+        inputs: root.id,
+        answer: {
+          value: { label, payload: `payload-${label}-`.repeat(120) },
+          seq: version,
           deps: [],
-          data: { label, payload: `payload-${label}-`.repeat(120) },
-          coverage: { requested: [], covered: [], unknown: [], refused: [] },
-          trace: [],
-          origin: {},
-          freshness: "current",
+          ranOn: { kind: "fixture", name: "wal-crash" },
+          evaluation: `eval-${label}-${version}`,
         },
       };
-      const commit = await history.record(`sub-${label}`, "main", pose, docKey, pub);
+      const commit = await history.record(pub, pose, docKey);
       commit();
       const point = await history.capture(docKey, { kind: "captured" });
       await settle(writer.flush);
@@ -288,7 +283,7 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
         "main",
         intact.pub.key,
       );
-      expect(servedIntact.value).toMatchObject({ evaluation: intact.pub.value!.evaluation });
+      expect(servedIntact).toMatchObject({ evaluation: intact.pub.answer.evaluation });
 
       for (const label of ["missing", "zero", "truncated", "garbage"] as const) {
         const target = cases.get(label)!;
@@ -333,7 +328,10 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
                 scope: target.taking.scope,
                 outputVersion: target.taking.outputVersion,
               },
-              { kind: "observed", value: JSON.parse(JSON.stringify(target.pub)) as Schema.Json },
+              {
+                kind: "observed",
+                value: JSON.parse(JSON.stringify(target.pub.answer)) as Schema.Json,
+              },
             ),
           );
         }
@@ -352,8 +350,8 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
           "main",
           target.pub.key,
         );
-        expect(healed.value, `${label}: healed after recapture`).toMatchObject({
-          evaluation: target.pub.value!.evaluation,
+        expect(healed, `${label}: healed after recapture`).toMatchObject({
+          evaluation: target.pub.answer.evaluation,
         });
       }
     } finally {

@@ -8,6 +8,7 @@ import {
   feedFactSchema,
   persistedReceiptSchema,
   workKey,
+  type FeedDep,
   type FeedFact,
 } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
@@ -59,7 +60,7 @@ async function feedHost() {
     navigation: { documents: async () => [] },
   });
   let markChanged: (changed: readonly (typeof document)[]) => void = () => {};
-  let readingChanged: (key: string) => void = () => {};
+  let readingChanged: (key: string, dep: FeedDep) => void = () => {};
   const stop = publishFeedSources(facts, {
     workspace: routes.workspace,
     marks: { subscribe: (listener) => ((markChanged = listener), () => {}) },
@@ -130,7 +131,7 @@ async function feedHost() {
     command,
     stop,
     markChanged: () => markChanged([document]),
-    readingChanged: (key: string) => readingChanged(key),
+    readingChanged: (key: string, dep: FeedDep) => readingChanged(key, dep),
   };
 }
 
@@ -212,13 +213,15 @@ test("/feed delivers a Work edit, a reading invalidation and command status live
     dep: feedDep.document(document),
   });
 
-  // A cached reading that changed is named twice in one burst and published once.
-  host.readingChanged("schedule:doors");
-  host.readingChanged("schedule:doors");
+  // A saved capture that changed is named twice in one burst and published once, with its own dep.
+  const saved = feedDep.capture("families-matrix", document);
+  host.readingChanged(`families-matrix:${document}`, saved);
+  host.readingChanged(`families-matrix:${document}`, saved);
   const cached = await feed.fact();
-  expect(cached.event, "a stored-reading key names no dep").toEqual({
+  expect(cached.event, "a stored reading carries the dep its store named").toEqual({
     kind: "reading",
-    key: "schedule:doors",
+    key: `families-matrix:${document}`,
+    dep: saved,
   });
   expect(cached.seq).toBe(reading.seq + 1);
 
@@ -230,6 +233,7 @@ test("/feed delivers a Work edit, a reading invalidation and command status live
     key: "instances.sync",
     state: "running",
     held: null,
+    dep: feedDep.shell,
   });
   const identity = { documentKey: document, origin: null };
   const refusal = { kind: "held", act: "synchronize", message: "Held, not done", identity };
@@ -362,7 +366,7 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
   }
 }, 60_000);
 
-test("a document-targeted command's fact names that document's receipts; a host one names none", async () => {
+test("a document-targeted command's fact names that document's receipts; a host one moves the shell", async () => {
   const host = await feedHost();
   const feed = openFeed(host.facts);
   await feed.cursor("ping");
@@ -372,7 +376,7 @@ test("a document-targeted command's fact names that document's receipts; a host 
     dep: feedDep.receipts(document),
   });
   await host.command(2, { state: "running" });
-  expect((await feed.fact()).event).not.toHaveProperty("dep");
+  expect((await feed.fact()).event).toMatchObject({ kind: "command", dep: feedDep.shell });
   feed.close();
   host.stop();
 });
@@ -429,31 +433,53 @@ test("every cause invalidations.ts hears but no fact named is published as a dep
   host.stop();
 });
 
+test("an action receipt alone moves `shell`", async () => {
+  // Mutant (P10d): drop the receipt subscription; only a Pea session change then moves `shell`.
+  const host = await feedHost();
+  const facts = publishDepFacts(host.facts, {});
+  const after = host.facts.last;
+  await host.command(1, { state: "running" });
+  expect(await depFactsOf(host.facts, after, facts)).toEqual([feedDep.shell]);
+  host.stop();
+});
+
+test("a Machine revision publishes `machine`; a bare sample does not", async () => {
+  const host = await feedHost();
+  const listeners = new Set<(clock: { revision: number; sample: number }) => void>();
+  const facts = publishDepFacts(host.facts, {
+    machine: (accept) => (listeners.add(accept), () => listeners.delete(accept)),
+  });
+  const stamp = (revision: number, sample: number) =>
+    [...listeners].forEach((accept) => accept({ revision, sample }));
+  const after = host.facts.last;
+  stamp(1, 1);
+  stamp(1, 2);
+  expect(await depFactsOf(host.facts, after, { close() {} })).toEqual([]);
+  stamp(2, 3);
+  expect(await depFactsOf(host.facts, after, facts)).toEqual([feedDep.machine]);
+  expect(listeners.size, "closing stops every Machine listener").toBe(0);
+  host.stop();
+});
+
 test("a Machine race publishes one `machine` fact on the next sample, then stops listening", async () => {
   const host = await feedHost();
-  let stamped: ((clock: { revision: number; sample: number }) => void) | undefined;
-  let listening = 0;
+  const listeners = new Set<(clock: { revision: number; sample: number }) => void>();
   const facts = publishDepFacts(host.facts, {
-    machine: (accept) => {
-      listening++;
-      stamped = accept;
-      return () => {
-        listening--;
-        stamped = undefined;
-      };
-    },
+    machine: (accept) => (listeners.add(accept), () => listeners.delete(accept)),
   });
+  const stamp = (sample: number) =>
+    [...listeners].forEach((accept) => accept({ revision: 1, sample }));
   const after = host.facts.last;
-  stamped?.({ revision: 1, sample: 1 });
-  expect(listening, "no race, no listener").toBe(0);
+  stamp(1);
+  expect(listeners.size, "no race: only the revision watch listens").toBe(1);
   facts.raced();
   facts.raced();
-  expect(listening, "two races wait on one sample").toBe(1);
-  stamped!({ revision: 1, sample: 1 });
-  stamped!({ revision: 1, sample: 1 });
-  expect(listening, "the sample it saw first is not a retry").toBe(1);
-  stamped!({ revision: 1, sample: 2 });
-  expect(listening).toBe(0);
+  expect(listeners.size, "two races wait on one sample").toBe(2);
+  stamp(1);
+  stamp(1);
+  expect(listeners.size, "the sample it saw first is not a retry").toBe(2);
+  stamp(2);
+  expect(listeners.size).toBe(1);
   expect(await depFactsOf(host.facts, after, facts)).toEqual([feedDep.machine]);
   host.stop();
 });

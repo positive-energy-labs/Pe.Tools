@@ -15,7 +15,7 @@ import {
 import type { HostOperationKey } from "../operation-types.ts";
 import { nativeAxes, type CatalogAxes } from "./catalog.ts";
 import type { SubjectKeyKind } from "./subject-ref.ts";
-import { publicationSchema, type Publication, type ReadingLoad } from "./value.ts";
+import { statelessReadResponse, type ReadingLoad, type StatelessRead } from "./value.ts";
 
 import { effects, mint, type minted } from "./command-handle.ts";
 export * from "./command-handle.ts";
@@ -26,7 +26,7 @@ export interface ReadHandle<K extends string = string, I = unknown, D = unknown>
   readonly input: z.ZodType<I>;
   /** Not in the frozen text: the host's `body()` decodes a body's result with it. */
   readonly data: z.ZodType<D>;
-  readonly output: z.ZodType<Publication<D>>;
+  readonly output: z.ZodType<StatelessRead<D>>;
   /** Joined from `uses`: effect max, cost max, touches union. */
   readonly axes: CatalogAxes;
   /** Dotted collection path to its row key; an unnamed collection is unkeyed. */
@@ -79,7 +79,7 @@ export function native<K extends CatalogReadKey>(
     key,
     input: nativeReadInput(key),
     data,
-    output: publicationSchema(data),
+    output: statelessReadResponse(data),
     axes: { subject, touches, effect, cost, cardinality, ...(rollsBack ? { rollsBack } : {}) },
     keyedBy: {},
   });
@@ -142,7 +142,7 @@ export function contract<
     key,
     input: def.input,
     data: def.data,
-    output: publicationSchema<z.ZodType<z.output<D>>>(def.data),
+    output: statelessReadResponse<z.ZodType<z.output<D>>>(def.data),
     // A read that uses nothing native keeps the axes `valueRead` gave every host read.
     axes: {
       subject: def.subject ?? "Document",

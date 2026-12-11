@@ -86,16 +86,6 @@ test("named reads cannot fall through the advertised open read arm", () => {
   expect(new RegExp(open).test("other.read")).toBe(true);
   const advertised = z.fromJSONSchema(input);
   for (const read of ["fans.roster", "fans.calc-detail"])
-    expect(
-      advertised.safeParse({
-        read,
-        args: { proposal: {}, edits: [] },
-        subscription: "test",
-        generation: 0,
-      }).success,
-    ).toBe(false);
-  expect(
-    advertised.safeParse({ read: "other.read", args: {}, subscription: "test", generation: 0 })
-      .success,
-  ).toBe(true);
+    expect(advertised.safeParse({ read, args: { proposal: {}, edits: [] } }).success).toBe(false);
+  expect(advertised.safeParse({ read: "other.read", args: {} }).success).toBe(true);
 });

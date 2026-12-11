@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { expect, test, vi } from "vite-plus/test";
 import { ductsOverviewData, ductsPricingReadResponse } from "@pe/duct-systems-contract/ducts-read";
-import { valueReadResponse } from "@pe/host-contracts/agent/value";
+import { statelessReadResponse } from "@pe/host-contracts/agent/value";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import walk from "@pe/ducts-host/tests/native-recordings/driver-ducts.snapshot.walk.json" with { type: "json" };
@@ -29,18 +29,11 @@ test.each([
     try {
       const response = await host.probe({
         read: "ducts.pricing",
-        subscription: "driver-jv3-real",
-        generation: 0,
         args: { target: ref, system, fan: null },
       });
-      expect(response.status).toBe(200);
-      const publication = ductsPricingReadResponse.parse(await response.json());
       // DRIVER-JV3-SLOTS-CONTRACT: unrecognized_keys ["slotSources"] at ["survey", "snapshot"].
-      expect(publication.state, publication.reason ?? "pricing publication").not.toBe(
-        "refresh-needed",
-      );
-      expect(publication.value).not.toBeNull();
-      const data = publication.value!.data;
+      expect(response.status, await response.clone().text()).toBe(200);
+      const data = ductsPricingReadResponse.parse(await response.json()).value;
       expect(data.network.slotSources).toBeDefined();
       expect(data.survey.snapshot).not.toHaveProperty("slotSources");
       if (system.length)
@@ -82,11 +75,11 @@ test("ducts.pricing resolves a staged Work criterion over the firm file, as the 
     expect(saved).toMatchObject({ ok: true });
     // The recorded target names the driver's own session; this host serves one document, at `ref`.
     const response = await host.probe({
-      ...staged.request,
+      read: staged.request.read,
       args: { ...staged.request.args, target: ref },
     });
     expect(response.status).toBe(200);
-    const data = ductsPricingReadResponse.parse(await response.json()).value!.data;
+    const data = ductsPricingReadResponse.parse(await response.json()).value;
     expect(data.settings.ducts!.find((tier) => tier.tier === "firm")?.json).toMatchObject({
       criteria: { autoJoinGapIn: 5 },
     });
@@ -122,18 +115,16 @@ test("the 363-system overview publishes rows without network or snapshot trace i
   try {
     const response = await host.probe({
       read: "ducts.overview",
-      subscription: "overview-363",
-      generation: 0,
       args: { target: ref },
     });
     expect(response.ok).toBe(true);
     const text = await response.text();
-    const publication = valueReadResponse.parse(JSON.parse(text));
-    expect(publication.state, publication.reason ?? "overview publication").toBe("current");
-    expect(ductsOverviewData.parse(publication.value?.data).rows).toHaveLength(363);
-    expect(
-      Object.keys(z.record(z.string(), z.unknown()).parse(publication.value?.data)).sort(),
-    ).toEqual(["rows", "sourceVersion"]);
+    const answer = statelessReadResponse(z.unknown()).parse(JSON.parse(text));
+    expect(ductsOverviewData.parse(answer.value).rows).toHaveLength(363);
+    expect(Object.keys(z.record(z.string(), z.unknown()).parse(answer.value)).sort()).toEqual([
+      "rows",
+      "sourceVersion",
+    ]);
     const bytes = Buffer.byteLength(text);
     expect(bytes).toBeLessThan(1024 ** 2);
     expect(text).not.toContain("ducts.snapshot.walk");

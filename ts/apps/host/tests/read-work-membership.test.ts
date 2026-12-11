@@ -2,13 +2,13 @@ import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, publicationSchema, workKeySchema } from "@pe/host-contracts/agent";
+import { bindWork, readWorks, workKeySchema } from "@pe/host-contracts/agent";
 import { evaluate, leaf, read, workInput } from "@pe/host-internal/reads/evaluator";
 import { workRead } from "@pe/host-internal/reads/work";
 import { RouteWorkspace } from "@pe/runtime";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
 
-test("publication members are deduplicated Work leaves, including absent Work, never unread Works", async () => {
+test("read members are deduplicated Work leaves, including absent Work, never unread Works", async () => {
   const ducts = bindWork("duct-systems", null, "one"),
     fans = { ...ducts, route: "fans" },
     rooms = { ...ducts, route: "rooms" },
@@ -31,7 +31,7 @@ test("publication members are deduplicated Work leaves, including absent Work, n
   });
   const value = await evaluate(definition, ducts, {
     evaluation: "fixture",
-    origin: null,
+    origin: { kind: "fixture", name: "membership" },
     revision: () => 0,
     take: async (name, args) => {
       if (name !== "work") throw Error(`Unexpected input ${name}`);
@@ -41,15 +41,9 @@ test("publication members are deduplicated Work leaves, including absent Work, n
   });
   expect(value.works).toEqual([ducts, fans, rooms]);
   expect(value.works).not.toContainEqual(schedules);
-  expect(
-    publicationSchema(z.boolean()).parse({
-      key: "fixture",
-      generation: 0,
-      version: 1,
-      state: "current",
-      value,
-    }).value?.works,
-  ).toEqual([ducts, fans, rooms]);
+  // A reader learns the same members from the answer's deps alone.
+  expect(readWorks(value.deps)).toEqual(expect.arrayContaining([ducts, fans, rooms]));
+  expect(readWorks(value.deps)).toHaveLength(3);
 });
 
 test("document Timeline reaches registered Works at that document without route owners", async () => {

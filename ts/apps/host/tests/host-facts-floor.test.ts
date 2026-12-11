@@ -49,7 +49,7 @@ test("publication crosses a page boundary before advancing the pruning floor", a
   const directory = await mkdtemp(join(tmpdir(), "pe-host-facts-pages-"));
   const facts = hostFactsFixture(directory);
   expect(facts.last).toBe(0);
-  const event = { kind: "reading", key: "inventory" };
+  const event = { kind: "reading", key: "inventory", dep: "inventory" };
   const { hostFact } = peDbSchema;
   const db = peDbFixture(directory);
   db.transaction("seed facts", (tx) => {

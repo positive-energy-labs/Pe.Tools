@@ -128,9 +128,9 @@ export function createPeCatalog<const Extra extends HttpReads>(
   const valueReadInput = named.length
     ? z.union([
         ...named.map(([read, args]) =>
-          schemas.valueReadRequest.extend({ read: z.literal(read), args }),
+          schemas.statelessReadRequest.extend({ read: z.literal(read), args }),
         ),
-        schemas.valueReadRequest.extend({
+        schemas.statelessReadRequest.extend({
           read: z
             .string()
             .regex(
@@ -140,7 +140,7 @@ export function createPeCatalog<const Extra extends HttpReads>(
             ),
         }),
       ])
-    : schemas.valueReadRequest;
+    : schemas.statelessReadRequest;
   const routeAxes = hostRouteAxes(
     [
       ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),

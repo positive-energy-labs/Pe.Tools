@@ -23,5 +23,5 @@ export const roster = {
   source: fixtureRead.source,
 };
 
-export type FansCalcData = NonNullable<z.output<typeof calc.output>["value"]>["data"];
+export type FansCalcData = z.output<typeof calc.output>["value"];
 export type FansWorkDoc = z.output<typeof fansDocumentSchema>;

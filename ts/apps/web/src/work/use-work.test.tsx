@@ -3,8 +3,18 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, workKey, type RouteStatePatch, type StepRef } from "@pe/host-contracts/agent";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { fakeFeed } from "./feed.test-support";
 import { useWork } from "./use-work";
+
+/** The host's stateless answer around `value` (Seam 1). */
+const answer = (value: unknown) => ({
+  value,
+  seq: 0,
+  deps: [],
+  ranOn: { kind: "fixture", name: "web" },
+  evaluation: "fixture",
+});
 
 const tool = { route: "fans", schema: z.object({ name: z.string() }) };
 const key = bindWork("fans", null, "a");
@@ -31,7 +41,12 @@ function fakeHost(feed = fakeFeed()) {
       host.doc = { name };
       host.revision += 1;
       host.seq += 1;
-      feed.source.fact(host.seq, { kind: "work", key: address, revision: host.revision });
+      feed.source.fact(host.seq, {
+        kind: "work",
+        key: address,
+        revision: host.revision,
+        dep: feedDep.work(address),
+      });
     },
   };
   const step = (direction: "undo" | "redo"): StepRef | null => {
@@ -50,16 +65,14 @@ function fakeHost(feed = fakeFeed()) {
       if (id === "work.get")
         return json({ doc: host.doc, revision: host.revision, seq: host.seq }, host.readStatus);
       if (id === "reads.value")
-        return json({
-          value: {
-            data: {
-              rows: [],
-              undo: step("undo"),
-              redo: step("redo"),
-              refusal: { undo: past.length ? null : "Nothing of yours to undo", redo: null },
-            },
-          },
-        });
+        return json(
+          answer({
+            rows: [],
+            undo: step("undo"),
+            redo: step("redo"),
+            refusal: { undo: past.length ? null : "Nothing of yours to undo", redo: null },
+          }),
+        );
       if (id === "work.apply") {
         if (body.expectedRevision !== host.revision)
           return json({
@@ -105,8 +118,15 @@ test("loads the Work's snapshot once the feed is live", async () => {
 
 test("a Work fact from the feed reads the snapshot again; other Works' facts do not", async () => {
   const { host, work } = await mount();
-  act(() => host.source.fact(11, { kind: "work", key: "fans/workspace:other", revision: 9 }));
-  act(() => host.source.fact(12, { kind: "reading", key: address }));
+  act(() =>
+    host.source.fact(11, {
+      kind: "work",
+      key: "fans/workspace:other",
+      revision: 9,
+      dep: feedDep.work("fans/workspace:other"),
+    }),
+  );
+  act(() => host.source.fact(12, { kind: "reading", key: address, dep: feedDep.work(address) }));
   expect(count(host, "work.get")).toBe(1);
 
   host.seq = 12;
@@ -123,7 +143,7 @@ test("apply sends the held revision and adopts the answer; its own echo costs no
     const sent = work().apply(rename("two"), { label: "Rename" });
     // The host publishes the edit's fact before it answers the write.
     await waitFor(() => expect(count(host, "work.apply")).toBe(1));
-    host.source.fact(11, { kind: "work", key: address, revision: 2 });
+    host.source.fact(11, { kind: "work", key: address, revision: 2, dep: feedDep.work(address) });
     outcome = await sent;
   });
   expect(outcome).toEqual({ ok: true, revision: 2 });
@@ -166,13 +186,8 @@ test("undo and redo send the host Timeline's next step back as the fence", async
   await act(async () => void (outcome = await work().undo()));
   expect(outcome).toEqual({ ok: true, revision: 3 });
   expect(work()).toMatchObject({ doc: { name: "one" }, revision: 3 });
-  const [read, release, stepped] = host.calls.slice(-3);
-  expect(read!.body).toMatchObject({
-    read: "work.timeline",
-    args: { works: [key] },
-    generation: 0,
-  });
-  expect(release!.body).toEqual({ ...read!.body, release: true });
+  const [read, stepped] = host.calls.slice(-2);
+  expect(read!.body).toEqual({ read: "work.timeline", args: { works: [key] } });
   expect(stepped).toMatchObject({
     id: "work.history",
     query: { work: "a" },

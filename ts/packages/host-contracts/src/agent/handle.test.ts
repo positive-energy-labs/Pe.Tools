@@ -43,10 +43,15 @@ test("native() mints a catalog Read with its catalog axes and refuses a write", 
   const options = native("revit.catalog.field-options");
   expect(options.key).toBe("revit.catalog.field-options");
   expect(options.axes.effect).toBe("Read");
+  // Its output is the stateless answer around its data; the retired publication envelope refuses.
+  const answer = { seq: 0, deps: [], ranOn: { kind: "fixture", name: "t" }, evaluation: "e" };
+  // Only the catalog's data can refuse: every envelope field is the stateless answer's.
+  const refusal = options.output.safeParse({ ...answer, value: 7 });
+  expect(refusal.error?.issues.map((issue) => issue.path[0])).toEqual(["value"]);
   expect(
     options.output.safeParse({ key: "k", generation: 0, version: 1, state: "current", value: null })
       .success,
-  ).toBe(true);
+  ).toBe(false);
   expect(native("revit.catalog.field-options")).toBe(options);
   // @ts-expect-error a ModelWrite leaf is not a catalog Read
   expect(() => native("ducts.apply")).toThrow("Not a catalog Read: ducts.apply");
@@ -82,27 +87,18 @@ test("contract() joins its axes from what it uses: effect max, cost max, touches
     new Set(["Metadata", ...rehearsal.axes.touches, ...read.axes.touches]),
   );
   expect(joined).toMatchObject({ keyedBy: { rows: { kind: "UniqueId" } }, demand: "explicit" });
-  const value = {
-    data: { rows: ["a"] },
+  const answer = {
+    value: { rows: ["a"] },
+    seq: 0,
+    deps: [],
+    ranOn: { kind: "fixture", name: "t" },
     evaluation: "e",
-    inputs: "i",
-    works: [],
-    trace: [],
-    coverage: { requested: [], unknown: [], covered: [], refused: [] },
-    origin: null,
-    freshness: "current",
   };
-  expect(
-    joined.output.parse({ key: "k", generation: 0, version: 1, state: "current", value }).value
-      ?.data.rows,
-  ).toEqual(["a"]);
+  expect(joined.output.parse(answer).value.rows).toEqual(["a"]);
   expect(
     joined.output.safeParse({
-      key: "k",
-      generation: 0,
-      version: 1,
-      state: "current",
-      value: { ...value, data: { rows: [1] } },
+      ...answer,
+      value: { rows: [1] },
     }).success,
   ).toBe(false);
 });

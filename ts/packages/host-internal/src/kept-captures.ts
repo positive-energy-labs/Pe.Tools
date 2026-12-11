@@ -26,6 +26,11 @@ const previousOf = (state: CaptureStatus) =>
       : {};
 /** One kind's live state. It holds ids only, so it is the same for every kind. */
 class Live {
+  /** Every state move and kept file is a change of the kept-capture store (`captures/kept`). */
+  readonly changed: () => void;
+  constructor(changed: () => void) {
+    this.changed = changed;
+  }
   readonly states = new Map<string, CaptureStatus>();
   readonly generations = new Map<string, number>();
   /** Requesters inside `refresh` per document; the last one out settles a state nobody else will. */
@@ -46,6 +51,7 @@ class Live {
       error: "The document changed after this capture was read.",
       ...previousOf(state),
     });
+    this.changed();
   }
 }
 // A capture is addressed by its document key, so it is still found after a reopen.
@@ -132,6 +138,8 @@ export class KeptCaptures<T extends Kept> {
           const left = (refreshing.get(key) ?? 1) - 1;
           if (left) refreshing.set(key, left);
           else refreshing.delete(key);
+          // A kept capture or a settled state is readable now: publish after it, never before.
+          self.live.changed();
           // A peer still reading settles the state; a newer generation already replaced it.
           if (Exit.isSuccess(exit) || left || fenced()) return;
           const error = Cause.hasInterrupts(exit.cause)
@@ -300,13 +308,20 @@ export class CaptureKinds {
   private readonly storage: StateDirectory;
   private readonly db?: OpenedSqliteDatabase;
   private readonly cas?: CasStore;
-  constructor(storage: StateDirectory, db?: OpenedSqliteDatabase, cas?: CasStore) {
+  private readonly changed: () => void;
+  constructor(
+    storage: StateDirectory,
+    db?: OpenedSqliteDatabase,
+    cas?: CasStore,
+    changed: () => void = () => {},
+  ) {
     this.storage = storage;
     this.db = db;
     this.cas = cas;
+    this.changed = changed;
   }
   of<T extends Kept>(kind: string, schema: z.ZodType<T>): KeptCaptures<T> {
-    const live = this.kinds.get(kind) ?? new Live();
+    const live = this.kinds.get(kind) ?? new Live(this.changed);
     this.kinds.set(kind, live);
     return new KeptCaptures(this.storage, kind, schema, live, this.db, this.cas);
   }

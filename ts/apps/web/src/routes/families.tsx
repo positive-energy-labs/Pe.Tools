@@ -31,7 +31,7 @@ import { useWork } from "#/work/use-work";
 import { WorkRoute } from "#/work/work-route";
 
 const view = hostRead(viewContract);
-type FamiliesViewData = NonNullable<z.output<typeof view.output>["value"]>["data"];
+type FamiliesViewData = z.output<typeof view.output>["value"];
 
 export const Route = createFileRoute("/families")({
   component: FamiliesRoute,

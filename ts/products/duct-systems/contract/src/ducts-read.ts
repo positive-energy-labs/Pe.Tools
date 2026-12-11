@@ -11,7 +11,8 @@ import { ductsFanCalcSchema } from "@pe/fans-contract/fan-calc-data";
 import { ductFindingSchema, DUCT_INFERENCE_GRADES } from "./ducts-pricing-read.ts";
 import { catalogTableSchema } from "@pe/ducts-contract/duct-catalog";
 import { ductsInputsSchema } from "@pe/fans-contract/calc-read";
-import { fansReadResponse, fansCalcData } from "@pe/fans-contract/fans-read";
+import { fansCalcData } from "@pe/fans-contract/fans-read";
+import { statelessReadResponse } from "@pe/host-contracts/agent/value";
 
 const numberOrNull = z.number().nullable();
 export const ductsPriceRow = z.object({
@@ -215,8 +216,6 @@ export const ductsPricingData = z.object({
     inference: inferenceReadSchema,
   }),
 });
-export const ductsPricingReadResponse = fansReadResponse.extend({
-  value: fansReadResponse.shape.value.unwrap().extend({ data: ductsPricingData }).nullable(),
-});
+export const ductsPricingReadResponse = statelessReadResponse(ductsPricingData);
 export type DuctsNetworkData = z.infer<typeof ductsNetworkData>;
 export type DuctsPricingData = z.infer<typeof ductsPricingData>;

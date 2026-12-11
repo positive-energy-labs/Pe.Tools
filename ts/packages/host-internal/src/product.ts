@@ -59,14 +59,27 @@ export const hostFile = <F extends ProductDeclaration["files"], K extends keyof 
 } => {
   const file: F[K] = product.files[key];
   // Typed here and not by `leaf`'s inference, so each schema keeps its declared type and a read
-  // infers from it. A host file is the host's own; nothing publishes its writes yet (Wave 2 owes it).
-  return leaf(
-    `file:${key}`,
-    file.input,
-    file.output,
-    () => feedDep.file("host", key),
-    validate,
-  ) as ReturnType<typeof hostFile<F, K>>;
+  // infers from it.
+  return leaf(`file:${key}`, file.input, file.output, hostFileDep, validate) as ReturnType<
+    typeof hostFile<F, K>
+  >;
+};
+/**
+ * A host file's body reads the host's kept captures and the document its args name: it moves with
+ * the kept-capture store (whose writes and retirements publish `captures/kept`) and that document.
+ */
+const hostFileDep = (args: unknown) => {
+  const target = documentKeySchema.safeParse(
+    typeof args === "object" && args !== null && "target" in args ? args.target : undefined,
+  );
+  return [feedDep.capture("kept"), ...(target.success ? [feedDep.document(target.data)] : [])];
+};
+const homeDeps = new Map<string, () => ReturnType<typeof feedDep.home>>();
+/** One dep per home key, so every leaf of one home declares the same dep. */
+const homeDep = (key: string) => {
+  const dep = homeDeps.get(key) ?? (() => feedDep.home(key));
+  homeDeps.set(key, dep);
+  return dep;
 };
 type ProductHome<P extends Pick<ProductDeclaration, "homes">> = {
   [K in keyof P["homes"]]: P["homes"][K] extends { read: "product" } ? K : never;
@@ -84,7 +97,8 @@ export const homeLeaf = <P extends Pick<ProductDeclaration, "homes">, T>(
   // The reader is held by the home's key, so a product that renames a used home still finds it.
   const { key } = product.homes[name];
   return {
-    ...leaf(`file:${key}`, documentKeySchema.nullable(), reader.schema, () => feedDep.home(key)),
+    // `home:` names a home's input apart from a declared host file of the same key.
+    ...leaf(`home:${key}`, documentKeySchema.nullable(), reader.schema, homeDep(key)),
     from: (files: HomeFiles["Service"], pointer?: string | null) =>
       Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
   };

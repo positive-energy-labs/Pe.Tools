@@ -20,12 +20,11 @@ export const historyRecordSchema = z.discriminatedUnion("kind", [
     pose: historyPoseSchema,
   }),
 ]);
+/** One read a Page answered at a point: keyed by `(read, args, document)` (`key`), never by reader. */
 export const historyBindingSchema = z.object({
-  subscription: z.string(),
   instance: z.string(),
   read: z.string(),
   key: z.string(),
-  version: z.number().int().positive(),
   evaluation: z.string(),
   inputs: z.string(),
   taking: z.string(),

@@ -1,3 +1,4 @@
+import { evaluate } from "@pe/host-internal/reads/evaluator";
 import { memoryLanding } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -221,8 +222,6 @@ test("the read door stamps the caller's author over anything the client sent, an
   const request = {
     read: "work.timeline",
     args: { works: d.works, by: "human" },
-    subscription: "s",
-    generation: 0,
   };
   const bound = graphRoute("reads.value", request, undefined, "pea");
   expect(bound.args).toMatchObject({ by: "pea" });
@@ -232,27 +231,35 @@ test("the read door stamps the caller's author over anything the client sent, an
     marks: {} as never,
     run: (async () => undefined) as never,
     evaluation: "test",
-    origin: () => null,
+    origin: () => ({ kind: "fixture", name: "timeline" }),
     revision: () => 0,
     timeline: d.timeline,
   });
-  expect(workTimelineSchema.parse(await bound.evaluate(port))).toMatchObject({
+  expect(
+    workTimelineSchema.parse((await evaluate(bound.definition, bound.args, port)).data),
+  ).toMatchObject({
     undo: { work: d.ducts },
   });
   // A person has no step here: the edit is Pea's.
-  expect(await graphRoute("reads.value", request, undefined, "human").evaluate(port)).toMatchObject(
-    { undo: null },
-  );
+  expect(
+    (
+      await (({ definition, args }) => evaluate(definition, args, port))(
+        graphRoute("reads.value", request, undefined, "human"),
+      )
+    ).data,
+  ).toMatchObject({ undo: null });
   // A lane with no action journal refuses the read; it never builds a Timeline without receipts.
   await expect(
-    bound.evaluate(
+    evaluate(
+      bound.definition,
+      bound.args,
       inputPort({
         source: {} as never,
         workspace: {} as never,
         marks: {} as never,
         run: (async () => undefined) as never,
         evaluation: "test",
-        origin: () => null,
+        origin: () => ({ kind: "fixture", name: "timeline" }),
         revision: () => 0,
       }),
     ),

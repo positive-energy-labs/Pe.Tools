@@ -9,48 +9,24 @@ import * as settingsHost from "../../../web/src/settings/host.ts";
 import {
   SHELL_TIMELINE_READ,
   WORK_TIMELINE_READ,
-  valueReadRequest,
+  statelessReadRequest,
   type DocumentKey,
   type WorkAuthor,
 } from "@pe/host-contracts/agent";
-import {
-  evaluate,
-  fingerprint,
-  type InputPort,
-  type Read,
-} from "@pe/host-internal/reads/evaluator";
+import { fingerprint, type Read } from "@pe/host-internal/reads/evaluator";
 import { z } from "zod";
 import { shellTimelineRead } from "./shell-timeline.ts";
-import type { Publication, Publications } from "./publications.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
 
 export { graphRouteIds } from "../command-registry.ts";
 
-function bind<I, O>(
-  definition: Read<I, O>,
-  args: I,
-  publication: {
-    subscription: string;
-    generation: number;
-    release?: boolean;
-    readSet?: string;
-  } | null = null,
-) {
+/** One read bound to its normalized args; `key` names `(read, args)` wherever it is held. */
+function bind<I>(definition: Read<I, unknown>, args: I) {
   return {
     name: definition.name,
     key: fingerprint([definition.name, definition.input.parse(args)]),
     args,
-    publication,
-    readSet: publication?.readSet,
-    evaluate: async (port: InputPort) => (await evaluate(definition, args, port)).data,
-    publish: (
-      owner: Publications,
-      id: string,
-      generation: number,
-      port: InputPort,
-      keep?: (publication: Publication<unknown>) => Promise<() => void>,
-      admitted?: ReturnType<Publications["admission"]>,
-    ) => owner.publish(id, generation, definition, args, port, keep, admitted),
+    definition,
   };
 }
 
@@ -74,11 +50,11 @@ export function graphRoute(
   document?: DocumentKey,
 ) {
   if (!graphRouteIds.includes(id)) throw Error(`Unknown read door: ${id}`);
-  const request = valueReadRequest.parse(raw),
+  const request = statelessReadRequest.parse(raw),
     definition = registry.reads.get(request.read);
   if (!definition) throw Error(`Host read is not registered: ${request.read}`);
   const args = withTimelineCaller(request.read, request.args, by);
-  if (!document) return bind(definition, definition.input.parse(args), request);
+  if (!document) return bind(definition, definition.input.parse(args));
   const fields = z.record(z.string(), z.unknown()).parse(args);
   const withExecutionTarget = definition.input.safeParse({
     ...fields,
@@ -89,6 +65,5 @@ export function graphRoute(
     withExecutionTarget.success
       ? withExecutionTarget.data
       : definition.input.parse({ ...fields, target: document }),
-    request,
   );
 }

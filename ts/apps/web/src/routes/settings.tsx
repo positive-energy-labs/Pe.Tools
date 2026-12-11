@@ -20,7 +20,7 @@ import { useWorkTimeline } from "#/work/use-timeline";
 import { WorkRoute } from "#/work/work-route";
 
 const loaded = hostRead(machine);
-type SettingsData = NonNullable<z.output<typeof loaded.output>["value"]>["data"];
+type SettingsData = z.output<typeof loaded.output>["value"];
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const Route = createFileRoute("/settings")({

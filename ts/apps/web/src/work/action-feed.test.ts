@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { feedDep } from "@pe/host-contracts/agent";
 import { waitForAction } from "@pe/mcps/actions";
 import { fakeFeed } from "./feed.test-support";
 import { bindActionFeed } from "./action-feed";
@@ -42,6 +43,7 @@ test("bindActionFeed observes terminal command facts on /feed without polling", 
     key: "sheet.apply",
     state: "running",
     held: null,
+    dep: feedDep.shell,
   });
   f.source.fact(3, {
     kind: "command",
@@ -49,6 +51,7 @@ test("bindActionFeed observes terminal command facts on /feed without polling", 
     key: "sheet.apply",
     state: "succeeded",
     held: null,
+    dep: feedDep.shell,
   });
 
   current = receipt("cmd-1", "succeeded", { written: 4 });
@@ -58,6 +61,7 @@ test("bindActionFeed observes terminal command facts on /feed without polling", 
     key: "sheet.apply",
     state: "succeeded",
     held: null,
+    dep: feedDep.shell,
   });
 
   const settled = await waiting;

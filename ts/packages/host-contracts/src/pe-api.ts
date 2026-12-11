@@ -173,8 +173,8 @@ export type PeApiSchemas = Record<
   | "routeStatePatchSchema"
   | "workWriteSchema"
   | "workStepRequestSchema"
-  | "valueReadRequest"
-  | "valueReadResponse"
+  | "statelessReadRequest"
+  | "statelessReadAnswer"
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
   | "documentKeySchema"
@@ -545,8 +545,8 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "reads.value": route(
       "POST",
       "/pe/reads/value",
-      schemas.valueReadRequest as S["valueReadRequest"],
-      schemas.valueReadResponse as S["valueReadResponse"],
+      schemas.statelessReadRequest as S["statelessReadRequest"],
+      schemas.statelessReadAnswer as S["statelessReadAnswer"],
       "read",
       "pe",
       "read",

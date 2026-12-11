@@ -8,6 +8,7 @@ import {
   NATIVE_BODY_VERSION_HEADER,
 } from "@pe/host-contracts/agent";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
+import type { RanOn } from "@pe/host-contracts/agent/value";
 import {
   declaredDep,
   leaf,
@@ -56,7 +57,7 @@ export function inputPort(options: {
   marks: HostMarks;
   run: WorkInputRunner;
   evaluation: string;
-  origin: () => unknown;
+  origin: () => RanOn;
   revision: InputPort["revision"];
   leaves?: import("../command-registry.ts").HostReadModule["leaves"];
   /** Absent on a lane with no action journal: the Timeline is then refused, never built without receipts. */
@@ -84,6 +85,7 @@ export function inputPort(options: {
       if (name === "resource") return source.resource(raw);
       if (name.startsWith("local:")) return source.file(name, raw);
       if (name.startsWith("file:")) return source.file(name.slice(5), raw);
+      if (name.startsWith("home:")) return source.file(name.slice(5), raw);
       if (name === "document-mark") {
         await options.marks.settled?.();
         return options.run(options.marks.snapshot(documentKeySchema.parse(raw)));

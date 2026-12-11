@@ -153,17 +153,6 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("thread-pointers"), thread: z.string().min(1).max(200) }),
   /** Session rows joined to their Pe-owned target heads. */
-  /**
-   * One host read publication's invalidation (`reads.value`): each `snapshot` is metadata only,
-   * `{ generation, version, state }`. `refresh-needed` tells the subscriber to read again; the
-   * value itself travels once, in the read response. `absent` answers a subscription the host
-   * holds no publication for.
-   */
-  z.strictObject({
-    kind: z.literal("publication"),
-    subscription: z.string().min(1).max(128),
-    generation: z.number().int().nonnegative(),
-  }),
   z.strictObject({ kind: z.literal("families-reading"), work: workKeySchema }),
   /**
    * The families matrix of one document over one filter, by ENVELOPE only

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Effect, Schema } from "effect";
 import { z } from "zod";
 import {
+  statelessReadResponse,
   historyPointSchema,
   historyPoseSchema,
   recordedWorkSchema,
@@ -20,7 +21,7 @@ import { recordingReadSetReferences } from "../recording-points.ts";
 import { readSetRecords } from "../input-occurrence.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { immutable } from "@pe/host-internal/reads/evaluator";
-import type { Publication, Publications } from "./publications.ts";
+import type { FeedDep, StatelessRead } from "@pe/host-contracts/agent";
 
 const fail = (message: string) =>
   new InvalidRead({ message, status: 409, problem: "history.unavailable" });
@@ -36,17 +37,24 @@ export function localHistory(caller: Caller) {
 const json = (value: unknown) =>
   Schema.decodeUnknownSync(Schema.Json)(JSON.parse(JSON.stringify(value)));
 type Published = {
-  generation: number;
   binding: HistoryBinding;
   pose: HistoryPose;
   address: DocumentKey;
+  seq: number;
+  deps: readonly FeedDep[];
+};
+/** One answer a Page took, as History keeps it: the read, its args' key and its read set. */
+export type Answered = {
+  read: string;
+  key: string;
+  inputs: string;
+  answer: StatelessRead;
 };
 
-/** Off-path History capture: publications answer live first, then persist FIFO onto cache.db. */
+/** Off-path History capture: reads answer live first, then persist FIFO onto cache.db. */
 export class History {
+  /** The last answer of each `(read, args, document)`, the latest per pane only. */
   private readonly published = new Map<string, Published>();
-  // Recording-owned references to durable takings, not live Values, slots or read leases.
-  private readonly recorded = new Map<string, Published>();
   private readonly poses = new Map<string, HistoryPose>();
   private readonly synced = new Set<string>();
   private pending: Promise<unknown> = Promise.resolve();
@@ -55,22 +63,21 @@ export class History {
     private readonly reader: RecordingReader,
     private readonly run: <A>(effect: Effect.Effect<A, InvalidRead>) => Promise<A>,
     private readonly writer?: RecordingWriter,
-    private readonly ledger?: Publications,
+    /** A fact after `seq` named one of `deps`: the kept answer is no longer current. */
+    private readonly moved: (seq: number, deps: readonly FeedDep[]) => boolean = () => false,
   ) {}
 
   /** Queue publication persistence off the live read path in FIFO order. */
   enqueueRecord(
-    subscription: string,
-    read: string,
+    answered: Answered,
     pose: HistoryPose,
     address: DocumentKey,
-    publication: Publication<unknown>,
     prepare?: () => Promise<void>,
   ): void {
     const step = this.pending.then(async () => {
       try {
         await prepare?.();
-        const commit = await this.record(subscription, read, pose, address, publication);
+        const commit = await this.record(answered, pose, address);
         commit();
       } catch (error) {
         this.problem = String(error);
@@ -120,50 +127,51 @@ export class History {
   }
 
   private async keep(
-    subscription: string,
-    read: string,
+    { read, key, inputs, answer }: Answered,
     pose: HistoryPose,
     address: DocumentKey,
-    publication: Publication<unknown>,
   ): Promise<() => void> {
     if (!this.writer || this.writer.capture.truncated()) return () => {};
-    const value = publication.value;
-    if (!value) throw fail("No Value to record");
-    await this.run(recordingReadSetReferences(this.reader, address, value.inputs));
+    await this.run(recordingReadSetReferences(this.reader, address, inputs));
     const taking = await this.run(
       this.writer.append(
         {
-          input: { kind: "publication", key: publication.key },
+          input: { kind: "publication", key },
           scope: canonicalJson([address, pose.instance, read]),
-          outputVersion: "publication-1",
+          outputVersion: "stateless-read-1",
         },
-        { kind: "observed", value: json(publication) },
+        { kind: "observed", value: json(answer) },
       ),
     );
     const kept: Published = immutable({
-      generation: publication.generation,
       address,
       pose,
+      seq: answer.seq,
+      deps: answer.deps,
       binding: {
-        subscription,
         instance: pose.instance,
         read,
-        key: publication.key,
-        version: publication.version,
-        evaluation: value.evaluation,
-        inputs: value.inputs,
+        key,
+        evaluation: answer.evaluation,
+        inputs,
         taking: taking.id,
-        state: publication.state === "current" ? "current" : "refresh-needed",
-        reason: publication.reason,
+        state: "current",
       },
     });
     return () => {
-      this.published.set(subscription, kept);
-      this.recorded.set(canonicalJson([address, pose.instance, read]), kept);
+      // One pane holds one answer: a newer read of the same pane replaces whatever args it had.
+      for (const [id, held] of this.published)
+        if (
+          held.address === address &&
+          held.pose.instance === pose.instance &&
+          held.binding.read === read
+        )
+          this.published.delete(id);
+      this.published.set(canonicalJson([read, key, address]), kept);
       this.poses.set(canonicalJson([address, pose.instance]), pose);
       const basis = canonicalJson([
         address,
-        value.trace.filter((t) => t.name === "document-mark").map((t) => t.hash),
+        answer.deps.filter((dep) => dep.startsWith("document:")),
       ]);
       if (!this.synced.has(basis)) {
         this.synced.add(basis);
@@ -172,32 +180,28 @@ export class History {
     };
   }
 
-  /** The live ledger owns membership; deleting a binding here never changes an archived point. */
-  private openPublications() {
-    for (const [subscription, kept] of this.published) {
-      const current = this.ledger?.publication(subscription);
-      if (
-        !current?.value ||
-        current.generation !== kept.generation ||
-        current.key !== kept.binding.key ||
-        current.version !== kept.binding.version ||
-        current.value.evaluation !== kept.binding.evaluation
-      )
-        this.published.delete(subscription);
-    }
-    return [...this.published.values()];
+  /** What each pane of `address` last answered, with whether a later fact moved it. */
+  private answered(address?: DocumentKey) {
+    return [...this.published.values()]
+      .filter((p) => address === undefined || p.address === address)
+      .map((p) => ({
+        ...p,
+        binding: {
+          ...p.binding,
+          ...(this.moved(p.seq, p.deps) && {
+            state: "refresh-needed" as const,
+            reason: "A later change moved this read",
+          }),
+        },
+      }));
   }
 
   async pose(address: DocumentKey, raw: unknown) {
     if (!this.writer) throw fail("History capture is off");
     await this.drain();
     const pose = historyPoseSchema.parse(raw);
-    if (
-      !this.openPublications().some(
-        (p) => p.address === address && p.pose.instance === pose.instance,
-      )
-    )
-      throw fail("No host publication for this Page");
+    if (!this.answered(address).some((p) => p.pose.instance === pose.instance))
+      throw fail("No host read for this Page");
     this.poses.set(canonicalJson([address, pose.instance]), immutable(pose));
   }
 
@@ -205,12 +209,9 @@ export class History {
   private snapshot(address: DocumentKey, reason: RecordingPointReason): RecordingPoint {
     if (!this.writer) throw fail("History capture is off");
     if (this.writer.capture.truncated()) throw fail("History storage is full or unavailable");
-    const live = this.openPublications().filter((p) => p.address === address);
-    // With no live pane, an explicit capture keeps the last recorded evidence; it runs no read.
-    const slots = live.length
-      ? live
-      : [...this.recorded.values()].filter((p) => p.address === address);
-    if (!slots.length) throw fail("No published Values for this document");
+    // An explicit capture keeps the last recorded evidence of each pane; it runs no read.
+    const slots = this.answered(address);
+    if (!slots.length) throw fail("No read Values for this document");
     const end = this.writer.takingCursor();
     return {
       version: 1,
@@ -226,13 +227,7 @@ export class History {
         poses: [...new Set(slots.map((p) => p.pose.instance))].map(
           (instance) => this.poses.get(canonicalJson([address, instance]))!,
         ),
-        publications: slots.map((p) => {
-          const latest = this.ledger?.publication(p.binding.subscription);
-          return {
-            ...p.binding,
-            ...(latest ? { state: latest.state, reason: latest.reason } : {}),
-          };
-        }),
+        publications: slots.map((p) => p.binding),
       }),
     };
   }
@@ -263,12 +258,7 @@ export class History {
     }
   }
   afterWrite(target: DocumentKey, receipt: string) {
-    for (const address of new Set(
-      this.openPublications()
-        .filter((p) => p.address === target)
-        .map((p) => p.address),
-    ))
-      this.enqueue(address, { kind: "afterWrite", receipt });
+    if (this.answered(target).length) this.enqueue(target, { kind: "afterWrite", receipt });
   }
   async list(address: DocumentKey) {
     await this.drain();
@@ -313,11 +303,9 @@ export class History {
     const candidates = point.history.publications.filter(
       (b) => b.instance === instance && b.read === read && (!key || b.key === key),
     );
-    // Multiple subscriptions may publish the very same version. Distinct versions remain ambiguous.
+    // Equal answers are one answer. Distinct answers of one pane remain ambiguous.
     const bindings = [
-      ...new Map(
-        candidates.map((b) => [canonicalJson([b.key, b.version, b.evaluation]), b]),
-      ).values(),
+      ...new Map(candidates.map((b) => [canonicalJson([b.key, b.evaluation]), b])).values(),
     ];
     if (bindings.length !== 1)
       throw fail(
@@ -351,32 +339,11 @@ export class History {
     if (scope[0] !== point.history.address || scope[1] !== instance || scope[2] !== read)
       throw fail("Published Value belongs to another document or pane");
     const raw = await this.run(this.reader.observation(taking));
-    const publication = z
-      .object({
-        key: z.string(),
-        version: z.number(),
-        value: z.object({ evaluation: z.string(), inputs: z.string() }),
-      })
-      .passthrough()
-      .parse(raw);
-    if (
-      publication.key !== binding.key ||
-      publication.version !== binding.version ||
-      publication.value.evaluation !== binding.evaluation ||
-      publication.value.inputs !== binding.inputs
-    )
-      throw fail("Published Value reference differs from its point");
+    const answer = statelessReadResponse(z.unknown()).parse(raw);
+    if (answer.evaluation !== binding.evaluation)
+      throw fail("Read Value reference differs from its point");
     await this.run(readSetRecords(this.reader, binding.inputs));
-    const value = raw as Record<string, Schema.Json>;
-    return {
-      ...value,
-      state: binding.state,
-      reason: binding.reason,
-      value: {
-        ...(value.value as Record<string, Schema.Json>),
-        freshness: binding.state === "current" ? "current" : "refresh-needed",
-      },
-    };
+    return answer;
   }
   async work(id: string) {
     const point = await this.get(id);

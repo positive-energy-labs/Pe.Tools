@@ -24,7 +24,6 @@ import { join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect } from "vite-plus/test";
-import { z } from "zod";
 import { canonicalJson, HostNativeRead } from "@pe/host-internal/native-read";
 import { address, bindWork } from "@pe/host-contracts/agent";
 import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
@@ -40,6 +39,7 @@ import { HostInputContext } from "../src/input-context.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
+import { publishFeedSources } from "../src/feed.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
@@ -120,7 +120,7 @@ export async function fixture(
   let mark = 10,
     generation = 0,
     nativeCalls = 0;
-  const markListeners = new Set<(changed: readonly []) => void>();
+  const markListeners = new Set<(changed: readonly (typeof ref)[]) => void>();
   const holds = new Map<string, ReturnType<typeof gate>>();
   let nativeHold: ReturnType<typeof gate> | undefined;
   const owner = new RetainedReadings();
@@ -298,8 +298,7 @@ export async function fixture(
     ),
     { disableLogger: true },
   );
-  // Initialize the lazy owner before tests install input-open barriers. These fixtures hold
-  // publications directly; publication-connections.test.ts exercises real stream cleanup.
+  // Initialize the lazy owner before tests install input-open barriers.
   const ready = await actAs(who, () =>
     web.handler(
       new Request("http://host/feed"),
@@ -307,24 +306,10 @@ export async function fixture(
     ),
   );
   await ready.body?.cancel();
-  const holders = new Map<string, () => void>();
-  const holdPublication = (subscription: string) => {
-    if (holders.has(subscription)) return;
-    holders.set(
-      subscription,
-      reads.publications.observe(canonicalJson([who, subscription]), () => {}),
-    );
-  };
-  const send = async (
-    generation: number,
-    fan: string[],
-    hold?: ReturnType<typeof gate>,
-    subscription = "sheet",
-    release = false,
-    at?: string,
-  ) => {
+  // Production's feed sources: a mark change and a Work commit each land their fact.
+  const stopFeed = publishFeedSources(timelineLog, { workspace, marks });
+  const send = async (fan: string[], hold?: ReturnType<typeof gate>, at?: string) => {
     const admitted = admittedRequestIdentity(who, scope);
-    holdPublication(subscription);
     if (hold) holds.set(admitted.requestId, hold);
     const response = await actAs(who, () =>
       web.handler(
@@ -345,9 +330,6 @@ export async function fixture(
             : {},
           body: JSON.stringify({
             read: "fans.calc",
-            subscription,
-            generation,
-            release,
             args: { target: ref, fan, calcPath: "" },
           }),
         }),
@@ -359,7 +341,6 @@ export async function fixture(
   };
   return {
     dir,
-    holdPublication,
     get reads() {
       return reads;
     },
@@ -370,25 +351,8 @@ export async function fixture(
       actAs(who, () =>
         web.handler(request, Context.make(RequestIdentity, admittedRequestIdentity(who, scope))),
       ),
-    publicationEvent: async (generation: number, subscription = "sheet") => {
-      const url = new URL(peRouteUrl("reading.get", {}), "http://host");
-      const response = await actAs(who, () =>
-        web.handler(
-          new Request(url, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ kind: "publication", subscription, generation }),
-          }),
-          Context.make(RequestIdentity, admittedRequestIdentity(who, scope)),
-        ),
-      );
-      expect(response.status).toBe(200);
-      return ((await response.json()) as { value: unknown }).value;
-    },
-    probe: async (body: unknown) => {
-      const parsed = z.object({ subscription: z.string() }).safeParse(body);
-      if (parsed.success) holdPublication(parsed.data.subscription);
-      return actAs(who, () =>
+    probe: async (body: unknown) =>
+      actAs(who, () =>
         web.handler(
           new Request(new URL(peRouteUrl("reads.value", {}), "http://host"), {
             method: "POST",
@@ -397,8 +361,7 @@ export async function fixture(
           }),
           Context.make(RequestIdentity, admittedRequestIdentity(who, scope)),
         ),
-      );
-    },
+      ),
     send,
     history: async (query = "", body?: unknown) => {
       const response = await actAs(who, () =>
@@ -428,7 +391,7 @@ export async function fixture(
     changed(sameMillisecond = false) {
       if (!sameMillisecond) mark++;
       generation++;
-      for (const notify of markListeners) notify([]);
+      for (const notify of markListeners) notify([ref]);
     },
     documentChanged() {
       owner.changed({
@@ -445,7 +408,7 @@ export async function fixture(
       return nativeHold;
     },
     async close() {
-      for (const release of holders.values()) release();
+      stopFeed();
       nativeHold?.release.resolve();
       for (const hold of holds.values()) hold.release.resolve();
       await web.dispose();

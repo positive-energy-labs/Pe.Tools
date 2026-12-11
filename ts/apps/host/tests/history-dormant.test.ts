@@ -100,8 +100,8 @@ effectTest(
         Effect.promise(() => fixture(false, { inputs })),
         (handle) => Effect.promise(() => handle.close()),
       );
-      const first = yield* Effect.promise(() => f.send(1, []));
-      expect(first.value?.data).toBeDefined();
+      const first = yield* Effect.promise(() => f.send([]));
+      expect(first.value).toBeDefined();
 
       const listed = historyListSchema.parse(
         yield* Effect.promise(() => f.history(`?document=${encodeURIComponent(path)}`)),
@@ -148,7 +148,7 @@ effectTest(
             Effect.promise(() => fixture(false, { inputs: optInInputs })),
             (handle) => Effect.promise(() => handle.close()),
           );
-          yield* Effect.promise(() => seeded.send(1, []));
+          yield* Effect.promise(() => seeded.send([]));
           const point = historyPointSchema.parse(
             yield* Effect.promise(() => seeded.history("", { kind: "captured", document: path })),
           );
@@ -179,8 +179,8 @@ effectTest(
             (handle) => Effect.promise(() => handle.close()),
           );
           // Live read succeeds without recording any new takings or blobs.
-          const liveRead = yield* Effect.promise(() => f.send(1, []));
-          expect(liveRead.value?.data).toBeDefined();
+          const liveRead = yield* Effect.promise(() => f.send([]));
+          expect(liveRead.value).toBeDefined();
 
           // List returns existing point with capturing: false.
           const listed = historyListSchema.parse(
@@ -198,10 +198,8 @@ effectTest(
           expect(Array.isArray(atSnapshot.work)).toBe(true);
 
           // Historical publication read (?at= via x-pe-history-point) succeeds.
-          const replayed = yield* Effect.promise(() =>
-            f.send(1, [], undefined, "history-replay", false, capturedPointId),
-          );
-          expect(replayed.value?.data).toBeDefined();
+          const replayed = yield* Effect.promise(() => f.send([], undefined, capturedPointId));
+          expect(replayed.value).toBeDefined();
 
           // Explicit capture POST is refused when capture is off.
           const captureResponse = yield* Effect.promise(() =>

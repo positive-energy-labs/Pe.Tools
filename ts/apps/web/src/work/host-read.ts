@@ -9,6 +9,7 @@ import {
   type FeedEvent,
   type Immutable,
   type ReadingState,
+  readWorks,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { HostRead } from "@pe/host-contracts/agent/route";
@@ -16,21 +17,6 @@ import { peClient } from "#/host/pe-client";
 import { readableRefusal } from "#/route/readable-refusal";
 import { useReading } from "./use-reading";
 import { feed, type FeedClient } from "./feed-client";
-
-const publicationEnvelope = z.looseObject({
-  state: z.string(),
-  reason: z.string().optional(),
-  value: z
-    .looseObject({
-      evaluation: z.string(),
-      data: z.unknown(),
-      coverage: z.looseObject({
-        refused: z.array(z.object({ keys: z.array(z.string()), reason: z.string() })),
-        unknown: z.array(z.string()),
-      }),
-    })
-    .nullable(),
-});
 
 export interface HostReadResult<T> {
   readonly reading: ReadingState<T> & {
@@ -46,8 +32,8 @@ export interface HostReadResult<T> {
 }
 
 /**
- * Fetch one host reading via `reads.value` (and release its one-shot subscription) or its fixture,
- * held current by `/feed` invalidations through `useReading()`.
+ * Fetch one host reading via the stateless `reads.value` or its fixture, held current by `/feed`
+ * facts through `useReading()`. The Works it read are its `work:` deps.
  */
 export function useHostRead<T>(
   read: HostRead,
@@ -88,22 +74,17 @@ export function useHostRead<T>(
     readonly data: T;
     readonly evaluation: string;
     readonly works?: readonly WorkKey[];
-    readonly reason?: string;
-    readonly current: boolean;
   }>(
     signature,
     async (signal) => {
       if (fixture !== null && read.source.provide) {
-        const packet = await read.source.provide(fixture, read.input.parse(args ?? {}));
-        if (!packet?.value) throw Error(`Missing fixture ${fixture} for ${read.key}`);
-        const parsed = read.output.parse(packet);
-        if (!parsed.value) throw Error(parsed.reason ?? `Fixture ${fixture} returned no value`);
+        const answer = read.output.parse(
+          await read.source.provide(fixture, read.input.parse(args ?? {})),
+        );
         return {
-          data: parsed.value.data as T,
-          evaluation: parsed.value.evaluation,
-          works: parsed.value.works,
-          current: parsed.state === "current",
-          reason: parsed.reason,
+          data: answer.value as T,
+          evaluation: answer.evaluation,
+          works: readWorks(answer.deps),
         };
       }
       const parsedArgs = z.record(z.string(), z.unknown()).parse(read.input.parse(args ?? {}));
@@ -116,38 +97,22 @@ export function useHostRead<T>(
         ...parsedArgs,
         target: picked.kind === "document" ? { kind: "document", key: picked.key } : picked,
       };
-      const subscription = crypto.randomUUID();
       const body = {
-        subscription,
-        generation: 0,
         read: built.read ?? read.key,
         args: { ...bodyArgs, ...(built.args ?? {}) },
       };
       const response = await client.response("reads.value", { body }, { signal });
-      void client.response("reads.value", { body: { ...body, release: true } }).catch(() => {});
       if (!response.ok) {
         const raw = await response.json().catch(() => null);
         throw Error(
           readableRefusal(raw?.error ?? raw, `Reading ${read.key} refused (${response.status})`),
         );
       }
-      const frame = publicationEnvelope.parse(await response.json());
-      const packet = read.output.parse(frame);
-      if (!packet.value)
-        throw Error(readableRefusal(packet.reason, `Value unavailable (${read.key})`));
-      const coverage = packet.value.coverage;
-      const coverageReason =
-        coverage.unknown.length || coverage.refused.length
-          ? coverage.refused.map((entry) => entry.reason).join("; ") ||
-            packet.reason ||
-            `Coverage unknown for ${coverage.unknown.join(", ")}`
-          : undefined;
+      const answer = read.output.parse(await response.json());
       return {
-        data: packet.value.data as T,
-        evaluation: packet.value.evaluation,
-        works: packet.value.works,
-        current: packet.state === "current" && !coverageReason,
-        reason: coverageReason ?? packet.reason,
+        data: answer.value as T,
+        evaluation: answer.evaluation,
+        works: readWorks(answer.deps),
       };
     },
     {
@@ -185,14 +150,6 @@ export function useHostRead<T>(
     }
     if (!value || data === undefined) {
       return { state: signature === null ? "not-yet-run" : "reading", publication: null };
-    }
-    if (!value.current) {
-      return {
-        state: "stale",
-        value: data,
-        reason: value.reason ?? "Incomplete Value",
-        publication,
-      };
     }
     return { state: "ready", value: data, publication };
   }, [value, error, loading, signature]);

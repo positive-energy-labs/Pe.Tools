@@ -36,9 +36,9 @@ export const pricing = withFixture(
   hostRead(product.readings.pricing.handle, () => fixtures().then((m) => m.pricingFixtures)),
 );
 
-export type DuctsPricingData = NonNullable<z.output<typeof pricing.output>["value"]>["data"];
-export type DuctsNetworkData = NonNullable<z.output<typeof network.output>["value"]>["data"];
-export type DuctsRosterData = NonNullable<z.output<typeof roster.output>["value"]>["data"];
+export type DuctsPricingData = z.output<typeof pricing.output>["value"];
+export type DuctsNetworkData = z.output<typeof network.output>["value"];
+export type DuctsRosterData = z.output<typeof roster.output>["value"];
 export type DuctsWorkDoc = z.output<typeof product.work.schema>;
 
 /** A Work cell as `work.at` hands it (the app's `workCellAt`): what this screen reads of it. */
