@@ -128,14 +128,7 @@ export function SettingsRoute() {
             busy={coreLoading}
           >
             <div className="flex flex-col gap-3">
-              <Sheet
-                slot={settingsSheet}
-                work={null}
-                read={core.data}
-                target={target}
-                search={search}
-                onSettingSaved={() => core.refresh()}
-              />
+              <Sheet slot={settingsSheet} work={null} read={core.data} search={search} />
               <SettingsJsonEditor read={core.data} target={target} onSaved={() => core.refresh()} />
             </div>
           </Pane>

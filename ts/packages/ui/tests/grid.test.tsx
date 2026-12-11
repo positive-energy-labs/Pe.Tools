@@ -584,4 +584,80 @@ describe("@pe/ui/grid component", () => {
     expect(css).not.toMatch(/\.pe-grid-(bar|card)/);
     expect(css).not.toMatch(/font-size:\s*\d+px/);
   });
+
+  it("virtualizes columns under a pinned row head, names bands, and marks a located cell", () => {
+    const wide: readonly GridColumn<TestRow>[] = Array.from({ length: 400 }, (_, idx) => ({
+      key: `c${idx}`,
+      label: `Col ${idx}`,
+      width: 100,
+      pinned: idx === 0,
+      head: idx === 1 ? <em>first</em> : undefined,
+    }));
+    const rows: TestRow[] = Array.from({ length: 30 }, (_, r) => ({ id: `row-${r}`, values: {} }));
+    render(
+      <Grid
+        columns={wide}
+        rows={rows}
+        getRowId={(r) => r.id}
+        getCell={(_, c, at) => ({
+          value: `${at.row}/${c.key}`,
+          hint: c.key === "c1" ? "why" : undefined,
+        })}
+        bands={[{ key: "b", from: 1, to: 3, node: "Band" }]}
+        landed={{ rowId: "row-2", columnKey: "c399" }}
+      />,
+    );
+    const grid = screen.getByRole("grid");
+    expect(grid.getAttribute("aria-colcount")).toBe("400");
+
+    // Far fewer than 400 cells per row are mounted; the pinned head and the located column stay.
+    const first = grid.querySelector(".pe-grid-row")!;
+    expect(first.querySelectorAll("[role=gridcell]").length).toBeLessThan(40);
+    const pinned = document.querySelector<HTMLElement>('[data-grid-cell="0:0"]')!;
+    expect(pinned.hasAttribute("data-grid-pinned")).toBe(true);
+    expect(pinned.getAttribute("data-ground")).toBe("recess");
+    expect(pinned.style.left).toBe("0px");
+    expect(document.querySelector('[data-grid-cell="0:200"]')).toBeNull();
+
+    // The band spans its columns over a two-row head; the pinned head spans both rows.
+    const band = grid.querySelector<HTMLElement>(".pe-grid-band")!;
+    expect([band.textContent, band.style.gridColumn]).toEqual(["Band", "2 / 5"]);
+    expect(screen.getByRole("columnheader", { name: "Col 1" }).innerHTML).toBe("<em>first</em>");
+    expect(screen.getByRole("columnheader", { name: "Col 0" }).style.gridRow).toBe("1 / 3");
+    expect(document.querySelector('[data-grid-cell="0:1"]')?.getAttribute("data-hint")).toBe("why");
+
+    // The located cell takes the cursor and DOM focus, and wears the landing mark.
+    const located = document.querySelector<HTMLElement>('[data-grid-cell="2:399"]')!;
+    expect(located.hasAttribute("data-grid-landed")).toBe(true);
+    expect(located.hasAttribute("data-grid-active")).toBe(true);
+    expect(document.activeElement).toBe(located);
+  });
+
+  it("edits a choice cell through its picker and commits the picked text", () => {
+    const committed: GridCellEdit[] = [];
+    const rows: TestRow[] = [{ id: "row-0", values: {} }];
+    render(
+      <Grid
+        columns={[{ key: "c0", label: "Mode", width: 120 }]}
+        rows={rows}
+        getRowId={(r) => r.id}
+        getCell={() => ({
+          value: "Off",
+          pick: (choose) => <button onClick={() => choose("On")}>pick On</button>,
+        })}
+        onCommit={(edits) => void committed.push(...edits)}
+      />,
+    );
+    const cell = document.querySelector<HTMLElement>('[data-grid-cell="0:0"]')!;
+    fireEvent.pointerDown(cell, { button: 0 });
+    fireEvent.doubleClick(cell);
+    // The editor is the picker: the input only anchors it, and a blur into the picker commits nothing.
+    const input = screen.getByRole("textbox", { name: "Mode value" }) as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    fireEvent.blur(input);
+    expect(committed).toEqual([]);
+    fireEvent.click(screen.getByText("pick On"));
+    expect(committed).toMatchObject([{ rowId: "row-0", columnKey: "c0", value: "On" }]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
 });

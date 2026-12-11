@@ -53,6 +53,37 @@
   text-overflow: ellipsis;
 }
 
+/* A pinned column stays at the inline start, opaque (ground's recess) over the columns scrolling
+   under it. A pinned head spans the bands' row, so no band shows through the corner. */
+:is(.pe-grid-headcell, .pe-grid-cell)[data-grid-pinned] {
+  position: sticky;
+  z-index: 1;
+}
+
+/* A band clips without becoming a scroller, so its name sticks to the grid's own scroller and stays
+   in view beside the pinned columns while one of its columns shows. */
+.pe-grid-band {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: clip;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.pe-grid-band > span {
+  position: sticky;
+  padding: 0 6px;
+}
+
+.pe-grid-empty {
+  position: sticky;
+  left: 0;
+  width: min(100cqi, 600px);
+  padding: 24px;
+}
+
 .pe-grid-rows {
   position: relative;
 }
@@ -157,7 +188,8 @@
   border-right-color: var(--commit);
 }
 
-.pe-grid-cell[data-grid-active] {
+/* The landing mark shares the cursor's full-ink outline, inside the cell so neighbours never move (L3). */
+.pe-grid-cell:is([data-grid-active], [data-grid-landed]) {
   outline: 2px solid var(--ink);
   outline-offset: -2px;
 }

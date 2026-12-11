@@ -100,7 +100,7 @@ export interface CellLayer {
   readonly source?: CellSource;
   /** Which file, store key or version the value came from (the firm line: version and file). */
   readonly ref?: string;
-  readonly freshness?: StateCell["freshness"];
+  readonly freshness?: StateCellData["freshness"];
   /** This row's unit when the read knows it (a resolved criterion's `units`); else the binding's. */
   readonly unit?: string;
   /** The row cannot be staged now, and why (a unit with no flow parameter): the cell draws locked. */
@@ -183,22 +183,6 @@ export const cellSource = (source: ValueSource): CellSource =>
   source === "Work" || source === "run" ? "work" : source;
 export const espWord = (complete: boolean | null | undefined) =>
   complete ? "computed" : complete === false ? "partial" : "not computed";
-
-/** Every value Pea can touch (ADR 0030 rule 8): current, model (struck), pending author, drift, freshness, source. */
-export interface StateCell<V = unknown> extends CellAddress {
-  readonly home: Placement;
-  readonly value: V | null;
-  /** What Revit or the store holds now; shown struck when it disagrees with `value`. */
-  readonly model: V | null;
-  readonly pending: {
-    readonly by: "human" | "pea";
-    readonly value: V;
-    readonly at: string | null;
-  } | null;
-  readonly drift: boolean;
-  readonly freshness: "fresh" | "stale" | "unverified" | "never";
-  readonly source: CellSource;
-}
 
 /**
  * The one plan/apply pair every sheet reaches Revit through (ADR 0030 rule 4): `plan` is a Read
@@ -366,7 +350,10 @@ export const cellDriftSchema = z.strictObject({
   stagedDiffersFromModel: driftEvidenceSchema,
 });
 export type CellDrift = z.output<typeof cellDriftSchema>;
-/** The one cell Host, Pea and Browser all project (ADR 0030 rule 8): data only, no callbacks. */
+/**
+ * Every value Pea can touch (ADR 0030 rule 8), as the one cell Host, Pea and Browser all project:
+ * current, model, pending author, drift, freshness and source. Data only, no callbacks.
+ */
 export const stateCellSchema = z.strictObject({
   binding: z.string().min(1),
   row: z.string().optional(),

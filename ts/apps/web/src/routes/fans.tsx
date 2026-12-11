@@ -215,7 +215,6 @@ function FansScreen({ nav }: { nav: RouteWorkNav }) {
                     work={hvac.work}
                     read={calc.data}
                     rows={fanSubject.ids}
-                    target={target}
                     search={search}
                     readOnly={hvac.readOnly}
                     onWorkOutcome={hvac.onWorkOutcome}

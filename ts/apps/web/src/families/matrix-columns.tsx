@@ -6,8 +6,8 @@ import {
   type FamilyCellValue,
   type MeasuredDisplayUnit,
 } from "@pe/host-contracts/agent";
+import type { GridCellData } from "@pe/ui/grid";
 import { List, useCollection } from "@pe/ui/list";
-import { Cell, type Outcome } from "@pe/ui/write";
 import type { MeasuredAnswer } from "#/host/measured-parse";
 import type { Refusal } from "#/route/refusal";
 
@@ -32,17 +32,6 @@ const NO_UNIT =
 const unitWord = (unit: MeasuredDisplayUnit) => unit.symbol || unit.label || null;
 const unitLock = (unit: MeasuredDisplayUnit | null | undefined): string | null =>
   unit && (!unit.typeId || unit.refusal) ? (unit.refusal ?? NO_UNIT) : null;
-const refused = (text: string): Outcome => ({ kind: "refused", text });
-
-/** A value nobody may type into; its reason is a hint. Mono reads at ink-2 at the quietest (ground's guard). */
-export const ReadCell = (p: { value: string; reason?: string; className?: string }) => (
-  <span
-    data-hint={p.reason}
-    className={`block min-w-0 truncate px-1 font-mono ${p.className ?? ""}`}
-  >
-    {p.value}
-  </span>
-);
 
 /**
  * Whether a patch can express a change to this cell — the one thing that decides if it is editable.
@@ -117,7 +106,7 @@ async function valueOf(
 }
 
 /** Yes and No from list's collection, inside the cell's own picker. */
-function YesNo(p: { label: string; choose: (v: unknown) => void }) {
+function YesNo(p: { label: string; choose: (text: string) => void }) {
   const of = useCollection({
     nodes: YES_NO.map((item) => ({ key: item, item })),
     text: (c) => c,
@@ -130,91 +119,71 @@ function YesNo(p: { label: string; choose: (v: unknown) => void }) {
   );
 }
 
-/**
- * One parameter cell as write's `Cell`: the staged edit in Work (bold; Pea's in the pea tone), the
- * reading's value as its model, a lock with its reason. Typing the model value back clears the stage.
- */
-export function ParamCell({
-  row,
-  col,
-  cells,
-  propose,
-  parse,
-  onEnter,
-}: {
-  row: TypeRow;
-  col: ParamColumn;
+/** What reading and editing one family type's cell needs beside its row and column. */
+export interface FamilyCellEdit {
   cells: Readonly<Record<string, FamilyCellState>>;
   propose: ProposeFamilyCell;
   parse?: (unit: MeasuredDisplayUnit | null | undefined, text: string) => Promise<MeasuredAnswer>;
-  /** Enter after a commit: the grid moves down from this input. */
-  onEnter: (input: Element | null) => void;
-}) {
-  // Identity by NAME (ruling, msg-authority-family-identity): a cell keys on the family's
-  // name, never its element id, which Revit reissues on every reload.
-  const address = { familyName: row.familyName, typeName: row.typeName, parameter: col.name };
-  const edit = cells[familyCellKey(address)]?.edit;
+  readOnly: boolean;
+}
+
+// Identity by NAME (ruling, msg-authority-family-identity): a cell keys on the family's name,
+// never its element id, which Revit reissues on every reload.
+const addressOf = (row: TypeRow, col: ParamColumn): FamilyCellAddress => ({
+  familyName: row.familyName,
+  typeName: row.typeName,
+  parameter: col.name,
+});
+const yesNoOf = (row: TypeRow, col: ParamColumn) => (row.yesNos ? row.yesNos[col.key] : col.yesNo);
+const unitOf = (row: TypeRow, col: ParamColumn) =>
+  row.displayUnits ? row.displayUnits[col.key] : col.displayUnit;
+
+/**
+ * One parameter cell as the grid draws it: the staged edit in Work (bold; Pea's in the pea tone),
+ * the reading's value under it, and a lock with its reason. A project binding and a formula are facts
+ * about where a value lives, so they read locked with that fact as the hint and never alarm. A staged
+ * edit stores no baseline, so nothing here can claim the reading moved beneath it.
+ */
+export function paramCell(row: TypeRow, col: ParamColumn, edit: FamilyCellEdit): GridCellData {
+  const scope = row.scopes[col.key];
+  if (!scope || scope === "Unresolved")
+    return { value: "∅", hint: "parameter absent from this type", editable: false };
   const current = row.values[col.key] ?? "";
+  if (edit.readOnly)
+    return { value: current.trim() ? current : "blank", hint: "saved type value", editable: false };
+  const staged = edit.cells[familyCellKey(addressOf(row, col))]?.edit;
   const reason = cellReason(row, col.key, col.isInstance);
-  const yesNo = row.yesNos ? row.yesNos[col.key] : col.yesNo;
-  const displayUnit = row.displayUnits ? row.displayUnits[col.key] : col.displayUnit;
-  const storageType = row.storageTypes[col.key]!;
   const editable = patchable(row, col.key);
-  if (!editable && !edit) {
-    const scope = row.scopes[col.key];
-    /* A project binding and a formula are FACTS about where a value lives, not alarms: quiet ink,
-       italic for the binding, ink-2 for the formula; no meaning role. */
-    return (
-      <ReadCell
-        value={!scope || scope === "Unresolved" ? "" : current || "—"}
-        reason={reason}
-        className={
-          scope === "ProjectBindingOnly"
-            ? "text-ink-2 italic"
-            : row.formulas[col.key] === "Present"
-              ? "text-ink-2"
-              : ""
-        }
-      />
-    );
-  }
-  const commit = async (typed: unknown) => {
-    const text = String(typed);
-    if (text === current)
-      return propose(address, null, current).then((r) => r && refused(r.message));
-    const value = yesNo
-      ? { value: text, storageType }
-      : await valueOf(
-          text,
-          storageType,
-          displayUnit && parse ? (t) => parse(displayUnit, t) : null,
-          displayUnit,
-        );
-    if (typeof value === "string") return refused(value);
-    return propose(address, value, current).then((r) => r && refused(r.message));
+  if (!editable && !staged) return { value: current || "—", hint: reason, editable: false };
+  return {
+    value: staged ? showFamilyCell(staged.value) : current,
+    stagedBy: staged ? (staged.by ?? "human") : undefined,
+    editable: editable && !unitLock(unitOf(row, col)),
+    hint: staged
+      ? `${staged.by === "pea" ? "Pea" : "You"} staged this. Nothing has reached Revit.`
+      : (unitLock(unitOf(row, col)) ?? reason),
+    pick: yesNoOf(row, col)
+      ? (choose) => <YesNo label={`${col.name} (Yes/No)`} choose={choose} />
+      : undefined,
   };
-  return (
-    <span
-      data-hint={
-        edit
-          ? `${edit.by === "pea" ? "Pea" : "You"} staged this. Nothing has reached Revit.`
-          : reason
-      }
-      className="min-w-0 flex-1"
-    >
-      <Cell
-        label={`${row.familyName} / ${row.typeName} / ${col.name}`}
-        value={edit ? showFamilyCell(edit.value) : current}
-        model={current}
-        staged={edit ? (edit.by ?? "human") : undefined}
-        placeholder={edit ? current : undefined}
-        locked={!editable ? reason : unitLock(displayUnit)}
-        commit={commit}
-        onNavigate={(key) => key === "Enter" && onEnter(document.activeElement)}
-        pick={
-          yesNo ? (choose) => <YesNo label={`${col.name} (Yes/No)`} choose={choose} /> : undefined
-        }
-      />
-    </span>
-  );
+}
+
+/** Stage typed text on one cell; the refusal's reason, or null. Typing the model value back clears the stage. */
+export async function commitParamCell(
+  row: TypeRow,
+  col: ParamColumn,
+  text: string,
+  { propose, parse }: FamilyCellEdit,
+): Promise<string | null> {
+  const current = row.values[col.key] ?? "";
+  const storageType = row.storageTypes[col.key]!;
+  const unit = unitOf(row, col);
+  const value =
+    text === current
+      ? null
+      : yesNoOf(row, col)
+        ? { value: text, storageType }
+        : await valueOf(text, storageType, unit && parse ? (t) => parse(unit, t) : null, unit);
+  if (typeof value === "string") return value;
+  return (await propose(addressOf(row, col), value, current))?.message ?? null;
 }

@@ -208,7 +208,6 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
           work={hvac.work}
           read={pricing.data}
           rows={systemSubject.ids}
-          target={target}
           search={search}
           readOnly={hvac.readOnly}
           onWorkOutcome={hvac.onWorkOutcome}

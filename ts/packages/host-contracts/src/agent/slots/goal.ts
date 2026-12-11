@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { subjectRefCodeSchema, type SubjectRefCode } from "../subject-ref.ts";
-import type { StateCell } from "./sheet.ts";
+import type { StateCellData } from "./sheet.ts";
 
 /*
  * The goal slot (ADR 0030 rule 3; ADR 0035 rules 1 and 8). A route's core is one host Read that
@@ -28,7 +28,7 @@ export interface Goal<R = unknown> {
   readonly unresolved: readonly Closer[];
   readonly assumed: readonly Closer[];
   readonly next: Closer | null;
-  readonly inputs: readonly StateCell[];
+  readonly inputs: readonly StateCellData[];
   readonly result: GoalResult<R>;
 }
 

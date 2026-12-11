@@ -1,54 +1,136 @@
 import { useState } from "react";
-import { writeSettingTier, type ExecutionTarget } from "@pe/host-contracts/agent";
-import { schemaOf, type SheetSlot } from "@pe/host-contracts/agent/slots";
 import {
-  decode,
-  type SubjectRefCode,
-} from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
+  schemaOf,
+  stateCells,
+  type EnumChoice,
+  type SheetSlot,
+  type StateCellData,
+} from "@pe/host-contracts/agent/slots";
+import { subjectRefCodeSchema } from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
 import { useMention } from "@pe/web-kernel/attention";
-import { List, useCollection } from "@pe/ui/list";
-import { Button, Cell, Empty, OutcomeLine, type Outcome } from "@pe/ui/write";
-import { useCommand } from "./use-command";
-import { cellProps, workCellAt, type WorkDoor } from "./cell-handle";
 import {
-  bindingPath,
-  homeHandle,
-  sheetCells,
-  typedCells,
-  type CalcCell,
-  type Choice,
-} from "./sheet-model";
+  Grid,
+  type GridCellData,
+  type GridCellEdit,
+  type GridColumn,
+  type GridRefusal,
+} from "@pe/ui/grid";
+import { List, useCollection } from "@pe/ui/list";
+import { Button, Empty } from "@pe/ui/write";
+import { cellProps, workCellAt, type WorkDoor } from "./cell-handle";
 import type { WorkOutcome } from "./use-work";
 
 /**
- * Plain `<Sheet>` over `useWork()` + `useCommand()` (ADR 0067, Contract 3) on write's `Cell`. A Work
- * row stages through the cell handle; a setting row holds a local draft its tier buttons save.
+ * Plain `<Sheet>` over `useWork()` (ADR 0067, Contract 3) on `@pe/ui/grid` (ADR 0070 decision 2).
+ * Its cells are `stateCells`, the projection Host and Pea read too (Seam 4); this file adds only what
+ * the slot's callbacks say beside a cell (label, unit, choices, the layer's ref and refusal) and
+ * stages through the Work cell handle. A setting cell reads here and is changed at its home.
  */
 export interface SheetProps {
   readonly slot: SheetSlot;
   readonly work: WorkDoor | null;
   readonly read?: unknown;
+  /** The route subject's rows, from the read's arguments (the Place's subject fields). */
   readonly rows?: readonly string[];
-  readonly target?: ExecutionTarget | null;
   readonly search?: Record<string, unknown>;
   readonly readOnly?: string | null;
   readonly onWorkOutcome?: (outcome: WorkOutcome) => void;
-  readonly onSettingSaved?: () => void;
 }
 
-const layerWord = (cell: CalcCell) => (cell.ref ? `${cell.source} ${cell.ref}` : cell.source);
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const subjectRow = (row: string | undefined) =>
-  row !== undefined && decode(row).ok ? (row as SubjectRefCode) : null;
-const choiceValue = (c: Choice) => (c.clear ? null : (c.value ?? c.key));
+type Choice = EnumChoice & { key: string };
+interface Row {
+  readonly id: string;
+  readonly cell: StateCellData;
+  readonly label: string;
+  readonly unit?: string;
+  readonly ref?: string;
+  /** The read cannot stage this row now, and why. */
+  readonly refusal?: string;
+  /** A one-field object draws as that field. */
+  readonly field?: string;
+  readonly numeric: boolean;
+  readonly choices: readonly Choice[];
+}
 
-/** Choice cells pick from list's collection inside the cell's own popover (write `pick`). */
-function Choices(p: { label: string; choices: readonly Choice[]; choose: (v: unknown) => void }) {
+const keyOf = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+const textOf = (value: unknown) => (value == null ? "" : keyOf(value));
+
+function drawRow(slot: SheetSlot, cell: StateCellData, read: unknown): Row {
+  const b = slot.bindings[cell.binding]!;
+  const layer = read === undefined ? undefined : b.model?.(read, cell.row);
+  const fields = b.domain.kind === "object" ? Object.entries(b.domain.fields) : [];
+  const [field, domain] = fields.length === 1 ? fields[0]! : [undefined, b.domain];
+  const choices =
+    domain.kind !== "enum"
+      ? []
+      : typeof domain.choices === "function"
+        ? domain.choices(read, cell.row)
+        : domain.choices;
+  return {
+    id: `${cell.binding}:${cell.row ?? ""}`,
+    cell,
+    label:
+      (cell.row !== undefined && read !== undefined && b.rowLabel?.(read, cell.row)) ||
+      b.label ||
+      cell.binding,
+    unit: layer?.unit || (domain.kind === "number" ? domain.unit : undefined),
+    ref: layer?.ref,
+    refusal: layer?.refusal,
+    field,
+    numeric: domain.kind === "number",
+    choices: choices.map((c) => ({ ...c, key: keyOf(c.value) })),
+  };
+}
+
+/** A cell value as the text the grid edits: the field's value for a one-field object. */
+const cellText = (row: Row, value: unknown) =>
+  textOf(row.field && typeof value === "object" && value ? Reflect.get(value, row.field) : value);
+/** Typed or picked text as the cell's value. Blank, or the choice that holds null, clears the stage. */
+const cellValue = (row: Row, text: string): unknown => {
+  const choice = row.choices.find((c) => c.key === text);
+  const value = choice
+    ? choice.value
+    : text.trim() === ""
+      ? null
+      : row.numeric
+        ? Number(text)
+        : text;
+  return value == null ? null : row.field ? { [row.field]: value } : value;
+};
+/** A dotted binding names its existing nested Work cell, without a second writable copy. */
+const bindingPath = ({ binding, row }: StateCellData): [string, ...string[]] => {
+  const [first = binding, ...rest] = binding.split(".");
+  return [first, ...rest, ...(row === undefined ? [] : [row])];
+};
+/** Provenance in words: who or what served the value, what the model holds beneath a stage, and a read that is not fresh. */
+const sourceWords = ({ cell, ref }: Row, model: string) =>
+  [
+    ref ? `${cell.source} ${ref}` : cell.source,
+    cell.drift.stagedDiffersFromModel === true && `model ${model || "blank"}`,
+    cell.freshness !== "fresh" && cell.freshness,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+const COLUMNS: readonly GridColumn<Row>[] = [
+  { key: "cell", label: "cell", width: 144, editable: false },
+  {
+    key: "value",
+    label: "value",
+    width: 112,
+    format: (text, row) =>
+      [row.choices.find((c) => c.key === text)?.label ?? text, row.unit].filter(Boolean).join(" "),
+  },
+  { key: "source", label: "source", width: 144, editable: false },
+];
+
+/** Choice cells pick from list's collection inside the grid's own popover. */
+function Choices(p: { label: string; choices: readonly Choice[]; choose: (text: string) => void }) {
   const of = useCollection({
     nodes: p.choices.map((item) => ({ key: item.key, item })),
     text: (c) => c.label,
     refused: (c) => c.disabled ?? null,
-    onPick: (key) => p.choose(choiceValue(p.choices.find((c) => c.key === key)!)),
+    onPick: p.choose,
   });
   return (
     <div className="w-56">
@@ -57,175 +139,91 @@ function Choices(p: { label: string; choices: readonly Choice[]; choose: (v: unk
   );
 }
 
-function SheetRow(p: {
-  cell: CalcCell;
-  work: WorkDoor | null;
-  draft: boolean;
-  read: unknown;
-  readOnly?: string | null;
-  onWorkOutcome?: (outcome: WorkOutcome) => void;
-  onSaveSetting: Parameters<typeof homeHandle>[2];
-}) {
-  const { cell } = p;
-  const mention = useMention();
-  const schema = schemaOf(cell.domain);
-  const [draft, setDraft] = useState<{
-    value: unknown;
-    baseSha256: Partial<Record<string, string | null>>;
-  } | null>(null);
-  const [said, setSaid] = useState<Outcome | null>(null);
-  const [saving, setSaving] = useState<string | null>(null);
-  const setting = cell.setting;
-  const refused = (text: string) => ({ kind: "refused", text }) as const;
-
-  // A setting row's commit stages its draft here; a Work row's goes through the Work handle.
-  const door = setting
-    ? {
-        staged: draft ? ("human" as const) : undefined,
-        locked: p.readOnly ?? null,
-        commit: (value: unknown) => {
-          const parsed =
-            value === null ? { success: true as const, data: null } : schema.safeParse(value);
-          if (!parsed.success) return refused(parsed.error.issues[0]?.message ?? "Invalid value");
-          setDraft((prev) => ({
-            value: parsed.data,
-            baseSha256:
-              prev?.baseSha256 ??
-              Object.fromEntries(setting.tiers.map((tier) => [tier.tier, tier.sha256])),
-          }));
-          return null;
-        },
-      }
-    : p.work
-      ? cellProps(
-          workCellAt(p.work, bindingPath(cell.binding, cell.row), {
-            readOnly: p.readOnly,
-            onOutcome: p.onWorkOutcome,
-            draft: p.draft,
-          }),
-          schema,
-        )
-      : { locked: p.readOnly ?? "Work is unavailable", commit: () => null };
-
-  const save = async (tier: NonNullable<CalcCell["setting"]>["tiers"][number]) => {
-    if (!setting || !draft) return setSaid(refused("Type a value or clear it before saving"));
-    setSaving(tier.tier);
-    const home = homeHandle(
-      ["setting", setting.owner, tier.tier, ...setting.path],
-      p.read,
-      p.onSaveSetting,
-      draft.baseSha256[tier.tier],
-    );
-    const failure = await home.stage(draft.value);
-    setSaid(
-      failure
-        ? refused(`Not saved: ${failure.message}`)
-        : { kind: "ok", text: `${draft.value === null ? "Cleared" : "Saved"} at ${tier.tier}` },
-    );
-    if (!failure) setDraft(null);
-    setSaving(null);
-  };
-
-  const field = cell.field;
-  const label = setting ? `${cell.label}: value to save` : cell.label;
-  const choices = cell.choices;
-  const format = (v: unknown) =>
-    field
-      ? String((v as Record<string, unknown> | null)?.[field] ?? "—")
-      : (choices?.find((c) => !c.clear && same(choiceValue(c), v))?.label ??
-        (v == null ? "" : typeof v === "string" ? v : JSON.stringify(v)));
-  const parse = (text: string) =>
-    field
-      ? { [field]: Number(text) }
-      : text.trim() === ""
-        ? setting && schema.safeParse("").success
-          ? ""
-          : null
-        : cell.numeric
-          ? Number(text)
-          : text;
-
-  return (
-    <div
-      {...mention(subjectRow(cell.row))}
-      className="contents"
-      data-sheet-cell={cell.label}
-      data-sheet-address={cell.row === undefined ? cell.binding : `${cell.binding}:${cell.row}`}
-      data-source={cell.source}
-      data-drift={cell.drift || undefined}
-    >
-      <span className="min-w-0 truncate">{cell.label}</span>
-      <Cell
-        {...door}
-        {...{ label, format, parse, unit: cell.unit }}
-        value={draft ? draft.value : cell.value}
-        model={cell.source === "work" ? cell.model : cell.value}
-        locked={cell.refusal ?? door.locked}
-        pick={choices && ((choose) => <Choices label={label} choices={choices} choose={choose} />)}
-      />
-      {/* The save outcome takes the source word's place, so it lands without moving the grid. */}
-      <span className="min-w-0 truncate text-ink-2" data-input-source={cell.source}>
-        {said ? (
-          <OutcomeLine {...said} />
-        ) : (
-          `${layerWord(cell)}${setting && draft ? ` · saved ${cell.value ?? "—"}` : ""}`
-        )}
-      </span>
-      <span className="flex">
-        {setting?.tiers.map((tier) => (
-          <Button
-            key={tier.tier}
-            kind="quiet"
-            label={`Save ${cell.label} at the ${tier.tier} home`}
-            busy={saving === tier.tier}
-            refusal={tier.home ? null : (tier.notFound ?? `No ${tier.tier} home`)}
-            onPress={() => void save(tier)}
-          >
-            {tier.tier}
-          </Button>
-        ))}
-      </span>
-    </div>
-  );
-}
-
 export function Sheet({
   slot,
   work,
   read,
-  rows,
-  target = null,
+  rows = [],
   search = {},
   readOnly,
   onWorkOutcome,
-  onSettingSaved,
 }: SheetProps) {
+  const mention = useMention();
   const [typedOnly, setTypedOnly] = useState(false);
-  const settingCmd = useCommand();
-  const effectiveRows = rows ?? [
-    ...new Set(
-      Object.entries(slot.bindings).flatMap(([name, b]) =>
-        b.per === "subject" && !b.rows
-          ? Object.keys(
-              ((work?.doc as Record<string, unknown> | undefined)?.[name] ?? {}) as object,
-            )
-          : [],
-      ),
-    ),
-  ];
+  const [refusal, setRefusal] = useState<GridRefusal | null>(null);
 
-  const cells = sheetCells(slot, { rows: effectiveRows, work: work?.doc ?? null, read });
-  const shown = typedOnly ? typedCells(cells) : cells;
+  const all = stateCells(slot, { rows, work: work?.doc ?? null, read }).map((cell) =>
+    drawRow(slot, cell, read),
+  );
+  const typed = all.filter((row) => row.cell.pending);
+  const shown = typedOnly ? typed : all;
   const from = read !== undefined ? slot.from?.(read, search) : null;
   const empty = slot.empty?.(read ?? null);
   const said = read !== undefined ? slot.note?.(read) : null;
 
-  const onSaveSetting: Parameters<typeof homeHandle>[2] = async (request) => {
-    const dest: ExecutionTarget = target?.kind === "document" ? target : { kind: "host" };
-    const outcome = await settingCmd.run(writeSettingTier, dest, { ...request });
-    onSettingSaved?.();
-    if (outcome.kind === "failed") throw Error(outcome.error);
-    if (outcome.kind === "held") throw Error(outcome.notice);
+  const handle = (row: Row) =>
+    work &&
+    workCellAt(work, bindingPath(row.cell), {
+      readOnly,
+      onOutcome: onWorkOutcome,
+      draft: slot.draft === true,
+    });
+  /** Why the row cannot be typed into: the read's refusal, the setting's own home, then the Work's. */
+  const lockOf = (row: Row) =>
+    row.refusal ??
+    (row.cell.home.at === "setting"
+      ? "Saved at its home. Change it in Settings"
+      : (handle(row)?.refusal ?? (work ? null : (readOnly ?? "Work is unavailable"))));
+
+  const cellOf = (row: Row, column: GridColumn<Row>): GridCellData => {
+    const { cell } = row;
+    const model = cellText(row, cell.model);
+    if (column.key === "cell") return { value: row.label };
+    if (column.key === "source")
+      return {
+        value: sourceWords(row, model),
+        hint:
+          cell.drift.modelDrift === "unknown"
+            ? "No receipt: whether the model changed beneath this value is unknown"
+            : undefined,
+      };
+    const lock = lockOf(row);
+    const by = cell.pending?.by;
+    return {
+      value: cellText(row, cell.value),
+      stagedBy: by,
+      editable: !lock,
+      hint: lock ?? (by && `Staged by ${by === "pea" ? "Pea" : "you"}`),
+      // The one alarm: the model moved beneath what Pe last wrote. A stage that merely differs
+      // from the model, or a read with no receipt, is told in the source words and never alarms.
+      drift: cell.drift.modelDrift === true ? { revitValue: model || "blank" } : null,
+      pick: row.choices.length
+        ? (choose) => <Choices label={row.label} choices={row.choices} choose={choose} />
+        : undefined,
+    };
+  };
+
+  const commit = async (edits: readonly GridCellEdit[]) => {
+    for (const edit of edits) {
+      const row = all.find((candidate) => candidate.id === edit.rowId);
+      const door = row && handle(row);
+      if (!door) continue;
+      const schema = schemaOf(slot.bindings[row.cell.binding]!.domain);
+      const no = await cellProps(door, schema).commit(cellValue(row, edit.value));
+      setRefusal((was) =>
+        no
+          ? {
+              id: crypto.randomUUID(),
+              rowId: edit.rowId,
+              columnKey: edit.columnKey,
+              text: edit.value,
+              reason: no.text,
+            }
+          : was?.rowId === edit.rowId
+            ? null
+            : was,
+      );
+    }
   };
 
   const note = said ? (
@@ -259,9 +257,9 @@ export function Sheet({
         label={typedOnly ? "Show every cell" : "Show typed cells only"}
         onPress={() => setTypedOnly(!typedOnly)}
       >
-        typed only ({typedCells(cells).length})
+        typed only ({typed.length})
       </Button>
-      {!cells.length ? (
+      {!all.length ? (
         <Empty story="scope" exit="Open a subject to list its cells">
           Nothing on this sheet yet
         </Empty>
@@ -270,20 +268,27 @@ export function Sheet({
           No typed cells
         </Empty>
       ) : (
-        <div className="grid w-full grid-cols-[minmax(min(10rem,33%),1fr)_minmax(4.5rem,9rem)_fit-content(6rem)_auto] items-center gap-x-1.5 gap-y-1">
-          {shown.map((cell) => (
-            <SheetRow
-              key={`${cell.binding}:${cell.row ?? ""}`}
-              cell={cell}
-              work={work}
-              draft={slot.draft === true}
-              read={read}
-              readOnly={readOnly}
-              onWorkOutcome={onWorkOutcome}
-              onSaveSetting={onSaveSetting}
-            />
-          ))}
-        </div>
+        <Grid
+          ariaLabel="Sheet cells"
+          className="max-w-full"
+          // The head, the rows and the frame: the sheet is as tall as its cells until the pane scrolls it.
+          height={`min(${30 + shown.length * 24}px, 70dvh)`}
+          columns={COLUMNS}
+          rows={shown}
+          getRowId={(row) => row.id}
+          getCell={cellOf}
+          onCommit={commit}
+          refusal={refusal}
+          rowAttrs={({ cell, label }) => ({
+            "data-subject": undefined,
+            ...mention(subjectRefCodeSchema.safeParse(cell.row).data),
+            "data-sheet-cell": label,
+            "data-sheet-address":
+              cell.row === undefined ? cell.binding : `${cell.binding}:${cell.row}`,
+            "data-source": cell.source,
+            "data-model-drift": String(cell.drift.modelDrift),
+          })}
+        />
       )}
     </section>
   );

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -61,7 +61,6 @@ function FamiliesScreen({
 }) {
   const [failure, setFailure] = useState<string | null>(null);
   const [scoping, setScoping] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
 
   const work = useWork(workBinding, { route: "families", schema: familiesRouteState.schema });
   const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
@@ -139,7 +138,7 @@ function FamiliesScreen({
   const scopeWords = [...filter.categoryNames, ...filter.familyNames].join(", ") || "all loaded";
 
   const focusParam = params.get("focus") ?? "";
-  let landed: { row: number; col: number; n: number } | null = null;
+  let landed: { row: number; col: number } | null = null;
   if (focusParam) {
     try {
       const address = familyCellAddress(focusParam);
@@ -148,7 +147,6 @@ function FamiliesScreen({
         col: rows.findIndex(
           (r) => r.familyName === address.familyName && r.typeName === address.typeName,
         ),
-        n: 1,
       };
     } catch {
       landed = null;
@@ -310,7 +308,6 @@ function FamiliesScreen({
           rows={pivot.pivotRows}
           types={rows}
           families={pivot.pivotFamilies}
-          scroller={scroller}
           landed={landed}
           edit={{
             cells: work.doc?.cells ?? {},

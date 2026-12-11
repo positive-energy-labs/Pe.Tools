@@ -23,11 +23,14 @@ import {
 } from "@pe/rooms-contract/product";
 import { fakeFeed } from "./feed.test-support";
 import { Sheet } from "./sheet";
-import { homeHandle } from "./sheet-model";
 import { workCellAt } from "./cell-handle";
 import { useWork, type WorkOutcome } from "./use-work";
 import { useWorkTimeline } from "./use-timeline";
 import { TimelineButtons } from "./situation-band";
+
+// jsdom lays nothing out: the grid's virtual body reads its scroller's box to pick the rows it mounts.
+for (const side of ["clientWidth", "clientHeight"] as const)
+  Object.defineProperty(HTMLElement.prototype, side, { configurable: true, get: () => 480 });
 
 /** The host's stateless answer around `value` (Seam 1). */
 const answer = (value: unknown) => ({
@@ -233,10 +236,10 @@ test("rooms: Human + Pea co-edit over /feed, stale expectedRevision refusal, sha
   );
   expect(
     view.container.querySelector(`[data-sheet-address="name:${r1}"]`)?.getAttribute("data-source"),
-  ).toBe("work");
+  ).toBe("human");
   expect(
     view.container.querySelector(`[data-sheet-address="name:${r2}"]`)?.getAttribute("data-source"),
-  ).toBe("work");
+  ).toBe("pea");
   view.unmount();
 
   // 3. Stale expectedRevision refusal: Pea advances to r4 without notifying this tab yet.
@@ -394,39 +397,6 @@ test("settings: useWorkTimeline reads home_write undo steps and steps via work.h
       body: expect.objectContaining({ direction: "undo", expected: homeStep }),
     }),
   );
-});
-
-test("settings: homeHandle sends the draft's base SHA rather than a refreshed read SHA", async () => {
-  const sent: unknown[] = [];
-  const refreshedRead = {
-    settings: {
-      ducts: [
-        {
-          tier: "firm",
-          home: "/firm",
-          path: "/firm/Settings/ducts.json",
-          sha256: "b".repeat(64),
-          json: { designFriction: 0.085 },
-        },
-      ],
-    },
-  };
-  const door = homeHandle(
-    ["setting", "ducts", "firm", "designFriction"],
-    refreshedRead,
-    async (request) => void sent.push(request),
-    "a".repeat(64),
-  );
-  expect(await door.stage(0.11)).toBeNull();
-  expect(sent).toEqual([
-    {
-      owner: "ducts",
-      tier: "firm",
-      path: ["designFriction"],
-      value: 0.11,
-      expectedSha256: "a".repeat(64),
-    },
-  ]);
 });
 
 test("routeManifest lists all 7 migrated editing routes for One Find without Route-Kernel declarations", () => {
