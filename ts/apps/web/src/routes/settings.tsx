@@ -1,32 +1,31 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
+import type { z } from "zod";
 import {
   bindFile,
   settingsRouteState,
   workKey,
-  writeSettingTier,
   type Machine,
   type Reading,
 } from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
 import { Pane, Split } from "@pe/ui/pane";
-import { Button, Switcher, type Outcome } from "@pe/ui/write";
+import { Button, Switcher } from "@pe/ui/write";
 import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "#/settings/contract";
 import { settingsSheet } from "#/settings/sheet";
 import { said } from "#/work/command-button";
-import { FileEditor, fileStage, type SavedFile } from "#/work/file-editor";
+import { FileEditor, basisDoor, fileStage, type SavedFile } from "#/work/file-editor";
 import { Sheet } from "#/work/sheet";
 import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const loaded = hostRead(machine);
-const jsonObject = z.record(z.string(), z.unknown());
 type SettingsData = z.output<typeof loaded.output>["value"];
 type Surface = WorkSurface<"settings", typeof settingsRouteState.schema>;
 
@@ -85,37 +84,11 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
   const unread =
     tier?.error ?? (saved ? null : (tier?.notFound ?? `No ${pick.tier} home was read`));
   const stage = fileStage(s.work.doc, saved);
-  const staged = stage.staged.map((pointer) => ({
-    path: ["fields", pointer, "edit"],
-    value: null,
-  }));
   const address = s.work.key && workKey(s.work.key);
   const works = useMemo(() => OWNER_WORKS.filter((key) => workKey(key) !== address), [address]);
 
-  // ADR 0071 exception (Seam 3, `apply(file)`): the host has no command that lands a `settings`
-  // file's Work, so this verb lands the candidate's declared keys through `settings.tiers.write`
-  // (still `expectedSha256`-checked and `home_write`-recorded) and then clears the staged edits
-  // itself. Delete both steps when the host lands and retires a settings file's Work.
-  const save = async (): Promise<Outcome | null> => {
-    const json: unknown = JSON.parse(stage.text);
-    const changes = settingOwners[pick.owner]!.bindings.flatMap(({ home }) => {
-      const value = home.path.reduce<unknown>(
-        (at, key) => jsonObject.safeParse(at).data?.[key],
-        json,
-      );
-      const [first, ...rest] = home.path;
-      return value === undefined || first === undefined ? [] : [{ path: [first, ...rest], value }];
-    });
-    const [first, ...rest] = changes;
-    if (!first) return { kind: "advisory", text: "No declared setting is staged" };
-    const outcome = await cmd.run(writeSettingTier, target ?? { kind: "host" }, {
-      ...pick,
-      changes: [first, ...rest],
-      expectedSha256: stage.expectedSha256,
-    });
-    if (outcome.kind === "done") s.onWorkOutcome(await s.work.apply(staged, { label: "Saved" }));
-    return said(outcome);
-  };
+  const run = (command: "settings.adopt" | "settings.apply") => (input: Record<string, unknown>) =>
+    cmd.run(handle(command), target ?? { kind: "host" }, input);
 
   return {
     ...displayed,
@@ -127,9 +100,17 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
         name="--pe.settings.save"
         label={`Save ${pick.owner} settings at ${pick.tier}`}
         refusal={
-          s.readOnly ?? unread ?? stage.error ?? (stage.staged.length ? null : "Nothing staged")
+          s.readOnly ??
+          unread ??
+          stage.error ??
+          stage.blocked ??
+          (stage.staged.length ? null : "Nothing staged")
         }
-        act={save}
+        act={async () => {
+          const { key, revision } = s.work;
+          if (!key || revision === undefined) return { kind: "refused", text: "Reading Work…" };
+          return said(await run("settings.apply")({ work: { key, revision } }));
+        }}
       />,
     ],
     panes: (
@@ -197,6 +178,7 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
                 work={s.work}
                 saved={saved}
                 refusal={s.readOnly ?? unread}
+                adoptBasis={basisDoor(run("settings.adopt"), s.work)}
                 onOutcome={s.onWorkOutcome}
               />
             </div>
