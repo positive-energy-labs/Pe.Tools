@@ -41,7 +41,7 @@ export function fileHomes(
  * accepted project home has that id (`projectSettingsHomeId`); no open model, no project home. A
  * Pod resolves to its folder; the write door still re-checks that the Pod is enabled.
  */
-export async function resolveFileHome(
+async function resolveFileHome(
   home: FileHome,
   documents: OpenModels,
   podsRoots: PodsRoots,
