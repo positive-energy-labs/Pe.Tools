@@ -10,6 +10,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type PointerEvent,
@@ -19,6 +20,7 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/rea
 import {
   afterCommit,
   boundsOf,
+  clampCell,
   edgesOf,
   fromTsv,
   inBounds,
@@ -27,8 +29,11 @@ import {
   reduceGrid,
   sameCell,
   toTsv,
+  type GridAction,
   type GridCellCoord,
+  type GridDraft,
   type GridSize,
+  type GridState,
 } from "./grid-core.ts";
 
 export type GridColumnKind = "text" | "number";
@@ -141,6 +146,89 @@ function parseCellAttr(value: string | undefined): GridCellCoord | null {
   return { row, col };
 }
 
+function isImeComposing(e: KeyboardEvent): boolean {
+  return Boolean(
+    e.nativeEvent.isComposing ||
+    (e as unknown as { readonly isComposing?: boolean }).isComposing ||
+    e.key === "Process" ||
+    e.keyCode === 229,
+  );
+}
+
+interface GridCellIdentity {
+  readonly rowId: string;
+  readonly columnKey: string;
+}
+
+interface TrackedGridState {
+  readonly grid: GridState;
+  readonly activeId: GridCellIdentity | null;
+  readonly anchorId: GridCellIdentity | null;
+  readonly extentId: GridCellIdentity | null;
+}
+
+const initialTrackedGridState: TrackedGridState = {
+  grid: initialGridState,
+  activeId: null,
+  anchorId: null,
+  extentId: null,
+};
+
+function sameOptionalCell(a: GridCellCoord | null, b: GridCellCoord | null): boolean {
+  return a === b || sameCell(a, b);
+}
+
+function sameIdentity(a: GridCellIdentity | null, b: GridCellIdentity | null): boolean {
+  return (
+    a === b || (a !== null && b !== null && a.rowId === b.rowId && a.columnKey === b.columnKey)
+  );
+}
+
+type TrackedGridAction =
+  | {
+      readonly kind: "grid";
+      readonly action: GridAction;
+      readonly resolveIdentity: (coord: GridCellCoord | null) => GridCellIdentity | null;
+    }
+  | {
+      readonly kind: "reconcile";
+      readonly grid: GridState;
+      readonly activeId: GridCellIdentity | null;
+      readonly anchorId: GridCellIdentity | null;
+      readonly extentId: GridCellIdentity | null;
+    };
+
+function reduceTrackedGrid(state: TrackedGridState, action: TrackedGridAction): TrackedGridState {
+  if (action.kind === "reconcile") {
+    if (
+      sameOptionalCell(state.grid.active, action.grid.active) &&
+      sameOptionalCell(state.grid.anchor, action.grid.anchor) &&
+      sameOptionalCell(state.grid.extent, action.grid.extent) &&
+      state.grid.draft === action.grid.draft &&
+      sameIdentity(state.activeId, action.activeId) &&
+      sameIdentity(state.anchorId, action.anchorId) &&
+      sameIdentity(state.extentId, action.extentId)
+    ) {
+      return state;
+    }
+    return {
+      grid: action.grid,
+      activeId: action.activeId,
+      anchorId: action.anchorId,
+      extentId: action.extentId,
+    };
+  }
+
+  const nextGrid = reduceGrid(state.grid, action.action);
+  if (nextGrid === state.grid) return state;
+  return {
+    grid: nextGrid,
+    activeId: action.resolveIdentity(nextGrid.active),
+    anchorId: action.resolveIdentity(nextGrid.anchor),
+    extentId: action.resolveIdentity(nextGrid.extent),
+  };
+}
+
 export function Grid<TRow>({
   columns,
   rows,
@@ -164,12 +252,22 @@ export function Grid<TRow>({
   height,
   className,
 }: GridProps<TRow>) {
-  const [state, dispatch] = useReducer(reduceGrid, initialGridState);
+  const [tracked, rawDispatch] = useReducer(reduceTrackedGrid, initialTrackedGridState);
+  const [notice, setNotice] = useState<string | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const lastRefusalId = useRef<string | number | null>(null);
   const hadDraft = useRef(false);
   const draftSettledRef = useRef(false);
+
+  const getCellRef = useRef(getCell);
+  getCellRef.current = getCell;
+  const getRowIdRef = useRef(getRowId);
+  getRowIdRef.current = getRowId;
+  const onActiveCellChangeRef = useRef(onActiveCellChange);
+  onActiveCellChangeRef.current = onActiveCellChange;
+  const onActiveRowChangeRef = useRef(onActiveRowChange);
+  onActiveRowChangeRef.current = onActiveRowChange;
 
   const size: GridSize = useMemo(
     () => ({ rows: rows.length, cols: columns.length, pageSize }),
@@ -177,8 +275,93 @@ export function Grid<TRow>({
   );
   const template = useMemo(() => columns.map((c) => `${c.width}px`).join(" "), [columns]);
   const totalWidth = useMemo(() => columns.reduce((sum, c) => sum + c.width, 0), [columns]);
+
+  const rowIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i++) {
+      map.set(getRowId(rows[i]!), i);
+    }
+    return map;
+  }, [rows, getRowId]);
+
+  const colIndexByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < columns.length; i++) {
+      map.set(columns[i]!.key, i);
+    }
+    return map;
+  }, [columns]);
+
+  const identityOf = useCallback(
+    (coord: GridCellCoord | null): GridCellIdentity | null => {
+      if (!coord) return null;
+      const row = rows[coord.row];
+      const col = columns[coord.col];
+      if (!row || !col) return null;
+      return { rowId: getRowIdRef.current(row), columnKey: col.key };
+    },
+    [rows, columns],
+  );
+
+  const dispatch = useCallback(
+    (action: GridAction) => {
+      rawDispatch({ kind: "grid", action, resolveIdentity: identityOf });
+    },
+    [identityOf],
+  );
+
+  const resolveCoord = (
+    id: GridCellIdentity | null,
+    fallback: GridCellCoord | null,
+  ): GridCellCoord | null => {
+    if (size.rows <= 0 || size.cols <= 0) return null;
+    if (id) {
+      const r = rowIndexById.get(id.rowId);
+      const c = colIndexByKey.get(id.columnKey);
+      if (r !== undefined && c !== undefined) {
+        return fallback && fallback.row === r && fallback.col === c ? fallback : { row: r, col: c };
+      }
+    }
+    if (!fallback) return null;
+    const clamped = clampCell(fallback, size);
+    return sameCell(clamped, fallback) ? fallback : clamped;
+  };
+
+  let resolvedDraft: GridDraft | null = null;
+  let draftRowMissing = false;
+  if (tracked.grid.draft) {
+    const d = tracked.grid.draft;
+    if (d.rowId !== undefined && d.columnKey !== undefined) {
+      const r = rowIndexById.get(d.rowId);
+      const c = colIndexByKey.get(d.columnKey);
+      if (r !== undefined && c !== undefined) {
+        resolvedDraft =
+          d.cell.row === r && d.cell.col === c ? d : { ...d, cell: { row: r, col: c } };
+      } else {
+        draftRowMissing = true;
+      }
+    } else if (size.rows > 0 && size.cols > 0) {
+      const clamped = clampCell(d.cell, size);
+      resolvedDraft = sameCell(clamped, d.cell) ? d : { ...d, cell: clamped };
+    } else {
+      draftRowMissing = true;
+    }
+  }
+
+  const resolvedActive = resolveCoord(tracked.activeId, tracked.grid.active);
+  const resolvedAnchor = resolveCoord(tracked.anchorId, tracked.grid.anchor);
+  const resolvedExtent = resolveCoord(tracked.extentId, tracked.grid.extent);
+
+  const state: GridState = {
+    active: resolvedActive,
+    anchor: resolvedAnchor,
+    extent: resolvedExtent,
+    draft: resolvedDraft,
+  };
+
   const bounds = boundsOf(state);
   const activeRow = state.active?.row ?? null;
+  const draftRow = state.draft?.cell.row ?? null;
 
   const virtual = useVirtualizer({
     count: rows.length,
@@ -188,15 +371,25 @@ export function Grid<TRow>({
     scrollMargin: headerHeight,
     initialRect: { width: Math.max(totalWidth, 320), height: rowHeight * pageSize },
     getItemKey: (index) => getRowId(rows[index]!),
-    // Keep the focused row mounted regardless of scroll offset so keyboard focus never drops.
+    // Keep the focused and editing rows mounted regardless of scroll offset so keyboard focus never drops.
     rangeExtractor: useCallback(
       (range: Range) => {
         const base = defaultRangeExtractor(range);
-        return activeRow !== null && activeRow < rows.length && !base.includes(activeRow)
-          ? [...base, activeRow]
-          : base;
+        const extra: number[] = [];
+        if (activeRow !== null && activeRow < rows.length && !base.includes(activeRow)) {
+          extra.push(activeRow);
+        }
+        if (
+          draftRow !== null &&
+          draftRow < rows.length &&
+          !base.includes(draftRow) &&
+          !extra.includes(draftRow)
+        ) {
+          extra.push(draftRow);
+        }
+        return extra.length > 0 ? [...base, ...extra] : base;
       },
-      [activeRow, rows.length],
+      [activeRow, draftRow, rows.length],
     ),
   });
 
@@ -206,11 +399,11 @@ export function Grid<TRow>({
       const col = columns[coord.col];
       if (!row || !col) return false;
       if (isRowLocked?.(row)) return false;
-      const cell = getCell(row, col, coord);
+      const cell = getCellRef.current(row, col, coord);
       if (cell.editable !== undefined) return cell.editable;
       return col.editable !== false;
     },
-    [rows, columns, isRowLocked, getCell],
+    [rows, columns, isRowLocked],
   );
 
   const commitEdits = useCallback(
@@ -227,16 +420,27 @@ export function Grid<TRow>({
     [onCommitBatch, onCommitCell],
   );
 
-  const commitSingle = useCallback(
-    (coord: GridCellCoord, text: string) => {
-      const row = rows[coord.row];
-      const col = columns[coord.col];
+  const commitDraft = useCallback(
+    (draft: GridDraft, rawText: string) => {
+      const rowIndex = draft.rowId !== undefined ? rowIndexById.get(draft.rowId) : draft.cell.row;
+      const colIndex =
+        draft.columnKey !== undefined ? colIndexByKey.get(draft.columnKey) : draft.cell.col;
+      if (rowIndex === undefined || colIndex === undefined) return;
+      const coord: GridCellCoord = { row: rowIndex, col: colIndex };
+      const row = rows[rowIndex];
+      const col = columns[colIndex];
       if (!row || !col || !canEditCell(coord)) return;
+      const resolvedRowId = getRowIdRef.current(row);
+      if (draft.rowId !== undefined && resolvedRowId !== draft.rowId) return;
+      const trimmed = rawText.trim();
+      const baseline = (draft.originalValue ?? getCellRef.current(row, col, coord).value).trim();
+      if (trimmed === baseline) return;
+      setNotice(null);
       const edit: GridCellEdit = {
-        rowId: getRowId(row),
+        rowId: resolvedRowId,
         columnKey: col.key,
         coord,
-        value: text.trim(),
+        value: trimmed,
       };
       if (onCommitCell) {
         void onCommitCell(edit);
@@ -244,7 +448,7 @@ export function Grid<TRow>({
         void onCommitBatch([edit]);
       }
     },
-    [rows, columns, canEditCell, getRowId, onCommitCell, onCommitBatch],
+    [rows, columns, rowIndexById, colIndexByKey, canEditCell, onCommitCell, onCommitBatch],
   );
 
   const commitBlock = useCallback(
@@ -258,7 +462,7 @@ export function Grid<TRow>({
           const col = columns[coord.col];
           if (!row || !col || !canEditCell(coord)) continue;
           edits.push({
-            rowId: getRowId(row),
+            rowId: getRowIdRef.current(row),
             columnKey: col.key,
             coord,
             value: line[dc]!.trim(),
@@ -267,13 +471,49 @@ export function Grid<TRow>({
       }
       commitEdits(edits);
     },
-    [rows, columns, canEditCell, getRowId, commitEdits],
+    [rows, columns, canEditCell, commitEdits],
   );
 
-  // Clamp selection when rows or columns shrink.
+  // Reconcile coordinates with row/column identity on reorder or shrink, and drop drafts whose row disappeared.
   useEffect(() => {
-    dispatch({ type: "clamp", size });
-  }, [size]);
+    if (draftRowMissing) {
+      draftSettledRef.current = true;
+      setNotice("Row was removed while editing; draft discarded.");
+    }
+    const nextActiveId = identityOf(resolvedActive);
+    const nextAnchorId = identityOf(resolvedAnchor);
+    const nextExtentId = identityOf(resolvedExtent);
+    if (
+      !sameOptionalCell(tracked.grid.active, resolvedActive) ||
+      !sameOptionalCell(tracked.grid.anchor, resolvedAnchor) ||
+      !sameOptionalCell(tracked.grid.extent, resolvedExtent) ||
+      tracked.grid.draft !== resolvedDraft ||
+      !sameIdentity(tracked.activeId, nextActiveId) ||
+      !sameIdentity(tracked.anchorId, nextAnchorId) ||
+      !sameIdentity(tracked.extentId, nextExtentId)
+    ) {
+      rawDispatch({
+        kind: "reconcile",
+        grid: {
+          active: resolvedActive,
+          anchor: resolvedAnchor,
+          extent: resolvedExtent,
+          draft: resolvedDraft,
+        },
+        activeId: nextActiveId,
+        anchorId: nextAnchorId,
+        extentId: nextExtentId,
+      });
+    }
+  }, [
+    draftRowMissing,
+    resolvedActive,
+    resolvedAnchor,
+    resolvedExtent,
+    resolvedDraft,
+    tracked,
+    identityOf,
+  ]);
 
   // Move DOM focus to the active cell after navigation or when closing an inline editor.
   useLayoutEffect(() => {
@@ -292,42 +532,84 @@ export function Grid<TRow>({
     }
   }, [state.active, state.draft, rows.length, virtual]);
 
-  // Notify caller when the active row or active cell changes.
-  const activeSnapshot: GridActiveCell<TRow> | null = useMemo(() => {
-    if (!state.active) return null;
-    const row = rows[state.active.row];
-    const column = columns[state.active.col];
-    if (!row || !column) return null;
-    return {
-      row,
-      rowId: getRowId(row),
-      column,
-      coord: state.active,
-      cell: getCell(row, column, state.active),
-    };
-  }, [state.active, rows, columns, getRowId, getCell]);
+  // Compute active cell snapshot without making effects depend on inline getCell/callback identities.
+  const activeRowObj = state.active ? rows[state.active.row] : undefined;
+  const activeColObj = state.active ? columns[state.active.col] : undefined;
+  const activeSnapshot: GridActiveCell<TRow> | null =
+    state.active && activeRowObj && activeColObj
+      ? {
+          row: activeRowObj,
+          rowId: getRowId(activeRowObj),
+          column: activeColObj,
+          coord: state.active,
+          cell: getCell(activeRowObj, activeColObj, state.active),
+        }
+      : null;
+
+  const activeSnapshotRef = useRef(activeSnapshot);
+  activeSnapshotRef.current = activeSnapshot;
+
+  const activeRowId = activeSnapshot?.rowId ?? null;
+  const activeColKey = activeSnapshot?.column.key ?? null;
+  const activeCoordRow = activeSnapshot?.coord.row ?? null;
+  const activeCoordCol = activeSnapshot?.coord.col ?? null;
+  const activeCellValue = activeSnapshot?.cell.value;
+  const activeCellStagedBy = activeSnapshot?.cell.stagedBy;
+  const activeCellPending = activeSnapshot?.cell.pending;
+  const activeCellRefused = activeSnapshot?.cell.refused;
+  const activeCellDriftRevit = activeSnapshot?.cell.drift?.revitValue;
+  const activeCellDriftLabel = activeSnapshot?.cell.drift?.label;
+  const activeCellEditable = activeSnapshot?.cell.editable;
 
   useEffect(() => {
-    onActiveRowChange?.(activeSnapshot?.rowId ?? null);
-  }, [activeSnapshot?.rowId, onActiveRowChange]);
+    onActiveRowChangeRef.current?.(activeRowId);
+  }, [activeRowId]);
 
   useEffect(() => {
-    onActiveCellChange?.(activeSnapshot);
-  }, [activeSnapshot, onActiveCellChange]);
+    onActiveCellChangeRef.current?.(activeSnapshotRef.current);
+  }, [
+    activeRowId,
+    activeColKey,
+    activeCoordRow,
+    activeCoordCol,
+    activeRowObj,
+    activeColObj,
+    activeCellValue,
+    activeCellStagedBy,
+    activeCellPending,
+    activeCellRefused,
+    activeCellDriftRevit,
+    activeCellDriftLabel,
+    activeCellEditable,
+  ]);
 
-  // Reopen the inline draft with the Host's refusal reason when a new async refusal arrives.
+  // Reopen the inline draft with the Host's refusal reason when a new async refusal arrives,
+  // deferring if another draft is currently active so in-progress edits are never clobbered.
   useEffect(() => {
     if (!refusal || refusal.id === lastRefusalId.current) return;
-    const rowIndex = rows.findIndex((r) => getRowId(r) === refusal.rowId);
-    const colIndex = columns.findIndex((c) => c.key === refusal.columnKey);
-    if (rowIndex < 0 || colIndex < 0) return;
+    if (state.draft !== null) return;
+    const rowIndex = rowIndexById.get(refusal.rowId);
+    const colIndex = colIndexByKey.get(refusal.columnKey);
+    if (rowIndex === undefined || colIndex === undefined) return;
+    const row = rows[rowIndex];
+    const col = columns[colIndex];
+    if (!row || !col) return;
     lastRefusalId.current = refusal.id;
     draftSettledRef.current = false;
-    dispatch({ type: "focus", cell: { row: rowIndex, col: colIndex } });
-    dispatch({ type: "edit", text: refusal.text, refused: refusal.reason });
-  }, [refusal, rows, columns, getRowId]);
+    const coord: GridCellCoord = { row: rowIndex, col: colIndex };
+    dispatch({ type: "focus", cell: coord });
+    dispatch({
+      type: "edit",
+      text: refusal.text,
+      refused: refusal.reason,
+      rowId: refusal.rowId,
+      columnKey: refusal.columnKey,
+      originalValue: getCellRef.current(row, col, coord).value,
+    });
+  }, [refusal, state.draft, rowIndexById, colIndexByKey, rows, columns, dispatch]);
 
   const onCellKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
     if (state.draft || !state.active) return;
 
     if (e.key === "Enter" || e.key === "F2") {
@@ -335,8 +617,15 @@ export function Grid<TRow>({
       if (canEditCell(state.active)) {
         const row = rows[state.active.row]!;
         const col = columns[state.active.col]!;
+        const currentValue = getCell(row, col, state.active).value;
         draftSettledRef.current = false;
-        dispatch({ type: "edit", text: getCell(row, col, state.active).value });
+        dispatch({
+          type: "edit",
+          text: currentValue,
+          rowId: getRowId(row),
+          columnKey: col.key,
+          originalValue: currentValue,
+        });
       } else if (e.key === "Enter") {
         dispatch({
           type: "focus",
@@ -349,8 +638,17 @@ export function Grid<TRow>({
     if (isPrintableKey(e) && e.key !== " ") {
       if (canEditCell(state.active)) {
         e.preventDefault();
+        const row = rows[state.active.row]!;
+        const col = columns[state.active.col]!;
+        const currentValue = getCell(row, col, state.active).value;
         draftSettledRef.current = false;
-        dispatch({ type: "edit", text: e.key });
+        dispatch({
+          type: "edit",
+          text: e.key,
+          rowId: getRowId(row),
+          columnKey: col.key,
+          originalValue: currentValue,
+        });
       }
       return;
     }
@@ -395,6 +693,7 @@ export function Grid<TRow>({
   };
 
   const onInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     if (!state.draft) return;
     if (e.key === "Escape") {
       // Swallow Escape so a surrounding popover/dialog stays open when cancelling a cell edit.
@@ -407,7 +706,7 @@ export function Grid<TRow>({
     if (e.key === "Enter" || e.key === "Tab") {
       e.preventDefault();
       draftSettledRef.current = true;
-      commitSingle(state.draft.cell, e.currentTarget.value);
+      commitDraft(state.draft, e.currentTarget.value);
       const nextCell = afterCommit(state.draft.cell, e.key, e.shiftKey, size);
       dispatch({ type: "settle" });
       dispatch({ type: "focus", cell: nextCell });
@@ -449,9 +748,16 @@ export function Grid<TRow>({
     const row = rows[coord.row];
     const col = columns[coord.col];
     if (!row || !col) return;
+    const currentValue = getCell(row, col, coord).value;
     draftSettledRef.current = false;
     dispatch({ type: "focus", cell: coord });
-    dispatch({ type: "edit", text: getCell(row, col, coord).value });
+    dispatch({
+      type: "edit",
+      text: currentValue,
+      rowId: getRowId(row),
+      columnKey: col.key,
+      originalValue: currentValue,
+    });
   };
 
   const onCopy = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -501,6 +807,12 @@ export function Grid<TRow>({
               {refusalCount} refused
             </span>
           ) : null}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div className="pe-grid-notice" role="status" data-grid-notice="">
+          {notice}
         </div>
       ) : null}
 
@@ -556,7 +868,14 @@ export function Grid<TRow>({
                   const isActive = sameCell(state.active, coord);
                   const isSelected = state.anchor !== null && inBounds(bounds, coord);
                   const editing =
-                    state.draft !== null && sameCell(state.draft.cell, coord) ? state.draft : null;
+                    state.draft !== null &&
+                    (state.draft.rowId !== undefined && state.draft.columnKey !== undefined
+                      ? state.draft.rowId === rowId && state.draft.columnKey === col.key
+                      : sameCell(state.draft.cell, coord))
+                      ? state.draft
+                      : null;
+                  const hasPropRefusal =
+                    refusal !== null && refusal.rowId === rowId && refusal.columnKey === col.key;
                   const displayValue = col.format ? col.format(cell.value, row) : cell.value;
                   const driftText = cell.drift
                     ? (cell.drift.label ?? `Revit: ${cell.drift.revitValue}`)
@@ -583,7 +902,7 @@ export function Grid<TRow>({
                       data-grid-staged={cell.stagedBy}
                       data-grid-pending={cell.pending ? "" : undefined}
                       data-grid-drift={cell.drift ? cell.drift.revitValue : undefined}
-                      data-grid-refused={cell.refused ? "" : undefined}
+                      data-grid-refused={cell.refused || hasPropRefusal ? "" : undefined}
                       onFocus={() => {
                         if (
                           !state.draft &&
@@ -619,7 +938,7 @@ export function Grid<TRow>({
                             onBlur={(ev) => {
                               if (!state.draft || draftSettledRef.current) return;
                               draftSettledRef.current = true;
-                              commitSingle(state.draft.cell, ev.currentTarget.value);
+                              commitDraft(state.draft, ev.currentTarget.value);
                               dispatch({ type: "settle" });
                             }}
                           />

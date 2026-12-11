@@ -24,6 +24,9 @@ export interface GridSize {
 
 export interface GridDraft {
   readonly cell: GridCellCoord;
+  readonly rowId?: string;
+  readonly columnKey?: string;
+  readonly originalValue?: string;
   readonly text: string;
   /** Set when the Host refused this draft; displayed beside the inline editor. */
   readonly refused?: string;
@@ -138,10 +141,24 @@ export type GridAction =
       readonly size: GridSize;
     }
   | { readonly type: "paint"; readonly cell: GridCellCoord }
-  | { readonly type: "edit"; readonly text?: string; readonly refused?: string }
+  | {
+      readonly type: "edit";
+      readonly text?: string;
+      readonly refused?: string;
+      readonly rowId?: string;
+      readonly columnKey?: string;
+      readonly originalValue?: string;
+    }
   | { readonly type: "draft"; readonly text: string }
   | { readonly type: "settle" }
-  | { readonly type: "clamp"; readonly size: GridSize };
+  | { readonly type: "clamp"; readonly size: GridSize }
+  | {
+      readonly type: "reconcile";
+      readonly active: GridCellCoord | null;
+      readonly anchor: GridCellCoord | null;
+      readonly extent: GridCellCoord | null;
+      readonly draft: GridDraft | null;
+    };
 
 /** Pure reducer for every focus, selection, and inline-draft transition. */
 export function reduceGrid(state: GridState, action: GridAction): GridState {
@@ -178,13 +195,17 @@ export function reduceGrid(state: GridState, action: GridAction): GridState {
 
     case "edit": {
       if (!state.active) return state;
+      const draft: GridDraft = {
+        cell: state.active,
+        ...(action.rowId !== undefined ? { rowId: action.rowId } : {}),
+        ...(action.columnKey !== undefined ? { columnKey: action.columnKey } : {}),
+        ...(action.originalValue !== undefined ? { originalValue: action.originalValue } : {}),
+        text: action.text ?? "",
+        refused: action.refused,
+      };
       return {
         ...state,
-        draft: {
-          cell: state.active,
-          text: action.text ?? "",
-          refused: action.refused,
-        },
+        draft,
       };
     }
 
@@ -225,6 +246,23 @@ export function reduceGrid(state: GridState, action: GridAction): GridState {
         return state;
       }
       return { active, anchor, extent, draft };
+    }
+
+    case "reconcile": {
+      if (
+        (action.active === state.active || sameCell(action.active, state.active)) &&
+        (action.anchor === state.anchor || sameCell(action.anchor, state.anchor)) &&
+        (action.extent === state.extent || sameCell(action.extent, state.extent)) &&
+        action.draft === state.draft
+      ) {
+        return state;
+      }
+      return {
+        active: action.active,
+        anchor: action.anchor,
+        extent: action.extent,
+        draft: action.draft,
+      };
     }
 
     case "key": {
@@ -337,6 +375,7 @@ export function fromTsv(text: string): string[][] {
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let atFieldStart = true;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (quoted) {
@@ -348,19 +387,23 @@ export function fromTsv(text: string): string[][] {
       } else {
         cell += ch;
       }
-    } else if (ch === '"' && cell === "") {
+    } else if (ch === '"' && atFieldStart) {
       quoted = true;
+      atFieldStart = false;
     } else if (ch === "\t") {
       row.push(cell);
       cell = "";
+      atFieldStart = true;
     } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(cell);
       rows.push(row);
       row = [];
       cell = "";
+      atFieldStart = true;
     } else {
       cell += ch;
+      atFieldStart = false;
     }
   }
   if (cell !== "" || row.length > 0) {
