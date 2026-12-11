@@ -6,6 +6,7 @@ import {
   type SettingTierRead,
 } from "../tiered-setting.ts";
 import type { ValueSource } from "../work-value.ts";
+import { authorSchema, type Author } from "../author.ts";
 import type { native } from "../handle.ts";
 import type { OpRequestOf } from "../../operation-types.ts";
 type OptionsRequest = OpRequestOf<"revit.catalog.field-options">;
@@ -105,8 +106,13 @@ export interface CellLayer {
   readonly refusal?: string;
   /** What the read says about this row beside its value (a model/walk flow conflict). */
   readonly note?: string;
-  /** The live value is not what Pe last wrote there (a receipt disagrees): the kernel ORs it into the cell's `drift`. */
-  readonly drift?: true;
+  /**
+   * Receipt evidence: true when the live value is not what Pe last wrote there, false when the read
+   * checked and it is. Absent is no evidence, which `stateCells` reports as `"unknown"`.
+   */
+  readonly drift?: boolean;
+  /** With `source: "work"`: who staged the Work this layer evaluated, when the read carries it. */
+  readonly by?: Author;
 }
 
 /**
@@ -327,3 +333,121 @@ export const sheetSlotData = (slot: SheetSlot): SheetSlotData =>
   });
 export const writesRevit = (data: SheetSlotData) =>
   Object.values(data.bindings).some((b) => b.home.at === "parameter" || b.home.at === "store");
+
+/* ── The host-computed 7-axis cell (wire-safe) ─────────────────────────────── */
+
+/**
+ * Where a cell's value came from, with Work split by author: `human` and `pea` never collapse to
+ * one "work". `unknown` is Work a layer evaluated without saying who staged it.
+ */
+export const stateCellSourceSchema = z.enum([
+  "human",
+  "pea",
+  "unknown",
+  "model",
+  "model-store",
+  ...SETTING_TIERS,
+  "default",
+]);
+export type StateCellSource = z.output<typeof stateCellSourceSchema>;
+/** A drift axis: proven yes, proven no, or no evidence either way. */
+const driftEvidenceSchema = z.union([z.boolean(), z.literal("unknown")]);
+/**
+ * Two drifts that a single flag conflated. `modelDrift`: the model changed beneath what Pe last
+ * wrote (receipt evidence). `stagedDiffersFromModel`: the staged value is not what the model holds.
+ */
+export const cellDriftSchema = z.strictObject({
+  modelDrift: driftEvidenceSchema,
+  stagedDiffersFromModel: driftEvidenceSchema,
+});
+export type CellDrift = z.output<typeof cellDriftSchema>;
+/** The one cell Host, Pea and Browser all project (ADR 0030 rule 8): data only, no callbacks. */
+export const stateCellSchema = z.strictObject({
+  binding: z.string().min(1),
+  row: z.string().optional(),
+  home: placementSchema,
+  domain: domainDataSchema,
+  value: z.unknown(),
+  model: z.unknown(),
+  pending: z.strictObject({ by: authorSchema, value: z.unknown(), at: z.string() }).nullable(),
+  drift: cellDriftSchema,
+  freshness: z.enum(["fresh", "stale", "unverified", "never"]),
+  source: stateCellSourceSchema,
+});
+export type StateCellData = z.output<typeof stateCellSchema>;
+
+export interface StateCellsInput {
+  /** The route subject's rows, from the read's arguments (the Place's subject fields), never view state. */
+  readonly rows: readonly string[];
+  /** The route's Work document, or null before any is stored. */
+  readonly work: unknown;
+  /** The route's core read; absent before it lands. */
+  readonly read?: unknown;
+}
+
+const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const settingTiers = (read: unknown, owner: string) =>
+  (read as { settings?: Record<string, readonly SettingTierRead[]> } | undefined)?.settings?.[
+    owner
+  ];
+
+/**
+ * Every cell a sheet slot draws, as data (Seam 4). Pure: the same slot, rows, Work and read give the
+ * same cells on every side. Only an ADR 0030 draft cell stages, since only it names its author; a
+ * route-cardinality setting never stages in Work (its tiers are written through their own door).
+ */
+export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly StateCellData[] {
+  const { read, work } = input;
+  return Object.entries(slot.bindings).flatMap(([binding, b]) => {
+    const home = b.home;
+    const domain = domainData(b.domain);
+    const rows =
+      b.per === "subject" ? (read !== undefined && b.rows?.(read)) || input.rows : [undefined];
+    return rows.map((row): StateCellData => {
+      const path = [...binding.split("."), ...(row === undefined ? [] : [row])];
+      const held = path.reduce<any>((doc, key) => doc?.[key], work);
+      const edit =
+        slot.draft && home.at !== "setting" && held?.edit && Object.hasOwn(held.edit, "value")
+          ? (held.edit as { value: unknown; by: Author; at?: string | null })
+          : undefined;
+      const layer = read !== undefined ? b.model?.(read, row) : undefined;
+      const model = layer?.value ?? null;
+      const fallback = home.at === "setting" ? undefined : b.default;
+      const tiers = home.at === "setting" ? settingTiers(read, home.owner) : undefined;
+      const modelDrift =
+        home.at === "local" || home.at === "setting" ? false : (layer?.drift ?? "unknown");
+      const stagedDiffersFromModel =
+        !edit || home.at === "local"
+          ? false
+          : layer
+            ? !same(edit.value, layer.value ?? null)
+            : "unknown";
+      return {
+        binding,
+        ...(row === undefined ? {} : { row }),
+        home,
+        domain,
+        value: edit ? edit.value : (layer?.value ?? fallback ?? null),
+        model,
+        pending: edit ? { by: edit.by, value: edit.value, at: edit.at ?? "" } : null,
+        drift: { modelDrift, stagedDiffersFromModel },
+        freshness:
+          home.at === "setting"
+            ? tiers
+              ? "fresh"
+              : "never"
+            : layer
+              ? (layer.freshness ?? "fresh")
+              : home.at === "local"
+                ? "fresh"
+                : "never",
+        source: edit
+          ? edit.by
+          : layer?.source === "work"
+            ? (layer.by ?? "unknown")
+            : (layer?.source ??
+              (layer?.value != null ? "model" : fallback !== undefined ? "default" : "model")),
+      };
+    });
+  });
+}
