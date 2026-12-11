@@ -29,7 +29,7 @@ export type ActionAdmission = z.infer<typeof actionAdmissionSchema>;
 export const ADMISSION_RESEND_HEADER = "x-pe-admission-resend";
 
 import { workCommand, type Tool } from "./command.ts";
-import { podsRouteState, settingsRouteState } from "./settings.ts";
+import { podsRouteState, settingsFileActions, settingsRouteState } from "./settings.ts";
 import { familiesRouteState } from "./families.ts";
 import { catalogWorkCommands } from "./catalog-work.ts";
 import { findingsCommands, findingsWork } from "./slots/findings.ts";
@@ -64,7 +64,10 @@ export const builtinTools = {
         ["fields", "*"],
       ],
     },
-    commands: {},
+    commands: {
+      "settings.adopt": workCommand("settings", settingsFileActions["settings.adopt"]),
+      "settings.apply": workCommand("settings", settingsFileActions["settings.apply"]),
+    },
   },
   families: {
     name: "families",
@@ -129,6 +132,7 @@ export const builtinCommands = {
   ...builtinCommandHead,
   ...sheetCommands,
   ...builtinTools.pods.commands,
+  ...builtinTools.settings.commands,
   ...builtinTools.families.commands,
   ...builtinTools.findings.commands,
   ...builtinTools.instances.commands,

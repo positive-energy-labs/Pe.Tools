@@ -1,4 +1,5 @@
-import { fileHomes } from "./file-homes.ts";
+import { bridgeOpenModels, fileHomes } from "./file-homes.ts";
+import { settingsFileExecutors } from "./tiered-settings.ts";
 import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
@@ -304,6 +305,7 @@ export function commandRegistry(
     sheetExecutors(bridge, deps, products.sheets),
     catalogWorkExecutors(bridge, deps),
     findingsExecutors(deps.workspace, bridge),
+    settingsFileExecutors(bridge),
   ]) {
     for (const [key, factory] of Object.entries(group)) {
       if (Object.hasOwn(implementations, key)) throw Error(`Command '${key}' has two executors`);
@@ -441,9 +443,8 @@ export function bindCommandRuntime(
   owner.bindCommands({
     ...commandResources(bridge, deps, async (id) => (await owner.list(undefined, id))[0]),
     readOwnership: owned.readOwnership,
-    // ponytail: command admission has no open-model source yet, so a `project:<id>` file refuses
-    // here even where the route-state door binds it; thread the open models in when one exists.
-    admitFile: fileHomes(() => [], deps.podsRoot).admit,
+    // A `project:<id>` file admits through the model the bridge has open with that project home.
+    admitFile: fileHomes(() => bridgeOpenModels(bridge), deps.podsRoot).admit,
     resolve: commandRegistry(
       bridge,
       offer,
