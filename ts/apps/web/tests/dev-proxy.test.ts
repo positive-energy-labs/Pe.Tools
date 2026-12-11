@@ -378,6 +378,217 @@ test("checkout ingress accepts only its bound authority and exact optional Origi
     expect(isCheckoutRequest(request(headers))).toBe(false);
 });
 
+test("localhost top-level app navigations 307 to 127.0.0.1 before mint/proxy; all other localhost or foreign requests 403", async () => {
+  const fetch = vi.fn(
+    async () =>
+      new Response(null, {
+        status: 302,
+        headers: { "set-cookie": "pe-browser-owner=host-minted; HttpOnly" },
+      }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  vi.stubEnv(hostProcessIdentity.hostBaseUrlVariable, "http://127.0.0.1:5180");
+  const use = vi.fn();
+  const plugin = checkoutIngress();
+  if (typeof plugin.configureServer !== "function") throw Error("missing ingress");
+  await plugin.configureServer.call({} as never, { middlewares: { use } } as never);
+  const middleware = use.mock.calls[0]![0];
+  const serviceName = checkoutServiceName();
+
+  const run = async (req: { method: string; url: string; headers: IncomingMessage["headers"] }) => {
+    const headers = new Map<string, string>();
+    const response = {
+      statusCode: 200,
+      setHeader: vi.fn((k: string, v: string) => headers.set(k.toLowerCase(), v)),
+      end: vi.fn(),
+    };
+    const next = vi.fn();
+    await middleware({ ...req, socket: { localPort: 8123 } }, response, next);
+    return { statusCode: response.statusCode, headers, next };
+  };
+
+  try {
+    // 307 Temporary Redirect: absent Origin, exact localhost Origin, query preservation, valid optional marker
+    for (const [label, req, expectedLocation] of [
+      [
+        "absent origin with query",
+        {
+          method: "GET",
+          url: "/pea?tab=ducts&view=1",
+          headers: {
+            host: "localhost:8123",
+            accept: "text/html",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "document",
+          },
+        },
+        "http://127.0.0.1:8123/pea?tab=ducts&view=1",
+      ],
+      [
+        "exact localhost origin",
+        {
+          method: "GET",
+          url: "/ops?filter=read",
+          headers: {
+            host: "localhost:8123",
+            origin: "http://localhost:8123",
+            accept: "text/html",
+          },
+        },
+        "http://127.0.0.1:8123/ops?filter=read",
+      ],
+      [
+        "valid optional runtime marker",
+        {
+          method: "GET",
+          url: `/families?peRuntimeService=${encodeURIComponent(serviceName)}`,
+          headers: {
+            host: "localhost:8123",
+            accept: "text/html",
+            "x-pe-runtime-service": serviceName,
+          },
+        },
+        `http://127.0.0.1:8123/families?peRuntimeService=${encodeURIComponent(serviceName)}`,
+      ],
+    ] as const) {
+      const res = await run(req);
+      expect(res.statusCode, label).toBe(307);
+      expect(res.headers.get("location"), label).toBe(expectedLocation);
+      expect(res.headers.get("set-cookie"), label).toBeUndefined();
+      expect(res.next, label).not.toHaveBeenCalled();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Refusals (403): API, Page docs/assets, iframe, CORS preflight, WS upgrade, API-only paths, foreign host/origin/marker
+    const navHeaders = {
+      host: "localhost:8123",
+      accept: "text/html",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+    };
+    for (const [label, req] of [
+      ["API POST /call", { method: "POST", url: "/call", headers: { host: "localhost:8123" } }],
+      ["API GET /call", { method: "GET", url: "/call", headers: navHeaders }],
+      ["API GET /feed", { method: "GET", url: "/feed?after=7", headers: navHeaders }],
+      ["Page document", { method: "GET", url: "/pages/probe/", headers: navHeaders }],
+      [
+        "Page asset",
+        {
+          method: "GET",
+          url: "/pages/pe.js",
+          headers: { host: "localhost:8123", "sec-fetch-dest": "script" },
+        },
+      ],
+      [
+        "non-top-level iframe",
+        {
+          method: "GET",
+          url: "/pea",
+          headers: { ...navHeaders, "sec-fetch-dest": "iframe" },
+        },
+      ],
+      [
+        "CORS preflight",
+        {
+          method: "OPTIONS",
+          url: "/pea",
+          headers: {
+            host: "localhost:8123",
+            origin: "http://localhost:8123",
+            "access-control-request-method": "GET",
+          },
+        },
+      ],
+      [
+        "WebSocket upgrade",
+        {
+          method: "GET",
+          url: "/pea",
+          headers: { ...navHeaders, upgrade: "websocket", connection: "Upgrade" },
+        },
+      ],
+      [
+        "API-only /family/readings",
+        { method: "GET", url: "/family/readings", headers: navHeaders },
+      ],
+      [
+        "API-only /family/readings with query",
+        { method: "GET", url: "/family/readings?a=1", headers: navHeaders },
+      ],
+      [
+        "API-only /families/readings",
+        { method: "GET", url: "/families/readings", headers: navHeaders },
+      ],
+      [
+        "API-only /schedules/readings",
+        { method: "GET", url: "/schedules/readings", headers: navHeaders },
+      ],
+      [
+        "foreign host",
+        { method: "GET", url: "/pea", headers: { ...navHeaders, host: "evil.example" } },
+      ],
+      [
+        "wrong localhost port",
+        { method: "GET", url: "/pea", headers: { ...navHeaders, host: "localhost:9999" } },
+      ],
+      [
+        "foreign origin",
+        {
+          method: "GET",
+          url: "/pea",
+          headers: { ...navHeaders, origin: "http://evil.example" },
+        },
+      ],
+      [
+        "opaque null origin on localhost",
+        { method: "GET", url: "/pea", headers: { ...navHeaders, origin: "null" } },
+      ],
+      [
+        "mismatched header runtime marker",
+        {
+          method: "GET",
+          url: "/pea",
+          headers: { ...navHeaders, "x-pe-runtime-service": "host-foreign" },
+        },
+      ],
+      [
+        "mismatched query runtime marker",
+        {
+          method: "GET",
+          url: "/pea?peRuntimeService=host-foreign",
+          headers: navHeaders,
+        },
+      ],
+    ] as const) {
+      const res = await run(req);
+      expect(res.statusCode, label).toBe(403);
+      expect(res.headers.get("location"), label).toBeUndefined();
+      expect(res.next, label).not.toHaveBeenCalled();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+
+    // WebSocket proxy upgrade on localhost refuses with 403
+    const proxy = new EventEmitter();
+    Object.values(devHostProxy("http://127.0.0.1:5180"))[0]!.configure?.(
+      proxy as never,
+      {} as never,
+    );
+    const outgoing = { setHeader: vi.fn(), destroy: vi.fn() };
+    const socket = { end: vi.fn() };
+    proxy.emit(
+      "proxyReqWs",
+      outgoing,
+      { headers: { host: "localhost:8123" }, socket: { localPort: 8123 }, url: "/events" },
+      socket,
+    );
+    expect(outgoing.destroy).toHaveBeenCalledTimes(1);
+    expect(socket.end).toHaveBeenCalledWith(expect.stringContaining("403 Forbidden"));
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
+
 /**
  * F2 (acceptance 2026-10-13): through the checkout frontend a Page navigation and its `<script>`
  * and `<link>` loads carry no runtime marker (a browser cannot add a header to them), so the guard
