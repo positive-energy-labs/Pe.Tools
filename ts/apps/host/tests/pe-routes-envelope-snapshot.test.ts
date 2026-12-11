@@ -777,11 +777,11 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
         return () => {};
       },
       readGraph: async () => ({
-        key: "k",
-        generation: 1,
-        version: 1,
         value: null,
-        state: "superseded",
+        seq: 0,
+        deps: [],
+        ranOn: { kind: "fixture", name: "envelope" },
+        evaluation: "envelope",
       }),
     });
     const invocation: PeInvocationFactory = async (_ctx, _req, _fallback, matched) => {
@@ -832,8 +832,6 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
       const graphBody = {
         read: "families",
         args: {},
-        subscription: "s1",
-        generation: 1,
       };
       const graphRes = await send("/pe/reads/value", {
         method: "POST",

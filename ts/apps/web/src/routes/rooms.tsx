@@ -41,9 +41,9 @@ const declared = product.routes.rooms;
 const fieldLabels = productSheetCells(product);
 const roleWord = { zone: "Zone", room: "Room", held: "Held" } as const;
 
-type RoomsCoreData = NonNullable<z.output<typeof declared.core.output>["value"]>["data"];
-type PlansData = NonNullable<z.output<typeof declared.reads.plans.output>["value"]>["data"];
-type PlanImageData = NonNullable<z.output<typeof declared.reads.planImage.output>["value"]>["data"];
+type RoomsCoreData = z.output<typeof declared.core.output>["value"];
+type PlansData = z.output<typeof declared.reads.plans.output>["value"];
+type PlanImageData = z.output<typeof declared.reads.planImage.output>["value"];
 type Region = RoomsCoreData["regions"][number];
 
 const factsOf = (row: Pick<Region, "locked" | "stale" | "touched" | "reason">) =>

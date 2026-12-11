@@ -73,17 +73,14 @@ async function surface(observer: ResourceObserver, list?: HostSessionInventory["
   });
   const unregister = registeredReads.register({ probe: definition });
   const host = await fixture(false, { resourceObserver: observer, list });
-  let sequence = 0;
   return {
     async post(args: z.infer<typeof readingRequestSchema>) {
-      const response = await host.probe({
-        read: definition.name,
-        args,
-        subscription: `resource-${++sequence}`,
-        generation: 1,
-      });
-      expect(response.status).toBe(200);
-      return response.json();
+      const response = await host.probe({ read: definition.name, args });
+      const body = await response.json();
+      // A raced read refuses at the door (409 `read.refresh-needed`) with the reason in words.
+      return response.ok
+        ? { refused: null, value: body.value, reason: undefined }
+        : { refused: body.problem, value: null, reason: body.message };
     },
     async close() {
       unregister();
@@ -148,20 +145,20 @@ test("machine HTTP version ignores the SDK queue's running request; the host set
   );
   try {
     const packet = await http.post({ kind: "machine" });
-    expect(packet, JSON.stringify(packet).slice(0, 400)).toMatchObject({ state: "current" });
+    expect(packet, JSON.stringify(packet).slice(0, 400)).toMatchObject({ refused: null });
     expect(samples, "one read and its final validation").toBe(2);
     change = "once";
     samples = 0;
     expect(
       await http.post({ kind: "machine" }),
-      "a raced first publication is re-evaluated on the host",
-    ).toMatchObject({ state: "current" });
+      "a raced first read is re-evaluated on the host",
+    ).toMatchObject({ refused: null });
     expect(samples).toBe(4);
     change = "lasting";
     samples = 0;
     const refused = await http.post({ kind: "machine" });
     expect(refused).toMatchObject({
-      state: "refresh-needed",
+      refused: "read.refresh-needed",
       value: null,
       reason: "The machine input changed while this was being read.",
     });
@@ -242,25 +239,21 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
       observed.length = 0;
       await catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
       const packet = await http.post({ kind: "capabilities" });
-      expect
-        .soft(packet, `${drift}: ${JSON.stringify(packet)}`)
-        .toMatchObject({ state: "current" });
+      expect.soft(packet, `${drift}: ${JSON.stringify(packet)}`).toMatchObject({ refused: null });
       expect(observed).toHaveLength(2);
       // SDK extensions can be stripped by contract decoding; sampling evidence must stay exact.
       const original = observed[0] as { at: string; machine: { observedAtUtc: string } };
-      expect
-        .soft(packet.value?.data, "sampling evidence still reaches the HTTP consumer")
-        .toMatchObject({
-          at: original.at,
-          machine: { observedAtUtc: original.machine.observedAtUtc },
-        });
+      expect.soft(packet.value, "sampling evidence still reaches the HTTP consumer").toMatchObject({
+        at: original.at,
+        machine: { observedAtUtc: original.machine.observedAtUtc },
+      });
       expect(observed[0]).not.toEqual(observed[1]);
     }
     mode = "content";
     samples = 0;
     observed.length = 0;
     expect(await http.post({ kind: "capabilities" })).toMatchObject({
-      state: "refresh-needed",
+      refused: "read.refresh-needed",
       value: null,
       reason: "The capabilities input changed while this was being read.",
     });
@@ -479,7 +472,7 @@ test("a catalog read during startup settles current: other owners' content is no
   );
   try {
     const packet = await http.post({ kind: "capabilities" });
-    expect(packet, JSON.stringify(packet).slice(0, 400)).toMatchObject({ state: "current" });
+    expect(packet, JSON.stringify(packet).slice(0, 400)).toMatchObject({ refused: null });
     expect(packet.reason).toBeUndefined();
     expect(samples, "the import's rows raced one evaluation; the next one settled").toBe(4);
     expect(observed[2]!.sources.recents).toMatchObject({
@@ -488,7 +481,7 @@ test("a catalog read during startup settles current: other owners' content is no
     });
     expect(observed[3]!.sources.recents).toEqual({ state: "ready" });
     expect(observed[3]!.capabilities.some((row) => row.kind === "recent")).toBe(true);
-    expect(packet.value?.data.capabilities, "the published Value is the read's own sample").toEqual(
+    expect(packet.value.capabilities, "the published Value is the read's own sample").toEqual(
       observed[2]!.capabilities,
     );
   } finally {
@@ -620,14 +613,14 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
               };
       const packet = await http.post(request);
       expect(samples, "the actual SDK reading owner reacquired at final validation").toBe(2);
-      expect.soft(packet, `${name}: ${JSON.stringify(packet)}`).toMatchObject({ state: "current" });
+      expect.soft(packet, `${name}: ${JSON.stringify(packet)}`).toMatchObject({ refused: null });
       if (name === "holdings")
-        expect.soft(packet.value?.data).toMatchObject({
+        expect.soft(packet.value).toMatchObject({
           observedAtUtc: instant(1),
           leg: { observedAtUtc: instant(1), attemptedAtUtc: instant(1) },
         });
       if (name !== "holdings") {
-        expect.soft(packet.value?.data).toEqual(bodies[0]);
+        expect.soft(packet.value).toEqual(bodies[0]);
         if (name === "doctor")
           expect(bodies[0], "doctor's named contract has no sampling clock/request field").toEqual(
             bodies[1],
@@ -637,7 +630,7 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
       samples = 0;
       changed = true;
       expect(await http.post(request), name).toMatchObject({
-        state: "refresh-needed",
+        refused: "read.refresh-needed",
         value: null,
         reason: "The sdk input changed while this was being read.",
       });
@@ -675,13 +668,13 @@ test("inventory HTTP version ignores a new equal bridge observation, but fences 
     const packet = await http.post({ kind: "inventory" });
     expect(samples).toBe(2);
     expect(bodies[0]).not.toEqual(bodies[1]);
-    expect.soft(packet, JSON.stringify(packet)).toMatchObject({ state: "current" });
-    expect.soft(packet.value?.data).toEqual(bodies[0]);
+    expect.soft(packet, JSON.stringify(packet)).toMatchObject({ refused: null });
+    expect.soft(packet.value).toEqual(bodies[0]);
     for (const content of ["document", "incarnation"] as const) {
       change = content;
       samples = 0;
       expect(await http.post({ kind: "inventory" }), content).toMatchObject({
-        state: "refresh-needed",
+        refused: "read.refresh-needed",
         value: null,
         reason: "The inventory input changed while this was being read.",
       });

@@ -8,12 +8,10 @@ import {
   body,
   bodyOf,
   evaluate,
-  leaf,
   nativeRead,
   type InputPort,
   type ReadContext,
 } from "@pe/host-internal/reads/evaluator";
-import { Publications } from "../src/reads/publications.ts";
 import { registeredReads, graphRoute } from "../src/reads/routes.ts";
 import { hostDoor, readRegistry } from "../src/command-registry.ts";
 import { hostRead } from "@pe/host-contracts/agent/route";
@@ -47,7 +45,7 @@ test("every guide calc read resolves through pe-api and the registered host read
       read === GUIDE_CALC_READS.calc
         ? { target: "C:/guide.rvt", fan: [], calcPath: "" }
         : { target: "C:/guide.rvt", mode: "fan", unitId: 1, portIndex: 0 };
-    const raw = { read, args, subscription: `guide:${read}`, generation: 0 };
+    const raw = { read, args };
     const request = peRoutes["reads.value"].body.parse(apiInput.parse(raw));
     expect(apiInput.safeParse({ ...raw, args: {} }).success, read).toBe(false);
     const definition = registeredReads.reads.get(read);
@@ -60,14 +58,14 @@ test("every guide calc read resolves through pe-api and the registered host read
 test.each(["ducts.sheet", "fans.sheet", "fans.worksheet"])(
   "retired read %s is refused without an alias",
   (read) => {
-    expect(() =>
-      graphRoute("reads.value", { read, args: {}, subscription: "retired", generation: 0 }),
-    ).toThrow(`Host read is not registered: ${read}`);
+    expect(() => graphRoute("reads.value", { read, args: {} })).toThrow(
+      `Host read is not registered: ${read}`,
+    );
   },
 );
 const port = (take: InputPort["take"]): InputPort => ({
   evaluation: "test",
-  origin: {},
+  origin: { kind: "fixture", name: "test" },
   take,
   revision: () => 0,
 });
@@ -175,49 +173,13 @@ test("ctx.read(native(key)) is the native door: same body, same input, same valu
   void ((ctx: ReadContext) => ctx.read(tables, { ids: [] }));
 });
 
-test("the host owns a read's lifetime: the last subscriber's release stops the read, and only then", async () => {
-  const signals: AbortSignal[] = [];
-  const input = leaf("probe-wait", z.null(), z.number(), "immutable", false);
-  const definition = body(
-    contract("probe.lifetime", { input: z.null(), data: z.number(), uses: [] }),
-    (ctx) => ctx.read(input, null),
-  );
-  const publications = new Publications();
-  let answer!: (value: number) => void;
-  // The read's own signal reaches every input it takes.
-  const waiting = port((_name, _args, _ctx, signal) => {
-    signals.push(signal!);
-    return new Promise<number>((resolve) => (answer = resolve));
-  });
-  const first = publications.publish("a", 1, definition, null, waiting);
-  const second = publications.publish("b", 1, definition, null, waiting);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(signals).toHaveLength(1);
-  publications.release("a", 1);
-  expect(signals[0]!.aborted).toBe(false);
-  publications.release("b", 1);
-  expect(signals[0]!.aborted).toBe(true);
-  answer(1);
-  expect((await first).state).toBe("superseded");
-  expect((await second).state).toBe("superseded");
-  // A retiring flight is not joined: the next subscriber starts its own read.
-  const third = publications.publish("c", 1, definition, null, waiting);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(signals).toHaveLength(2);
-  answer(2);
-  expect(await third).toMatchObject({ state: "current", value: { data: 2 } });
-  expect(signals[1]!.aborted).toBe(false);
-});
-
 // The falsifier: change `data` in `duct-loss/contract.ts` only and both lines below stop compiling.
 test("one declaration types the host body and the pane", () => {
   type Data = z.output<typeof ductLossData>;
   // The host body's side: `body()` takes a run that returns the contract's data.
   const hostBody = () => body(ductLoss, (): Data => ({ error: null, result: null }));
   // The pane's side: what it draws is the contract's publication.
-  expectTypeOf<
-    NonNullable<z.output<typeof ductLoss.output>["value"]>["data"]
-  >().toEqualTypeOf<Data>();
+  expectTypeOf<z.output<typeof ductLoss.output>["value"]>().toEqualTypeOf<Data>();
   expect(hostBody).toBeTypeOf("function");
   // @ts-expect-error a body that returns another shape does not compile
   void (() => body(ductLoss, () => ({ error: 1, result: null })));

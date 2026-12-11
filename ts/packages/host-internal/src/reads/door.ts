@@ -87,7 +87,10 @@ export interface Leaf<I, O> {
   /** Content identity may exclude sampling telemetry; the full evidence still reaches the pane. */
   content?(value: O, args: I): unknown;
 }
-/** The first dep each leaf name declared: a take by bare name (a host module's own sub-input) reads it. */
+/**
+ * The dep each leaf name declared: a take by bare name (a host module's own sub-input) reads it. One
+ * name has one dep: re-declaring a name with another dep is refused, never shadowed.
+ */
 const declared = new Map<string, LeafDep<any>>();
 export const leaf = <I, O>(
   name: string,
@@ -98,7 +101,10 @@ export const leaf = <I, O>(
 ): Leaf<I, O> => {
   if (dep !== "immutable" && typeof dep !== "function")
     throw Error(`Leaf '${name}' declares neither dep(args) nor "immutable"`);
-  if (!declared.has(name)) declared.set(name, dep);
+  const prior = declared.get(name);
+  if (prior !== undefined && prior !== dep)
+    throw Error(`Leaf '${name}' is already declared with another dep`);
+  declared.set(name, dep);
   return Object.freeze({ name, input, output, leaf: true, dep, validate });
 };
 /** The dep a leaf name declared; a name no leaf declared is refused, never read as dependency-free. */
@@ -107,9 +113,13 @@ export function declaredDep(name: string): LeafDep<unknown> {
   if (!dep) throw Error(`No leaf named '${name}' declares its dep`);
   return dep;
 }
-/** One leaf's deps for these args: sorted and unique; an immutable leaf has none. */
-export const leafDeps = <I>(dep: LeafDep<I>, args: I): readonly FeedDep[] =>
-  dep === "immutable" ? [] : [...new Set([dep(args)].flat())].sort();
+/** One leaf's deps for these args: sorted and unique; only an immutable leaf has none. */
+export const leafDeps = <I>(dep: LeafDep<I>, args: I, name = "leaf"): readonly FeedDep[] => {
+  if (dep === "immutable") return [];
+  const deps = [...new Set([dep(args)].flat())].sort();
+  if (!deps.length) throw Error(`Leaf '${name}' named no dep for these args; declare "immutable"`);
+  return deps;
+};
 /** Validated last: a document mark fences every other input the read re-checked. */
 export const documentMark = leaf(
   "document-mark",

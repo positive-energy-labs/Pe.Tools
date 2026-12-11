@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   canonicalRouteInput as canonicalJson,
+  siblingWork,
   workKey,
   workKeySchema,
   type WorkKey,
@@ -10,6 +11,7 @@ import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent/ta
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import type { ReadHandle } from "@pe/host-contracts/agent/handle";
 import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
+import type { RanOn } from "@pe/host-contracts/agent/value";
 import type { ReadingDemand } from "../native-read.ts";
 import {
   bodyOf,
@@ -117,12 +119,13 @@ export interface Value<T> {
   readonly deps: readonly FeedDep[];
   readonly trace: readonly Trace[];
   readonly coverage: Coverage;
-  readonly origin: unknown;
+  /** The input lane the Value was read on. */
+  readonly origin: RanOn;
   readonly freshness: "current" | "refresh-needed";
 }
 export interface InputPort {
   readonly evaluation: string;
-  readonly origin: unknown;
+  readonly origin: RanOn;
   /** `signal` is the read's own lifetime: aborted when its last subscriber released. Never a write's or a restoration's. */
   readonly take: (
     name: string,
@@ -134,12 +137,6 @@ export interface InputPort {
   ) => Promise<unknown>;
   /** Synchronous event revision: also fences a change while final validation is awaiting I/O. */
   readonly revision: (name: string, args: unknown) => number;
-  readonly reuse?: {
-    readonly target: DocumentKey;
-    readonly scope: string;
-    readonly ready: (nativeKeys: readonly string[]) => Promise<boolean>;
-    readonly current: () => boolean;
-  };
 }
 export type InputRevision = Readonly<{ name: string; args: unknown; revision: number }>;
 export class RefreshNeeded extends Error {
@@ -181,12 +178,19 @@ export interface ReadContext {
   ): Promise<readonly O[]>;
   compute<I, O>(schema: z.ZodType<O>, inputs: I, pure: (inputs: I) => O): O;
 }
+/**
+ * `owner`'s Work beside `scope`: a document's sibling Work, or the file Work itself when `owner` is
+ * its route. A file Work has no sibling, so another owner refuses (`siblingWork`).
+ */
+const ownerWork = (scope: unknown, owner: string): WorkKey => {
+  const key = workKeySchema.parse(scope);
+  return key.binding === "file" && key.route === owner ? key : siblingWork(key, owner);
+};
 export const workInput = leaf(
   "work",
   z.object({ owner: z.string(), scope: z.unknown() }),
   z.unknown(),
-  ({ owner, scope }) =>
-    feedDep.work(workKey(workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner }))),
+  ({ owner, scope }) => feedDep.work(workKey(ownerWork(scope, owner))),
 );
 
 /** A recipe executes once per evaluation; input starts are owned by the real input services. */
@@ -222,10 +226,11 @@ export async function evaluate<I, O>(
         return Promise.reject(error);
       }
       const args = immutable(wireValue(definition.input.parse(input)));
-      if ("leaf" in definition) for (const dep of leafDeps(definition.dep, args)) deps.add(dep);
+      if ("leaf" in definition)
+        for (const dep of leafDeps(definition.dep, args, definition.name)) deps.add(dep);
       if ("leaf" in definition && definition.name === workInput.name) {
         const { owner, scope } = workInput.input.parse(args);
-        const member = workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner });
+        const member = ownerWork(scope, owner);
         works.set(workKey(member), member);
       }
       const recipe = fingerprint([
@@ -276,7 +281,7 @@ export async function evaluate<I, O>(
       const key = document.success
         ? await ctx.read(workBinding, { route: owner, target: document.data })
         : scope;
-      const member = workKeySchema.parse({ ...workKeySchema.parse(key), route: owner });
+      const member = ownerWork(key, owner);
       return ctx.read(workInput, { owner, scope: member });
     },
     native: (key, args) => ctx.read(nativeRead(key), args),

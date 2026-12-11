@@ -17,7 +17,7 @@ test("W3a live settings reads pass through the tier watch", async () => {
   });
   const f = await fixture();
   try {
-    await f.send(1, []);
+    await f.send([]);
     expect(watched).toHaveBeenCalledWith("ducts", undefined);
   } finally {
     await f.close();

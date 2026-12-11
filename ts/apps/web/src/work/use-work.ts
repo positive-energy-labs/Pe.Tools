@@ -14,6 +14,7 @@ import {
   type RouteStatePatch,
   type RouteStateWriteResult,
   type WorkKey,
+  statelessReadResponse,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed-client";
@@ -50,7 +51,7 @@ interface WorkPorts {
 }
 
 const viewSchema = z.object({ doc: z.unknown(), revision: z.number(), seq: z.number() });
-const timelineSchema = z.object({ value: z.object({ data: workTimelineSchema }) });
+const timelineSchema = statelessReadResponse(workTimelineSchema);
 
 /** A write door answers its result; on a non-OK status the result rides in `error.details`. */
 async function writeResult(response: Response): Promise<RouteStateWriteResult> {
@@ -106,16 +107,10 @@ function openWork<TSchema extends z.ZodType>(
   const step = (direction: "undo" | "redo") =>
     snapshot.write<WorkOutcome>(async (held) => {
       if (!held) return unloaded;
-      const body = {
-        subscription: crypto.randomUUID(),
-        generation: 0,
-        read: WORK_TIMELINE_READ,
-        args: { works: [key] },
-      };
+      const body = { read: WORK_TIMELINE_READ, args: { works: [key] } };
       const read = await client.response("reads.value", { body });
-      await client.response("reads.value", { body: { ...body, release: true } });
       if (!read.ok) throw Error(`Timeline read refused (${read.status})`);
-      const timeline = timelineSchema.parse(await read.json()).value.data;
+      const timeline = timelineSchema.parse(await read.json()).value;
       const expected = timeline[direction];
       if (!expected) {
         const error = timeline.refusal[direction] ?? `Nothing to ${direction}`;

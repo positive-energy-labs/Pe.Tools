@@ -43,29 +43,32 @@ export function resourceDeps(request: z.output<typeof readingRequestSchema>): re
       return [feedDep.inventory];
     case "shell":
     case "world":
+    // A thread's Works move with every shell transfer, its Work domain included (pe-services).
     case "thread-work":
     case "thread-pointers":
-    case "publication":
       return [feedDep.shell];
     case "work":
       return [feedDep.work(workKey(request))];
     case "work-acks":
       return [feedDep.work(workKey(request.work))];
+    // A saved capture moves its own store entry, published by the capture store's watch.
     case "families-reading":
+      return [
+        feedDep.capture("families-reading", workKey(request.work)),
+        ...workDeps(request.work),
+      ];
     case "family-readings":
-      return workDeps(request.work);
+      return [feedDep.capture("family", workKey(request.work)), ...workDeps(request.work)];
     case "families-matrix":
+      return [feedDep.capture("families-matrix", request.target), feedDep.document(request.target)];
     case "field-options":
       return [feedDep.document(request.target)];
     case "schedule-reading":
       return [request.target ? feedDep.document(request.target) : feedDep.machine];
-    case "receipts": {
-      const document =
-        request.target ??
-        (request.work?.binding === "document" ? request.work.target : undefined) ??
-        (request.scope?.key.binding === "document" ? request.scope.key.target : undefined);
-      return [document ? feedDep.receipts(document) : feedDep.shell];
-    }
+    // A receipt list filtered by Work names every command that consumed it, whatever its target:
+    // only a list of one target's receipts narrows to that target.
+    case "receipts":
+      return [request.target ? feedDep.receipts(request.target) : feedDep.shell];
   }
 }
 const resource = <O>(output: z.ZodType<O>) => ({

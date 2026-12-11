@@ -52,7 +52,7 @@ test("ctx.work with a document ref reads that document's Work for the owner", as
   const taken: [string, unknown][] = [];
   const port: InputPort = {
     evaluation: "e",
-    origin: null,
+    origin: { kind: "fixture", name: "slots" },
     revision: () => 0,
     take: async (name, args) => {
       taken.push([name, args]);

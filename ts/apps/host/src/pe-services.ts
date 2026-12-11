@@ -2,6 +2,7 @@ import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
   feedDep,
+  type FeedDep,
   discoveryMachine,
   documentKeySchema,
   readingKey,
@@ -85,6 +86,8 @@ function* hostPeRoutes(
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
   const facts = yield* HostFactsService;
+  /** A fact whose key is the canonical dep it moves. */
+  const canonical = (dep: FeedDep) => facts.append({ kind: "reading", key: dep, dep });
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
@@ -365,6 +368,8 @@ function* hostPeRoutes(
   });
   contributionChanged = () => {
     contributionPublication = catalog.changed({ kind: "content" });
+    // The Pods home's members are what `local:pod.*` leaves read: their change is its fact.
+    canonical(feedDep.home("pods"));
   };
   const hostObserve = hostResourceObserver(
     bridge,
@@ -452,18 +457,16 @@ function* hostPeRoutes(
   });
   const stopShellFeed = shell.subscribe((transfer) => {
     const domains = new Set(transfer.frames.map((frame) => frame.domain));
-    if (domains.has("Machine")) facts.append({ kind: "reading", key: feedDep.machine });
-    if (domains.has("Inventory")) facts.append({ kind: "reading", key: feedDep.inventory });
-    // Work updates already emit `{ kind: "work", ... }` on /feed; only publish `shell` for other domains.
-    if ([...domains].some((domain) => domain !== "Work")) {
-      facts.append({ kind: "reading", key: feedDep.shell });
-    }
+    if (domains.has("Machine")) canonical(feedDep.machine);
+    if (domains.has("Inventory")) canonical(feedDep.inventory);
+    // Every transfer moves `shell`, a Work one too: a thread's Works (`thread-work`) hold no Work
+    // dep of their own, so the Work fact alone would never reach them.
+    canonical(feedDep.shell);
   });
-  const stopSettingsFeed = onSettingWritten(() => {
-    facts.append({ kind: "reading", key: "settings.machine" });
-    facts.append({ kind: "reading", key: WORK_TIMELINE_READ });
+  const stopSettingsFeed = onSettingWritten(({ tier, owner }) => {
+    facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
     // A home write is a Timeline step: `shell` moves every Timeline that holds it.
-    facts.append({ kind: "reading", key: feedDep.shell });
+    facts.append({ kind: "reading", key: WORK_TIMELINE_READ, dep: feedDep.shell });
   });
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {

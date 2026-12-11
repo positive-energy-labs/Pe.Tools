@@ -49,8 +49,8 @@ const loaded = hostRead(author);
 const inventory = hostRead(roster);
 const podsViewSchema = z.enum(["all", "schedules", "schedule-capture", "families"]);
 type PodsView = z.infer<typeof podsViewSchema>;
-type PodsAuthorData = NonNullable<z.output<typeof loaded.output>["value"]>["data"];
-type PodsRosterData = NonNullable<z.output<typeof inventory.output>["value"]>["data"];
+type PodsAuthorData = z.output<typeof loaded.output>["value"];
+type PodsRosterData = z.output<typeof inventory.output>["value"];
 type PodEntry = PodsRosterData["pods"][number]["members"][number];
 
 function matchesView(schema: string | null | undefined, view: PodsView): boolean {

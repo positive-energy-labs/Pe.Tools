@@ -1,4 +1,4 @@
-import { bindWork } from "@pe/host-contracts/agent";
+import { bindWork, siblingWork } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { fansRouteState } from "./fans.ts";
 import { DUCT_SYSTEMS_ROUTE } from "@pe/ducts-contract/system-work";
@@ -30,7 +30,7 @@ test("saving Duct Systems rulings does not require a Fans write scope", async ()
 
 test("P-096: preflight refuses a stale route-keyed sibling revision", async () => {
   const asked = workHandle(bindWork(fansRouteState.route, documentKeySchema.parse("test")), 1);
-  const sibling = workHandle({ ...asked.key, route: DUCT_SYSTEMS_ROUTE }, 1);
+  const sibling = workHandle(siblingWork(asked.key, DUCT_SYSTEMS_ROUTE), 1);
   await expect(
     admissionPreflight.run({ readWorks: { [sibling.key.route]: sibling } }, asked, async (key) => ({
       handle: workHandle(key, key.route === asked.key.route ? 1 : 2),

@@ -2,7 +2,7 @@ import { requireHostMount } from "./command-registry.ts";
 import {
   documentKeySchema,
   documentRequestSchema,
-  valueReadRequest,
+  statelessReadRequest,
 } from "@pe/host-contracts/agent";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { currentCaller, workActorOf } from "./control.ts";
@@ -56,18 +56,16 @@ import type {
   TakingObserver,
 } from "@pe/host-internal/input-recording";
 import { inputPort, type ReadSources } from "./reads/inputs.ts";
-import { fingerprint, RefreshNeeded } from "@pe/host-internal/reads/evaluator";
-import { Publications, type Publication } from "./reads/publications.ts";
-import type { QueueHolder } from "@pe/host-contracts/agent/value";
+import { fingerprint } from "@pe/host-internal/reads/evaluator";
+import { depClock, readDoor } from "./reads/door.ts";
 import { History, localHistory } from "./reads/history.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { historyPoseSchema, addressSchema } from "@pe/host-contracts/agent";
-import type { HostFactEntry, SettingTier } from "@pe/host-contracts/agent";
+import type { SettingTier } from "@pe/host-contracts/agent";
 import { publishDepFacts } from "./feed.ts";
 import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
 import { peaSessionPort } from "./reads/shell-timeline.ts";
-import { readInvalidations } from "./reads/invalidations.ts";
 import { settingsFile } from "@pe/host-internal/read-graph";
 import { onSettingWritten, watchSettingTiers } from "./tiered-settings.ts";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
@@ -95,7 +93,7 @@ import {
 import { observeResources, resourceSnapshot, type ResourceObserver } from "./resource-adapters.ts";
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { RevitBridge, rosterRow } from "@pe/host-internal/bridge";
+import { RevitBridge } from "@pe/host-internal/bridge";
 import { replayOperationCall, nativeReadResolveRoute, retainedNativeRead } from "./call-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
@@ -234,9 +232,16 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const files = Context.get(services, HomeFiles),
     marks = Context.get(services, HostDocumentMarks);
   const readSets = Context.get(services, HostInputReadSets);
-  const publications = new Publications();
+  // The Timeline reads receipts from the action journal; a lane built before the journal opens has no Timeline.
+  const timelineJournal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
+  const shellLog = recorded
+    ? undefined
+    : Option.getOrUndefined(yield* Effect.serviceOption(HostFactsService));
+  // Only a committed fact moves a read (Seam 2): its seq is each input's revision.
+  const clock = depClock(shellLog);
+  yield* Effect.addFinalizer(() => Effect.sync(clock.close));
   const history = writer
-    ? new History(writer, run, writer, publications)
+    ? new History(writer, run, writer, clock.moved)
     : historyReader
       ? new History(historyReader, run)
       : undefined;
@@ -270,44 +275,16 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       }),
     );
   }
-  // The Timeline reads receipts from the action journal; a lane built before the journal opens has no Timeline.
-  const timelineJournal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
-  const shellLog = recorded
-    ? undefined
-    : Option.getOrUndefined(yield* Effect.serviceOption(HostFactsService));
   const peaSessions = peaSessionPort();
-  let settingWatches: ReturnType<typeof watchSettingTiers> | undefined;
-  // External tier edits reach the read graph and `/feed` alike; the watches start with the graph's.
+  // External tier edits reach the settings input and `/feed` alike; the watches start with the graph's.
   const tierEdits = new Set<(tier: SettingTier, owner: string) => void>();
-  const invalidations = readInvalidations(
-    workspace,
-    marks,
-    recorded,
-    publications,
-    // Firm changes, external tier edits and local writes all move the settings input.
-    (changed) => {
-      const stopFiles = files.subscribe?.((name) => {
-        changed(name);
-        if (name === "firm") changed("settings");
-      });
-      settingWatches = watchSettingTiers((tier, owner) => {
-        changed("settings");
+  const settingWatches = recorded
+    ? undefined
+    : watchSettingTiers((tier, owner) => {
         for (const edited of tierEdits) edited(tier, owner);
       });
-      const stopSettings = onSettingWritten(() => changed("settings"));
-      return () => {
-        stopFiles?.();
-        stopSettings();
-        settingWatches?.close();
-      };
-    },
-    timelineJournal && ((changed) => timelineJournal.subscribe({ kinds: ["action"] }, changed)),
-    options.machine ?? hostMachineClock,
-    shellLog && ((changed: (entry: HostFactEntry) => void) => shellLog.subscribe(changed)),
-    peaSessions.subscribe,
-  );
-  yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
-  // The same causes as facts (Seam 2), for readers that hold deps instead of a publication.
+  if (settingWatches) yield* Effect.addFinalizer(() => Effect.sync(() => settingWatches.close()));
+  // The causes no other fact names (Seam 2), published as facts a stateless read's deps hold.
   const depFacts =
     shellLog &&
     publishDepFacts(shellLog, {
@@ -324,6 +301,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       machine: options.machine ?? hostMachineClock,
     });
   if (depFacts) yield* Effect.addFinalizer(() => Effect.sync(depFacts.close));
+  const door = readDoor({ last: () => shellLog?.last ?? 0, raced: () => depFacts?.raced() });
   const json = (value: unknown) =>
     Schema.decodeUnknownSync(Schema.Json)(JSON.parse(JSON.stringify(value)));
   const assetInput = (sha: string) => ({ kind: "files" as const, file: `capture:${sha}` });
@@ -472,28 +450,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     const stream = matched.id === "reading.get";
     const input = matched.input;
     const graphInput = graphRouteIds.includes(matched.id)
-      ? valueReadRequest.parse(input.body)
+      ? statelessReadRequest.parse(input.body)
       : null;
     const at = web.headers.get("x-pe-history-point");
     const saved = Boolean(at && web.headers.get("x-pe-history-compare") !== "now");
-    if (graphInput?.release)
-      return {
-        readGraph: async () => {
-          if (saved) localHistory(identity.caller);
-          else
-            publications.release(
-              canonicalJson([identity.caller, graphInput.subscription]),
-              graphInput.generation,
-            );
-          return {
-            key: "",
-            generation: graphInput.generation,
-            version: 0,
-            value: null,
-            state: "superseded",
-          };
-        },
-      };
     const targetField = z
       .object({ target: documentRequestSchema })
       .safeParse(graphInput?.args).data;
@@ -551,7 +511,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           requestedDocument,
         )
       : null;
-    const graphRequest = graph?.publication;
     const rawArgs = graph?.args;
     const rawTarget =
       rawArgs && typeof rawArgs === "object" && "target" in rawArgs ? rawArgs.target : undefined;
@@ -560,22 +519,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     const document = documentKeySchema.safeParse(
       target.data?.kind === "document" ? target.data.key : rawTarget,
     ).data;
-    // The session is the one roster row that holds the key; it is evidence for the queue view only.
-    const session =
-      (document && bridge && !recorded
-        ? rosterRow(await invoke(bridge.list), document)?.sessionId
-        : undefined) ??
-      (target.data?.kind === "session" ? target.data.session : identity.scope.bridgeSessionId);
     if (saved && at && graph) {
       return {
         readGraph: async () => {
           localHistory(identity.caller);
-          if (!graphRequest)
-            throw new InvalidRead({
-              message: "This read was never published at this point",
-              status: 409,
-              problem: "history.unavailable",
-            });
           if (!history)
             throw new InvalidRead({
               message: "History storage is unavailable",
@@ -585,25 +532,11 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           const pose = historyPoseSchema.parse(
             JSON.parse(decodeURIComponent(web.headers.get("x-pe-history-page") ?? "")),
           );
-          const raw = await history.publication(at, pose.instance, graph.name, graph.key);
-          return { ...(raw as object), generation: graphRequest.generation };
+          return history.publication(at, pose.instance, graph.name, graph.key);
         },
       };
     }
-    const admission = graphRequest
-      ? publications.admission(
-          canonicalJson([identity.caller, graphRequest.subscription]),
-          graphRequest.generation,
-          !recorded && bridge && session
-            ? (notify) => bridge.observeHolder(session, notify)
-            : undefined,
-        )
-      : undefined;
-    if (admission) {
-      if (web.signal.aborted) admission.close();
-      else web.signal.addEventListener("abort", admission.close, { once: true });
-    }
-    try {
+    {
       const recipe: ConsumerRecipe = {
         key: matched.id,
         input: json(graph ? { body: { read: graph.name, args: graph.args } } : input),
@@ -611,9 +544,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       };
       // Transport registration consumes no recording; POST-added keys admit their own frames.
       const consumption =
-        recorded && stream
-          ? undefined
-          : await invoke(readSets.open(recipe, (graph?.readSet as ReadSetId) ?? null));
+        recorded && stream ? undefined : await invoke(readSets.open(recipe, null));
       const scoped =
         (current: InputConsumption): WorkInputRunner =>
         (effect) =>
@@ -1108,50 +1039,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         };
       };
       const observe: ResourceObserver = (reading, publish, after, subscription) => {
-        // A read publication's invalidation rides the tab's one stream (HTTP/1.1 gives an origin 6
-        // sockets; a stream per read starved the rest). Metadata only, per caller: the value travels
-        // once in the read response. It is answered before the lanes part, so it opens no read set
-        // and consumes no recording, as the retired /pe/read-events did not.
-        if (reading.kind === "publication") {
-          const key = readingKey(reading);
-          const { generation } = reading;
-          const subscription = canonicalJson([identity.caller, reading.subscription]);
-          let state: Pick<Publication<unknown>, "version" | "refreshCause"> & {
-            state: string;
-            retry?: number;
-          } = { version: 0, state: "absent" };
-          let holder: QueueHolder = null,
-            statusVersion = 0;
-          const send = () =>
-            publish({
-              kind: "snapshot",
-              key,
-              value: { generation, ...state, ...(statusVersion && { holder, statusVersion }) },
-            });
-          const stop = publications.observe(
-            subscription,
-            ({ generation: current, version, state: lifecycle, refreshCause }, retry) => {
-              if (current !== generation) return;
-              state = { version, state: lifecycle, refreshCause, retry };
-              send();
-            },
-          );
-          const stopHolder = publications.observeHolder(
-            subscription,
-            (current, nextHolder, version) => {
-              if (current !== generation) return;
-              holder = nextHolder;
-              statusVersion = version;
-              send();
-            },
-          );
-          // Every key is answered once, so a stream that carries only this key is never silent.
-          if (state.state === "absent" && !statusVersion) send();
-          return () => {
-            stopHolder();
-            stop();
-          };
-        }
         if (!recorded) return observeFrame(reading, publish, after, subscription);
         let released = false,
           release = () => {};
@@ -1208,12 +1095,13 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         };
       };
       const source = consumption ? sources(consumption) : undefined;
-      let deferredClose = false;
+      // A History answer records after the read answers, and its read set seals with it.
+      let recordedLater = false;
       return {
         ...(graph && source && consumption
           ? {
               readGraph: async () => {
-                const evaluatorPort = inputPort({
+                const port = inputPort({
                   leaves: registeredReads.leaves,
                   timeline,
                   shellLog,
@@ -1224,106 +1112,64 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   run: scoped(consumption),
                   evaluation: consumption.id,
                   origin: () => inputs.source,
-                  revision: invalidations.revision,
+                  revision: clock.revision,
                 });
-                const reuseAddress = document && bridge?.documentAddress(document);
-                let settledMarks: Promise<void> | undefined;
-                const port =
-                  !recorded &&
-                  !graph.readSet &&
-                  bridge &&
-                  document &&
-                  reuseAddress !== undefined &&
-                  (!writer || (reuseAddress && !writer.capture.truncated()))
-                    ? Object.assign(evaluatorPort, {
-                        reuse: {
-                          target: document,
-                          scope: canonicalJson([identity.caller, recipe.scope, reuseAddress]),
-                          ready: async (nativeKeys: readonly string[]) => {
-                            for (const key of nativeKeys)
-                              if (
-                                (await invoke(Effect.result(admitNativeCaller(key))))._tag !==
-                                "Success"
-                              )
-                                return false;
-                            settledMarks = marks.settled?.();
-                            await settledMarks;
-                            return true;
-                          },
-                          current: () =>
-                            !writer?.capture.truncated() &&
-                            (!settledMarks || settledMarks === marks.settled?.()) &&
-                            bridge.documentAddress(document) === reuseAddress,
-                        },
-                      })
-                    : evaluatorPort;
-                return graph.publication
-                  ? graph.publish(
-                      publications,
-                      canonicalJson([identity.caller, graph.publication.subscription]),
-                      graph.publication.generation,
-                      port,
-                      history && writer && document
-                        ? async (publication) => {
-                            // Live inventory and header validation stay awaited (fail closed);
-                            // sealing and History.record run off the live read path after publication commits (K4).
-                            const row = await scoped(consumption)(
-                              inventory
-                                .document(document)
-                                .pipe(Effect.provideService(RequestIdentity, identity)),
-                            );
-                            const key = row.key;
-                            if (
-                              publication.value?.inputs !== consumption.id &&
-                              row.address !== reuseAddress
-                            )
-                              throw new RefreshNeeded(
-                                "The document address changed",
-                                "document-mark",
-                              );
-                            const raw = web.headers.get("x-pe-history-page");
-                            const pose = raw
-                              ? historyPoseSchema.parse(JSON.parse(decodeURIComponent(raw)))
-                              : {
-                                  instance: graph.name,
-                                  route: graph.name.split(".")[0]!,
-                                  page: {},
-                                  href: `/${graph.name.split(".")[0]}`,
-                                };
-                            const subscriptionKey = canonicalJson([
-                              identity.caller,
-                              graph.publication!.subscription,
-                            ]);
-                            return () => {
-                              deferredClose = true;
-                              history.enqueueRecord(
-                                subscriptionKey,
-                                graph.name,
-                                pose,
-                                key,
-                                publication,
-                                async () => {
-                                  try {
-                                    if (publication.value?.inputs === consumption.id)
-                                      await complete(consumption);
-                                  } finally {
-                                    await invoke(consumption.close);
-                                  }
-                                },
-                              );
-                            };
-                          }
-                        : undefined,
-                      admission,
-                    )
-                  : graph.evaluate(port).catch((error: unknown) => {
-                      if (isDoorFailure(error)) throw error;
-                      throw new InvalidRead({
-                        message: error instanceof Error ? error.message : String(error),
-                        status: 409,
-                        problem: "read.refresh-needed",
-                      });
-                    });
+                // The caller's admission and its lane's inputs are the evaluation's: only an equal
+                // caller shares it, and a capturing lane shares none (each read set is its own).
+                const share = fingerprint([
+                  graph.key,
+                  identity.caller,
+                  recipe.scope,
+                  writer ? consumption.id : null,
+                ]);
+                try {
+                  const { answer, value } = await door(
+                    share,
+                    graph.definition,
+                    graph.args,
+                    port,
+                    web.signal,
+                  );
+                  if (history && writer && document) {
+                    // Live inventory stays awaited (fail closed); sealing and History.record run
+                    // off the live read path after the read answers (K4).
+                    const row = await scoped(consumption)(
+                      inventory
+                        .document(document)
+                        .pipe(Effect.provideService(RequestIdentity, identity)),
+                    );
+                    const raw = web.headers.get("x-pe-history-page");
+                    const pose = raw
+                      ? historyPoseSchema.parse(JSON.parse(decodeURIComponent(raw)))
+                      : {
+                          instance: graph.name,
+                          route: graph.name.split(".")[0]!,
+                          page: {},
+                          href: `/${graph.name.split(".")[0]}`,
+                        };
+                    recordedLater = true;
+                    history.enqueueRecord(
+                      { read: graph.name, key: graph.key, inputs: value.inputs, answer },
+                      pose,
+                      row.key,
+                      async () => {
+                        try {
+                          await complete(consumption);
+                        } finally {
+                          await invoke(consumption.close);
+                        }
+                      },
+                    );
+                  }
+                  return answer;
+                } catch (error) {
+                  if (isDoorFailure(error)) throw error;
+                  throw new InvalidRead({
+                    message: error instanceof Error ? error.message : String(error),
+                    status: 409,
+                    problem: "read.refresh-needed",
+                  });
+                }
               },
             }
           : {}),
@@ -1351,10 +1197,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             return;
           }
           try {
-            if ("response" in result && result.response.ok) {
-              if (!graph?.publication || !history || !writer || !document)
-                await complete(consumption!);
-            }
+            if ("response" in result && result.response.ok && !recordedLater)
+              await complete(consumption!);
           } catch {
             const at = writer?.capture.begin();
             if (at != null)
@@ -1365,16 +1209,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 }),
               );
           } finally {
-            if (admission) web.signal.removeEventListener("abort", admission.close);
-            admission?.close();
-            if (consumption && !deferredClose) await invoke(consumption.close);
+            if (consumption && !recordedLater) await invoke(consumption.close);
           }
         },
       };
-    } catch (error) {
-      if (admission) web.signal.removeEventListener("abort", admission.close);
-      admission?.close();
-      throw error;
     }
   };
   const retainedCall = (
@@ -1538,7 +1376,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     nativeCall,
     nativeBody,
     services,
-    publications,
     history,
     asset,
   };

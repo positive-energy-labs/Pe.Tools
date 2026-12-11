@@ -36,7 +36,7 @@ test("All prices 112 ports inside the evaluator budget without reading a workshe
   );
   const port: InputPort = {
     evaluation: "fan-overview-112",
-    origin: { kind: "fixture" },
+    origin: { kind: "fixture", name: "sheet-roster" },
     revision: () => 0,
     async take(name, args) {
       switch (name) {
@@ -50,7 +50,7 @@ test("All prices 112 ports inside the evaluator budget without reading a workshe
           return { refused: "no-shared-root" };
         case "file:settings":
           return [];
-        case "file:home-file:Catalogs":
+        case "home:home-file:Catalogs":
           return { tables: {}, findings: [] };
         case "document-mark":
           return { observedSince: 0, changedAt: null, generation: 0 };
@@ -257,7 +257,7 @@ test("fansCalc projects 7-axis StateCells preserving human vs pea provenance and
   };
   const port: InputPort = {
     evaluation: "fans-state-cells",
-    origin: { kind: "fixture" },
+    origin: { kind: "fixture", name: "fans-state-cells" },
     revision: () => 0,
     async take(name, args) {
       switch (name) {
@@ -271,7 +271,7 @@ test("fansCalc projects 7-axis StateCells preserving human vs pea provenance and
           return { refused: "no-shared-root" };
         case "file:settings":
           return [];
-        case "file:home-file:Catalogs":
+        case "home:home-file:Catalogs":
           return { tables: {}, findings: [] };
         case "document-mark":
           return { observedSince: 0, changedAt: null, generation: 0 };

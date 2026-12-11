@@ -4,7 +4,7 @@ import type { SheetBinding, SheetSlot } from "@pe/host-contracts/agent/slots";
 import { product, ROOM_FIELDS } from "./product.ts";
 
 export type RoomsSlotRead =
-  | Pick<NonNullable<z.output<typeof product.routes.rooms.core.output>["value"]>["data"], "regions">
+  | Pick<z.output<typeof product.routes.rooms.core.output>["value"], "regions">
   | null
   | undefined;
 

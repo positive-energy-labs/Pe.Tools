@@ -323,13 +323,11 @@ test.each(["firm", "project"] as const)(
           body: JSON.stringify({
             read: "work.timeline",
             args: { works },
-            subscription: randomUUID(),
-            generation: 0,
           }),
         });
         const wire = await response.json();
-        expect(wire, JSON.stringify(wire)).toMatchObject({ state: "current" });
-        return workTimelineSchema.parse(wire.value.data);
+        expect(response.status, JSON.stringify(wire)).toBe(200);
+        return workTimelineSchema.parse(wire.value);
       };
       const query = documentKey
         ? `target=${encodeURIComponent(documentKey)}`

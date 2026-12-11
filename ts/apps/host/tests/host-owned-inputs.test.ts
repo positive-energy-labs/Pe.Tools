@@ -12,7 +12,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
 import {
-  valueReadResponse,
+  statelessReadResponse,
   nativeOutputSchema,
   executionTargetSchema,
 } from "@pe/host-contracts/agent";
@@ -183,25 +183,21 @@ test("recorded host-local inputs and immutable capture files replay without a li
         Context.make(RequestIdentity, admittedRequestIdentity(who, {})),
       ),
     );
-  const read = async (web: ReturnType<typeof make>, key: string, readSet?: string) => {
+  // A recording replays the one read set its recipe recorded; the request names no read set.
+  const read = async (web: ReturnType<typeof make>, key: string) => {
     const response = await request(web, peRouteUrl("reads.value", {}), {
       read: key,
       args: key === imageRead.name ? { target } : {},
-      subscription: key,
-      generation: 0,
-      ...(readSet ? { readSet } : {}),
     });
     expect(response.status, await response.clone().text()).toBe(200);
-    const result = valueReadResponse.parse(await response.json());
-    expect(result.state, result.reason).toBe("current");
-    return result.value!;
+    return statelessReadResponse(z.unknown()).parse(await response.json());
   };
   try {
     const pods = await read(live, "pods.roster");
     const native = await read(live, imageRead.name);
     expect(writer.truncation).toBeNull();
-    expect(native.data).toMatchObject({ imageUrl: receipt.url, capture: { sha: receipt.sha } });
-    expect(native.data).not.toHaveProperty("filePath");
+    expect(native.value).toMatchObject({ imageUrl: receipt.url, capture: { sha: receipt.sha } });
+    expect(native.value).not.toHaveProperty("filePath");
     expect(await pictures.list()).toHaveLength(2);
     await live.dispose();
     live = undefined;
@@ -210,8 +206,8 @@ test("recorded host-local inputs and immutable capture files replay without a li
     const reader = await settle(openRecordingReader(join(dir, "bundle"), identity, bounds));
     replay = make({ kind: "recording", recordingStore: reader, at: null });
     await rm(nativePath);
-    expect((await read(replay, imageRead.name, native.inputs)).data).toEqual(native.data);
-    expect((await read(replay, "pods.roster", pods.inputs)).data).toEqual(pods.data);
+    expect((await read(replay, imageRead.name)).value).toEqual(native.value);
+    expect((await read(replay, "pods.roster")).value).toEqual(pods.value);
     const image = await request(replay, receipt.url);
     expect(image.status).toBe(200);
     expect(Buffer.from(await image.arrayBuffer())).toEqual(bytes);

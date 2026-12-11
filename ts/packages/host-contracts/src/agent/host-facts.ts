@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { documentKeySchema } from "./document-key.ts";
 import { receiptSchema } from "./receipts.ts";
+import { feedDepSchema } from "./feed.ts";
 
 /**
  * One published host fact (`pe.db` `host_fact`, ADR 0067): the host's one sequenced, durable,
@@ -24,8 +25,11 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
     key: z.string().min(1),
     revision: z.number().int().nonnegative(),
   }),
-  /** A reading's source changed: whoever holds a value read under `key` reads it again. */
-  z.strictObject({ kind: z.literal("reading"), key: z.string().min(1) }),
+  /**
+   * A reading's source changed: whoever holds a value read under `key` or holding `dep` reads it
+   * again. The appender names `dep` (Seam 2); the feed never guesses it from `key`.
+   */
+  z.strictObject({ kind: z.literal("reading"), key: z.string().min(1), dep: feedDepSchema }),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;
 

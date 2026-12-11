@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createBrowserHistory } from "@tanstack/react-router";
-import type { FeedFact } from "@pe/host-contracts/agent";
+import { documentKeySchema, feedDep, type FeedFact } from "@pe/host-contracts/agent";
 import { FeedClient } from "./feed-client";
 import { fakeFeed } from "./feed.test-support";
 
@@ -10,7 +10,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const edit = (revision: number) => ({ kind: "work", key: "fans/workspace:a", revision }) as const;
+const edit = (revision: number) =>
+  ({
+    kind: "work",
+    key: "fans/workspace:a",
+    revision,
+    dep: feedDep.work("fans/workspace:a"),
+  }) as const;
 
 test("every subscriber shares one stream and hears each fact once, in order", () => {
   const { feed, sources } = fakeFeed();
@@ -24,11 +30,22 @@ test("every subscriber shares one stream and hears each fact once, in order", ()
   sources[0]!.ping(4);
   sources[0]!.fact(5, edit(1));
   sources[0]!.fact(5, edit(1));
-  sources[0]!.fact(6, { kind: "reading", key: "document:a" });
+  sources[0]!.fact(6, {
+    kind: "reading",
+    key: "document:a",
+    dep: feedDep.document(documentKeySchema.parse("a")),
+  });
 
   expect(first).toEqual([
     { seq: 5, event: edit(1) },
-    { seq: 6, event: { kind: "reading", key: "document:a" } },
+    {
+      seq: 6,
+      event: {
+        kind: "reading",
+        key: "document:a",
+        dep: feedDep.document(documentKeySchema.parse("a")),
+      },
+    },
   ]);
   expect(second).toEqual([5, 6]);
   expect(feed.seq).toBe(6);

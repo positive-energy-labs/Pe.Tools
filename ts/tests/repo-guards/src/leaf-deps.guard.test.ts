@@ -20,26 +20,34 @@ const leafModule = (specifier: string) =>
  */
 function leafViolations(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const imported = source.statements.some(
-    (statement) =>
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      leafModule(statement.moduleSpecifier.text) &&
-      statement.importClause?.namedBindings &&
-      ts.isNamedImports(statement.importClause.namedBindings) &&
-      statement.importClause.namedBindings.elements.some((element) => element.name.text === "leaf"),
-  );
+  // The local names the door's `leaf` goes by here: `leaf`, an alias, or `<namespace>.leaf`.
+  const names = new Set<string>(file === DOOR ? ["leaf"] : []);
+  const namespaces = new Set<string>();
+  for (const statement of source.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      !leafModule(statement.moduleSpecifier.text)
+    )
+      continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    if (bindings && ts.isNamedImports(bindings))
+      for (const element of bindings.elements)
+        if ((element.propertyName ?? element.name).text === "leaf") names.add(element.name.text);
+  }
+  const isLeaf = (callee: ts.Expression) =>
+    ts.isIdentifier(callee)
+      ? names.has(callee.text)
+      : ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "leaf" &&
+        ts.isIdentifier(callee.expression) &&
+        namespaces.has(callee.expression.text);
   const violations: string[] = [];
   const at = (node: ts.Node) =>
     `${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
   const visit = (node: ts.Node) => {
-    if (
-      (imported || file === DOOR) &&
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "leaf" &&
-      node.arguments.length < 4
-    )
+    if (ts.isCallExpression(node) && isLeaf(node.expression) && node.arguments.length < 4)
       violations.push(`${at(node)} leaf() declares neither dep(args) nor "immutable"`);
     if (
       file !== DOOR &&
@@ -68,6 +76,25 @@ test("the guard refuses a leaf with no dep and a leaf built by hand", () => {
   expect(leafViolations("a.ts", `const made = { name: "x", leaf: true };`)).toHaveLength(1);
   // Another module's `leaf` (a catalog test helper) is not the read door's.
   expect(leafViolations("a.ts", `const leaf = (k) => k;\nleaf("walk");`)).toEqual([]);
+  // Mutant (P10c): an aliased or namespace import of the door's `leaf` escapes the guard.
+  expect(
+    leafViolations(
+      "a.ts",
+      `import { leaf as input } from "@pe/host-internal/read-graph";\ninput("x", a, b);`,
+    ),
+  ).toHaveLength(1);
+  expect(
+    leafViolations(
+      "a.ts",
+      `import * as graph from "../reads/evaluator.ts";\ngraph.leaf("x", a, b);`,
+    ),
+  ).toHaveLength(1);
+  expect(
+    leafViolations(
+      "a.ts",
+      `import * as graph from "../reads/evaluator.ts";\ngraph.leaf("x", a, b, "immutable");`,
+    ),
+  ).toEqual([]);
 });
 
 test("every host read leaf declares dep(args) or immutable", () => {

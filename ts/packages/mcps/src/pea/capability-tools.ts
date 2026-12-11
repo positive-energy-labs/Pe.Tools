@@ -23,7 +23,8 @@ import {
   familyCatalogRequest,
   refusalSchema,
   workKey,
-  workKeySchema,
+  readWorks,
+  statelessReadResponse,
   workHandleSchema,
   workTimelineSchema,
   WORK_TIMELINE_READ,
@@ -58,11 +59,13 @@ import {
   message,
   parseContributionKey,
   parseRouteKey,
-  settingsRouteState,
   pageSlugOf,
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
+  bindFile,
+  fileAddressSchema,
+  workQuery,
 } from "@pe/host-contracts/agent";
 import {
   HostRpcCaller,
@@ -111,6 +114,21 @@ async function openToolPlace(
     },
   });
   return (await opened.json()) as Awaited<ReturnType<typeof openToolPlace>>;
+}
+
+/** `<home>/<path>` as the file Work of `route`; a file whose home holds another route refuses. */
+function fileWorkKey(address: string, route: string) {
+  const cut = address.indexOf("/");
+  const file = fileAddressSchema.safeParse({
+    home: address.slice(0, cut),
+    path: address.slice(cut + 1),
+  });
+  if (cut < 1 || !file.success)
+    throw new Error(`Expected a file address <home>/<path>, not "${address}".`);
+  const key = bindFile(file.data);
+  if (key.route !== route)
+    throw new Error(`${address} holds route:${key.route} Work, not route:${route}.`);
+  return key;
 }
 
 async function routeWorkScope(
@@ -194,12 +212,14 @@ const runInputSchema = z.object({
     .describe(
       "Retry the original command id after a lost response; omitted ids use this tool call's immutable identity.",
     ),
-  workspaceId: z
+  file: z
     .string()
-    .min(1)
-    .max(200)
+    .min(3)
+    .max(400)
     .optional()
-    .describe("Work address: Pods uses the member's Work key."),
+    .describe(
+      "File Work address <home>/<path>, for a route whose Work is one file (route:pods, route:settings). Pods: pod:<id>/<member path> from op:pod.list. Settings: user, firm or project:<id>, then Settings/<owner>.json.",
+    ),
   key: z.string().min(1).describe("A capability key from pe_find."),
   input: z.unknown().optional().describe("Matches the row's input schema."),
   documentKey: documentKeySchema
@@ -807,19 +827,18 @@ async function dispatch(
       if (parsed && row.source === "route graph")
         return { ok: true, target: scopeTarget, result: await routeGraph(parsed.route) };
       if (!parsed) throw new Error(`Malformed route key '${row.key}'.`);
-      if (parsed.route === settingsRouteState.route && !input.workspaceId)
+      // A route whose Work is one file (`routeNeeds` "nothing") is named by that file, not a document.
+      const fileWork = row.needs === "nothing";
+      if (fileWork && input.file === undefined)
         throw new Error(
-          "Use op:pod.list to find members and supply workspaceId for the member's Work opened by the editor.",
+          `route:${parsed.route} is one file's Work: pass file "<home>/<path>" (op:pod.list names Pods members; Settings is <user|firm|project:<id>>/Settings/<owner>.json).`,
         );
-      if (input.workspaceId && parsed.route !== settingsRouteState.route)
-        throw new Error("workspaceId targets Pods Work only.");
-      const workspaceId = input.workspaceId;
+      if (input.file !== undefined && !fileWork)
+        throw new Error(`file names a file's Work; route:${parsed.route} binds a document.`);
+      const file = input.file === undefined ? undefined : fileWorkKey(input.file, parsed.route);
       const document = documentTarget(input.target);
-      const scope = workspaceId
-        ? {
-            query: new URLSearchParams({ work: workspaceId }).toString(),
-            target: unresolvedTarget(),
-          }
+      const scope = file
+        ? { query: new URLSearchParams(workQuery(file)).toString(), target: unresolvedTarget() }
         : document
           ? await routeWorkScope(document)
           : { query: "", target: unresolvedTarget() };
@@ -1048,18 +1067,15 @@ function parseTarget(value: unknown): ResolvedTarget | null {
 }
 
 /**
- * The read whose publication names a route's Place: the Works its page reads beside its own. The
- * browser collects them from every publication it holds (`typed-mount.ts` `timelineWorks`); Pea
- * holds none, so it evaluates the route's roster once.
+ * One stateless evaluation of a registered host read (`reads.value`): its value and the Works it
+ * read (its `work:` deps). The host holds nothing for Pea afterwards.
  */
-/** One evaluation of a registered host read; the publication it opened is released. */
 async function valueOnce(read: string, args: unknown) {
-  const client = createPeClient(base(), fetch);
-  const body = { read, args, subscription: `pea-step-${crypto.randomUUID()}`, generation: 0 };
-  const response = await client.response("reads.value", { body });
-  const wire = (await response.json()) as { value?: { data?: unknown; works?: unknown } | null };
-  void client.response("reads.value", { body: { ...body, release: true } }).catch(() => {});
-  return { status: response.status, value: wire.value ?? null };
+  const response = await createPeClient(base(), fetch).response("reads.value", {
+    body: { read, args },
+  });
+  const answer = statelessReadResponse(z.unknown()).safeParse(await response.json()).data;
+  return { status: response.status, value: answer?.value, works: readWorks(answer?.deps ?? []) };
 }
 
 /**
@@ -1080,21 +1096,17 @@ async function timelineStep(
     throw new Error(
       `Work changed before restoring. Read route:${route} again and pass its expectedRevision.`,
     );
+  // The read that names a route's Place: the Works its page reads beside its own. A read that
+  // refuses adds no member: the owner still steps.
   const place = timelineReads[route];
-  // As in the browser, a read with no current publication adds no member: the owner still steps.
   const read =
     place && target.documentKey
-      ? (z
-          .array(workKeySchema)
-          .safeParse(
-            (await valueOnce(place, { target: target.documentKey }).catch(() => null))?.value
-              ?.works,
-          ).data ?? [])
+      ? ((await valueOnce(place, { target: target.documentKey }).catch(() => null))?.works ?? [])
       : [];
   // The owner first: a duplicate read key must not replace it.
   const works = [...new Map([key, ...read].map((member) => [workKey(member), member])).values()];
   const { status, value } = await valueOnce(WORK_TIMELINE_READ, { works });
-  const timeline = workTimelineSchema.safeParse(value?.data).data;
+  const timeline = workTimelineSchema.safeParse(value).data;
   if (!timeline) throw new Error(`The Timeline for route:${route} could not be read (${status}).`);
   const expected = timeline[direction];
   if (!expected)
@@ -1105,22 +1117,11 @@ async function timelineStep(
 }
 
 async function routeGraph(route: string): Promise<unknown> {
-  const client = createPeClient(base(), fetch);
-  const body = {
-    read: `route:${route}`,
-    args: {},
-    subscription: `pea-route:${route}:${crypto.randomUUID()}`,
-    generation: 0,
-  };
-  try {
-    const response = await client.response("reads.value", { body });
-    if (!response.ok) throw Error(`Route graph ${route} unavailable: ${await response.text()}`);
-    const publication = await response.json();
-    if (!publication.value) throw Error(`Route graph ${route} has no current value`);
-    return publication.value.data;
-  } finally {
-    await client.response("reads.value", { body: { ...body, release: true } }).catch(() => {});
-  }
+  const response = await createPeClient(base(), fetch).response("reads.value", {
+    body: { read: `route:${route}`, args: {} },
+  });
+  if (!response.ok) throw Error(`Route graph ${route} unavailable: ${await response.text()}`);
+  return statelessReadResponse(z.unknown()).parse(await response.json()).value;
 }
 
 async function routeFetch(

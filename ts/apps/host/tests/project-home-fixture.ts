@@ -80,12 +80,10 @@ export async function readProjectCatalogs(
         body: JSON.stringify({
           read: "ducts.catalogs",
           args: { target },
-          subscription: `catalogs:${target ?? "unbound"}`,
-          generation: 0,
         }),
       }),
     ),
   );
   if (!response.ok) throw Error(await response.text());
-  return (await response.json()).value.data;
+  return (await response.json()).value;
 }

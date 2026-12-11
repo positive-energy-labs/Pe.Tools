@@ -28,7 +28,7 @@ type Native = (key: string, request: Record<string, unknown>) => unknown;
 const kept: unknown[] = [];
 const port = (native: Native, work: unknown = null, taken: string[] = []): InputPort => ({
   evaluation: "test",
-  origin: {},
+  origin: { kind: "fixture", name: "rooms" },
   revision: () => 0,
   async take(name, args) {
     taken.push(name);

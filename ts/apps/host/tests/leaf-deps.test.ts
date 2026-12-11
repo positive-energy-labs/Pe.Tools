@@ -93,16 +93,27 @@ test("settings, timeline and resource leaves name the facts that move them", () 
   expect(resourceDeps({ kind: "receipts", target: document })).toEqual([
     feedDep.receipts(document),
   ]);
-  expect(resourceDeps({ kind: "receipts", work })).toEqual([feedDep.receipts(document)]);
+  // P08: a command on another target may consume this Work, so only a target filter narrows.
+  expect(resourceDeps({ kind: "receipts", work })).toEqual([feedDep.shell]);
   expect(resourceDeps({ kind: "receipts" }), "an unscoped list moves with every receipt").toEqual([
     feedDep.shell,
   ]);
+  // P05: the families capture this reading projects moves it too.
   expect(resourceDeps({ kind: "families-reading", work })).toEqual([
+    feedDep.capture("families-reading", workKey(work)),
     feedDep.work(workKey(work)),
     feedDep.document(document),
   ]);
   expect(resourceDeps({ kind: "ops-catalog", document })).toEqual([
     feedDep.machine,
     feedDep.document(document),
+  ]);
+});
+
+test("a cross-owner Work read names the owner's Work, not the scope's route", () => {
+  // Mutant (P10d): drop `route: owner`; a Fans read of a Duct Systems scope then holds the wrong Work.
+  const scope = bindWork("duct-systems", document);
+  expect(leafDeps(workInput.dep, { owner: "fans", scope })).toEqual([
+    feedDep.work(workKey(bindWork("fans", document))),
   ]);
 });

@@ -28,6 +28,7 @@ import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { Demand, type DemandValue } from "@pe/runtime";
 import { createCasStore, type CasStore } from "../cas/index.ts";
 import { CaptureKinds } from "../kept-captures.ts";
+import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
 import { openCacheDbSync, recordBlobRow } from "./cache-db.ts";
 import { reading, readingElement } from "./cache-db.schema.ts";
 import type { OpenedSqliteDatabase } from "./open.ts";
@@ -169,7 +170,7 @@ export class CacheReadings {
   private readonly reads = new Demand();
   private readonly familiesSaves = new Map<string, Promise<unknown>>();
   private readonly liveReads = new Set<string>();
-  private readonly listeners = new Set<(key: string) => void>();
+  private readonly listeners = new Set<(key: string, dep: FeedDep) => void>();
   private closing = false;
   private readonly writes = new Set<Promise<unknown>>();
   // Plain fields, not parameter properties: Node's type stripping runs this file without a build.
@@ -183,7 +184,9 @@ export class CacheReadings {
     this.now = now;
     this.cas = createCasStore(storage.path);
     this.db = openCacheDbSync(join(storage.path, "cache.db"));
-    this.kept = new CaptureKinds(storage, this.db, this.cas);
+    this.kept = new CaptureKinds(storage, this.db, this.cas, () =>
+      this.notify("kept", feedDep.capture("kept")),
+    );
   }
 
   get directory(): StateDirectory["path"] {
@@ -209,12 +212,22 @@ export class CacheReadings {
     this.db.close();
   }
 
-  private notify(key: string) {
-    for (const listener of this.listeners) listener(key);
+  /** A stored reading changed: the key its observers hold, and the canonical dep a read of it holds. */
+  private notify(key: string, dep: FeedDep) {
+    for (const listener of this.listeners) listener(key, dep);
+  }
+  private familiesChanged(work: string) {
+    this.notify(`families-reading:${work}`, feedDep.capture("families-reading", work));
+  }
+  private matrixChanged(target: DocumentKey) {
+    this.notify(`families-matrix:${keyOf(target)}`, feedDep.capture("families-matrix", target));
   }
 
-  /** Every stored reading that changes, by its key (`family:…`, `families-reading:…`, `families-matrix:…`). */
-  watch(listener: (key: string) => void) {
+  /**
+   * Every stored reading that changes, by its key (`family:…`, `families-reading:…`,
+   * `families-matrix:…`, `kept`) and the dep (`captures/…`) the change moves.
+   */
+  watch(listener: (key: string, dep: FeedDep) => void) {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -470,7 +483,7 @@ export class CacheReadings {
       { behavior: "immediate" },
     );
     await current?.();
-    this.notify(`family:${scopeKey}`);
+    this.notify(`family:${scopeKey}`, feedDep.capture("family", workKey(value.key)));
     return capture;
   }
 
@@ -563,7 +576,7 @@ export class CacheReadings {
         },
         { behavior: "immediate" },
       );
-      this.notify(`families-reading:${work}`);
+      this.familiesChanged(work);
     };
 
     const pending = (this.familiesSaves.get(key) ?? Promise.resolve())
@@ -578,7 +591,7 @@ export class CacheReadings {
     } finally {
       if (this.familiesSaves.get(key) === pending) this.familiesSaves.delete(key);
     }
-    this.notify(`families-matrix:${keyOf(value.document)}`);
+    this.matrixChanged(value.document);
     return observation;
   }
 
@@ -785,8 +798,8 @@ export class CacheReadings {
       { behavior: "immediate" },
     );
 
-    this.notify(`families-reading:${work}`);
-    this.notify(`families-matrix:${keyOf(value.document)}`);
+    this.familiesChanged(work);
+    this.matrixChanged(value.document);
     return { ...observation, result: value.result };
   }
 
@@ -797,7 +810,7 @@ export class CacheReadings {
 
   async clearFamiliesProgress(target: DocumentKey, filter: AppliedFilter) {
     this.deletePointer("families-progress", this.progressKey(target, filter));
-    this.notify(`families-matrix:${keyOf(target)}`);
+    this.matrixChanged(target);
   }
 
   async familiesArtifact(id: string): Promise<Buffer> {

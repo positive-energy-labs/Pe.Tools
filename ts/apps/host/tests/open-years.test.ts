@@ -1,9 +1,4 @@
-import {
-  canonicalRouteInput,
-  documentKeySchema,
-  type Machine,
-  type MachineSession,
-} from "@pe/host-contracts/agent";
+import { documentKeySchema, type Machine, type MachineSession } from "@pe/host-contracts/agent";
 import type { DocumentInfo, SessionShape } from "@pe/host-contracts/pe-revit-contract";
 import type { ResourceObserver } from "../src/resource-adapters.ts";
 import { expect, test } from "vite-plus/test";
@@ -12,7 +7,8 @@ import { read } from "@pe/host-internal/reads/evaluator";
 import { registeredReads } from "../src/reads/routes.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 import { machineClock } from "../src/machine.ts";
-import { fixture, who } from "./host-read-graph.test-support.ts";
+import { fixture } from "./host-read-graph.test-support.ts";
+import { feedEventOf } from "../src/feed.ts";
 
 const AT = "2026-10-08T17:12:00.000Z";
 const STARTED = "2026-10-08T14:10:00.000Z";
@@ -200,56 +196,34 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       return () => clocks.delete(stamped);
     },
   });
-  const subscription = "open-years";
-  const events: Array<{ state: string; version: number; retry?: number }> = [];
-  const waiters: Array<() => void> = [];
-  const stop = host.reads.publications.observe(
-    canonicalRouteInput([who, subscription]),
-    (event, retry) => {
-      events.push({
-        state: event.state,
-        version: event.version,
-        ...(retry === undefined ? {} : { retry }),
-      });
-      for (const wake of waiters.splice(0)) wake();
-    },
-  );
+  let last: { seq: number; deps: string[] } | undefined;
   return {
     async read(recipe = "open.documents") {
       const response = await host.request(
         new Request("http://host/pe/reads/value", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            read: recipe,
-            subscription,
-            generation: 0,
-            args: { target: { kind: "host" } },
-          }),
+          body: JSON.stringify({ read: recipe, args: { target: { kind: "host" } } }),
         }),
       );
-      expect(response.status, await response.clone().text()).toBe(200);
-      return response.json();
+      const body = await response.json();
+      if (!response.ok) return { refused: body.problem, reason: body.message };
+      last = body;
+      return body;
     },
     observations: () => machineObservations,
-    publication: () =>
-      host.reads.publications.publication(canonicalRouteInput([who, subscription])),
+    /** A reader's staleness (Seam 1): a fact after the held read's seq names a dep it holds. */
+    async stale(held = last) {
+      if (!held) throw Error("Nothing read yet");
+      // One quiet burst lands its fact.
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return host.timelineLog.read(held.seq).entries.some(({ event }) => {
+        const dep = feedEventOf(event)?.dep;
+        return dep !== undefined && held.deps.includes(dep);
+      });
+    },
     onNextRecents(change: () => void) {
       beforeRecents = change;
-    },
-    async nextEvent(state: string, { version, retry }: { version?: number; retry?: number } = {}) {
-      for (;;) {
-        while (events.length) {
-          const frame = events.shift()!;
-          if (
-            frame.state === state &&
-            frame.retry === retry &&
-            (version === undefined || frame.version === version)
-          )
-            return frame;
-        }
-        await new Promise<void>((resolve) => waiters.push(resolve));
-      }
     },
     pass(
       years: Machine["revit"]["years"],
@@ -272,25 +246,23 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       for (const stamped of clocks) stamped(clock);
     },
     async close() {
-      stop();
       await host.close();
       expect(listeners.size).toBe(0);
     },
   };
 }
 
-test("an open tab reacquires its publication when the installed-year check recovers", async () => {
+test("an open tab re-reads when the installed-year check recovers", async () => {
   const open = await openYears(null, "years leg timed out");
   try {
     const first = await open.read();
-    expect(first.value.data.machine.revit.years).toBeNull();
+    expect(first.value.machine.revit.years).toBeNull();
 
     open.pass([2025], null);
-    expect(open.publication()?.state).toBe("refresh-needed");
-    await open.nextEvent("refresh-needed");
+    expect(await open.stale()).toBe(true);
     const next = await open.read();
-    expect(next.version).toBeGreaterThan(first.version);
-    expect(next.value.data.machine.revit.years).toEqual([2025]);
+    expect(next.seq).toBeGreaterThan(first.seq);
+    expect(next.value.machine.revit.years).toEqual([2025]);
   } finally {
     await open.close();
   }
@@ -309,11 +281,11 @@ test("Stop invalidates a ready row through a failed reading, removal, and a seco
   try {
     await open.read();
     open.pass([2026], null, [pending]);
-    expect((await open.read()).value.data.machine.revit.sessions).toMatchObject([
+    expect((await open.read()).value.machine.revit.sessions).toMatchObject([
       { row: { id: pending.row.id, case: "controlled-pending" } },
     ]);
     open.pass([2026], null, [first]);
-    expect((await open.read()).value.data.machine.revit.sessions).toMatchObject([
+    expect((await open.read()).value.machine.revit.sessions).toMatchObject([
       { row: { case: "controlled-active", process: first.row.process } },
     ]);
 
@@ -325,14 +297,14 @@ test("Stop invalidates a ready row through a failed reading, removal, and a seco
         holdingsLeg: { ...first.holdingsLeg, error: "SDK bridge stopped answering" },
       },
     ]);
-    expect(open.publication()?.state).toBe("refresh-needed");
-    expect((await open.read()).value.data.machine.revit.sessions).toMatchObject([
+    expect(await open.stale()).toBe(true);
+    expect((await open.read()).value.machine.revit.sessions).toMatchObject([
       { holdingsLeg: { error: "SDK bridge stopped answering" } },
     ]);
 
     open.pass([2026], null, []);
-    expect(open.publication()?.state).toBe("refresh-needed");
-    expect((await open.read()).value.data.machine.revit.sessions).toEqual([]);
+    expect(await open.stale()).toBe(true);
+    expect((await open.read()).value.machine.revit.sessions).toEqual([]);
 
     if (pending.row.attempt.attempt !== "launched") throw Error("Expected a launched attempt");
     const pid = first.row.process.pid + 1;
@@ -345,8 +317,8 @@ test("Stop invalidates a ready row through a failed reading, removal, and a seco
         },
       },
     ]);
-    expect(open.publication()?.state).toBe("refresh-needed");
-    expect((await open.read()).value.data.machine.revit.sessions).toMatchObject([
+    expect(await open.stale()).toBe(true);
+    expect((await open.read()).value.machine.revit.sessions).toMatchObject([
       { row: { id: pending.row.id, case: "controlled-pending", attempt: { process: { pid } } } },
     ]);
   } finally {
@@ -380,54 +352,51 @@ test("a Stop read that races the disappearing Revit retries on the next Machine 
   try {
     await open.read();
     open.pass([2026], null, [pending]);
-    expect((await open.read()).value.data.machine.revit.sessions).toMatchObject([
+    expect((await open.read()).value.machine.revit.sessions).toMatchObject([
       { row: { id, case: "controlled-pending" } },
     ]);
     open.pass([2026], null, [first]);
     const ready = await open.read();
-    expect(ready.value.data.machine.revit.sessions).toMatchObject([
+    expect(ready.value.machine.revit.sessions).toMatchObject([
       { row: { id, case: "controlled-active", process: first.row.process } },
     ]);
 
     open.pass([2026], null, [first], "Session census temporarily unavailable");
-    await open.nextEvent("refresh-needed", { version: ready.version });
-    // The recipe takes Machine first, then recents. Stop lands before Machine is validated.
+    expect(await open.stale(ready)).toBe(true);
+    // The recipe takes Machine first, then recents. Stop lands before Machine is validated: the
+    // door re-reads and answers the Machine after the Stop.
     open.onNextRecents(() => open.pass([2026], null, []));
+    expect(await open.read()).toMatchObject({ value: { machine: { revit: { sessions: [] } } } });
+    // A Machine that moves under every attempt exhausts the door's retries, and it refuses.
+    open.pass([2026], null, [first]);
+    let races = 0;
+    const race = () => {
+      open.pass([2026], null, ++races % 2 ? [] : [first]);
+      if (races < 3) open.onNextRecents(race);
+    };
+    open.onNextRecents(race);
     const raced = await open.read();
+    expect(races).toBe(3);
     expect(raced).toMatchObject({
-      state: "refresh-needed",
+      refused: "read.refresh-needed",
       reason: "The machine input changed while this was being read.",
-      value: { freshness: "refresh-needed" },
     });
-    expect(raced.value.data.machine.revit.sessions).toMatchObject([
-      { row: { id, case: "controlled-active" } },
-    ]);
 
+    // The refusal waits on the Machine's next sample, whose `machine` fact wakes the reader.
     open.pass([2026], null, []);
-    const woke = await Promise.race([
-      open.nextEvent("refresh-needed", { version: ready.version, retry: 1 }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
-    ]);
-    expect(woke).toMatchObject({ state: "refresh-needed", retry: 1 });
-    expect(open.publication()?.version).toBe(ready.version);
+    expect(await open.stale(ready)).toBe(true);
     const removed = await open.read();
-    expect(removed).toMatchObject({
-      state: "current",
-      value: { data: { machine: { revit: { sessions: [] } } } },
-    });
+    expect(removed).toMatchObject({ value: { machine: { revit: { sessions: [] } } } });
 
     open.pass([2026], null, [second]);
-    await open.nextEvent("refresh-needed", { version: removed.version });
+    expect(await open.stale()).toBe(true);
     expect(await open.read()).toMatchObject({
-      state: "current",
       value: {
-        data: {
-          machine: {
-            revit: {
-              sessions: [
-                { row: { id, case: "controlled-pending", attempt: { process: { pid: nextPid } } } },
-              ],
-            },
+        machine: {
+          revit: {
+            sessions: [
+              { row: { id, case: "controlled-pending", attempt: { process: { pid: nextPid } } } },
+            ],
           },
         },
       },
@@ -437,7 +406,7 @@ test("a Stop read that races the disappearing Revit retries on the next Machine 
   }
 });
 
-test("the shared Open and Sessions publication follows a start through attachment or removal", async () => {
+test("the shared Open and Sessions read follows a start through attachment or removal", async () => {
   const open = await openYears([2026], null);
   const pending = BACKGROUND_BOOTING;
   const attached = CHECKOUT_HOT;
@@ -449,25 +418,24 @@ test("the shared Open and Sessions publication follows a start through attachmen
   };
   try {
     const initial = await open.read();
-    expect(initial.value.data.machine.revit.sessions).toEqual([]);
+    expect(initial.value.machine.revit.sessions).toEqual([]);
 
     open.pass([2026], null, [pending]);
-    expect(open.publication()?.state).toBe("refresh-needed");
-    await open.nextEvent("refresh-needed");
+    expect(await open.stale()).toBe(true);
     const starting = await open.read();
-    expect(starting.value.data.machine.revit.sessions).toMatchObject([
+    expect(starting.value.machine.revit.sessions).toMatchObject([
       { row: { id: pending.row.id, case: "controlled-pending" } },
     ]);
 
     open.pass([2026], null, [
       { ...pending, row: { ...pending.row, observedAtUtc: "2026-11-19T01:00:00Z" } },
     ]);
-    expect(open.publication()?.state).toBe("current");
+    expect(await open.stale()).toBe(false);
 
     open.pass([2026], null, [ready]);
-    expect(open.publication()?.state).toBe("refresh-needed");
+    expect(await open.stale()).toBe(true);
     const afterAttach = await open.read();
-    expect(afterAttach.value.data.machine.revit.sessions).toMatchObject([
+    expect(afterAttach.value.machine.revit.sessions).toMatchObject([
       { row: { id: pending.row.id, case: "controlled-active" } },
     ]);
 
@@ -490,24 +458,24 @@ test("the shared Open and Sessions publication follows a start through attachmen
         },
       },
     ]);
-    expect(open.publication()?.state).toBe("refresh-needed");
+    expect(await open.stale()).toBe(true);
     const afterFailure = await open.read();
-    expect(afterFailure.value.data.machine.revit.sessions).toMatchObject([
+    expect(afterFailure.value.machine.revit.sessions).toMatchObject([
       { row: { id: pending.row.id, case: "failed-receipt" } },
     ]);
 
     open.pass([2026], null, [pending]);
     await open.read();
     open.pass([2026], null, []);
-    expect(open.publication()?.state).toBe("refresh-needed");
+    expect(await open.stale()).toBe(true);
     const afterCancel = await open.read();
-    expect(afterCancel.value.data.machine.revit.sessions).toEqual([]);
+    expect(afterCancel.value.machine.revit.sessions).toEqual([]);
   } finally {
     await open.close();
   }
 });
 
-test("a publication without the Open recipe never starts a machine observation", async () => {
+test("a read without the Open recipe never starts a machine observation", async () => {
   const unrelated = read("test.unrelated-publication", {
     input: z.object({ target: z.unknown() }),
     output: z.unknown(),
@@ -516,10 +484,10 @@ test("a publication without the Open recipe never starts a machine observation",
   const unregister = registeredReads.register({ unrelated });
   const open = await openYears([2025], null);
   try {
-    const first = await open.read(unrelated.name);
+    await open.read(unrelated.name);
     expect(open.observations()).toBe(0);
     open.pass([2026], null);
-    expect(open.publication()).toMatchObject({ state: "current", version: first.version });
+    expect(await open.stale()).toBe(false);
   } finally {
     unregister();
     await open.close();
@@ -529,22 +497,22 @@ test("a publication without the Open recipe never starts a machine observation",
 test("Open ignores sampling changes but invalidates on changed years or check status", async () => {
   const open = await openYears([2025], null);
   try {
-    const first = await open.read();
+    await open.read();
     open.pass([2025], null);
-    expect(open.publication()).toMatchObject({ state: "current", version: first.version });
+    expect(await open.stale()).toBe(false);
 
     open.pass([2025], "check failed");
-    expect(open.publication()?.state).toBe("refresh-needed");
-    const failed = await open.read();
+    expect(await open.stale()).toBe(true);
+    await open.read();
     open.pass([2025], "retry failed with a different error");
-    expect(open.publication()).toMatchObject({ state: "current", version: failed.version });
+    expect(await open.stale()).toBe(false);
 
     open.pass([2025], null);
-    expect(open.publication()?.state).toBe("refresh-needed");
+    expect(await open.stale()).toBe(true);
     await open.read();
 
     open.pass([2026], null);
-    expect(open.publication()?.state).toBe("refresh-needed");
+    expect(await open.stale()).toBe(true);
   } finally {
     await open.close();
   }

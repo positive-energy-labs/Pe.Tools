@@ -35,7 +35,7 @@ export function calcPort(
     }),
     run: settle,
     evaluation: "fixture",
-    origin: () => ({ kind: "fixture" }),
+    origin: () => ({ kind: "fixture", name: "ducts-read" }),
     revision: () => 0,
   });
 }

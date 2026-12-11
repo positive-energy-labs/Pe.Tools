@@ -1,8 +1,7 @@
 import {
   FEED_PATH,
-  documentReadingKey,
   feedDep,
-  feedDepSchema,
+  type FeedDep,
   type FeedEvent,
   type FeedFact,
   type HostEvent,
@@ -27,16 +26,16 @@ const BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
 /** Revit reports one edit as a burst of change events; a reading goes out of date once per burst. */
 const READING_QUIET_MS = 50;
 
-/** What a browser needs of one host fact. A receipt is its command's status, never its evidence. */
-function feedEventOf(event: HostEvent): FeedEvent | null {
+/**
+ * What a browser needs of one host fact, with the dep it moves (Seam 2). A receipt is its command's
+ * status, never its evidence: a document's command moves that document's receipts, any other the shell.
+ */
+export function feedEventOf(event: HostEvent): FeedEvent | null {
   switch (event.kind) {
     case "work":
       return { ...event, dep: feedDep.work(event.key) };
-    case "reading": {
-      // A reading appended under a canonical key is that dep's fact; a stored-reading key names none.
-      const dep = feedDepSchema.safeParse(event.key);
-      return dep.success ? { ...event, dep: dep.data } : event;
-    }
+    case "reading":
+      return event;
     case "document-lifecycle":
       return {
         kind: "document",
@@ -50,9 +49,10 @@ function feedEventOf(event: HostEvent): FeedEvent | null {
       const { id, key, state, refusal, target } = event.receipt.body.value;
       const held = refusal?.kind === "held" ? refusal.message : null;
       const command = { kind: "command", id, key, state, held } as const;
-      return target.kind === "document"
-        ? { ...command, dep: feedDep.receipts(target.key) }
-        : command;
+      return {
+        ...command,
+        dep: target.kind === "document" ? feedDep.receipts(target.key) : feedDep.shell,
+      };
     }
   }
 }
@@ -72,7 +72,7 @@ export function publishFeedSources(
   const quiet = quietReadings(facts);
   const releases = [
     sources.workspace.subscribeUncaptured(() => facts.publish()),
-    sources.marks.subscribe((changed) => changed.map(documentReadingKey).forEach(quiet.invalidate)),
+    sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
     sources.readings?.watch(quiet.invalidate),
   ];
   return () => {
@@ -83,18 +83,21 @@ export function publishFeedSources(
 
 /** One reading fact per key per burst: a source that fires many times in one edit publishes once. */
 function quietReadings(facts: Pick<HostFacts, "append">) {
-  const stale = new Set<string>();
+  const stale = new Map<string, FeedDep>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
     timer = undefined;
-    for (const key of stale) facts.append({ kind: "reading", key });
+    for (const [key, dep] of stale) facts.append({ kind: "reading", key, dep });
     stale.clear();
   };
+  const invalidate = (key: string, dep: FeedDep) => {
+    stale.set(key, dep);
+    timer ??= setTimeout(flush, READING_QUIET_MS);
+  };
   return {
-    invalidate(key: string) {
-      stale.add(key);
-      timer ??= setTimeout(flush, READING_QUIET_MS);
-    },
+    invalidate,
+    /** A fact whose key is its canonical dep. */
+    dep: (dep: FeedDep) => invalidate(dep, dep),
     close() {
       clearTimeout(timer);
       flush();
@@ -103,8 +106,8 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
 }
 
 /**
- * The causes `reads/invalidations.ts` hears that no fact named (Seam 2), each published as a fact
- * whose `dep` a stateless read holds. Every cause is readable before its fact: a watched file is
+ * The causes no other fact names (Seam 2), each published as a fact whose `dep` a stateless read
+ * holds. Every cause is readable before its fact: a watched file is
  * re-read after its write, a setting write's file is on disk, a receipt or lifecycle row commits
  * before the `shell` fact it moves, and a Machine retry follows the sample it waits for.
  */
@@ -116,19 +119,29 @@ export function publishDepFacts(
     /** External tier edits and this host's own setting writes. */
     readonly settings?: (changed: (tier: SettingTier, owner: string) => void) => () => void;
     readonly peaSessions?: (changed: () => void) => () => void;
-    /** The Machine's InputClock: only a raced read's retry waits on it. */
+    /** The Machine's InputClock: each revision moves `machine`; a raced read's retry waits on a sample. */
     readonly machine?: (stamped: (clock: ClockStamp) => void) => () => void;
   },
 ) {
   const quiet = quietReadings(facts);
-  const shell = () => quiet.invalidate(feedDep.shell);
+  const shell = () => quiet.dep(feedDep.shell);
   const releases = [
     sources.files?.((name) =>
       // The firm watcher names no owner; the firm tier's dep is its whole directory.
-      quiet.invalidate(name === "firm" ? feedDep.settings("firm", "*") : feedDep.home(name)),
+      quiet.dep(name === "firm" ? feedDep.settings("firm", "*") : feedDep.home(name)),
     ),
-    sources.settings?.((tier, owner) => quiet.invalidate(feedDep.settings(tier, owner))),
+    sources.settings?.((tier, owner) => quiet.dep(feedDep.settings(tier, owner))),
     sources.peaSessions?.(shell),
+    // A Machine revision is a change of what a Machine read answers; a bare sample is not.
+    sources.machine?.(
+      (() => {
+        let revision: number | undefined;
+        return (clock: ClockStamp) => {
+          if (revision !== undefined && clock.revision !== revision) quiet.dep(feedDep.machine);
+          revision = clock.revision;
+        };
+      })(),
+    ),
     // The shell-log facts a Timeline projects (action receipts, document lifecycle) move `shell`.
     facts.subscribe((entry) => shellTimelineLogFact(entry) && shell()),
   ];
@@ -149,7 +162,7 @@ export function publishDepFacts(
         done = true;
         retry?.();
         retry = undefined;
-        facts.append({ kind: "reading", key: feedDep.machine });
+        facts.append({ kind: "reading", key: feedDep.machine, dep: feedDep.machine });
       });
       // A clock that stamped twice while subscribing has already retried; release it now.
       if (done) stop();

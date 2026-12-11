@@ -1,0 +1,104 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import ts from "typescript";
+import { expect, test } from "vite-plus/test";
+
+const repo = resolve(import.meta.dirname, "../../../..");
+/** The host modules that append facts: only a dep one of them names ever moves a read. */
+const PUBLISHERS = [
+  "ts/apps/host/src/feed.ts",
+  "ts/apps/host/src/pe-services.ts",
+  "ts/packages/host-internal/src/sqlite/cache-readings.ts",
+];
+/**
+ * A tier watcher names every tier it sees, so a setting publisher's variable tier covers each
+ * literal tier a reader names. Every other literal (a home key, a capture store) needs its own
+ * publisher: a generic home watcher does not watch a home nobody declared (P09a: `pods`).
+ */
+const ANY_LITERAL = new Set(["settings"]);
+
+type Use = { method: string; arg: string | null; at: string };
+/** Each `feedDep.<method>` use: its first argument when it is a string literal, `*` when not. */
+function feedDepUses(file: string, text: string): Use[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const uses: Use[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "feedDep"
+    ) {
+      const call = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      const first = call ? (node.parent as ts.CallExpression).arguments[0] : undefined;
+      uses.push({
+        method: node.name.text,
+        arg: !call ? null : first && ts.isStringLiteralLike(first) ? first.text : "*",
+        at: `${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return uses;
+}
+
+/** A reader's dep no publisher names: a read holding it would never be told it moved. */
+function unpublished(readers: Use[], publishers: Use[]): string[] {
+  return readers
+    .filter(
+      (read) =>
+        !publishers.some(
+          (publish) =>
+            publish.method === read.method &&
+            (read.arg === null ||
+              read.arg === "*" ||
+              publish.arg === read.arg ||
+              (publish.arg === "*" && ANY_LITERAL.has(read.method))),
+        ),
+    )
+    .map((read) => `${read.at} feedDep.${read.method}(${read.arg ?? ""}) has no publisher`);
+}
+
+test("the guard refuses a read dep no publisher names", () => {
+  const publish = feedDepUses(
+    "p.ts",
+    `feedDep.home(name); feedDep.settings(tier, owner); feedDep.machine; feedDep.capture("kept");`,
+  );
+  const read = (text: string) => unpublished(feedDepUses("r.ts", text), publish);
+  expect(read(`feedDep.home(key); feedDep.settings("firm", o); feedDep.machine;`)).toEqual([]);
+  expect(read(`feedDep.capture("kept");`)).toEqual([]);
+  // Mutant (P09a): a literal home no watcher declares is not covered by the generic home watcher.
+  expect(read(`feedDep.home("pods");`)).toHaveLength(1);
+  expect(read(`feedDep.capture("family", id);`)).toHaveLength(1);
+  expect(read(`feedDep.inventory;`)).toHaveLength(1);
+});
+
+test("every dep a host read leaf names has a fact publisher", () => {
+  const files = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      "ts/apps/host/src",
+      "ts/packages/host-internal/src",
+      ":(glob)ts/products/*/host/src/**",
+    ],
+    { cwd: repo, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(
+      (file) =>
+        /\.(?:[cm]?ts|tsx)$/.test(file) && !/\.test\./.test(file) && existsSync(join(repo, file)),
+    );
+  for (const file of PUBLISHERS) expect(files).toContain(file);
+  const uses = (file: string) => feedDepUses(file, readFileSync(join(repo, file), "utf8"));
+  const publishers = PUBLISHERS.flatMap(uses);
+  const readers = files.filter((file) => !PUBLISHERS.includes(file)).flatMap(uses);
+  expect(readers.length).toBeGreaterThan(0);
+  expect(unpublished(readers, publishers)).toEqual([]);
+});

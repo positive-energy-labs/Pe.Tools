@@ -29,7 +29,7 @@ import { defineSettingOwners } from "./setting-owners.ts";
 import { subjectRefCodeSchema, type SubjectRefCode } from "./subject-ref.ts";
 import { writeSettingTier } from "./tiered-setting.ts";
 import { writeIntentSchema } from "./write-intent.ts";
-import type { Publication } from "./value.ts";
+import type { StatelessRead } from "./value.ts";
 
 /** Unexported, so only cell() makes a cell. */
 const made: unique symbol = Symbol("declared");
@@ -297,7 +297,7 @@ type DataOf<R extends Readings, N> = z.output<
   R[(N extends readonly [infer K, unknown] ? K : N) & keyof R]["handle"]["data"]
 >;
 type Bound<R extends Readings, N> = HostRead & {
-  readonly output: z.ZodType<Publication<DataOf<R, N>>>;
+  readonly output: z.ZodType<StatelessRead<DataOf<R, N>>>;
   readonly args: N extends readonly [unknown, infer A] ? A : () => {};
 };
 type BoundRoute<R extends Readings, Route> = {

@@ -32,7 +32,7 @@ import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl } from "../../src/control.ts";
 import { hostResourceObserver, type ResourceObserver } from "../../src/resource-adapters.ts";
 import type { ReadSources } from "../../src/reads/inputs.ts";
-import { Publications } from "../../src/reads/publications.ts";
+import { readDoor } from "../../src/reads/door.ts";
 import { graphRoute } from "../../src/reads/routes.ts";
 import { calcPort } from "../ducts/ducts-read.fixture.ts";
 import { createPeRoutes } from "../../src/pe-routes.ts";
@@ -171,7 +171,7 @@ export async function nativeFixture(
       }),
     );
   };
-  const publications = new Publications();
+  const door = readDoor({ last: () => 0 });
   const api = createPeRoutes({
     workspace: saved,
     registrations: [],
@@ -192,12 +192,9 @@ export async function nativeFixture(
         saved,
       );
       const graph = graphRoute("reads.value", raw);
-      return graph.publish(
-        publications,
-        graph.publication!.subscription,
-        graph.publication!.generation,
-        port,
-      );
+      return (
+        await door(graph.key, graph.definition, graph.args, port, new AbortController().signal)
+      ).answer;
     },
     observeHostResource,
   });

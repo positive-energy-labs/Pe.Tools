@@ -1,6 +1,7 @@
 import { bindFile } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 // @vitest-environment jsdom
+import { feedDep } from "@pe/host-contracts/agent";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -27,6 +28,15 @@ import { workCellAt } from "./cell-handle";
 import { useWork, type WorkOutcome } from "./use-work";
 import { useWorkTimeline } from "./use-timeline";
 import { TimelineButtons } from "./situation-band";
+
+/** The host's stateless answer around `value` (Seam 1). */
+const answer = (value: unknown) => ({
+  value,
+  seq: 0,
+  deps: [],
+  ranOn: { kind: "fixture", name: "web" },
+  evaluation: "fixture",
+});
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
@@ -56,19 +66,17 @@ function makeWorkHarness<TDoc>(
       calls.push({ id, body: input.body });
       if (id === "work.get") return json({ doc, revision, seq });
       if (id === "reads.value")
-        return json({
-          value: {
-            data: {
-              rows: [],
-              undo: stepRef("undo"),
-              redo: stepRef("redo"),
-              refusal: {
-                undo: past.length ? null : "Nothing to undo",
-                redo: future.length ? null : "Nothing to redo",
-              },
+        return json(
+          answer({
+            rows: [],
+            undo: stepRef("undo"),
+            redo: stepRef("redo"),
+            refusal: {
+              undo: past.length ? null : "Nothing to undo",
+              redo: future.length ? null : "Nothing to redo",
             },
-          },
-        });
+          }),
+        );
       if (id === "work.apply") {
         const { expectedRevision, patches, label, kind } = input.body as {
           expectedRevision: number;
@@ -112,7 +120,7 @@ function makeWorkHarness<TDoc>(
         doc = structuredClone(entry.doc);
         revision += 1;
         seq += 1;
-        feed.source.fact(seq, { kind: "work", key: address, revision });
+        feed.source.fact(seq, { kind: "work", key: address, revision, dep: feedDep.work(address) });
         return json({ ok: true, revision, doc });
       }
       throw Error(`unexpected route ${id}`);
@@ -136,7 +144,8 @@ function makeWorkHarness<TDoc>(
     doc = applied.envelope.doc as TDoc;
     revision += 1;
     seq += 1;
-    if (broadcast) feed.source.fact(seq, { kind: "work", key: address, revision });
+    if (broadcast)
+      feed.source.fact(seq, { kind: "work", key: address, revision, dep: feedDep.work(address) });
   };
 
   return {
@@ -343,19 +352,17 @@ test("settings: useWorkTimeline reads home_write undo steps and steps via work.h
   const client = {
     response: vi.fn(async (id: string, input: { body?: any }) => {
       if (id === "reads.value")
-        return json({
-          value: {
-            data: {
-              rows: [],
-              undo: undone ? null : homeStep,
-              redo: undone ? homeStep : null,
-              refusal: {
-                undo: undone ? "Nothing to undo" : null,
-                redo: undone ? null : "Nothing to redo",
-              },
+        return json(
+          answer({
+            rows: [],
+            undo: undone ? null : homeStep,
+            redo: undone ? homeStep : null,
+            refusal: {
+              undo: undone ? "Nothing to undo" : null,
+              redo: undone ? null : "Nothing to redo",
             },
-          },
-        });
+          }),
+        );
       if (id === "work.history") {
         undone = input.body.direction === "undo";
         return json({ ok: true });

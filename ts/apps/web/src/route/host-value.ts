@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import {
   documentReadingKey,
-  valueReadResponse,
+  statelessReadResponse,
   type ExecutionTarget,
   type FeedEvent,
 } from "@pe/host-contracts/agent";
@@ -15,9 +15,8 @@ interface HostValueRead<D> {
 }
 
 /**
- * One registered host Value, read once (`reads.value`). The host keeps a publication slot per
- * subscription, so each read takes a slot of its own and gives it back when it has answered;
- * staying current is the feed's job (`useHostValue`), never a second stream per read.
+ * One registered host Value, read once (the stateless `reads.value`): the host keeps nothing for the
+ * reader, and staying current is the feed's job (`useHostValue`), never a second stream per read.
  */
 async function readHostValue<D>(
   read: HostValueRead<D>,
@@ -25,21 +24,11 @@ async function readHostValue<D>(
   target: ExecutionTarget,
   signal: AbortSignal,
 ): Promise<D> {
-  const body = {
-    read: read.key,
-    args: { ...args, target },
-    subscription: crypto.randomUUID(),
-    generation: 0,
-  };
-  try {
-    const answer = valueReadResponse.parse(
-      await peClient.call("reads.value", { body }, { signal }),
-    );
-    if (!answer.value) throw Error(answer.reason ?? `${read.key} has no value`);
-    return read.data.parse(answer.value.data);
-  } finally {
-    void peClient.call("reads.value", { body: { ...body, release: true } }).catch(() => {});
-  }
+  const body = { read: read.key, args: { ...args, target } };
+  const answer = statelessReadResponse(read.data).parse(
+    await peClient.call("reads.value", { body }, { signal }),
+  );
+  return answer.value;
 }
 
 /**

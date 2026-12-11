@@ -81,7 +81,10 @@ export const familiesPartsSchema = z.object({
   records: z.array(z.string()).nullable(),
 });
 
-export { valueReadRequest, valueReadResponse } from "./value.ts";
+import { statelessReadResponse } from "./value.ts";
+export { statelessReadRequest } from "./value.ts";
+/** The `reads.value` answer as the route table holds it: the value undecoded. */
+export const statelessReadAnswer = statelessReadResponse(z.unknown());
 
 export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 export { placesReadingSchema } from "./places.ts";
