@@ -5,6 +5,7 @@
 import * as Atom from "effect/reactivity/Atom";
 import type { AtomRegistry } from "effect/reactivity/AtomRegistry";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { Rung } from "@pe/ui/teach";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /** `<kind>:<id>`; kinds are open. A Revit element's key is its UniqueId SubjectRef (ADR 0035). */
@@ -12,8 +13,8 @@ export type SubjectKey = `${string}:${string}`;
 export type Ref = { doc: string; key: SubjectKey };
 export type Members = ReadonlyMap<SubjectKey, readonly SubjectKey[]>;
 /** teach's rungs (`@pe/ui/teach` `Rung`) by precedence: selection wins, a landing beats contact. */
-const RUNGS = ["selected", "landed", "hover", "cited", "lit"] as const;
-export type Rung = (typeof RUNGS)[number];
+const RUNG_SET: Record<Rung, 1> = { selected: 1, landed: 1, hover: 1, cited: 1, lit: 1 };
+const RUNGS = Object.keys(RUNG_SET) as Rung[];
 export type Sets = Record<Rung, ReadonlySet<SubjectKey>>;
 type Selection = Atom.Atom<ReadonlySet<SubjectKey>>;
 
@@ -136,12 +137,8 @@ const [MARK, IDENTITY] = ["[data-subject]", ["data-subject-doc", "data-subject"]
  * `data-reach` for every mark (`data-subject` + `data-subject-doc`) under it (teach SPEC: one
  * delegated scope). Enrollment is incremental, so a virtual list's scroll costs only its new rows.
  */
-export function AttentionScope(p: {
-  doc: string;
-  selected: Selection;
-  members?: Members;
-  children: ReactNode;
-}) {
+type ScopeProps = { doc: string; selected: Selection; members?: Members; children: ReactNode };
+export function AttentionScope(p: ScopeProps) {
   const registry = useContext(RegistryContext);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   useAttentionDocument(p.doc, p.selected);

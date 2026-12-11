@@ -308,4 +308,23 @@ describe("list falsifiers", () => {
     expect(screen.getByText("Row 1").closest("[data-failed]")).not.toBeNull();
     expect(screen.getByText("Row 0").closest("[data-failed]")).toBeNull();
   });
+
+  it("14: aria-activedescendant tracks active item changes", () => {
+    render(<Harness />);
+    expect(rows().getAttribute("aria-activedescendant")).toBeNull();
+    act(() => rows().focus());
+    fireEvent.keyDown(rows(), { key: "ArrowDown" });
+    const firstId = rows().getAttribute("aria-activedescendant");
+    expect(firstId).toBeTruthy();
+    expect(document.getElementById(firstId!)!.textContent).toBe("Row 0");
+    fireEvent.keyDown(rows(), { key: "ArrowDown" });
+    const secondId = rows().getAttribute("aria-activedescendant");
+    expect(secondId).toBeTruthy();
+    expect(secondId).not.toBe(firstId);
+    expect(document.getElementById(secondId!)!.textContent).toBe("Row 1");
+    fireEvent.keyDown(rows(), { key: "ArrowUp" });
+    expect(rows().getAttribute("aria-activedescendant")).toBe(firstId);
+    act(() => of.setCursor(null));
+    expect(rows().getAttribute("aria-activedescendant")).toBeNull();
+  });
 });

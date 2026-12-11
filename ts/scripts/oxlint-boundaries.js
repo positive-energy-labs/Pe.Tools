@@ -206,7 +206,7 @@ const PRODUCT_PATH_MODULES = new Set([
   "apps/host/src/product-paths.ts",
 ]);
 
-const LOWER_PACKAGES = new Set(["host-contracts", "agent-contracts", "runtime"]);
+const LOWER_PACKAGES = new Set(["host-contracts", "agent-contracts", "runtime", "ui"]);
 
 const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/host/catalog-client.ts",
@@ -282,6 +282,16 @@ const importBoundariesRule = {
       // 2. No @tanstack/react-query anywhere in ts/
       if (spec === "@tanstack/react-query" || spec.startsWith("@tanstack/react-query/")) {
         report(node, "@tanstack/react-query is retired; do not import it.");
+      }
+
+      // 2b. No retired UI kits (@pe/kit, @base-ui/*, @radix-ui/*) anywhere in ts/
+      if (
+        spec === "@pe/kit" ||
+        spec.startsWith("@pe/kit/") ||
+        spec.startsWith("@base-ui/") ||
+        spec.startsWith("@radix-ui/")
+      ) {
+        report(node, `"${spec}" is retired; build on @pe/ui instead.`);
       }
 
       // 3. One hotkey door: only @pe/ui's key modules (write's `useKeys`, list's keys) import it

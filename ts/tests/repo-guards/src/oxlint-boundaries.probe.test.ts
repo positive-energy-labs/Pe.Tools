@@ -18,6 +18,26 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     `import { useQuery } from "@tanstack/react-query";\nexport { useQuery };\n`,
     "import-boundaries",
   ],
+  "pe-kit-import": [
+    "apps/web/src/shell/bad-kit.ts",
+    `import { x } from "@pe/kit";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "base-ui-import": [
+    "apps/web/src/shell/bad-base-ui.ts",
+    `import { Dialog } from "@base-ui/react/dialog";\nexport { Dialog };\n`,
+    "import-boundaries",
+  ],
+  "radix-ui-import": [
+    "apps/web/src/shell/bad-radix-ui.ts",
+    `import * as Dialog from "@radix-ui/react-dialog";\nexport { Dialog };\n`,
+    "import-boundaries",
+  ],
+  "ui-imports-web": [
+    "packages/ui/src/bad-web.ts",
+    `import { x } from "@pe/web/route";\nexport { x };\n`,
+    "import-boundaries",
+  ],
   "hotkeys-outside-keys": [
     "apps/web/src/shell/bad-keys.ts",
     `import { useHotkey } from "@tanstack/react-hotkeys";\nexport { useHotkey };\n`,
