@@ -6,8 +6,7 @@ import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
 import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
 import { Pane, Split } from "@pe/ui/pane";
 import { useHostValue } from "#/route/host-value";
-import { useRouteFields } from "#/route/route-fields";
-import { WorkRoute } from "#/work/work-route";
+import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const panes = () => import("@pe/ducts-web/duct-loss/panes");
 const Wheel = lazy(() => panes().then((m) => ({ default: m.WheelBody })));
@@ -17,10 +16,13 @@ const Charts = lazy(() => panes().then((m) => ({ default: m.ChartsBody })));
 const words = routeManifest.find((r) => r.key === "duct-loss")!.panes;
 
 /** /duct-loss?shape=&a=&b=&cfm=&length=&roughness=&density=&face=: the duct friction calculator. */
-export const Route = createFileRoute("/duct-loss")({ component: DuctLoss });
+export const Route = createFileRoute("/duct-loss")({
+  component: () => <WorkRoute route="duct-loss" screen={useDuctLoss} />,
+});
 
-function DuctLoss() {
-  const { page, set } = useRouteFields("duct-loss");
+function useDuctLoss(s: WorkSurface<"duct-loss">): WorkView {
+  const { page, patch } = s.place;
+  const set = (change: Parameters<typeof patch>[0]) => void patch(change);
   const reading = useHostValue(result, ductLossArgs.parse(page));
   const value: ReadingState<NonNullable<typeof reading.value>> =
     reading.value === undefined
@@ -37,25 +39,22 @@ function DuctLoss() {
       {body}
     </Pane>
   );
-  return (
-    <WorkRoute
-      route="duct-loss"
-      documentKey={null}
-      status={{
-        says: reading.error
+  return {
+    status: {
+      says: reading.error
+        ? held
+          ? "Some information for Duct Loss may be out of date."
+          : "Duct Loss couldn’t load the information it needs."
+        : reading.loading
           ? held
-            ? "Some information for Duct Loss may be out of date."
-            : "Duct Loss couldn’t load the information it needs."
-          : reading.loading
-            ? held
-              ? "Duct Loss is waiting for updated results."
-              : "Loading Duct Loss…"
-            : null,
-        blocked: !!reading.error,
-        detail: reading.error,
-        readiness: reading.error ? "blocked" : reading.loading ? "pending" : "ready",
-      }}
-    >
+            ? "Duct Loss is waiting for updated results."
+            : "Loading Duct Loss…"
+          : null,
+      blocked: !!reading.error,
+      detail: reading.error,
+      readiness: reading.error ? "blocked" : reading.loading ? "pending" : "ready",
+    },
+    panes: (
       <Split
         id="duct-loss-root"
         axis="row"
@@ -74,6 +73,6 @@ function DuctLoss() {
         }
         end={pane("inputs", <Inputs ctx={ctx} />)}
       />
-    </WorkRoute>
-  );
+    ),
+  };
 }

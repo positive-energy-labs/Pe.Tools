@@ -7,8 +7,6 @@ import {
   familyCellAddress,
   familyCellKey,
   showFamilyCell,
-  type JsonValue,
-  type RouteStatePatch,
 } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
@@ -22,13 +20,9 @@ import { TypeGrid } from "#/families/pivot-grid";
 import { view as viewContract } from "#/families/contract";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
-import { useRouteSearchParams } from "#/work/search-params";
 import { useCommand } from "#/work/use-command";
-import { useWorkTimeline } from "#/work/use-timeline";
-import { useWork } from "#/work/use-work";
-import { WorkRoute } from "#/work/work-route";
+import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const view = hostRead(viewContract);
 type FamiliesViewData = z.output<typeof view.output>["value"];
@@ -38,46 +32,25 @@ export const Route = createFileRoute("/families")({
 });
 
 export function FamiliesRoute() {
-  const nav = useRouteSearchParams("/families");
   return (
-    <HistoryBoundary address={nav.historyAddress}>
-      {(snapshot) => <FamiliesScreen {...nav} recorded={snapshot} />}
-    </HistoryBoundary>
+    <WorkRoute
+      route="families"
+      work={{ schema: familiesRouteState.schema, restoreLabel: "Restore recorded Families Work" }}
+      screen={useFamiliesScreen}
+    />
   );
 }
 
-function FamiliesScreen({
-  params,
-  setParams,
-  historyAddress,
-  documentKey,
-  target,
-  workBinding,
-  fixture,
-  compare,
-  recorded,
-}: ReturnType<typeof useRouteSearchParams> & {
-  recorded?: import("#/work/history").HistorySnapshot;
-}) {
-  const [failure, setFailure] = useState<string | null>(null);
+function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.schema>): WorkView {
+  const { work, works: watchWorks, readOnly, notice: failure, say: setFailure } = s;
+  const { page, patch, document: documentKey, target, fixture } = s.place;
   const [scoping, setScoping] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-
-  const work = useWork(workBinding, { route: "families", schema: familiesRouteState.schema });
-  const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
-  const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
   const core = useHostRead<FamiliesViewData>(view, target || fixture ? {} : null, {
     target,
     fixture,
     watchWorks,
-  });
-  const timeline = useWorkTimeline({
-    works: watchWorks,
-    document: documentKey,
-    route: "families",
-    work,
-    readOnly: Boolean(recorded),
   });
   const readCmd = useCommand();
   const stopCmd = useCommand();
@@ -138,7 +111,7 @@ function FamiliesScreen({
   });
   const scopeWords = [...filter.categoryNames, ...filter.familyNames].join(", ") || "all loaded";
 
-  const focusParam = params.get("focus") ?? "";
+  const focusParam = page.focus;
   let landed: { row: number; col: number; n: number } | null = null;
   if (focusParam) {
     try {
@@ -160,7 +133,7 @@ function FamiliesScreen({
     if (work.revision === undefined) return setFailure("Wait for Families Work before reading");
     setFailure(null);
     const readId = crypto.randomUUID();
-    setParams({ readId }, { replace: true });
+    void patch({ readId });
     const outcome = await readCmd.run(handle("families.read"), target, {
       work: { key: work.key, revision: work.revision },
       readId,
@@ -172,7 +145,7 @@ function FamiliesScreen({
 
   const runStop = async () => {
     if (!target) return setFailure("Open a Revit project document first");
-    const activeReadId = data?.activeReadId || params.get("readId");
+    const activeReadId = data?.activeReadId || page.readId;
     if (!activeReadId) return setFailure("No family read is running");
     setFailure(null);
     const outcome = await stopCmd.run(handle("families.cancel-read"), target, {
@@ -181,19 +154,6 @@ function FamiliesScreen({
     if (outcome.kind === "failed") setFailure(outcome.error);
     else if (outcome.kind === "held") setFailure(outcome.notice);
     core.refresh();
-  };
-
-  const onRestoreRecorded = async (snap: import("#/work/history").HistorySnapshot) => {
-    const saved = snap.work.find((entry) => entry.handle.key.route === "families");
-    if (!saved) return;
-    const parsed = familiesRouteState.schema.safeParse(saved.doc);
-    if (!parsed.success) return;
-    const patches: RouteStatePatch[] = Object.entries(parsed.data).map(([key, value]) => ({
-      path: [key],
-      value: value as JsonValue,
-    }));
-    const outcome = await work.restore(patches, { label: "Restore recorded Families Work" });
-    if (!outcome.ok) setFailure(outcome.error);
   };
 
   const statusSays =
@@ -207,30 +167,17 @@ function FamiliesScreen({
         : null);
 
   const refusal = readOnly ?? (target ? null : "Open a Revit project document");
-  return (
-    <WorkRoute
-      route="families"
-      documentKey={documentKey}
-      revision={work.revision}
-      status={{
-        says: statusSays,
-        blocked: Boolean(failure || work.error || core.error),
-        detail: failure ?? work.error ?? core.error ?? null,
-        readiness:
-          work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
-      }}
-      timeline={timeline.owner}
-      recorded={
-        <RecordedPoints
-          document={documentKey}
-          route="families"
-          address={historyAddress}
-          snapshot={recorded}
-          compare={compare}
-          onRestore={recorded ? onRestoreRecorded : undefined}
-        />
-      }
-    >
+  return {
+    stale: core.reading.state === "refreshing" || core.reading.state === "stale",
+    works: core.reading.publication?.works,
+    status: {
+      says: statusSays,
+      blocked: Boolean(failure || work.error || core.error),
+      detail: failure ?? work.error ?? core.error ?? null,
+      readiness:
+        work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
+    },
+    panes: (
       <Pane
         id="families"
         title="Families"
@@ -350,6 +297,6 @@ function FamiliesScreen({
           }}
         />
       </Pane>
-    </WorkRoute>
-  );
+    ),
+  };
 }

@@ -1,5 +1,5 @@
 import * as Atom from "effect/reactivity/Atom";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -7,7 +7,6 @@ import {
   cellPatches,
   writePreviewSchema,
   type JsonValue,
-  type RouteStatePatch,
 } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { sheetCells as productSheetCells } from "@pe/host-contracts/agent/product";
@@ -27,15 +26,10 @@ import { Pane, Split } from "@pe/ui/pane";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { PlanPictureView } from "#/work/picture";
-import { usePicturePose, useRouteSearchParams } from "#/work/search-params";
 import { Sheet } from "#/work/sheet";
-import { useSubjectParam } from "#/work/subject-param";
-import { useWorkTimeline } from "#/work/use-timeline";
-import { useWork } from "#/work/use-work";
-import { WorkRoute } from "#/work/work-route";
+import { WorkRoute, openSet, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const declared = product.routes.rooms;
 const fieldLabels = productSheetCells(product);
@@ -80,36 +74,23 @@ export const Route = createFileRoute("/rooms")({
 });
 
 export function RoomsRoute() {
-  const nav = useRouteSearchParams("/rooms");
   return (
-    <HistoryBoundary address={nav.historyAddress}>
-      {(snapshot) => <RoomsScreen {...nav} recorded={snapshot} />}
-    </HistoryBoundary>
+    <WorkRoute
+      route="rooms"
+      work={{ schema: roomsWork.schema, restoreLabel: "Restore recorded Rooms Work" }}
+      screen={useRoomsScreen}
+    />
   );
 }
 
-function RoomsScreen({
-  params,
-  search,
-  setParams,
-  historyAddress,
-  documentKey,
-  target,
-  workBinding,
-  fixture,
-  compare,
-  recorded,
-}: ReturnType<typeof useRouteSearchParams> & {
-  recorded?: import("#/work/history").HistorySnapshot;
-}) {
-  const view = params.get("view") ?? "";
-  const roomSubject = useSubjectParam("room", params, setParams);
-  const pose = usePicturePose(params, setParams);
-  const [workNotice, setWorkNotice] = useState<string | null>(null);
-
-  const work = useWork(workBinding, { route: "rooms", schema: roomsWork.schema });
-  const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
-  const readOnly = recorded ? "Recorded snapshot is read-only" : null;
+function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkView {
+  const { work, works: watchWorks, readOnly, notice: workNotice, say: setWorkNotice } = s;
+  const { page, patch, selected, select, search, document: documentKey, target, fixture } = s.place;
+  const { view } = page;
+  const roomSubject = useMemo(
+    () => openSet(page.room, (room) => patch({ room })),
+    [page.room, patch],
+  );
 
   const roomScope = useMemo<Parameters<typeof declared.core.args>[0]["room"]>(() => {
     if (roomSubject.value.kind === "all") return { kind: "all" };
@@ -141,14 +122,6 @@ function RoomsScreen({
     (target || fixture) && view ? { view } : null,
     { target, fixture, watchWorks },
   );
-
-  const timeline = useWorkTimeline({
-    works: watchWorks,
-    document: documentKey,
-    route: "rooms",
-    work,
-    readOnly: Boolean(recorded),
-  });
 
   const regions = core.value?.regions ?? [];
   const levels = plans.value?.levels ?? [];
@@ -209,25 +182,12 @@ function RoomsScreen({
     [planImage.value, regions],
   );
 
-  const selectedPlanSet = useMemo(() => new Set(pose.selectedIds), [pose.selectedIds]);
+  const selectedPlanSet = useMemo(() => new Set(selected), [selected]);
   // The plan, the region list and the sheet light one another through one attention scope.
   const attentionSelected = useMemo(
     () => Atom.make(pickedSet as ReadonlySet<SubjectKey>),
     [pickedSet],
   );
-
-  const onRestoreRecorded = async (snap: import("#/work/history").HistorySnapshot) => {
-    const saved = snap.work.find((entry) => entry.handle.key.route === "rooms");
-    if (!saved) return;
-    const parsed = roomsWork.schema.safeParse(saved.doc);
-    if (!parsed.success) return;
-    const patches: RouteStatePatch[] = Object.entries(parsed.data).map(([key, value]) => ({
-      path: [key],
-      value: value as JsonValue,
-    }));
-    const outcome = await work.restore(patches, { label: "Restore recorded Rooms Work" });
-    if (!outcome.ok) setWorkNotice(outcome.error);
-  };
 
   const statusSays =
     workNotice ??
@@ -251,32 +211,19 @@ function RoomsScreen({
     />
   );
 
-  return (
-    <WorkRoute
-      route="rooms"
-      documentKey={documentKey}
-      revision={work.revision}
-      status={{
-        says: statusSays,
-        blocked: Boolean(workNotice || work.error || core.error),
-        detail: workNotice ?? work.error ?? core.error ?? null,
-        readiness:
-          work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
-      }}
-      verbs={[sheetVerb]}
-      timeline={timeline.owner}
-      recorded={
-        <RecordedPoints
-          document={documentKey}
-          route="rooms"
-          address={historyAddress}
-          snapshot={recorded}
-          compare={compare}
-          onRestore={recorded ? onRestoreRecorded : undefined}
-        />
-      }
-      subjectDoor={roomSubject.door}
-    >
+  return {
+    stale: core.reading.state === "refreshing" || core.reading.state === "stale",
+    works: core.reading.publication?.works,
+    status: {
+      says: statusSays,
+      blocked: Boolean(workNotice || work.error || core.error),
+      detail: workNotice ?? work.error ?? core.error ?? null,
+      readiness:
+        work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
+    },
+    verbs: [sheetVerb],
+    subject: roomSubject.door,
+    panes: (
       <AttentionScope doc={documentKey ?? "rooms:unbound"} selected={attentionSelected}>
         <Split
           id="rooms-split"
@@ -305,7 +252,7 @@ function RoomsScreen({
                       <select
                         aria-label="Plan"
                         value={view}
-                        onChange={(event) => setParams({ view: event.target.value || null })}
+                        onChange={(event) => void patch({ view: event.target.value })}
                       >
                         <option value="">Choose a plan</option>
                         {levels.flatMap((level) =>
@@ -454,17 +401,17 @@ function RoomsScreen({
             <PlanPictureView
               plan={planPicture}
               name="Rooms"
-              viewport={pose.page.viewport}
-              onViewport={(viewport) => pose.setPage({ viewport })}
+              viewport={page.viewport}
+              onViewport={(viewport) => void patch({ viewport })}
               selected={selectedPlanSet}
               onSelect={(subject) => {
-                pose.setSelected([subject]);
+                void select([subject]);
                 roomSubject.door.select([subject]);
               }}
             />
           }
         />
       </AttentionScope>
-    </WorkRoute>
-  );
+    ),
+  };
 }

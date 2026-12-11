@@ -4,6 +4,7 @@ import {
   type InstancesStart,
   type MachineSession,
   placeSearch,
+  type DocumentKey,
   type Place,
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
@@ -123,7 +124,7 @@ export type DeskPlace = Readonly<{
 
 /** One open document and the Places on it. */
 export type DeskDoc = Readonly<{
-  key: string;
+  key: DocumentKey;
   title: string;
   family: boolean;
   here: boolean;

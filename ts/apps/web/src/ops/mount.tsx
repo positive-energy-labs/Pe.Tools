@@ -13,7 +13,7 @@ import { ArtifactFrame } from "@pe/ui/pane";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { useHostValue } from "#/route/host-value";
 import { PlainRoute } from "#/route/plain-route";
-import { useRouteFields } from "#/route/route-fields";
+import { usePlace } from "#/frame/navigation";
 import { useRouteSubject } from "#/route/route-subject";
 import { submitCommand, useCommand } from "#/work/use-command";
 import * as contracts from "./contract";
@@ -31,7 +31,11 @@ type Workspace = z.infer<typeof opsData>;
  * command's receipt moves.
  */
 export function OpsRoute() {
-  const { page, target, search, set } = useRouteFields("ops");
+  const place = usePlace("ops");
+  const { page, patch: set } = place;
+  const target: ExecutionTarget = place.target ?? { kind: "host" };
+  // The Place's own link text: the scope its subject is stated under (`useRouteSubject`).
+  const search = new URLSearchParams(place.search).toString();
   const reading = useHostValue(
     contracts.workspace,
     { actionId: page.actionId },

@@ -3,26 +3,25 @@ import { createContext, useContext, useEffect, useReducer, type ReactNode } from
 import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
-  documentKeyCodec,
-  openFenceSchema,
-  routeOf,
   placePolicy,
+  placeSearch,
+  routeOf,
   shellWorkSchema,
   oneName,
+  type DocumentKey,
   type Place,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { move } from "./move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { inventoryOf, previousOf, useInventory } from "#/work/host-reading";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
-import { rawQuery } from "#/route/url";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "#/frame/navigation";
-import { stagesOf, tabTitle } from "#/shell/places";
+import { registeredPlace, stagesOf, tabTitle } from "#/shell/places";
+import { useDocuments } from "./documents";
 import { chordOf, line, lineMove, LINE_START, type LineChord, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 
@@ -66,7 +65,7 @@ function useLineValue(compact: boolean) {
   const router = useRouter();
   const location = useRouterState({ select: (s) => s.location });
   const { remote } = useEnvironmentAccess();
-  const inventory = useInventory(remote);
+  const { all: documents, revits: sessions, ready } = useDocuments(remote);
   const noConnection = useMachineSlice(noRevitConnection);
   useSubjects();
   useEffect(() => send({ kind: "address" }), [location.href]);
@@ -75,27 +74,15 @@ function useLineValue(compact: boolean) {
   const manifest = route ? (manifestByKey.get(route) ?? null) : null;
   const needs = manifest?.needs;
   const stages = route ? stagesOf(route) : [];
-  const stage = rawQuery(router).get("stage") ?? stages[0]?.id;
+  const shown = nav?.active ?? null;
+  const stage = typeof shown?.fields.stage === "string" ? shown.fields.stage : stages[0]?.id;
   const subject = route ? subjectPicker(route) : null;
-  const label = route ? subjectState(route, Object.fromEntries(rawQuery(router))).label : "";
-  const sessions = inventoryOf(previousOf(inventory)?.sessions ?? []);
-  const documents = sessions.flatMap((session) =>
-    (session.openDocuments ?? []).flatMap((doc) => {
-      const key = documentKeyCodec.safeParse(doc.key).data;
-      return key
-        ? [
-            {
-              key,
-              fence: openFenceSchema.safeParse(doc.fence).data ?? null,
-              title: doc.title,
-              family: doc.isFamilyDocument,
-              front: doc.isActive,
-              session: session.sessionId,
-            },
-          ]
-        : [];
-    }),
-  );
+  // The subject's label reads the shown Place's stored fields, as a link would spell them.
+  const label =
+    route && shown
+      ? subjectState(route, Object.fromEntries(placeSearch(shown, registeredPlace(shown.route))))
+          .label
+      : "";
   const key = nav?.document.key;
   const picked = documents.find((doc) => doc.key === key);
   const choose = documents.filter(
@@ -104,12 +91,8 @@ function useLineValue(compact: boolean) {
       documents.filter((other) => other.key === doc.key).length === 1,
   );
   const revits = sessions.map((session) => ({
-    id: session.sessionId,
-    year: session.year,
-    title: session.year ? "Revit " + session.year : "Revit",
-    label:
-      session.sdkSessionId ?? (session.processId === null ? undefined : "pid " + session.processId),
-    count: choose.filter((doc) => doc.session === session.sessionId).length,
+    ...session,
+    count: choose.filter((doc) => doc.session === session.id).length,
   }));
   const ordered = choose.toSorted((a, b) => Number(b.key === key) - Number(a.key === key));
   const [pickerRevit, setPickerRevit] = useReducer(
@@ -121,7 +104,7 @@ function useLineValue(compact: boolean) {
   const work = cut?.Work.outcome;
   const works =
     work?.kind === "success" ? (shellWorkSchema.safeParse(work.value).data?.works ?? []) : [];
-  const workRow = works.find((row) => row.id === nav?.currentWork);
+  const workRow = works.find((row) => row.id === shown?.work);
   const damage = register?.rows.find(
     (row) => row.key.startsWith("machine:") && row.group === "failed",
   );
@@ -130,7 +113,7 @@ function useLineValue(compact: boolean) {
       ? { state: "lost", word: nav.document.title ?? "A closed document" }
       : picked && choose.some((doc) => doc.key === picked.key)
         ? {
-            state: nav?.target ? "held" : "derived",
+            state: "held",
             word: picked.title,
             family: picked.family,
             revit:
@@ -143,7 +126,7 @@ function useLineValue(compact: boolean) {
           : {
               state: "none",
               word:
-                remote && nav?.document.busy && inventory.state !== "ready"
+                remote && nav?.document.busy && !ready
                   ? "Reading documents…"
                   : revits.length || !remote
                     ? "No document open"
@@ -214,7 +197,6 @@ function useLineValue(compact: boolean) {
   const runChord = (chord: Exclude<LineChord, "desk">) => {
     if (chord === "link") {
       // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
-      const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
       const link = shown && linkOf(shown);
       const url = link ? new URL(link, browserAddress().origin) : browserAddress();
       // A fixture window's link opens the same fixture, never the host.
@@ -294,7 +276,7 @@ function useLineValue(compact: boolean) {
       send({ kind: "walk", slot: next });
       return true;
     },
-    chooseDocument: (key: string) => void nav?.retarget(captureVisit(historyOf(router)), null, key),
+    chooseDocument: (key: DocumentKey) => void nav?.retarget(captureVisit(historyOf(router)), key),
     documentsIn: (session: string) => {
       setPickerRevit(session);
       send({ kind: "walk", slot: "document" });
@@ -312,20 +294,20 @@ function useLineValue(compact: boolean) {
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
     openTool: (
       route: NonNullable<ReturnType<typeof routeOf>>,
-      target?: string,
+      target?: DocumentKey,
       page?: string,
       source: "plus" | "picker" | "find" = "picker",
     ) => {
       const needs = allTools.find((tool) => tool.route === route)?.needs;
-      const binding =
+      const document =
         page || needs === "project"
-          ? { target: target ?? (source === "plus" || page ? undefined : picked?.key) }
-          : {};
+          ? (target ?? (source === "plus" || page ? null : (picked?.key ?? null)))
+          : null;
       const visit = captureVisit(historyOf(router));
       return arrive(() =>
         page
-          ? nav?.open(visit, "page", { page: oneName(page) }, binding, source)
-          : nav?.open(visit, route, undefined, binding, source),
+          ? nav?.open(visit, "page", { document, fields: { page: oneName(page) } }, source)
+          : nav?.open(visit, route, { document }, source),
       );
     },
   };
