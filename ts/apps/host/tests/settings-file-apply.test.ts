@@ -31,8 +31,9 @@ test("Settings file Work: adopt, drift refusal, Apply with home_write and retire
     const path = join(firm, "Settings", "ducts.json");
     writeFileSync(path, '{"designFriction":0.07}');
     const key: WorkKey = bindFile({ home: "firm", path: "Settings/ducts.json" });
+    const actor = { kind: "human", via: "local" } as const;
     const work = new RouteWorkspace({
-      publicationActor: () => human,
+      publicationActor: () => actor,
       registrations: [{ spec: settingsRouteState }],
       store: workStoreFixture(join(root, "work")),
     });
@@ -50,7 +51,12 @@ test("Settings file Work: adopt, drift refusal, Apply with home_write and retire
       hostPeDb()
         .raw.prepare("SELECT sha256, prior_sha256 FROM home_write WHERE path = ?")
         .all(path);
-    const view = async () => (await work.view(key, "settings"))!;
+    const view = async () => {
+      const current = (await work.view(key, "settings"))!;
+      return { ...current, doc: settingsRouteState.schema.parse(current.doc) };
+    };
+    const errorOf = (receipt: Awaited<ReturnType<typeof owner.wait>>) =>
+      "error" in receipt ? receipt.error : undefined;
     let id = 0;
     const invoke = async (command: string, input: Record<string, unknown> = {}) => {
       const admission = {
@@ -66,7 +72,7 @@ test("Settings file Work: adopt, drift refusal, Apply with home_write and retire
       const staged = await work.apply(
         key,
         "settings",
-        human,
+        actor,
         [{ path: ["fields", "/designFriction"], value: { edit: { value } } }],
         (await view()).revision,
       );
@@ -88,17 +94,17 @@ test("Settings file Work: adopt, drift refusal, Apply with home_write and retire
     const drifted = readFileSync(path, "utf8");
     const refused = await invoke("settings.apply");
     expect(refused.state).not.toBe("succeeded");
-    expect(refused.error).toContain("changed since its basis was adopted");
+    expect(errorOf(refused)).toContain("changed since its basis was adopted");
     expect(readFileSync(path, "utf8")).toBe(drifted);
     expect(rows()).toEqual([]);
     expect((await view()).doc.fields["/designFriction"]?.edit).toMatchObject({ value: 0.09 });
 
     // Re-adopting over pending edits needs explicit intent; then a fresh stage applies.
-    expect((await invoke("settings.adopt")).error).toContain("explicitly replace edits");
+    expect(errorOf(await invoke("settings.adopt"))).toContain("explicitly replace edits");
     expect((await invoke("settings.adopt", { replaceEdits: true })).state).toBe("succeeded");
     await stage(0.09);
     const applied = await invoke("settings.apply");
-    expect(applied.state, applied.error ?? "").toBe("succeeded");
+    expect(applied.state, errorOf(applied) ?? "").toBe("succeeded");
     const landed = readFileSync(path, "utf8");
     expect(JSON.parse(landed)).toMatchObject({ designFriction: 0.09 });
     expect(rows()).toEqual([{ sha256: sha256Hex(landed), prior_sha256: sha256Hex(drifted) }]);
@@ -111,12 +117,12 @@ test("Settings file Work: adopt, drift refusal, Apply with home_write and retire
     const undeclared = await work.apply(
       key,
       "settings",
-      human,
+      actor,
       [{ path: ["fields", "/notASetting"], value: { edit: { value: 1 } } }],
       (await view()).revision,
     );
     if (!undeclared.ok) throw Error(JSON.stringify(undeclared));
-    expect((await invoke("settings.apply")).error).toContain("No declared ducts setting");
+    expect(errorOf(await invoke("settings.apply"))).toContain("No declared ducts setting");
     expect(readFileSync(path, "utf8")).toBe(landed);
 
     // Timeline undo restores the bytes the Apply replaced.
