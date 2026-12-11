@@ -10,10 +10,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, homedir, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { tlcWorkers } from "../../tests/local-workers.ts";
 import { locateToolchain } from "./toolchain.ts";
 
 const suiteDir = dirname(fileURLToPath(import.meta.url));
@@ -181,8 +182,9 @@ function invokeTlc(
   workers: number,
   sha: string,
   libraryFlag: string,
+  scratch: string,
 ) {
-  const metaDir = mkdtempSync(join(tmpdir(), "pe-tlc-"));
+  const metaDir = mkdtempSync(join(scratch, "pe-tlc-"));
   const args = [
     "-XX:+UseParallelGC",
     "-Xmx2g",
@@ -282,12 +284,10 @@ async function main() {
     (dir) => dir !== undefined && existsSync(dir),
   );
   const libraryFlag = `-DTLA-Library=${libDirs.join(delimiter)}`;
-  const requestedWorkers = Number(
-    process.env.PE_TLA_WORKERS ?? Math.min(24, availableParallelism()),
-  );
-  if (!Number.isSafeInteger(requestedWorkers) || requestedWorkers < 1) {
-    throw new Error("PE_TLA_WORKERS must be a positive integer");
-  }
+  const requestedWorkers = tlcWorkers();
+  // Java runs from the model directory, so class and fingerprint paths must be absolute.
+  const scratch = resolve(process.env.PE_TLC_TMPDIR?.trim() || tmpdir());
+  mkdirSync(scratch, { recursive: true });
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
   const logPath = process.env.PE_TLA_LOG || join(artifactsDir, "tla-runs.jsonl");
   mkdirSync(dirname(logPath), { recursive: true });
@@ -296,7 +296,7 @@ async function main() {
   mkdirSync(outputDir, { recursive: true });
   const outputRun = mkdtempSync(join(outputDir, "run-"));
   const lintReport = join(outputRun, "mutant-lint.tsv");
-  const classes = mkdtempSync(join(tmpdir(), "pe-tlc-classes-"));
+  const classes = mkdtempSync(join(scratch, "pe-tlc-classes-"));
 
   try {
     execFileSync(
@@ -325,6 +325,7 @@ async function main() {
         requestedWorkers,
         sha,
         libraryFlag,
+        scratch,
       );
       const findings = check.target
         ? [
