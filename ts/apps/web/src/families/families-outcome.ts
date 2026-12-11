@@ -4,7 +4,7 @@ import {
   familyApplyResultSchema,
   writePreviewSchema,
   type FamilyApplyResult,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 type ApplyReceipt = {
   readonly state: string;
   readonly result?: unknown;

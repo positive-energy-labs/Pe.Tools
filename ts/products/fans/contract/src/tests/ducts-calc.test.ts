@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
+import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { elementSubjectSchema } from "@pe/ducts-contract/duct-inputs";
 import { fansCalcEditsSchema } from "../product.ts";
 import { fansDocumentSchema } from "../fans.ts";

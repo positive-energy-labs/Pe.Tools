@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { hostRead } from "@pe/agent-contracts/route";
+import { hostRead } from "@pe/host-contracts/agent/route";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { product } from "@pe/fans-contract/product";
 import { lazyFixtures } from "@pe/ducts-web/registry";

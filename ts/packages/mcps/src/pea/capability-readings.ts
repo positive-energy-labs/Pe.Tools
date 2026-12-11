@@ -2,7 +2,7 @@ import {
   capabilityRecentSchema,
   type CapabilityRecent,
   type CapabilitySourceStatus,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,

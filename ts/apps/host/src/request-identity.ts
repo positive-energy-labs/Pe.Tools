@@ -4,7 +4,7 @@ import {
   type AdmissionRefusalCode,
   type Caller,
   type ReceiptFact,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_ENGINE_CALL_HEADER,
@@ -21,7 +21,7 @@ import { Deferred, Effect, Exit, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { browserFetch } from "./browser-fetch.ts";
 import {
   admitRequest,

@@ -5,8 +5,8 @@ import {
   receiptMatches,
   receiptSchema,
   receiptProducerSchema,
-} from "../src/receipts.ts";
-import { heldSchema } from "../src/guards.ts";
+} from "../../src/agent/receipts.ts";
+import { heldSchema } from "../../src/agent/guards.ts";
 
 test("a held act requires explicit identity evidence", () => {
   const refusal = { kind: "held", act: "synchronize", message: "Held for a person" };

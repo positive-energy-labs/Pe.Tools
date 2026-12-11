@@ -9,7 +9,7 @@ import {
   isCloudSource,
   type ActionReceipt,
   type InstancesLaunch,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import type { SessionDocument } from "@pe/host-contracts/pe-revit-contract";
 

@@ -11,7 +11,7 @@ import {
   listPackages,
   productPodsRoots,
 } from "./packages.ts";
-import { parseContributionKey } from "@pe/agent-contracts";
+import { parseContributionKey } from "@pe/host-contracts/agent";
 import {
   CommandRejected,
   StepFailure,
@@ -76,7 +76,7 @@ export const scriptNeedsDocument =
 export function runPodScript(
   bridge: RevitBridge["Service"],
   /** The run's exact act: its key says where, its fence says which open lifetime. */
-  target: { act: import("@pe/agent-contracts").DocumentActTarget; session?: string },
+  target: { act: import("@pe/host-contracts/agent").DocumentActTarget; session?: string },
   input: Record<string, unknown>,
   requestId: string,
 ) {

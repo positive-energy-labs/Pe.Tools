@@ -9,7 +9,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { hashedSources } from "../../../packages/host-contracts/scripts/ops-catalog-hash.ts";
-import { ROUTES_CS } from "../../../packages/agent-contracts/scripts/route-links-cs.ts";
+import { ROUTES_CS } from "../../../packages/host-contracts/scripts/route-links-cs.ts";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 
@@ -31,7 +31,7 @@ test("route-links-cs owns the C# launch rows: its check goes red when they are s
   );
   try {
     const run = spawnSync(process.execPath, ["scripts/route-links-cs.ts", "--check"], {
-      cwd: resolve(repo, "ts/packages/agent-contracts"),
+      cwd: resolve(repo, "ts/packages/host-contracts"),
       encoding: "utf8",
       env: { ...process.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` },
     });

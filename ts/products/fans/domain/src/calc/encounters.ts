@@ -3,7 +3,7 @@
  * follows from it (invariant 1). Pure over a priced sheet: no walk, no pricing, no solver.
  */
 import type { CoverageGap, Encounter, FanClaim } from "@pe/fans-contract/fans-inputs";
-import type { SourcedValue } from "@pe/agent-contracts";
+import type { SourcedValue } from "@pe/host-contracts/agent";
 import {
   coverageGaps,
   wholeCoverage,

@@ -2,7 +2,7 @@ import { browserAddress, historyOf, useAddressVisit, captureVisit } from "#/rout
 import { useEffect, useState, type RefObject } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
-import { routeAt } from "@pe/agent-contracts";
+import { routeAt } from "@pe/host-contracts/agent";
 import { Button, useKeys } from "@pe/ui/write";
 import { glyph } from "#/frame/desk/desk";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";

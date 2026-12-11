@@ -8,7 +8,7 @@ import {
   type SdkSessionSelection,
   type SdkReading,
   type Machine,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { join } from "node:path";
 import {
@@ -218,7 +218,7 @@ export function observeSdkReading(
 export const instancesReadingsRoute = (readMachine: () => Machine) =>
   HttpRouter.add(...requireHostMount("GET", "/instances/readings", "Reading").address, (req) =>
     Effect.tryPromise(async () => {
-      const { sdkReadingSchema } = await import("@pe/agent-contracts");
+      const { sdkReadingSchema } = await import("@pe/host-contracts/agent");
       const query = new URL(req.url, "http://host").searchParams;
       if (
         [...query.keys()].some(

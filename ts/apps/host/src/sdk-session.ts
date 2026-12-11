@@ -7,7 +7,7 @@ import {
   resolveDocumentKey,
   sameOpenFence,
   sdkSessionTargetSchema,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { Context, Effect, Layer } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import {

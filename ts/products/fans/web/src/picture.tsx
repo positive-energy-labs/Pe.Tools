@@ -5,7 +5,7 @@
  * mounts no picture: the kernel pane owns capture, pose, selection, marks and findings.
  */
 import { systemScope } from "@pe/ducts-domain/system-scope";
-import { espWord } from "@pe/agent-contracts/slots";
+import { espWord } from "@pe/host-contracts/agent/slots";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { useRef, type ReactNode } from "react";
@@ -21,7 +21,7 @@ import type {
   Many,
   PicturePage,
   ReadingState,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 export interface FanPictureProps {
   readonly calc: ReadingState<FansCalcData>;

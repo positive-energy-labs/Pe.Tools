@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { deepEqual, useRouter } from "@tanstack/react-router";
-import { routeAddress, type Carry, type RouteKey, type UrlPage } from "@pe/agent-contracts";
+import { routeAddress, type Carry, type RouteKey, type UrlPage } from "@pe/host-contracts/agent";
 import { browserAddress, browserHasDocument } from "./browser-address";
 
 type Disposable = { dispose(): void };

@@ -11,7 +11,7 @@
  *   exporter (about a minute warm), which rewrites `.cache/ops-catalog.json`;
  * - `projection` digests that catalog plus host-typegen; a change re-runs host-typegen (seconds).
  *
- * The checked-in command table (`agent-contracts/src/generated/command-axes.generated.ts`) derives
+ * The checked-in command table (`host-contracts/src/agent/generated/command-axes.generated.ts`) derives
  * from these projections and product actions; `ts/scripts/refresh-command-table.ts` owns its
  * check, run by the gate right after this build.
  *

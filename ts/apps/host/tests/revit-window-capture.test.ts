@@ -1,4 +1,4 @@
-import { captureReceiptSchema } from "@pe/agent-contracts";
+import { captureReceiptSchema } from "@pe/host-contracts/agent";
 import { toContent } from "@pe/mcps/server";
 import { withInvocationContext } from "@pe/runtime/context";
 import { Context, Effect, Layer } from "effect";

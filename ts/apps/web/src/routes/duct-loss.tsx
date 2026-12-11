@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, type ReactNode } from "react";
-import type { ReadingState } from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import type { ReadingState } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
 import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
 import { Pane, Split } from "@pe/ui/pane";

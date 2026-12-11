@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { PlaneViewport } from "@pe/agent-contracts";
+import type { PlaneViewport } from "@pe/host-contracts/agent";
 import type { PictureBounds } from "@pe/web-kernel/scene/framing";
 import { viewportProject, type Project } from "@pe/web-kernel/scene/projection";
 import { useStageKeys } from "./stage-keys";

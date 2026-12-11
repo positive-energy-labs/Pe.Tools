@@ -3,8 +3,8 @@ import {
   type Command,
   type Consumed,
   type Footprint,
-} from "@pe/agent-contracts";
-import { isViewImage } from "@pe/agent-contracts/native-output-read";
+} from "@pe/host-contracts/agent";
+import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
@@ -74,7 +74,7 @@ export const gatewayNativeLeaves = (key: string): readonly string[] =>
 export type GatewayLocalContext = {
   receiptId: string;
   settingPath?: string;
-  caller: import("@pe/agent-contracts").Caller;
+  caller: import("@pe/host-contracts/agent").Caller;
 };
 export type GatewayLocal = (
   key: string,
@@ -552,7 +552,7 @@ export function gatewayExecutor(
           return result;
         });
       }),
-    recover: async (step: import("@pe/agent-contracts").ActionStep, raw: unknown) => {
+    recover: async (step: import("@pe/host-contracts/agent").ActionStep, raw: unknown) => {
       const prepared = raw as z.infer<typeof preparedGatewaySchema>;
       if (prepared.kind !== "native-leaf")
         throw Error("This command has no native receipt recovery");

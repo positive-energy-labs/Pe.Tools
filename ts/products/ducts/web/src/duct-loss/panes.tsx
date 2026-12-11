@@ -1,4 +1,4 @@
-import type { ReadingState } from "@pe/agent-contracts";
+import type { ReadingState } from "@pe/host-contracts/agent";
 import { reasonOf } from "../context.ts";
 /** The route owns state, acquisition and layout; these adapters supply pane content. */
 import type { ReactNode } from "react";

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
-import { ANY_ROUTE, bindWork, type Tool } from "@pe/agent-contracts";
+import { ANY_ROUTE, bindWork, type Tool } from "@pe/host-contracts/agent";
 import { commands, tools } from "@pe/mcps/product-actions";
 import { workWriteBoundary } from "../src/work-write-boundary.ts";
 import type { CommandExecutor } from "@pe/host-internal/command-executor";
@@ -10,7 +10,7 @@ import { z } from "zod";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 
 // Payload/plan-ticket fixtures belonged to the retired caller-payload boundary.
 // Every migrated command must bind executable derivation and refuse foreign Work first.

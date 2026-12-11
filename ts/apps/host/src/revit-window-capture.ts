@@ -3,7 +3,7 @@ import {
   revitWindowCaptureRequestSchema,
   revitWindowFrameSchema,
   type RevitWindowCaptureRequest,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   decodeEnvelope,
   decodeVerbEnvelope,

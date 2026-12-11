@@ -7,9 +7,9 @@ import {
   documentKeySchema,
   revitWindowCaptureRequestSchema,
   type DocumentKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostRpcCaller } from "./host-rpc-caller.ts";
-import type { NativeReadOutput } from "@pe/agent-contracts/native-output-read";
+import type { NativeReadOutput } from "@pe/host-contracts/agent/native-output-read";
 
 const captureViewInputSchema = z.object({
   documentKey: documentKeySchema.describe("The open document key from pe_find."),

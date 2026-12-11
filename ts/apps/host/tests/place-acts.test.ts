@@ -8,10 +8,10 @@ import {
   type DocumentKey,
   type JsonValue,
   type PlaceAct,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { DOCUMENT_KEY_MAX } from "../../../packages/agent-contracts/src/document-key.ts";
+import { DOCUMENT_KEY_MAX } from "../../../packages/host-contracts/src/agent/document-key.ts";
 import { createShellState, type ShellState } from "../src/shell-state.ts";
 
 /**

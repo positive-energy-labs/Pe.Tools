@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { ReadingState } from "@pe/agent-contracts";
+import type { ReadingState } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { FanPort } from "@pe/ducts-web/calc/model";

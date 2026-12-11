@@ -49,7 +49,6 @@
     "@llamaindex/llama-cloud": "^2.10.0",
     "@modelcontextprotocol/client": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
-    "@pe/agent-contracts": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/fans-contract": "workspace:*",

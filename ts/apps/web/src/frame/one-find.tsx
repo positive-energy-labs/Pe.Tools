@@ -5,8 +5,8 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { documentKeySchema, openFenceSchema } from "@pe/agent-contracts";
-import { emptyListSearch, type ListSearch } from "@pe/agent-contracts/list-search";
+import { documentKeySchema, openFenceSchema } from "@pe/host-contracts/agent";
+import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-search";
 import { Palette, useCollection, type Node } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
@@ -92,7 +92,7 @@ export function BareFind() {
  * ONE FIND: the palette over the caller's rows plus Revit's Commands, Views, Families and Elements,
  * in groups, matched fuzzily (list's palette mode). An empty query shows recent views; a facet chip
  * narrows to its group. Enter runs the top row; a Revit row runs its verb through `runOp`, and a
- * refusal stays on the sheet. The address is the agent-contracts list search.
+ * refusal stays on the sheet. The address is the host-contracts/agent list search.
  */
 export function OneFind(props: {
   label: string;

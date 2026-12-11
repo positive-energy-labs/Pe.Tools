@@ -5,7 +5,7 @@ import {
   workKeySchema,
   shellTimelineArgsSchema,
   type HostFactEntry,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
 import type { HostMarks } from "../document-marks.ts";
 import { workInput } from "@pe/host-internal/reads/evaluator";

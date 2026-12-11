@@ -6,7 +6,7 @@
  */
 import type { Row } from "@pe/ducts-domain/calc-runs";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { familyTypeName as typeLabel } from "@pe/agent-contracts/subject-ref";
+import { familyTypeName as typeLabel } from "@pe/host-contracts/agent/subject-ref";
 
 export type LossPart = "unit" | "duct" | "terminal";
 

@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 /**
  * The one notice feed (ADR 0035 rule 7) over the host's own stores: the rows and their words, the
  * revisions people's followers key on, and the Reading that serves them. The receipt-to-card
@@ -11,7 +11,7 @@ import {
   registerRowSchema,
   persistedActionReceiptSchema,
   routeAddress,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { buildRuns, type NoticeSources } from "../src/runs.ts";
 import { Effect } from "effect";
 import { gatewayExecutor } from "../src/gateway-actions.ts";

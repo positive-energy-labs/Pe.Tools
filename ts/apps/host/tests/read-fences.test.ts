@@ -1,10 +1,10 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { Effect, Exit, Fiber, Layer, Option, Queue, Scope } from "effect";
 import { expect, test } from "vite-plus/test";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import { RevitProcessAlive } from "../src/bridge.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { effectTest, selectedAct } from "./effect-test.ts";

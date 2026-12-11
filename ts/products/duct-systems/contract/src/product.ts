@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { listSearchSchema } from "@pe/agent-contracts";
-import { product as define, type ProductCommand } from "@pe/agent-contracts/product";
+import { listSearchSchema } from "@pe/host-contracts/agent";
+import { product as define, type ProductCommand } from "@pe/host-contracts/agent/product";
 import {
   picturePose,
   localField,
@@ -8,11 +8,11 @@ import {
   subjectSchema,
   targetField,
   targetSubject,
-} from "@pe/agent-contracts/route";
+} from "@pe/host-contracts/agent/route";
 import { fanRoster } from "@pe/fans-contract/fans-host-reads";
-import type { Many } from "@pe/agent-contracts";
-import { subjectOf, type SubjectRefCode } from "@pe/agent-contracts/subject-ref";
-import { workIntent, workWriteCommands } from "@pe/agent-contracts/write-intent";
+import type { Many } from "@pe/host-contracts/agent";
+import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
+import { workIntent, workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 import {
   DUCT_SYSTEMS_ROUTE,
   ductSystemCells,

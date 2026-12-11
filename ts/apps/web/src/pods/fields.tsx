@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { settingsRouteState } from "@pe/agent-contracts";
-import { podsValue } from "../../../../packages/agent-contracts/src/pods-read.ts";
+import { settingsRouteState } from "@pe/host-contracts/agent";
+import { podsValue } from "../../../../packages/host-contracts/src/agent/pods-read.ts";
 
 type Value = z.output<typeof podsValue>;
 const pointer = (key: string) => `/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;

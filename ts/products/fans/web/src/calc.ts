@@ -2,8 +2,8 @@ import { z } from "zod";
 import { DUCTS_CRITERIA_CELLS } from "@pe/ducts-contract/duct-inputs";
 import { slotLayer } from "@pe/ducts-contract/system-work";
 import { product } from "@pe/fans-contract/product";
-import { sheetCells } from "@pe/agent-contracts/product";
-import { routeAddress, subjectCode, type Immutable } from "@pe/agent-contracts";
+import { sheetCells } from "@pe/host-contracts/agent/product";
+import { routeAddress, subjectCode, type Immutable } from "@pe/host-contracts/agent";
 import { type fansCalcData } from "@pe/fans-contract/fans-read";
 import {
   cellSource,
@@ -12,8 +12,8 @@ import {
   type EnumChoice,
   type SheetSlot,
   type SheetBinding,
-} from "@pe/agent-contracts/slots";
-import type { ValueSource } from "@pe/agent-contracts/work-value";
+} from "@pe/host-contracts/agent/slots";
+import type { ValueSource } from "@pe/host-contracts/agent/work-value";
 import { fanWriteCells } from "@pe/ducts-domain/staged";
 import { suggestKind, suggestRole } from "@pe/ducts-domain/roster";
 import { receiptDrift } from "@pe/ducts-domain/calc/inputs";
@@ -21,7 +21,7 @@ import { calcSystems } from "@pe/ducts-domain/calc/scoped-snapshot";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { elementSubject, workElementId } from "@pe/ducts-domain/work-subject";
 import { elementLabeler } from "@pe/ducts-domain/element-label";
-import { NO_SHARED_ROOT } from "@pe/agent-contracts/setting-owners";
+import { NO_SHARED_ROOT } from "@pe/host-contracts/agent/setting-owners";
 import { ductsSettings, ENGINE_DEFAULT_NO_SHARED_ROOT } from "@pe/ducts-contract/product";
 
 /*

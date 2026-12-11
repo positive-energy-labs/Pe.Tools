@@ -1,6 +1,6 @@
-import { contract } from "@pe/agent-contracts/handle";
-import { nativeReadValue } from "@pe/agent-contracts/native-output-read";
-import { documentKeySchema } from "@pe/agent-contracts/target";
+import { contract } from "@pe/host-contracts/agent/handle";
+import { nativeReadValue } from "@pe/host-contracts/agent/native-output-read";
+import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { z } from "zod";
 import { DUCT_PARAMETER_KEYS } from "./duct-inputs.ts";
 

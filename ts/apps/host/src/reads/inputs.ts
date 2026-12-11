@@ -6,7 +6,7 @@ import {
   workKeySchema,
   bindWork,
   NATIVE_BODY_VERSION_HEADER,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import {
   leaf,

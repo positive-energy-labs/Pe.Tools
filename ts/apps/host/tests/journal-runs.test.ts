@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { type ActionJournal } from "../src/action-journal.ts";
 import { bindControl } from "../src/control.ts";
-import { type Caller } from "@pe/agent-contracts";
+import { type Caller } from "@pe/host-contracts/agent";
 
 const run = { thread: "thread", turn: "turn" };
 const caller: Caller = { kind: "pea", context: "host-minted", thread: run.thread, run, root: run };

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/url";
-import { shellWorkSchema, withoutWindowKeys } from "@pe/agent-contracts";
+import { shellWorkSchema, withoutWindowKeys } from "@pe/host-contracts/agent";
 import { useShellCut } from "./notice-feed";
 import { dirty } from "#/work/host-reading";
 import { admittedDestination } from "./model";

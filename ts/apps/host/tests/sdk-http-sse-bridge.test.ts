@@ -8,7 +8,7 @@ import { FetchHttpClient } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { documentActTargetSchema } from "@pe/agent-contracts";
+import { documentActTargetSchema } from "@pe/host-contracts/agent";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { command } from "@pe/host-internal/command-executor";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";

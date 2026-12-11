@@ -10,8 +10,8 @@ import {
   shellWorkSchema,
   oneName,
   type Place,
-} from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+} from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { move } from "./move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { inventoryOf, previousOf, useInventory } from "#/work/host-reading";
@@ -36,7 +36,7 @@ type ToolRow = {
   readonly needs: "nothing" | "project" | "document" | "family";
 };
 
-/** Static tool list from `@pe/agent-contracts/route-manifest` (never Route-Kernel declarations). */
+/** Static tool list from `@pe/host-contracts/agent/route-manifest` (never Route-Kernel declarations). */
 const manifestTools: readonly ToolRow[] = routeManifest.flatMap((entry): ToolRow[] => {
   const route = routeOf(entry.key);
   return route &&

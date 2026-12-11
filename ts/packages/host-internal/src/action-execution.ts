@@ -7,7 +7,7 @@ import type {
   RouteStatePatch,
   RouteStateWriteResult,
   WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { RequestIdentity as IdentityKey } from "./request-contracts.d.ts";
 
 export type StepOptions<A> = {

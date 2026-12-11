@@ -25,7 +25,7 @@ import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/requ
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { selectedAct } from "./effect-test.ts";
 import { TestSdkBridge, TestSdkBridgeLive } from "./sdk-test-bridge.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";

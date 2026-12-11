@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ActionReceipt, Machine } from "@pe/agent-contracts";
+import type { ActionReceipt, Machine } from "@pe/host-contracts/agent";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 import { bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import { Button, OutcomeDetails, OutcomeLine } from "@pe/ui/write";

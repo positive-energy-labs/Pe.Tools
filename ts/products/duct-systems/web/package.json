@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     "./context": "./src/context.ts",
-    "./bindings": "./src/bindings.ts",
     "./design-calc": "./src/design-calc.ts",
     "./inbox-rows": "./src/inbox-rows.ts",
     "./loss-split": "./src/loss-split.ts",
@@ -36,7 +35,6 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/duct-systems-domain": "workspace:*",
     "@pe/ducts-contract": "workspace:*",

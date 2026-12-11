@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, workKey } from "@pe/agent-contracts";
+import { bindWork, workKey } from "@pe/host-contracts/agent";
 import { createPeRoutes } from "../src/pe-routes.ts";
 
 test("the thread-work Reading skips an undecodable record silently and keeps it", async () => {

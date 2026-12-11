@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 
 export type SubjectState = Readonly<{
   ready: boolean;

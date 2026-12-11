@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { Redo2, Undo2 } from "lucide-react";
-import type { WorkTimeline } from "@pe/agent-contracts";
+import type { WorkTimeline } from "@pe/host-contracts/agent";
 import { Popover } from "@pe/ui/overlay";
 import { Button } from "@pe/ui/write";
 import "./situation-band.css";

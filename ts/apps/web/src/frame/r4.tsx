@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
-import { routeAddress } from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { routeAddress } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
 import { Button, Chip, Empty, OutcomeDetails, useKeys } from "@pe/ui/write";

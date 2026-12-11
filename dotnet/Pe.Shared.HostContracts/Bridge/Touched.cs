@@ -34,7 +34,7 @@ public enum TouchedUnknownReason {
 
 /// <summary>
 ///     What one op call did to the document, as the scope and the change monitor saw it. Never set by an op.
-///     The TS twin is <c>touchedSchema</c> in agent-contracts <c>action-receipts.ts</c>; both assert
+///     The TS twin is <c>touchedSchema</c> in host-contracts/agent <c>action-receipts.ts</c>; both assert
 ///     <c>receipt-response.fixture.json</c>. <c>Kind</c> is the wire discriminator.
 /// </summary>
 [JsonConverter(typeof(TouchedConverter))]

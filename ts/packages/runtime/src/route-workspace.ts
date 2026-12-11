@@ -1,5 +1,5 @@
-import type { HostWorkRegistration } from "@pe/agent-contracts";
-import type { SheetSlotData } from "@pe/agent-contracts/slots";
+import type { HostWorkRegistration } from "@pe/host-contracts/agent";
+import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
 import {
   bindWork,
   workCounts,
@@ -9,7 +9,7 @@ import {
   type WorkHandle,
   type WorkKey,
   type DocumentKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   applyPatches,
   stampChanges,
@@ -28,13 +28,13 @@ import {
   workWriteAckSchema,
   HISTORY_META_MAX_BYTES,
   type HistoryMetaRefusalCode,
-} from "@pe/agent-contracts";
-import type { RouteStateSpec } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
+import type { RouteStateSpec } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import type {
   WorkAdmission,
   WorkFeedFailure,
-} from "../../agent-contracts/src/work-journal-door.ts";
+} from "../../host-contracts/src/agent/work-journal-door.ts";
 import { Demand, type DemandValue } from "./demand.ts";
 import {
   projectWorks,
@@ -43,7 +43,7 @@ import {
   type TimelinePart,
   type TimelineWork,
 } from "./work-timeline.ts";
-import type { ActionStatus, StepRef } from "@pe/agent-contracts";
+import type { ActionStatus, StepRef } from "@pe/host-contracts/agent";
 
 export interface RouteWorkspaceRegistration extends HostWorkRegistration {
   /** Captured neutral schema; presentation decoding belongs at the host write boundary. */
@@ -300,7 +300,7 @@ export class RouteWorkspace {
     };
   }
 
-  admittedRoutes(): import("@pe/agent-contracts").AdmittedView[] {
+  admittedRoutes(): import("@pe/host-contracts/agent").AdmittedView[] {
     return [];
   }
 
@@ -796,7 +796,7 @@ export class RouteWorkspace {
   }
 
   /** Retained, owner-written revisions for the shell's document history. */
-  async documentWorkHistory(document: import("@pe/agent-contracts").DocumentKey) {
+  async documentWorkHistory(document: import("@pe/host-contracts/agent").DocumentKey) {
     return this.#serialized(async () => {
       const writes: WorkWriteAck[] = [];
       for (const { spec } of this.#registry.values()) {

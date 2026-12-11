@@ -5,7 +5,7 @@ import {
   type ValueCell,
   type ValueLayers,
   type ValueSource,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 /** Duct-specific acquisition feeds the shared Work resolver; observed parameters and catalogs belong to the model layer. */
 import type { FanWriteCell } from "@pe/fans-contract/product";
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
@@ -17,10 +17,10 @@ import type {
   Resolved,
   Stated,
 } from "@pe/ducts-contract/duct-inputs";
-import type { Author } from "@pe/agent-contracts";
+import type { Author } from "@pe/host-contracts/agent";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
-import type { SourcedValue } from "@pe/agent-contracts";
+import type { SourcedValue } from "@pe/host-contracts/agent";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";
 import { suggestKind, suggestRole } from "../roster.ts";

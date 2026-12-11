@@ -13,7 +13,7 @@ import {
 import { replay } from "./sdk-replay.ts";
 import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
 import { bootstrapAlignmentSchema } from "@pe/host-contracts/pe-api";
-import { actionReceiptSchema } from "@pe/agent-contracts";
+import { actionReceiptSchema } from "@pe/host-contracts/agent";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 
 vi.mock("../src/host-ownership.ts", async (importOriginal) => {

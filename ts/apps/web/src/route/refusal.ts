@@ -1,4 +1,4 @@
-import type { RouteViewRefusalCode } from "@pe/agent-contracts";
+import type { RouteViewRefusalCode } from "@pe/host-contracts/agent";
 
 /** The contract's list (`routeViewRefusalCodes`): a Page refusal reaches Pea unchanged. */
 export type RefusalCode = RouteViewRefusalCode;

@@ -9,7 +9,7 @@ import {
   workHandleSchema,
   type Consumed,
   type NativeProcess,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   stagedDecisions,
   stagedRoomEditSchema,
@@ -25,7 +25,7 @@ import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/de
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import type { ActionExecution, Step } from "@pe/host-internal/action-execution";
-import { sameOpenFence } from "@pe/agent-contracts/target";
+import { sameOpenFence } from "@pe/host-contracts/agent/target";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,

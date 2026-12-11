@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { decode, subjectCode, type UniqueId } from "@pe/agent-contracts";
+import { decode, subjectCode, type UniqueId } from "@pe/host-contracts/agent";
 import type { SubjectKey } from "./attention.tsx";
 
 /** The attention key of a Revit element; refuses an integer-only ElementId. */

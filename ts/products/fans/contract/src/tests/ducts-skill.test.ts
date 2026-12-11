@@ -1,7 +1,7 @@
-import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { FAN_CALC_GUIDE, ductsRosterRequestSchema, ductsCalcRequestSchema } from "../calc-read.ts";
-import { createPeCatalog, noProducts } from "@pe/agent-contracts/pe-api";
-import { builtinHostActions as hostActions } from "@pe/agent-contracts/semantic-actions";
+import { createPeCatalog, noProducts } from "@pe/host-contracts/agent/pe-api";
+import { builtinHostActions as hostActions } from "@pe/host-contracts/agent/semantic-actions";
 import { product } from "../product.ts";
 import { renderDuctsSkill } from "../pea/ducts-skill.ts";
 import { expect, test } from "vite-plus/test";

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { expect, test, vi } from "vite-plus/test";
 import { ductsOverviewData, ductsPricingReadResponse } from "@pe/duct-systems-contract/ducts-read";
-import { valueReadResponse } from "@pe/agent-contracts/value";
+import { valueReadResponse } from "@pe/host-contracts/agent/value";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import walk from "@pe/ducts-host/tests/native-recordings/driver-ducts.snapshot.walk.json" with { type: "json" };

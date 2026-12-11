@@ -1,5 +1,5 @@
 /** Settings shares the host’s update evidence and result copy with the root banner. */
-import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
+import type { Machine, Reading, UpdateTimingReport } from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
 
 import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
@@ -18,7 +18,7 @@ import {
   INSTALL_FAILED,
   type UpdateOutcome,
   type UpdateVerdict,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
 import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";

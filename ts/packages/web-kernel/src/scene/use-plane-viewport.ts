@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import type { PlaneViewport } from "@pe/agent-contracts";
+import type { PlaneViewport } from "@pe/host-contracts/agent";
 import type { Bounds2, Viewport2 } from "../lib/affine-frame.ts";
 import { captureGestures, createWheelReader, wheelPlane } from "./gestures.ts";
 import { fitView } from "./plane.ts";

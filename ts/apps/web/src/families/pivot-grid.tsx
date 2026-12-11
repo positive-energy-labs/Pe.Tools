@@ -1,5 +1,5 @@
 import { useMention } from "@pe/web-kernel/attention";
-import { subjectCode } from "@pe/agent-contracts/subject-ref";
+import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import {
   memo,
   useCallback,
@@ -14,8 +14,11 @@ import {
 import { Popover } from "@pe/ui/overlay";
 import { Button } from "@pe/ui/write";
 import { ParamCell, ReadCell, type ParamColumn, type TypeRow } from "#/families/matrix-columns";
-import type { PivotFamily, PivotRow } from "../../../../packages/agent-contracts/src/families-read";
-import type { FamilyCellState, MeasuredDisplayUnit } from "@pe/agent-contracts";
+import type {
+  PivotFamily,
+  PivotRow,
+} from "../../../../packages/host-contracts/src/agent/families-read";
+import type { FamilyCellState, MeasuredDisplayUnit } from "@pe/host-contracts/agent";
 import type { ProposeFamilyCell } from "./matrix-columns";
 import type { MeasuredAnswer } from "#/host/measured-parse";
 import { revitFamily } from "@pe/web-kernel/revit/element-target";

@@ -1,10 +1,10 @@
-import { podMemberSchema, settingsSnapshotSchema } from "@pe/agent-contracts";
+import { podMemberSchema, settingsSnapshotSchema } from "@pe/host-contracts/agent";
 import { localRead } from "./reads/local.ts";
 import {
   familiesObservationSchema,
   workKeySchema,
   actionReceiptListDecoder,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { leaf, read } from "./reads/evaluator.ts";
 import {
@@ -15,7 +15,7 @@ import {
   opsData,
   inventoryData,
   type CapabilityCatalog,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { resourceContent } from "./resource-content.ts";
 const resource = <O>(output: z.ZodType<O>) => ({
   ...leaf("resource", readingRequestSchema, output),

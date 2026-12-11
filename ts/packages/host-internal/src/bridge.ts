@@ -1,8 +1,8 @@
 import { Context, type Effect, type PubSub } from "effect";
 import type { BridgeStateSnapshot, Lane } from "@pe/host-contracts/contracts";
-import { sameOpenFence, type DocumentKey, type OpenFence } from "@pe/agent-contracts";
-import type { DocumentActTarget } from "@pe/agent-contracts";
-import type { QueueHolder } from "@pe/agent-contracts/value";
+import { sameOpenFence, type DocumentKey, type OpenFence } from "@pe/host-contracts/agent";
+import type { DocumentActTarget } from "@pe/host-contracts/agent";
+import type { QueueHolder } from "@pe/host-contracts/agent/value";
 import type {
   BridgeError,
   NoRevitSession,

@@ -1,4 +1,4 @@
-import { documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
+import { documentKeySchema, sameOpenFence } from "@pe/host-contracts/agent";
 import { recordRead } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { hostCaptureStoreLayer, hostOffer } from "./host-ownership.ts";
@@ -16,19 +16,23 @@ import {
   type RetainedReadings,
   type NativeResult,
 } from "@pe/host-internal/sqlite";
-import { blobUploadSchema } from "@pe/agent-contracts";
+import { blobUploadSchema } from "@pe/host-contracts/agent";
 import { put as putBlob } from "./action-blobs.ts";
-import { captureReceiptSchema } from "@pe/agent-contracts";
-import { canonicalRouteInput, nativePrincipals } from "@pe/agent-contracts";
+import { captureReceiptSchema } from "@pe/host-contracts/agent";
+import { canonicalRouteInput, nativePrincipals } from "@pe/host-contracts/agent";
 import { runPodScript, scriptNeedsDocument } from "./operation-script.ts";
 import { scriptCallerEvidence } from "./guards.ts";
-import { NATIVE_BODY_VERSION_HEADER } from "@pe/agent-contracts";
+import { NATIVE_BODY_VERSION_HEADER } from "@pe/host-contracts/agent";
 import { readingBasisHeaders } from "@pe/mcps/product-contracts";
-import { receiptsForWork } from "@pe/agent-contracts";
+import { receiptsForWork } from "@pe/host-contracts/agent";
 import { commands, commandTool } from "@pe/mcps/product-actions";
-import type { Caller, DocumentActTarget } from "@pe/agent-contracts";
-import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@pe/agent-contracts";
-import { addressSchema, actionStatusSchema } from "@pe/agent-contracts";
+import type { Caller, DocumentActTarget } from "@pe/host-contracts/agent";
+import {
+  ADMISSION_RESEND_HEADER,
+  actionAdmissionSchema,
+  workKeySchema,
+} from "@pe/host-contracts/agent";
+import { addressSchema, actionStatusSchema } from "@pe/host-contracts/agent";
 
 import type { HostErrorKind } from "@pe/host-contracts/contracts";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
@@ -54,7 +58,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { ActionJournal } from "./action-journal.ts";
 import { commandLeafRefusal } from "./bridge.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";

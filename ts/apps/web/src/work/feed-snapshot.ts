@@ -1,4 +1,4 @@
-import type { FeedFact } from "@pe/agent-contracts";
+import type { FeedFact } from "@pe/host-contracts/agent";
 import type { FeedClient } from "./feed-client";
 
 export interface Snapshot<T> {

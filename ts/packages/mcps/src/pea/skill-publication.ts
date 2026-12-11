@@ -8,7 +8,7 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
-import { contributionKey, type ContributionSource } from "@pe/agent-contracts";
+import { contributionKey, type ContributionSource } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import {
   bundledPeaSkills,

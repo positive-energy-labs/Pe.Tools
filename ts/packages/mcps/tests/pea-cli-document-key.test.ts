@@ -1,6 +1,9 @@
 import { cli } from "gunshi";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../host-contracts/tests/agent/document-fixture.ts";
 import { PeaCliCommands } from "../src/pea/PeaCliCommands.ts";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
 

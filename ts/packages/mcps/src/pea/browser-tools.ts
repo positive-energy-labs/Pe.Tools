@@ -1,4 +1,4 @@
-import { browserAgentPath, browserInputs } from "@pe/agent-contracts/browser";
+import { browserAgentPath, browserInputs } from "@pe/host-contracts/agent/browser";
 import { contextFetch, invocationContext } from "@pe/runtime/context";
 import { createTool } from "../shared/tool.ts";
 import { peaHostBaseUrl } from "./capability-tools.ts";

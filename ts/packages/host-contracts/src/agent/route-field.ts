@@ -43,7 +43,10 @@ export function decodePageField(
     try {
       decoded = field.schema.safeParse(field.codec.decode(String(raw)));
     } catch (error) {
-      console.warn("ts/packages/agent-contracts/src/route-field.ts: fallback after failure", error);
+      console.warn(
+        "ts/packages/host-contracts/src/agent/route-field.ts: fallback after failure",
+        error,
+      );
       // The original failed schema result is the refusal, never an empty selection.
     }
   }

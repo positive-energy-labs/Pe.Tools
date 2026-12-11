@@ -1,12 +1,12 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { documentKeySchema, nativeProcessSchema } from "@pe/agent-contracts";
+import { documentKeySchema, nativeProcessSchema } from "@pe/host-contracts/agent";
 import { commands } from "@pe/mcps/product-actions";
-import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/agent-contracts/slots";
+import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import {
   subjectOf,
   type SubjectRefCode,
-} from "../../../../packages/agent-contracts/src/subject-ref.ts";
+} from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
 import type {
   RevitApplyParameterValues,
   RevitDetailParameterValues,

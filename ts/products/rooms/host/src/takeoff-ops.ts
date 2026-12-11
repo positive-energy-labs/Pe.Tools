@@ -1,4 +1,4 @@
-import { observationSchema } from "@pe/agent-contracts";
+import { observationSchema } from "@pe/host-contracts/agent";
 import { takeoffRegionAnalysisSchema } from "@pe/rooms-contract/takeoffs";
 import type {
   LiveRegion,

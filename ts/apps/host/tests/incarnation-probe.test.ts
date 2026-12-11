@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 

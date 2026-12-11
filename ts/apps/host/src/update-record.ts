@@ -1,4 +1,4 @@
-import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/agent-contracts";
+import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/host-contracts/agent";
 import {
   machineUpdatePlanSchema,
   sdkSchema,

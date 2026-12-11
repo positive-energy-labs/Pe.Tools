@@ -8,7 +8,7 @@ import { resolveInputs } from "@pe/ducts-domain/calc/inputs";
  */
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
-import { resolveValue } from "@pe/agent-contracts/work-value";
+import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { mintWriteRequest } from "./write-request.ts";
 
 import { lookupGrid } from "@pe/ducts-domain/loss-grid";

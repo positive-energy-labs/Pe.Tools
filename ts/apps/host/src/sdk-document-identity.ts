@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { documentActTargetSchema, documentKeySchema, openFenceSchema } from "@pe/agent-contracts";
+import {
+  documentActTargetSchema,
+  documentKeySchema,
+  openFenceSchema,
+} from "@pe/host-contracts/agent";
 
 // The CLI envelope (beta.226 on) keeps CLR property names on the nested identity records.
 // Decode those wire records before publishing the camelCase identity shared with the bridge.

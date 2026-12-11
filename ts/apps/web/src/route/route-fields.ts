@@ -5,7 +5,7 @@ import {
   type ExecutionTarget,
   type RouteKey,
   type RoutePage,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { captureVisit, commitAddress, historyOf, rawQuery } from "./url";
 import { parseTarget } from "./target-codec";
 

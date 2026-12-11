@@ -1,9 +1,9 @@
 /** What the Work has edit for a write, counted from the document alone. */
 import { workElementId } from "./work-subject.ts";
-import { decode } from "@pe/agent-contracts";
+import { decode } from "@pe/host-contracts/agent";
 import { fanWriteSegments, type FanWriteCell } from "@pe/fans-contract/product";
 import type { DuctsApplyInput, DuctsDesign } from "@pe/duct-systems-contract/ducts";
-import type { WorkPath } from "@pe/agent-contracts";
+import type { WorkPath } from "@pe/host-contracts/agent";
 import type { FansDocument } from "@pe/fans-contract/fans";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { cellPatches } from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
+import { cellPatches } from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
 import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
 import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";

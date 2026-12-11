@@ -1,5 +1,5 @@
 import { useContext, useRef, type ReactNode } from "react";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import { AttentionDocument } from "@pe/web-kernel/attention";
 import { OutcomeLine, press, useKeys } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";

@@ -9,7 +9,11 @@ import { and, eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { canonicalRouteInput, persistedReceiptSchema, type Receipt } from "@pe/agent-contracts";
+import {
+  canonicalRouteInput,
+  persistedReceiptSchema,
+  type Receipt,
+} from "@pe/host-contracts/agent";
 import {
   bootstrapInstallArgv,
   bootstrapVerifyArgv,

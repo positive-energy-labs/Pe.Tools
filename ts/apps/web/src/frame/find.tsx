@@ -1,7 +1,7 @@
 import { browserAddress, useAddressVisit } from "#/route/url";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
-import { emptyListSearch, type ListSearch } from "@pe/agent-contracts/list-search";
+import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-search";
 import { Dialog, useHint } from "@pe/ui/overlay";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";

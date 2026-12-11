@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Context } from "effect";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type {
   RequestIdentity as IdentityKey,

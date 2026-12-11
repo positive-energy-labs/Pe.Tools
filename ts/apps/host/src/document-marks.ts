@@ -9,7 +9,7 @@
  * Reading taken before that moment is changed until it is read again.
  */
 import { Clock, Context, Effect, Layer, Schema } from "effect";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { DoorFailure } from "@pe/host-internal/request-contracts";
 import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { canonicalJson } from "@pe/host-internal/native-read";

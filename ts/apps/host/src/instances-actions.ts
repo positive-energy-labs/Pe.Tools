@@ -11,9 +11,9 @@ import {
   type SdkSessionSelection,
   type DocumentActTarget,
   type Basis,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { commands } from "@pe/mcps/product-actions";
-import type { ActionStep } from "@pe/agent-contracts";
+import type { ActionStep } from "@pe/host-contracts/agent";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {

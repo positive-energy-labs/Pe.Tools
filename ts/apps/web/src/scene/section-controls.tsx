@@ -1,7 +1,7 @@
 import { useRef, type PointerEvent, type ReactNode } from "react";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Button, Input, Switcher } from "@pe/ui/write";
-import type { SceneView, SceneSection } from "@pe/agent-contracts";
+import type { SceneView, SceneSection } from "@pe/host-contracts/agent";
 import type { Bounds } from "@pe/web-kernel/scene/types";
 import type { Project } from "@pe/web-kernel/scene/projection";
 import { PRESETS } from "./presets";

@@ -6,8 +6,8 @@ import {
   cellPatches,
   type JsonValue,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
+} from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
 import { Pane } from "@pe/ui/pane";

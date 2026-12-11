@@ -1,4 +1,4 @@
-import { receiptSchema, type Receipt } from "../src/receipts.ts";
+import { receiptSchema, type Receipt } from "../../src/agent/receipts.ts";
 
 /** Portable conformance vector: native producers use this exact wire casing and event spelling. */
 export const receiptGoldenEnvelope: Receipt = receiptSchema.parse({

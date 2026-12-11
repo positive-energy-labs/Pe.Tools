@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { instancesStartSchema, type Claim, type ActionReceipt } from "@pe/agent-contracts";
+import { instancesStartSchema, type Claim, type ActionReceipt } from "@pe/host-contracts/agent";
 import { CommandRejected } from "@pe/host-internal/command-executor";
 import type { RouteWorkspace } from "@pe/runtime";
 import type {
@@ -8,7 +8,7 @@ import type {
   ExecutionTarget,
   ActionNeed,
   ActionAdmission,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { CommandRegistry, CommandWorkReads } from "@pe/host-internal/command-executor";
 
 /** Resource I/O only. Control hooks belong to the stable registry entries. */

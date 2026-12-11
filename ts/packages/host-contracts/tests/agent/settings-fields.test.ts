@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { settingsCandidate } from "../src/index.ts";
+import { settingsCandidate } from "../../src/agent/index.ts";
 
 test("a raw draft is the base and staged fields apply on top of it", () => {
   const basis = '{\n\t"$preset": "@local/base.json",\n\t"a": 1\n}\n';

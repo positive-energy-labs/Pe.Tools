@@ -3,7 +3,7 @@ import { DUCT_AIR_TYPES, type DuctAirType } from "@pe/ducts-contract/system-work
 import { Input, OutcomeLine } from "@pe/ui/write";
 import { coloursOf } from "@pe/ducts-web/colours";
 import type { LossesWork } from "@pe/ducts-web/work";
-import { cellPatches } from "@pe/agent-contracts";
+import { cellPatches } from "@pe/host-contracts/agent";
 const AIR_WORDS: Record<DuctAirType, string> = {
   supply: "Supply air",
   return: "Return air",

@@ -6,7 +6,7 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "./host-ownership.ts";
-import { peRouteUrl } from "@pe/agent-contracts/pe-api";
+import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
 import { Effect } from "effect";
 import {
   discoveryMachine,
@@ -17,7 +17,7 @@ import {
   receiptsForWork,
   type ReadingFrame,
   type ReadingRequest,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { commandTool } from "@pe/mcps/product-actions";
 import {
   Demand,

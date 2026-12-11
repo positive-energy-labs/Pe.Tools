@@ -1,8 +1,8 @@
 import { selectedAct } from "./effect-test.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
-import { bindWork } from "@pe/agent-contracts";
-import { familyCellKey } from "../../../packages/agent-contracts/src/families.ts";
+import { bindWork } from "@pe/host-contracts/agent";
+import { familyCellKey } from "../../../packages/host-contracts/src/agent/families.ts";
 import { confirmedRetirement, familyExecutors } from "../src/family-actions.ts";
 import { Effect } from "effect";
 import { NodeServices } from "@effect/platform-node";

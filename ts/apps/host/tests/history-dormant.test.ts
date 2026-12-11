@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { expect, vi } from "vite-plus/test";
-import { historyListSchema, historyPointSchema } from "@pe/agent-contracts";
+import { historyListSchema, historyPointSchema } from "@pe/host-contracts/agent";
 import { openCacheDbSync } from "@pe/host-internal/sqlite";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { hostInputs, recordingInputSelection } from "../src/host-program.ts";

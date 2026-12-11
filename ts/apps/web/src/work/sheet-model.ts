@@ -1,16 +1,16 @@
 import { settingOwners } from "@pe/mcps/product-contracts";
-import type { Immutable } from "@pe/agent-contracts";
+import type { Immutable } from "@pe/host-contracts/agent";
 import {
   SETTING_TIERS,
   type SettingTier,
   type SettingTierRead,
-} from "@pe/agent-contracts/tiered-setting";
+} from "@pe/host-contracts/agent/tiered-setting";
 import {
   type Domain,
   type EnumChoice,
   type SheetSlot,
   type StateCell,
-} from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent/slots";
 
 export interface SheetInput<W = unknown> {
   readonly rows: readonly string[];

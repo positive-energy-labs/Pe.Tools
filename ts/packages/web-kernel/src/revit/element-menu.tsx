@@ -6,7 +6,7 @@
  * Double-click stays free. The nearest displayed-observation scope is mandatory.
  */
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
-import { decode } from "@pe/agent-contracts/subject-ref";
+import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Select, SelectionBox } from "@pe/ui/teach";
 import { Button, Chip } from "@pe/ui/write";
@@ -15,7 +15,7 @@ import {
   type ActionAdmission,
   type ActionReceipt,
   type DetachedAction,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   elementTargetOf as targetOf,
   prepareElements,

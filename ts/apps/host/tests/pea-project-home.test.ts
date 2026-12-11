@@ -14,7 +14,7 @@ import { documentProjectHome } from "../../../packages/mcps/src/pea/index.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { fakeT3RunSource } from "./t3-run-source.ts";
 import {

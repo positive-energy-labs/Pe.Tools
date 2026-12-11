@@ -2,7 +2,7 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   pack: {
-    entry: ["src/contracts/index.ts", "src/service-identity.ts"],
+    entry: ["src/contracts/index.ts", "src/service-identity.ts", "src/agent/index.ts"],
     dts: {
       tsgo: true,
     },

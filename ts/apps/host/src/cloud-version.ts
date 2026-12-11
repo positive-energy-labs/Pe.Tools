@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
-import type { CloudVersion } from "@pe/agent-contracts";
+import type { CloudVersion } from "@pe/host-contracts/agent";
 import type { makeAutodeskSignIn } from "./autodesk-sign-in.ts";
 
 const API = "https://developer.api.autodesk.com";

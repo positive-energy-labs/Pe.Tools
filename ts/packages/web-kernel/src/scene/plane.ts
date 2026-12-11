@@ -6,7 +6,7 @@
  * Space's three axis pictures are right-handed (u x v = w) with w toward the viewer: top (X, Y | Z),
  * north (-X, Z | Y), east (Y, Z | X). The renderer's clip shader (`frameOf`) repeats this mapping.
  */
-import type { PlaneViewport } from "@pe/agent-contracts";
+import type { PlaneViewport } from "@pe/host-contracts/agent";
 
 import type { Bounds2, Viewport2 } from "../lib/affine-frame.ts";
 import type { Bounds } from "./types.ts";

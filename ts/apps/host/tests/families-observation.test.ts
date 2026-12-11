@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { captureStore } from "./effect-test.ts";

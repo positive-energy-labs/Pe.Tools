@@ -12,7 +12,7 @@ import {
   valueReadRequest,
   type DocumentKey,
   type WorkAuthor,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   evaluate,
   fingerprint,

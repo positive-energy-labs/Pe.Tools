@@ -1,4 +1,4 @@
-import { nativeOutputSchema } from "@pe/agent-contracts";
+import { nativeOutputSchema } from "@pe/host-contracts/agent";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import { CurrentInputConsumption, inputIdentity } from "@pe/host-internal/input-occurrence";
 import {

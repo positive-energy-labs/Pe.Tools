@@ -9,8 +9,8 @@ import {
   type ShellTimeline,
   type ShellTimelineEvent,
   type ShellTimelineTarget,
-} from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+} from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { peClient } from "#/host/pe-client";
 import { useReading } from "./use-reading";
 import { feed, type FeedClient } from "./feed-client";

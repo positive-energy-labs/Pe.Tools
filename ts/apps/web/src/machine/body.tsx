@@ -1,9 +1,9 @@
 /** One canonical Settings renderer on web, PWA, and tray: every machine group, then appearance. */
 import type { ReactNode } from "react";
-import type { AppSurface, Machine, Reading } from "@pe/agent-contracts";
+import type { AppSurface, Machine, Reading } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
 import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
-import { attention } from "@pe/agent-contracts";
+import { attention } from "@pe/host-contracts/agent";
 import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";

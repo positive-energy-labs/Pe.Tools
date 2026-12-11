@@ -13,7 +13,7 @@ export { readInputRoutes } from "./builtin-inputs.ts";
 export { nativeReadRoot } from "./native-read-root.ts";
 
 import { NodeHttpClient, NodeHttpServer, NodeServices } from "@effect/platform-node";
-import { catalogWorkSpecs } from "@pe/agent-contracts";
+import { catalogWorkSpecs } from "@pe/host-contracts/agent";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import { RevitBridge } from "@pe/host-internal/bridge";

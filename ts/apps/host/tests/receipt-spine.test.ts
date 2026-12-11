@@ -1,12 +1,12 @@
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
-import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
+import { receiptGoldenEnvelope } from "../../../packages/host-contracts/tests/agent/receipt-fixture.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { peDbFixture } from "./storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
-import { type Receipt, type ReceiptStamp } from "@pe/agent-contracts";
+import { type Receipt, type ReceiptStamp } from "@pe/host-contracts/agent";
 
 const dirs: string[] = [];
 afterEach(async () => {

@@ -4,7 +4,7 @@ import {
   writePreviewSchema,
   type Command,
   type ActionReceipt,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { commands, tools } from "@pe/mcps/product-actions";
 import { Effect } from "effect";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
@@ -31,7 +31,7 @@ afterAll(() => {
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 
 const writes = Object.entries(commands).filter(([, definition]) => "writeBoundary" in definition);
 const ref = fixtureDocumentKey("boundary-document");

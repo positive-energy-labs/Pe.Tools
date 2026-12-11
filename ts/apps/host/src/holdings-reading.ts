@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Machine, HoldingsReading, HoldingsReadingResult } from "@pe/agent-contracts";
-import { machineAttachments } from "@pe/agent-contracts";
+import type { Machine, HoldingsReading, HoldingsReadingResult } from "@pe/host-contracts/agent";
+import { machineAttachments } from "@pe/host-contracts/agent";
 
 /** Pages the one SDK-probed Machine observation; no second cache or writable state. */
 export function readHoldings(machine: Machine, request: HoldingsReading): HoldingsReadingResult {

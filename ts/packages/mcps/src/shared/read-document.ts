@@ -6,7 +6,7 @@ import { PNG } from "pngjs";
 import { productScratchPath } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import z from "zod";
-import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { derivedKey, writeDerivedIn } from "@pe/host-contracts/kinds";
 import {
   llamaParser,

@@ -2,11 +2,11 @@ import * as contracts from "./contract.ts";
 import { body } from "@pe/host-internal/read-graph";
 import { workRead } from "@pe/host-internal/reads/work";
 import { z } from "zod";
-import { memberWork, settingsRouteState, settingsCandidate } from "@pe/agent-contracts";
+import { memberWork, settingsRouteState, settingsCandidate } from "@pe/host-contracts/agent";
 
 import { localRead } from "@pe/host-internal/reads/local";
-import { podMemberOfPage as member } from "@pe/agent-contracts";
-import { compositionReadSchema } from "@pe/agent-contracts";
+import { podMemberOfPage as member } from "@pe/host-contracts/agent";
+import { compositionReadSchema } from "@pe/host-contracts/agent";
 
 export const reads = {
   roster: body(contracts.roster, async function (ctx) {

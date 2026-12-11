@@ -1,5 +1,5 @@
-import type { DetachedAction } from "@pe/agent-contracts";
-import { documentKeySchema, type ActionReceipt, type DocumentKey } from "@pe/agent-contracts";
+import type { DetachedAction } from "@pe/host-contracts/agent";
+import { documentKeySchema, type ActionReceipt, type DocumentKey } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 
 /** Structural projection of a native element handle (COHESION 14: declarations live beside their reader). */
@@ -26,7 +26,7 @@ export type RevitObservationScope = {
   document: DocumentKey | null;
   source: RevitTargetSource;
   /** The exact open lifetime the observation was read on; an action needs it. */
-  act?: import("@pe/agent-contracts").DocumentActTarget;
+  act?: import("@pe/host-contracts/agent").DocumentActTarget;
   /** Identity of the displayed reading, used to fence deferred native resolution. */
   observationId?: string;
 };

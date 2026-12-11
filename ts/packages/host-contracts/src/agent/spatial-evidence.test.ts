@@ -5,7 +5,7 @@ import { sweepAnswerSchema } from "./spatial-evidence.ts";
 it("decodes native omitted null distance as unknown, with wire enum literals", () => {
   const wire = JSON.parse(
     readFileSync(
-      new URL("../tests/fixtures/spatial-evidence.fixture.json", import.meta.url),
+      new URL("../../tests/agent/fixtures/spatial-evidence.fixture.json", import.meta.url),
       "utf8",
     ),
   );

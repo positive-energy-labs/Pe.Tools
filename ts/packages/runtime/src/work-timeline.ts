@@ -8,7 +8,7 @@ import {
   type WorkKey,
   type WorkTimeline,
   type WorkWriteAck,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { createWorkJournal, type WorkJournal } from "./work-journal.ts";
 
 /** One Work as the host holds it: its key, its current value and its retained acks, oldest first. */

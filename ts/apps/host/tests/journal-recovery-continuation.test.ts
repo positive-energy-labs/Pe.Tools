@@ -17,7 +17,12 @@ import { join } from "node:path";
 import { Context, Exit, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
-import { memberWork, settingsRouteState, type Caller, type WorkKey } from "@pe/agent-contracts";
+import {
+  memberWork,
+  settingsRouteState,
+  type Caller,
+  type WorkKey,
+} from "@pe/host-contracts/agent";
 import { type ActionJournal } from "../src/action-journal.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { RevitBridgeDetached } from "../src/bridge.ts";

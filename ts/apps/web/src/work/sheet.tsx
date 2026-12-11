@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { writeSettingTier, type ExecutionTarget } from "@pe/agent-contracts";
-import { schemaOf, type SheetSlot } from "@pe/agent-contracts/slots";
+import { writeSettingTier, type ExecutionTarget } from "@pe/host-contracts/agent";
+import { schemaOf, type SheetSlot } from "@pe/host-contracts/agent/slots";
 import {
   decode,
   type SubjectRefCode,
-} from "../../../../packages/agent-contracts/src/subject-ref.ts";
+} from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
 import { useMention } from "@pe/web-kernel/attention";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Cell, Empty, OutcomeLine, type Outcome } from "@pe/ui/write";

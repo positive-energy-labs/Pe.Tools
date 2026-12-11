@@ -9,7 +9,7 @@ const unused = (): never => {
 import { expect, test } from "vite-plus/test";
 import type { CommandExecutor, RecordedOutcome } from "@pe/host-internal/command-executor";
 import { ductActionBody } from "../action-runtime.ts";
-import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 
 /*
  * Ruling D9 (2026-11-18; field map invariant 8): an apply stays in its route. Whatever the native owner

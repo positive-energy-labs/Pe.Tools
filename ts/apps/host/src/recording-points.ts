@@ -6,12 +6,12 @@ import {
   type RecordingPoint,
   type RecordingPointId,
   type RecordingConsumer,
-} from "@pe/agent-contracts";
-import { sameOpenFence } from "@pe/agent-contracts/target";
+} from "@pe/host-contracts/agent";
+import { sameOpenFence } from "@pe/host-contracts/agent/target";
 import {
   documentKeySchema,
   type DocumentKey,
-} from "../../../packages/agent-contracts/src/subject-ref.ts";
+} from "../../../packages/host-contracts/src/agent/subject-ref.ts";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import { hostSessionScopeSchema } from "@pe/host-contracts/operation-types";
 import { defaultReadSetLimits, readSetRecords, HostInputReadSets } from "./input-occurrence.ts";

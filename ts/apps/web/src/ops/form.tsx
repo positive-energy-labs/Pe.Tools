@@ -4,7 +4,7 @@
  * target document answers. The editor refuses nothing: `requestOf` is the only parser.
  */
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { DocumentKey, ExecutionTarget } from "@pe/agent-contracts";
+import type { DocumentKey, ExecutionTarget } from "@pe/host-contracts/agent";
 
 import { JsonEditor, problemsOf, type Problem } from "@pe/ui/editor";
 import { useHint } from "@pe/ui/overlay";

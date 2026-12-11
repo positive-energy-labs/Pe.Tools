@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { defaultCapabilityIcon } from "@pe/agent-contracts";
+import { defaultCapabilityIcon } from "@pe/host-contracts/agent";
 import {
   packageDiskFiles,
   packageDiskSignatures,

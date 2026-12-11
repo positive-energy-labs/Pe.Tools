@@ -5,14 +5,20 @@ import {
   type FamilyCellState,
   type FamilyCellValue,
   type MeasuredDisplayUnit,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { List, useCollection } from "@pe/ui/list";
 import { Cell, type Outcome } from "@pe/ui/write";
 import type { MeasuredAnswer } from "#/host/measured-parse";
 import type { Refusal } from "#/route/refusal";
 
-import type { TypeRow, ParamColumn } from "../../../../packages/agent-contracts/src/families-read";
-export type { TypeRow, ParamColumn } from "../../../../packages/agent-contracts/src/families-read";
+import type {
+  TypeRow,
+  ParamColumn,
+} from "../../../../packages/host-contracts/src/agent/families-read";
+export type {
+  TypeRow,
+  ParamColumn,
+} from "../../../../packages/host-contracts/src/agent/families-read";
 
 export type ProposeFamilyCell = (
   address: FamilyCellAddress,

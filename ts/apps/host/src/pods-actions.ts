@@ -8,7 +8,7 @@ import {
   type Consumed as Dependency,
   type PodMember,
   type ScheduleMemberReceipt,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
 import { commands } from "@pe/mcps/product-actions";
 import type { RevitBridge } from "@pe/host-internal/bridge";

@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { X } from "lucide-react";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { Menu, useCollection, type Node } from "@pe/ui/list";
 import { Key } from "@pe/ui/teach";
 import { Button } from "@pe/ui/write";

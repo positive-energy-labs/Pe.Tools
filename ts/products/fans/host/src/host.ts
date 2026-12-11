@@ -1,4 +1,4 @@
-import { native } from "@pe/agent-contracts/handle";
+import { native } from "@pe/host-contracts/agent/handle";
 import * as contracts from "@pe/fans-contract/contract";
 import { body } from "@pe/host-internal/read-graph";
 import {
@@ -9,7 +9,7 @@ import {
   openFanCalcSchema,
 } from "@pe/fans-contract/fans-read";
 import { ductsDesign, stagedDucts } from "@pe/duct-systems-contract/ducts";
-import { subjectCode, subjectOf } from "@pe/agent-contracts";
+import { subjectCode, subjectOf } from "@pe/host-contracts/agent";
 import { calcSnapshot } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mergeSnapshots } from "@pe/ducts-domain/system-reads";
 import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";

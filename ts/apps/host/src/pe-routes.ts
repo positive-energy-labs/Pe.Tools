@@ -1,4 +1,4 @@
-import type { NavigationReceipt, RouteFacing } from "@pe/agent-contracts";
+import type { NavigationReceipt, RouteFacing } from "@pe/host-contracts/agent";
 import {
   appRouteByKey,
   appRouteMount,
@@ -31,8 +31,8 @@ import {
   type TurnElementNamesObservation,
   type TurnElementNamesRequest,
   type WorkKey,
-} from "@pe/agent-contracts";
-import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
+} from "@pe/host-contracts/agent";
+import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
 import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
 import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
@@ -65,7 +65,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
+import type { ShellDomain } from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import type { ActionJournal } from "./action-journal.ts";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { alignBootstrap } from "./bootstrap.ts";

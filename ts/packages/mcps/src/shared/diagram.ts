@@ -1,8 +1,8 @@
 import { createTool } from "./tool.ts";
-import { DIAGRAM_TOOL_ID, diagramSpecSchema } from "@pe/agent-contracts";
+import { DIAGRAM_TOOL_ID, diagramSpecSchema } from "@pe/host-contracts/agent";
 
 /**
- * DRAW: the chat renders the call's own args under the call (`toMermaid` in agent-contracts), so
+ * DRAW: the chat renders the call's own args under the call (`toMermaid` in host-contracts/agent), so
  * the tool only validates. An invalid spec never reaches `execute`: Mastra's input validation
  * returns every issue as `path: message` to the model (agent ledger, 2026-09-16).
  */

@@ -1,5 +1,5 @@
-import type { Many } from "@pe/agent-contracts";
-import { subjectCode, subjectOf, type SubjectRefCode } from "@pe/agent-contracts/subject-ref";
+import type { Many } from "@pe/host-contracts/agent";
+import { subjectCode, subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import { elementIndex } from "@pe/web-kernel/element-index";
 import { openSet } from "@pe/web-kernel/shell/subject-set";
 import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";

@@ -3,7 +3,7 @@ import {
   documentKeySchema,
   type Machine,
   type MachineSession,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { DocumentInfo, SessionShape } from "@pe/host-contracts/pe-revit-contract";
 import type { ResourceObserver } from "../src/resource-adapters.ts";
 import { expect, test } from "vite-plus/test";

@@ -5,14 +5,14 @@ import { readSubject } from "@pe/host-internal/sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { bindWork, familiesRouteState, workKey } from "@pe/agent-contracts";
+import { bindWork, familiesRouteState, workKey } from "@pe/host-contracts/agent";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { fansRouteState } from "@pe/fans-contract/fans";
 import {
   decode,
   subjectCode,
   uniqueIdSchema,
-} from "../../../packages/agent-contracts/src/subject-ref.ts";
+} from "../../../packages/host-contracts/src/agent/subject-ref.ts";
 
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { actAs, human } from "./callers.ts";

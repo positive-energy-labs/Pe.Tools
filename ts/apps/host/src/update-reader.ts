@@ -6,7 +6,7 @@ import {
   type UpdateLifecycle,
   type UpdateProgress,
   type UpdateSource,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   createStateCache,
   stateMarker,

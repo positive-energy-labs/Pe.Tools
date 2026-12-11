@@ -11,7 +11,7 @@ import {
   type DocumentKey,
   type DocumentActTarget,
   type ScheduleReadKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   type RevitDetailSchedules,
   type RevitCatalogSchedules,

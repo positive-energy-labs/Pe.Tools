@@ -1,4 +1,8 @@
-import { nativeReceiptResponseSchema, observedSchema, touchedSchema } from "@pe/agent-contracts";
+import {
+  nativeReceiptResponseSchema,
+  observedSchema,
+  touchedSchema,
+} from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
   BridgeWireRoutes,

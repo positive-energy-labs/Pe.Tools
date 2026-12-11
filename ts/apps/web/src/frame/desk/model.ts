@@ -5,7 +5,7 @@ import {
   type MachineSession,
   placeSearch,
   type Place,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { registeredPlace } from "#/shell/places";
 import { useEnvironmentReading } from "#/host/environment-state";
@@ -15,7 +15,7 @@ import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
 import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
 import { useMachine } from "#/machine/use-machine";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { useShellLine, type ShellLine } from "../line-scope";
 import { stagesOf } from "#/shell/places";
 

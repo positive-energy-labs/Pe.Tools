@@ -4,8 +4,12 @@ import type {
   DuctsCalcResponse,
   FittingPricing,
 } from "@pe/fans-contract/calc-read";
-import type { Immutable } from "@pe/agent-contracts";
-import { subjectCode, uniqueIdSchema, type SubjectRefCode } from "@pe/agent-contracts/subject-ref";
+import type { Immutable } from "@pe/host-contracts/agent";
+import {
+  subjectCode,
+  uniqueIdSchema,
+  type SubjectRefCode,
+} from "@pe/host-contracts/agent/subject-ref";
 
 export type FanPort = DuctsRosterResponse["rows"][number];
 

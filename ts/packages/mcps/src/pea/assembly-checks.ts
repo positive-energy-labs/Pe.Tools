@@ -1,4 +1,4 @@
-import type { LocalOperation, ProductDeclaration } from "@pe/agent-contracts/product";
+import type { LocalOperation, ProductDeclaration } from "@pe/host-contracts/agent/product";
 import type { HostLocalCatalogEntry } from "@pe/host-contracts/operation-types";
 
 /** The catalog rows of one product's local operations: each declaration is its own row. */

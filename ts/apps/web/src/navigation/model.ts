@@ -2,8 +2,8 @@ import {
   appRouteByPath,
   routePath as builtinRoutePath,
   type SurfaceShell,
-} from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+} from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { TOOLS } from "./catalogue";
 
 const byKey = new Map<string, (typeof routeManifest)[number]>(

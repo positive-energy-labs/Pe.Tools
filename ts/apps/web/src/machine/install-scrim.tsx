@@ -6,7 +6,7 @@ import {
   type Machine,
   type Reading,
   type UpdateResult,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 import { Dialog } from "@pe/ui/overlay";
 import { Button, OutcomeLine } from "@pe/ui/write";

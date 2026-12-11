@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
-import { renderRoutesCs, ROUTES_CS } from "../scripts/route-links-cs.ts";
+import { renderRoutesCs, ROUTES_CS } from "../../scripts/route-links-cs.ts";
 import { routeDirectory } from "./route-directory.ts";
 
 describe("the C# route table", () => {

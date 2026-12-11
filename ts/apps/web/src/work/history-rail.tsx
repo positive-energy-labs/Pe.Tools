@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
-import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-contracts";
+import { historyListSchema, type DocumentKey, type Reading } from "@pe/host-contracts/agent";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Chip, Empty } from "@pe/ui/write";

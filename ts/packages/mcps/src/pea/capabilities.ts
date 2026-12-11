@@ -6,7 +6,7 @@ import {
   type CapabilitySourceStatus,
   type DocumentKey,
   type Machine,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isDeepStrictEqual } from "node:util";
 import { podCapabilities } from "./capability-projections.ts";

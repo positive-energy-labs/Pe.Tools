@@ -8,13 +8,13 @@ import {
   persistedReceiptSchema,
   workKey,
   type FeedFact,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { tools } from "@pe/mcps/product-actions";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { feedResponse, publishFeedSources } from "../src/feed.ts";
 import { raiseFactFloor } from "../src/host-facts.ts";

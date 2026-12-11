@@ -1,5 +1,5 @@
 import { icons } from "lucide-react";
-import { ROUTE_DIRECTORY } from "@pe/agent-contracts";
+import { ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 
 // ponytail: the whole icon set ships so a route names any Lucide icon; codegen:routes refuses an
 // unknown name. kaitpw 2026-11-10: accepted, a local app served from localhost (+635 KiB gzip, first

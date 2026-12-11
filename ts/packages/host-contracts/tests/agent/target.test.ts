@@ -1,5 +1,5 @@
 ﻿import { expect, it } from "vite-plus/test";
-import { address, here, superseded } from "../src/reading.ts";
+import { address, here, superseded } from "../../src/agent/reading.ts";
 import {
   callTargetSchema,
   executionTargetSchema,
@@ -8,8 +8,8 @@ import {
   resolveDocumentAct,
   targetInventorySchema,
   type DocumentRequest,
-} from "../src/target.ts";
-import { documentActTargetSchema } from "../src/document-key.ts";
+} from "../../src/agent/target.ts";
+import { documentActTargetSchema } from "../../src/agent/document-key.ts";
 import { fixtureDocumentKey, fixtureFence } from "./document-fixture.ts";
 
 const project = {

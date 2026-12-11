@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { ductsNetwork, ductsPricing, ductsRoster } from "../host.ts";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";

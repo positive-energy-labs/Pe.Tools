@@ -69,8 +69,23 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "import-boundaries",
   ],
   "lower-pkg-imports-runtime": [
-    "packages/agent-contracts/src/bad-rt.ts",
+    "packages/host-contracts/src/agent/bad-rt.ts",
     `import { x } from "@pe/runtime/basis";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "host-contracts-root-imports-agent-relative": [
+    "packages/host-contracts/src/bad-agent-ref.ts",
+    `import { x } from "./agent/pe-api";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "host-contracts-root-imports-agent-package": [
+    "packages/host-contracts/src/bad-agent-import.ts",
+    `import { x } from "@pe/host-contracts/agent";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "host-contracts-root-imports-agent-subpath": [
+    "packages/host-contracts/src/bad-agent-subpath.ts",
+    `import { x } from "@pe/host-contracts/agent/pe-api";\nexport { x };\n`,
     "import-boundaries",
   ],
   "host-imports-mcp-invocation-context": [
@@ -159,7 +174,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "domain-invariants",
   ],
   "action-receipt-key": [
-    "packages/agent-contracts/src/action-receipts.ts",
+    "packages/host-contracts/src/agent/action-receipts.ts",
     `export const k = "ducts.snapshot.walk";\n`,
     "domain-invariants",
   ],

@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import type { Machine } from "@pe/agent-contracts";
+import type { Machine } from "@pe/host-contracts/agent";
 import type { ClockStamp } from "@pe/runtime";
 import type { HostBridgeEvent } from "@pe/host-internal/bridge";
 import { HomeFiles } from "@pe/host-internal/home-files";

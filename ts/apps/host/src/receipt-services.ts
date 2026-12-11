@@ -4,7 +4,7 @@ import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Clock, Context, Effect, FiberMap, Layer, Option } from "effect";
 import { NodeFileSystem, NodeHttpClient, NodePath } from "@effect/platform-node";
 import type { HttpClient } from "effect/http";
-import { receiptStampSchema, type ReceiptStamp } from "@pe/agent-contracts";
+import { receiptStampSchema, type ReceiptStamp } from "@pe/host-contracts/agent";
 import { ActionJournal, type FiberOwner } from "./action-journal.ts";
 import { type AttemptHost } from "@pe/host-internal/action-execution";
 import { HostFacts } from "./host-facts.ts";

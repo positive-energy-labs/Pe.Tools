@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction";
+import { redactDiagnosticLines } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";

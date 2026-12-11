@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { address } from "@pe/agent-contracts";
+import { address } from "@pe/host-contracts/agent";
 import { projectTakeoffSnapshot } from "./takeoff-ops.ts";
 
 const rawSnapshot = {

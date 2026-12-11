@@ -6,7 +6,7 @@ import {
   routeOf,
   type AdmittedRoutes,
   type Place,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { isDeepStrictEqual } from "node:util";
 import {
   read,

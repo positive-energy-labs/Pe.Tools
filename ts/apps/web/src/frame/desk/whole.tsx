@@ -1,7 +1,7 @@
 import { useAddressVisit } from "#/route/url";
 import { useEffect, useRef, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
-import { linkDocument, type MachineSession } from "@pe/agent-contracts";
+import { linkDocument, type MachineSession } from "@pe/host-contracts/agent";
 import { Scroll } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";
