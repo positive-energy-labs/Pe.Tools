@@ -6,14 +6,14 @@ The selected Foldout manual uses one `HelpWorld` for public loading and mounted 
 
 | Authority | Before loading | Mounted workspace |
 | --- | --- | --- |
-| [DUCTS_LAYOUT](../../../ts/apps/web/src/ducts/proto/e/teaching.ts) | `declaredTeaching` projects all seven panes, nested splits and reference geometry | [TeachingLayoutView](../../../ts/packages/kit/src/components/lang/teaching-layout.tsx) creates every structural Pane and PaneSplit; [EScreen](../../../ts/apps/web/src/ducts/proto/e/screen.tsx) supplies leaf content and furniture |
-| [PaneSplit](../../../ts/packages/kit/src/components/lang/pane-resize.tsx) | No current fold is asserted | Existing split machine owns sizing and folding; Tutorial observes resolved rails and geometry |
-| [Teaching registry](../../../ts/packages/kit/src/components/lang/use-teach.ts) | Descriptions passed directly, never fake registrations | Scoped inventory joins visible controls and measurements; hidden controls retain explicit described fallback |
-| [teachingTitle](../../../ts/packages/kit/src/components/lang/teach-measure.ts) | Declared label | Mounted header with separated breadcrumbs; list accessible name then declaration are fallbacks |
-| [STAGE_ACTIONS](../../../ts/apps/web/src/scene/stage-teaching.ts), [list actions/search](../../../ts/packages/kit/src/components/lang/list-teaching.ts), [picture declarations](../../../ts/apps/web/src/ducts/proto/e/teaching.ts) | Shared control descriptions without runtime flags | Actual controls consume those declarations and publish current facts |
+| [DUCTS_LAYOUT](../../../ts/apps/web/src/ducts/proto/e/teaching.ts) | `declaredTeaching` projects all seven panes, nested splits and reference geometry | `@pe/ui` [Pane](../../../ts/packages/ui/src/pane/pane.tsx) and [Split](../../../ts/packages/ui/src/pane/split.tsx) create structural panes and splits; [EScreen](../../../ts/apps/web/src/ducts/proto/e/screen.tsx) supplies leaf content and furniture |
+| [Split](../../../ts/packages/ui/src/pane/split.tsx) | No current fold is asserted | `@pe/ui` split machine owns sizing and folding; Tutorial observes resolved rails and geometry |
+| [Tutorial / teach](../../../ts/packages/ui/src/teach/tutorial.tsx) | Descriptions passed directly, never fake registrations | Scoped inventory joins visible controls and measurements; hidden controls retain explicit described fallback |
+| [Tutorial measurement](../../../ts/packages/ui/src/teach/tutorial.tsx) | Declared label | Mounted header with separated breadcrumbs; list accessible name then declaration are fallbacks |
+| [STAGE_ACTIONS](../../../ts/apps/web/src/scene/stage-teaching.ts), `@pe/ui` [list](../../../ts/packages/ui/src/list/list.tsx), [picture declarations](../../../ts/apps/web/src/ducts/proto/e/teaching.ts) | Shared control descriptions without runtime flags | Actual controls consume those declarations and publish current facts |
 | [SHELL_REGIONS](../../../ts/apps/web/src/route/teaching.ts) | Generic public map in the static SPA index | Hydration selects route declarations, then mounted measurements replace reference geometry |
 
-[HelpWorld](../../../ts/apps/web/src/route/help.tsx) renders [PageMap](../../../ts/packages/kit/src/components/lang/page-map.tsx), the full pane index, shared controls and selected details. Guide selection never operates the workspace.
+[HelpWorld](../../../ts/apps/web/src/route/help.tsx) renders `@pe/ui` [Tutorial](../../../ts/packages/ui/src/teach/tutorial.tsx), the full pane index, shared controls and selected details. Guide selection never operates the workspace.
 
 The composition includes Systems, System tree, Inputs, All-systems rules, This system's rules, Picture and Rulings. Both sidebar choices share actual selection state. Availability is separate from visibility. Folded descendants remain inspectable and point to one covering rail. Reopening an ancestor preserves a descendant's own fold state.
 

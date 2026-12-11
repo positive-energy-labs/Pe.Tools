@@ -1,6 +1,6 @@
 # @pe/ui
 
-The UI base, built clean-room from behavior specs. It replaced the retired kit, deleted at `ub-delete-kit` (2026-12-09).
+The UI base, built clean-room from behavior specs. It replaced the retired `@pe/kit`, deleted in `w1-ui-base-onto-main` (`b23411211`, 2026-12-11).
 
 ## Rules
 
@@ -22,4 +22,4 @@ The UI base, built clean-room from behavior specs. It replaced the retired kit, 
 | `teach/`   | attention ring, key hints, tutorial (`Alt+/`)                                                                 |
 | `editor/`  | CodeMirror 6 JSON editor with C#-owned schema, read-only `Code`                                               |
 
-Cross-family rulings: `COHESION.md`. The effort map was swept into `docs/features/design-system/LEDGER.md` when kit was deleted (Git: `a36b260c0:docs/features/design-system/MAP.md`). Decision: ADR 0069. Precedent and budgets: `.artifacts/handoffs/ui-cleanroom-20261209/PRECEDENT.md` (disposable; the MAP carries what survives).
+Cross-family rulings: `COHESION.md`. Durable decisions live in `docs/features/design-system/LEDGER.md` and the active effort map in `docs/features/design-system/MAP.md`. Decision: [ADR 0070](../../../docs/adr/0070-hybrid-tactile-ui-base.md) (superseding ADR 0069).

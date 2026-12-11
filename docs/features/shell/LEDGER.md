@@ -18,7 +18,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 - 2026-11-22, kaitpw accepted three rulings from the shell-architecture counsel ("yeah all 3 sound good to me"). Evidence: `.artifacts/runs/shell-muse/SYNTHESIS.md` and `.artifacts/runs/shell-f6/cold/REVIEW.md`, both in this worktree.
   - **Ruling 1, the F6 cross-reading rule.**
-    - Every host reading carries its own Basis plus the full per-domain Basis vector, minted from one host snapshot. A new incarnation or epoch opens with a full cut.
+    - Every host reading carries a single `ShellBasis` (`(incarnation, epoch, seq)` — `rev` in schema) stamped per domain in `cut[d].basis`, minted from one host snapshot (amended by `w1-host-floor`, which removed the redundant per-domain `vector` from each frame). A new incarnation or epoch opens with a full cut.
     - The browser displays only closed cuts. It displays the newest closed cut among the buffered readings, because closure over only the latest reading per domain starves under churn (`cold/churn/Churn.tla`).
     - When newer readings are not closed, the browser keeps the last closed cut and marks it stale.
     - An act carries the Basis of each domain it read. The host refuses the act if any of those Bases moved.
