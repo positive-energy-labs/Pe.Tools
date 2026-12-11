@@ -13,12 +13,14 @@ import {
   type podsRosterValue,
   type podsValue,
 } from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
 import type { Closer } from "@pe/host-contracts/agent/slots";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Cell, Empty } from "@pe/ui/write";
 import { podDiagnostic } from "#/route/readable-refusal";
 import { cellProps } from "#/work/cell-handle";
-import { FileEditor } from "#/work/file-editor";
+import { FileEditor, basisDoor } from "#/work/file-editor";
+import { useCommand } from "#/work/use-command";
 import type { WorkSurface } from "#/work/work-route";
 import { PodActionsPanel } from "./actions-panel";
 import { memberSheet } from "./fields";
@@ -126,6 +128,7 @@ export function MemberBody({
   const { document, target, page } = s.place;
   const [typedOnly, setTypedOnly] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
+  const cmd = useCommand();
   const saved = read?.member;
   const { empty, cells, note, refusal } = memberSheet(read, work.doc);
   const typed = cells.filter((cell) => cell.staged);
@@ -171,6 +174,14 @@ export function MemberBody({
           work={work}
           saved={{ text: saved.content, sha256: saved.sha256 }}
           refusal={readOnly}
+          adoptBasis={basisDoor(
+            (input) =>
+              cmd.run(handle("settings.observe"), target ?? { kind: "host" }, {
+                ...input,
+                member: saved.member,
+              }),
+            work,
+          )}
           onOutcome={onWorkOutcome}
         />
       ) : empty ? (

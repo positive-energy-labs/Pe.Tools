@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { z } from "zod";
 import {
   settingsCandidate,
   workKey,
   type Author,
-  type FileWorkDocument,
+  type settingsRouteState,
   type RouteStatePatch,
 } from "@pe/host-contracts/agent";
 import { JsonEditor, problemsOf } from "@pe/ui/editor";
 import { ArtifactFrame } from "@pe/ui/pane";
 import { Button, Chip, OutcomeLine } from "@pe/ui/write";
+import { said } from "./command-button";
+import type { CommandOutcome } from "./use-command";
 import type { WorkDoor, WorkOutcome } from "./use-work";
 
 /** A home file as its route last read it. `sha256` null: the home holds no such file yet. */
@@ -19,18 +22,38 @@ export interface SavedFile {
 
 /** A file's Work as the editor reads it: the `{ basis, fields }` document and its write door. */
 export type FileWork = Pick<WorkDoor, "key" | "apply"> & {
-  readonly doc: FileWorkDocument | undefined;
+  readonly doc: FileDoc | undefined;
 };
+/** Any file Work's document: a settings tier file's basis may record an absent file (`sha256` null). */
+type FileDoc = z.output<typeof settingsRouteState.schema>;
+
+/**
+ * A route's basis-adopting host command (`settings.adopt`, `settings.observe`) as `FileEditor`'s
+ * `adoptBasis` door: it pins the adoption to the hash the person was shown and answers the refusal.
+ */
+export const basisDoor =
+  (
+    run: (input: Record<string, unknown>) => Promise<CommandOutcome>,
+    { key, revision }: Pick<WorkDoor, "key" | "revision">,
+  ) =>
+  async (sha256: string | null): Promise<string | null> => {
+    if (!key || revision === undefined) return "Reading Work…";
+    const outcome = await run({ ...(sha256 && { sha256 }), work: { key, revision } });
+    return outcome.kind === "done" ? null : (said(outcome)?.text ?? "This tab stopped waiting");
+  };
 
 /**
  * What a file's Work stages over its saved bytes: the candidate text an Apply would land, who
  * staged it, and the hash that Apply must expect. Edits keep the basis they were staged on, so a
- * file that moved since then is `drift`, never a silent rebase.
+ * file that moved since then is `drift`, never a silent rebase; `blocked` says why the staged edits
+ * cannot land (drift, or edits staged with no recorded basis).
  */
-export function fileStage(doc: FileWorkDocument | undefined, saved: SavedFile | null) {
+export function fileStage(doc: FileDoc | undefined, saved: SavedFile | null) {
   const fields = doc?.fields ?? {};
   const staged = Object.entries(fields).filter(([, cell]) => cell.edit);
-  const base = doc?.basis?.rawContent ?? saved?.text ?? "";
+  const basis = doc?.basis;
+  const base = basis?.rawContent ?? saved?.text ?? "";
+  const drift = Boolean(staged.length && basis && saved && basis.sha256 !== saved.sha256);
   let text = base;
   let error: string | null = null;
   try {
@@ -45,15 +68,24 @@ export function fileStage(doc: FileWorkDocument | undefined, saved: SavedFile | 
     authors: [
       ...new Set(staged.flatMap(([, cell]): Author[] => (cell.edit ? [cell.edit.by] : []))),
     ],
-    drift: Boolean(doc?.basis && saved && doc.basis.sha256 !== saved.sha256),
-    expectedSha256: doc?.basis?.sha256 ?? saved?.sha256 ?? null,
+    drift,
+    blocked: !staged.length
+      ? null
+      : !basis
+        ? "These edits were staged before the saved file was recorded; discard them and stage again"
+        : drift
+          ? "The file changed on disk after these edits were staged; discard them and stage again"
+          : null,
+    expectedSha256: basis ? basis.sha256 : (saved?.sha256 ?? null),
   };
 }
 
 /**
  * The one editor of a home file's JSON, over its file-scoped Work (`file:<home>/<path>`). Typing is
  * local until Stage puts the whole text in the Work as the root edit, where Pea and the Timeline
- * see it; Discard drops the typing, or with none, every staged edit. Landing the candidate on disk
+ * see it; Discard drops the typing, or with none, every staged edit. Stage never puts an edit in a
+ * Work that holds no current basis: with none recorded, or a stale one under no edits, it adopts the
+ * saved bytes first and stages once the Work shows them. Landing the candidate on disk
  * is the route's band verb (`fileStage` gives it the text and the expected hash), and undo is the
  * route's Timeline.
  */
@@ -63,6 +95,11 @@ export function FileEditor(p: {
   readonly saved: SavedFile | null;
   /** Why this view stages nothing: a recorded snapshot, or a home that was not found. */
   readonly refusal?: string | null;
+  /**
+   * Record the saved file (at the hash this view was shown) as the Work's basis. Answers why the
+   * host refused, or null once it is recorded.
+   */
+  readonly adoptBasis: (sha256: string | null) => Promise<string | null>;
   readonly onOutcome?: (outcome: WorkOutcome) => void;
 }) {
   const address = p.work.key ? workKey(p.work.key) : "";
@@ -79,6 +116,28 @@ export function FileEditor(p: {
     path: ["fields", pointer, "edit"],
     value,
   });
+  const basis = p.work.doc?.basis;
+  const stageTyping = (text: string) => send([edit("", { value: text })], `Edit ${p.label}`);
+  // An adoption this editor asked for; `prior` is the basis hash it replaces (undefined: none).
+  const [adopting, setAdopting] = useState<{
+    address: string;
+    prior: string | null | undefined;
+  } | null>(null);
+  const recorded = adopting?.address === address && basis && basis.sha256 !== adopting.prior;
+  useEffect(() => {
+    if (!recorded) return;
+    setAdopting(null);
+    if (draft !== null) void stageTyping(draft);
+  });
+  const stageOnBasis = async (text: string) => {
+    if (basis && (stage.staged.length || basis.sha256 === p.saved?.sha256))
+      return stageTyping(text);
+    setAdopting({ address, prior: basis?.sha256 });
+    const refusal = await p.adoptBasis(p.saved?.sha256 ?? null);
+    if (!refusal) return;
+    setAdopting(null);
+    p.onOutcome?.({ ok: false, stale: false, error: refusal });
+  };
 
   return (
     <ArtifactFrame
@@ -96,9 +155,10 @@ export function FileEditor(p: {
             label={`Stage ${p.label}`}
             refusal={
               closed ??
+              (adopting ? "Recording the saved file…" : null) ??
               (draft === null ? "No typing to stage" : (problemsOf(draft)[0]?.message ?? null))
             }
-            onPress={() => void send([edit("", { value: draft })], `Edit ${p.label}`)}
+            onPress={() => draft !== null && void stageOnBasis(draft)}
           >
             Stage
           </Button>
@@ -114,7 +174,7 @@ export function FileEditor(p: {
                     stage.staged.map((pointer) => edit(pointer, null)),
                     `Discard staged ${p.label}`,
                   )
-                : setTyped(null)
+                : (setTyped(null), setAdopting(null))
             }
           >
             Discard
@@ -122,9 +182,7 @@ export function FileEditor(p: {
         </>
       }
     >
-      {stage.drift && (
-        <OutcomeLine kind="refused" text="The file changed on disk after these edits were staged" />
-      )}
+      {stage.blocked && <OutcomeLine kind="refused" text={stage.blocked} />}
       {stage.error && <OutcomeLine kind="error" text={stage.error} />}
       <JsonEditor
         value={draft ?? stage.text}
