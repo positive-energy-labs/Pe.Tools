@@ -1,22 +1,30 @@
+/**
+ * The one 3D renderer mount in the web app. Owns WebGL renderer lifecycle, async worker
+ * preparation/staging, live orbit/pointer/wheel bindings, and prop synchronization.
+ */
 import { viewportCodec } from "@pe/agent-contracts";
 import { useWork } from "@pe/ui/pane";
-/**
- * The one 3D renderer in the web app. The route's viewport (a Page key of kind `orbit`) owns the
- * committed pose. The shared LiveOrbit owns motion from either canvas or globe until release.
- * Exception to publishing every visible change through Page: live camera subscribers update
- * directly. Per-move Page writes rerun route and domain work; the Chadds orbit probe measured 918 ms submission gaps that way. The final pose
- * is published to the Page.
- *
- * The canvas names the Revit element under the pointer in `data-revit-ids`, so the app-root
- * element menu answers right-click and BX here like on any row. Double-click is the caller's (frame).
- * Pointer scheme: `gestures.ts`. Named
- * moves (fit, looks) belong to the caller's pane strip and the orbit minimap, not this canvas.
- * `onProject` hands DOM drawn over the canvas the camera of each frame that moved.
- *
- * `plane` shows one axis orthographically over the same scene (pan and zoom only); `viewport` is
- * then the 3D pose kept under it, which the shown axis's thumbnail draws. `thumbs` names 2D
- * canvases this canvas paints each axis into.
- */
+import { revitTarget } from "@pe/web-kernel/revit/element-target";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
+import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
+import { RevitTarget, useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { LOOK } from "@pe/web-kernel/scene/grounds";
+import { fitDistance, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
+import { samePlane, type PlaneAxis, type PlaneViewport } from "@pe/web-kernel/scene/plane";
+import type { Project, Ray, Size } from "@pe/web-kernel/scene/projection";
+import {
+  SceneMeshes,
+  type Bounds,
+  type ClipVolume,
+  type ColourMode,
+  type ContextMode,
+  type IssueTarget,
+  type Kinds,
+  type Layer3D,
+  type PaintOf,
+  type Pick,
+} from "@pe/web-kernel/scene/types";
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
   useEffect,
   useLayoutEffect,
@@ -26,59 +34,33 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useElementAttention } from "@pe/web-kernel/scene/attention";
-import { RevitTarget, useNativeObservation } from "@pe/web-kernel/revit/observation";
-import type { LiveOrbit } from "#/scene/live-orbit";
-import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
-import { LOOK } from "@pe/web-kernel/scene/grounds";
+import { browserAddress } from "#/route/url";
+import type { LiveOrbit, OrbitGesture } from "./live-orbit";
+import { isClick, pickAt } from "./picking";
+import { prepareScene } from "./preparation";
 import { presetLook, type ScenePreset } from "./presets";
-import { type OrbitViewport } from "@pe/web-kernel/scene/orbit";
-import { samePlane, type PlaneAxis, type PlaneViewport } from "@pe/web-kernel/scene/plane";
-import type { Project, Ray, Size } from "@pe/web-kernel/scene/projection";
-import { type ClipVolume, type ColourMode, type ContextMode } from "@pe/web-kernel/scene/types";
-import { type SceneRenderer } from "./renderer";
-import type { SceneMeshes } from "@pe/web-kernel/scene/types";
-import { mountViewport, ATTRS } from "./scene-viewport";
-import { SceneController } from "./scene-controller";
-import { scenePlan } from "./scene-plan";
-import type {
-  Bounds,
-  IssueTarget,
-  Kinds,
-  Layer3D,
-  PaintOf,
-  Pick,
-} from "@pe/web-kernel/scene/types";
+import { createRenderer, type SceneRenderer } from "./renderer";
+import { sceneCache, type ResourceHandle } from "./scene-cache";
+import { samePlan, scenePlan, type ScenePlan } from "./scene-plan";
+import { sceneTarget } from "./scene-target";
 
 export type Scene3DProps = {
-  /** Fixed picture state; null explicitly shares a parent readout in an inset. */
   readout: ReactNode;
   meshes: SceneMeshes | null;
-  /** Same immutable focus owner across optional context captures; stages first on scope changes. */
   focusMeshes?: SceneMeshes | null;
-  /** Shared live camera; Page is only its committed snapshot. */
   orbit: LiveOrbit;
-  /** Selection's orbit centre, independent of the camera's look target. */
   orbitPivot?: readonly number[] | null;
-  /** Stable picture including the DOM annotations above the canvas. */
   wheelHost?: HTMLElement | null;
-  /** An axis drawn orthographically instead of the orbit; null or absent = the orbit. */
   plane?: { axis: PlaneAxis; viewport: PlaneViewport } | null;
   onPlane?: (next: PlaneViewport) => void;
-  /** 2D canvases each axis thumbnail is painted into (at that axis's fit). */
   thumbs?: Partial<Record<PlaneAxis, HTMLCanvasElement | null>>;
   selected?: ReadonlySet<string>;
-  /** Tinted, weaker than selected: what a hovered row elsewhere on the page stands for. */
   lit?: ReadonlySet<string>;
   hidden?: ReadonlySet<string>;
   isolated?: ReadonlySet<string> | null;
-  /** Subject, stub or context per instance, and its colour key; absent: focus is the subject. */
   paintOf?: PaintOf;
-  /** The four dials. Reach is `contextRadiusFt` (ft); Context is off, lines or glass (default
-   * glass); Colour is firm (the `kinds` hues) or mono; X-ray is the held `x` key, below. */
   contextMode?: ContextMode;
   colour?: ColourMode;
-  /** Kind to hue (#rrggbb), the only per-domain colour input; `unknown` is the fallback. */
   kinds?: Kinds;
   preset?: ScenePreset;
   layers?: readonly Layer3D[];
@@ -86,27 +68,37 @@ export type Scene3DProps = {
   focusedIssue?: string | null;
   onIssueHover?: (target: IssueTarget | null) => void;
   onIssuePick?: (target: IssueTarget, event: MouseEvent) => void;
-  /** A retained picture can still move while a replacement read withholds element actions. */
   pickingEnabled?: boolean;
   contextRadiusFt?: number;
-  /** A click (a press that stayed within 5 px); null when it met nothing. */
   onPick?: (pick: Pick | null, event: MouseEvent) => void;
-  /** A double-click: the element under it, or null on empty space. The caller frames it. */
   onDoubleClick?: (pick: Pick | null, event: MouseEvent) => void;
-  /** False for a hit the caller has cut away; picking and the element menu look past it. */
   clip?: (hit: Pick) => boolean;
-  /** Shared drawing/picking clip: polygons relative to bounds centre, section in world feet. */
   clipVolume?: ClipVolume | null;
-  /** After each rendered frame whose camera or size moved: world feet to canvas px. */
   onProject?: (project: Project, size: Size, ray: Ray, moving: boolean) => void;
-  /** Filled with a take of the next drawn frame as PNG (WebGL picture only); null unmounted. */
   still?: { current: (() => Promise<Blob>) | null };
   className?: string;
   children?: ReactNode;
 };
 
+const ATTRS = Object.keys(revitTarget([0], [{ elementId: 0 }])) as (keyof ReturnType<
+  typeof revitTarget
+>)[];
 const NO_KINDS: Kinds = {};
-/** True while `key` is held and no text field has focus; released on blur so it cannot stick. */
+
+type SceneRequest = { focus: ScenePlan; context: ScenePlan; appearance?: PaintOf };
+type Display = { focus: SceneMeshes; plan: ScenePlan };
+type StageState =
+  | { state: "empty"; display: null }
+  | { state: "preparing"; display: Display | null; target: ScenePlan }
+  | { state: "displayed"; display: Display }
+  | { state: "failed"; display: Display | null; target: ScenePlan; error: string };
+const EMPTY: StageState = { state: "empty", display: null };
+
+const perfMark = (phase: string, instances: number) => {
+  if (browserHasDocument() && browserAddress().searchParams.has("scenePerf"))
+    performance.mark(`scene:${phase}`, { detail: { instances } });
+};
+
 function useHeldKey(key: string) {
   const [held, setHeld] = useState(false);
   useEffect(() => {
@@ -129,6 +121,23 @@ function useHeldKey(key: string) {
   return held;
 }
 
+function waitTwoFrames(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let frame = 0;
+    const cancelled = () => {
+      cancelAnimationFrame(frame);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", cancelled, { once: true });
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        signal.removeEventListener("abort", cancelled);
+        resolve();
+      });
+    });
+  });
+}
+
 export function Scene3D(props: Scene3DProps): ReactNode {
   const { hovered, onHover, lit: subjectLit, selected: subjectSelected } = useElementAttention();
   const lit = useMemo(
@@ -137,12 +146,11 @@ export function Scene3D(props: Scene3DProps): ReactNode {
         ...(props.lit ?? []),
         ...(props.meshes?.instances
           .filter(
-            (instance) =>
-              // A linked instance has no revitId: null === null lit every one at rest.
-              (hovered !== null && instance.revitId === hovered) ||
-              (instance.revitId !== null && subjectLit.has(instance.revitId)),
+            (i) =>
+              (hovered !== null && i.revitId === hovered) ||
+              (i.revitId !== null && subjectLit.has(i.revitId)),
           )
-          .map((instance) => instance.key) ?? []),
+          .map((i) => i.key) ?? []),
       ]),
     [props.lit, props.meshes, hovered, subjectLit],
   );
@@ -156,32 +164,13 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       ]),
     [props.selected, props.meshes, subjectSelected],
   );
+
   const host = useRef<HTMLDivElement>(null);
   const observation = useNativeObservation();
   const latest = useRef({ ...props, observation, onHover });
   latest.current = { ...props, observation, onHover };
   const core = useRef<SceneRenderer | null>(null);
   const viewBeforeRequest = useRef<OrbitViewport | null>(null);
-  const [controller] = useState(
-    () =>
-      new SceneController((focusChanged) => {
-        const r = core.current;
-        if (!r) return;
-        if (focusChanged && !gesturing.current) {
-          const pose = latest.current.orbit.read();
-          if (
-            pose &&
-            viewportCodec.encode(pose) !==
-              (viewBeforeRequest.current ? viewportCodec.encode(viewBeforeRequest.current) : null)
-          )
-            r.setViewport(pose);
-          else latest.current.orbit.restore(r.viewport());
-        }
-        r.setClip(latest.current.clipVolume, latest.current.meshes?.bounds);
-      }),
-  );
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.read, controller.read);
-  const commitVersion = snapshot.display;
   const previousView = useRef<{
     orbit: LiveOrbit;
     bounds: Bounds;
@@ -191,38 +180,368 @@ export function Scene3D(props: Scene3DProps): ReactNode {
   const publishedPlane = useRef<PlaneViewport | null>(null);
   const gesturing = useRef(false);
   const [failed, setFailed] = useState<{ meshes: SceneMeshes; message: string } | null>(null);
+  const [stageState, setStageState] = useState<StageState>(EMPTY);
+
+  // One async replacement owner per viewport.
+  const stager = useRef({
+    wanted: null as SceneRequest | null,
+    job: null as { plan: ScenePlan; focus: SceneMeshes; abort: AbortController } | null,
+    displayLease: undefined as ResourceHandle | undefined,
+    appearance: undefined as PaintOf | undefined,
+    state: EMPTY as StageState,
+  });
+
+  const publishStage = (next: StageState) => {
+    stager.current.state = next;
+    setStageState(next);
+  };
+
+  const advance = useRef<() => void>(() => {});
+  advance.current = () => {
+    const s = stager.current;
+    const renderer = core.current;
+    const req = s.wanted;
+    if (!renderer) return;
+    const cancel = () => {
+      const job = s.job;
+      s.job = null;
+      job?.abort.abort();
+    };
+    if (!req) {
+      cancel();
+      renderer.canvas.hidden = true;
+      renderer.clear();
+      s.displayLease?.release();
+      s.displayLease = undefined;
+      publishStage(EMPTY);
+      return;
+    }
+    renderer.canvas.hidden = false;
+    const display = s.state.display;
+    const focusChanged = display?.focus !== req.focus.meshes;
+    const plan = focusChanged ? req.focus : req.context;
+    if (display && samePlan(display.plan, plan)) {
+      cancel();
+      if (s.appearance !== req.appearance) {
+        renderer.setAppearance(display.plan, req.appearance);
+        s.appearance = req.appearance;
+      }
+      if (s.state.state !== "displayed") publishStage({ state: "displayed", display });
+      return;
+    }
+    if (s.job && samePlan(s.job.plan, plan)) return;
+    if (s.state.state === "failed" && samePlan(s.state.target, plan)) return;
+    cancel();
+    const job = { plan, focus: req.focus.meshes, abort: new AbortController() };
+    s.job = job;
+    publishStage({ state: "preparing", display, target: plan });
+    const preserve = !focusChanged;
+    void (async () => {
+      const signal = job.abort.signal;
+      let prepared: Awaited<ReturnType<typeof prepareScene>> | undefined;
+      let sourceLease: ResourceHandle | undefined = sceneCache.trackBuffers([
+        job.plan.meshes.positions.buffer,
+        job.focus.positions.buffer,
+      ]);
+      let edit: Awaited<ReturnType<SceneRenderer["stage"]>> | undefined;
+      try {
+        if (preserve) await waitTwoFrames(signal);
+        signal.throwIfAborted();
+        perfMark("prepare-start", job.plan.meshes.instances.length);
+        prepared = await prepareScene(job.plan, signal);
+        signal.throwIfAborted();
+        perfMark("prepare-ready", job.plan.meshes.instances.length);
+        edit = await renderer.stage(job.plan, prepared.geometry, signal, preserve);
+        signal.throwIfAborted();
+        edit.commit(s.wanted?.appearance);
+        s.appearance = s.wanted?.appearance;
+        s.displayLease?.release();
+        s.displayLease = sourceLease;
+        sourceLease = undefined;
+        s.job = null;
+        publishStage({ state: "displayed", display: { focus: job.focus, plan: job.plan } });
+        if (!preserve && !gesturing.current) {
+          const pose = latest.current.orbit.read();
+          if (
+            pose &&
+            viewportCodec.encode(pose) !==
+              (viewBeforeRequest.current ? viewportCodec.encode(viewBeforeRequest.current) : null)
+          )
+            renderer.setViewport(pose);
+          else latest.current.orbit.restore(renderer.viewport());
+        }
+        renderer.setClip(latest.current.clipVolume, latest.current.meshes?.bounds);
+        advance.current();
+      } catch (error) {
+        if (s.job !== job || signal.aborted) return;
+        s.job = null;
+        publishStage({
+          state: "failed",
+          display: s.state.display,
+          target: job.plan,
+          error: `Scene preparation failed: ${String(error)}`,
+        });
+      } finally {
+        edit?.release();
+        prepared?.release();
+        sourceLease?.release();
+      }
+    })();
+  };
+
   const meshes = props.meshes;
   const initialBounds = useRef<Bounds | null>(null);
   initialBounds.current ??= meshes?.bounds ?? null;
   const hasBounds = !!initialBounds.current;
   const currentFocus = props.focusMeshes ?? meshes;
-  const focusCurrent = snapshot.display?.focus === currentFocus;
+  const focusCurrent = stageState.display?.focus === currentFocus;
+  const commitVersion = stageState.display;
   const failure =
-    snapshot.state === "failed"
-      ? snapshot.error
+    stageState.state === "failed"
+      ? stageState.error
       : failed?.meshes === meshes
         ? failed.message
         : null;
   const pending =
-    snapshot.state === "preparing" ||
-    (!!meshes && snapshot.display?.plan.meshes !== meshes && !failure);
+    stageState.state === "preparing" ||
+    (!!meshes && stageState.display?.plan.meshes !== meshes && !failure);
   useWork(pending, focusCurrent ? "Preparing nearby context..." : "Preparing model...");
 
-  useEffect(
-    () =>
-      mountViewport({
-        host,
-        initialBounds,
-        latest,
-        core,
-        controller,
-        previousView,
-        publishedPlane,
-        gesturing,
-        setFailed,
-      }),
-    [hasBounds, props.orbit, props.wheelHost],
-  ); // eslint-disable-line react-hooks/exhaustive-deps
+  // Mount WebGL renderer and bind orbit, wheel, and pointer/picking listeners.
+  useEffect(() => {
+    if (!initialBounds.current) return;
+    const initial = new SceneMeshes(new Float32Array(), initialBounds.current, []);
+    let r: SceneRenderer;
+    try {
+      r = createRenderer(host.current!, initial, latest.current.wheelHost ?? host.current!);
+    } catch (error) {
+      if (latest.current.meshes)
+        setFailed({
+          meshes: latest.current.meshes,
+          message: `WebGL unavailable: ${String(error)}`,
+        });
+      return;
+    }
+    core.current = r;
+    advance.current();
+    const isFocusLive = () =>
+      stager.current.state.display?.focus === (latest.current.focusMeshes ?? latest.current.meshes);
+    r.setOnFrame(
+      (project, size, ray) =>
+        isFocusLive() && latest.current.onProject?.(project, size, ray, gesturing.current),
+    );
+    const { canvas, moves } = r;
+    const wheelHost = latest.current.wheelHost ?? host.current!;
+    const orbit = latest.current.orbit;
+    const prev = previousView.current;
+    previousView.current = null;
+    const incoming = orbit.read();
+    if (
+      prev?.orbit === orbit &&
+      incoming &&
+      viewportCodec.encode(incoming) === viewportCodec.encode(prev.viewport)
+    ) {
+      const kept = {
+        ...incoming,
+        zoom: (incoming.zoom * fitDistance(initial.bounds)) / fitDistance(prev.bounds),
+      };
+      r.recoverViewport(
+        kept,
+        latest.current.plane && prev.plane && samePlane(latest.current.plane.viewport, prev.plane)
+          ? latest.current.plane
+          : null,
+      );
+      orbit.restore(kept);
+    }
+    const unconstrain = orbit.constrain(r.limitViewport);
+    const boundsChanged = ({ settled }: { settled: boolean }) => {
+      orbit.notify();
+      const pose = orbit.read();
+      if (!settled) return;
+      const p = r.plane();
+      if (p) {
+        publishedPlane.current = p;
+        latest.current.onPlane?.(p);
+      } else if (pose) orbit.move(pose);
+    };
+    moves.addEventListener("bounds", boundsChanged);
+    let token: OrbitGesture | null = null;
+    let applying = false;
+    const follow = () => {
+      if (!isFocusLive() || orbit.owns(token)) return;
+      const pose = orbit.read();
+      if (!pose || viewportCodec.encode(r.viewport()) === viewportCodec.encode(pose)) return;
+      applying = true;
+      r.setViewport(pose);
+      applying = false;
+    };
+    const unfollow = orbit.subscribe(follow);
+    follow();
+    const change = () => {
+      if (applying || r.plane()) return;
+      if (orbit.owns(token)) orbit.preview(token, r.viewport());
+      else follow();
+    };
+    const start = () => {
+      gesturing.current = true;
+      if (!r.plane() && !orbit.owns(token)) token = orbit.begin(...r.gestureSize());
+    };
+    let wheelEnd: ReturnType<typeof setTimeout> | undefined;
+    const end = () => {
+      if (wheelEnd !== undefined || !gesturing.current) return;
+      gesturing.current = false;
+      const p = r.plane();
+      if (p) {
+        const want = latest.current.plane?.viewport;
+        if (!want || !samePlane(p, want)) {
+          publishedPlane.current = p;
+          latest.current.onPlane?.(p);
+        }
+      } else {
+        orbit.end(token);
+        token = null;
+      }
+      orbit.notify();
+      r.reportFrame();
+    };
+    const wheel = () => {
+      clearTimeout(wheelEnd);
+      wheelEnd = setTimeout(() => {
+        wheelEnd = undefined;
+        end();
+      }, 150);
+    };
+    const interruptWheel = () => {
+      clearTimeout(wheelEnd);
+      wheelEnd = undefined;
+    };
+    let hover = 0;
+    let over: PointerEvent | null = null;
+    let down: { x: number; y: number; button: number } | null = null;
+    const pointers = new Set<number>();
+    let multiPointer = false;
+    const cancel = () => {
+      interruptWheel();
+      pointers.clear();
+      orbit.cancel(token);
+      token = null;
+      gesturing.current = false;
+    };
+    const pointerLeave = () => {
+      over = null;
+      latest.current.onHover(null);
+      latest.current.onIssueHover?.(null);
+      delete canvas.dataset.issue;
+      canvas.style.cursor = "";
+      r.reach(null);
+      r.hoverElement(null);
+      for (const name of ATTRS) canvas.removeAttribute(name);
+    };
+    const aim = (at: PointerEvent | MouseEvent) => {
+      if (latest.current.pickingEnabled === false || !isFocusLive()) return pointerLeave();
+      const issue = r.pickIssue(at);
+      latest.current.onIssueHover?.(issue);
+      if (issue) canvas.dataset.issue = issue.key;
+      else delete canvas.dataset.issue;
+      canvas.style.cursor = issue ? "pointer" : "";
+      r.reach(issue ? null : at);
+      const instance = pickAt(r, at, latest.current.clip)?.instance;
+      if (!issue) latest.current.onHover(instance?.revitId ?? null);
+      r.hoverElement(issue ? null : (instance?.key ?? null));
+      const target = instance ? sceneTarget(latest.current.observation, instance) : null;
+      const attributes: Partial<Record<(typeof ATTRS)[number], string>> = target
+        ? revitTarget(target.ids, target.refs)
+        : {};
+      for (const name of ATTRS) {
+        const value = attributes[name];
+        if (value === undefined) canvas.removeAttribute(name);
+        else canvas.setAttribute(name, value);
+      }
+    };
+    const pointerMove = (event: PointerEvent) => {
+      if (event.buttons) return;
+      over = event;
+      hover ||= requestAnimationFrame(() => ((hover = 0), over && aim(over)));
+    };
+    const pointerDown = (event: PointerEvent) => {
+      if (!pointers.size) multiPointer = false;
+      pointers.add(event.pointerId);
+      multiPointer ||= pointers.size > 1;
+      down = { x: event.clientX, y: event.clientY, button: event.button };
+    };
+    const pointerUp = (event: PointerEvent) => {
+      pointers.delete(event.pointerId);
+      if (!pointers.size && !multiPointer && down && isClick(down, event)) orbit.cancel(token);
+    };
+    const click = (event: MouseEvent) => {
+      if (latest.current.pickingEnabled === false || !isFocusLive()) return;
+      if (event.button !== 0 || down?.button !== 0 || !isClick(down, event)) return;
+      const issue = r.pickIssue(event);
+      if (issue && latest.current.onIssuePick) return latest.current.onIssuePick(issue, event);
+      latest.current.onPick?.(pickAt(r, event, latest.current.clip), event);
+    };
+    const doubleClick = (event: MouseEvent) => {
+      if (latest.current.pickingEnabled === false || !isFocusLive()) return;
+      latest.current.onDoubleClick?.(pickAt(r, event, latest.current.clip), event);
+    };
+    const contextMenu = (event: MouseEvent) => {
+      if (down?.button !== 2 || !isClick(down, event)) return event.preventDefault();
+      aim(event);
+      if (!ATTRS.some((name) => canvas.hasAttribute(name))) event.preventDefault();
+    };
+    wheelHost.addEventListener("wheel", wheel, { capture: true, passive: true });
+    canvas.addEventListener("pointerdown", interruptWheel, true);
+    canvas.addEventListener("pointercancel", cancel, true);
+    moves.addEventListener("start", start);
+    moves.addEventListener("change", change);
+    moves.addEventListener("end", end);
+    canvas.addEventListener("pointermove", pointerMove);
+    canvas.addEventListener("pointerleave", pointerLeave);
+    canvas.addEventListener("pointerdown", pointerDown, true);
+    canvas.addEventListener("pointerup", pointerUp, true);
+    canvas.addEventListener("click", click);
+    canvas.addEventListener("contextmenu", contextMenu);
+    canvas.addEventListener("dblclick", doubleClick);
+    return () => {
+      clearTimeout(wheelEnd);
+      cancelAnimationFrame(hover);
+      wheelHost.removeEventListener("wheel", wheel, true);
+      canvas.removeEventListener("pointerdown", interruptWheel, true);
+      canvas.removeEventListener("pointercancel", cancel, true);
+      canvas.removeEventListener("pointermove", pointerMove);
+      canvas.removeEventListener("pointerleave", pointerLeave);
+      canvas.removeEventListener("pointerdown", pointerDown, true);
+      canvas.removeEventListener("pointerup", pointerUp, true);
+      canvas.removeEventListener("click", click);
+      canvas.removeEventListener("contextmenu", contextMenu);
+      canvas.removeEventListener("dblclick", doubleClick);
+      unfollow();
+      moves.removeEventListener("bounds", boundsChanged);
+      moves.removeEventListener("start", start);
+      moves.removeEventListener("change", change);
+      moves.removeEventListener("end", end);
+      if (over) latest.current.onHover(null);
+      orbit.cancel(token);
+      previousView.current = {
+        orbit,
+        bounds: r.frameBounds(),
+        viewport: r.viewport(),
+        plane: r.plane(),
+      };
+      unconstrain();
+      const s = stager.current;
+      s.job?.abort.abort();
+      s.job = null;
+      s.wanted = null;
+      s.displayLease?.release();
+      s.displayLease = undefined;
+      publishStage(EMPTY);
+      r.dispose();
+      core.current = null;
+      publishedPlane.current = null;
+      gesturing.current = false;
+    };
+  }, [hasBounds, props.orbit, props.wheelHost]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const still = props.still;
@@ -235,9 +554,7 @@ export function Scene3D(props: Scene3DProps): ReactNode {
     if (meshes) core.current?.setFrameBounds(meshes.bounds);
   }, [meshes]);
 
-  // React describes the requested view. The controller alone executes its replacement.
   const look = useSyncExternalStore(knobsChanged, LOOK.read, LOOK.read);
-  // X-ray sees through context, not through the system: held, the glass pane drops to its lines.
   const xray = useHeldKey("x");
   const contextMode = xray && props.contextMode === "glass" ? "lines" : props.contextMode;
   const shownLook = useMemo(() => presetLook(look, props.preset ?? "all"), [look, props.preset]);
@@ -254,70 +571,62 @@ export function Scene3D(props: Scene3DProps): ReactNode {
   );
   useEffect(() => {
     viewBeforeRequest.current = core.current?.viewport() ?? null;
-    controller.request(request);
-  }, [controller, request, hasBounds, props.orbit, props.wheelHost]);
+    stager.current.wanted = request;
+    advance.current();
+  }, [request, hasBounds, props.orbit, props.wheelHost]);
 
+  const live = focusCurrent ? core.current : null;
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.setOrbitPivot(props.orbitPivot ?? null);
-  }, [props.orbitPivot, meshes, commitVersion, props.wheelHost]);
-
-  // The plane follows the same rule; a fit (null viewport) is the route's to compute.
+    live?.setOrbitPivot(props.orbitPivot ?? null);
+  }, [live, props.orbitPivot, props.wheelHost]);
   useEffect(() => {
-    const r = focusCurrent ? core.current : null;
-    if (!r || gesturing.current) return;
+    if (!live || gesturing.current) return;
     const next = props.plane ?? null;
-    const own = publishedPlane.current;
-    if (next && own && samePlane(own, next.viewport)) return;
+    if (next && publishedPlane.current && samePlane(publishedPlane.current, next.viewport)) return;
     publishedPlane.current = null;
-    r.setPlane(next);
-  }, [props.plane, meshes, commitVersion]);
+    live.setPlane(next);
+  }, [live, props.plane]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.setThumbs(props.thumbs ?? {});
-  }, [props.thumbs, meshes, commitVersion]);
+    live?.setThumbs(props.thumbs ?? {});
+  }, [live, props.thumbs]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.paint(selected, props.hidden, props.isolated, lit);
-  }, [selected, props.hidden, props.isolated, lit, meshes, commitVersion]);
+    live?.paint(selected, props.hidden, props.isolated, lit);
+  }, [live, selected, props.hidden, props.isolated, lit]);
   useEffect(() => {
     const key =
       hovered == null
         ? null
         : (props.meshes?.instances.find((i) => i.revitId === hovered)?.key ?? null);
-    (focusCurrent ? core.current : null)?.hoverElement(key);
-  }, [hovered, props.meshes, meshes, commitVersion]);
+    live?.hoverElement(key);
+  }, [live, hovered, props.meshes]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.setLayers(props.layers);
-  }, [props.layers, meshes, commitVersion]);
+    live?.setLayers(props.layers);
+  }, [live, props.layers]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.lightIssue(
-      props.hoveredIssue ?? null,
-      props.focusedIssue ?? null,
-    );
-  }, [props.hoveredIssue, props.focusedIssue, meshes, commitVersion]);
+    live?.lightIssue(props.hoveredIssue ?? null, props.focusedIssue ?? null);
+  }, [live, props.hoveredIssue, props.focusedIssue]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.setClip(props.clipVolume, meshes?.bounds);
-  }, [props.clipVolume, meshes, commitVersion]);
+    live?.setClip(props.clipVolume, meshes?.bounds);
+  }, [live, props.clipVolume, meshes]);
   useEffect(() => {
-    if (props.contextRadiusFt === undefined)
-      (focusCurrent ? core.current : null)?.setContextMode(contextMode);
-    else (focusCurrent ? core.current : null)?.setContextMode(contextMode, props.contextRadiusFt);
-  }, [contextMode, props.contextRadiusFt, meshes, commitVersion]);
+    if (props.contextRadiusFt === undefined) live?.setContextMode(contextMode);
+    else live?.setContextMode(contextMode, props.contextRadiusFt);
+  }, [live, contextMode, props.contextRadiusFt]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.setHues(props.kinds ?? NO_KINDS, props.colour ?? "firm");
-  }, [props.kinds, props.colour, meshes, commitVersion]);
-  // Dev knobs re-apply live; in production `LOOK.read()` is the code defaults and never changes.
+    live?.setHues(props.kinds ?? NO_KINDS, props.colour ?? "firm");
+  }, [live, props.kinds, props.colour]);
   useEffect(() => {
-    (focusCurrent ? core.current : null)?.setLook(shownLook);
-  }, [shownLook, meshes, commitVersion]);
-
+    live?.setLook(shownLook);
+  }, [live, shownLook]);
   useEffect(() => {
     if (props.pickingEnabled !== false) return;
-    const canvas = (focusCurrent ? core.current : null)?.canvas;
+    const canvas = live?.canvas;
     if (canvas) for (const name of ATTRS) canvas.removeAttribute(name);
-    (focusCurrent ? core.current : null)?.reach(null);
-    (focusCurrent ? core.current : null)?.hoverElement(null);
+    live?.reach(null);
+    live?.hoverElement(null);
     onHover(null);
     props.onIssueHover?.(null);
-  }, [props.pickingEnabled, meshes, commitVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [live, props.pickingEnabled, commitVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <RevitTarget scope={props.pickingEnabled === false || !focusCurrent ? null : observation.scope}>
