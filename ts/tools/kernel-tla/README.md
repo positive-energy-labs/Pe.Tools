@@ -22,8 +22,10 @@ one JSON object per config on stdout. The same rows append to
 Raw TLC output and the per-run `mutant-lint.tsv` are in `.artifacts/tla-output/`.
 
 `pnpm verify` skips this suite when its inputs (`ts/scripts/model-check-inputs.ts`)
-already passed: locally when none differs from the merge-base with `origin/main`,
-in CI only when the main check's cache records a pass for their content hash.
+already passed: locally when this checkout's last full green run (no model names)
+recorded the same working-tree input hash in `.artifacts/model-checks/`, or when none
+differs from the merge-base with `origin/main`; in CI only when the main check's
+cache records a pass for their content hash.
 Pass `--model-checks` to force it; `candidate/` branches always run it.
 
 The first run downloads the pinned Temurin JDK and TLC 2.19 to
@@ -34,7 +36,9 @@ TLC's fingerprint-set RMI listener binds only to loopback.
 
 CI uses the pinned Temurin JDK from `JAVA_HOME` when `PE_TLA_USE_JAVA_HOME=1`.
 
-The default caps TLC at 24 workers. Set `PE_TLA_WORKERS` to measure on another machine.
+Workers: `PE_TLA_WORKERS` (to measure on another machine) wins, else a positive
+`PE_LOCAL_MAX_WORKERS` (the heavy-command grant), else at most 24. TLC spills its
+fingerprint set under `PE_TLC_TMPDIR`, or the OS temp directory when unset.
 ViewLease is covered by a seeded epoch check in
 [route-view-store.test.ts](../../packages/runtime/src/route-view-store.test.ts).
 

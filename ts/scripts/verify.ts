@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { modelCheckInputHash, modelCheckInputs } from "./model-check-inputs.ts";
+import { modelCheckDecision } from "./model-check-inputs.ts";
 
 // Browser tests open visible windows. A Linux machine with no display (a server, CI) runs the whole
 // check under a virtual one, so no caller has to remember to.
@@ -62,50 +62,11 @@ const tested = z
   .map(({ name }) => name);
 if (!tested.length) throw new Error("no @pe/* package declares a test script");
 
-const git = (...args: string[]) => {
-  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trim() : undefined;
-};
-
-/**
- * Exception to "the full check runs everything": the TLA+ stage (model checks and their mutants,
- * 725 of 1,912 s in a full local run on 2026-12-08) runs only when its inputs may not have passed
- * yet. A model check's verdict depends only on the files in model-check-inputs.ts. What still holds:
- * - In CI the stage always runs unless the workflow's cache says these exact inputs already passed
- *   (PE_MODEL_CHECKS_PASSED equals the current input hash). History is not trusted in CI: a manual
- *   run, a force push or a replaced waiting run leaves no commit range that covers every landing.
- * - Locally it runs when any input differs from the merge-base with origin/main, including
- *   uncommitted and untracked files, and whenever there is no such base (HEAD is that merge-base).
- * - A candidate branch and --model-checks always run it.
- */
-function modelChecksReason(): string | undefined {
-  if (process.argv.includes("--model-checks")) return "--model-checks";
-  const branch = process.env.GITHUB_REF_NAME ?? git("rev-parse", "--abbrev-ref", "HEAD");
-  if (branch?.startsWith("candidate/")) return `candidate branch ${branch}`;
-  if (process.env.CI) {
-    const hash = modelCheckInputHash();
-    if (process.env.PE_MODEL_CHECKS_PASSED !== hash)
-      return "CI, and no cache record that these inputs passed";
-    console.log(
-      `== verify: TLA+ skipped: the cache records a pass for input hash ${hash.slice(0, 12)} (force with --model-checks)`,
-    );
-    return undefined;
-  }
-  const head = git("rev-parse", "HEAD");
-  const base = git("merge-base", "HEAD", "origin/main");
-  if (!base || base === head) return "no comparison base (HEAD is the merge-base with origin/main)";
-  // Against the working tree, so an uncommitted model edit counts too.
-  const changed = git("diff", "--name-only", base, "--", ...modelCheckInputs);
-  const untracked = git("ls-files", "--others", "--exclude-standard", "--", ...modelCheckInputs);
-  if (changed === undefined || untracked === undefined) return "git diff failed";
-  const files = [...changed.split("\n"), ...untracked.split("\n")].filter(Boolean);
-  if (files.length) return `${files.length} input(s) changed since ${base.slice(0, 12)}`;
-  console.log(
-    `== verify: TLA+ skipped: no model-check input changed since ${base.slice(0, 12)} (force with --model-checks)`,
-  );
-  return undefined;
-}
-const modelChecks = modelChecksReason();
+// Whether the TLA+ stage runs: model-check-inputs.ts owns the rule (CI cache, this checkout's last pass, merge-base).
+const modelCheckPlan = modelCheckDecision(process.argv, process.env);
+const modelChecks = modelCheckPlan.run ? modelCheckPlan.reason : undefined;
+if (!modelChecks)
+  console.log(`== verify: TLA+ skipped: ${modelCheckPlan.reason} (force with --model-checks)`);
 if (modelChecks) console.log(`== verify: TLA+ runs: ${modelChecks}`);
 
 type Step = [name: string, cwd: string, cmd: [string, ...string[]]];

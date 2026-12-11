@@ -10,10 +10,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, homedir, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { modelCheckWorktreeHash, recordModelCheckPass } from "../../scripts/model-check-inputs.ts";
+import { tlcWorkers } from "../../tests/local-workers.ts";
 import { locateToolchain } from "./toolchain.ts";
 
 const suiteDir = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +28,14 @@ const artifactsDir = join(repoDir, ".artifacts");
 const maxDistinctStates = 20_000_000;
 const runawaySeconds = 900;
 const minimumBaselineStates = 25;
+
+// TLC's disk fingerprint set and class scratch spill here: PE_TLC_TMPDIR, else the OS temp directory.
+function scratchRoot(): string {
+  const configured = process.env.PE_TLC_TMPDIR?.trim();
+  if (!configured) return tmpdir();
+  mkdirSync(configured, { recursive: true });
+  return configured;
+}
 
 function resolveSdkModelsDir(): string {
   const pins = JSON.parse(readFileSync(join(repoDir, "global.json"), "utf8"));
@@ -182,7 +192,7 @@ function invokeTlc(
   sha: string,
   libraryFlag: string,
 ) {
-  const metaDir = mkdtempSync(join(tmpdir(), "pe-tlc-"));
+  const metaDir = mkdtempSync(join(scratchRoot(), "pe-tlc-"));
   const args = [
     "-XX:+UseParallelGC",
     "-Xmx2g",
@@ -282,12 +292,9 @@ async function main() {
     (dir) => dir !== undefined && existsSync(dir),
   );
   const libraryFlag = `-DTLA-Library=${libDirs.join(delimiter)}`;
-  const requestedWorkers = Number(
-    process.env.PE_TLA_WORKERS ?? Math.min(24, availableParallelism()),
-  );
-  if (!Number.isSafeInteger(requestedWorkers) || requestedWorkers < 1) {
-    throw new Error("PE_TLA_WORKERS must be a positive integer");
-  }
+  const requestedWorkers = tlcWorkers();
+  // Only the full selection (no names) stands for the suite verify.ts would run; hashed before it runs.
+  const passKey = names.length ? undefined : modelCheckWorktreeHash();
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
   const logPath = process.env.PE_TLA_LOG || join(artifactsDir, "tla-runs.jsonl");
   mkdirSync(dirname(logPath), { recursive: true });
@@ -296,7 +303,7 @@ async function main() {
   mkdirSync(outputDir, { recursive: true });
   const outputRun = mkdtempSync(join(outputDir, "run-"));
   const lintReport = join(outputRun, "mutant-lint.tsv");
-  const classes = mkdtempSync(join(tmpdir(), "pe-tlc-classes-"));
+  const classes = mkdtempSync(join(scratchRoot(), "pe-tlc-classes-"));
 
   try {
     execFileSync(
@@ -375,6 +382,7 @@ async function main() {
       }
     }
     if (lintRows.length > 1) writeFileSync(lintReport, lintRows.join("\n") + "\n", "utf8");
+    if (passKey && !process.exitCode) recordModelCheckPass(passKey);
   } finally {
     rmSync(classes, { recursive: true, force: true, maxRetries: 3 });
   }
