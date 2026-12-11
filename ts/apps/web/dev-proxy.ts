@@ -91,12 +91,16 @@ export function checkoutServiceName(): string {
   return serviceName;
 }
 
-export function isCheckoutRequest(
-  req: Pick<IncomingMessage, "headers" | "url"> & {
-    socket: Pick<IncomingMessage["socket"], "localPort">;
-  },
+const API_ONLY_DOCUMENT_EXCLUSIONS = new Set([
+  "/family/readings",
+  "/families/readings",
+  "/schedules/readings",
+]);
+
+function hasValidCheckoutMarker(
+  req: Pick<IncomingMessage, "headers" | "url">,
+  authority: string,
 ): boolean {
-  const authority = `127.0.0.1:${req.socket.localPort}`;
   const serviceName = checkoutServiceName();
   const header = req.headers[HOST_RUNTIME_SERVICE_HEADER];
   const query = new URL(req.url ?? "/", `http://${authority}`).searchParams.getAll(
@@ -104,7 +108,18 @@ export function isCheckoutRequest(
   );
   return (
     (header === undefined || header === serviceName) &&
-    query.every((value) => value === serviceName) &&
+    query.every((value) => value === serviceName)
+  );
+}
+
+export function isCheckoutRequest(
+  req: Pick<IncomingMessage, "headers" | "url"> & {
+    socket: Pick<IncomingMessage["socket"], "localPort">;
+  },
+): boolean {
+  const authority = `127.0.0.1:${req.socket.localPort}`;
+  return (
+    hasValidCheckoutMarker(req, authority) &&
     req.headers.host === authority &&
     // A Page runs on an opaque origin (ADR 0062 rule 7), so its doors arrive as `Origin: null`. This
     // ingress passes it through unchanged and the host decides: the Page its live load names, or
@@ -113,6 +128,27 @@ export function isCheckoutRequest(
       req.headers.origin === "null" ||
       req.headers.origin === `http://${authority}`)
   );
+}
+
+export function localhostRedirectLocation(
+  req: Pick<IncomingMessage, "method" | "headers" | "url"> & {
+    socket: Pick<IncomingMessage["socket"], "localPort">;
+  },
+): string | undefined {
+  const localPort = req.socket.localPort;
+  if (!localPort) return undefined;
+  const localhostAuthority = `localhost:${localPort}`;
+  if (req.headers.host !== localhostAuthority) return undefined;
+  if (req.headers.upgrade !== undefined) return undefined;
+  const fetchDest = req.headers["sec-fetch-dest"];
+  if (fetchDest !== undefined && fetchDest !== "document") return undefined;
+  if (!isAppNavigation(req)) return undefined;
+  if (req.headers.origin !== undefined && req.headers.origin !== `http://${localhostAuthority}`)
+    return undefined;
+  if (!hasValidCheckoutMarker(req, localhostAuthority)) return undefined;
+  const parsed = new URL(req.url ?? "/", `http://127.0.0.1:${localPort}`);
+  if (API_ONLY_DOCUMENT_EXCLUSIONS.has(parsed.pathname)) return undefined;
+  return `http://127.0.0.1:${localPort}${parsed.pathname}${parsed.search}`;
 }
 
 /** Vite is a local checkout frontend, never a second tailnet ingress. */
@@ -146,6 +182,13 @@ async function checkoutMiddleware(
   next: (error?: unknown) => void,
 ) {
   if (!isCheckoutRequest(req)) {
+    const redirect = localhostRedirectLocation(req);
+    if (redirect) {
+      res.statusCode = 307;
+      res.setHeader("location", redirect);
+      res.end();
+      return;
+    }
     res.statusCode = 403;
     res.end("Use the exact checkout frontend origin, or the installed Share switch.");
     return;
