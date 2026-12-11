@@ -10,7 +10,7 @@ This is the repo-level orientation for how Pe.Tools product surfaces connect and
 - **Active target (`foundation-closeout-20261209` in [docs/features/substrate/MAP.md](features/substrate/MAP.md)):**
   1. **Ship real single-server Pea (`Wave A`):** auto-inject `/pe/mcp` into T3 sessions with real Pea run identity (`mintT3RunContext()`), fix `/mcp` vs `/pe/mcp` and 4-role `t3code-pe` auth with zero-click local `desktop-bootstrap`, add the first-class **Aperture Gateway** onboarding & MCP lane (leaving standard providers and user MCPs untouched in T3), and ship shared-`node.exe` zero-SEA `t3-pe` + `pe-plugin.mjs` in the Windows MSI (`McpAppFrame` inline cards deferred until Full T3 / remote Mac).
   2. **Make SQLite honest & restore guards (`Wave B`):** prune unwired `cache.db` / shadow tables and port live queries to `drizzle-orm/node-sqlite`, enforce real native SDK `evidenceSha`, fix `SyncDigestStore.cs` Revit-thread reads, restore `design-guard.test.ts`, and benchmark History (`?at=`) on SQLite.
-  3. **One UI base ([ADR 0070](adr/0070-hybrid-tactile-ui-base.md)):** the frame, routes, and standalone Pages share `@pe/ui`. The Hybrid Tactile UI Base [map](features/design-system/MAP.md) tracks the controls, grid, and guard cutover.
+  3. **One UI base ([ADR 0070](adr/0070-hybrid-tactile-ui-base.md)):** the frame, routes, and standalone Pages share `@pe/ui` (Stages 1–2 landed cleanly: `@ui-sdk/react` tactile controls behind `@pe/ui/tactile`, owned 2D `@pe/ui/grid`, craft/boundary guards, and `/design-system` swatch; see [design-system ledger](features/design-system/LEDGER.md)).
 
 Use local package docs for implementation rules, `docs/features/` for feature intent, and `BUILD.md` for build, package, runtime, and Revit proof lanes.
 
