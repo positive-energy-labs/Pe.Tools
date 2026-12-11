@@ -15,7 +15,7 @@ import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
 import { heldSchema } from "./guards.ts";
-import type { PeApiSchemas, PeRouteTable } from "@pe/host-contracts/pe-api";
+import type { PeApiSchemas, PeRouteTable } from "../pe-api.ts";
 type CommandRouteId = keyof PeRouteTable<PeApiSchemas>;
 
 export const workHandleSchema = z.strictObject({

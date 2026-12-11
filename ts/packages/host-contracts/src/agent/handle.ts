@@ -4,15 +4,15 @@
  * are final; `handle()` reads K1's generated table, K3 fills `contract()`.
  */
 import { z } from "zod";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import type { hostOpSafety } from "@pe/host-contracts/generated";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
+import type { hostOpSafety } from "../../generated/host-ops.generated.ts";
 import {
   nativeReadInput,
   nativeReadValue,
   type NativeArgs,
   type NativeValue,
 } from "./native-output-read.ts";
-import type { HostOperationKey } from "@pe/host-contracts/operation-types";
+import type { HostOperationKey } from "../operation-types.ts";
 import { nativeAxes, type CatalogAxes } from "./catalog.ts";
 import type { SubjectKeyKind } from "./subject-ref.ts";
 import { publicationSchema, type Publication, type ReadingLoad } from "./value.ts";

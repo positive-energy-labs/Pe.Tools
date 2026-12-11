@@ -4,8 +4,8 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { createPeClient, httpRoutes as peRoutes } from "./pe-api.ts";
-import { definePeRouteApi } from "@pe/host-contracts/pe-api";
+import { createPeClient, httpRoutes as peRoutes } from "./command-catalog.ts";
+import { definePeRouteApi } from "../pe-api.ts";
 const { matchPeRoute, servePeRoute, peClientScript } = definePeRouteApi(peRoutes);
 
 describe("the declared host door", () => {

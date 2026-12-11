@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
+import type { RevitDetailSpaceScene } from "../../generated/host-ops.generated.ts";
 import type { DocumentKey, SubjectRefCode } from "./subject-ref.ts";
 import { subjectRefCodeSchema } from "./subject-ref.ts";
 import type { ExecutionTarget } from "./target.ts";

@@ -1,7 +1,7 @@
 import { schemaOf, type Domain, type Placement, type SheetBinding } from "./slots/sheet.ts";
 import { type SettingTier } from "./tiered-setting.ts";
 import { pageKeySchema } from "./contribution.ts";
-import { apertureGatewaySettingSchema } from "@pe/host-contracts/aperture";
+import { apertureGatewaySettingSchema } from "../aperture.ts";
 export { settingLayer } from "./slots/sheet.ts";
 
 export const NO_SHARED_ROOT =

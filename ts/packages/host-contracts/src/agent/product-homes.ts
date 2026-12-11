@@ -1,4 +1,4 @@
-import { entities, machineFiles, ownerBlobs } from "@pe/host-contracts/native-homes";
+import { entities, machineFiles, ownerBlobs } from "../../generated/native-homes.generated.ts";
 import { SETTING_TIERS, type SettingTier } from "./tiered-setting.ts";
 import type { Placement } from "./slots/sheet.ts";
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DocumentKey as SdkDocumentKey } from "@pe/host-contracts/pe-revit-contract";
+import type { DocumentKey as SdkDocumentKey } from "../sdk-contract.ts";
 
 /** The SDK mints this address. Its spelling is opaque to consumers. */
 export type DocumentKey = SdkDocumentKey;

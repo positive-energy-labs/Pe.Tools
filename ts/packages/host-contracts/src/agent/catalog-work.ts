@@ -5,7 +5,7 @@
  * `workWriteCommands` (write-intent.ts) is the only plan/apply door; this file generates its entries.
  */
 import { z } from "zod";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import type { WorkHandle, WorkPath } from "./command.ts";
 import type { ActionReadingKey } from "./reading.ts";
 import { draftCellSchema } from "./draft.ts";

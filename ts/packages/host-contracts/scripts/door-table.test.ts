@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { commandTable } from "../src/agent/command-axes.ts";
-import { httpRoutes, createPeCatalog, noProducts } from "../src/agent/pe-api.ts";
+import { httpRoutes, createPeCatalog, noProducts } from "../src/agent/command-catalog.ts";
 import { builtinHostActions } from "../src/agent/semantic-actions.ts";
 const { peRoutes } = createPeCatalog(builtinHostActions, noProducts);
 

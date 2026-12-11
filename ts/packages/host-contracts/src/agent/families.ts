@@ -1,6 +1,6 @@
 import { documentKeySchema } from "./document-key.ts";
 import { authorSchema } from "./author.ts";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "../decoders.ts";
 import { z } from "zod";
 import { familiesReadProgressSchema } from "./families-progress.ts";
 import { workKeySchema } from "./route-state.ts";

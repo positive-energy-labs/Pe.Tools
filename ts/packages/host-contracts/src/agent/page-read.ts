@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { effectDecoder } from "@pe/host-contracts/decoders";
-import { bridgeSessionsListSchema } from "@pe/host-contracts/operation-types";
+import { effectDecoder } from "../decoders.ts";
+import { bridgeSessionsListSchema } from "../operation-types.ts";
 import { pageNeedsSchema } from "./contribution.ts";
 
 /** The connected Revits and their open documents, as the inventory resource serves them. */

@@ -1,4 +1,4 @@
-import { operationWrites } from "@pe/host-contracts/native-homes";
+import { operationWrites } from "../../generated/native-homes.generated.ts";
 import type { ProductDeclaration } from "./product.ts";
 
 /**

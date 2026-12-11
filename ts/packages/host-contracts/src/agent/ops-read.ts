@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { effectDecoder } from "@pe/host-contracts/decoders";
-import { hostOperationDefinitionSchema } from "@pe/host-contracts/contracts";
+import { effectDecoder } from "../decoders.ts";
+import { hostOperationDefinitionSchema } from "../contracts/index.ts";
 import { actionStatusSchema, actionReceiptSchema } from "./action-receipts.ts";
 export const opsArgs = z.object({ actionId: z.string() });
 export const opsData = z.object({

@@ -1,10 +1,10 @@
 import { callPolicies, type CallPolicy } from "./call-policy.ts";
 import { commandCatalogAxes, commandTable, type CommandKey } from "./command-axes.ts";
 import { effects } from "./command-handle.ts";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
+import { builtinLocalCatalog } from "../operation-types.ts";
 import type { LocalCatalog } from "./semantic-actions.ts";
-import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
+import type { HostOperationDefinition } from "../contracts/index.ts";
 import type { Command } from "./command.ts";
 import { capabilityPrincipals } from "./capability.ts";
 import {
@@ -51,7 +51,7 @@ import {
   type PeApi,
   type PeApiSchemas,
   type PeRouteTable,
-} from "@pe/host-contracts/pe-api";
+} from "../pe-api.ts";
 import * as schemas from "./api-schemas.ts";
 
 type RouteSchemas = Pick<

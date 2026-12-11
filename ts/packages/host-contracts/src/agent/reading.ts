@@ -1,7 +1,7 @@
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { workAdmissionSchema, workFeedFailureSchema } from "./work-journal-door.ts";
-import type { HeldElement, ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
+import type { HeldElement, ProcessIdentity } from "../sdk-contract.ts";
 import type { MachineLeg } from "./machine.ts";
 import type { SdkSessionSelection } from "./sdk-session.ts";
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";

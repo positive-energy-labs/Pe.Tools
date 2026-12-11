@@ -8,12 +8,9 @@ import { derivePodsApplyInput, podsActions, scheduleApplyInputSchema } from "./p
 import { z } from "zod";
 import { executionTargetSchema, type DocumentExecutionTarget } from "./target.ts";
 import { workKeySchema } from "./route-state.ts";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import {
-  builtinLocalCatalog,
-  type HostLocalCatalogEntry,
-} from "@pe/host-contracts/operation-types";
-import { isReadEffect } from "@pe/host-contracts/contracts";
+import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
+import { builtinLocalCatalog, type HostLocalCatalogEntry } from "../operation-types.ts";
+import { isReadEffect } from "../contracts/index.ts";
 
 import type { Command } from "./command.ts";
 export type { ActionNeed } from "./command.ts";

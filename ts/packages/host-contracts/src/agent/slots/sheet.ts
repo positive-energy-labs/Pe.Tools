@@ -7,7 +7,7 @@ import {
 } from "../tiered-setting.ts";
 import type { ValueSource } from "../work-value.ts";
 import type { native } from "../handle.ts";
-import type { OpRequestOf } from "@pe/host-contracts/operation-types";
+import type { OpRequestOf } from "../../operation-types.ts";
 type OptionsRequest = OpRequestOf<"revit.catalog.field-options">;
 export type OptionsDomain = {
   kind: "options";
