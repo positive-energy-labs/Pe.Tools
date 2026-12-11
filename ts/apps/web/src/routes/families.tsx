@@ -18,7 +18,6 @@ import { refuse } from "#/route/refusal";
 import { joinRows } from "#/families/families-matrix";
 import { TypeGrid } from "#/families/pivot-grid";
 import { view as viewContract } from "#/families/contract";
-import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { useCommand } from "#/work/use-command";
@@ -31,7 +30,7 @@ export const Route = createFileRoute("/families")({
   component: FamiliesRoute,
 });
 
-export function FamiliesRoute() {
+function FamiliesRoute() {
   return (
     <WorkRoute
       route="families"
@@ -42,7 +41,7 @@ export function FamiliesRoute() {
 }
 
 function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.schema>): WorkView {
-  const { work, readOnly, notice: failure, say: setFailure } = s;
+  const { work, readOnly, say: setFailure } = s;
   const { page, patch, document: documentKey, target, fixture } = s.place;
   const [scoping, setScoping] = useState(false);
 
@@ -65,10 +64,7 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
     familyNames: [],
     placementScope: "AllLoaded" as const,
   };
-  const scopeCell = workCellAt(work, ["scope"], {
-    readOnly,
-    onOutcome: (outcome) => setFailure(outcome.ok ? null : outcome.error),
-  });
+  const scopeCell = s.cellAt(["scope"]);
   const catalog = data?.catalog.families ?? [];
   const categories = data?.categories ?? [];
   type Choice = { group: "Categories" | "Families"; name: string };
@@ -137,7 +133,6 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
     });
     if (outcome.kind === "failed") setFailure(outcome.error);
     else if (outcome.kind === "held") setFailure(outcome.notice);
-    core.refresh();
   };
 
   const runStop = async () => {
@@ -150,33 +145,16 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
     });
     if (outcome.kind === "failed") setFailure(outcome.error);
     else if (outcome.kind === "held") setFailure(outcome.notice);
-    core.refresh();
   };
 
-  const statusSays =
-    failure ??
-    work.error ??
-    core.error ??
-    (core.status === "loading" && !core.data
-      ? "Loading Families…"
-      : core.status === "loading"
-        ? "Refreshing Families…"
-        : null);
-
-  const refusal = readOnly ?? (target ? null : "Open a Revit project document");
+  const refusal = s.writeRefusal;
+  const status = s.statusOf(core, "Loading Families…");
   const displayed = useDisplayedRead(core);
   return {
     ...displayed,
     status: {
-      says: statusSays,
-      blocked: Boolean(failure || work.error || core.error),
-      detail: failure ?? work.error ?? core.error ?? null,
-      readiness:
-        work.error || core.error
-          ? "blocked"
-          : work.loading || core.status === "loading"
-            ? "pending"
-            : "ready",
+      ...status,
+      says: status.says ?? (core.status === "loading" ? "Refreshing Families…" : null),
     },
     panes: (
       <Pane
@@ -203,7 +181,7 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
             <Button
               label="Read families"
               busy={readCmd.pending}
-              refusal={readOnly ?? (scoping ? "Saving the family scope" : refusal)}
+              refusal={refusal ?? (scoping ? "Saving the family scope" : null)}
               onPress={() => void runRead()}
             />
             <Button
@@ -237,7 +215,6 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
                       ];
                     }),
               })}
-              onDone={() => core.refresh()}
             />
           </>
         }
@@ -275,7 +252,7 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
               const patches = cellPatches(
                 ["cells"],
                 key,
-                (work.doc?.cells[key] ?? {}) as never,
+                work.doc?.cells[key] ?? {},
                 value
                   ? {
                       kind: "set",
@@ -284,15 +261,10 @@ function useFamiliesScreen(s: WorkSurface<"families", typeof familiesRouteState.
                     }
                   : { kind: "clear" },
               );
-              const outcome = await work.apply(patches, {
+              const failure = await s.patchWork(patches, {
                 label: value ? `${label} to ${value.value}` : `Clear ${label}`,
               });
-              if (!outcome.ok) {
-                setFailure(outcome.error);
-                return refuse("not-ready", outcome.error);
-              }
-              setFailure(null);
-              return null;
+              return failure && refuse("not-ready", failure.message);
             },
           }}
         />
