@@ -11,11 +11,13 @@
     "./pane": "./src/pane/index.tsx",
     "./write": "./src/write/index.tsx",
     "./teach": "./src/teach/index.tsx",
-    "./editor": "./src/editor/index.tsx"
+    "./editor": "./src/editor/index.tsx",
+    "./tactile": "./src/tactile/index.tsx",
+    "./grid": "./src/grid/index.tsx"
   },
   "scripts": {
     "build": "vp build",
-    "test": "vp test && node --test ../../../examples/pods/snowdon-circuits/tests",
+    "test": "vp test",
     "check": "vp check"
   },
   "dependencies": {
@@ -30,6 +32,8 @@
     "@lezer/highlight": "catalog:",
     "@tanstack/react-hotkeys": "catalog:",
     "@tanstack/react-virtual": "catalog:",
+    "@ui-sdk/core": "catalog:",
+    "@ui-sdk/react": "catalog:",
     "ajv": "catalog:",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
