@@ -13,7 +13,7 @@ import { colorOf, setTheme, useScheme, useTheme, type Theme, type Token } from "
 import * as list from "@pe/ui/list";
 import { List, Menu, Palette, Scroll, Table, useCollection, type Node } from "@pe/ui/list";
 import * as overlay from "@pe/ui/overlay";
-import { Dialog, Floater, Popover, Subject, useHint } from "@pe/ui/overlay";
+import { Floater, Subject, useHint } from "@pe/ui/overlay";
 import * as pane from "@pe/ui/pane";
 import { ArtifactFrame, Loading, Pane, Provenance, Section, Split } from "@pe/ui/pane";
 import * as tactile from "@pe/ui/tactile";
@@ -219,27 +219,7 @@ function Ground() {
 
 function Overlay() {
   return (
-    <Family name="overlay" says="popover, hover card, held, dialog, hint, subject, floater">
-      <Section label="popover">
-        <Row>
-          <Popover label="Click popover" trigger={(t) => <Button label="click" {...t} />}>
-            <p className="max-w-56 p-2">Opens beside its anchor; Escape or a press away closes.</p>
-          </Popover>
-          <Popover label="Hover card" hover trigger={(t) => <Button label="hover card" {...t} />}>
-            <p className="max-w-56 p-2">Opens on hover; a press pins it.</p>
-          </Popover>
-          <Popover label="Held popover" held trigger={(t) => <Button label="held" {...t} />}>
-            <p className="max-w-56 p-2">Held: only Escape or its trigger closes it.</p>
-          </Popover>
-        </Row>
-      </Section>
-      <Section label="dialog">
-        <Button label="Open dialog" {...{ commandfor: "swatch-dialog", command: "show-modal" }} />
-        <Dialog id="swatch-dialog" heading="Dialog" dismiss="any">
-          <p>Opens by id; Escape or a press on the scrim closes and returns focus.</p>
-          <Input aria-label="first field takes focus" placeholder="first field" />
-        </Dialog>
-      </Section>
+    <Family name="overlay" says="hint, subject, floater">
       <Section label="hint">
         <Row>
           <Button label="hinted" hint="a short word" />

@@ -1,7 +1,7 @@
 import { browserAddress } from "#/route/url";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Dialog } from "@pe/ui/overlay";
+import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine, Textarea, useKeys } from "@pe/ui/write";
 import { HotkeyCommand } from "#/components/lang/hotkey-command";
 import { deliverFeedback, sendFeedback, type FeedbackReceipt } from "#/host/feedback";
@@ -115,12 +115,6 @@ export function FeedbackPicker() {
   useKeys([{ chord: "Escape", label: "cancel feedback", run: close }], undefined, {
     enabled: picking && !captured,
   });
-  // The note is a modal opened by id (COHESION 9); Escape closes it, an outside press does not.
-  useEffect(() => {
-    const note = document.getElementById(NOTE) as HTMLDialogElement | null;
-    if (captured) note?.showModal();
-    else note?.close();
-  }, [captured]);
 
   useEffect(() => {
     if (!picking || captured) return;
@@ -187,53 +181,67 @@ export function FeedbackPicker() {
           {cancelHost ? createPortal(cancel, cancelHost) : cancel}
         </span>
       )}
-      <Dialog id={NOTE} heading={NOTE_LABEL} dismiss="closerequest" onClose={close}>
-        {captured && (
-          <div {...{ [CHROME]: "" }} className="flex w-80 flex-col gap-2">
-            <span className="font-mono text-ink-2">
-              {captured.context.componentName ?? captured.element.tagName.toLowerCase()}
-            </span>
-            <Textarea
-              value={note}
-              placeholder="What's wrong or what should change?"
-              onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                e.preventDefault();
-                submit();
-              }}
-            />
-            {send.error && <OutcomeLine kind="error" text={send.error.message} />}
-            {kept && kept.delivery !== "accepted" ? (
-              <OutcomeLine
-                kind="refused"
-                text={`kept ${kept.feedbackId.slice(0, 8)}, ${kept.delivery === "failed" ? "not delivered" : "delivery unconfirmed"}: ${kept.error}; the note is on this host, deliver it again or close`}
+      <Dialog
+        open={captured !== null}
+        closeOnOutsidePress={false}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogContent
+          id={NOTE}
+          aria-label={NOTE_LABEL}
+          {...{ [CHROME]: "" }}
+          className="grid gap-gutter"
+        >
+          <DialogTitle>{NOTE_LABEL}</DialogTitle>
+          {captured && (
+            <div {...{ [CHROME]: "" }} className="flex w-80 flex-col gap-2">
+              <span className="font-mono text-ink-2">
+                {captured.context.componentName ?? captured.element.tagName.toLowerCase()}
+              </span>
+              <Textarea
+                value={note}
+                placeholder="What's wrong or what should change?"
+                onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  submit();
+                }}
               />
-            ) : null}
-            {deliver.error && <OutcomeLine kind="error" text={deliver.error.message} />}
-            <div className="flex justify-end gap-2">
-              <Button label="cancel" hint="Drop this note" onPress={close} />
-              {kept ? (
-                <Button
-                  kind="commit"
-                  label="deliver again"
-                  busy={deliver.isPending}
-                  onPress={() => deliver.mutate(kept.feedbackId)}
-                  hint="Hand the note this host kept to PostHog again; the browser does not resend it"
+              {send.error && <OutcomeLine kind="error" text={send.error.message} />}
+              {kept && kept.delivery !== "accepted" ? (
+                <OutcomeLine
+                  kind="refused"
+                  text={`kept ${kept.feedbackId.slice(0, 8)}, ${kept.delivery === "failed" ? "not delivered" : "delivery unconfirmed"}: ${kept.error}; the note is on this host, deliver it again or close`}
                 />
-              ) : (
-                <Button
-                  kind="commit"
-                  label="send"
-                  busy={send.isPending}
-                  refusal={note.trim() ? null : "Write a note first"}
-                  onPress={submit}
-                  hint="Send this note and a picture of the marked element to PostHog"
-                />
-              )}
+              ) : null}
+              {deliver.error && <OutcomeLine kind="error" text={deliver.error.message} />}
+              <div className="flex justify-end gap-2">
+                <Button label="cancel" hint="Drop this note" onPress={close} />
+                {kept ? (
+                  <Button
+                    kind="commit"
+                    label="deliver again"
+                    busy={deliver.isPending}
+                    onPress={() => deliver.mutate(kept.feedbackId)}
+                    hint="Hand the note this host kept to PostHog again; the browser does not resend it"
+                  />
+                ) : (
+                  <Button
+                    kind="commit"
+                    label="send"
+                    busy={send.isPending}
+                    refusal={note.trim() ? null : "Write a note first"}
+                    onPress={submit}
+                    hint="Send this note and a picture of the marked element to PostHog"
+                  />
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </DialogContent>
       </Dialog>
     </>
   );

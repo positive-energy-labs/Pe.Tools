@@ -6,7 +6,7 @@
 import type { ReactNode } from "react";
 import { Redo2, Undo2 } from "lucide-react";
 import type { WorkTimeline } from "@pe/host-contracts/agent";
-import { Popover } from "@pe/ui/overlay";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button } from "@pe/ui/write";
 import "./situation-band.css";
 
@@ -36,11 +36,17 @@ export function SituationBand({
         {/* A named verb goes last: its outcome slot takes the rest of this track. */}
         <span className="flex min-w-0 items-center gap-1">
           {rest.length > 0 && (
-            <Popover
-              label="More verbs"
-              trigger={(t) => <Button {...t} kind="quiet" label={`${rest.length} more verbs`} />}
-            >
-              <div className="grid gap-1 p-1">{rest}</div>
+            <Popover>
+              <PopoverTrigger
+                data-control="quiet"
+                aria-label={`${rest.length} more verbs`}
+                className="relative"
+              >
+                {`${rest.length} more verbs`}
+              </PopoverTrigger>
+              <PopoverContent aria-label="More verbs" side="bottom" align="start">
+                <div className="grid gap-1">{rest}</div>
+              </PopoverContent>
             </Popover>
           )}
           {primary}

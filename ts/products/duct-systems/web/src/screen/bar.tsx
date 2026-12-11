@@ -8,7 +8,7 @@ import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { SystemNote } from "../system-list-search.ts";
 import { LeaderDiagram } from "../leader-diagram";
 import { List, Scroll, Table, useCollection, type Column, type RowParts } from "@pe/ui/list";
-import { Popover } from "@pe/ui/overlay";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 /**
  * The loss bar the tree draws, and its one-line legend.
@@ -271,35 +271,36 @@ export function SystemMark({
   if (!worst) return null;
   const tone = `var(--${worst.tone})`;
   return (
-    <Popover
-      label="system issues"
-      trigger={(t) => (
-        <button
-          {...t}
-          type="button"
-          aria-label={issues.map((i) => i.says).join("; ")}
-          data-tone={worst.tone}
-          data-e-marker={worst.tone}
-          // A 16 px mark; its fill states the tone, since a button ground would win over the attribute.
-          className="inline-flex h-4 shrink-0 items-center border px-1 font-mono text-small whitespace-nowrap"
-          style={{
-            borderColor: tone,
-            backgroundColor: worst.tone === "alarm" ? tone : "transparent",
-            color: worst.tone === "alarm" ? "var(--page)" : tone,
-          }}
-        >
-          {worst.word}
-          {total > 1 ? ` +${total - 1}` : ""}
-        </button>
-      )}
-    >
-      <ul data-e-issues="" aria-label="system issues" className="w-72 p-1">
-        {issues.map((issue) => (
-          <li key={issue.says}>
-            <Button kind="quiet" label={issue.says} onPress={open} />
-          </li>
-        ))}
-      </ul>
+    <Popover>
+      <PopoverTrigger
+        aria-label={issues.map((i) => i.says).join("; ")}
+        data-tone={worst.tone}
+        data-e-marker={worst.tone}
+        // A 16 px mark; its fill states the tone, since a button ground would win over the attribute.
+        className="inline-flex h-4 shrink-0 items-center border px-1 font-mono text-small whitespace-nowrap"
+        style={{
+          borderColor: tone,
+          backgroundColor: worst.tone === "alarm" ? tone : "transparent",
+          color: worst.tone === "alarm" ? "var(--page)" : tone,
+        }}
+      >
+        {worst.word}
+        {total > 1 ? ` +${total - 1}` : ""}
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="system issues"
+        side="bottom"
+        align="end"
+        style={{ inlineSize: "18rem" }}
+      >
+        <ul data-e-issues="" aria-label="system issues" className="p-1">
+          {issues.map((issue) => (
+            <li key={issue.says}>
+              <Button kind="quiet" label={issue.says} onPress={open} />
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
     </Popover>
   );
 }
@@ -647,26 +648,21 @@ export function BarPopover({
   // Closed, it holds no breakdown: hundreds of rows keep only their bars.
   const [barW, setBarW] = useState<number | null>(null);
   return (
-    <Popover
-      label="loss breakdown by element group"
-      onToggle={(open) => setBarW(open ? (trigger.current?.offsetWidth ?? 0) : null)}
-      trigger={(t) => (
-        <button
-          {...t}
-          ref={trigger}
-          type="button"
-          aria-label="loss breakdown by element group"
-          data-e-bar-trigger=""
-          className={`relative flex items-center ${className ?? ""}`}
-        >
-          {children}
-        </button>
-      )}
-    >
+    <Popover onOpenChange={(open) => setBarW(open ? (trigger.current?.offsetWidth ?? 0) : null)}>
+      <PopoverTrigger
+        ref={trigger}
+        aria-label="loss breakdown by element group"
+        data-e-bar-trigger=""
+        className={`relative flex items-center ${className ?? ""}`}
+      >
+        {children}
+      </PopoverTrigger>
       {/* A press inside the breakdown stays there: it never picks the row the bar sits in. */}
-      <div
-        className="p-2"
-        style={{ width: "min(74rem, 90vw)" }}
+      <PopoverContent
+        aria-label="loss breakdown by element group"
+        side="bottom"
+        align="start"
+        style={{ inlineSize: "min(74rem, 90vw)" }}
         onClick={(e) => e.stopPropagation()}
       >
         {barW !== null && (
@@ -675,7 +671,7 @@ export function BarPopover({
             <BreakdownList split={split} scale={scale} barW={barW} />
           </>
         )}
-      </div>
+      </PopoverContent>
     </Popover>
   );
 }

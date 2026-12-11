@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import type { HostOpResponse } from "@pe/host-contracts/operation-types";
-import { Popover } from "@pe/ui/overlay";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Input } from "@pe/ui/write";
 import { instanceBounds } from "@pe/web-kernel/scene/geometry";
 import type { PictureLayer } from "@pe/web-kernel/scene/picture/content";
@@ -118,19 +118,20 @@ export function DigestChanges({
 
   const name = (path: string) => path.split(/[\\/]/).at(-1);
   return (
-    <Popover
-      label="Digest changes"
-      trigger={(t) => (
-        <Button {...t} label="Digest changes" pressed={changes !== null}>
-          {changes && inputs
-            ? changes.matchesView
-              ? `${name(inputs.before)} → ${name(inputs.after)}`
-              : "Digest Source mismatch"
-            : "Digest changes"}
-        </Button>
-      )}
-    >
-      <div className="p-gutter">
+    <Popover>
+      <PopoverTrigger
+        data-control="framed"
+        aria-label="Digest changes"
+        aria-pressed={changes !== null}
+        className="relative"
+      >
+        {changes && inputs
+          ? changes.matchesView
+            ? `${name(inputs.before)} → ${name(inputs.after)}`
+            : "Digest Source mismatch"
+          : "Digest changes"}
+      </PopoverTrigger>
+      <PopoverContent aria-label="Digest changes" side="bottom" align="start">
         <form onSubmit={(event) => void compare(event)} className="grid gap-2">
           <Input
             required
@@ -175,7 +176,7 @@ export function DigestChanges({
               ))}
           </div>
         </form>
-      </div>
+      </PopoverContent>
     </Popover>
   );
 }

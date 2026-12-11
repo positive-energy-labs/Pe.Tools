@@ -23,8 +23,8 @@ import {
 } from "lucide-react";
 import type { DocumentKey, ShellTimelineEvent } from "@pe/host-contracts/agent";
 import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
-import { Popover } from "@pe/ui/overlay";
-import { Button } from "@pe/ui/write";
+import { Hint } from "@pe/ui/overlay";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import {
   activityTime,
@@ -249,19 +249,20 @@ export function ShellTimelineBand({
 export function HistoryControls({ recorded }: { recorded?: ReactNode }) {
   if (!recorded) return null;
   return (
-    <Popover
-      label="Timeline controls"
-      trigger={(t) => (
-        <Button
-          {...t}
-          kind="quiet"
-          iconOnly
-          label="History"
-          icon={<Diamond aria-hidden size={14} />}
-        />
-      )}
-    >
-      <div className="p-gutter">{recorded}</div>
+    <Popover>
+      <Hint
+        text="History"
+        trigger={(t) => (
+          <PopoverTrigger {...t} data-control="quiet" aria-label="History" className="relative">
+            <span className="inline-flex items-center gap-1">
+              <Diamond aria-hidden size={14} />
+            </span>
+          </PopoverTrigger>
+        )}
+      />
+      <PopoverContent aria-label="Timeline controls" side="bottom" align="end">
+        {recorded}
+      </PopoverContent>
     </Popover>
   );
 }

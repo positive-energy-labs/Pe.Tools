@@ -9,13 +9,14 @@
  * Stop always passes `--unsaved keep` for a lay user; discard is offered only for a checkout
  * session (host ledger 2026-10-09 ruling 9). hr restarts and discards, so it arms first too.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   instancesActions,
   nativeProcessSchema,
   type MachineSession,
 } from "@pe/host-contracts/agent";
-import { Popover } from "@pe/ui/overlay";
+import { Hint } from "@pe/ui/overlay";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Chip, OutcomeLine, type Outcome } from "@pe/ui/write";
 import {
   executionRefusal,
@@ -35,7 +36,8 @@ export const PidChip = ({ pid }: { pid: number }) => (
 
 /** An armed verb: its press opens what it will do; the commit inside is the only filled blue. */
 function Arm(p: {
-  id: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   label: string;
   hint: string;
   refusal: string | null;
@@ -46,37 +48,53 @@ function Arm(p: {
   onCommit: () => void;
   children?: ReactNode;
 }) {
-  const [armed, setArmed] = useState(false);
-  return (
-    <Popover
-      id={p.id}
-      label={`${p.commit}, ${p.target}`}
-      onToggle={setArmed}
-      trigger={(t) => (
-        <Button
-          {...t}
-          {...{ label: p.label, hint: p.hint, refusal: p.refusal, busy: p.busy }}
-          pressed={armed}
-        />
-      )}
+  const inert = !!p.refusal || p.busy;
+  const tip = p.refusal || p.hint;
+  const trigger = (t: { interestfor?: string }) => (
+    <PopoverTrigger
+      {...t}
+      data-control="framed"
+      aria-label={p.label}
+      aria-pressed={p.open}
+      aria-busy={p.busy || undefined}
+      aria-disabled={inert || undefined}
+      className="relative"
+      onClick={(e) => {
+        if (inert) e.preventDefault();
+      }}
     >
-      <div className="grid max-w-96 gap-gutter p-gutter">
-        <p>
-          <span className="font-strong">{p.commit}</span> {p.target}
-        </p>
-        <p className="text-ink-2">{p.says}</p>
-        <div className="flex flex-wrap justify-end gap-1">
-          <Button kind="quiet" label="cancel" {...{ commandfor: p.id, command: "hide-popover" }} />
-          {p.children}
-          <Button
-            kind="commit"
-            label={p.commit}
-            busy={p.busy}
-            refusal={p.refusal}
-            onPress={p.onCommit}
-          />
+      <span className="inline-flex items-center gap-1">{p.label}</span>
+    </PopoverTrigger>
+  );
+  return (
+    <Popover open={p.open} onOpenChange={(next) => p.onOpenChange(inert ? false : next)}>
+      {tip ? <Hint text={tip} trigger={trigger} /> : trigger({})}
+      <PopoverContent
+        aria-label={`${p.commit}, ${p.target}`}
+        side="bottom"
+        align="end"
+        style={{ inlineSize: "min(24rem, 92vw)" }}
+      >
+        <div className="grid gap-gutter">
+          <p>
+            <span className="font-strong">{p.commit}</span> {p.target}
+          </p>
+          <p className="text-ink-2">{p.says}</p>
+          <div className="flex flex-wrap justify-end gap-1">
+            <PopoverClose data-control="quiet" aria-label="cancel" className="relative">
+              cancel
+            </PopoverClose>
+            {p.children}
+            <Button
+              kind="commit"
+              label={p.commit}
+              busy={p.busy}
+              refusal={p.refusal}
+              onPress={p.onCommit}
+            />
+          </div>
         </div>
-      </div>
+      </PopoverContent>
     </Popover>
   );
 }
@@ -108,7 +126,8 @@ export function useLifecycle({
   /** False where hr is not offered (the drawer and the tray keep it on the Running list). */
   hr?: boolean;
 }): { verbs: ReactNode; strip: ReactNode } {
-  const [stopId, hrId] = [useId(), useId()];
+  const [stopOpen, setStopOpen] = useState(false);
+  const [hrOpen, setHrOpen] = useState(false);
   const [outcome, setOutcome] = useState<{ kind: Outcome["kind"]; detail: string } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
@@ -127,7 +146,8 @@ export function useLifecycle({
     } catch (caught) {
       setOutcome({ kind: "error", detail: String(caught) });
     } finally {
-      document.getElementById(command === "stop" ? stopId : hrId)?.hidePopover();
+      if (command === "stop") setStopOpen(false);
+      else setHrOpen(false);
     }
   };
   const selector = selectorWords(row);
@@ -144,7 +164,9 @@ export function useLifecycle({
     <>
       {hr && row.shape.reload === "hot" ? (
         <Arm
-          {...{ id: hrId, label: "hr", refusal: blocked, busy, target, commit: "restart" }}
+          open={hrOpen}
+          onOpenChange={setHrOpen}
+          {...{ label: "hr", refusal: blocked, busy, target, commit: "restart" }}
           hint="Restart this Revit window and reopen its documents. Unsaved edits are discarded."
           says={
             <span data-tone="caution">
@@ -155,7 +177,9 @@ export function useLifecycle({
         />
       ) : null}
       <Arm
-        {...{ id: stopId, label: stopLabel, refusal: blocked, busy, target }}
+        open={stopOpen}
+        onOpenChange={setStopOpen}
+        {...{ label: stopLabel, refusal: blocked, busy, target }}
         hint={`pe-revit session stop ${selector}`}
         commit={`${stopLabel}, keep work`}
         says={`${said} Tools will save changes and sync cloud models before closing Revit.${
