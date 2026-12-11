@@ -788,6 +788,7 @@ export interface PeApi<T extends Record<string, PeRouteLike>> {
   matchPeRoute(
     method: string,
     path: string,
+    options?: { readonly decodeParams?: boolean },
   ): { id: keyof T & string; route: T[keyof T]; params: Record<string, string> } | undefined;
   servePeRoute(
     request: Request,
@@ -820,7 +821,12 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
     return createPeWire(peRoutes, base, globalThis.fetch).url(id, input);
   }
 
-  function matchPeRoute(method: string, path: string) {
+  function matchPeRoute(
+    method: string,
+    path: string,
+    options?: { readonly decodeParams?: boolean },
+  ) {
+    const decodeParams = options?.decodeParams ?? true;
     for (const id in peRoutes) {
       const route = peRoutes[id];
       if (!route || route.method !== method) continue;
@@ -834,7 +840,12 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
         return {
           id: id as PeRouteId,
           route,
-          params: Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(match[i + 1]!)])),
+          params: Object.fromEntries(
+            names.map((n, i) => [
+              n,
+              decodeParams ? decodeURIComponent(match[i + 1]!) : match[i + 1]!,
+            ]),
+          ),
         };
     }
     return undefined;

@@ -472,3 +472,55 @@ test("one normalizer: a dot segment never reaches Pe as a Pe path", async () => 
   expect(normalizePePath("http://evil/pe")).toBeNull();
   expect(normalizePePath("/a%ZZ")).toBeNull();
 });
+
+test("already-normalized percent literals keep declared route permissions without double-decoding", async () => {
+  const pea = {
+    kind: "pea" as const,
+    context: "t3:T:R1",
+    thread: "T",
+    run: { thread: "T", turn: "R1" },
+    root: { thread: "T", turn: "R1" },
+  };
+  const options = behindT3({ kind: "absent" }, { live: pea });
+  const peaHeaders = {
+    ...loopback,
+    authorization: "Bearer live",
+    [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+  };
+  const mcpHeader = mintContext({ kind: "external-mcp", label: "agent" });
+  const humanHeader = mintContext({ kind: "human", via: "cli" });
+  try {
+    const mcpHeaders = {
+      ...loopback,
+      [HOST_CONTEXT_HEADER]: mcpHeader,
+      [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+    };
+    const humanHeaders = {
+      ...loopback,
+      [HOST_CONTEXT_HEADER]: humanHeader,
+      [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+    };
+    // `%25zz` decodes once in `normalizePePath` to `%zz`; permission matching must still match
+    // the declared route (`admin` / human-only) instead of throwing or falling open to `caller`.
+    expect(await admit(peaHeaders, "/pe/plugins/pod%25zz", options, "PUT")).toMatchObject({
+      refusal: { code: "human.only" },
+    });
+    expect(await admit(peaHeaders, "/pe/feedback/id%25zz/deliver", options, "POST")).toMatchObject({
+      refusal: { code: "human.only" },
+    });
+    expect(await admit(mcpHeaders, "/pe/plugins/pod%25zz", options, "PUT")).toMatchObject({
+      refusal: { code: "human.only" },
+    });
+    // A local human caller is admitted cleanly on the same path without URIError.
+    expect(await admit(humanHeaders, "/pe/plugins/pod%25zz", options, "PUT")).toMatchObject({
+      caller: { kind: "human" },
+    });
+    // Single-decode malformed percent-encoding is still refused as `identity.path`.
+    expect(await admit(peaHeaders, "/pe/plugins/pod%zz", options, "PUT")).toMatchObject({
+      refusal: { code: "identity.path" },
+    });
+  } finally {
+    retireContextFromHeader(mcpHeader);
+    retireContextFromHeader(humanHeader);
+  }
+});
