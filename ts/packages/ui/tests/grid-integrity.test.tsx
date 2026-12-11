@@ -4,19 +4,21 @@ import { join } from "node:path";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
-  Grid,
   boundsOf,
   edgesOf,
-  fromTsv,
   initialGridState,
   reduceGrid,
+  type GridSize,
+} from "../src/grid/grid-core.ts";
+import {
+  Grid,
+  fromTsv,
   toTsv,
   type GridActiveCell,
   type GridCellData,
   type GridCellEdit,
   type GridColumn,
   type GridRefusal,
-  type GridSize,
 } from "../src/grid/index.tsx";
 
 let origClientWidth: PropertyDescriptor | undefined;
@@ -80,8 +82,8 @@ describe("P35: row identity integrity on reorder and row removal during edit", (
         rows={rows}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -102,8 +104,8 @@ describe("P35: row identity integrity on reorder and row removal during edit", (
         rows={reordered}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -134,8 +136,8 @@ describe("P35: row identity integrity on reorder and row removal during edit", (
         rows={rows}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -155,8 +157,8 @@ describe("P35: row identity integrity on reorder and row removal during edit", (
         rows={withoutRow1}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -188,8 +190,8 @@ describe("P36: incoming refusal does not clobber an unrelated active draft", () 
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
         refusal={null}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -216,8 +218,8 @@ describe("P36: incoming refusal does not clobber an unrelated active draft", () 
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
         refusal={refusal}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -255,8 +257,8 @@ describe("P38 & P40: IME composition guard, no-op commits, blur-commit, and inli
         rows={rows}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );
@@ -279,7 +281,7 @@ describe("P38 & P40: IME composition guard, no-op commits, blur-commit, and inli
     ]);
   });
 
-  it("does not fire onCommitCell when Enter or blur settles an unchanged draft, and commits on blur when changed", () => {
+  it("does not fire onCommit when Enter or blur settles an unchanged draft, and commits on blur when changed", () => {
     const rows = makeRows(4);
     const committed: GridCellEdit[] = [];
 
@@ -289,8 +291,8 @@ describe("P38 & P40: IME composition guard, no-op commits, blur-commit, and inli
         rows={rows}
         getRowId={(r) => r.id}
         getCell={(r, c) => r.values[c.key]!}
-        onCommitCell={(edit) => {
-          committed.push(edit);
+        onCommit={(edits) => {
+          committed.push(...edits);
         }}
       />,
     );

@@ -14,7 +14,6 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type PointerEvent,
-  type ReactNode,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
@@ -60,7 +59,6 @@ export interface GridCellData {
   readonly stagedBy?: GridStagedBy;
   readonly pending?: boolean;
   readonly drift?: GridCellDrift | null;
-  readonly refused?: string | null;
   readonly editable?: boolean;
 }
 
@@ -71,6 +69,10 @@ export interface GridCellEdit {
   readonly value: string;
 }
 
+/**
+ * The Host's latest refusal: the one refusal input. It marks its cell refused and reopens that
+ * cell's draft with the refused text once per `id` (deferred while another cell is editing).
+ */
 export interface GridRefusal {
   /** Monotonic or unique identifier so each async refusal reopens the draft once. */
   readonly id: string | number;
@@ -94,44 +96,22 @@ export interface GridProps<TRow> {
   readonly getRowId: (row: TRow) => string;
   readonly getCell: (row: TRow, column: GridColumn<TRow>, coord: GridCellCoord) => GridCellData;
   readonly isRowLocked?: (row: TRow) => boolean;
-  readonly onCommitCell?: (edit: GridCellEdit) => void | Promise<void>;
-  readonly onCommitBatch?: (edits: readonly GridCellEdit[]) => void | Promise<void>;
+  /** The one commit path: an inline edit sends one edit; paste and Delete send the whole block. */
+  readonly onCommit?: (edits: readonly GridCellEdit[]) => void | Promise<void>;
   readonly refusal?: GridRefusal | null;
   readonly onActiveCellChange?: (active: GridActiveCell<TRow> | null) => void;
   readonly onActiveRowChange?: (rowId: string | null) => void;
-  readonly renderPreviewCard?: (active: GridActiveCell<TRow> | null) => ReactNode;
   readonly ariaLabel?: string;
   readonly rowHeight?: number;
   readonly headerHeight?: number;
   readonly overscan?: number;
   readonly pageSize?: number;
-  readonly statusSummary?: ReactNode;
-  readonly refusalCount?: number;
-  readonly showBar?: boolean;
   readonly height?: number | string;
   readonly className?: string;
 }
 
-export interface GridPreviewCardProps {
-  readonly children?: ReactNode;
-  readonly emptyText?: string;
-  readonly className?: string;
-}
-
-/** Stable-height preview/detail card container that reserves layout room across hover/focus changes. */
-export function GridPreviewCard({
-  children,
-  emptyText = "Select a cell to inspect details.",
-  className,
-}: GridPreviewCardProps) {
-  return (
-    <div className={className ? `pe-grid-card ${className}` : "pe-grid-card"}>
-      {children ?? <p className="pe-grid-card-empty">{emptyText}</p>}
-    </div>
-  );
-}
-
-const DEFAULT_ROW_HEIGHT = 28;
+/** Matches ground's `--spacing-row`. */
+const DEFAULT_ROW_HEIGHT = 24;
 const DEFAULT_HEADER_HEIGHT = 28;
 const DEFAULT_OVERSCAN = 6;
 const DEFAULT_PAGE_SIZE = 16;
@@ -235,20 +215,15 @@ export function Grid<TRow>({
   getRowId,
   getCell,
   isRowLocked,
-  onCommitCell,
-  onCommitBatch,
+  onCommit,
   refusal = null,
   onActiveCellChange,
   onActiveRowChange,
-  renderPreviewCard,
   ariaLabel = "Data grid",
   rowHeight = DEFAULT_ROW_HEIGHT,
   headerHeight = DEFAULT_HEADER_HEIGHT,
   overscan = DEFAULT_OVERSCAN,
   pageSize = DEFAULT_PAGE_SIZE,
-  statusSummary,
-  refusalCount = 0,
-  showBar = true,
   height,
   className,
 }: GridProps<TRow>) {
@@ -331,18 +306,10 @@ export function Grid<TRow>({
   let draftRowMissing = false;
   if (tracked.grid.draft) {
     const d = tracked.grid.draft;
-    if (d.rowId !== undefined && d.columnKey !== undefined) {
-      const r = rowIndexById.get(d.rowId);
-      const c = colIndexByKey.get(d.columnKey);
-      if (r !== undefined && c !== undefined) {
-        resolvedDraft =
-          d.cell.row === r && d.cell.col === c ? d : { ...d, cell: { row: r, col: c } };
-      } else {
-        draftRowMissing = true;
-      }
-    } else if (size.rows > 0 && size.cols > 0) {
-      const clamped = clampCell(d.cell, size);
-      resolvedDraft = sameCell(clamped, d.cell) ? d : { ...d, cell: clamped };
+    const r = rowIndexById.get(d.rowId);
+    const c = colIndexByKey.get(d.columnKey);
+    if (r !== undefined && c !== undefined) {
+      resolvedDraft = d.cell.row === r && d.cell.col === c ? d : { ...d, cell: { row: r, col: c } };
     } else {
       draftRowMissing = true;
     }
@@ -408,47 +375,25 @@ export function Grid<TRow>({
 
   const commitEdits = useCallback(
     (edits: readonly GridCellEdit[]) => {
-      if (edits.length === 0) return;
-      if (onCommitBatch) {
-        void onCommitBatch(edits);
-      } else if (onCommitCell) {
-        for (const edit of edits) {
-          void onCommitCell(edit);
-        }
-      }
+      if (edits.length > 0) void onCommit?.(edits);
     },
-    [onCommitBatch, onCommitCell],
+    [onCommit],
   );
 
   const commitDraft = useCallback(
+    // `draft` is the render-resolved draft: its `cell` was already rebased onto its identity.
     (draft: GridDraft, rawText: string) => {
-      const rowIndex = draft.rowId !== undefined ? rowIndexById.get(draft.rowId) : draft.cell.row;
-      const colIndex =
-        draft.columnKey !== undefined ? colIndexByKey.get(draft.columnKey) : draft.cell.col;
-      if (rowIndex === undefined || colIndex === undefined) return;
-      const coord: GridCellCoord = { row: rowIndex, col: colIndex };
-      const row = rows[rowIndex];
-      const col = columns[colIndex];
+      const coord = draft.cell;
+      const row = rows[coord.row];
+      const col = columns[coord.col];
       if (!row || !col || !canEditCell(coord)) return;
-      const resolvedRowId = getRowIdRef.current(row);
-      if (draft.rowId !== undefined && resolvedRowId !== draft.rowId) return;
       const trimmed = rawText.trim();
       const baseline = (draft.originalValue ?? getCellRef.current(row, col, coord).value).trim();
       if (trimmed === baseline) return;
       setNotice(null);
-      const edit: GridCellEdit = {
-        rowId: resolvedRowId,
-        columnKey: col.key,
-        coord,
-        value: trimmed,
-      };
-      if (onCommitCell) {
-        void onCommitCell(edit);
-      } else if (onCommitBatch) {
-        void onCommitBatch([edit]);
-      }
+      commitEdits([{ rowId: draft.rowId, columnKey: draft.columnKey, coord, value: trimmed }]);
     },
-    [rows, columns, rowIndexById, colIndexByKey, canEditCell, onCommitCell, onCommitBatch],
+    [rows, columns, canEditCell, commitEdits],
   );
 
   const commitBlock = useCallback(
@@ -556,7 +501,6 @@ export function Grid<TRow>({
   const activeCellValue = activeSnapshot?.cell.value;
   const activeCellStagedBy = activeSnapshot?.cell.stagedBy;
   const activeCellPending = activeSnapshot?.cell.pending;
-  const activeCellRefused = activeSnapshot?.cell.refused;
   const activeCellDriftRevit = activeSnapshot?.cell.drift?.revitValue;
   const activeCellDriftLabel = activeSnapshot?.cell.drift?.label;
   const activeCellEditable = activeSnapshot?.cell.editable;
@@ -577,7 +521,6 @@ export function Grid<TRow>({
     activeCellValue,
     activeCellStagedBy,
     activeCellPending,
-    activeCellRefused,
     activeCellDriftRevit,
     activeCellDriftLabel,
     activeCellEditable,
@@ -795,21 +738,6 @@ export function Grid<TRow>({
       onCopy={onCopy}
       onPaste={onPaste}
     >
-      {showBar ? (
-        <div className="pe-grid-bar">
-          <span>{statusSummary ?? `${rows.length} rows`}</span>
-          <span className="pe-grid-bar-hint">
-            Enter / F2 / type to edit · Tab / Enter advance · Shift+Arrows range · Ctrl+C / Ctrl+V
-            TSV
-          </span>
-          {refusalCount > 0 ? (
-            <span className="pe-grid-bar-refusal" role="status">
-              {refusalCount} refused
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
       {notice ? (
         <div className="pe-grid-notice" role="status" data-grid-notice="">
           {notice}
@@ -868,13 +796,10 @@ export function Grid<TRow>({
                   const isActive = sameCell(state.active, coord);
                   const isSelected = state.anchor !== null && inBounds(bounds, coord);
                   const editing =
-                    state.draft !== null &&
-                    (state.draft.rowId !== undefined && state.draft.columnKey !== undefined
-                      ? state.draft.rowId === rowId && state.draft.columnKey === col.key
-                      : sameCell(state.draft.cell, coord))
+                    state.draft?.rowId === rowId && state.draft.columnKey === col.key
                       ? state.draft
                       : null;
-                  const hasPropRefusal =
+                  const refused =
                     refusal !== null && refusal.rowId === rowId && refusal.columnKey === col.key;
                   const displayValue = col.format ? col.format(cell.value, row) : cell.value;
                   const driftText = cell.drift
@@ -902,7 +827,7 @@ export function Grid<TRow>({
                       data-grid-staged={cell.stagedBy}
                       data-grid-pending={cell.pending ? "" : undefined}
                       data-grid-drift={cell.drift ? cell.drift.revitValue : undefined}
-                      data-grid-refused={cell.refused || hasPropRefusal ? "" : undefined}
+                      data-grid-refused={refused ? "" : undefined}
                       onFocus={() => {
                         if (
                           !state.draft &&
@@ -964,10 +889,6 @@ export function Grid<TRow>({
           })}
         </div>
       </div>
-
-      {renderPreviewCard ? (
-        <GridPreviewCard>{renderPreviewCard(activeSnapshot)}</GridPreviewCard>
-      ) : null}
     </div>
   );
 }
