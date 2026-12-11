@@ -27,7 +27,6 @@ const config = {
       "packages/agent-contracts/src/generated/command-axes.generated.ts",
       "packages/agent-contracts/src/routes/table.generated.ts",
       "apps/host/src/product-executors.generated.ts",
-      "apps/web/src/route/tutorial-products.generated.ts",
       "packages/mcps/src/pea/core-skills.generated.ts",
       "packages/mcps/src/pea/guides.generated.ts",
       "packages/mcps/src/pea/product-actions.generated.ts",

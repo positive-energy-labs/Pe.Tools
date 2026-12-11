@@ -11,7 +11,7 @@ import type { Plugin } from "vite-plus";
 const met = /color-mix|contain-intrinsic-size/;
 const elsewhere = /-moz-orient/;
 
-export function chromiumOnly(css: string) {
+function chromiumOnly(css: string) {
   let out = "";
   let at = 0;
   for (let start = css.indexOf("@supports"); start !== -1; start = css.indexOf("@supports", at)) {

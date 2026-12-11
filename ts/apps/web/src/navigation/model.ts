@@ -13,7 +13,7 @@ const byPath = new Map<string, (typeof routeManifest)[number]>(
   routeManifest.map((entry) => [entry.path, entry]),
 );
 
-export const routePath = (key: string) => byKey.get(key)?.path ?? builtinRoutePath(key);
+const routePath = (key: string) => byKey.get(key)?.path ?? builtinRoutePath(key);
 const CATALOGUE = TOOLS;
 
 /** Home and the shell's route icons. Without the global field, the pressed icon is the location. */
