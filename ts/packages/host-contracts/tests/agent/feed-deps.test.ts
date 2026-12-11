@@ -9,7 +9,7 @@ import {
   type FeedFact,
 } from "../../src/agent/feed.ts";
 import { readWorks, statelessReadRequest, statelessReadResponse } from "../../src/agent/value.ts";
-import { bindWork, workKey } from "../../src/agent/route-state.ts";
+import { bindFile, bindWork, workKey } from "../../src/agent/route-state.ts";
 import { z } from "zod";
 import { fixtureDocumentKey } from "./document-fixture.ts";
 
@@ -90,11 +90,9 @@ test("the stateless read door takes {read, args} and answers a typed RanOn, seq 
 });
 
 test("a reader recovers every Work binding a read took from its work deps alone", () => {
-  // Mutant: invert only document keys (parseWorkKey) and drop host and workspace Works.
   const works = [
     bindWork("fans", fixtureDocumentKey("C:/Models/A.rvt")),
-    bindWork("settings", null),
-    bindWork("duct-systems", null, "one"),
+    bindFile({ home: "user", path: "Settings/fans.json" }),
   ];
   const deps = [
     ...works.map((work) => feedDep.work(workKey(work))),

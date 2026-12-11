@@ -206,3 +206,143 @@ test("Fans opens a bounded detail selection and batches its geometry", async () 
     batches.flat(),
   );
 });
+
+test("fansCalc projects 7-axis StateCells preserving human vs pea provenance and modelDrift vs stagedDiffersFromModel", async () => {
+  const target = fixtureDocumentKey("test/document");
+  const base = closedFan(100);
+  const fanNode = base.nodes.find((n) => n.kind === "equipment")!;
+  const terminal = base.nodes.find((n) => n.kind === "terminal")!;
+  const terminalSubject = subjectCode({
+    keyKind: "UniqueId",
+    key: uniqueIdSchema.parse(terminal.uniqueId),
+  });
+  const fanSubject = subjectCode({
+    keyKind: "UniqueId",
+    key: uniqueIdSchema.parse(fanNode.uniqueId),
+    sub: { port: fanNode.connectors[0]!.index },
+  });
+  // Store records a prior Pe write of 999 cfm for the terminal flow (live is 100 cfm) -> modelDrift: true!
+  const walk = {
+    ...base,
+    store: {
+      version: 2,
+      rules: {},
+      instances: {},
+      terminals: {},
+      terminalFlows: {
+        [terminal.uniqueId]: {
+          parameter: base.slots.terminalFlow,
+          cfm: 999,
+          appliedAt: "2026-12-10T00:00:00Z",
+        },
+      },
+      equipmentFlows: {},
+      verdicts: {},
+      roles: {},
+      slots: base.slots,
+      workRevision: 1,
+      appliedAt: "2026-12-10T00:00:00Z",
+    },
+  };
+  const tables = recordedTables();
+  const fansWork = {
+    terminalDrops: {
+      [terminalSubject]: {
+        edit: { value: { inWg: 0.25 }, by: "human", at: "2026-12-11T00:00:00Z" },
+      },
+    },
+    flows: {
+      [terminalSubject]: { edit: { value: 250, by: "pea" } },
+    },
+  };
+  const port: InputPort = {
+    evaluation: "fans-state-cells",
+    origin: { kind: "fixture", name: "fans-state-cells" },
+    revision: () => 0,
+    async take(name, args) {
+      switch (name) {
+        case "work-scope":
+          return bindWork("duct-systems", target);
+        case "work":
+          return args && typeof args === "object" && "owner" in args && args.owner === "fans"
+            ? { doc: fansWork, revision: 3 }
+            : null;
+        case "file:firm":
+          return { refused: "no-shared-root" };
+        case "file:settings":
+          return [];
+        case "file:home-file:Catalogs":
+          return { tables: {}, findings: [] };
+        case "document-mark":
+          return { observedSince: 0, changedAt: null, generation: 0 };
+        case "native": {
+          const call = args as { key: string };
+          if (call.key === "ducts.snapshot.roster") return { body: walk, version: "roster" };
+          if (call.key === "ducts.tables") return { body: tables, version: "tables" };
+          if (call.key === "ducts.snapshot.walk") return { body: walk, version: "walk" };
+        }
+      }
+      throw Error(`Unexpected input: ${name}`);
+    },
+  };
+  const { data } = await evaluate(fansCalc, { target, fan: [fanSubject], calcPath: "" }, port);
+  const dropCell = data.cells.find(
+    (c) => c.binding === "terminalDrops" && c.row === terminalSubject,
+  );
+  const flowCell = data.cells.find((c) => c.binding === "flows" && c.row === terminalSubject);
+  expect(dropCell).toMatchObject({
+    value: { inWg: 0.25 },
+    pending: { by: "human", value: { inWg: 0.25 }, at: "2026-12-11T00:00:00Z" },
+    source: "human",
+    drift: { modelDrift: "unknown" },
+  });
+  expect(flowCell).toMatchObject({
+    value: 250,
+    pending: { by: "pea", value: 250, at: null },
+    source: "pea",
+    drift: { modelDrift: true, stagedDiffersFromModel: false },
+  });
+
+  // P12: a matching receipt emits modelDrift: false (distinct from "unknown" when no receipt exists).
+  const matchingWalk = {
+    ...walk,
+    store: {
+      ...walk.store,
+      terminalFlows: {
+        [terminal.uniqueId]: {
+          parameter: base.slots.terminalFlow,
+          cfm: 200,
+          appliedAt: "2026-12-10T00:00:00Z",
+        },
+      },
+    },
+  };
+  const matchingPort: InputPort = {
+    ...port,
+    async take(name, args) {
+      if (name === "native") {
+        const call = args as { key: string };
+        if (call.key === "ducts.snapshot.roster") return { body: matchingWalk, version: "roster" };
+        if (call.key === "ducts.snapshot.walk") return { body: matchingWalk, version: "walk" };
+      }
+      return port.take(name, args);
+    },
+  };
+  const { data: matched } = await evaluate(
+    fansCalc,
+    { target, fan: [fanSubject], calcPath: "" },
+    matchingPort,
+  );
+  const matchedFlowCell = matched.cells.find(
+    (c) => c.binding === "flows" && c.row === terminalSubject,
+  );
+  const unreceiptedDropCell = matched.cells.find(
+    (c) => c.binding === "terminalDrops" && c.row === terminalSubject,
+  );
+  expect(matchedFlowCell).toMatchObject({
+    drift: { modelDrift: false },
+  });
+  expect(unreceiptedDropCell).toMatchObject({
+    drift: { modelDrift: "unknown" },
+  });
+});

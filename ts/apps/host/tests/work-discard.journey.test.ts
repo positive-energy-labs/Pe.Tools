@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { peDbFixture, workStoreFixture } from "./storage.ts";
 import { readSubject } from "@pe/host-internal/sqlite";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -13,10 +14,11 @@ import { human, actAs } from "./callers.ts";
 
 test("D rule 5 opens discarded disk Work empty and saves the first edit without retaining old bytes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-work-discard-http-"));
-  const key = bindWork("discard-journey", null),
+  const key = bindWork("discard-journey", documentKeySchema.parse("test")),
     targetKey = workKey(key);
   const spec = {
     route: key.route,
+    scopeKind: "document" as const,
     title: "Work",
     description: "Authored Work",
     schemaVersion: 2,
@@ -24,7 +26,7 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
   };
   const store = workStoreFixture(dir);
   const request = (method: string, suffix = "", body?: unknown) =>
-    new Request(`http://host/pe/route-state/${key.route}${suffix}`, {
+    new Request(`http://host/pe/route-state/${key.route}${suffix}?target=test`, {
       method,
       ...(body === undefined
         ? {}

@@ -405,6 +405,7 @@ export const familiesRouteState = {
   ],
   description:
     'Shared Family Foundry Work. Set scope.edit to {value:{categoryNames,familyNames,placementScope}}. Set cells.<key>.edit for the SubjectRef key name:["<familyName>","<typeName>"]#field:<parameter> (reserved % : ~ @ # / escaped as %xx) from scopeTypes, or patch.edit for exact native patch source bytes. Either author may replace or clear staged edits (last writer wins) and exclusions at the expected Work revision. Apply plans/checks/writes/readbacks the submitted edits; native patch and per-type edits are mutually exclusive.',
+  scopeKind: "document",
   schema: familiesDocumentSchema,
 } satisfies RouteStateSpec<typeof familiesDocumentSchema>;
 

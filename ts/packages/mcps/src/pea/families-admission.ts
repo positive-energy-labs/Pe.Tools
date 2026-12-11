@@ -58,7 +58,10 @@ const refuse = (
  * Clearing a cell needs no Revit read, so an invalid key can always be withdrawn.
  */
 export function familiesAdmission(loadedFamilies: LoadedFamilies): RouteWriteAdmission {
-  return async (doc, patches, { scope: work, prior }) => {
+  return async (doc, patches, { scope, prior }) => {
+    // Families Work is document Work: the key schema refuses a file route anywhere else.
+    if (scope.binding !== "document") throw Error("Families Work binds a document");
+    const work = scope;
     const parsed = familiesRouteState.schema.parse(doc);
     const { cells } = parsed;
     // F-J1-10: a staged scope a write changes names only families loaded under its own categories

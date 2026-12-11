@@ -3,7 +3,7 @@ import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
 import { product as fans } from "@pe/fans-contract/product";
 const fansTool = fans.tool;
 
-import { canonicalRouteInput, isRecord, workKey } from "@pe/host-contracts/agent";
+import { canonicalRouteInput, isRecord, siblingWork, workKey } from "@pe/host-contracts/agent";
 
 import { ductsDesign, ownerBlobReplacementSchema } from "@pe/duct-systems-contract/ducts";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
@@ -201,7 +201,7 @@ function ductActionExecutor(
     const ductsView =
       primary.key.route === ductsRoute || siblings?.[ductsRoute]
         ? null
-        : await ctx.work.view({ ...primary.key, route: ductsRoute }, ductsRoute);
+        : await ctx.work.view(siblingWork(primary.key, ductsRoute), ductsRoute);
     const raw =
       primary.key.route === ductsRoute ? primary : (siblings?.[ductsRoute] ?? ductsView?.handle);
     if (!raw) throw refused("Ducts Work is unavailable", "work.unavailable");
@@ -218,7 +218,7 @@ function ductActionExecutor(
       cells: cells.filter(({ cell }) => cell.edit).map(({ path }) => path),
     }));
     // The persisted identity (workKey) decides "another document"; address case and Save As `from` are transport.
-    const fanView = await ctx.work.view({ ...raw.key, route: "fans" }, "fans");
+    const fanView = await ctx.work.view(siblingWork(raw.key, "fans"), "fans");
     if (!fanView) throw refused("Fans Work is unavailable", "work.unavailable");
     if (siblings?.[fansRoute] && workKey(siblings[fansRoute].key) !== workKey(fanView.handle.key))
       throw refused("Fans Work belongs to another document", "work.target");

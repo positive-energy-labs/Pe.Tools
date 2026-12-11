@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { lte } from "drizzle-orm";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import {
@@ -329,7 +330,7 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
   try {
     const headers = { [HOST_CONTEXT_HEADER]: host.terminal, "content-type": "application/json" };
     const work = `${host.base}/pe/route-state/duct-systems`;
-    const snapshot = (await (await fetch(`${work}?work=feed`, { headers })).json()) as {
+    const snapshot = (await (await fetch(`${work}?target=feed`, { headers })).json()) as {
       revision: number;
       seq: number;
     };
@@ -341,7 +342,7 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
     );
     expect(feed.response.status).toBe(200);
     expect(await feed.cursor("ping")).toBe(snapshot.seq);
-    const applied = await fetch(`${work}/apply?work=feed`, {
+    const applied = await fetch(`${work}/apply?target=feed`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -355,9 +356,9 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
     while (fact.event.kind !== "work") fact = await feed.fact();
     expect(fact.event).toEqual({
       kind: "work",
-      key: workKey(bindWork("duct-systems", null, "feed")),
+      key: workKey(bindWork("duct-systems", documentKeySchema.parse("feed"))),
       revision: 1,
-      dep: feedDep.work(workKey(bindWork("duct-systems", null, "feed"))),
+      dep: feedDep.work(workKey(bindWork("duct-systems", documentKeySchema.parse("feed")))),
     });
     expect(fact.seq).toBeGreaterThan(snapshot.seq);
     feed.close();

@@ -161,3 +161,70 @@ test("fan scope walks its port even when no roster system names it as base equip
   ]);
   expect(network.systems.map((s) => s.name)).toEqual(fanSystems(walk, roster.systems));
 });
+
+test("ductsPricing projects 7-axis StateCells preserving human vs pea provenance on staged criteria", async () => {
+  const acquired = { ...snapshot, sourceVersion: "cells" };
+  const network = {
+    ...acquired,
+    systemReads: { completed: snapshot.systems.map(({ id }) => id), missing: [] },
+  };
+  const target = fixtureDocumentKey("test/document");
+  const ducts = ductsDocumentSchema.parse({
+    velocitySupplyFpm: { edit: { value: 1800, by: "human", at: "2026-12-11T00:00:00Z" } },
+    velocityReturnFpm: { edit: { value: 1200, by: "pea" } },
+  });
+  const reads = new Map<string, unknown>([
+    ["ducts.roster", { ...acquired, rows: [] }],
+    ["ducts.network", network],
+    [
+      "ducts.design-layers",
+      {
+        ducts,
+        fans: fansDocumentSchema.parse({}),
+        revision: 2,
+        fansRevision: 0,
+        settings: [],
+        firm: { refused: "no-shared-root" },
+      },
+    ],
+    ["file:home-file:Catalogs", { tables: {}, findings: [] }],
+    ["fans.roster", { target, slots: [], activeSlot: "", rows: [] }],
+    ["fans.network-calcs", []],
+  ]);
+  const unexpected = () => {
+    throw Error("Unexpected read-context call");
+  };
+  const ctx: ReadContext = {
+    work: unexpected,
+    native: unexpected,
+    files: { firm: unexpected, tiers: unexpected },
+    compute: (schema, inputs, pure) => schema.parse(pure(inputs)),
+    collect: unexpected,
+    read: async (node) => {
+      if ("key" in node && node.key === "ducts.tables")
+        return nativeRead("ducts.tables").output.parse({
+          body: { folder: "", tables: {}, missing: [], unsupported: {} },
+          version: "tables",
+        });
+      const key = "name" in node ? node.name : node.key;
+      if (!reads.has(key)) throw Error(`Unexpected read: ${key}`);
+      return ("data" in node ? node.data : node.output).parse(reads.get(key));
+    },
+  };
+  const value = await ductsPricing.run(ctx, {
+    target,
+    system: snapshot.systems.map(({ name }) => name),
+  });
+  const supply = value.cells.find((c) => c.binding === "velocitySupplyFpm");
+  const ret = value.cells.find((c) => c.binding === "velocityReturnFpm");
+  expect(supply).toMatchObject({
+    value: 1800,
+    pending: { by: "human", value: 1800, at: "2026-12-11T00:00:00Z" },
+    source: "human",
+  });
+  expect(ret).toMatchObject({
+    value: 1200,
+    pending: { by: "pea", value: 1200, at: null },
+    source: "pea",
+  });
+});

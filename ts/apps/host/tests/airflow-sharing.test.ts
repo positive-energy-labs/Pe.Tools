@@ -1,3 +1,4 @@
+import { siblingWork } from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
 import { ductsRoster, ductsPricing } from "@pe/duct-systems-host/host";
 import { fanRoster } from "@pe/fans-host/fan-calc";
@@ -90,7 +91,7 @@ test.each(["coverage", "apply"] as const)(
           }),
         }),
       );
-      const key = { ...f.key, route: "fans" };
+      const key = siblingWork(f.key, "fans");
       const staged = await f.saved.apply(
         key,
         "fans",

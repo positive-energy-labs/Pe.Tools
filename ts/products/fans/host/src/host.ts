@@ -17,6 +17,8 @@ import { calcState } from "@pe/fans-domain/calc/state";
 import { z } from "zod";
 import { designLayers } from "@pe/ducts-host/design-layers";
 import { ductsInputs } from "@pe/ducts-host/ducts-input-acquisition";
+import { stateCells } from "@pe/host-contracts/agent/slots";
+import { fansDomainSlot } from "@pe/fans-domain/slots";
 
 import { read } from "@pe/host-internal/read-graph";
 import {
@@ -28,6 +30,7 @@ import {
   fanPressureRows,
   fanCalcBreakdown,
 } from "./fan-calc.ts";
+
 const openFan = read("fans.open", {
   input: fansReadArgs
     .pick({ target: true, calcPath: true })
@@ -165,7 +168,7 @@ export const fansCalc = body(contracts.calc, async function (ctx, args) {
   }
   return ctx.compute(fansCalcData, { opened, rows, fans, geometry }, (data) => {
     const snapshot = mergeSnapshots(data.geometry.map((part) => part.body));
-    return {
+    const payload = {
       open: data.opened[0] ?? null,
       opened: [...data.opened],
       rows: data.rows,
@@ -187,7 +190,17 @@ export const fansCalc = body(contracts.calc, async function (ctx, args) {
                 .join("+") || undefined,
             slotSources: flow?.slotSources,
           }
-        : { kind: "absent" },
+        : ({ kind: "absent" } as const),
+    };
+    return {
+      ...payload,
+      cells: [
+        ...stateCells(fansDomainSlot, {
+          rows: args.fan === "all" ? [] : args.fan,
+          work: fansDoc,
+          read: payload,
+        }),
+      ],
     };
   });
 });

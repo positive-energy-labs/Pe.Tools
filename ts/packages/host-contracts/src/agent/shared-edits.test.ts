@@ -10,6 +10,7 @@ const schema = z.object({
 });
 const spec: RouteStateSpec<typeof schema> = {
   route: "shared",
+  scopeKind: "document",
   title: "Shared",
   description: "Shared edits",
   schema,

@@ -1,3 +1,5 @@
+import { bindWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { workStoreFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -49,9 +51,10 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-restore-"));
   directories.push(directory);
   const store = workStoreFixture(directory);
-  const scope: WorkKey = { binding: "host", route: "restore-proof", target: null };
+  const scope: WorkKey = bindWork("restore-proof", documentKeySchema.parse("test"));
   const spec = {
     route: scope.route,
+    scopeKind: "document" as const,
     title: "Restore",
     description: "Work write proof",
     schemaVersion: 2,
@@ -73,7 +76,7 @@ async function fixture() {
   const post = async (body: unknown, caller: Caller = human, operation = "apply") => {
     const response = await actAs(caller, () =>
       app.fetch(
-        new Request(`http://host/pe/route-state/${scope.route}/${operation}`, {
+        new Request(`http://host/pe/route-state/${scope.route}/${operation}?target=test`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -179,12 +182,7 @@ test("restore refuses forged inverses, another Work's inverse and stale revision
     await h.post({ patches: width(999), expectedRevision: 1, press: null, kind: "restore" }),
   ).toMatchObject({ ok: false });
   expect(await h.restore(edited.write, 0)).toMatchObject({ ok: false, code: "stale_revision" });
-  const other: WorkKey = {
-    binding: "workspace",
-    route: h.scope.route,
-    work: "other",
-    target: null,
-  };
+  const other: WorkKey = bindWork(h.scope.route, documentKeySchema.parse("other"));
   expect(
     await h.app.workspace.write(
       other,

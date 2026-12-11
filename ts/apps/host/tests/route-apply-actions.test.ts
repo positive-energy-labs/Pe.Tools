@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
-import { ANY_ROUTE, bindWork, type Tool } from "@pe/host-contracts/agent";
+import { ANY_ROUTE, bindWork, isFileWorkRoute, type Tool } from "@pe/host-contracts/agent";
 import { commands, tools } from "@pe/mcps/product-actions";
 import { workWriteBoundary } from "../src/work-write-boundary.ts";
 import type { CommandExecutor } from "@pe/host-internal/command-executor";
@@ -16,7 +16,8 @@ import {
 // Every migrated command must bind executable derivation and refuse foreign Work first.
 const writes = Object.entries(commands).filter(([, entry]) => "writeBoundary" in entry);
 const registeredTools: readonly Tool[] = Object.values(tools);
-const registeredRoute = registeredTools.find((tool) => tool.work)?.work?.route;
+const registeredRoute = registeredTools.find((tool) => tool.work?.scopeKind === "document")?.work
+  ?.route;
 test.each(writes)(
   "%s links derivation and refuses foreign Work without reading evidence",
   async (key, definition) => {
@@ -49,6 +50,18 @@ test.each(writes)(
       resolve: () => ({ ...boundary, bind }),
     });
     const id = `foreign:${key}`;
+    const foreign = {
+      id,
+      key,
+      target: { kind: "document" as const, key: documentKey, fence: fixtureFence({ openId: "A" }) },
+      input: { work: { key: bindWork(route, fixtureDocumentKey("A/B")), revision: 1 } },
+    };
+    // A file route's Work is a file's: a document-keyed handle for it does not even parse.
+    if (isFileWorkRoute(route)) {
+      await expect(journal.invoke(foreign, crossingOf())).rejects.toThrow(/"file"/);
+      expect(bind).not.toHaveBeenCalled();
+      return;
+    }
     await journal.invoke(
       {
         id,

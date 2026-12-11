@@ -1,3 +1,4 @@
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { DuctSnapshot } from "./types.ts";
 
 /**
@@ -7,7 +8,9 @@ import type { DuctSnapshot } from "./types.ts";
  * does not hold still reads as words.
  */
 export function elementLabeler(
-  snapshot: Pick<DuctSnapshot, "nodes" | "segments"> & Partial<Pick<DuctSnapshot, "levels">>,
+  snapshot: Immutable<
+    Pick<DuctSnapshot, "nodes" | "segments"> & Partial<Pick<DuctSnapshot, "levels">>
+  >,
   options?: { unique: boolean },
 ) {
   const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));

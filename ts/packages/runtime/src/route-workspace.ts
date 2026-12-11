@@ -5,7 +5,7 @@ import {
   workCounts,
   workHandle,
   workKey,
-  workKeySchema,
+  parseWorkKey,
   type WorkHandle,
   type WorkKey,
   type DocumentKey,
@@ -359,8 +359,8 @@ export class RouteWorkspace {
               record.targetKey === OPEN_REGISTER.targetKey
             )
               return [];
-            const scope = storedWorkKey(record.targetKey, record.route);
-            if (!scope) {
+            const scope = parseWorkKey(record.targetKey);
+            if (scope?.route !== record.route) {
               invalidIdentities++;
               return [];
             }
@@ -1607,23 +1607,6 @@ const envelopeSchema = z.object({
   revision: z.number().int().nonnegative(),
   doc: z.unknown(),
 });
-
-/** Decodes the canonical encoder's words, never document content or a filename. */
-function storedWorkKey(value: string, route: string): WorkKey | null {
-  const prefix = `${route}/`;
-  if (!value.startsWith(prefix)) return null;
-  const suffix = value.slice(prefix.length);
-  let candidate: unknown;
-  if (suffix.startsWith("workspace:"))
-    candidate = bindWork(route, null, suffix.slice("workspace:".length));
-  else if (suffix.startsWith("document:")) {
-    candidate = { binding: "document", route, target: suffix.slice("document:".length) };
-  } else if (suffix === "target:") {
-    candidate = { binding: "host", route, target: null };
-  } else return null;
-  const parsed = workKeySchema.safeParse(candidate);
-  return parsed.success && workKey(parsed.data) === value ? parsed.data : null;
-}
 
 function emptyEnvelope(spec: RouteStateSpec<z.ZodType>): RouteEnvelope<unknown> | null {
   const empty = spec.schema.safeParse({});

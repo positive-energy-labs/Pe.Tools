@@ -1,3 +1,4 @@
+import { siblingWork } from "@pe/host-contracts/agent";
 import { memoryLanding } from "@pe/runtime";
 import {
   fixtureDocumentKey,
@@ -659,7 +660,7 @@ test("absent Work feeds capture and replay null without stopping recording", asy
 
 test("command Work reads carry context through binding and revalidation", async () => {
   const { dir, writer } = await bundle();
-  const commandWorkKey = { ...key, route: "duct-systems" };
+  const commandWorkKey = siblingWork(key, "duct-systems");
   const { commands, tools } = await import("@pe/mcps/product-actions");
   const { z } = await import("zod");
   const { crossingOf } = await import("./callers.ts");

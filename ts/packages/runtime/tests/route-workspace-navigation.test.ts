@@ -33,6 +33,7 @@ test("instance discovery validates actual persisted Work and never reads, create
       {
         spec: {
           route: "family",
+          scopeKind: "document",
           title: "Family",
           description: "Test",
           schema: z.object({ authored: z.string().default("") }),

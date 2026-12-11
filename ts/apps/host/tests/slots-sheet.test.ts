@@ -1,3 +1,5 @@
+import { bindWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { bindingStep } from "@pe/host-internal/command-executor";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -54,7 +56,7 @@ test("ctx.work with a document ref reads that document's Work for the owner", as
     revision: () => 0,
     take: async (name, args) => {
       taken.push([name, args]);
-      if (name === "work-scope") return { binding: "host", route: "any", target: null };
+      if (name === "work-scope") return bindWork("any", documentKeySchema.parse("test"));
       if (name === "work") return { doc: { chosen: {} }, revision: 3 };
       throw Error(`unexpected ${name}`);
     },
@@ -72,7 +74,7 @@ test("ctx.work with a document ref reads that document's Work for the owner", as
       "work",
       {
         owner: "pod.hydronic.sizing",
-        scope: { binding: "host", route: "pod.hydronic.sizing", target: null },
+        scope: bindWork("pod.hydronic.sizing", documentKeySchema.parse("test")),
       },
     ],
   ];

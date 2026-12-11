@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { feedDepSchema, type FeedDep } from "./feed.ts";
-import { workKeySchema, type WorkKey } from "./route-state.ts";
+import { parseWorkKey, type WorkKey } from "./route-state.ts";
 import { sourceProvenanceSchema, type SourceProvenance } from "./input-lane.ts";
 
 export type ReadingLoad = Readonly<{
@@ -52,21 +52,9 @@ export interface StatelessRead<D = unknown> {
   evaluation: string;
 }
 
-/**
- * The Works a read took, from its `work:` deps: what a Timeline steps beside the owner. Inverts each
- * `workKey` spelling (`<route>/document:<key>`, `<route>/workspace:<work>`, `<route>/target:`); a
- * file Work is no `WorkKey` and stays out.
- */
+/** The Works a read took, from its `work:` deps: what a Timeline steps beside the owner. */
 export const readWorks = (deps: readonly FeedDep[]): WorkKey[] =>
   deps.flatMap((dep) => {
-    const [, route, binding, rest] =
-      /^work:([^/:\s]+)\/(document|workspace|target):(.*)$/.exec(dep) ?? [];
-    const key = workKeySchema.safeParse(
-      binding === "target"
-        ? { binding: "host", route, target: null }
-        : binding === "workspace"
-          ? { binding, route, target: null, work: rest }
-          : { binding, route, target: rest },
-    );
-    return route && key.success ? [key.data] : [];
+    const key = dep.startsWith("work:") ? parseWorkKey(dep.slice("work:".length)) : null;
+    return key ? [key] : [];
   });

@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { peDbFixture, workStoreFixture } from "./storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -21,14 +22,14 @@ function workRequests<Doc>(app: () => ReturnType<typeof createPeRoutes>, route: 
   const url = `http://host/pe/route-state/${route}`;
   return {
     open: async () => {
-      const response = await app().fetch(new Request(url));
+      const response = await app().fetch(new Request(`${url}?target=test`));
       expect(response.status, await response.clone().text()).toBe(200);
       return response.json() as Promise<{ revision: number; doc: Doc }>;
     },
     save: async (path: string[], value: unknown) => {
       const response = await actAs(human, () =>
         app().fetch(
-          new Request(`${url}/apply`, {
+          new Request(`${url}/apply?target=test`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
@@ -49,7 +50,7 @@ function workRequests<Doc>(app: () => ReturnType<typeof createPeRoutes>, route: 
 test("Families Work with old tuple keys opens empty and the first canonical edit replaces it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-subject-ref-discard-"));
   const spec = { ...familiesRouteState, route: "subject-ref-discard" };
-  const key = bindWork(spec.route, null),
+  const key = bindWork(spec.route, documentKeySchema.parse("test")),
     targetKey = workKey(key);
   const row = () => readSubject(peDbFixture(dir).db, key.route, targetKey) as any;
   const cell = { edit: { by: "human", value: { value: "3", storageType: "String" } } };
@@ -100,7 +101,7 @@ test("the Work groups door refuses the old bare group spelling", () => {
 test("fans Work with an ElementId cell opens empty and the first UniqueId port edit replaces it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-fans-discard-"));
   const spec = { ...fansRouteState, route: "fans-discard" };
-  const key = bindWork(spec.route, null),
+  const key = bindWork(spec.route, documentKeySchema.parse("test")),
     targetKey = workKey(key);
   const row = () => readSubject(peDbFixture(dir).db, key.route, targetKey) as any;
   const uid = uniqueIdSchema.parse("6d52156a-3876-4d76-b641-341454252f26-0000002a");

@@ -749,7 +749,7 @@ def setup(run: str, args: list[str]) -> None:
         return
 
     script = "attach" if state["web"] else "start"
-    command = [shutil.which("vp") or "vp", "run", script]
+    command = [find_vp(), "run", script]
     host_cwd = CHECKOUT / "ts" / "apps" / "host"
     host_env = env(state)
     if t3_dir:
@@ -769,6 +769,21 @@ def setup(run: str, args: list[str]) -> None:
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
     if not host_only:
         dev_session(run, state, args)
+
+
+def find_vp(checkout: Path | None = None) -> str:
+    """Resolve the vite-plus CLI, preferring the checkout's ts/node_modules/.bin before PATH."""
+    bin_dir = (checkout or CHECKOUT) / "ts" / "node_modules" / ".bin"
+    if bin_dir.is_dir():
+        if os.name == "nt":
+            for name in ("vp.cmd", "vp.exe", "vp"):
+                candidate = bin_dir / name
+                if candidate.is_file():
+                    return str(candidate)
+        found = shutil.which("vp", path=str(bin_dir))
+        if found:
+            return found
+    return shutil.which("vp") or "vp"
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:

@@ -1,3 +1,4 @@
+import { siblingWork } from "@pe/host-contracts/agent";
 import { workStoreFixture } from "./storage.ts";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { recordRead } from "../src/read-fences.ts";
@@ -400,7 +401,7 @@ test("R5 a real native rehearsal receipt cannot substitute for the declared Plan
     f.reportTouched("ducts.heal.preview", { kind: "none" });
     expect(
       await f.saved.apply(
-        { ...f.key, route: "fans" },
+        siblingWork(f.key, "fans"),
         "fans",
         { kind: "human", via: "local" },
         [{ path: ["flows", terminalSubject, "edit"], value: { value: 250 } }],

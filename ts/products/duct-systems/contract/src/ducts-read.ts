@@ -13,6 +13,7 @@ import { catalogTableSchema } from "@pe/ducts-contract/duct-catalog";
 import { ductsInputsSchema } from "@pe/fans-contract/calc-read";
 import { fansCalcData } from "@pe/fans-contract/fans-read";
 import { statelessReadResponse } from "@pe/host-contracts/agent/value";
+import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 
 const numberOrNull = z.number().nullable();
 export const ductsPriceRow = z.object({
@@ -215,6 +216,8 @@ export const ductsPricingData = z.object({
     systems: z.array(systemRow),
     inference: inferenceReadSchema,
   }),
+  /** Host-computed 7-axis design sheet cells (Seam 4). */
+  cells: z.array(stateCellSchema).default([]),
 });
 export const ductsPricingReadResponse = statelessReadResponse(ductsPricingData);
 export type DuctsNetworkData = z.infer<typeof ductsNetworkData>;

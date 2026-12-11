@@ -5,7 +5,10 @@ import { blobRefSchema } from "./blob-ref.ts";
 import { z } from "zod";
 import type { GraphJsonValue } from "./route-graph.ts";
 import {
-  canonicalWorkKey,
+  bindFile,
+  bindWork,
+  fileWorkRoute,
+  isFileWorkRoute,
   workKeySchema,
   type RouteStateSpec,
   type WorkKey,
@@ -25,18 +28,22 @@ export const workHandleSchema = z.strictObject({
 export type WorkHandle = z.infer<typeof workHandleSchema>;
 /** A command's primary Work owner is part of its wire contract, for every binding. */
 export function workHandleForRoute(route: string) {
-  const keys = workKeySchema.options.map((key) =>
-    key.extend({ route: z.literal(route, { error: `Expected the route:${route} Work handle` }) }),
-  );
+  const [document, file] = workKeySchema.options;
+  const error = `Expected the route:${route} Work handle`;
+  // A route's Work is a document's or a file's, never either: the other arm refuses here.
   return workHandleSchema
     .extend({
-      key: z.discriminatedUnion("binding", [keys[0]!, ...keys.slice(1)]),
+      key: isFileWorkRoute(route)
+        ? file.refine((key) => key.route === route && key.route === fileWorkRoute(key.file), error)
+        : document.extend({ route: z.literal(route, { error }) }),
     })
     .describe(`The route:${route} Work handle { key, revision }.`);
 }
 /** The stored Work identity and revision, without fields from its carrier request. */
 export function workHandle(scope: WorkKey, revision: number): WorkHandle {
-  return { key: canonicalWorkKey(scope), revision };
+  const key =
+    scope.binding === "document" ? bindWork(scope.route, scope.target) : bindFile(scope.file);
+  return { key: workKeySchema.parse(key), revision };
 }
 export type WorkPath = readonly (string | number)[];
 export const workPathSchema = z.array(z.union([z.string(), z.number()]));

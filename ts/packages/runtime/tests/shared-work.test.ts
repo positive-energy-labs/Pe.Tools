@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "../src/route-workspace.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -11,6 +12,7 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
   });
   const spec: RouteStateSpec<typeof schema> = {
     route: "shared",
+    scopeKind: "document",
     title: "Shared",
     description: "Shared",
     schema,
@@ -30,7 +32,7 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
       },
     },
   });
-  const key = bindWork("shared", null);
+  const key = bindWork("shared", documentKeySchema.parse("test"));
   expect(
     await workspace.apply(
       key,

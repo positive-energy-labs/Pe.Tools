@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   documentKeySchema,
+  parseWorkKey,
   type DocumentKey,
   type ExecutionTarget,
   type PicturePage,
@@ -84,7 +85,9 @@ export function useRouteSearchParams(pathname: string) {
   );
 
   const workBinding: WorkBinding = useMemo(() => {
-    if (workParam !== undefined) return { work: workParam };
+    // `?work=` names a file's Work by its key; any other Work is its document's.
+    const named = workParam === undefined ? null : parseWorkKey(workParam);
+    if (named?.binding === "file") return { file: named.file };
     if (documentKey) return { target: documentKey };
     return null;
   }, [documentKey, workParam]);

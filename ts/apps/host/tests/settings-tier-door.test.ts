@@ -1,3 +1,4 @@
+import { bindFile } from "@pe/host-contracts/agent";
 import { createServer, type Server } from "node:http";
 import { NodeServices } from "@effect/platform-node";
 import { Effect } from "effect";
@@ -310,7 +311,11 @@ test.each(["firm", "project"] as const)(
       });
       expect(receipt.result.sha256).toBe(sha256Hex(bytes));
       expect(readFileSync(join(hostState().blobs, "sha256", sha256Hex(prior)))).toEqual(prior);
-      const works = [bindWork("duct-systems", documentKey, documentKey ? undefined : "tier-proof")];
+      const works = [
+        documentKey
+          ? bindWork("duct-systems", documentKey)
+          : bindFile({ home: "user", path: "Settings/ducts.json" }),
+      ];
       const timeline = async () => {
         const response = await fetch(`${host.base}/pe/reads/value`, {
           method: "POST",
@@ -324,10 +329,13 @@ test.each(["firm", "project"] as const)(
         expect(response.status, JSON.stringify(wire)).toBe(200);
         return workTimelineSchema.parse(wire.value);
       };
-      const query = documentKey ? `target=${encodeURIComponent(documentKey)}` : "work=tier-proof";
+      const query = documentKey
+        ? `target=${encodeURIComponent(documentKey)}`
+        : "file=user/Settings/ducts.json";
+      const route = documentKey ? "duct-systems" : "settings";
       const undo = async (expected: unknown) =>
         (
-          await fetch(`${host.base}/pe/route-state/duct-systems/history?${query}`, {
+          await fetch(`${host.base}/pe/route-state/${route}/history?${query}`, {
             method: "POST",
             headers,
             body: JSON.stringify({ direction: "undo", works, expected }),

@@ -18,8 +18,9 @@ import { Context, Exit, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
 import {
-  memberWork,
-  settingsRouteState,
+  bindFile,
+  podMemberFile,
+  podsRouteState,
   type Caller,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -69,12 +70,7 @@ test.each([
       workDir = join(directory, "work");
     const member = { pod: "design", path: "settings.json" };
     const file = join(directory, "design", member.path);
-    const key: WorkKey = {
-      binding: "workspace",
-      route: "pods",
-      target: null,
-      work: memberWork(member),
-    };
+    const key: WorkKey = bindFile(podMemberFile(member));
     const owner = journalAt(path, Date.now);
     let restarted: ActionJournal | undefined;
     try {
@@ -84,7 +80,7 @@ test.each([
       await writeFile(file, original);
       const work = new RouteWorkspace({
         publicationActor: () => ({ kind: "human", via: "local" }),
-        registrations: [{ spec: settingsRouteState }],
+        registrations: [{ spec: podsRouteState }],
         store: workStoreFixture(workDir),
       });
       const observed = await work.publish(
@@ -94,7 +90,7 @@ test.each([
           {
             path: ["basis"],
             value: {
-              member,
+              file: podMemberFile(member),
               rawContent: original,
               sha256: createHash("sha256").update(original).digest("hex"),
             },
@@ -205,7 +201,7 @@ test.each([
       await owner.invoke(admission, { caller, basis: null });
       const attempt = await owner.wait("once");
       refuse.mockRestore();
-      expect(attempt.state).toBe(
+      expect(attempt.state, JSON.stringify(attempt.retirements)).toBe(
         cut === "attempt" || cut === "later-throw" ? "incomplete" : "succeeded",
       );
       if (cut === "later-throw") {
@@ -255,10 +251,7 @@ test.each([
               : outsideInput
                 ? { work: key, route: "pods", paths: [["fields", "/width"]] }
                 : {
-                    work: {
-                      ...key,
-                      work: memberWork({ pod: "design", path: "other.json" }),
-                    },
+                    work: bindFile(podMemberFile({ pod: "design", path: "other.json" })),
                     route: "pods",
                     paths: [["fields", "/width"]],
                   };
@@ -284,7 +277,7 @@ test.each([
       // because boot's reconcile runs outside any request.
       const restoredWork = new RouteWorkspace({
         publicationActor: () => workActorOf(currentCaller()),
-        registrations: [{ spec: settingsRouteState }],
+        registrations: [{ spec: podsRouteState }],
         store: workStoreFixture(workDir),
       });
       if (later) {
@@ -404,7 +397,7 @@ test.each([
         if (recovered.state !== "incomplete") throw Error(JSON.stringify(recovered));
         expect(recovered.error).toContain("only retires its Work");
       }
-      const retired = settingsRouteState.schema.parse((await restoredWork.read(key, "pods"))!.doc);
+      const retired = podsRouteState.schema.parse((await restoredWork.read(key, "pods"))!.doc);
       expect(retired.fields["/height"]?.edit).toBeNull();
       if (later) expect(retired.fields["/width"]?.edit).toMatchObject({ value: 21, by: later });
       else if (cut === "after" || partial)

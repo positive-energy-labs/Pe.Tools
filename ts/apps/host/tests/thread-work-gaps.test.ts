@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { workStoreFixture } from "./storage.ts";
 import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -23,9 +24,10 @@ const OVERSIZE = Symbol("oversize");
 const LINKED = '{"chat-1":{"documents":[],"works":[{"key":$KEY,"documentId":null}]}}';
 async function gapsFor(links: string | typeof UNREADABLE | typeof OVERSIZE, record?: unknown) {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-gaps-"));
-  const key = bindWork("thread-work-gaps", null);
+  const key = bindWork("thread-work-gaps", documentKeySchema.parse("test"));
   const spec = {
     route: key.route,
+    scopeKind: "document" as const,
     title: "Work",
     description: "Authored Work",
     schemaVersion: 2,
@@ -101,7 +103,8 @@ test("a links write that would cross the limit keeps nothing and the file stays 
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-cap-"));
   try {
     const threadWork = openThreadWork(stateFixture(dir), () => []);
-    const link = "/pods";
+    // A Place with no document or file links no Work; a document Place does.
+    const link = `/families?target=${encodeURIComponent("C:/Models/gap.rvt")}`;
     // The link is one the store keeps: on an empty file it is recorded.
     expect(threadWork.remember("probe", [link])).toBe("kept");
     const file = join(dir, "thread-work.json");

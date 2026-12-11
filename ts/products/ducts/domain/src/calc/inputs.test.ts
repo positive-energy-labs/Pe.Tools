@@ -43,10 +43,11 @@ const store = {
   terminals: { [uid]: { inWg: 0.2 } },
   equipmentFlows: { [unit.uniqueId]: { cfm: 800, parameter: "Design Flow" } },
 };
-const drift = (snapshot: never, segment: string, id: number): string | null =>
-  (
-    inputs as unknown as { receiptDrift: (s: never, segment: string, id: number) => string | null }
-  ).receiptDrift(snapshot, segment, id);
+const drift = (
+  snapshot: never,
+  segment: "flows" | "terminalDrops" | "equipmentFlows",
+  id: number,
+): inputs.ReceiptDrift | null => inputs.receiptDrift(snapshot, segment, id);
 
 it("w4: the live Revit parameter is the value; a receipt that disagrees is drift, never a rung", () => {
   const snapshot = snapshotOf(terminal(), undefined, store);
@@ -62,10 +63,19 @@ it("w4: the live Revit parameter is the value; a receipt that disagrees is drift
     ref: "model:1/PE_Drop",
   });
   expect(r.units["2"]!.cfm).toMatchObject({ value: 900, source: "model" });
-  expect(drift(snapshot, "flows", 1)).toBe("Changed in Revit since Pe wrote 150 cfm");
-  expect(drift(snapshot, "terminalDrops", 1)).toBe("Changed in Revit since Pe wrote 0.2 in-wg");
-  expect(drift(snapshot, "equipmentFlows", 2)).toBe("Changed in Revit since Pe wrote 800 cfm");
-  // An agreeing receipt and an element Pe never wrote are silent.
+  expect(drift(snapshot, "flows", 1)).toEqual({
+    drift: true,
+    note: "Changed in Revit since Pe wrote 150 cfm",
+  });
+  expect(drift(snapshot, "terminalDrops", 1)).toEqual({
+    drift: true,
+    note: "Changed in Revit since Pe wrote 0.2 in-wg",
+  });
+  expect(drift(snapshot, "equipmentFlows", 2)).toEqual({
+    drift: true,
+    note: "Changed in Revit since Pe wrote 800 cfm",
+  });
+  // An agreeing receipt reports `{ drift: false }`; an element Pe never wrote is null.
   expect(
     drift(
       snapshotOf(terminal(), undefined, {
@@ -74,7 +84,7 @@ it("w4: the live Revit parameter is the value; a receipt that disagrees is drift
       "flows",
       1,
     ),
-  ).toBeNull();
+  ).toEqual({ drift: false });
   expect(drift(snapshotOf(terminal()), "flows", 1)).toBeNull();
   const replacement = { ...terminal(), uniqueId: "replacement-terminal" };
   expect(drift(snapshotOf(replacement, undefined, store), "flows", 1)).toBeNull();
@@ -85,12 +95,14 @@ it("D3: a receipt whose parameter no longer reads is missing, never the stored n
   const r = resolveInputs({ snapshot, firm: TEST_FIRM }).terminals["1"]!;
   expect(r.cfm).toMatchObject({ status: "missing", value: null });
   expect(r.drop).toMatchObject({ status: "missing", value: null });
-  expect(drift(snapshot, "flows", 1)).toBe(
-    "Pe wrote 150 cfm to PE_M_Grd_AirFlow, which no longer reads",
-  );
-  expect(drift(snapshot, "terminalDrops", 1)).toBe(
-    "Pe wrote 0.2 in-wg to PE_Drop, which no longer reads",
-  );
+  expect(drift(snapshot, "flows", 1)).toEqual({
+    drift: true,
+    note: "Pe wrote 150 cfm to PE_M_Grd_AirFlow, which no longer reads",
+  });
+  expect(drift(snapshot, "terminalDrops", 1)).toEqual({
+    drift: true,
+    note: "Pe wrote 0.2 in-wg to PE_Drop, which no longer reads",
+  });
   // Pe never wrote here: the firm criterion still serves.
   expect(
     resolveInputs({ snapshot: snapshotOf(terminal({}, [])), firm: TEST_FIRM }).terminals["1"]!.drop,
@@ -124,7 +136,7 @@ it("a written zero is a value: the reader's 0 resolves 0 from the model with no 
     ["terminalDrops", 1],
     ["equipmentFlows", 2],
   ] as const)
-    expect(drift(read, segment, id)).toBeNull();
+    expect(drift(read, segment, id)).toEqual({ drift: false });
   // Pe never wrote: the same zeros state nothing, so the flow is missing and the firm criterion serves the drop.
   const unwritten = resolveInputs({
     snapshot: { ...(read as object), store: undefined } as never,
@@ -140,9 +152,10 @@ it("a written zero is a value: the reader's 0 resolves 0 from the model with no 
   const gone = resolveInputs({ snapshot: absent, firm: TEST_FIRM }).terminals["1"]!;
   expect(gone.cfm.status).toBe("missing");
   expect(gone.drop.status).toBe("missing");
-  expect(drift(absent, "terminalDrops", 1)).toBe(
-    "Pe wrote 0 in-wg to PE_Drop, which no longer reads",
-  );
+  expect(drift(absent, "terminalDrops", 1)).toEqual({
+    drift: true,
+    note: "Pe wrote 0 in-wg to PE_Drop, which no longer reads",
+  });
 });
 
 it.each([undefined, "Old Airflow"])(
@@ -176,10 +189,11 @@ it("compares Revit Flow receipts at the connector's three-place precision", () =
   const receipt = (cfm: number) => ({
     terminalFlows: { [uid]: { cfm, parameter: slots.terminalFlow } },
   });
-  expect(drift(snapshotOf(node, slots, receipt(150.1234)), "flows", 1)).toBeNull();
-  expect(drift(snapshotOf(node, slots, receipt(150.1236)), "flows", 1)).toBe(
-    "Changed in Revit since Pe wrote 150.1236 cfm",
-  );
+  expect(drift(snapshotOf(node, slots, receipt(150.1234)), "flows", 1)).toEqual({ drift: false });
+  expect(drift(snapshotOf(node, slots, receipt(150.1236)), "flows", 1)).toEqual({
+    drift: true,
+    note: "Changed in Revit since Pe wrote 150.1236 cfm",
+  });
 });
 
 it.each([0, 0.00004, -0.00004])(
@@ -203,10 +217,10 @@ it("a receipt agrees with its parameter as the reader rounds it (4 places): no d
   const wrote = { terminals: { [uid]: { inWg: 0.07312 } } };
   expect(
     drift(snapshotOf(terminal({ catalogDropInWg: 0.0731 }), undefined, wrote), "terminalDrops", 1),
-  ).toBeNull();
+  ).toEqual({ drift: false });
   expect(
     drift(snapshotOf(terminal({ catalogDropInWg: 0.0733 }), undefined, wrote), "terminalDrops", 1),
-  ).toBe("Changed in Revit since Pe wrote 0.07312 in-wg");
+  ).toEqual({ drift: true, note: "Changed in Revit since Pe wrote 0.07312 in-wg" });
 });
 
 it("the connector's assigned drop is not a rung: the applier never writes it under a named slot", () => {

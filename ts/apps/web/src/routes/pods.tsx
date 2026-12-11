@@ -6,11 +6,11 @@ import {
   FAMILY_PATCH_SCHEMA,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
-  memberWork,
+  podMemberFile,
   podMemberCode,
   podMemberOfCode,
   scheduleCaptureResultSchema,
-  settingsRouteState,
+  podsRouteState,
   type DocumentKey,
   type ExecutionTarget,
   type JsonValue,
@@ -86,9 +86,9 @@ export function PodsRoute() {
   const [rawJsonDraft, setRawJsonDraft] = useState<string | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
 
-  const workBinding = useMemo(() => (ref ? { work: memberWork(ref) } : null), [ref]);
-  const work = useWork(workBinding, { route: "pods", schema: settingsRouteState.schema });
-  const watchWorks = useMemo(() => (ref ? [work.key] : []), [ref, work.key]);
+  const workBinding = useMemo(() => (ref ? { file: podMemberFile(ref) } : null), [ref]);
+  const work = useWork(workBinding, { route: "pods", schema: podsRouteState.schema });
+  const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
 
   const roster = useHostRead<PodsRosterData>(inventory, {}, { target, fixture, watchWorks });
   const authorArgs = useMemo(

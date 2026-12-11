@@ -245,6 +245,7 @@ const registrations = [
   {
     spec: {
       route: "test",
+      scopeKind: "document" as const,
       title: "Test",
       description: "Lifetime proof",
       schema: takeoffsWork.schema.extend({
@@ -505,6 +506,7 @@ test("HTTP authored writes enforce short local revision checks", async () => {
       {
         spec: {
           route: "test-route",
+          scopeKind: "document" as const,
           title: "Test Route",
           description: "A test collaborative route.",
           schema,

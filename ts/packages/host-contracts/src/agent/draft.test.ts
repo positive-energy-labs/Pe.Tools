@@ -9,6 +9,7 @@ const docSchema = z.object({ cells: z.record(z.string(), cellSchema).default({})
 type Doc = z.infer<typeof docSchema>;
 const spec = {
   route: "t",
+  scopeKind: "document",
   title: "T",
   description: "t",
   schema: docSchema,

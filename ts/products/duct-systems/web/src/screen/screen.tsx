@@ -891,7 +891,7 @@ export function AllRulesBody({ pane }: { pane: DuctsPaneProps }) {
   );
 }
 type KindCell = ReturnType<DuctsPaneProps["work"]["at"]>;
-type KindNode = Parameters<typeof suggestKind>[0];
+type KindNode = Parameters<typeof kindMeaning>[0];
 const refusedOutcome = (refusal: { message: string } | null) =>
   refusal ? ({ kind: "refused", text: refusal.message } as const) : null;
 /** One unit kind as a choice cell: the menu offers each kind with its meaning, unfit ones refused. */

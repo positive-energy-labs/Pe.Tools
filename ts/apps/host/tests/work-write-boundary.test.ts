@@ -1,6 +1,9 @@
 import { crossingOf, ownedSession } from "./callers.ts";
 import {
+  bindFile,
   bindWork,
+  isFileWorkRoute,
+  podMemberFile,
   writePreviewSchema,
   type Command,
   type ActionReceipt,
@@ -40,7 +43,9 @@ test.each(writes)("%s accepts only revisioned Work, never a preview flag", (key,
   const command: Command = definition;
   if (!command.work) throw Error(`${key} has no Work route`);
   const work = {
-    key: bindWork(command.work.route, documentKey),
+    key: isFileWorkRoute(command.work.route)
+      ? bindFile(podMemberFile({ pod: "boundary", path: "Schedules/doors.json" }))
+      : bindWork(command.work.route, documentKey),
     revision: 1,
   };
   expect(definition.input.safeParse({ work }).success).toBe(true);

@@ -9,6 +9,7 @@ import {
   type ShellTimelineEvent,
   type ShellTimelineTarget,
   statelessReadResponse,
+  workKey,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { peClient } from "#/host/pe-client";
@@ -83,10 +84,10 @@ export function timelineDestination(target: ShellTimelineTarget, document: Docum
       return routeAddress("chat").link({}, { target: target.document });
     case "work": {
       const route = routeOf(target.work.route);
-      const carry = {
-        target: target.work.target ?? undefined,
-        work: target.work.work,
-      };
+      const carry =
+        target.work.binding === "document"
+          ? { target: target.work.target, work: undefined }
+          : { target: undefined, work: workKey(target.work) };
       if (route) return routeAddress(route).link(undefined, carry);
       const path = routeManifest.find((entry) => entry.key === target.work.route)?.path;
       if (!path) return null;

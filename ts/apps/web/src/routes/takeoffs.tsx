@@ -95,7 +95,7 @@ function TakeoffsScreen({
   const [notice, setNotice] = useState<string | null>(null);
 
   const work = useWork(workBinding, { route: "takeoffs", schema: takeoffsWork.schema });
-  const watchWorks = useMemo(() => [work.key], [work.key]);
+  const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
   const core = useHostRead<TakeoffsCoreData>(declared.core, target || fixture ? { views } : null, {

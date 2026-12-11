@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { workStoreFixture } from "./storage.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -137,6 +138,7 @@ test.each([
   workspace.register({
     spec: {
       route: "sample",
+      scopeKind: "document" as const,
       title: "Sample",
       description: "Start witness",
       schema: z.object({ count: z.number(), cell: draftCellSchema(z.string()).optional() }),
@@ -154,7 +156,7 @@ test.each([
     root: run,
   };
   const journal = journalAt(join(dir, "journal.jsonl"), Date.now, () => null, 1);
-  const key = bindWork("sample", null, "one");
+  const key = bindWork("sample", documentKeySchema.parse("one"));
   const web = HttpRouter.toWebHandler(
     callRouteOver(journal, undefined, { workspace }).pipe(
       nativeReadRoot(Layer.succeed(SdkDriver, (args) => Effect.promise(() => sdkSessions(args)))),

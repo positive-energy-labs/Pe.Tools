@@ -1,4 +1,5 @@
 import { evaluate } from "@pe/host-internal/reads/evaluator";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -19,11 +20,12 @@ import { approvedPea, human } from "./callers.ts";
 
 /** The production step door over two Works of one Place, with receipts read from the action journal. */
 function doors() {
-  const ducts = bindWork("ducts-proof", null, "one"),
-    fans = bindWork("fans-proof", null, "one");
+  const ducts = bindWork("ducts-proof", documentKeySchema.parse("one")),
+    fans = bindWork("fans-proof", documentKeySchema.parse("one"));
   const registrations = [ducts, fans].map((key) => ({
     spec: {
       route: key.route,
+      scopeKind: "document" as const,
       title: key.route,
       description: "Proof",
       schema: z.object({ a: z.number().default(0) }),
@@ -55,7 +57,7 @@ function doors() {
   const post = async (key: WorkKey, verb: "apply" | "history", body: unknown, caller: Caller) => {
     const response = await withInvocationContext({ caller }, () =>
       routes.fetch(
-        new Request(`http://host/pe/route-state/${key.route}/${verb}?work=one`, {
+        new Request(`http://host/pe/route-state/${key.route}/${verb}?target=one`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),

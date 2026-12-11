@@ -1,3 +1,5 @@
+import { bindFile } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 // @vitest-environment jsdom
 import { feedDep } from "@pe/host-contracts/agent";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
@@ -45,7 +47,7 @@ function makeWorkHarness<TDoc>(
   initialDoc: TDoc,
 ) {
   const feed = fakeFeed();
-  const key = bindWork(route, null, "test-doc");
+  const key = bindWork(route, documentKeySchema.parse("test-doc"));
   const address = workKey(key);
   let doc: TDoc = structuredClone(initialDoc);
   let revision = 1;
@@ -180,12 +182,12 @@ test("rooms: Human + Pea co-edit over /feed, stale expectedRevision refusal, sha
 
   const hook = renderHook(() => {
     const work = useWork(
-      { work: "test-doc" },
+      { target: documentKeySchema.parse("test-doc") },
       { route: "rooms", schema: roomsWork.schema },
       harness.ports,
     );
     const timeline = useWorkTimeline({
-      works: [work.key],
+      works: work.key ? [work.key] : [],
       route: "rooms",
       work,
       feed: harness.feed.feed,
@@ -290,7 +292,11 @@ test("rooms: Human + Pea co-edit over /feed, stale expectedRevision refusal, sha
 test("fans: Human + Pea co-edit and shared undo over /feed + work.history", async () => {
   const harness = makeWorkHarness("fans", fansRouteState, fansDocumentSchema.parse({}));
   const hook = renderHook(() =>
-    useWork({ work: "test-doc" }, { route: "fans", schema: fansDocumentSchema }, harness.ports),
+    useWork(
+      { target: documentKeySchema.parse("test-doc") },
+      { route: "fans", schema: fansDocumentSchema },
+      harness.ports,
+    ),
   );
   await waitFor(() => expect(harness.feed.sources).toHaveLength(1));
   act(() => harness.feed.source.ping(10));
@@ -336,7 +342,7 @@ test("fans: Human + Pea co-edit and shared undo over /feed + work.history", asyn
 
 test("settings: useWorkTimeline reads home_write undo steps and steps via work.history", async () => {
   const feed = fakeFeed();
-  const settingsKey = bindWork("settings", null);
+  const settingsKey = bindFile({ home: "user", path: "Settings/fans.json" });
   const homeStep: StepRef = {
     home: "user:duct-systems",
     sha256: "a".repeat(64),

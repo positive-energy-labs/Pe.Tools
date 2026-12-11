@@ -20,7 +20,8 @@
     "./calc/tiers": "./src/calc/tiers.ts",
     "./calc/types": "./src/calc/types.ts",
     "./calc/walk": "./src/calc/walk.ts",
-    "./calc/write-request": "./src/calc/write-request.ts"
+    "./calc/write-request": "./src/calc/write-request.ts",
+    "./slots": "./src/slots.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

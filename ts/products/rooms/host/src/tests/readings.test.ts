@@ -33,7 +33,11 @@ const port = (native: Native, work: unknown = null, taken: string[] = []): Input
   async take(name, args) {
     taken.push(name);
     if (name === "document-mark") return { observedSince: 1, changedAt: null, generation: 0 };
-    if (name === "work-scope") return bindWork("takeoffs", ref);
+    if (name === "work-scope")
+      return bindWork(
+        (args as { route?: "rooms" | "takeoffs" } | undefined)?.route ?? "takeoffs",
+        ref,
+      );
     if (name === "work") return work;
     if (name === "file:takeoff-capture") {
       kept.push(args);
@@ -92,6 +96,7 @@ test("a plan that left the document refuses that selection, and the same documen
     missing: "That view is not in this document.",
     regions: [],
     unreadable: [],
+    cells: [],
   });
   const roster = await evaluate(bodyOf(plans.handle), { target: ref }, port(native));
   expect(asked).toEqual(["rooms.snapshot", "rooms.roster"]);
@@ -107,7 +112,7 @@ test("no plan chosen reads nothing from the model, and another failure is never 
     throw Error(`Unexpected native read: ${key}`);
   };
   const none = await evaluate(bodyOf(regions.handle), { target: ref, view: "" }, port(native));
-  expect(none.data).toEqual({ missing: null, regions: [], unreadable: [] });
+  expect(none.data).toEqual({ missing: null, regions: [], unreadable: [], cells: [] });
   // Any other failure of the plan read stays a failure: a lost bridge is never "no rooms".
   await expect(
     evaluate(bodyOf(regions.handle), { target: ref, view: GONE }, port(native)),
@@ -226,4 +231,131 @@ test("adoption rows are keyed by the plan's UniqueId, carry the staged choice, a
 
 test("a region's Work key is its UniqueId SubjectRef, the same code the regions read answers with", () => {
   expect(() => regionCode("9948")).toThrow();
+});
+
+test("rooms.regions computes 7-axis StateCells from read args, keeping human and pea provenance distinct", async () => {
+  const roomA = "8a0c1e3f-0000-4000-8000-000000000001-0000a001";
+  const roomB = "8a0c1e3f-0000-4000-8000-000000000001-0000a002";
+  const codeA = regionCode(roomA);
+  const codeB = regionCode(roomB);
+  const loop = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+  ];
+  const native: Native = (key) => {
+    if (key !== "rooms.snapshot") throw Error(`Unexpected native read: ${key}`);
+    return {
+      levels: [],
+      regions: [
+        {
+          elementId: 101,
+          uniqueId: roomA,
+          view: "L2",
+          level: "Snowdon level",
+          role: "room",
+          zone: null,
+          name: "Office 101",
+          type: "Office",
+          ceilingFt: 9,
+          people: 4,
+          lightingW: 120,
+          equipSensible: null,
+          equipLatent: null,
+          ventilationCfm: 60,
+          sqft: 100,
+          outer: loop,
+          holes: [],
+          label: [5, 5],
+          runId: "r1",
+          reason: null,
+          touched: false,
+          locked: false,
+          stale: false,
+        },
+        {
+          elementId: 102,
+          uniqueId: roomB,
+          view: "L2",
+          level: "Snowdon level",
+          role: "room",
+          zone: null,
+          name: "Hall",
+          type: "Corridor",
+          ceilingFt: 9,
+          people: 0,
+          lightingW: null,
+          equipSensible: null,
+          equipLatent: null,
+          ventilationCfm: null,
+          sqft: 50,
+          outer: loop,
+          holes: [],
+          label: [5, 5],
+          runId: "r1",
+          reason: null,
+          touched: false,
+          locked: false,
+          stale: false,
+        },
+      ],
+      unreadable: [],
+    };
+  };
+  const work = {
+    doc: {
+      name: { [codeA]: { edit: { value: "Conference", by: "human", at: "2026-12-11T00:00:00Z" } } },
+      people: { [codeA]: { edit: { value: 4, by: "pea" } } },
+    },
+    revision: 2,
+  };
+  const result = await evaluate(
+    bodyOf(regions.handle),
+    { target: ref, view: FLOOR, rooms: [codeA] },
+    port(native, work),
+  );
+  const data = result.data as Data<"regions">;
+  // Scoped to read args `rooms: [codeA]`, never roomB.
+  expect(new Set(data.cells.map((c) => c.row))).toEqual(new Set([codeA]));
+  const nameCell = data.cells.find((c) => c.binding === "name" && c.row === codeA);
+  const peopleCell = data.cells.find((c) => c.binding === "people" && c.row === codeA);
+  const ceilingCell = data.cells.find((c) => c.binding === "ceilingFt" && c.row === codeA);
+  expect(nameCell).toMatchObject({
+    value: "Conference",
+    model: "Office 101",
+    pending: { by: "human", value: "Conference", at: "2026-12-11T00:00:00Z" },
+    source: "human",
+    drift: { modelDrift: "unknown", stagedDiffersFromModel: true },
+  });
+  expect(peopleCell).toMatchObject({
+    value: 4,
+    model: 4,
+    pending: { by: "pea", value: 4, at: null },
+    source: "pea",
+    drift: { modelDrift: "unknown", stagedDiffersFromModel: false },
+  });
+  expect(ceilingCell).toMatchObject({
+    value: 9,
+    model: 9,
+    pending: null,
+    source: "model",
+    drift: { modelDrift: "unknown", stagedDiffersFromModel: false },
+  });
+  // Both omitted `rooms` and empty `rooms: []` project all regions (P11).
+  const omitted = await evaluate(
+    bodyOf(regions.handle),
+    { target: ref, view: FLOOR },
+    port(native, work),
+  );
+  expect(new Set((omitted.data as Data<"regions">).cells.map((c) => c.row))).toEqual(
+    new Set([codeA, codeB]),
+  );
+  const empty = await evaluate(
+    bodyOf(regions.handle),
+    { target: ref, view: FLOOR, rooms: [] },
+    port(native, work),
+  );
+  expect(new Set((empty.data as Data<"regions">).cells.map((c) => c.row))).toEqual(
+    new Set([codeA, codeB]),
+  );
 });

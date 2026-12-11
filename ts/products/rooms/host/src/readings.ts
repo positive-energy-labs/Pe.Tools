@@ -13,7 +13,9 @@ import { BridgeError } from "@pe/host-internal/bridge";
 import { hostFile } from "@pe/host-internal/product";
 import { leaf, type ReadContext } from "@pe/host-internal/read-graph";
 import { workBinding, workRead } from "@pe/host-internal/reads/work";
-import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
+import { stateCells } from "@pe/host-contracts/agent/slots";
+import { product, regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
+import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 
 const doc = (key: DocumentKey) => ({ kind: "document" as const, key });
 const planGone = (error: unknown): error is BridgeError =>
@@ -46,8 +48,8 @@ export const readings: HostBodies<typeof product, ReadContext, never>["readings"
       })),
     };
   },
-  async regions(ctx, { target, view }) {
-    if (!view) return { missing: null, regions: [], unreadable: [] };
+  async regions(ctx, { target, view, rooms }) {
+    if (!view) return { missing: null, regions: [], unreadable: [], cells: [] };
     const read = await ctx
       .read(native("rooms.snapshot"), { target: doc(target), request: { view } })
       .catch((error: unknown) => {
@@ -55,9 +57,11 @@ export const readings: HostBodies<typeof product, ReadContext, never>["readings"
         if (planGone(error)) return error.message;
         throw error;
       });
-    if (typeof read === "string") return { missing: read, regions: [], unreadable: [] };
+    if (typeof read === "string") return { missing: read, regions: [], unreadable: [], cells: [] };
     const { body } = read;
-    return {
+    const key = await ctx.read(workBinding, { route: "rooms", target: doc(target) });
+    const work = key && (await ctx.read(workRead("rooms", roomsWork.schema), key));
+    const data = {
       missing: null,
       regions: body.regions.map((row) => ({
         subject: regionCode(row.uniqueId),
@@ -82,6 +86,11 @@ export const readings: HostBodies<typeof product, ReadContext, never>["readings"
         stale: row.stale,
       })),
       unreadable: unreadable(body.unreadable),
+    };
+    const rows = rooms?.length ? rooms : data.regions.map((row) => row.subject);
+    return {
+      ...data,
+      cells: [...stateCells(roomsSheetSlot, { rows, work: work?.doc ?? null, read: data })],
     };
   },
   async evidence(ctx, { target, view, runId }) {

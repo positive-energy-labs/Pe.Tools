@@ -9,6 +9,8 @@ import {
   type SheetSlot,
   type StateCellData,
 } from "./sheet.ts";
+import { settingsSlot } from "./settings-slot.ts";
+import { defineSettingOwners } from "../setting-owners.ts";
 
 const flow = { kind: "number", unit: "cfm", min: 0 } as const;
 type Read = { layers?: Record<string, CellLayer>; settings?: Record<string, SettingTierRead[]> };
@@ -289,5 +291,40 @@ test("source names the branch that produced the value", () => {
     value: null,
     freshness: "never",
     source: "unknown",
+  });
+});
+
+test("settingsSlot projects declared setting owners through stateCells", () => {
+  const owners = defineSettingOwners({
+    "setting.ducts.designFriction": {
+      label: "Design friction",
+      default: 0.08,
+      domain: { kind: "number", unit: "in-wg/100ft", exclusiveMin: 0 },
+      home: { at: "setting", owner: "ducts", path: ["designFriction"], tiers: ["project", "firm"] },
+    },
+  });
+  const tiers: SettingTierRead[] = [
+    {
+      tier: "project",
+      home: "/p",
+      name: "Project",
+      path: "/p/Settings/ducts.json",
+      sha256: "a".repeat(64),
+      json: { designFriction: 0.1 },
+    },
+  ];
+  const [cell] = stateCells(settingsSlot(owners), {
+    rows: [],
+    work: null,
+    read: { settings: { ducts: tiers } },
+  });
+  expect(one([cell!])).toMatchObject({
+    binding: "setting.ducts.designFriction",
+    value: 0.1,
+    model: 0.1,
+    pending: null,
+    source: "project",
+    freshness: "fresh",
+    drift: { modelDrift: false, stagedDiffersFromModel: false },
   });
 });
