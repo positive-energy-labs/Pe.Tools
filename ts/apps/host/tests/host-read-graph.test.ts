@@ -16,7 +16,7 @@ import { z } from "zod";
 import { takeoffCaptureSchema, takeoffSnapshotInput } from "@pe/rooms-contract/takeoffs";
 
 import { canonicalJson, HostNativeRead } from "@pe/host-internal/native-read";
-import { historyPointSchema } from "@pe/host-contracts/agent";
+import { historyPointSchema, statelessReadResponse } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { History } from "../src/reads/history.ts";
 import { hostFile } from "@pe/host-internal/product";
@@ -137,6 +137,94 @@ test("HTTP document targets normalize once before generated native handles and p
       expect(f.nativeCalls).toBe(calls);
     }
     expect(() => nativeRead("ducts.apply")).toThrow("Read/Read");
+  } finally {
+    unregister();
+    await f.close();
+  }
+});
+
+test("a live document read's ranOn names the exact opening its native reply confirmed", async () => {
+  const f = await fixture();
+  const fans = () => f.probe({ read: "fans.calc", args: { target: ref, fan: [], calcPath: "" } });
+  const ranOnOf = async (response: Response) => {
+    expect(response.status, await response.clone().text()).toBe(200);
+    return statelessReadResponse(z.unknown()).parse(await response.json()).ranOn;
+  };
+  try {
+    const before = await ranOnOf(await fans());
+    expect(before).toEqual({
+      kind: "live",
+      capturing: false,
+      document: { key: ref, fence: fixtureFence({ openId: "model" }) },
+    });
+    // A reopen moves the fence: the new read stamps the new opening, the earlier answer keeps its own.
+    f.reopen("reopened");
+    const after = await ranOnOf(await fans());
+    expect(after).toEqual({
+      kind: "live",
+      capturing: false,
+      document: { key: ref, fence: fixtureFence({ openId: "reopened" }) },
+    });
+    expect(before).toMatchObject({ document: { fence: { openId: "model" } } });
+  } finally {
+    await f.close();
+  }
+});
+
+test("an unretained native document read stamps the opening its reply confirmed", async () => {
+  const options = nativeRead("revit.catalog.field-options");
+  const definition = read("test.unretained-document", {
+    input: familiesViewArgs,
+    output: options.output,
+    run: (ctx, args) =>
+      ctx.read(options, {
+        target: { kind: "document" as const, key: args.target },
+        request: { key: "parameter-identities" },
+      }),
+  });
+  const unregister = registeredReads.register({ document: definition });
+  const f = await fixture();
+  try {
+    const response = await f.probe({ read: definition.name, args: { target: ref } });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toHaveProperty("ranOn", {
+      kind: "live",
+      capturing: false,
+      document: { key: ref, fence: fixtureFence({ openId: "model" }) },
+    });
+  } finally {
+    unregister();
+    await f.close();
+  }
+});
+
+test("a read that touches no document opening names none on ranOn", async () => {
+  const tables = nativeRead("ducts.tables");
+  const session = read("test.session-only", {
+    input: familiesViewArgs,
+    output: tables.output,
+    run: (ctx, args) =>
+      ctx.read(tables, {
+        role: "acquire",
+        target: { kind: "document" as const, key: args.target },
+        request: { ids: [] },
+      }),
+  });
+  const pure = read("test.host-only", { input: z.object({}), output: z.number(), run: () => 1 });
+  const unregister = registeredReads.register({ session, pure });
+  const f = await fixture();
+  try {
+    for (const body of [
+      { read: session.name, args: { target: ref } },
+      { read: pure.name, args: {} },
+    ]) {
+      const response = await f.probe(body);
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await response.json()).toHaveProperty("ranOn", {
+        kind: "live",
+        capturing: false,
+      });
+    }
   } finally {
     unregister();
     await f.close();

@@ -165,7 +165,14 @@ async function settle<I>(
     return port.take(name, raw, context, signal, demand, label);
   };
   try {
-    return await evaluate(definition, args, { ...port, take });
+    // `origin` stays live: the evaluation seals it after its native inputs named their opening.
+    return await evaluate(definition, args, {
+      ...port,
+      take,
+      get origin() {
+        return port.origin;
+      },
+    });
   } catch (error) {
     if (!(error instanceof RefreshNeeded) || !left || signal.aborted) throw error;
     return settle(definition, args, port, signal, left - 1, traced);
