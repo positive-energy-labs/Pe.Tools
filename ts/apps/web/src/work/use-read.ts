@@ -5,7 +5,9 @@ import {
   feedDepSchema,
   staleUnder,
   statelessReadResponse,
+  readWorks,
   type ExecutionTarget,
+  type FeedDep,
   type FeedFact,
   type Immutable,
   type RanOn,
@@ -20,7 +22,7 @@ export interface ReadResult<T> {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly data: T | undefined;
   readonly seq: number | undefined;
-  readonly deps: readonly string[];
+  readonly deps: readonly FeedDep[];
   readonly ranOn: RanOn | undefined;
   readonly evaluation: string | undefined;
   readonly error: string | null;
@@ -45,13 +47,13 @@ interface ReadState<T> {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly data: T | undefined;
   readonly seq: number | undefined;
-  readonly deps: readonly string[];
+  readonly deps: readonly FeedDep[];
   readonly ranOn: RanOn | undefined;
   readonly evaluation: string | undefined;
   readonly error: string | null;
 }
 
-const EMPTY_DEPS: readonly string[] = [];
+const EMPTY_DEPS: readonly FeedDep[] = [];
 const IDLE_STATE: ReadState<never> = {
   status: "idle",
   data: undefined,
@@ -71,7 +73,7 @@ class RefreshRefusal extends Error {
   constructor(
     message: string,
     readonly seq: number,
-    readonly deps: readonly string[],
+    readonly deps: readonly FeedDep[],
   ) {
     super(message);
   }
@@ -104,7 +106,7 @@ async function fetchStateless<T>(
 ): Promise<{
   readonly data: T;
   readonly seq: number;
-  readonly deps: readonly string[];
+  readonly deps: readonly FeedDep[];
   readonly ranOn: RanOn;
   readonly evaluation: string;
 }> {
@@ -344,6 +346,15 @@ export function useRead<T>(
   useEffect(() => store.start(), [store]);
   const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get);
   return { ...snapshot, refresh: store.refresh };
+}
+
+/**
+ * What a displayed read tells its `<WorkRoute>`: what it ran on (the only source of the native
+ * observation fence), whether it is being replaced, and the Works it took (its `work:` deps).
+ */
+export function useDisplayedRead(read: Pick<ReadResult<unknown>, "ranOn" | "status" | "deps">) {
+  const works = useMemo(() => readWorks(read.deps), [read.deps]);
+  return { ranOn: read.ranOn, stale: read.status !== "ready", works };
 }
 
 /** Adapt a `ReadResult<T>` into the `ReadingState<T>` shape expected by product pane components. */

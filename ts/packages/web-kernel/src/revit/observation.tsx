@@ -11,6 +11,7 @@ import {
   sameOpenFence,
   type DocumentActTarget,
   type DocumentKey,
+  type RanOn,
 } from "@pe/host-contracts/agent";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
@@ -27,6 +28,30 @@ export type NativeObservation = {
   /** When supplied, only references actually present in this displayed read may be targeted. */
   references?: readonly RevitElementReference[];
 };
+
+/**
+ * The scope a displayed read authorizes, strictly from what its own answer says it ran on. A live
+ * read that names the exact opening it ran on (`ranOn.document`) may act on that opening and no
+ * other. One that names none observes its document and acts on nothing, and a fixture or a
+ * recording is never native. The live document list is never consulted here: after a Save As or a
+ * reopen the old picture keeps the old fence, so it cannot borrow the newer opening.
+ */
+export function observationOf(read: {
+  /** The document the displayed Place is on. */
+  document: DocumentKey | null;
+  ranOn: RanOn | null | undefined;
+  /** The displayed value is being replaced: it authorizes nothing meanwhile. */
+  stale?: boolean;
+}): RevitObservationScope | null {
+  const { document, ranOn } = read;
+  if (!ranOn || read.stale) return null;
+  if (ranOn.kind !== "live")
+    return { document, source: ranOn.kind === "fixture" ? "fixture" : "saved" };
+  const act = documentActTargetSchema.safeParse("document" in ranOn ? ranOn.document : null).data;
+  // A read that ran on another document's opening says nothing about this one.
+  if (act && act.key !== document) return null;
+  return { document, source: "native", ...(act ? { act } : {}) };
+}
 
 const Observation = createContext<NativeObservation>({ scope: null });
 export const useNativeObservation = () => useContext(Observation);
