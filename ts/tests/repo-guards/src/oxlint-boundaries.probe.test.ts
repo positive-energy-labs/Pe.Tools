@@ -43,6 +43,21 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     `import { createHistory } from "@ui-sdk/core";\nexport { createHistory };\n`,
     "import-boundaries",
   ],
+  "ui-sdk-namespace-create-history-inside-ui": [
+    "packages/ui/src/tactile/bad-history-ns.ts",
+    `import * as core from "@ui-sdk/core";\nexport const h = core.createHistory;\n`,
+    "import-boundaries",
+  ],
+  "ui-sdk-default-core-inside-ui": [
+    "packages/ui/src/tactile/bad-core-default.ts",
+    `import core from "@ui-sdk/core";\nexport { core };\n`,
+    "import-boundaries",
+  ],
+  "ui-sdk-dynamic-import-inside-ui": [
+    "packages/ui/src/tactile/bad-core-dynamic.ts",
+    `export const load = () => import("@ui-sdk/core");\n`,
+    "import-boundaries",
+  ],
   "ui-imports-web": [
     "packages/ui/src/bad-web.ts",
     `import { x } from "@pe/web/route";\nexport { x };\n`,
