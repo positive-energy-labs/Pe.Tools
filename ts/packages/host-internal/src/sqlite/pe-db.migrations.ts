@@ -134,6 +134,18 @@ BEGIN
 END;
 `;
 
+// ADR 0065 keeps rejected rows in place with no migration; ADR 0071 departs from that once, for
+// Work. The retired host (`<route>/target:`) and named-workspace (`<route>/workspace:<id>`) keys
+// no longer decode as any Work (`parseWorkKey`), so nothing would ever replace them: this reset
+// deletes them (their `work_edit` rows cascade). Keys are anchored on their own route, so a
+// document key that merely contains "/workspace:" is untouched. File Work is a home file's sink.
+const migration0003Sql = `
+DELETE FROM subject
+WHERE scope_key = kind || '/target:'
+   OR substr(scope_key, 1, length(kind) + 11) = kind || '/workspace:';
+UPDATE subject SET sink = 'home-file' WHERE substr(scope_key, 1, 5) = 'file:';
+`;
+
 export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   {
     id: "0001_pe_db",
@@ -143,4 +155,5 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
     id: "0002_native_evidence_and_prune",
     sql: migration0002Sql,
   },
+  { id: "0003_retire_host_and_workspace_work", sql: migration0003Sql },
 ];

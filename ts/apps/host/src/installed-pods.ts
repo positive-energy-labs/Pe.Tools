@@ -41,7 +41,8 @@ import {
 import { shippedPodUpdateRefusals } from "./shipped-pod-status.ts";
 import { activateImportedPackage, reconcilePackageChanges } from "./package-lifecycle.ts";
 import { productPodsRootPath } from "./product-paths.ts";
-import { rollbackHomeMembers, podMemberKind, type HomeMemberUndo } from "./settings.ts";
+import { rollbackHomeMembers, type HomeMemberUndo } from "./settings.ts";
+import { homeFileKind } from "./home-apply.ts";
 
 type ShippedPodOutcome =
   | { archive: string; sha256: string; outcome: "imported"; id: string; folder: string }
@@ -202,7 +203,7 @@ async function ensureDefaultPod(podsRoot: string | undefined, signal?: AbortSign
   if (listing.packages.some((pod) => pod.id === key)) return;
   podsRoot ??= productPodsRootPath();
   const wrote = writeHome(
-    podMemberKind.in(hostState().home({ root: dirname(podsRoot), tier: "user" }), [
+    homeFileKind.in(hostState().home({ root: dirname(podsRoot), tier: "user" }), [
       basename(podsRoot),
       key,
       "pod.json",
@@ -411,7 +412,7 @@ async function offer(
               options.signal?.throwIfAborted();
               const prior = fresh.members.find((m) => m.path === member);
               const target = join(installed.directory, member);
-              const file = podMemberKind.in(
+              const file = homeFileKind.in(
                 stateTree(dirname((options.machine ?? hostState()).state)).home({
                   root: dirname(dirname(installed.directory)),
                   tier: "user",

@@ -372,7 +372,7 @@ export function hostResourceObserver(
     function observe(): () => void {
       const retained = retainedRequest(request);
       if (retained) {
-        const target = retainedScope(retained);
+        const scope = retainedScope(retained);
         if (!bridge) {
           accept({ error: "No Revit bridge" });
           return () => {};
@@ -382,9 +382,9 @@ export function hostResourceObserver(
         // effect-edge: island, phase 5
         void Effect.runPromise(
           // A retained document reading goes by its key; only a session reading names a session.
-          target.target !== null
-            ? resolveSession(bridge, { documentKey: target.target })
-            : SdkSession.resolve(bridge, { id: target.session }).pipe(
+          scope.kind === "document"
+            ? resolveSession(bridge, { documentKey: scope.document })
+            : SdkSession.resolve(bridge, { id: scope.session }).pipe(
                 Effect.flatMap((session) =>
                   resolveSession(bridge, { bridgeSessionId: session.sessionId }),
                 ),

@@ -18,7 +18,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { persistedReceiptSchema, type ActionStep } from "@pe/host-contracts/agent";
+import {
+  persistedReceiptSchema,
+  scheduleGridDocumentSchema,
+  type ActionStep,
+} from "@pe/host-contracts/agent";
 import {
   PeSqliteError,
   toPeSqliteError,
@@ -27,6 +31,7 @@ import {
   applyEmbeddedMigrations,
   decodeSafeInteger,
   moveSubjects,
+  MAX_SAVED_BYTES,
   openPeDb,
   peDbFencePath,
   peDbRouteDocumentStore,
@@ -1115,11 +1120,15 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
     expect(upgraded.admission()).toEqual({ open: true });
     expect(upgraded.epoch).toBe(preEpoch);
 
-    // Exactly one forward migration after 0001_pe_db.
+    // The forward migrations after 0001_pe_db.
     const migrationIds = (
       upgraded.raw.prepare("SELECT id FROM _pe_migrations ORDER BY id").all() as { id: string }[]
     ).map((r) => r.id);
-    expect(migrationIds).toEqual(["0001_pe_db", "0002_native_evidence_and_prune"]);
+    expect(migrationIds).toEqual([
+      "0001_pe_db",
+      "0002_native_evidence_and_prune",
+      "0003_retire_host_and_workspace_work",
+    ]);
 
     // Every historical row — including a non-terminal open attempt carrying a non-null digest —
     // comes through byte-for-byte unchanged.
@@ -1178,6 +1187,87 @@ describe("pe.db Work and Save As", () => {
         after: value,
       },
     ],
+  });
+
+  test("0003 deletes retired host and named-workspace Work once and keeps document and file Work", async () => {
+    const path = tempDb();
+    const db = open(path);
+    const store = peDbRouteDocumentStore(() => db);
+    const keys = [
+      "fans/target:",
+      "fans/workspace:w1",
+      "fans/document:C:/Models/A.rvt",
+      "fans/document:C:/x/workspace:y.rvt",
+      "file:user/Settings/fans.json",
+    ];
+    for (const targetKey of keys)
+      await store.setState({ targetKey, route: "fans", value: envelope(1, { a: 1 }) });
+    db.raw
+      .prepare("DELETE FROM _pe_migrations WHERE id = '0003_retire_host_and_workspace_work'")
+      .run();
+    db.raw.prepare("UPDATE subject SET sink = 'work'").run();
+    db.close();
+    const reopened = open(path);
+    const rows = reopened.db
+      .select({ scopeKey: subject.scopeKey, sink: subject.sink })
+      .from(subject)
+      .orderBy(subject.id)
+      .all();
+    expect(rows).toEqual([
+      { scopeKey: "fans/document:C:/Models/A.rvt", sink: "work" },
+      { scopeKey: "fans/document:C:/x/workspace:y.rvt", sink: "work" },
+      { scopeKey: "file:user/Settings/fans.json", sink: "home-file" },
+    ]);
+    // The retired rows' edits went with them.
+    expect(reopened.db.select({ n: count() }).from(workEdit).get()).toEqual({ n: 3 });
+  });
+
+  test("a document Work holding every schedule's staged cells fits MAX_SAVED_BYTES with headroom", async () => {
+    // Schedules fold into their document's Work, keyed by schedule UniqueId (ADR 0071 Seam 3). A
+    // heavy model: 40 schedules, 300 staged cells each, every cell edited and full undo history.
+    const schedule = (s: number) =>
+      scheduleGridDocumentSchema.parse({
+        basis: { captureId: "c".repeat(64) },
+        takenAt: "2026-12-11T12:00:00.000Z",
+        cells: Object.fromEntries(
+          Array.from({ length: 300 }, (_, c) => [
+            `row-${String(c).padStart(4, "0")}:${s}-col-${c % 12}`,
+            {
+              edit: {
+                value: `Supply Air Terminal ${s}-${c} (Level 0${c % 9})`,
+                by: "human",
+                at: "2026-12-11T12:00:00.000Z",
+                base: 1,
+              },
+            },
+          ]),
+        ),
+      });
+    const value = {
+      revision: 12_000,
+      value: {
+        schedules: Object.fromEntries(
+          Array.from({ length: 40 }, (_, s) => [`0f3c9a7e-${s}-0004d2b1-00${s}`, schedule(s)]),
+        ),
+      },
+      // The retained undo suffix is bounded by DEFAULT_WORK_HISTORY_LIMITS (512 KiB).
+      history: Array.from({ length: 256 }, (_, i) => ({
+        write: { revision: i + 1, base: i, by: { kind: "human" }, patches: [{ path: ["x"] }] },
+        after: "y".repeat(2000),
+      })),
+    };
+    const bytes = Buffer.byteLength(JSON.stringify(value));
+    expect(bytes).toBeLessThan(MAX_SAVED_BYTES / 2);
+    const db = open(tempDb());
+    const store = peDbRouteDocumentStore(() => db);
+    await store.setState({
+      targetKey: "schedules/document:C:/Models/A.rvt",
+      route: "schedules",
+      value,
+    });
+    expect(
+      await store.getState({ targetKey: "schedules/document:C:/Models/A.rvt", route: "schedules" }),
+    ).toEqual(value);
   });
 
   test("a Work envelope round-trips with its history held as work_edit rows", async () => {

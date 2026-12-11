@@ -25,7 +25,7 @@ import type {
   SettingsSchema,
   SettingsValidate,
 } from "@pe/host-contracts/generated";
-import type { PodDraftSource, PodMemberSource } from "@pe/host-contracts/agent";
+import type { PodDraftSource, PodMemberSource, SettingTier } from "@pe/host-contracts/agent";
 import {
   capturePackage,
   isPackageMember,
@@ -48,22 +48,17 @@ import { LocalOpError } from "@pe/host-internal/local-error";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
 import { hostState } from "./host-ownership.ts";
+import { applyHomeFile, homeFileKind } from "./home-apply.ts";
+import { invocationContext } from "@pe/runtime/context";
 import {
   sha256Hex,
   writeHome,
   writeRunOutput,
-  homeKind,
   type StoredFile,
   type StateRoot,
 } from "@pe/host-contracts/kinds";
 import { stateDirectory, stateScope, stateTree } from "@pe/host-contracts/service-identity";
-export const podMemberKind = homeKind({
-  schema: z.unknown(),
-  place: (_parts: readonly string[]) => "Pod member",
-  segments: (parts: readonly string[]) => parts,
-});
 import { runFileKind } from "./run-files.ts";
-import { z } from "zod";
 import {
   localOpFileError,
   makeDirectory,
@@ -497,9 +492,9 @@ export const writeMember = (request: PodMemberWriteRequest, ctx: PodContext = {}
   writeLock.withPermit(
     Effect.gen(function* () {
       const key = "pod.member.write";
-      const path = yield* writablePath(request, ctx, key);
+      const target = yield* writablePath(request, ctx, key);
       const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(key, path, content, null);
+      const wrote = yield* throughDoor(key, target, request, content, null);
       if (!wrote.ok)
         return yield* Effect.fail(
           new LocalOpError(key, `Member '${request.path}' already exists.`, 409),
@@ -516,9 +511,9 @@ export const saveMember = (request: PodMemberSaveRequest, ctx: PodContext = {}) 
   writeLock.withPermit(
     Effect.gen(function* () {
       const key = "pod.member.save";
-      const path = yield* writablePath(request, ctx, key);
+      const target = yield* writablePath(request, ctx, key);
       const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(key, path, content, request.expectedSha256);
+      const wrote = yield* throughDoor(key, target, request, content, request.expectedSha256);
       if (!wrote.ok)
         return yield* Effect.fail(
           new LocalOpError(key, `Member '${request.path}' changed since it was read.`, 409),
@@ -527,16 +522,24 @@ export const saveMember = (request: PodMemberSaveRequest, ctx: PodContext = {}) 
     }),
   );
 
-/** A member write lands in the pod's own home, in place, through the one door. */
+/** A member write lands in the pod's own home, in place, through the one file Apply door. */
 const throughDoor = (
   key: string,
-  path: StoredFile<unknown, "home">,
+  { file, root, tier }: { file: StoredFile<unknown, "home">; root: string; tier: SettingTier },
+  member: PodMember,
   content: string,
   expectSha256: string | null,
 ) =>
   Effect.tryPromise({
     try: async () => {
-      const wrote = writeHome(path, content, expectSha256);
+      const wrote = applyHomeFile(file, content, expectSha256, {
+        place: `${member.pod} ${normalizeMemberPath(member.path)}`,
+        home: root,
+        owner: member.pod,
+        tier,
+        by: invocationContext()?.caller ?? { kind: "anonymous" },
+        at: new Date().toISOString(),
+      });
       if (wrote.ok) await reconcilePackageChanges();
       return wrote;
     },
@@ -562,18 +565,17 @@ const writablePath = Effect.fnUntraced(function* (
       ),
     );
   const directory = yield* podFolder(request.pod, ctx, true);
-  const home = podHome(directory, ctx.pointer);
-  return podMemberKind.in(
-    stateTree(dirname((ctx.machine ?? hostState()).state)).home({
-      root: dirname(dirname(directory)),
-      tier: home?.tier ?? "user",
-    }),
+  const root = dirname(dirname(directory));
+  const tier = podHome(directory, ctx.pointer)?.tier ?? "user";
+  const file = homeFileKind.in(
+    stateTree(dirname((ctx.machine ?? hostState()).state)).home({ root, tier }),
     [
       basename(dirname(directory)),
       basename(directory),
       ...normalizeMemberPath(request.path).split("/"),
     ],
   );
+  return { file, root, tier };
 });
 
 const written = (request: PodMember & { content: string }): PodMemberWritten => ({

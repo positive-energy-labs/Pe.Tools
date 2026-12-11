@@ -2,7 +2,6 @@ import { DEFAULT_WORK_HISTORY_LIMITS } from "@pe/runtime";
 // The WeakMap feed registry is ambient module state; phase 5 D re-homes it as a scoped subscription service.
 import {
   actionStatusSchema,
-  canonicalRouteInput,
   receiptsForWork,
   workKey,
   type ActionReceipt,
@@ -12,21 +11,26 @@ import {
 import type {
   ReceiptFeedState,
   ReceiptCursor,
-  WorkScope,
+  WorkJournalScope,
 } from "../../../packages/host-contracts/src/agent/work-journal-door.ts";
 import type { ActionJournal } from "./action-journal.ts";
 
 type Journal = Pick<ActionJournal, "read" | "subscribe">;
 type Feed = { subscribe(emit: (state: ReceiptFeedState) => void): () => void };
 const feeds = new WeakMap<Journal, Map<string, Feed>>();
-/** Host adapter over the existing action subscription. Subscribe before snapshot acquisition. */
+/**
+ * Host adapter over the existing action subscription. Subscribe before snapshot acquisition. One
+ * feed per Work key: a document Work also takes every receipt that ran on its document; a file
+ * Work names no document, so it takes only the receipts that consumed it.
+ */
 export function observeWorkReceipts(
   journal: Journal,
-  scope: Pick<WorkScope, "key" | "target">,
+  { key }: Pick<WorkJournalScope, "key">,
   emit: (state: ReceiptFeedState) => void,
   limits: { maxCount: number; maxBytes: number } = DEFAULT_WORK_HISTORY_LIMITS,
 ): () => void {
-  const identity = canonicalRouteInput([workKey(scope.key), scope.target]);
+  const identity = workKey(key);
+  const document = key.binding === "document" ? key.target : null;
   const registry = feeds.get(journal) ?? new Map<string, Feed>();
   feeds.set(journal, registry);
   const existing = registry.get(identity);
@@ -54,8 +58,8 @@ export function observeWorkReceipts(
   // A bounded duplicate window also covers terminal rows already trimmed from ready.
   const versions = new Map<string, number>();
   const matches = (row: ActionReceipt) =>
-    canonicalRouteInput(row.target.kind === "host" ? null : row.target) ===
-      canonicalRouteInput(scope.target) || receiptsForWork([row], scope.key).length > 0;
+    (document !== null && row.target.kind === "document" && row.target.key === document) ||
+    receiptsForWork([row], key).length > 0;
   const ingest = (value: Receipt) => {
     if (value.body.kind !== "action" || !matches(value.body.value)) return;
     // Bounds count the projection consumers read; a plan's preparation never evicts its own evidence.
