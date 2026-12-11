@@ -103,7 +103,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
   component: RootComponent,
 });
 
-export function RootComponent() {
+function RootComponent() {
   useEffect(() => bindActionFeed(), []);
   const shell = useRouterState({ select: (state) => state.location.search.shell });
   const find = useRouterState({ select: (state) => state.location.pathname === "/find" });
