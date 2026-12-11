@@ -1,0 +1,329 @@
+/* tactile/: the faces of the SDK controls behind `@pe/ui/tactile` (ADR 0070), painted from ground's
+   tokens and the parts' own state attributes. Unlayered on purpose: the SDK injects its resets in a
+   `ui-sdk` cascade layer, and unlayered rules win over it wherever the page declares that layer.
+
+   Motion: ground fades the top layer (opacity only). Tactile popups add travel on top of that fade:
+   the SDK marks a part `data-starting-style` before it enters and `data-ending-style` while it
+   leaves, and keeps it mounted until the exit finishes. Reduced motion keeps the fade and drops the
+   travel (the `no-preference` blocks). */
+
+/* ---------------------------------------------------------------- floating face */
+
+/* Popover, combobox list, menu and submenu: one raised, slightly translucent sheet that grows out
+   of the corner nearest its anchor (`--transform-origin` is the SDK's). */
+.pe-float {
+  border: 0;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--page) 92%, transparent);
+  color: var(--ink);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-float);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--motion-control) var(--ease-settle),
+    scale var(--motion-release) var(--ease-settle),
+    translate var(--motion-release) var(--ease-settle);
+}
+.pe-float:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pe-float:is([data-starting-style], [data-ending-style]) {
+    scale: 0.96;
+  }
+  .pe-float[data-side="bottom"]:is([data-starting-style], [data-ending-style]) {
+    translate: 0 -4px;
+  }
+  .pe-float[data-side="top"]:is([data-starting-style], [data-ending-style]) {
+    translate: 0 4px;
+  }
+}
+.pe-float-panel {
+  inline-size: 300px;
+  max-inline-size: var(--available-width, 92vw);
+  padding: var(--spacing-gutter) 12px;
+}
+.pe-float-list {
+  min-inline-size: max(var(--anchor-width, 0px), 200px);
+  max-block-size: min(var(--available-height, 300px), 300px);
+  padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+.pe-float-title {
+  font: var(--text-title--font-weight) var(--text-title) / var(--text-title--line-height)
+    var(--font-sans);
+}
+.pe-float-desc {
+  color: var(--ink-2);
+}
+
+/* ---------------------------------------------------------------- options and menus */
+
+.pe-options,
+.pe-menu {
+  padding: 4px;
+}
+.pe-menu {
+  min-inline-size: 190px;
+}
+/* One row face for a combobox option, a menu item and a submenu trigger. The highlight follows the
+   keyboard and the pointer alike (the SDK owns it), so no :hover rule is needed and nothing moves. */
+.pe-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-block-size: var(--spacing-row);
+  padding-inline: var(--spacing-gutter);
+  border-radius: var(--radius);
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+.pe-option[data-highlighted] {
+  background-color: var(--hover);
+}
+.pe-option[data-disabled] {
+  color: var(--ink-mute);
+}
+/* An open submenu keeps its trigger lit, so the path through the cascade stays readable. */
+.pe-option-sub[data-open] {
+  background-color: var(--select);
+}
+.pe-option-sub::after {
+  content: "›";
+  color: var(--ink-mute);
+}
+.pe-group-label {
+  padding: 4px var(--spacing-gutter) 0;
+  color: var(--ink-mute);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pe-options-empty:not(:empty) {
+  padding: 4px var(--spacing-gutter);
+  color: var(--ink-mute);
+}
+.pe-menu-separator {
+  block-size: 1px;
+  margin-block: 4px;
+  background-color: var(--line);
+}
+
+/* ---------------------------------------------------------------- combobox field */
+
+/* The framed control family's look (one hairline, the row height, ground's radius); the ring
+   belongs to the frame, not the bare input inside it. */
+.pe-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-block-size: var(--spacing-row);
+  padding-inline: 6px 2px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--on);
+  box-shadow: var(--shadow-well);
+  cursor: text;
+}
+.pe-combo:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.pe-combo input {
+  all: unset;
+  flex: 1 0 8ch;
+  inline-size: 100%;
+}
+.pe-combo input::placeholder {
+  color: var(--ink-mute);
+}
+.pe-combo-button {
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border: 0;
+  border-radius: var(--radius);
+  background-color: transparent;
+  color: var(--ink-mute);
+  font: inherit;
+  cursor: pointer;
+}
+.pe-combo-button:hover {
+  background-color: var(--hover);
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- dialog and drawer */
+
+/* The scrim both modals sit on: ground's dim plus blur, so the page reads as pushed back. The
+   drawer's SDK drives this opacity inline with the slide; the dialog's fades by attribute. */
+.pe-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: var(--scrim);
+  backdrop-filter: blur(6px);
+  transition: opacity var(--motion-release) var(--ease-settle);
+}
+.pe-backdrop:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+
+/* Dialog: centred, rising out of depth (scale + a short lift) and sinking back on exit. */
+.pe-dialog {
+  position: fixed;
+  inset: 0;
+  inline-size: min(32rem, 92vw);
+  block-size: fit-content;
+  max-block-size: 86dvh;
+  margin: auto;
+  padding: 16px 18px 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius);
+  background-color: var(--page);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  transition:
+    opacity var(--motion-release) var(--ease-settle),
+    scale 220ms var(--ease-settle),
+    translate 220ms var(--ease-settle);
+}
+.pe-dialog:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pe-dialog:is([data-starting-style], [data-ending-style]) {
+    scale: 0.94;
+    translate: 0 12px;
+  }
+}
+
+/* Drawer: the SDK's viewport places it on its side and drives the slide (`translate`), so a drag
+   can interrupt it; the face adds depth as it travels, a touch of scale from the docked edge. */
+.pe-drawer {
+  inline-size: min(380px, 92vw);
+  padding: 16px 18px 18px;
+  overflow: auto;
+  background-color: var(--artifact);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+  transform-origin: right center;
+  transition: scale 260ms var(--ease-settle);
+}
+.pe-drawer[data-side="left"] {
+  transform-origin: left center;
+}
+.pe-drawer:is([data-side="top"], [data-side="bottom"]) {
+  inline-size: 100%;
+  max-block-size: 86dvh;
+  transform-origin: center bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pe-drawer:is([data-starting-style], [data-ending-style]) {
+    scale: 0.985;
+  }
+}
+
+/* ---------------------------------------------------------------- slider */
+
+.pe-slider {
+  display: block;
+  padding-block: var(--spacing-gutter);
+}
+.pe-slider-control {
+  display: flex;
+  align-items: center;
+  block-size: 20px;
+  /* Half a thumb each side, so a thumb at either end stays inside the control's box. */
+  padding-inline: 8px;
+  cursor: pointer;
+}
+.pe-slider-track {
+  inline-size: 100%;
+  block-size: 4px;
+  border-radius: var(--radius);
+  background-color: var(--line-2);
+  box-shadow: var(--shadow-well);
+}
+.pe-slider-fill {
+  border-radius: var(--radius);
+  background-color: var(--commit);
+}
+/* A raised knob that swells and lifts while it is held; scale is free (the SDK places the thumb
+   with translate), so the press never shifts the track. */
+.pe-slider-thumb {
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 50%;
+  background-color: var(--page);
+  box-shadow:
+    0 0 0 1px var(--ink-2),
+    inset 0 1px 0 var(--lift),
+    0 2px 4px -1px var(--cast-near);
+  transition:
+    scale var(--motion-control) var(--ease-settle),
+    box-shadow var(--motion-control) var(--ease-settle);
+}
+.pe-slider-thumb:has(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.pe-slider-thumb[data-dragging] {
+  scale: 1.15;
+  box-shadow:
+    0 0 0 1px var(--ink),
+    inset 0 1px 0 var(--lift),
+    0 6px 12px -4px var(--cast-far);
+}
+.pe-slider[data-disabled] {
+  opacity: 0.5;
+}
+
+/* ---------------------------------------------------------------- sortable */
+
+.pe-sortable {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pe-sortable-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-gutter);
+  min-block-size: var(--spacing-row);
+  padding-inline: 6px var(--spacing-gutter);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--on);
+  box-shadow: var(--shadow-raised);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: box-shadow var(--motion-control) var(--ease-settle);
+}
+.pe-sortable-grip {
+  color: var(--ink-mute);
+  letter-spacing: -0.2em;
+}
+/* Picked up (keyboard or pointer): the row lifts. Ground paints its `aria-selected` wash. */
+.pe-sortable-row[data-moving] {
+  position: relative;
+  z-index: 1;
+  box-shadow: var(--shadow-float);
+}
+/* Under a pointer the SDK writes how far the row must shift to stay under it, while the list
+   reorders around it: one displacement, owned by one writer. */
+.pe-sortable-row[data-dragging] {
+  translate: var(--drag-x, 0) var(--drag-y, 0);
+  cursor: grabbing;
+}
