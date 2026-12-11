@@ -57,7 +57,7 @@ Not in this run:
 ## Deletion criteria
 
 - No rung returns a number from the model store as a value, and no stored slot name is read for resolution. A receipt is still read for three jobs that the invariants themselves need: to rank a parameter Pe wrote above the catalog (invariant 2), to call a value missing when its parameter no longer reads (invariant 3), and to write the drift note (invariant 1). No other reader of a stored value is left.
-- The sheet's own ladder over project and firm is deleted, with the false claim beside it in `ts/packages/agent-contracts/src/tiered-setting.ts`.
+- The sheet's own ladder over project and firm is deleted, with the false claim beside it in `ts/packages/host-contracts/src/agent/tiered-setting.ts`.
 - The duplicate criterion rows in /duct-systems are one row.
 - The run's net production lines are negative. A slice at twice its line estimate, or growing against its sign, stops and is planned again.
 

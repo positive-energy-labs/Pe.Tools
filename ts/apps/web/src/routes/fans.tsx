@@ -5,6 +5,8 @@ import { handle } from "@pe/host-contracts/agent/handle";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
 import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
 import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";
+import { useDuctAttention } from "@pe/ducts-web/attention";
+import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { presentLosses } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/fans-web/calc";
@@ -15,14 +17,13 @@ import { ReviewedCommandButton } from "#/work/command-button";
 import { RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import {
-  HvacPaneScope,
-  HvacRouteBoundary,
+  PaneScope,
+  RouteWorkBoundary,
   parseListSearch,
   parseSort,
-  useDuctAttention,
-  useHvacRoute,
-  type HvacRouteNav,
-} from "#/work/hvac-route";
+  useRouteWork,
+  type RouteWorkNav,
+} from "#/work/route-work";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
 import { useSubjectParam } from "#/work/subject-param";
@@ -37,10 +38,10 @@ export const Route = createFileRoute("/fans")({
 });
 
 export function FansRoute() {
-  return <HvacRouteBoundary path="/fans">{(nav) => <FansScreen nav={nav} />}</HvacRouteBoundary>;
+  return <RouteWorkBoundary path="/fans">{(nav) => <FansScreen nav={nav} />}</RouteWorkBoundary>;
 }
 
-function FansScreen({ nav }: { nav: HvacRouteNav }) {
+function FansScreen({ nav }: { nav: RouteWorkNav }) {
   const {
     params,
     search,
@@ -53,12 +54,13 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
     recorded,
   } = nav;
   const fanSubject = useSubjectParam("fan", params, setParams, { max: FAN_DETAIL_LIMIT });
-  const hvac = useHvacRoute({
+  const hvac = useRouteWork({
     route: "fans",
     peerRoute: "duct-systems",
     schema: fansDocumentSchema,
     restoreLabel: "Restore recorded Fans Work",
     nav,
+    describeEdit: (history) => describeInputHistory(history as never),
   });
 
   const rosterArgs = useMemo(() => ({ fan: [] as string[] }), []);
@@ -173,7 +175,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                 scroll="auto"
                 busy={rosterRead.loading}
               >
-                <HvacPaneScope
+                <PaneScope
                   route="fans"
                   documentKey={documentKey}
                   value={rosterRead.reading}
@@ -191,7 +193,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                     }
                     onSelect={hvac.select}
                   />
-                </HvacPaneScope>
+                </PaneScope>
               </Pane>
             }
             end={
@@ -202,7 +204,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                 scroll="auto"
                 busy={calc.loading}
               >
-                <HvacPaneScope
+                <PaneScope
                   route="fans"
                   documentKey={documentKey}
                   value={calc.reading}
@@ -218,7 +220,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                     readOnly={hvac.readOnly}
                     onWorkOutcome={hvac.onWorkOutcome}
                   />
-                </HvacPaneScope>
+                </PaneScope>
               </Pane>
             }
           />
@@ -230,7 +232,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
             sized={{ side: "start", px: 360 }}
             startSide={{ floor: 200 }}
             start={
-              <HvacPaneScope
+              <PaneScope
                 route="fans"
                 documentKey={documentKey}
                 value={calc.reading}
@@ -259,7 +261,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                     )}
                   />
                 </Suspense>
-              </HvacPaneScope>
+              </PaneScope>
             }
             end={
               <Pane
@@ -269,7 +271,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                 scroll="auto"
                 busy={calc.loading}
               >
-                <HvacPaneScope
+                <PaneScope
                   route="fans"
                   documentKey={documentKey}
                   value={calc.reading}
@@ -282,7 +284,7 @@ function FansScreen({ nav }: { nav: HvacRouteNav }) {
                     onSelect={hvac.select}
                     onEdit={onEdit}
                   />
-                </HvacPaneScope>
+                </PaneScope>
               </Pane>
             }
           />
