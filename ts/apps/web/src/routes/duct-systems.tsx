@@ -194,6 +194,27 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
     hvac.pose.selectedIds,
   );
   const hasSubject = systemSubject.ids.length > 0 || systemSubject.value.kind === "all";
+  const design = (
+    <Pane id="design" title="Design" help={HELP.design} scroll="auto" busy={pricing.loading}>
+      <PaneScope
+        route="duct-systems"
+        documentKey={documentKey}
+        value={pricing.reading}
+        attention={attention}
+      >
+        <Sheet
+          slot={designCalc}
+          work={hvac.work}
+          read={pricing.value}
+          rows={systemSubject.ids}
+          target={target}
+          search={search}
+          readOnly={hvac.readOnly}
+          onWorkOutcome={hvac.onWorkOutcome}
+        />
+      </PaneScope>
+    </Pane>
+  );
 
   return (
     <WorkRoute
@@ -247,13 +268,15 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
               </Pane>
             }
             end={
-              <Split
-                id="ducts-left-lower"
-                axis="column"
-                sized={{ side: "end", px: 220 }}
-                endSide={{ floor: 140 }}
-                start={
-                  hasSubject ? (
+              // No subject draws no tree, so Design takes the whole lower slot; the rules slot under the
+              // picture holds the all-systems rules, so they appear once and never move.
+              hasSubject ? (
+                <Split
+                  id="ducts-left-lower"
+                  axis="column"
+                  sized={{ side: "end", px: 220 }}
+                  endSide={{ floor: 140 }}
+                  start={
                     <Pane
                       id="e-sidebar"
                       title="System tree"
@@ -270,53 +293,12 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                         <TreePane pane={pane} treeSearch={treeSearch} />
                       </PaneScope>
                     </Pane>
-                  ) : (
-                    <Pane
-                      id="e-rules-all"
-                      title="All-systems rules"
-                      help={HELP.allRules}
-                      scroll="auto"
-                      busy={pricing.loading}
-                    >
-                      <PaneScope
-                        route="duct-systems"
-                        documentKey={documentKey}
-                        value={pricing.reading}
-                        attention={attention}
-                      >
-                        <AllRulesBody pane={pane} />
-                      </PaneScope>
-                    </Pane>
-                  )
-                }
-                end={
-                  <Pane
-                    id="design"
-                    title="Design"
-                    help={HELP.design}
-                    scroll="auto"
-                    busy={pricing.loading}
-                  >
-                    <PaneScope
-                      route="duct-systems"
-                      documentKey={documentKey}
-                      value={pricing.reading}
-                      attention={attention}
-                    >
-                      <Sheet
-                        slot={designCalc}
-                        work={hvac.work}
-                        read={pricing.value}
-                        rows={systemSubject.ids}
-                        target={target}
-                        search={search}
-                        readOnly={hvac.readOnly}
-                        onWorkOutcome={hvac.onWorkOutcome}
-                      />
-                    </PaneScope>
-                  </Pane>
-                }
-              />
+                  }
+                  end={design}
+                />
+              ) : (
+                design
+              )
             }
           />
         }

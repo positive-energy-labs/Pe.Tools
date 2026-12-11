@@ -137,6 +137,18 @@ const Rows = (p: { label: string; rows: readonly Row[] }) =>
       </dl>
     </section>
   );
+const overlaps = (a: Rect, b: Rect) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+/**
+ * The miniature's region numbers, `em` tall: each starts at its region's corner and steps inline past
+ * any earlier number it would cover, so coincident or nested regions never stack their numbers.
+ */
+const numbers = (rects: readonly Rect[], em: number) =>
+  rects.reduce<Rect[]>((placed, r, i) => {
+    const box = { x: r.x, y: r.y, width: em * (0.6 * String(i + 1).length + 0.3), height: em };
+    for (let hit; (hit = placed.find((p) => overlaps(p, box))); ) box.x = hit.x + hit.width;
+    return [...placed, box];
+  }, []);
 const asRow = (c: Control): Row => [c.name, c.keys.map((chord) => ({ chord })), c.label, c.refusal];
 
 /**
@@ -165,6 +177,11 @@ export function Tutorial(p: {
     meta: r.state === "shown" ? undefined : (r.refusal ?? r.state),
   });
   const ring = at && `[data-teach="${CSS.escape(at.id)}"]`;
+  const em = found.size.width / 24;
+  const placed = numbers(
+    found.regions.map((r) => r.rect),
+    em,
+  );
   return (
     <div
       {...{ id: p.id, popover: "manual", role: "dialog" }}
@@ -189,12 +206,12 @@ export function Tutorial(p: {
         aria-hidden
         viewBox={`0 0 ${found.size.width} ${found.size.height}`}
         className="m-gutter aspect-16/9 flex-none border border-line fill-current text-ink-2 [dominant-baseline:hanging] [&_rect]:stroke-(--line-2) [&_rect]:[vector-effect:non-scaling-stroke]"
-        style={{ fontSize: found.size.width / 24 }}
+        style={{ fontSize: em }}
       >
         {found.regions.map((r, i) => (
           <g key={r.id}>
             <rect {...r.rect} fill={r === at ? "var(--select)" : "none"} />
-            <text x={r.rect.x} y={r.rect.y}>
+            <text x={placed[i]!.x} y={placed[i]!.y}>
               {i + 1}
             </text>
           </g>

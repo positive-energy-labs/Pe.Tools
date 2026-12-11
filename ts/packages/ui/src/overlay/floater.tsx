@@ -21,7 +21,8 @@ const quiet = (f: () => unknown) => {
  * Pane-corner furniture, absolute in the pane's `field` container: not the top layer, so it stays
  * under every popover and hides with its pane. Below the field's fold size the body gives way to a
  * labelled button whose `commandfor` opens that same body as a popover (#23, zero JS). `resize` adds
- * one grip at the opposite corner; the chosen size persists under `key` and CSS fits it to the field.
+ * one grip at the opposite corner of the unfolded body only; the chosen size persists under `key` and
+ * CSS fits it to the field.
  */
 export function Floater(p: {
   corner: "tl" | "tr" | "bl" | "br";
@@ -105,8 +106,12 @@ export function Floater(p: {
         className={`${face} min-h-0! not-open:relative not-open:block not-open:opacity-100 [@container_field_(inline-size<30rem)_or_(block-size<20rem)]:not-open:hidden`}
       >
         {p.children}
+        {/* Inside the body, so a fold hides the grip with it; open as a popover (only ever folded),
+            the body takes no resize either. */}
+        {resize && (
+          <span className={`${glyph} [:popover-open>&]:hidden`} style={gs} onPointerDown={drag} />
+        )}
       </div>
-      {resize && <span className={glyph} style={gs} onPointerDown={drag} />}
     </div>
   );
 }

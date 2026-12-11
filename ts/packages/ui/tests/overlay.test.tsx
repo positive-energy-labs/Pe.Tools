@@ -157,6 +157,21 @@ describe("U5 Floater grip and persisted size", () => {
     const other = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
     expect([style[other[block]], style[other[inline]]]).toEqual(["", ""]);
   });
+  it("draws the grip with the unfolded body only, never on the folded popover", () => {
+    const { container } = render(
+      <Floater corner="tr" label="Globe" resize={resize}>
+        g
+      </Floater>,
+    );
+    const body = container.querySelector<HTMLElement>("[popover]")!;
+    const grip = container.querySelector<HTMLElement>("span")!;
+    // Unfolded: the body is drawn in place and the grip is in it.
+    expect(grip.parentElement).toBe(body);
+    // Folded at rest: the field's fold query hides the body, and the grip with it.
+    expect(body.className).toMatch(/\[@container_field_[^\s]*\]:not-open:hidden/);
+    // Folded and opened by its button: the body is a popover, and the grip is hidden in it.
+    expect(grip.className.split(" ")).toContain("[:popover-open>&]:hidden");
+  });
   it("renders no grip without resize", () => {
     const { container } = render(
       <Floater corner="br" label="Keys">

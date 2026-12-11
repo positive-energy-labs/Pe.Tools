@@ -46,12 +46,13 @@ Wave-Status: 3a CLOSED
 Estimate: w3a-ui-manifest-contract 0.5h +40L +
 
 Wave: 3b w3b-ui-sdk-tactile-controls w3b-ui-cleanroom-grid w3b-ui-guards-ungolf
-Wave-Status: 3b ACTIVE
+Wave-Status: 3b CLOSED
 Estimate: w3b-ui-sdk-tactile-controls 3.0h +600L +
 Estimate: w3b-ui-cleanroom-grid 2.5h +450L +
 Estimate: w3b-ui-guards-ungolf 1.5h +150L +
 
 Wave: 4 w4-visual-regressions w4-design-system-swatch
+Wave-Status: 4 ACTIVE
 Estimate: w4-visual-regressions 1.5h +100L +
 Estimate: w4-design-system-swatch 2.0h +250L +
 

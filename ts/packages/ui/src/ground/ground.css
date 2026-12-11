@@ -132,6 +132,11 @@
   .font-mono {
     font-size-adjust: 0.5;
   }
+  /* The head and display rungs speak in the display voice (Newsreader); zero specificity, so a
+     `font-sans` or `font-mono` beside the rung still wins. */
+  :where(.text-head, .text-display) {
+    font-family: var(--font-serif);
+  }
 
   /* Every plane draws its own hairline: the dim below is the recess's and the desk's alone, so a
      page or artifact nested on the desk restores its line (F4). The root is the page plane. */
@@ -216,9 +221,13 @@
     opacity: inherit;
   }
 
-  /* COHESION 1: native scrollbars, styled once. */
+  /* COHESION 1: native scrollbars, styled once. Thin and constant, so the track never shifts layout;
+     the thumb is clear at rest and inks only while the pointer or focus is in the scroller. */
   [data-scroll] {
     scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  [data-scroll]:is(:hover, :focus-within) {
     scrollbar-color: var(--line-2) transparent;
   }
 }
