@@ -260,7 +260,7 @@ test("public disable removes Page, script, member, catalog and receipted skill; 
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ enabled }),
         }),
-        manage,
+        (req) => manage(req, undefined, { id: "plugin.update", params: { id: "pod:sample" } }),
       ),
     );
   expect((await toggle(false)).status).toBe(200);

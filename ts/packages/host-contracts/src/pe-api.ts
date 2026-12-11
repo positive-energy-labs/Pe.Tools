@@ -1004,7 +1004,18 @@ export type DeclaredPeRoute = {
   readonly encoding: "json" | "text";
 };
 
-function peProblem(status: number, code: string, message: string, details?: unknown) {
+export type ParsedPeInput = {
+  readonly params: Record<string, string>;
+  readonly query: Record<string, string>;
+  readonly body: unknown;
+};
+
+export function peProblem(
+  status: number,
+  code: string,
+  message: string,
+  details?: unknown,
+): Response {
   return Response.json(
     { error: { code, message, ...(details === undefined ? {} : { details }) } },
     { status },
@@ -1017,7 +1028,11 @@ export async function serveDeclaredRoute(
   route: DeclaredPeRoute,
   rawParams: Readonly<Record<string, string | undefined>>,
   request: Request,
-  handle: (request: Request, params: Record<string, string>) => Promise<Response>,
+  handle: (
+    request: Request,
+    params: Record<string, string>,
+    input: ParsedPeInput,
+  ) => Promise<Response>,
 ): Promise<Response> {
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(rawParams)) {
@@ -1048,7 +1063,7 @@ export async function serveDeclaredRoute(
       parsed.error.issues,
     );
   try {
-    const response = await handle(request, params);
+    const response = await handle(request, params, parsed.data as ParsedPeInput);
     if (!response.ok) return normalizePeError(response);
     if (
       response.status !== 204 &&

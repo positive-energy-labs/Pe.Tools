@@ -446,18 +446,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             );
           })
         : undefined;
-    const url = new URL(web.url);
     const stream = matched.id === "reading.get";
-    const rawBody = web.method === "GET" ? undefined : await web.clone().json();
-    const input = matched.route.input.parse({
-      params: matched.params,
-      query: Object.fromEntries(url.searchParams),
-      body: rawBody,
-    });
+    const input = matched.input;
     const graphInput = graphRouteIds.includes(matched.id)
-      ? valueReadRequest.parse(
-          input && typeof input === "object" && "body" in input ? input.body : rawBody,
-        )
+      ? valueReadRequest.parse(input.body)
       : null;
     const at = web.headers.get("x-pe-history-point");
     const saved = Boolean(at && web.headers.get("x-pe-history-compare") !== "now");
