@@ -1,7 +1,15 @@
 /** teach: mark, SubjectText numbering, useRegions order (src/teach/SPEC.md F3, F5, F6 as amended). */
 import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { Key, SubjectText, footnotes, mark, reachScope, useRegions } from "../src/teach/index.tsx";
+import {
+  Key,
+  SubjectText,
+  Tutorial,
+  footnotes,
+  mark,
+  reachScope,
+  useRegions,
+} from "../src/teach/index.tsx";
 import type { Ref, Word } from "../src/teach/index.tsx";
 import { Button } from "../src/write/index.tsx";
 
@@ -147,6 +155,61 @@ describe("useRegions", () => {
     expect(r.unnamed).toBe(1);
     expect(r.regions[0]!.controls.map((c) => c.name)).toEqual(["--pe.t.run"]);
     expect(r.regions[2]).toMatchObject({ purpose: "Does c", gestures: gestures.c });
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("Tutorial miniature", () => {
+  it("separates the numbers of regions whose corners coincide", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.stubGlobal("CSS", { escape: (s: string) => s }); // jsdom has no CSS namespace
+    const watching = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private f: ResizeObserverCallback) {}
+        observe(el: Element) {
+          watching.set(el, this.f);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Element.prototype.checkVisibility = () => true;
+    const rect = (x: number, y: number, width: number, height: number) => () =>
+      ({ x, y, width, height }) as DOMRect;
+    const { container } = render(
+      <main>
+        <section data-teach="a" aria-label="Outer" />
+        <section data-teach="b" aria-label="Inner" />
+        <section data-teach="c" aria-label="Apart" />
+      </main>,
+    );
+    const root = container.firstElementChild!;
+    root.getBoundingClientRect = rect(0, 0, 480, 270);
+    const [a, b, c] = root.querySelectorAll("section");
+    a!.getBoundingClientRect = rect(10, 10, 200, 100);
+    b!.getBoundingClientRect = rect(10, 10, 80, 40); // same corner as a
+    c!.getBoundingClientRect = rect(300, 200, 50, 50);
+    render(<Tutorial id="t" root={root} />);
+    const sheet = document.getElementById("t")!;
+    act(() => {
+      sheet.dispatchEvent(Object.assign(new Event("toggle"), { newState: "open" }));
+    });
+    act(() => watching.get(root)!([], {} as ResizeObserver));
+    act(() => frames.at(-1)!(0));
+    const at = [...sheet.querySelectorAll("svg text")].map((t) => [
+      Number(t.getAttribute("x")),
+      Number(t.getAttribute("y")),
+    ]);
+    // em = 480 / 24 = 20: the second number steps one number's width (0.9 em) past the first.
+    expect(at).toEqual([
+      [10, 10],
+      [28, 10],
+      [300, 200],
+    ]);
     vi.unstubAllGlobals();
   });
 });

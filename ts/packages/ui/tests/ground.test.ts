@@ -130,6 +130,25 @@ describe("F4 declared once across src/**/*.css", () => {
   });
 });
 
+describe("display voice and quiet scrollbars", () => {
+  const rule = (sel: string) => blocks(css).find((b) => b.sel === sel)?.body ?? "";
+  it("the head and display rungs set Newsreader, which a face utility still overrides", () => {
+    expect(rule(":where(.text-head, .text-display)")).toMatch(/font-family:\s*var\(--font-serif\)/);
+    expect(css).toMatch(
+      /font-family: "Newsreader";\s*src: url\("\.\/fonts\/newsreader-normal-500-600\.woff2"\)/,
+    );
+    expect(
+      statSync(join(src, "ground", "fonts", "newsreader-normal-500-600.woff2")).size,
+    ).toBeGreaterThan(0);
+  });
+  it("a scroller's thumb is clear at rest and its track width never changes", () => {
+    expect(rule("[data-scroll]")).toMatch(/scrollbar-color:\s*transparent transparent/);
+    const shown = rule("[data-scroll]:is(:hover, :focus-within)");
+    expect(shown).toMatch(/scrollbar-color:\s*var\(--line-2\) transparent/);
+    expect(shown).not.toMatch(/scrollbar-width|scrollbar-gutter/);
+  });
+});
+
 describe("F5 hover moves nothing", () => {
   const layout =
     /(^|[;\s])(width|height|margin[\w-]*|padding[\w-]*|inset[\w-]*|border(-[\w-]+)?-width|font-size|font-weight|letter-spacing|display)\s*:/;
