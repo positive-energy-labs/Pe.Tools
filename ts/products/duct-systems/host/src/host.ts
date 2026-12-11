@@ -22,6 +22,8 @@ import { read } from "@pe/host-internal/read-graph";
 import { systemList } from "@pe/duct-systems-domain/system-list";
 import { fanRoster, networkCalcs } from "@pe/fans-contract/fans-host-reads";
 import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
+import { stateCells } from "@pe/host-contracts/agent/slots";
+import { designCalcSlot } from "@pe/duct-systems-contract/slots";
 
 export const ductsRoster = body(contracts.roster, async function (ctx, { target }) {
   const input = await ctx.read(ductsInputs, target);
@@ -157,7 +159,7 @@ export const ductsPricing = body(contracts.pricing, async function (ctx, args) {
       const design = ductsDesign(layers.ducts, layers.fans);
       const result = pricingWire(pricingValue(snapshot, calcs, design, layers.settings));
       const priced = new Map(result.analysis.systems.map((row) => [row.key, row]));
-      return {
+      const payload = {
         ...result,
         analysis: {
           ...result.analysis,
@@ -185,6 +187,12 @@ export const ductsPricing = body(contracts.pricing, async function (ctx, args) {
                 present: layers.firm.present,
               },
         settings: { ducts: layers.settings } as Readonly<Record<string, typeof layers.settings>>,
+      };
+      return {
+        ...payload,
+        cells: [
+          ...stateCells(designCalcSlot, { rows: args.system, work: layers.ducts, read: payload }),
+        ],
       };
     },
   );

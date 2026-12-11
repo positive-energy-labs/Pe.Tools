@@ -6,6 +6,7 @@
   "exports": {
     "./local-operations": "./src/local-operations.ts",
     "./product": "./src/product.ts",
+    "./slots": "./src/slots.ts",
     "./takeoffs": "./src/takeoffs.ts"
   },
   "scripts": {
