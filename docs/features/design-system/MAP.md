@@ -38,10 +38,11 @@ Estimate: w2a-scene-cache 1.0h -970L -
 Estimate: w2a-desk-middle-drop-hvac 1.5h -300L -
 
 Wave: 2b w2b-contracts-fold
-Wave-Status: 2b ACTIVE
+Wave-Status: 2b CLOSED
 Estimate: w2b-contracts-fold 1.5h -350L -
 
 Wave: 3a w3a-ui-manifest-contract
+Wave-Status: 3a ACTIVE
 Estimate: w3a-ui-manifest-contract 0.5h +40L +
 
 Wave: 3b w3b-ui-sdk-tactile-controls w3b-ui-cleanroom-grid w3b-ui-guards-ungolf

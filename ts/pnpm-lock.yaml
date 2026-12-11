@@ -72,6 +72,12 @@ catalogs:
     '@types/ws':
       specifier: 8.18.2
       version: 8.18.2
+    '@ui-sdk/core':
+      specifier: 0.1.0-beta.24
+      version: 0.1.0-beta.24
+    '@ui-sdk/react':
+      specifier: 0.1.0-beta.24
+      version: 0.1.0-beta.24
     ajv:
       specifier: ^8.20.0
       version: 8.20.0
@@ -666,6 +672,12 @@ importers:
       '@tanstack/react-virtual':
         specifier: 'catalog:'
         version: 3.14.22(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
+      '@ui-sdk/core':
+        specifier: 'catalog:'
+        version: 0.1.0-beta.24
+      '@ui-sdk/react':
+        specifier: 'catalog:'
+        version: 0.1.0-beta.24(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -3245,6 +3257,20 @@ packages:
     resolution: {integrity: sha512-JAJpEX0yBaEle2zzbX5z9QAhmEfML1SyQafLwbKCdcOtnkGdk5xD8NKIVxq+nTwYjRwuV7kKnQ+fqU3gpWY0qQ==}
     engines: {node: '>=16.20.0'}
     hasBin: true
+
+  '@ui-sdk/core@0.1.0-beta.24':
+    resolution: {integrity: sha512-TuWtM1As1YzkciHUqEgdNho7KbhPYa23LDHAHZTc+Yo+epnKhEYP9EHJxHJaBc0DNqzkAueF+cnNnWSebCIKTQ==}
+
+  '@ui-sdk/react@0.1.0-beta.24':
+    resolution: {integrity: sha512-6vYEgrOlZV+pj9JD4+f2WSAgLlq1ILoX6COdzfB0dawks/mnlcOUWGRVlWJd2mFVYkf5YMfMA841D6rrrCPHcA==}
+    peerDependencies:
+      '@types/react': '>=19.2.10'
+      '@ui-sdk/core': ^0.1.0-beta.24
+      react: '>=19'
+      react-dom: '>=19'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 
   '@vitejs/plugin-react@6.0.3':
     resolution: {integrity: sha512-vmFvco5/QuC2f9Oj+wTk0+9XeDFkHxSamwZKYc7MxYwKICfvUvlMhqKI0VuICPltGqh1neqBKDvO4kes1ya8vg==}
@@ -6613,6 +6639,16 @@ snapshots:
       '@typescript/native-preview-linux-x64': 7.0.0-dev.20260509.2
       '@typescript/native-preview-win32-arm64': 7.0.0-dev.20260509.2
       '@typescript/native-preview-win32-x64': 7.0.0-dev.20260509.2
+
+  '@ui-sdk/core@0.1.0-beta.24': {}
+
+  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)':
+    dependencies:
+      '@ui-sdk/core': 0.1.0-beta.24
+      react: 19.2.7
+      react-dom: 19.2.7(@types/react@19.2.17)(react@19.2.7)
+    optionalDependencies:
+      '@types/react': 19.2.17
 
   '@vitejs/plugin-react@6.0.3(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))':
     dependencies:
