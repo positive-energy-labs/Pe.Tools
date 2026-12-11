@@ -1,7 +1,6 @@
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { useEffect, useMemo, useRef } from "react";
 import { useScene, type SceneRead } from "#/scene/use-scene";
-import { retainSceneMeshes } from "#/scene/scene-data";
 import { clipMeshes } from "#/scene/clip";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { sceneRequest } from "#/scene/host";
@@ -25,11 +24,6 @@ export function usePictureRead(
   const last = useRef<{ key: string; system: string; read: SceneRead } | null>(null);
   if (last.current?.key !== key) last.current = null;
   if (capture.meshes && key) last.current = { key, system, read: capture };
-  const retained = last.current?.read;
-  useEffect(() => {
-    const lease = retainSceneMeshes([retained?.meshes, retained?.focusMeshes]);
-    return () => lease.release();
-  }, [retained?.meshes, retained?.focusMeshes]);
   const holding = !capture.meshes ? last.current : null;
   const pending = capture.pending || refreshing;
   return {

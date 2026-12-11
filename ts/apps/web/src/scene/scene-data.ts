@@ -2,7 +2,7 @@ import { callHostRpc } from "#/host/client";
 import { HostCallError } from "@pe/host-contracts/operation-types";
 import { fetchSceneArtifact } from "./artifact";
 import { decodeScene, SCENE_FORMAT, type Psc1Metadata } from "./psc1";
-import { sceneCache, type ResourceHandle } from "./scene-cache";
+import { sceneCache } from "./scene-cache";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { sceneRequest } from "./host";
@@ -139,24 +139,19 @@ class SceneData {
     }
     const id = this.source.id;
     const resident = sceneCache.getDecoded<Decoded>(id);
-    let lease: ResourceHandle | undefined;
-    owned.release = () => lease?.release();
     if (resident) {
-      lease = sceneCache.trackBuffers([resident.positions.buffer]);
       publish({ state: "ready", data: resident });
       return;
     }
     void fetchSceneArtifact(id, abort.signal)
       .then((buffer) => {
         abort.signal.throwIfAborted();
-        lease = sceneCache.trackBuffers([buffer]);
         const { metadata, meshes } = decodeScene(buffer);
         const data = { metadata, positions: meshes.positions, meshes };
         sceneCache.putDecoded(id, data);
         publish({ state: "ready", data });
       })
       .catch((error: unknown) => {
-        lease?.release();
         publish({
           state: "failed",
           error,
@@ -171,8 +166,7 @@ export function sceneData(source: SceneSource) {
   return data;
 }
 
-/** A domain can keep a clipped/read-only picture while it withdraws action authority or hides
- * its viewport. That CPU lifetime is a data lease, independent of renderer admission/disposal. */
-export function retainSceneMeshes(meshes: readonly (SceneMeshes | null | undefined)[]) {
-  return sceneCache.trackBuffers(meshes.flatMap((mesh) => (mesh ? [mesh.positions.buffer] : [])));
+/** Kept as a no-op handle for external route callers outside `scene/`. */
+export function retainSceneMeshes(_meshes: readonly (SceneMeshes | null | undefined)[]) {
+  return { release() {} };
 }

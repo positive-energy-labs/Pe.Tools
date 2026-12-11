@@ -6,7 +6,7 @@ import { sceneCache } from "./scene-cache";
 export async function prepareScene(
   plan: ScenePlan,
   signal: AbortSignal,
-): Promise<{ geometry: PreparedGeometry; release(): void }> {
+): Promise<PreparedGeometry> {
   signal.throwIfAborted();
   const { meshes } = plan;
   const input: PreparationInput = {
@@ -17,19 +17,10 @@ export async function prepareScene(
     subjects: plan.roles.map((p) => p.tier === "subject"),
     angles: plan.angles,
   };
-  const own = (geometry: PreparedGeometry) => {
-    const lease = sceneCache.trackBuffers([
-      geometry.positions.buffer,
-      geometry.normals.buffer,
-      geometry.continuation.buffer,
-      geometry.field.data.buffer,
-    ]);
-    return { geometry, release: () => lease.release() };
-  };
-  if (!meshes.instances.length) return own(prepareGeometry(input));
+  if (!meshes.instances.length) return prepareGeometry(input);
   const key = sceneCache.preparedKey(meshes, JSON.stringify([input.subjects, input.angles]));
   const held = sceneCache.getPrepared(key);
-  if (held) return own(held);
+  if (held) return held;
   return new Promise((resolve, reject) => {
     let worker: Worker;
     try {
@@ -61,7 +52,7 @@ export async function prepareScene(
           data.result,
           meshes.instances.some((i) => !i.focus),
         );
-        resolve(own(data.result));
+        resolve(data.result);
       } else {
         reject(Error(data.error ?? "Scene preparation returned no geometry"));
       }
