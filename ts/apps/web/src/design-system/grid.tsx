@@ -20,7 +20,7 @@ type Row = { id: string; values: Record<string, string> };
 type Rule = { min: number; max: number };
 
 const COLUMNS: readonly (GridColumn<Row> & { rule?: Rule })[] = [
-  { key: "mark", label: "Mark", width: 96, editable: false },
+  { key: "mark", label: "Mark", width: 96, editable: false, pinned: true },
   { key: "family", label: "Family", width: 150 },
   { key: "level", label: "Level", width: 84 },
   { key: "system", label: "System", width: 120 },

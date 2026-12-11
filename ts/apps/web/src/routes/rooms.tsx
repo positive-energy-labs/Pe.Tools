@@ -441,7 +441,6 @@ function RoomsScreen({
                     work={work}
                     read={core.value}
                     rows={roomSubject.ids}
-                    target={target}
                     search={search}
                     readOnly={readOnly}
                     onWorkOutcome={(outcome) => setWorkNotice(outcome.ok ? null : outcome.error)}

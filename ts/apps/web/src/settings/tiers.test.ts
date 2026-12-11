@@ -31,7 +31,7 @@ import { resolveFirm } from "@pe/host-internal/read-graph";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier, watchSettingTiers } from "../../../host/src/tiered-settings.ts";
 import { settingsSheet } from "./sheet.ts";
-import { sheetCells } from "../work/sheet-model.ts";
+import { stateCells } from "@pe/host-contracts/agent/slots";
 
 import { fansCalc } from "@pe/fans-web/calc";
 
@@ -88,15 +88,20 @@ const sheet = async () => {
     resolveFirm(await settle(files.firm("ducts")), ductsFirmSchema, {}),
     tiers,
   );
-  const cells = sheetCells(settingsSheet, {
-    rows: [],
-    work: null,
-    read: { settings: { ducts: tiers } },
-  });
+  const read = { settings: { ducts: tiers } };
+  const cells = stateCells(settingsSheet, { rows: [], work: null, read });
   return {
     tiers,
-    cell: (name: DuctsCriteriaCell) =>
-      cells.find((cell) => cell.binding === `setting.ducts.${name}`)!,
+    /** The projected cell, with the ref and note its served layer says beside it. */
+    cell: (name: DuctsCriteriaCell) => {
+      const binding = `setting.ducts.${name}`;
+      const layer = settingsSheet.bindings[binding]!.model?.(read, undefined);
+      return {
+        ...cells.find((cell) => cell.binding === binding)!,
+        ref: layer?.ref,
+        note: layer?.note,
+      };
+    },
     criteria: resolveCriteria(null, base),
     terminalDrop: resolveInputs({ snapshot: terminal, firm: base }).terminals["1"]!.drop,
   };
@@ -371,7 +376,7 @@ test("design friction comes from the project home, never Work", async () => {
     ),
   ).toMatchObject({ ok: true });
   const tiers = readSettingTiers("ducts", pointer);
-  const cells = sheetCells(settingsSheet, {
+  const cells = stateCells(settingsSheet, {
     rows: [],
     work: null,
     read: { settings: { ducts: tiers } },
@@ -411,7 +416,7 @@ test("snapshot slot names come from the project home, never Fans Work", () => {
     ),
   ).toMatchObject({ ok: true });
   const tiers = readSettingTiers("ducts", pointer);
-  const cells = sheetCells(
+  const cells = stateCells(
     {
       bindings: Object.fromEntries(
         Object.entries(fansCalc.bindings).filter(([key]) => key.startsWith("setting.")),

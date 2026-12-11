@@ -6,11 +6,13 @@
  * It owns no keys, scroller, alarm paint or field frame of its own: structural keys go through
  * list's key door (`useListKeys`), the viewport is list's `Scroll` (the body virtualizes against
  * it through `useOwner`), drift and refusal wear ground's `data-damage`, Pea's stage ground's pea
- * tone, and the inline editor is write's framed `Field`.
+ * tone, and the inline editor is write's framed `Field`. Columns virtualize like rows: a pinned
+ * column (a row head) stays mounted and stuck at the inline start, and bands name column spans.
  */
 import {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -29,10 +31,10 @@ import {
   useVirtualizer,
   type Range,
   type VirtualItem,
-  type Virtualizer,
 } from "@tanstack/react-virtual";
 import { useListKeys, type Bindings } from "../list/keys.ts";
 import { Scroll, useOwner } from "../list/scroll.tsx";
+import { Popover } from "../overlay/popover.tsx";
 import { Field } from "../write/field.tsx";
 import {
   afterCommit,
@@ -64,6 +66,18 @@ export interface GridColumn<TRow> {
   readonly kind?: GridColumnKind;
   readonly editable?: boolean;
   readonly format?: (value: string, row: TRow) => string;
+  /** A row head: stays mounted and stuck at the inline start while the other columns scroll under it. */
+  readonly pinned?: boolean;
+  /** Head content in place of the label text; the label stays the accessible name. */
+  readonly head?: ReactNode;
+}
+
+/** A name over adjacent columns `from`..`to` (a family over its types), drawn above the heads. */
+export interface GridBand {
+  readonly key: string;
+  readonly from: number;
+  readonly to: number;
+  readonly node: ReactNode;
 }
 
 export interface GridCellDrift {
@@ -78,6 +92,12 @@ export interface GridCellData {
   readonly pending?: boolean;
   readonly drift?: GridCellDrift | null;
   readonly editable?: boolean;
+  /** Why the cell reads as it does (a lock's reason, who staged it): overlay's hint. */
+  readonly hint?: string;
+  /** A control after the value (a row head's popover). */
+  readonly trail?: ReactNode;
+  /** A choice cell: its editor is this picker in a popover, and `choose` commits the text. */
+  readonly pick?: (choose: (text: string) => void) => ReactNode;
 }
 
 export interface GridCellEdit {
@@ -117,6 +137,13 @@ export interface GridProps<TRow> {
   /** The one commit path: an inline edit sends one edit; paste and Delete send the whole block. */
   readonly onCommit?: (edits: readonly GridCellEdit[]) => void | Promise<void>;
   readonly refusal?: GridRefusal | null;
+  readonly bands?: readonly GridBand[];
+  /** The cell a link located: it takes the cursor and focus once, and keeps its mark (N4). */
+  readonly landed?: { readonly rowId: string; readonly columnKey: string } | null;
+  /** What a row stands for, as data attributes over the default `data-subject` (its row id). */
+  readonly rowAttrs?: (row: TRow) => Readonly<Record<`data-${string}`, string | undefined>>;
+  /** Shown under the heads when there are no rows. */
+  readonly empty?: ReactNode;
   readonly onActiveCellChange?: (active: GridActiveCell<TRow> | null) => void;
   readonly onActiveRowChange?: (rowId: string | null) => void;
   readonly ariaLabel?: string;
@@ -238,57 +265,82 @@ function reduceTrackedGrid(state: TrackedGridState, action: TrackedGridAction): 
   };
 }
 
-type GridVirtualizer = Virtualizer<HTMLElement, Element>;
-
 interface GridBodyProps {
   readonly count: number;
   readonly rowHeight: number;
-  readonly headerHeight: number;
+  /** The whole sticky head: the bands' row and the heads' row. */
+  readonly headHeight: number;
+  readonly widths: readonly number[];
+  readonly pinnedWidth: number;
   readonly overscan: number;
   readonly initialRect: { readonly width: number; readonly height: number };
   readonly getItemKey: (index: number) => string;
-  /** Rows kept mounted whatever the offset (the active and editing rows), so focus never drops. */
+  /** Rows and columns kept mounted whatever the offset (active, editing, pinned), so focus never drops. */
   readonly keepRows: readonly (number | null)[];
-  readonly handle: RefObject<GridVirtualizer | null>;
-  readonly children: (items: readonly VirtualItem[], totalSize: number) => ReactNode;
+  readonly keepCols: readonly (number | null)[];
+  /** Scrolls the least that shows a cell clear of the sticky head and the pinned columns. */
+  readonly reveal: RefObject<((cell: GridCellCoord) => void) | null>;
+  readonly children: (
+    items: readonly VirtualItem[],
+    totalSize: number,
+    cols: readonly number[],
+  ) => ReactNode;
 }
 
-/** The virtual body: it reads its scroller from the enclosing `Scroll` owner, never a ref. */
-function GridBody({
-  count,
-  rowHeight,
-  headerHeight,
-  overscan,
-  initialRect,
-  getItemKey,
-  keepRows,
-  handle,
-  children,
-}: GridBodyProps) {
+/** The default range plus the indexes in `keep`, which stay mounted whatever the offset. */
+function useKeeping(keep: readonly (number | null)[], count: number) {
+  const key = keep.filter((i) => i !== null).join(); // `keep` by value
+  return useCallback(
+    (range: Range) => {
+      const base = defaultRangeExtractor(range);
+      const extra = (key ? key.split(",").map(Number) : []).filter(
+        (i) => i < count && !base.includes(i),
+      );
+      return extra.length > 0 ? [...new Set([...base, ...extra])].sort((a, b) => a - b) : base;
+    },
+    [key, count],
+  );
+}
+
+/** The virtual body, both ways: it reads its scroller from the enclosing `Scroll` owner, never a ref. */
+function GridBody(p: GridBodyProps) {
   const el = useOwner()?.el ?? null;
-  const [keepA = null, keepB = null] = keepRows;
-  const virtual = useVirtualizer({
-    count,
+  const { widths } = p;
+  const down = useVirtualizer({
+    count: p.count,
     getScrollElement: () => el,
-    estimateSize: () => rowHeight,
-    overscan,
-    scrollMargin: headerHeight,
-    initialRect,
-    getItemKey,
-    rangeExtractor: useCallback(
-      (range: Range) => {
-        const base = defaultRangeExtractor(range);
-        const extra = [keepA, keepB].filter(
-          (i, n, all): i is number =>
-            i !== null && i < count && !base.includes(i) && all.indexOf(i) === n,
-        );
-        return extra.length > 0 ? [...base, ...extra] : base;
-      },
-      [keepA, keepB, count],
-    ),
+    estimateSize: () => p.rowHeight,
+    overscan: p.overscan,
+    scrollMargin: p.headHeight,
+    scrollPaddingStart: p.headHeight,
+    initialRect: p.initialRect,
+    getItemKey: p.getItemKey,
+    rangeExtractor: useKeeping(p.keepRows, p.count),
   });
-  useImperativeHandle(handle, () => virtual, [virtual]);
-  return children(virtual.getVirtualItems(), virtual.getTotalSize());
+  const across = useVirtualizer({
+    horizontal: true,
+    count: widths.length,
+    getScrollElement: () => el,
+    estimateSize: (i) => widths[i]!,
+    overscan: p.overscan,
+    scrollPaddingStart: p.pinnedWidth,
+    initialRect: p.initialRect,
+    rangeExtractor: useKeeping(p.keepCols, widths.length),
+  });
+  useLayoutEffect(() => across.measure(), [across, widths]);
+  useImperativeHandle(
+    p.reveal,
+    () => (cell) => {
+      down.scrollToIndex(cell.row);
+      across.scrollToIndex(cell.col);
+    },
+    [down, across],
+  );
+  return p.children(
+    down.getVirtualItems(),
+    down.getTotalSize(),
+    across.getVirtualItems().map((item) => item.index),
+  );
 }
 
 export function Grid<TRow>({
@@ -299,6 +351,10 @@ export function Grid<TRow>({
   isRowLocked,
   onCommit,
   refusal = null,
+  bands,
+  landed = null,
+  rowAttrs,
+  empty,
   onActiveCellChange,
   onActiveRowChange,
   ariaLabel = "Data grid",
@@ -311,7 +367,10 @@ export function Grid<TRow>({
 }: GridProps<TRow>) {
   const [tracked, rawDispatch] = useReducer(reduceTrackedGrid, initialTrackedGridState);
   const [notice, setNotice] = useState<string | null>(null);
-  const virtualRef = useRef<GridVirtualizer | null>(null);
+  const reveal = useRef<((cell: GridCellCoord) => void) | null>(null);
+  const pickId = useId();
+  const claimFocus = useRef(false);
+  const located = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const lastRefusalId = useRef<string | number | null>(null);
   const hadDraft = useRef(false);
@@ -332,6 +391,15 @@ export function Grid<TRow>({
   );
   const template = useMemo(() => columns.map((c) => `${c.width}px`).join(" "), [columns]);
   const totalWidth = useMemo(() => columns.reduce((sum, c) => sum + c.width, 0), [columns]);
+  const widths = useMemo(() => columns.map((c) => c.width), [columns]);
+  /** Each pinned column's stuck offset: the widths of the pinned columns before it. */
+  const pins = useMemo(() => {
+    let left = 0;
+    return columns.map((c) => (c.pinned ? (left += c.width) - c.width : null));
+  }, [columns]);
+  const pinnedWidth = columns.reduce((sum, c) => sum + (c.pinned ? c.width : 0), 0);
+  const headRow = bands ? 2 : 1;
+  const headHeight = headerHeight * headRow;
 
   const rowIndexById = useMemo(() => {
     const map = new Map<string, number>();
@@ -413,7 +481,8 @@ export function Grid<TRow>({
   const draftRow = state.draft?.cell.row ?? null;
   const getItemKey = useCallback((index: number) => getRowIdRef.current(rows[index]!), [rows]);
   const initialRect = useMemo(
-    () => ({ width: Math.max(totalWidth, 320), height: rowHeight * pageSize }),
+    // Capped, so a wide matrix never mounts every column before the scroller is measured.
+    () => ({ width: Math.min(Math.max(totalWidth, 320), 1920), height: rowHeight * pageSize }),
     [totalWidth, rowHeight, pageSize],
   );
 
@@ -516,22 +585,37 @@ export function Grid<TRow>({
     identityOf,
   ]);
 
+  // A located cell takes the cursor once per locate; the focus move below then claims DOM focus.
+  const landedRow = landed ? rowIndexById.get(landed.rowId) : undefined;
+  const landedCol = landed ? colIndexByKey.get(landed.columnKey) : undefined;
+  const landedKey =
+    landed && landedRow !== undefined && landedCol !== undefined
+      ? `${landed.rowId}\n${landed.columnKey}`
+      : null;
+  useLayoutEffect(() => {
+    const was = located.current;
+    located.current = landedKey;
+    if (landedKey === null || landedKey === was) return;
+    claimFocus.current = true;
+    dispatch({ type: "focus", cell: { row: landedRow!, col: landedCol! } });
+  });
+
   // Move DOM focus to the active cell after navigation or when closing an inline editor.
   useLayoutEffect(() => {
     const closing = hadDraft.current && state.draft === null;
     hadDraft.current = state.draft !== null;
     if (!state.active || state.draft) return;
-    const within = closing || rootRef.current?.contains(document.activeElement);
-    if (rows.length > 0) {
-      virtualRef.current?.scrollToIndex(state.active.row);
-    }
+    const within =
+      closing || claimFocus.current || rootRef.current?.contains(document.activeElement);
+    claimFocus.current = false;
+    if (rows.length > 0) reveal.current?.(state.active);
     const el = rootRef.current?.querySelector<HTMLElement>(
       `[data-grid-cell="${state.active.row}:${state.active.col}"]`,
     );
     if (within && el && document.activeElement !== el) {
       el.focus({ preventScroll: true });
     }
-  }, [state.active, state.draft, rows.length]);
+  }, [state.active, state.draft, rows.length, landedKey]);
 
   // Compute active cell snapshot without making effects depend on inline getCell/callback identities.
   const activeRowObj = state.active ? rows[state.active.row] : undefined;
@@ -641,7 +725,7 @@ export function Grid<TRow>({
       const next = reduceGrid(state, action);
       if (next === state) return false;
       const far = shift && key !== "Tab" ? next.extent : next.active;
-      if (far) virtualRef.current?.scrollToIndex(far.row);
+      if (far) reveal.current?.(far);
       dispatch(action);
     });
   const enter = (shift: boolean) =>
@@ -793,169 +877,242 @@ export function Grid<TRow>({
       ) : null}
 
       <Scroll className="pe-grid-scroller">
-        <div
-          className="pe-grid-headrow"
-          role="row"
-          aria-rowindex={1}
-          style={{ gridTemplateColumns: template, width: totalWidth, height: headerHeight }}
-        >
-          {columns.map((col, colIndex) => (
-            <div
-              key={col.key}
-              role="columnheader"
-              aria-colindex={colIndex + 1}
-              className="pe-grid-headcell"
-            >
-              <span>{col.label}</span>
-              {col.unit ? <span className="text-ink-mute">{col.unit}</span> : null}
-            </div>
-          ))}
-        </div>
-
         <GridBody
           count={rows.length}
           rowHeight={rowHeight}
-          headerHeight={headerHeight}
+          headHeight={headHeight}
+          widths={widths}
+          pinnedWidth={pinnedWidth}
           overscan={overscan}
           initialRect={initialRect}
           getItemKey={getItemKey}
           keepRows={[activeRow, draftRow]}
-          handle={virtualRef}
+          keepCols={[
+            state.active?.col ?? null,
+            state.draft?.cell.col ?? null,
+            ...pins.map((left, i) => (left === null ? null : i)),
+          ]}
+          reveal={reveal}
         >
-          {(virtualItems, totalSize) => (
-            <div className="pe-grid-rows" style={{ height: totalSize, width: totalWidth }}>
-              {virtualItems.map((item) => {
-                const row = rows[item.index];
-                if (!row) return null;
-                const rowId = getRowId(row);
-                const locked = isRowLocked?.(row) ?? false;
-                return (
+          {(virtualItems, totalSize, cols) => (
+            <>
+              <div
+                className="pe-grid-headrow"
+                role="row"
+                aria-rowindex={1}
+                style={{
+                  gridTemplateColumns: template,
+                  gridTemplateRows: `repeat(${headRow}, ${headerHeight}px)`,
+                  width: totalWidth,
+                }}
+              >
+                {bands?.map((band) => (
                   <div
-                    key={rowId}
-                    role="row"
-                    aria-rowindex={item.index + 2}
-                    className="pe-grid-row"
-                    data-subject={rowId}
-                    data-grid-locked={locked ? "" : undefined}
-                    style={{
-                      gridTemplateColumns: template,
-                      transform: `translateY(${item.start - headerHeight}px)`,
-                      height: rowHeight,
-                    }}
+                    key={band.key}
+                    role="presentation"
+                    className="pe-grid-band"
+                    style={{ gridColumn: `${band.from + 1} / ${band.to + 2}` }}
                   >
-                    {columns.map((col, colIndex) => {
-                      const coord: GridCellCoord = { row: item.index, col: colIndex };
-                      const cell = getCell(row, col, coord);
-                      const isActive = sameCell(state.active, coord);
-                      const isSelected = state.anchor !== null && inBounds(bounds, coord);
-                      const editing =
-                        state.draft?.rowId === rowId && state.draft.columnKey === col.key
-                          ? state.draft
-                          : null;
-                      const refused =
-                        refusal !== null &&
-                        refusal.rowId === rowId &&
-                        refusal.columnKey === col.key;
-                      const displayValue = col.format ? col.format(cell.value, row) : cell.value;
-                      const driftText = cell.drift
-                        ? (cell.drift.label ?? `Revit: ${cell.drift.revitValue}`)
-                        : null;
-
-                      return (
-                        <div
-                          key={col.key}
-                          role="gridcell"
-                          aria-colindex={colIndex + 1}
-                          // Ground's selection wash; a damage ring and fill paint above it.
-                          aria-selected={isSelected || isActive}
-                          aria-label={
-                            cell.drift
-                              ? `${col.label}: ${displayValue} (Revit has ${cell.drift.revitValue})`
-                              : undefined
-                          }
-                          tabIndex={sameCell(tabbableCell, coord) ? 0 : -1}
-                          className="pe-grid-cell"
-                          data-grid-cell={`${item.index}:${colIndex}`}
-                          data-grid-kind={col.kind ?? "text"}
-                          data-grid-active={isActive ? "" : undefined}
-                          data-grid-edge={isSelected && bounds ? edgesOf(bounds, coord) : undefined}
-                          data-grid-pending={cell.pending ? "" : undefined}
-                          data-grid-drift={cell.drift ? cell.drift.revitValue : undefined}
-                          data-grid-refused={refused ? "" : undefined}
-                          // Revit drift and a Host refusal are the one alarm (ground's damage).
-                          data-damage={cell.drift || refused ? "" : undefined}
-                          // Unsaved is write's bold; Pea's stage wears ground's pea tone and wash.
-                          data-staged={cell.stagedBy}
-                          data-tone={cell.stagedBy === "pea" ? "pea" : undefined}
-                          data-wash={cell.stagedBy === "pea" ? "" : undefined}
-                          onFocus={() => {
-                            if (
-                              !state.draft &&
-                              state.anchor === null &&
-                              !sameCell(state.active, coord)
-                            ) {
-                              dispatch({ type: "focus", cell: coord });
-                            }
-                          }}
-                          onKeyDown={onCellKeyDown}
-                        >
-                          {editing ? (
-                            <>
-                              <Field damage={Boolean(editing.refused)}>
-                                <input
-                                  aria-label={`${col.label} value`}
-                                  aria-invalid={editing.refused ? "true" : undefined}
-                                  value={editing.text}
-                                  autoFocus
-                                  onChange={(ev) =>
-                                    dispatch({ type: "draft", text: ev.target.value })
-                                  }
-                                  onFocus={(ev) => {
-                                    if (editing.text.length <= 1) {
-                                      ev.currentTarget.setSelectionRange(
-                                        editing.text.length,
-                                        editing.text.length,
-                                      );
-                                    } else {
-                                      ev.currentTarget.select();
-                                    }
-                                  }}
-                                  onKeyDown={onInputKeyDown}
-                                  onBlur={(ev) => {
-                                    if (!state.draft || draftSettledRef.current) return;
-                                    draftSettledRef.current = true;
-                                    commitDraft(state.draft, ev.currentTarget.value);
-                                    dispatch({ type: "settle" });
-                                  }}
-                                />
-                              </Field>
-                              {editing.refused ? (
-                                <span
-                                  className="pe-grid-refusal-note"
-                                  role="alert"
-                                  data-tone="alarm"
-                                >
-                                  {editing.refused}
-                                </span>
-                              ) : null}
-                            </>
-                          ) : (
-                            <>
-                              <span className="pe-grid-cell-value">{displayValue}</span>
-                              {driftText !== null ? (
-                                <span className="pe-grid-drift-badge" data-tone="alarm">
-                                  {driftText}
-                                </span>
-                              ) : null}
-                            </>
-                          )}
-                        </div>
-                      );
-                    })}
+                    <span style={{ left: pinnedWidth }}>{band.node}</span>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+                {cols.map((colIndex) => {
+                  const col = columns[colIndex]!;
+                  const left = pins[colIndex] ?? undefined;
+                  return (
+                    <div
+                      key={col.key}
+                      role="columnheader"
+                      aria-colindex={colIndex + 1}
+                      aria-label={col.head === undefined ? undefined : col.label}
+                      className="pe-grid-headcell"
+                      data-grid-pinned={col.pinned ? "" : undefined}
+                      data-ground={col.pinned ? "recess" : undefined}
+                      style={{
+                        gridColumn: colIndex + 1,
+                        gridRow: col.pinned ? `1 / ${headRow + 1}` : headRow,
+                        left,
+                      }}
+                    >
+                      {col.head ?? <span>{col.label}</span>}
+                      {col.unit ? <span className="text-ink-mute">{col.unit}</span> : null}
+                    </div>
+                  );
+                })}
+              </div>
+              {rows.length === 0 && empty ? <div className="pe-grid-empty">{empty}</div> : null}
+              <div className="pe-grid-rows" style={{ height: totalSize, width: totalWidth }}>
+                {virtualItems.map((item) => {
+                  const row = rows[item.index];
+                  if (!row) return null;
+                  const rowId = getRowId(row);
+                  const locked = isRowLocked?.(row) ?? false;
+                  return (
+                    <div
+                      key={rowId}
+                      role="row"
+                      aria-rowindex={item.index + 2}
+                      className="pe-grid-row"
+                      data-subject={rowId}
+                      data-grid-locked={locked ? "" : undefined}
+                      {...rowAttrs?.(row)}
+                      style={{
+                        gridTemplateColumns: template,
+                        transform: `translateY(${item.start - headHeight}px)`,
+                        height: rowHeight,
+                      }}
+                    >
+                      {cols.map((colIndex) => {
+                        const col = columns[colIndex]!;
+                        const coord: GridCellCoord = { row: item.index, col: colIndex };
+                        const cell = getCell(row, col, coord);
+                        const isActive = sameCell(state.active, coord);
+                        const isSelected = state.anchor !== null && inBounds(bounds, coord);
+                        const editing =
+                          state.draft?.rowId === rowId && state.draft.columnKey === col.key
+                            ? state.draft
+                            : null;
+                        const refused =
+                          refusal !== null &&
+                          refusal.rowId === rowId &&
+                          refusal.columnKey === col.key;
+                        const displayValue = col.format ? col.format(cell.value, row) : cell.value;
+                        const driftText = cell.drift
+                          ? (cell.drift.label ?? `Revit: ${cell.drift.revitValue}`)
+                          : null;
+                        const settle = () => {
+                          draftSettledRef.current = true;
+                          dispatch({ type: "settle" });
+                        };
+
+                        return (
+                          <div
+                            key={col.key}
+                            role="gridcell"
+                            aria-colindex={colIndex + 1}
+                            // Ground's selection wash; a damage ring and fill paint above it.
+                            aria-selected={isSelected || isActive}
+                            aria-label={
+                              cell.drift
+                                ? `${col.label}: ${displayValue} (Revit has ${cell.drift.revitValue})`
+                                : undefined
+                            }
+                            aria-description={cell.hint}
+                            tabIndex={sameCell(tabbableCell, coord) ? 0 : -1}
+                            className="pe-grid-cell"
+                            style={{ gridColumn: colIndex + 1, left: pins[colIndex] ?? undefined }}
+                            data-hint={cell.hint}
+                            data-grid-cell={`${item.index}:${colIndex}`}
+                            data-grid-kind={col.kind ?? "text"}
+                            data-grid-pinned={col.pinned ? "" : undefined}
+                            data-ground={col.pinned ? "recess" : undefined}
+                            data-grid-active={isActive ? "" : undefined}
+                            data-grid-landed={
+                              landed?.rowId === rowId && landed.columnKey === col.key
+                                ? ""
+                                : undefined
+                            }
+                            data-grid-edge={
+                              isSelected && bounds ? edgesOf(bounds, coord) : undefined
+                            }
+                            data-grid-pending={cell.pending ? "" : undefined}
+                            data-grid-drift={cell.drift ? cell.drift.revitValue : undefined}
+                            data-grid-refused={refused ? "" : undefined}
+                            // Revit drift and a Host refusal are the one alarm (ground's damage).
+                            data-damage={cell.drift || refused ? "" : undefined}
+                            // Unsaved is write's bold; Pea's stage wears ground's pea tone and wash.
+                            data-staged={cell.stagedBy}
+                            data-tone={cell.stagedBy === "pea" ? "pea" : undefined}
+                            data-wash={cell.stagedBy === "pea" ? "" : undefined}
+                            onFocus={() => {
+                              if (
+                                !state.draft &&
+                                state.anchor === null &&
+                                !sameCell(state.active, coord)
+                              ) {
+                                dispatch({ type: "focus", cell: coord });
+                              }
+                            }}
+                            onKeyDown={onCellKeyDown}
+                          >
+                            {editing ? (
+                              <>
+                                <Field damage={Boolean(editing.refused)}>
+                                  <input
+                                    aria-label={`${col.label} value`}
+                                    aria-invalid={editing.refused ? "true" : undefined}
+                                    value={editing.text}
+                                    autoFocus
+                                    readOnly={cell.pick !== undefined}
+                                    onChange={(ev) =>
+                                      dispatch({ type: "draft", text: ev.target.value })
+                                    }
+                                    onFocus={(ev) => {
+                                      if (cell.pick)
+                                        return document
+                                          .getElementById(pickId)
+                                          ?.showPopover?.({ source: ev.currentTarget });
+                                      if (editing.text.length <= 1) {
+                                        ev.currentTarget.setSelectionRange(
+                                          editing.text.length,
+                                          editing.text.length,
+                                        );
+                                      } else {
+                                        ev.currentTarget.select();
+                                      }
+                                    }}
+                                    onKeyDown={onInputKeyDown}
+                                    onBlur={(ev) => {
+                                      // A picker holds focus while it is open; its close settles.
+                                      if (!state.draft || draftSettledRef.current || cell.pick)
+                                        return;
+                                      commitDraft(state.draft, ev.currentTarget.value);
+                                      settle();
+                                    }}
+                                  />
+                                </Field>
+                                {cell.pick ? (
+                                  <Popover
+                                    id={pickId}
+                                    label={col.label}
+                                    trigger={() => null}
+                                    onToggle={(open) => open || draftSettledRef.current || settle()}
+                                  >
+                                    {cell.pick((text) => {
+                                      commitDraft(editing, text);
+                                      settle();
+                                    })}
+                                  </Popover>
+                                ) : null}
+                                {editing.refused ? (
+                                  <span
+                                    className="pe-grid-refusal-note"
+                                    role="alert"
+                                    data-tone="alarm"
+                                  >
+                                    {editing.refused}
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              <>
+                                <span className="pe-grid-cell-value">{displayValue}</span>
+                                {driftText !== null ? (
+                                  <span className="pe-grid-drift-badge" data-tone="alarm">
+                                    {driftText}
+                                  </span>
+                                ) : null}
+                                {cell.trail}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </GridBody>
       </Scroll>
