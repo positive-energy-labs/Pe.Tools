@@ -37,6 +37,7 @@
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "@pe/takeoffs-web": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@tanstack/react-devtools": "0.10.11",
@@ -85,7 +86,8 @@
       "@pe/fans-contract",
       "@pe/fans-web",
       "@pe/rooms-contract",
-      "@pe/rooms-web"
+      "@pe/rooms-web",
+      "@pe/takeoffs-web"
     ]
   }
 }
