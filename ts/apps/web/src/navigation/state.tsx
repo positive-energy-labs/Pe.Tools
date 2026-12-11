@@ -3,7 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/url";
 import { shellWorkSchema, withoutWindowKeys } from "@pe/host-contracts/agent";
 import { useShellCut } from "./notice-feed";
-import { dirty } from "#/work/host-reading";
+import { refreshResource } from "#/host/environment-state";
 import { admittedDestination } from "./model";
 import { useSurfaceHost } from "./surface-host";
 
@@ -20,7 +20,7 @@ export function useNavigation() {
     snapshot: work?.kind === "success" ? shellWorkSchema.parse(work.value) : null,
     loading: !cut,
     error: work?.kind === "failure" ? work.error : null,
-    refresh: () => dirty({ kind: "shell" }, "subject"),
+    refresh: () => refreshResource({ kind: "shell" }),
   };
 }
 export function useDestination() {

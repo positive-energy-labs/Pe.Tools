@@ -4,33 +4,37 @@ import {
   WORK_TIMELINE_READ,
   bindFile,
   bindWork,
-  workQuery,
-  type FileAddress,
+  feedDep,
   refusalText,
+  statelessReadResponse,
   workKey,
+  workQuery,
   workTimelineSchema,
   type DocumentKey,
+  type FeedFact,
+  type FileAddress,
   type JsonValue,
   type RouteStatePatch,
   type RouteStateWriteResult,
   type WorkKey,
-  statelessReadResponse,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
-import { feed, type FeedClient } from "./feed-client";
-import { feedSnapshot } from "./feed-snapshot";
+import { feed, type FeedClient } from "./feed";
 
 /** Where a tool's Work lives: an open document, or one home file. Null opens no Work. */
 export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
+
 /** The part of a tool this hook reads: the route that owns the Work and the schema of its document. */
 export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
   readonly route: string;
   readonly schema: TSchema;
 }
-type WorkOutcome =
+
+export type WorkOutcome =
   | { readonly ok: true; readonly revision: number }
   /** `stale`: the Work moved past the revision this edit was made on; the snapshot is read again. */
   | { readonly ok: false; readonly stale: boolean; readonly error: string };
+
 export interface WorkEdit {
   /** What History calls this edit. */
   readonly label?: string;
@@ -39,12 +43,36 @@ export interface WorkEdit {
   /** Explicit raw restore (`work.apply` `kind: "restore"`). Default: `"apply"`. */
   readonly kind?: "apply" | "restore";
 }
+
+/** Minimal Work surface needed by Work cells and plain route editors. */
+export interface WorkDoor {
+  /** Null when no document or file is bound: nothing loads and every write refuses. */
+  readonly key: WorkKey | null;
+  readonly doc: unknown;
+  readonly revision: number | undefined;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly apply: (patches: readonly RouteStatePatch[], edit?: WorkEdit) => Promise<WorkOutcome>;
+  readonly restore: (
+    patches: readonly RouteStatePatch[],
+    edit?: Omit<WorkEdit, "kind">,
+  ) => Promise<WorkOutcome>;
+  readonly undo: () => Promise<WorkOutcome>;
+  readonly redo: () => Promise<WorkOutcome>;
+}
+
 interface Held<T> {
   readonly doc: T;
   readonly revision: number;
-  /** The feed position this document was read at. */
   readonly seq: number;
 }
+
+interface WorkState<T> {
+  readonly value: Held<T> | undefined;
+  readonly error: string | null;
+  readonly loading: boolean;
+}
+
 interface WorkPorts {
   readonly feed: FeedClient;
   readonly client: Pick<typeof peClient, "response">;
@@ -53,7 +81,6 @@ interface WorkPorts {
 const viewSchema = z.object({ doc: z.unknown(), revision: z.number(), seq: z.number() });
 const timelineSchema = statelessReadResponse(workTimelineSchema);
 
-/** A write door answers its result; on a non-OK status the result rides in `error.details`. */
 async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   const wire = await response.json().catch(() => null);
   const result = response.ok ? wire : wire?.error?.details;
@@ -62,50 +89,113 @@ async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   return { ok: false, kind: "error", error, hint: "Read the Work again before retrying" };
 }
 
-/** One Work, held current by the feed, with the host's write and step doors. No React. */
+/** One Work, held current by the feed over canonical `feedDep.work`, with serialized write doors. */
 function openWork<TSchema extends z.ZodType>(
   key: WorkKey,
   schema: TSchema,
-  { feed, client }: WorkPorts,
+  { feed: source, client }: WorkPorts,
 ) {
   type Doc = z.infer<TSchema>;
-  const address = workKey(key);
-  const input = {
-    params: { route: key.route },
-    query: workQuery(key),
+  const dep = feedDep.work(workKey(key));
+  const input = { params: { route: key.route }, query: workQuery(key) };
+
+  let state: WorkState<Doc> = { value: undefined, error: null, loading: true };
+  const listeners = new Set<() => void>();
+  let inflight: AbortController | null = null;
+  let writes = 0;
+  let written: Promise<unknown> = Promise.resolve();
+  let arrived: FeedFact[] = [];
+  let missed = false;
+
+  const publish = (next: WorkState<Doc>) => {
+    state = next;
+    for (const listener of listeners) listener();
   };
-  const snapshot = feedSnapshot<Held<Doc>>({
-    feed,
-    async load(signal) {
-      const response = await client.response("work.get", input, { signal });
-      if (!response.ok) throw Error(`Work read refused (${response.status})`);
-      const view = viewSchema.parse(await response.json());
-      return { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq };
-    },
-    stale: (fact, held) =>
-      fact.event.kind === "work" &&
-      fact.event.key === address &&
-      fact.event.revision !== held?.revision &&
-      fact.seq > (held?.seq ?? -1),
-  });
-  /** Adopt the document a write answered; a refusal or an unreadable answer reads the Work again. */
-  const adopt = (held: Held<Doc>, written: RouteStateWriteResult) => {
-    if (!written.ok) {
-      const stale = "code" in written && written.code === "stale_revision";
-      if (stale) snapshot.reload();
-      return { result: { ok: false, stale, error: refusalText(written) } as const };
+
+  const isStale = (fact: FeedFact, held: Held<Doc> | undefined): boolean =>
+    fact.event.dep === dep &&
+    fact.seq > (held?.seq ?? -1) &&
+    (fact.event.kind !== "work" || fact.event.revision !== held?.revision);
+
+  const settle = (next: Pick<WorkState<Doc>, "value" | "error">) => {
+    inflight = null;
+    const again = missed || arrived.some((fact) => isStale(fact, next.value));
+    arrived = [];
+    missed = false;
+    publish({ ...next, loading: again });
+    if (again) reload();
+  };
+
+  const reload = () => {
+    inflight?.abort();
+    const controller = (inflight = new AbortController());
+    if (!state.loading) publish({ ...state, loading: true });
+    void source
+      .ready()
+      .then(async () => {
+        const response = await client.response("work.get", input, { signal: controller.signal });
+        if (!response.ok) throw Error(`Work read refused (${response.status})`);
+        const view = viewSchema.parse(await response.json());
+        return { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq };
+      })
+      .then(
+        (value) => controller.signal.aborted || settle({ value, error: null }),
+        (error: unknown) =>
+          controller.signal.aborted ||
+          settle({
+            value: state.value,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      );
+  };
+
+  const write = <R>(
+    send: (
+      held: Held<Doc> | undefined,
+    ) => Promise<{ readonly result: R; readonly value?: Held<Doc> }>,
+  ): Promise<R> => {
+    writes += 1;
+    const sent = written.then(() => send(state.value));
+    written = sent
+      .then(
+        (answer) => answer.value,
+        () => undefined,
+      )
+      .then((value) => {
+        writes -= 1;
+        if (value !== undefined) {
+          inflight?.abort();
+          settle({ value, error: null });
+        } else if (!inflight) {
+          settle(state);
+        }
+      });
+    return written.then(() => sent).then((answer) => answer.result);
+  };
+
+  const adopt = (
+    held: Held<Doc>,
+    result: RouteStateWriteResult,
+  ): { readonly result: WorkOutcome; readonly value?: Held<Doc> } => {
+    if (!result.ok) {
+      const stale = "code" in result && result.code === "stale_revision";
+      if (stale) reload();
+      return { result: { ok: false, stale, error: refusalText(result) } };
     }
-    const doc = schema.safeParse(written.doc);
-    if (!doc.success) snapshot.reload();
+    const doc = schema.safeParse(result.doc);
+    if (!doc.success) reload();
     return {
-      result: { ok: true, revision: written.revision } as const,
-      ...(doc.success && { value: { ...held, doc: doc.data, revision: written.revision } }),
+      result: { ok: true, revision: result.revision },
+      ...(doc.success && { value: { ...held, doc: doc.data, revision: result.revision } }),
     };
   };
-  const unloaded = { result: { ok: false, stale: false, error: "Work is not loaded" } } as const;
-  /** The host names the step it would take (`work.timeline`); it is sent back as the step's fence. */
+
+  const unloaded: { readonly result: WorkOutcome } = {
+    result: { ok: false, stale: false, error: "Work is not loaded" },
+  };
+
   const step = (direction: "undo" | "redo") =>
-    snapshot.write<WorkOutcome>(async (held) => {
+    write<WorkOutcome>(async (held) => {
       if (!held) return unloaded;
       const body = { read: WORK_TIMELINE_READ, args: { works: [key] } };
       const read = await client.response("reads.value", { body });
@@ -122,14 +212,34 @@ function openWork<TSchema extends z.ZodType>(
       });
       return adopt(held, await writeResult(response));
     });
+
   return {
     key,
-    get: snapshot.get,
-    subscribe: snapshot.subscribe,
-    start: snapshot.start,
-    /** Patch the Work on the revision held. Edits are sent in order, each on the one before it. */
+    get: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    start: () => {
+      const release = source.subscribe({
+        fact(fact) {
+          if (inflight || writes) arrived.push(fact);
+          else if (isStale(fact, state.value)) reload();
+        },
+        gap() {
+          if (inflight || writes) missed = true;
+          else reload();
+        },
+      });
+      reload();
+      return () => {
+        release();
+        inflight?.abort();
+        inflight = null;
+      };
+    },
     apply: (patches: readonly RouteStatePatch[], edit: WorkEdit = {}) =>
-      snapshot.write<WorkOutcome>(async (held) => {
+      write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
         const response = await client.response("work.apply", {
           ...input,
@@ -142,9 +252,8 @@ function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
-    /** Raw restore over `work.apply` with `kind: "restore"`. */
     restore: (patches: readonly RouteStatePatch[], edit: Omit<WorkEdit, "kind"> = {}) =>
-      snapshot.write<WorkOutcome>(async (held) => {
+      write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
         const response = await client.response("work.apply", {
           ...input,
@@ -163,25 +272,26 @@ function openWork<TSchema extends z.ZodType>(
   };
 }
 
-const closedOutcome = async () =>
-  ({ ok: false, stale: false, error: "No Work is open: pick a document or a file" }) as const;
-/** No binding opens no Work: nothing loads, and every write refuses. */
-const closedSnapshot = { value: undefined, error: null, loading: false } as const;
+const closedOutcome = async (): Promise<WorkOutcome> => ({
+  ok: false,
+  stale: false,
+  error: "No Work is open: pick a document or a file",
+});
+const closedSnapshot: WorkState<never> = { value: undefined, error: null, loading: false };
 const closedWork = {
   key: null,
   get: () => closedSnapshot,
   subscribe: () => () => {},
-  start: () => {},
+  start: () => undefined,
   apply: closedOutcome,
   restore: closedOutcome,
   undo: closedOutcome,
   redo: closedOutcome,
-} as const;
+};
 
 /**
- * A tool's Work at a binding (ADR 0067, Contract 3): the host's snapshot `{ doc, revision, seq }`,
- * kept current by the tab's feed and read again after a gap. `apply` sends `expectedRevision`, and
- * `undo` / `redo` take the host Timeline's next step.
+ * A tool's Work at a binding (ADR 0067, Contract 3; Seam 2): the host's snapshot `{ doc, revision, seq }`,
+ * kept current by the tab's feed via canonical `feedDep.work` and read again after a gap.
  */
 export function useWork<TSchema extends z.ZodType>(
   binding: WorkBinding,
@@ -197,11 +307,10 @@ export function useWork<TSchema extends z.ZodType>(
   const address = key && workKey(key);
   const work = useMemo(
     () => (key ? openWork(key, tool.schema, ports) : closedWork),
-    // `address` is the key's identity; `key` itself is rebuilt each render.
     [address, tool.schema, ports.feed, ports.client],
   );
   useEffect(() => work.start(), [work]);
-  const { value, error, loading } = useSyncExternalStore(work.subscribe, work.get);
+  const { value, error, loading } = useSyncExternalStore(work.subscribe, work.get, work.get);
   return {
     key: work.key,
     doc: value?.doc,
@@ -215,5 +324,3 @@ export function useWork<TSchema extends z.ZodType>(
     redo: work.redo,
   };
 }
-
-export type { WorkOutcome };

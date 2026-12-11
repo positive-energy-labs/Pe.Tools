@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import type { Node } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
 import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/host-contracts/agent";
-import { previousOf, useReading } from "#/work/host-reading";
+import { previousOf, useResourceReading } from "#/host/environment-state";
 import { useShellLine } from "../line-scope";
 import { Picker, type PickRow } from "../line-slots";
 import { glyph } from "./desk";
@@ -36,7 +36,7 @@ const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
 export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?: () => void }) {
   const line = useShellLine();
   // The plus lists builtin tools and Pod Pages only (owner ruling 9, 2026-11-30).
-  const catalog = useReading<CapabilityCatalog>({ kind: "capabilities" });
+  const catalog = useResourceReading<CapabilityCatalog>({ kind: "capabilities" });
   const tools = plusTools(line.allTools, previousOf(catalog));
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);

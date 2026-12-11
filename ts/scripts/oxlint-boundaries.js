@@ -220,7 +220,7 @@ const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/scene/scene-data.ts",
   "apps/web/src/frame/host-call.ts",
   "apps/web/src/work/history.ts",
-  "apps/web/src/work/host-reading.ts",
+  "apps/web/src/host/environment-state.ts",
   "apps/web/src/work/use-command.ts",
   "packages/web-kernel/src/revit/observation.tsx",
 ]);
@@ -779,7 +779,7 @@ const routeBoundariesRule = {
             return;
           report(node, `Web callers cannot use raw JSON transport "${node.name}".`);
         }
-        // One stream opener: EventSource is allowed ONLY inside class FeedClient in feed-client.ts (ADR 0067, Contract 3).
+        // One stream opener: EventSource is allowed ONLY inside class FeedClient in feed.ts (ADR 0067, Contract 3).
         if (inWeb && node.name === "EventSource" && !insideType(node)) {
           const parent = node.parent;
           if (parent?.type === "MemberExpression" && parent.property === node && !parent.computed)
@@ -792,12 +792,11 @@ const routeBoundariesRule = {
           )
             return;
           const isNew = parent?.type === "NewExpression" && parent.callee === node;
-          const opener =
-            file === "apps/web/src/work/feed-client.ts" && insideClass(node, "FeedClient");
+          const opener = file === "apps/web/src/work/feed.ts" && insideClass(node, "FeedClient");
           if (!(isNew && opener)) {
             report(
               node,
-              "EventSource may only be instantiated inside class FeedClient in apps/web/src/work/feed-client.ts.",
+              "EventSource may only be instantiated inside class FeedClient in apps/web/src/work/feed.ts.",
             );
           }
         }

@@ -44,7 +44,7 @@ import {
   retainTargetInventory,
   targetInventory,
   useInventory,
-} from "#/work/host-reading";
+} from "#/host/environment-state";
 
 export type Landing =
   | { kind: "landed"; href: string; places?: ShellBasis }

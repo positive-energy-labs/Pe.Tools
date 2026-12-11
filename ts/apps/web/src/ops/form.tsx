@@ -9,7 +9,7 @@ import type { DocumentKey, ExecutionTarget } from "@pe/host-contracts/agent";
 import { JsonEditor, problemsOf, type Problem } from "@pe/ui/editor";
 import { useHint } from "@pe/ui/overlay";
 import { ArtifactFrame } from "@pe/ui/pane";
-import { useFieldOptionsReading, previousOf } from "#/work/host-reading";
+import { useFieldOptionsReading, previousOf } from "#/host/environment-state";
 
 /** Every `x-options.key` a schema names, in first-seen order. */
 function optionKeys(schemaJson: string | undefined): readonly string[] {

@@ -19,30 +19,31 @@ type FeedSource = Pick<EventSource, "addEventListener" | "close"> & {
   onerror: ((event: Event) => unknown) | null;
 };
 
+interface FeedAddress {
+  readonly location: { readonly search: string };
+  subscribe(listener: () => void): () => void;
+}
+
 /** Retry `attempt` (from 1) waits 1 s doubled each time up to 30 s, drawn from the upper half. */
 const retryDelayMs = (attempt: number) => {
   const full = Math.min(30_000, 1000 * 2 ** (attempt - 1));
   return full / 2 + Math.random() * (full / 2);
 };
 
-/**
- * The tab's one `/feed` stream (ADR 0067, Contract 3). The host speaks HTTP/1.1, so a browser gives
- * the whole origin six sockets: every subscriber shares this stream, it is open only while someone
- * listens, and a hidden page releases it. The client keeps the last `seq` it saw and every
- * (re)connect resumes after it, so closing the stream loses nothing the host still holds.
- */
-interface FeedAddress {
-  readonly location: { readonly search: string };
-  subscribe(listener: () => void): () => void;
-}
+const eventData = (event: Event): string =>
+  "data" in event && typeof event.data === "string" ? event.data : "";
 
+/**
+ * The tab's one `/feed` SSE stream (ADR 0067, Contract 3; Seam 1 & 2). Every subscriber shares this
+ * stream; it opens lazily while someone listens, releases when hidden or in `?fixture=` mode,
+ * tracks `seq`, emits canonical `{ seq, event }` facts, and notifies subscribers on `gap`.
+ */
 export class FeedClient {
   private readonly subscribers = new Set<FeedSubscriber>();
   private source?: FeedSource;
   private retry?: ReturnType<typeof setTimeout>;
   private attempts = 0;
   private cursor: number | null = null;
-  /** No stream has opened yet and one could not: what subscribers read meanwhile may predate it. */
   private blind = false;
   private settle?: () => void;
   private settled?: Promise<void>;
@@ -52,7 +53,6 @@ export class FeedClient {
 
   constructor(
     private readonly connect: (after: number | null) => FeedSource = (after) =>
-      // The one stream opener beside PeReadings (oxlint-boundaries.js), until Step B deletes that one.
       new EventSource(runtimeStreamUrl(after === null ? FEED_PATH : `${FEED_PATH}?after=${after}`)),
     private readonly delay: (attempt: number) => number = retryDelayMs,
   ) {}
@@ -62,10 +62,7 @@ export class FeedClient {
     return this.cursor;
   }
 
-  /**
-   * Settles once the stream is live or could not open. A snapshot read after it is never older than
-   * the stream's start; a subscriber that read while the stream could not open hears `gap` when it does.
-   */
+  /** Settles once the stream is live or could not open (blind reads hear `gap` once it does). */
   ready(): Promise<void> {
     if (this.cursor !== null || this.blind || this.fixtureActive()) return Promise.resolve();
     return (this.settled ??= new Promise((resolve) => (this.settle = resolve)));
@@ -122,12 +119,11 @@ export class FeedClient {
     if (this.fixtureActive()) return this.unseen();
     if (browserHasDocument() && document.visibilityState === "hidden") return this.unseen();
     const source = (this.source = this.connect(this.cursor));
-    const cursorOf = (event: Event) =>
-      feedCursorSchema.parse(JSON.parse((event as MessageEvent<string>).data)).seq;
+    const cursorOf = (event: Event) => feedCursorSchema.parse(JSON.parse(eventData(event))).seq;
     source.addEventListener("ping", (event) => this.live(cursorOf(event), false));
     source.addEventListener("gap", (event) => this.live(cursorOf(event), true));
     source.addEventListener("fact", (event) => {
-      const fact = feedFactSchema.parse(JSON.parse((event as MessageEvent<string>).data));
+      const fact = feedFactSchema.parse(JSON.parse(eventData(event)));
       if (this.cursor !== null && fact.seq <= this.cursor) return;
       this.cursor = fact.seq;
       for (const subscriber of this.subscribers) subscriber.fact?.(fact);
@@ -146,7 +142,6 @@ export class FeedClient {
     };
   }
 
-  /** The stream is live at `seq`. `missed`: the host no longer holds what came before it. */
   private live(seq: number, missed: boolean) {
     this.attempts = 0;
     const gap = missed || this.blind;
@@ -156,7 +151,6 @@ export class FeedClient {
     if (gap) for (const subscriber of this.subscribers) subscriber.gap?.();
   }
 
-  /** No stream is open: before the first cursor that leaves subscribers unable to resume. */
   private unseen() {
     if (this.cursor === null) this.blind = true;
     this.settle?.();

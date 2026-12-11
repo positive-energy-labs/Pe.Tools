@@ -9,7 +9,7 @@ import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { routeTree } from "./routeTree.gen";
 import { historyOf, searchCodec } from "./route/url";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";
-import { feed } from "#/work/feed-client";
+import { feed } from "#/work/feed";
 const appRouteTree = routeTree;
 function NotFound() {
   return (

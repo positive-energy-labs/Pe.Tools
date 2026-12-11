@@ -1,27 +1,21 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   WORK_TIMELINE_READ,
-  canonicalRouteInput,
-  workKey,
+  workQuery,
   workTimelineSchema,
   type DocumentKey,
-  type FeedEvent,
   type WorkKey,
   type WorkTimeline,
-  statelessReadResponse,
-  workQuery,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
-import { feed, type FeedClient } from "./feed-client";
-import { useReading } from "./use-reading";
-import type { WorkDoor } from "./cell-handle";
+import type { FeedClient } from "./feed";
+import { useRead } from "./use-read";
+import type { WorkDoor } from "./use-work";
 import type { TimelineOwner } from "./situation-band";
 
-const timelineEnvelope = statelessReadResponse(workTimelineSchema);
-
 /**
- * Shared Timeline + Undo/Redo over `work.timeline`, `work.history` and `/feed` (ADR 0067, Contract 3).
- * Replaces `createTimelineClient` + `TypedMount.stepTimeline` for migrated plain routes.
+ * Shared Timeline + Undo/Redo over stateless `work.timeline` (`useRead`), `work.history`, and `/feed`.
+ * Zero manual `matches` predicate: staleness comes solely from `work.timeline`'s returned `deps`.
  */
 export function useWorkTimeline(options: {
   readonly works: readonly WorkKey[];
@@ -39,16 +33,11 @@ export function useWorkTimeline(options: {
   readonly owner: TimelineOwner;
 } {
   const client = options.client ?? peClient;
-  const source = options.feed ?? feed;
   const [stepProblem, setStepProblem] = useState<{
     readonly direction: "undo" | "redo";
     readonly message: string;
   } | null>(null);
-  const workAddresses = useMemo(
-    () => new Set(options.works.map((key) => workKey(key))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canonicalRouteInput(options.works)],
-  );
+
   const documentScope = useMemo(
     () =>
       !options.works.length && options.document
@@ -56,32 +45,24 @@ export function useWorkTimeline(options: {
         : undefined,
     [options.works.length, options.document, options.route],
   );
-  const readKey = useMemo(
+
+  const readArgs = useMemo(
     () =>
       options.works.length || documentScope
-        ? canonicalRouteInput({ read: WORK_TIMELINE_READ, works: options.works, documentScope })
+        ? { works: options.works, ...(documentScope ? { document: documentScope } : {}) }
         : null,
     [options.works, documentScope],
   );
-  const { value, error, refresh } = useReading<WorkTimeline>(
-    readKey,
-    async (signal) => {
-      const body = {
-        read: WORK_TIMELINE_READ,
-        args: { works: options.works, ...(documentScope ? { document: documentScope } : {}) },
-      };
-      const response = await client.response("reads.value", { body }, { signal });
-      if (!response.ok) throw Error(`Timeline read refused (${response.status})`);
-      return timelineEnvelope.parse(await response.json()).value;
-    },
-    {
-      feed: source,
-      matches: (event: FeedEvent) =>
-        (event.kind === "work" && workAddresses.has(event.key)) ||
-        (event.kind === "command" && event.state !== "running") ||
-        (event.kind === "reading" && event.key === WORK_TIMELINE_READ),
-    },
-  );
+
+  const {
+    data: value,
+    error,
+    refresh,
+  } = useRead<WorkTimeline>(WORK_TIMELINE_READ, readArgs, {
+    schema: workTimelineSchema,
+    feed: options.feed,
+    client,
+  });
 
   const step = useCallback(
     async (direction: "undo" | "redo"): Promise<{ message: string } | null> => {
@@ -112,10 +93,9 @@ export function useWorkTimeline(options: {
         setStepProblem({ direction, message });
         return { message };
       }
-      const query = workQuery(key);
       const response = await client.response("work.history", {
         params: { route: key.route },
-        query,
+        query: workQuery(key),
         body: {
           direction,
           works: options.works,

@@ -28,7 +28,7 @@ import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
-import { useHostRead } from "#/work/host-read";
+import { useRead } from "#/work/use-read";
 import { PlanPictureView } from "#/work/picture";
 import { usePicturePose, useRouteSearchParams } from "#/work/search-params";
 import { Sheet } from "#/work/sheet";
@@ -122,25 +122,21 @@ function RoomsScreen({
     };
   }, [roomSubject.value]);
 
-  const core = useHostRead<RoomsCoreData>(
+  const core = useRead<RoomsCoreData>(
     declared.core,
     target || fixture ? declared.core.args({ view, room: roomScope }) : null,
-    {
-      target,
-      fixture,
-      watchWorks,
-    },
+    { target, fixture },
   );
-  const plans = useHostRead<PlansData>(declared.reads.plans, target || fixture ? {} : null, {
+  const plans = useRead<PlansData>(declared.reads.plans, target || fixture ? {} : null, {
     target,
     fixture,
-    watchWorks,
   });
-  const planImage = useHostRead<PlanImageData>(
+  const planImage = useRead<PlanImageData>(
     declared.reads.planImage,
     (target || fixture) && view ? { view } : null,
-    { target, fixture, watchWorks },
+    { target, fixture },
   );
+  const coreLoading = core.status === "loading";
 
   const timeline = useWorkTimeline({
     works: watchWorks,
@@ -150,14 +146,14 @@ function RoomsScreen({
     readOnly: Boolean(recorded),
   });
 
-  const regions = core.value?.regions ?? [];
-  const levels = plans.value?.levels ?? [];
+  const regions = core.data?.regions ?? [];
+  const levels = plans.data?.levels ?? [];
   const pickedSet = useMemo(() => new Set(roomSubject.ids), [roomSubject.ids]);
   const merging = useMemo(
     () => regions.filter((row) => row.role === "room" && pickedSet.has(row.subject)),
     [regions, pickedSet],
   );
-  const tracked = plans.reading.state === "ready" ? (plans.value?.trackedRegionIds ?? null) : null;
+  const tracked = plans.status === "ready" ? (plans.data?.trackedRegionIds ?? null) : null;
   const missing = useMemo(() => {
     if (!tracked || !work.doc) return [];
     return stagedRegions(work.doc).regions.filter(({ uniqueId }) => !tracked.includes(uniqueId));
@@ -197,7 +193,7 @@ function RoomsScreen({
 
   const planPicture = useMemo(
     () => ({
-      raster: planImage.value?.raster ?? null,
+      raster: planImage.data?.raster ?? null,
       polygons: [...regions]
         .sort((a, b) => Number(b.role === "zone") - Number(a.role === "zone"))
         .map((row) => ({
@@ -206,7 +202,7 @@ function RoomsScreen({
           ink: row.role === "zone" ? "viz-5" : row.role === "held" ? "viz-2" : "viz-3",
         })),
     }),
-    [planImage.value, regions],
+    [planImage.data, regions],
   );
 
   const selectedPlanSet = useMemo(() => new Set(pose.selectedIds), [pose.selectedIds]);
@@ -233,7 +229,7 @@ function RoomsScreen({
     workNotice ??
     work.error ??
     core.error ??
-    (core.loading && !core.value ? "Loading Rooms…" : core.loading ? "Refreshing Rooms…" : null);
+    (coreLoading && !core.data ? "Loading Rooms…" : coreLoading ? "Refreshing Rooms…" : null);
 
   const sheetVerb = (
     <ReviewedCommandButton
@@ -261,7 +257,7 @@ function RoomsScreen({
         blocked: Boolean(workNotice || work.error || core.error),
         detail: workNotice ?? work.error ?? core.error ?? null,
         readiness:
-          work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
+          work.error || core.error ? "blocked" : work.loading || coreLoading ? "pending" : "ready",
       }}
       verbs={[sheetVerb]}
       timeline={timeline.owner}
@@ -297,7 +293,7 @@ function RoomsScreen({
                   title="Rooms"
                   help="Choose a plan and its rooms"
                   scroll="auto"
-                  busy={core.loading}
+                  busy={coreLoading}
                 >
                   <section aria-label="Rooms" className="flex flex-col gap-1 whitespace-normal">
                     <label>
@@ -320,7 +316,7 @@ function RoomsScreen({
                     {plans.error ? (
                       <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
                     ) : null}
-                    {(core.value?.unreadable ?? []).map((row, index) => (
+                    {(core.data?.unreadable ?? []).map((row, index) => (
                       <OutcomeLine
                         key={index}
                         kind="refused"
@@ -358,11 +354,9 @@ function RoomsScreen({
                         label="Partition"
                         target={target}
                         work={work}
-                        refusal={
-                          readOnly ?? (view && !core.value?.missing ? null : "Choose a plan")
-                        }
+                        refusal={readOnly ?? (view && !core.data?.missing ? null : "Choose a plan")}
                         prepare={async () => {
-                          if (!view || core.value?.missing) throw Error("Choose a plan");
+                          if (!view || core.data?.missing) throw Error("Choose a plan");
                           return stageCommandIntent("rooms.partition", "Prepare partition", {
                             view,
                           });
@@ -439,7 +433,7 @@ function RoomsScreen({
                   <Sheet
                     slot={roomsSheetSlot}
                     work={work}
-                    read={core.value}
+                    read={core.data}
                     rows={roomSubject.ids}
                     target={target}
                     search={search}

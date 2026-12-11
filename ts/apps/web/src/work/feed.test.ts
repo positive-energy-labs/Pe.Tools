@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createBrowserHistory } from "@tanstack/react-router";
 import { documentKeySchema, feedDep, type FeedFact } from "@pe/host-contracts/agent";
-import { FeedClient } from "./feed-client";
+import { FeedClient } from "./feed";
 import { fakeFeed } from "./feed.test-support";
 
 beforeEach(() => void vi.useFakeTimers());

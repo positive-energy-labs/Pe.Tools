@@ -2,7 +2,7 @@ import { actionReceiptSchema } from "@pe/host-contracts/agent";
 import { bindActionObserver } from "@pe/mcps/actions";
 import { peClient } from "#/host/pe-client";
 import { browserAddress } from "#/route/url";
-import { feed, type FeedClient } from "./feed-client";
+import { feed, type FeedClient } from "./feed";
 
 /**
  * Rebind the action-client's receipt observer onto the tab's one `/feed` stream (ADR 0067,

@@ -3,7 +3,7 @@ import type { Machine, Reading, UpdateTimingReport } from "@pe/host-contracts/ag
 import { useEffect, useState } from "react";
 
 import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
-import { dirty } from "#/work/host-reading";
+import { refreshResource } from "#/host/environment-state";
 import { useAction } from "#/actions/use-action";
 import {
   readSavedUpdateTimings,
@@ -38,7 +38,7 @@ export function AutomaticUpdates({
     try {
       await automaticUpdatesRpc.run({ enabled });
     } finally {
-      dirty({ kind: "machine" });
+      refreshResource({ kind: "machine" });
     }
   });
   const resume = useAction<string, void>(resumeAutomaticUpdate);
@@ -232,7 +232,7 @@ export function UpdateGroup({
     try {
       await recheckUpdate();
     } finally {
-      dirty({ kind: "machine" });
+      refreshResource({ kind: "machine" });
     }
   });
   useEffect(() => {

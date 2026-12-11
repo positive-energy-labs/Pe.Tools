@@ -23,7 +23,7 @@ import { view as viewContract } from "#/families/contract";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
-import { useHostRead } from "#/work/host-read";
+import { useRead } from "#/work/use-read";
 import { useRouteSearchParams } from "#/work/search-params";
 import { useCommand } from "#/work/use-command";
 import { useWorkTimeline } from "#/work/use-timeline";
@@ -67,11 +67,11 @@ function FamiliesScreen({
   const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
-  const core = useHostRead<FamiliesViewData>(view, target || fixture ? {} : null, {
+  const core = useRead<FamiliesViewData>(view, target || fixture ? {} : null, {
     target,
     fixture,
-    watchWorks,
   });
+  const coreLoading = core.status === "loading";
   const timeline = useWorkTimeline({
     works: watchWorks,
     document: documentKey,
@@ -82,7 +82,7 @@ function FamiliesScreen({
   const readCmd = useCommand();
   const stopCmd = useCommand();
 
-  const data = core.value;
+  const data = core.data;
   const shown = data?.observation;
   const rows = useMemo(() => (data ? joinRows(data.rows, data.facts) : []), [data]);
   const paramsList = data?.params ?? [];
@@ -200,11 +200,7 @@ function FamiliesScreen({
     failure ??
     work.error ??
     core.error ??
-    (core.loading && !core.value
-      ? "Loading Families…"
-      : core.loading
-        ? "Refreshing Families…"
-        : null);
+    (coreLoading && !core.data ? "Loading Families…" : coreLoading ? "Refreshing Families…" : null);
 
   const refusal = readOnly ?? (target ? null : "Open a Revit project document");
   return (
@@ -217,7 +213,7 @@ function FamiliesScreen({
         blocked: Boolean(failure || work.error || core.error),
         detail: failure ?? work.error ?? core.error ?? null,
         readiness:
-          work.error || core.error ? "blocked" : work.loading || core.loading ? "pending" : "ready",
+          work.error || core.error ? "blocked" : work.loading || coreLoading ? "pending" : "ready",
       }}
       timeline={timeline.owner}
       recorded={
@@ -238,7 +234,7 @@ function FamiliesScreen({
         scroll="clip"
         body="flush"
         ground="artifact"
-        busy={core.loading}
+        busy={coreLoading}
         actions={
           <>
             <Menu

@@ -4,7 +4,7 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
  * The machine's mutations other than update (`install.ts`): bootstrap alignment and the tray's
  * host verbs. Each is a plain call; the Machine reading is the only state, so success dirties it.
  */
-import { dirty } from "#/work/host-reading";
+import { refreshResource } from "./environment-state";
 import type { ActionReceipt } from "@pe/host-contracts/agent";
 
 export async function alignRevitBootstrap(
@@ -17,7 +17,7 @@ export async function alignRevitBootstrap(
   if (!response.ok)
     throw Error((await response.text()) || `Alignment refused (${response.status}).`);
   const receipt = (await response.json()) as ActionReceipt;
-  dirty({ kind: "machine" });
+  refreshResource({ kind: "machine" });
   return receipt;
 }
 
