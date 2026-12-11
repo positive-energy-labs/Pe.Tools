@@ -51,6 +51,16 @@
   font-weight: var(--font-weight-strong);
 }
 
+.pe-grid-notice {
+  padding: 4px var(--spacing-gutter);
+  border-bottom: 1px solid var(--pe-grid-drift-badge-line);
+  background-color: var(--pe-grid-drift-badge-bg);
+  color: var(--alarm);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: var(--font-weight-strong);
+}
+
 .pe-grid-scroller {
   position: relative;
   flex: 1 1 auto;
@@ -177,22 +187,33 @@
   font-style: italic;
 }
 
+.pe-grid-cell[data-grid-drift],
+.pe-grid-cell[data-grid-refused],
+.pe-grid-cell[data-grid-edge~="top"],
+.pe-grid-cell[data-grid-edge~="left"] {
+  box-shadow:
+    var(--pe-grid-shadow-drift, 0 0 0 0 transparent),
+    var(--pe-grid-shadow-refused, 0 0 0 0 transparent),
+    var(--pe-grid-shadow-edge-top, 0 0 0 0 transparent),
+    var(--pe-grid-shadow-edge-left, 0 0 0 0 transparent);
+}
+
 .pe-grid-cell[data-grid-drift] {
   background-color: var(--pe-grid-drift-tint);
-  box-shadow: inset 2px 0 0 var(--alarm);
+  --pe-grid-shadow-drift: inset 2px 0 0 var(--alarm);
 }
 
 .pe-grid-cell[data-grid-refused] {
-  box-shadow: inset 0 0 0 1px var(--alarm);
+  --pe-grid-shadow-refused: inset 0 0 0 1px var(--alarm);
 }
 
-/* Selection is a fill; the active cell is a focus ring. */
+/* Selection is a translucent wash layered over semantic cell tints so Pea/drift alarms stay visible. */
 .pe-grid-cell[data-grid-selected] {
-  background-color: var(--pe-grid-range-tint);
+  background-image: linear-gradient(var(--pe-grid-range-tint), var(--pe-grid-range-tint));
 }
 
 .pe-grid-cell[data-grid-edge~="top"] {
-  box-shadow: inset 0 1px 0 var(--pe-grid-range-line);
+  --pe-grid-shadow-edge-top: inset 0 1px 0 var(--pe-grid-range-line);
 }
 
 .pe-grid-cell[data-grid-edge~="bottom"] {
@@ -200,17 +221,11 @@
 }
 
 .pe-grid-cell[data-grid-edge~="left"] {
-  box-shadow: inset 1px 0 0 var(--pe-grid-range-line);
+  --pe-grid-shadow-edge-left: inset 1px 0 0 var(--pe-grid-range-line);
 }
 
 .pe-grid-cell[data-grid-edge~="right"] {
   border-right-color: var(--pe-grid-range-line);
-}
-
-.pe-grid-cell[data-grid-edge~="top"][data-grid-edge~="left"] {
-  box-shadow:
-    inset 1px 0 0 var(--pe-grid-range-line),
-    inset 0 1px 0 var(--pe-grid-range-line);
 }
 
 .pe-grid-cell[data-grid-active] {
