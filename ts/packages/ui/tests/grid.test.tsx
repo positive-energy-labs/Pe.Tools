@@ -342,6 +342,57 @@ describe("@pe/ui/grid component", () => {
     expect(outerKeyDown).not.toHaveBeenCalled();
   });
 
+  it("preserves leading and trailing spaces verbatim on inline Enter commit and TSV paste", () => {
+    const rows = makeRows(5);
+    rows[1]!.values.c1 = { value: "  note  " };
+    const batches: (readonly GridCellEdit[])[] = [];
+
+    render(
+      <Grid
+        columns={COLS_12}
+        rows={rows}
+        getRowId={(r) => r.id}
+        getCell={(r, c) => r.values[c.key]!}
+        onCommit={(edits) => {
+          batches.push(edits);
+        }}
+      />,
+    );
+
+    // Inline Enter commit preserves leading/trailing spaces verbatim.
+    const cell0 = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]')!;
+    fireEvent.pointerDown(cell0, { button: 0 });
+    fireEvent.keyDown(cell0, { key: "Enter" });
+    const input0 = screen.getByRole("textbox", { name: "Param 1 value" }) as HTMLInputElement;
+    fireEvent.change(input0, { target: { value: "  note  " } });
+    fireEvent.keyDown(input0, { key: "Enter" });
+
+    expect(batches).toEqual([
+      [{ rowId: "row-0", columnKey: "c1", coord: { row: 0, col: 1 }, value: "  note  " }],
+    ]);
+
+    // Committing an unchanged value with leading/trailing spaces is still a no-op.
+    const cell1 = document.querySelector<HTMLElement>('[data-grid-cell="1:1"]')!;
+    fireEvent.pointerDown(cell1, { button: 0 });
+    fireEvent.keyDown(cell1, { key: "Enter" });
+    const input1 = screen.getByRole("textbox", { name: "Param 1 value" }) as HTMLInputElement;
+    expect(input1.value).toBe("  note  ");
+    fireEvent.keyDown(input1, { key: "Enter" });
+    expect(batches).toHaveLength(1);
+
+    // TSV paste commit preserves leading/trailing spaces verbatim.
+    const grid = screen.getByRole("grid");
+    const cell2 = document.querySelector<HTMLElement>('[data-grid-cell="2:1"]')!;
+    fireEvent.pointerDown(cell2, { button: 0 });
+    const paste = createClipboardEvent("paste", "  note  \t  42  ");
+    fireEvent(grid, paste.event);
+
+    expect(batches[1]).toEqual([
+      { rowId: "row-2", columnKey: "c1", coord: { row: 2, col: 1 }, value: "  note  " },
+      { rowId: "row-2", columnKey: "c2", coord: { row: 2, col: 2 }, value: "  42  " },
+    ]);
+  });
+
   it("supports Shift+Arrow 2x2 range selection and Ctrl+C / Ctrl+V TSV batch paste", () => {
     const rows = makeRows(20);
     const batches: (readonly GridCellEdit[])[] = [];

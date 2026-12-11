@@ -4,10 +4,12 @@
  * proves behavior. U6's "true" half needs a real top layer and lives in the drive.
  */
 import { cleanup, render } from "@testing-library/react";
+import { Component, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as overlay from "../src/overlay/index.tsx";
 import { Floater, Hint, HintHost, Subject, overlayOpen, useHint } from "../src/overlay/index.tsx";
+import { Dialog, Popover } from "../src/overlay/popover.tsx";
 
 // Node 26 defines a global `localStorage` that shadows jsdom's; bind the page's own storage.
 const { localStorage } = (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window;
@@ -27,18 +29,47 @@ describe("single owner (ADR 0070)", () => {
   });
 });
 
-describe("U2 Subject names the anchor for its child", () => {
-  it("puts one anchor-name on its child while preserving existing styles", () => {
+const pop = () => (
+  <Popover label="Row" trigger={(t) => <button {...t}>open</button>}>
+    <p>body</p>
+  </Popover>
+);
+
+describe("U1 internal Popover renders inline", () => {
+  it("puts [popover=auto] right after its trigger with a matching commandfor", () => {
+    const { container } = render(pop());
+    const trigger = container.querySelector("button")!;
+    const body = trigger.nextElementSibling!;
+    expect(body.getAttribute("popover")).toBe("auto");
+    expect(trigger.getAttribute("commandfor")).toBe(body.id);
+    expect(trigger.getAttribute("command")).toBe("toggle-popover");
+  });
+  it("takes a caller id, so code can open and close it by id like Dialog", () => {
+    const { container } = render(
+      <Popover id="row-menu" label="Row" trigger={(t) => <button {...t}>open</button>}>
+        body
+      </Popover>,
+    );
+    expect(container.querySelector("button")!.getAttribute("commandfor")).toBe("row-menu");
+    expect(container.querySelector("[popover]")!.id).toBe("row-menu");
+  });
+});
+
+describe("U2 Subject names the anchor its popovers use", () => {
+  it("puts one anchor-name on its child and the same position-anchor on a popover inside", () => {
     // jsdom drops unknown style properties, so read React's serialized markup instead.
     const html = renderToStaticMarkup(
       <Subject>
         <li style={{ color: "red" }}>
-          <Hint text="row" trigger={(t) => <button {...t}>open</button>} />
+          {pop()}
+          <Hint text="row" trigger={(t) => <button {...t}>hint</button>} />
         </li>
       </Subject>,
     );
-    expect(html.slice(0, html.indexOf(">"))).toMatch(/anchor-name:--[\w-]+/);
+    const anchor = /anchor-name:(--[\w-]+)/.exec(html.slice(0, html.indexOf(">")))![1];
     expect(html).toContain("color:red");
+    expect(html).toContain(`position-anchor:${anchor}`);
+    expect(html).toContain("position-area:inline-end span-block-end");
     expect(html).toContain('popover="hint"');
   });
 });
@@ -64,9 +95,41 @@ describe("U3 still pointer", () => {
   });
 });
 
+class Catch extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError = (error: Error) => ({ error });
+  render = () => this.state.error?.message ?? this.props.children;
+}
+
 describe("U3b useHint", () => {
   it("gives the mark an accessible description with the hint text", () => {
     expect(useHint("north")).toMatchObject({ "data-hint": "north", "aria-description": "north" });
+  });
+});
+
+describe("U4 internal Dialog never lives inside a popover", () => {
+  it("throws in dev when rendered inside [popover]", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { container } = render(
+      <Catch>
+        <div popover="auto">
+          <Dialog id="d" heading="Delete">
+            body
+          </Dialog>
+        </div>
+      </Catch>,
+    );
+    expect(container.textContent).toContain("Dialog #d renders inside a [popover]");
+  });
+  it("does not throw at pane level", () => {
+    const { container } = render(
+      <Catch>
+        <Dialog id="d" heading="Delete">
+          body
+        </Dialog>
+      </Catch>,
+    );
+    expect(container.querySelector("dialog#d")).not.toBeNull();
   });
 });
 
