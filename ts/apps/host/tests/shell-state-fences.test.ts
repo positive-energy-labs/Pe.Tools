@@ -272,4 +272,50 @@ describe("ShellCut collapsed onto seq + all 3 safety fences", () => {
       }),
     ).toEqual({ kind: "refused", reason: "stale-revision" });
   });
+
+  test("persist runs strictly before publish and a persist failure publishes nothing", () => {
+    const events: string[] = [];
+    const transfers: ShellTransfer[] = [];
+    let failNextPersist = false;
+    const shell = createShellState({
+      incarnation: 7,
+      now: () => at,
+      initial: { places: { places: [] }, lineage: {}, seen: {} },
+      persist: () => {
+        if (failNextPersist) {
+          events.push("persist-throw");
+          throw new Error("disk full");
+        }
+        events.push("persist");
+      },
+    });
+    shell.subscribe((t) => {
+      transfers.push(t);
+      events.push(`publish:${t.sequence}`);
+    });
+    events.length = 0;
+
+    shell.act(
+      shellActSchema.parse({
+        kind: "open-place",
+        reads: {},
+        requestId: P,
+        ...shell.issuePlaceTicket(),
+        destination: { route: "ops", document: null, work: null },
+      }),
+    );
+    expect(events).toEqual(["persist", "publish:1"]);
+
+    events.length = 0;
+    const transfersBeforeFailure = transfers.length;
+    const basisBeforeFailure = shell.read().Places.basis;
+    failNextPersist = true;
+
+    expect(() =>
+      shell.act(shellActSchema.parse({ kind: "close-place", reads: {}, id: P })),
+    ).toThrow("disk full");
+    expect(events).toEqual(["persist-throw"]);
+    expect(transfers).toHaveLength(transfersBeforeFailure);
+    expect(shell.read().Places.basis).toEqual(basisBeforeFailure);
+  });
 });
