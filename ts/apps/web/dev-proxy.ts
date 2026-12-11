@@ -130,7 +130,7 @@ export function isCheckoutRequest(
   );
 }
 
-export function localhostRedirectLocation(
+function localhostRedirectLocation(
   req: Pick<IncomingMessage, "method" | "headers" | "url"> & {
     socket: Pick<IncomingMessage["socket"], "localPort">;
   },
