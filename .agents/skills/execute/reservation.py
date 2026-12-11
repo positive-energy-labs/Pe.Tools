@@ -1,6 +1,6 @@
-"""Heavy-command admission. One user/machine namespace across all checkouts.
+"""Cooperative foreground slots on POSIX, plus explicit machine.py envelopes.
 
-POSIX: a kind memory floor, one host-wide suite lock (flock), and the process group stopped on exit.
+Explicit POSIX: a kind memory floor, one host-wide suite lock (flock), and the process group stopped on exit.
 Windows, below:
 
 The caller joins a kill-on-close Job BEFORE spawning. Never use this for SDK
@@ -13,6 +13,7 @@ memory limits; unmanaged work or a job exceeding its envelope can exhaust RAM.
 import argparse
 from contextlib import contextmanager, nullcontext
 import ctypes as c
+import hashlib
 import json
 import math
 import os
@@ -292,12 +293,25 @@ def host_mem_gib():
     return None
 
 
+def decimal(raw):
+    """Match the ASCII safe-integer worker count grammar used by local-workers.ts."""
+    text = (raw or "").strip()
+    if re.fullmatch(r"[0-9]+", text):
+        significant = text.lstrip("0") or "0"
+        if len(significant) > 16:
+            return None
+        value = int(significant)
+        if value <= 2**53 - 1:
+            return value
+    return None
+
+
 def worker_cap(cpus=None, mem_gib=None, env=None):
     """The one local Vitest worker cap: PE_LOCAL_MAX_WORKERS wins (0 = uncapped), else
     half the CPUs bounded by one worker per 4 GiB, never under 2 (2026-12-03: 23 workers pinned a desk CPU)."""
-    raw = (os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS", "").strip()
-    if raw.isdigit():
-        return int(raw)
+    explicit = decimal((os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS"))
+    if explicit is not None:
+        return explicit
     cpus = host_cpus() if cpus is None else cpus
     mem_gib = host_mem_gib() if mem_gib is None else mem_gib
     if not cpus or not mem_gib:
@@ -515,9 +529,286 @@ def run_posix(options, command):
                 pass
 
 
+LAUNCH_LABELS = ("verify", "gate", "test", "codegen", "tlc", "setup")
+GRANT_ENV, HOME_ENV, DEPTH_ENV = "PE_HEAVY_GRANT", "PE_HEAVY_HOME", "PE_HEAVY_DEPTH"
+WAIT_ENV = "PE_HEAVY_WAIT"
+CANCEL_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+_UNSET = object()
+
+
+def heavy_slots(cpus=None, env=None):
+    """Concurrent heavy commands per user: a positive PE_HEAVY_SLOTS, else max(1, cpus // 8)."""
+    configured = decimal((os.environ if env is None else env).get("PE_HEAVY_SLOTS"))
+    if configured:
+        return configured
+    cpus = host_cpus() if cpus is None else cpus
+    return max(1, (cpus or 8) // 8)
+
+
+def read_linux_cpu_psi(path=Path("/proc/pressure/cpu")):
+    """(some avg10, some avg60) percentages from Linux PSI, or None."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("some "):
+            fields = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
+            try:
+                return float(fields["avg10"]), float(fields["avg60"])
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def pressure_scale(platform=None, cpus=None, psi=_UNSET, loadavg=_UNSET):
+    """Worker scale in [0.25, 1.0]: Linux CPU PSI some max(avg10, avg60) 10% -> 1.0 to 40% -> 0.25;
+    else load average per CPU 0.5 -> 1.0 to 1.5 -> 0.25; neutral when neither is readable."""
+    plat = sys.platform if platform is None else platform
+    if plat.startswith("linux"):
+        reading = read_linux_cpu_psi() if psi is _UNSET else psi
+        if reading is not None:
+            return 1.0 - 0.75 * min(1.0, max(0.0, (max(reading) - 10.0) / 30.0))
+    if loadavg is _UNSET:
+        try:
+            loadavg = os.getloadavg()
+        except (AttributeError, OSError):
+            loadavg = None
+    cpus = host_cpus() if cpus is None else cpus
+    if loadavg is None or not cpus:
+        return 1.0
+    return 1.0 - 0.75 * min(1.0, max(0.0, max(loadavg[0], loadavg[1]) / cpus - 0.5))
+
+
+def heavy_wait(raw):
+    try:
+        wait = float(raw)
+        if math.isfinite(wait) and wait >= 0:
+            return wait
+    except ValueError:
+        pass
+    raise ValueError(f"{WAIT_ENV}/--wait must be finite nonnegative seconds")
+
+
+def heavy_home(env):
+    home = Path(env.get(HOME_ENV) or Path.home() / ".local" / "state" / "pe-tools" / "heavy").resolve()
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return home
+
+
+@contextmanager
+def pool_transaction(home):
+    import fcntl
+
+    fd = os.open(home / "pool.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def pool_limits(home, env):
+    """The first launch fixes both limits for this namespace. Called inside pool_transaction."""
+    config = home / "pool.json"
+    try:
+        limits = json.loads(config.read_bytes())
+    except FileNotFoundError:
+        limits = [heavy_slots(env=env), worker_cap(env=env) or worker_cap(env={})]
+        pending = home / "pool.json.tmp"
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(limits, file)
+        pending.replace(config)
+    return limits
+
+
+def slot_file(home, index):
+    return home / f"slot-{index}.lock"
+
+
+def slot_holder(path):
+    """Read the published row only while inside pool_transaction."""
+    import fcntl
+
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return json.loads(os.read(fd, 4096))
+        return None
+    finally:
+        os.close(fd)
+
+
+def held_slots(home, slots):
+    rows = {}
+    for path in home.glob("slot-*.lock"):
+        index = decimal(path.stem.removeprefix("slot-"))
+        if index is not None and index < slots and (row := slot_holder(path)) is not None:
+            rows[index] = row
+    return rows
+
+
+def publish_slot(path, label, rows, slots, budget, ceiling, checkout):
+    """Claim a free slot and stamp it before any reader can see this flock."""
+    import fcntl
+
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.fchmod(fd, 0o600)
+        remaining = budget - sum(row["workers"] for row in rows.values())
+        workers = max(1, math.floor(min(budget // slots, remaining) * pressure_scale()))
+        if ceiling:
+            workers = min(ceiling, workers)
+        pid, nonce = os.getpid(), uuid.uuid4().hex
+        row = dict(label=label, nonce=nonce, workers=workers, checkout=checkout,
+                   pid=pid, since=int(time.time()))
+        data = json.dumps(row).encode("utf-8")
+        os.ftruncate(fd, 0)
+        if os.write(fd, data) != len(data):
+            raise OSError("short write to the heavy slot file")
+        return fd, pid, nonce, workers
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def acquire(label, home, env, wait, check_cancelled):
+    deadline = time.monotonic() + wait
+    next_status = 0.0
+    checkout = hashlib.sha256(os.fsencode(Path.cwd())).hexdigest()[:12]
+    ceiling = decimal(env.get("PE_LOCAL_MAX_WORKERS"))
+    while True:
+        check_cancelled()
+        with pool_transaction(home):
+            slots, budget = pool_limits(home, env)
+            rows = held_slots(home, slots)
+            if len(rows) < slots:
+                index = next(i for i in range(slots) if i not in rows)
+                fd, pid, nonce, workers = publish_slot(
+                    slot_file(home, index), label, rows, slots, budget, ceiling, checkout,
+                )
+                return fd, f"{index}:{pid}:{nonce}", workers
+        names = ", ".join(f"{row['label']} (checkout {row['checkout']})" for row in rows.values())
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError(f"{WAIT_ENV}/--wait={wait:g}s expired; heavy slots held by {names}")
+        if now >= next_status:
+            print(f"heavy slot: waiting for {names}; up to {deadline - now:.0f} s more",
+                  file=sys.stderr, flush=True)
+            next_status = now + 60
+        time.sleep(min(0.2, deadline - now))
+
+
+def reuse_grant(env):
+    home = Path(env.get(HOME_ENV, ""))
+    match = re.fullmatch(r"([0-9]{1,16}):([0-9]{1,16}):([0-9a-f]{32})", env[GRANT_ENV])
+    if not match or not home.is_absolute():
+        raise ValueError(f"malformed {GRANT_ENV}/{HOME_ENV}")
+    depth = decimal(env.get(DEPTH_ENV)) or 0
+    if depth >= 16:
+        raise ValueError(f"{depth} nested heavy launches; a launcher is re-entering itself")
+    index, pid, nonce = match.groups()
+    with pool_transaction(home):
+        row = slot_holder(slot_file(home, int(index)))
+        if row is None or (row["pid"], row["nonce"]) != (int(pid), nonce):
+            raise ValueError(f"stale {GRANT_ENV}; unset it to launch fresh")
+    return {**env, DEPTH_ENV: str(depth + 1), "PE_LOCAL_MAX_WORKERS": str(row["workers"])}
+
+
+class LaunchCancelled(Exception):
+    pass
+
+
+def exit_status(code):
+    return code if code >= 0 else 128 - code
+
+
+def supervise(command, env, check_cancelled):
+    """Supervise the foreground child. Descendants have their own lifecycle owners."""
+    check_cancelled()
+    child = subprocess.Popen(command, env=env)
+    while True:
+        try:
+            check_cancelled()
+        except LaunchCancelled as error:
+            signum, = error.args
+            try:
+                child.send_signal(signum)
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            return 128 + signum
+        try:
+            return exit_status(child.wait(timeout=0.1))
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def launch(argv, parent):
+    """reservation.py run <label> [--wait S] -- <command...>."""
+    parser = argparse.ArgumentParser(prog="reservation.py run")
+    parser.add_argument("label", choices=LAUNCH_LABELS)
+    parser.add_argument("--wait", help=f"slot wait in seconds ({WAIT_ENV}, default 3600)")
+    split = argv.index("--") if "--" in argv else len(argv)
+    options = parser.parse_args(argv[:split])
+    command = argv[split + 1:]
+    if not command:
+        parser.error("needs -- <command...>")
+    env = dict(os.environ)
+    if os.name == "nt" or env.get("CI") or env.get("PE_HEAVY") == "off":
+        env.pop(GRANT_ENV, None)
+        env.pop(DEPTH_ENV, None)
+        if os.name != "nt":
+            os.execvpe(command[0], command, env)
+        return exit_status(subprocess.call(command, env=env))
+    raw_wait = options.wait if options.wait is not None else env.get(WAIT_ENV, "3600")
+    wait = heavy_wait(raw_wait)
+
+    cancel = None
+
+    def request_cancel(signum, _frame):
+        nonlocal cancel
+        if cancel is None:
+            cancel = signum
+
+    def check_cancelled():
+        if cancel is not None:
+            raise LaunchCancelled(cancel)
+        if os.getppid() != parent:
+            raise LaunchCancelled(signal.SIGTERM)
+
+    for sig in CANCEL_SIGNALS:
+        signal.signal(sig, request_cancel)
+    check_cancelled()
+    if GRANT_ENV in env:
+        nested_env = reuse_grant(env)
+        check_cancelled()
+        os.execvpe(command[0], command, nested_env)
+
+    home = heavy_home(env)
+    fd, grant, workers = acquire(options.label, home, env, wait, check_cancelled)
+    try:
+        env.update({GRANT_ENV: grant, HOME_ENV: str(home), DEPTH_ENV: "1",
+                    "PE_LOCAL_MAX_WORKERS": str(workers)})
+        return supervise(command, env, check_cancelled)
+    finally:
+        os.close(fd)
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(run(sys.argv[1:]))
-    except (OSError, ValueError, TimeoutError, sqlite3.Error) as error:
+        verb = sys.argv[1] if len(sys.argv) > 1 else ""
+        sys.exit(launch(sys.argv[2:], os.getppid()) if verb == "run" else run(sys.argv[1:]))
+    except LaunchCancelled as error:
+        sys.exit(128 + error.args[0])
+    except (OSError, ValueError, sqlite3.Error) as error:
         print(f"HOLD: {error}", file=sys.stderr)
         sys.exit(3)
