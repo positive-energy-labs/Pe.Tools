@@ -1,79 +1,137 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { bindFile, writeSettingTier, type Machine, type Reading } from "@pe/host-contracts/agent";
+import {
+  bindFile,
+  settingsRouteState,
+  workKey,
+  writeSettingTier,
+  type Machine,
+  type Reading,
+} from "@pe/host-contracts/agent";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
-import { JsonEditor, problemsOf } from "@pe/ui/editor";
 import { Pane, Split } from "@pe/ui/pane";
-import { Button, OutcomeLine, Switcher, type Outcome } from "@pe/ui/write";
+import { Button, Switcher, type Outcome } from "@pe/ui/write";
 import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "#/settings/contract";
 import { settingsSheet } from "#/settings/sheet";
-import { useDisplayedRead, useRead } from "#/work/use-read";
+import { said } from "#/work/command-button";
+import { FileEditor, fileStage, type SavedFile } from "#/work/file-editor";
 import { Sheet } from "#/work/sheet";
 import { useCommand } from "#/work/use-command";
+import { useDisplayedRead, useRead } from "#/work/use-read";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const loaded = hostRead(machine);
+const jsonObject = z.record(z.string(), z.unknown());
 type SettingsData = z.output<typeof loaded.output>["value"];
-type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+type Surface = WorkSurface<"settings", typeof settingsRouteState.schema>;
+
+const OWNERS = Object.keys(settingOwners).filter((owner) => settingOwners[owner]!.bindings.length);
+/** The tiers /settings can address: it has no target model, so no project home. */
+const TIERS = ["user", "firm"] as const;
+type Pick = { readonly owner: string; readonly tier: (typeof TIERS)[number] };
+const fileOf = ({ owner, tier }: Pick) => ({ home: tier, path: `Settings/${owner}.json` });
+/** Every owner's user file steps on the Timeline, so a cell saved at its home can be undone. */
+const OWNER_WORKS = Object.keys(settingOwners).map((owner) =>
+  bindFile(fileOf({ owner, tier: "user" })),
+);
 
 export const Route = createFileRoute("/settings")({
   component: SettingsRoute,
 });
 
-export function SettingsRoute() {
-  return <WorkRoute route="settings" screen={useSettingsScreen} />;
+function SettingsRoute() {
+  const [pick, setPick] = useState<Pick>({ owner: OWNERS[0] ?? "", tier: "user" });
+  const useScreen = (s: Surface) => useSettingsScreen(s, pick, setPick);
+  return (
+    <WorkRoute
+      route="settings"
+      work={{
+        schema: settingsRouteState.schema,
+        restoreLabel: "Restore recorded Settings Work",
+        // The Work is the picked `Settings/<owner>.json` tier file's.
+        bind: () => (pick.owner ? { file: fileOf(pick) } : null),
+      }}
+      screen={useScreen}
+    />
+  );
 }
 
-function useSettingsScreen(s: WorkSurface<"settings">): WorkView {
+function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void): WorkView {
   const { page, patch, search, target, fixture } = s.place;
   const host = useSurfaceHost();
-  const section: "none" | SettingsSection | undefined =
-    page.section === "none"
-      ? "none"
-      : SETTINGS_SECTIONS.find((candidate) => candidate === page.section);
-  const { session } = page;
+  const cmd = useCommand();
+  const section =
+    page.section === "none" ? null : SETTINGS_SECTIONS.find((x) => x === page.section);
 
   const core = useRead<SettingsData>(loaded, {}, { target, fixture });
-
   const displayed = useDisplayedRead(core);
-  const timelineWorks = useMemo(
-    () =>
-      displayed.works.length
-        ? displayed.works
-        : Object.keys(settingOwners).map((owner) =>
-            bindFile({ home: "user", path: `Settings/${owner}.json` }),
-          ),
-    [displayed.works],
-  );
-
-  const machine = core.data?.machine as Machine | undefined;
+  const data = core.data?.machine as Machine | undefined;
   const reading: Reading<Machine> =
-    core.status === "ready" && machine
-      ? { state: "ready", observation: machine }
-      : machine
-        ? { state: "stale", reason: "disconnected", previous: machine }
+    core.status === "ready" && data
+      ? { state: "ready", observation: data }
+      : data
+        ? { state: "stale", reason: "disconnected", previous: data }
         : { state: "absent" };
+
+  const tier = core.data?.settings?.[pick.owner]?.find((entry) => entry.tier === pick.tier);
+  const saved: SavedFile | null = tier?.home
+    ? { text: JSON.stringify(tier.json ?? {}, null, 2), sha256: tier.sha256 }
+    : null;
+  const unread =
+    tier?.error ?? (saved ? null : (tier?.notFound ?? `No ${pick.tier} home was read`));
+  const stage = fileStage(s.work.doc, saved);
+  const staged = stage.staged.map((pointer) => ({
+    path: ["fields", pointer, "edit"],
+    value: null,
+  }));
+  const address = s.work.key && workKey(s.work.key);
+  const works = useMemo(() => OWNER_WORKS.filter((key) => workKey(key) !== address), [address]);
+
+  // ADR 0071 exception (Seam 3, `apply(file)`): the host has no command that lands a `settings`
+  // file's Work, so this verb lands the candidate's declared keys through `settings.tiers.write`
+  // (still `expectedSha256`-checked and `home_write`-recorded) and then clears the staged edits
+  // itself. Delete both steps when the host lands and retires a settings file's Work.
+  const save = async (): Promise<Outcome | null> => {
+    const json: unknown = JSON.parse(stage.text);
+    const changes = settingOwners[pick.owner]!.bindings.flatMap(({ home }) => {
+      const value = home.path.reduce<unknown>(
+        (at, key) => jsonObject.safeParse(at).data?.[key],
+        json,
+      );
+      const [first, ...rest] = home.path;
+      return value === undefined || first === undefined ? [] : [{ path: [first, ...rest], value }];
+    });
+    const [first, ...rest] = changes;
+    if (!first) return { kind: "advisory", text: "No declared setting is staged" };
+    const outcome = await cmd.run(writeSettingTier, target ?? { kind: "host" }, {
+      ...pick,
+      changes: [first, ...rest],
+      expectedSha256: stage.expectedSha256,
+    });
+    if (outcome.kind === "done") s.onWorkOutcome(await s.work.apply(staged, { label: "Saved" }));
+    return said(outcome);
+  };
 
   return {
     ...displayed,
-    works: timelineWorks,
-    status: {
-      says:
-        core.error ??
-        (core.status === "loading" && !core.data
-          ? "Loading Settings…"
-          : core.status === "loading"
-            ? "Refreshing Settings…"
-            : null),
-      blocked: Boolean(core.error),
-      detail: core.error,
-      readiness: core.error ? "blocked" : core.status === "loading" ? "pending" : "ready",
-    },
+    works,
+    status: s.statusOf(core, "Loading Settings…"),
+    verbs: [
+      <Button
+        key="save"
+        name="--pe.settings.save"
+        label={`Save ${pick.owner} settings at ${pick.tier}`}
+        refusal={
+          s.readOnly ?? unread ?? stage.error ?? (stage.staged.length ? null : "Nothing staged")
+        }
+        act={save}
+      />,
+    ],
     panes: (
       <Split
         id="settings-split"
@@ -94,8 +152,8 @@ function useSettingsScreen(s: WorkSurface<"settings">): WorkView {
                 reading={reading}
                 fixture={false}
                 shell={host.surface}
-                group={section === "none" ? null : section}
-                session={session || undefined}
+                group={section ?? null}
+                session={page.session || undefined}
                 onGroup={(next) => void patch({ section: next ?? "none" })}
               />
             </main>
@@ -117,189 +175,34 @@ function useSettingsScreen(s: WorkSurface<"settings">): WorkView {
                 search={search}
                 settingLock="Saved at its home. Change it in the file editor below"
               />
-              <SettingsJsonEditor read={core.data} target={target} onSaved={() => core.refresh()} />
+              <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
+                <select
+                  aria-label="Setting owner"
+                  value={pick.owner}
+                  onChange={(event) => setPick({ ...pick, owner: event.target.value })}
+                >
+                  {OWNERS.map((owner) => (
+                    <option key={owner}>{owner}</option>
+                  ))}
+                </select>
+                <Switcher
+                  label="Setting tier"
+                  value={pick.tier}
+                  options={TIERS.map((value) => ({ value, label: value }))}
+                  onChange={(next) => setPick({ ...pick, tier: next })}
+                />
+              </div>
+              <FileEditor
+                label={`${pick.owner} ${pick.tier} settings`}
+                work={s.work}
+                saved={saved}
+                refusal={s.readOnly ?? unread}
+                onOutcome={s.onWorkOutcome}
+              />
             </div>
           </Pane>
         }
       />
     ),
   };
-}
-
-type JsonDraft = {
-  readonly owner: string;
-  readonly tier: "user" | "firm" | "project";
-  readonly text: string;
-  readonly baseSha256: string | null;
-};
-
-/** CodeMirror 6 JSON editor over declared tiered setting homes, saving via `writeSettingTier` (`home_write`). */
-function SettingsJsonEditor({
-  read,
-  target,
-  onSaved,
-}: {
-  read: SettingsData | undefined;
-  target: import("@pe/host-contracts/agent").ExecutionTarget | null;
-  onSaved: () => void;
-}) {
-  const owners = useMemo(
-    () =>
-      Object.entries(settingOwners)
-        .filter(([, entry]) => entry.bindings.length > 0)
-        .map(([key]) => key),
-    [],
-  );
-  const [owner, setOwner] = useState<string>(() => owners[0] ?? "");
-  const [tier, setTier] = useState<"user" | "firm" | "project">("user");
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<JsonDraft | null>(null);
-  const [said, setSaid] = useState<Outcome | null>(null);
-  const cmd = useCommand();
-
-  if (!owners.length) return null;
-  const tiers = read?.settings?.[owner] ?? [];
-  const currentTier = tiers.find((entry) => entry.tier === tier);
-  const canonical = JSON.stringify(currentTier?.json ?? {}, null, 2);
-  const activeDraft = draft && draft.owner === owner && draft.tier === tier ? draft : null;
-  const value = activeDraft ? activeDraft.text : canonical;
-  const problems = problemsOf(value);
-  const no = (text: string) => setSaid({ kind: "refused", text });
-
-  const saveJson = async () => {
-    setSaid(null);
-    if (problems.length) return no(problems[0]?.message ?? "Fix JSON syntax errors before saving");
-    if (!currentTier?.home) return no(currentTier?.notFound ?? `No ${tier} home was read`);
-    const registry = Object.hasOwn(settingOwners, owner) ? settingOwners[owner] : undefined;
-    if (!registry) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(value);
-    } catch (error) {
-      return no(error instanceof Error ? error.message : String(error));
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      return no("Settings JSON must be an object");
-    const dest = target?.kind === "document" ? target : { kind: "host" as const };
-    const changes: { path: [string, ...string[]]; value: unknown }[] = [];
-    for (const binding of registry.bindings) {
-      const nextVal = binding.home.path.reduce<unknown>(
-        (acc, seg) =>
-          acc && typeof acc === "object" && Object.hasOwn(acc, seg)
-            ? (acc as Record<string, unknown>)[seg]
-            : undefined,
-        parsed,
-      );
-      if (nextVal === undefined) continue;
-      if (!registry.accepts(binding.home.path, nextVal, tier)) {
-        no(`${binding.name}: value not accepted at ${tier} tier`);
-        return;
-      }
-      const [first, ...rest] = binding.home.path;
-      if (first === undefined) continue;
-      changes.push({ path: [first, ...rest], value: nextVal });
-    }
-    const [first, ...rest] = changes;
-    if (!first) {
-      setSaid({ kind: "advisory", text: "No declared keys changed" });
-      return;
-    }
-    const outcome = await cmd.run(writeSettingTier, dest, {
-      owner,
-      tier,
-      changes: [first, ...rest],
-      expectedSha256: activeDraft ? activeDraft.baseSha256 : currentTier.sha256,
-    });
-    if (outcome.kind === "failed" || outcome.kind === "held") {
-      if (outcome.kind === "failed") setSaid({ kind: "error", text: outcome.error });
-      else no(outcome.notice);
-      return;
-    }
-    if (outcome.kind !== "done") return;
-    setDraft(null);
-    setSaid({
-      kind: "ok",
-      text: `Saved ${changes.length} setting${changes.length === 1 ? "" : "s"} at ${tier}`,
-    });
-    onSaved();
-  };
-
-  return (
-    <section
-      aria-label="Settings JSON editor"
-      className="flex flex-col gap-2 border-t border-line pt-2"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          kind="quiet"
-          pressed={open}
-          label={open ? "Hide JSON editor" : "Edit settings JSON"}
-          onPress={() => setOpen((was) => !was)}
-        >
-          {open ? "Hide JSON" : "JSON editor"}
-        </Button>
-        {open ? (
-          <>
-            <select
-              aria-label="Setting owner"
-              value={owner}
-              onChange={(event) => {
-                setOwner(event.target.value);
-                setDraft(null);
-                setSaid(null);
-              }}
-            >
-              {owners.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <Switcher
-              label="Setting tier"
-              value={tier}
-              options={(["user", "firm", "project"] as const).map((t) => ({ value: t, label: t }))}
-              onChange={(next) => {
-                setTier(next);
-                setDraft(null);
-                setSaid(null);
-              }}
-            />
-            <Button
-              kind="quiet"
-              label={`Save JSON to ${tier} home`}
-              busy={cmd.pending}
-              refusal={
-                !currentTier?.home
-                  ? (currentTier?.notFound ?? `No ${tier} home`)
-                  : problems.length
-                    ? problems[0]!.message
-                    : null
-              }
-              onPress={() => void saveJson()}
-            >
-              Save JSON
-            </Button>
-          </>
-        ) : null}
-      </div>
-      {open ? (
-        <>
-          <JsonEditor
-            value={value}
-            onChange={(next) => {
-              if (currentTier)
-                setDraft((prev) =>
-                  prev && prev.owner === owner && prev.tier === tier
-                    ? { ...prev, text: next }
-                    : { owner, tier, text: next, baseSha256: currentTier.sha256 },
-                );
-            }}
-            aria-label={`${owner} ${tier} settings JSON`}
-          />
-          {said ? <OutcomeLine {...said} /> : null}
-        </>
-      ) : null}
-    </section>
-  );
 }
