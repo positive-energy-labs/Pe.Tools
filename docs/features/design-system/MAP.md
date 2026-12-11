@@ -23,36 +23,31 @@
 ## Ordered deletable slices
 
 Wave: 0 w0-docs-adr-map
-Wave-Status: 0 ACTIVE
+Wave-Status: 0 CLOSED
 Estimate: w0-docs-adr-map 0.5h +240L +
 
 Wave: 1 w1-ui-base-onto-main w1-host-floor w1-dev-proxy-localhost
-Wave-Status: 1 PENDING
+Wave-Status: 1 ACTIVE
 Estimate: w1-ui-base-onto-main 2.0h -14000L -
 Estimate: w1-host-floor 1.5h -400L -
 Estimate: w1-dev-proxy-localhost 0.5h +45L +
 
 Wave: 2a w2a-scene-cache w2a-desk-middle-drop-hvac
-Wave-Status: 2a PENDING
 Estimate: w2a-scene-cache 1.0h -970L -
 Estimate: w2a-desk-middle-drop-hvac 1.5h -300L -
 
 Wave: 2b w2b-contracts-fold
-Wave-Status: 2b PENDING
 Estimate: w2b-contracts-fold 1.5h -350L -
 
 Wave: 3a w3a-ui-manifest-contract
-Wave-Status: 3a PENDING
 Estimate: w3a-ui-manifest-contract 0.5h +40L +
 
 Wave: 3b w3b-ui-sdk-tactile-controls w3b-ui-cleanroom-grid w3b-ui-guards-ungolf
-Wave-Status: 3b PENDING
 Estimate: w3b-ui-sdk-tactile-controls 3.0h +600L +
 Estimate: w3b-ui-cleanroom-grid 2.5h +450L +
 Estimate: w3b-ui-guards-ungolf 1.5h +150L +
 
 Wave: 4 w4-visual-regressions w4-design-system-swatch
-Wave-Status: 4 PENDING
 Estimate: w4-visual-regressions 1.5h +100L +
 Estimate: w4-design-system-swatch 2.0h +250L +
 
