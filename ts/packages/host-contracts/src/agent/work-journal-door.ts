@@ -19,7 +19,7 @@ type JournalCommandId = JournalCommandHandle["id"] & {
   readonly [journalCommandId]: true;
 };
 
-export interface WorkScope {
+export interface WorkJournalScope {
   readonly route: string;
   readonly fingerprint: RouteFingerprint;
   /** Work edge declared by this admitted route. submitWork writes by `key.route`; the owner fences. */
@@ -214,7 +214,7 @@ export interface WorkJournalDoor {
    * follows and no further state is emitted. Unsubscribe releases observation only,
    * never journal-owned commands.
    */
-  open(scope: WorkScope): Observation<WorkFeedState>;
+  open(scope: WorkJournalScope): Observation<WorkFeedState>;
   /** TARGET ownership boundary: kind: work verbs use submitWork. The Work store owns
    * revisioned patches and their acks; ActionJournal owns commands that reach Revit
    * and need consent. Work is always open to Pea. Routing Work keystrokes through
@@ -225,7 +225,7 @@ export interface WorkJournalDoor {
    * accepted(id) recovery path. A departed mount recovers acks by revision from
    * open()'s feed. The observation emits pending, then accepted or refused and ends. */
   submitWork(
-    scope: WorkScope,
+    scope: WorkJournalScope,
     write: WorkWrite,
     invocation: InvocationBasis,
   ): Observation<WorkWriteOutcome>;
@@ -239,7 +239,7 @@ export interface WorkJournalDoor {
    * for native barriers, Reject attribution, Timeline and reading invalidation (receipt.effects);
    * they never infer a receipt or a dirty set from command input. Unsubscribe releases
    * observation only, never journal-owned commands. failed is terminal. */
-  receipts(scope: WorkScope): Observation<ReceiptFeedState>;
+  receipts(scope: WorkJournalScope): Observation<ReceiptFeedState>;
   /** Semantic and native commands that reach Revit use submit; kind: work verbs
    * use submitWork, preserving the Work store's separate durable ownership. */
   submit(command: ActionAdmission): JournalSubmission;

@@ -133,7 +133,13 @@ function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) 
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
-function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false): void {
+function writeAtomic(
+  path: string,
+  bytes: Uint8Array | string,
+  exclusive = false,
+  /** Runs once the temp file holds every byte, before it publishes; a throw publishes nothing. */
+  staged?: () => void,
+): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
@@ -144,6 +150,7 @@ function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false
     } finally {
       closeSync(file);
     }
+    staged?.();
     for (let attempt = 0; ; attempt++) {
       try {
         if (!exclusive) return renameSync(temporary, path);
@@ -172,10 +179,17 @@ export function writeGenerated(file: GeneratedFile, bytes: Uint8Array | string):
  * `expectSha256: null` means the file must not exist. Before an overwrite the prior bytes go to
  * `<blobRoot>/sha256/<hash>` on this machine (rule 7, the safety net), and the receipt names them.
  */
+/** What a home write is about to publish: the caller records it before the file moves. */
+export type StagedHomeWrite = { readonly sha256: string; readonly priorSha256: string | null };
+
 function writeHomeFile(
   path: string,
   bytes: Uint8Array | string,
-  opts: { expectSha256: string | null; blobRoot: StatePath },
+  opts: {
+    expectSha256: string | null;
+    blobRoot: StatePath;
+    staged?: (write: StagedHomeWrite) => void;
+  },
 ): HomeWrite {
   const next = Buffer.from(bytes);
   const conflict = (actualSha256: string | null): HomeWrite => ({
@@ -195,6 +209,13 @@ function writeHomeFile(
       const actual = readOrNull(path);
       return conflict(actual && sha256Hex(actual));
     }
+    // With no temp file to hold, a new file is recorded once it exists; a failed record removes it.
+    try {
+      opts.staged?.({ sha256: sha256Hex(next), priorSha256: null });
+    } catch (error) {
+      removeFile(path);
+      throw error;
+    }
     return { ok: true, sha256: sha256Hex(next), priorSha256: null, priorBlob: null };
   }
   const prior = readOrNull(path);
@@ -205,8 +226,9 @@ function writeHomeFile(
   // machine can both pass the compare and the later rename wins; the loser's bytes are still in
   // the blob store. Ceiling: one machine, rare. A race across machines belongs to Drive, which
   // keeps both as revisions or a conflict copy. Take a lock file here if same-machine writers grow.
-  writeAtomic(path, next);
-  return { ok: true, sha256: sha256Hex(next), priorSha256, priorBlob };
+  const sha256 = sha256Hex(next);
+  writeAtomic(path, next, false, () => opts.staged?.({ sha256, priorSha256 }));
+  return { ok: true, sha256, priorSha256, priorBlob };
 }
 
 /**
@@ -502,9 +524,15 @@ export function writeHome<T>(
   file: StoredFile<T, "home">,
   bytes: Uint8Array | string,
   expectSha256: string | null,
+  /** Records the write after its bytes are staged and before they publish (ADR 0071 apply(file)). */
+  staged?: (write: StagedHomeWrite) => void,
 ): HomeWrite {
   StoredFile.assert(file, ["home"]);
-  return writeHomeFile(file.path, bytes, { expectSha256, blobRoot: file.machine.blobs });
+  return writeHomeFile(file.path, bytes, {
+    expectSha256,
+    blobRoot: file.machine.blobs,
+    ...(staged && { staged }),
+  });
 }
 
 const updating = new Set<StatePath>();

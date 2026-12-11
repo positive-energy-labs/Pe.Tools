@@ -1,5 +1,5 @@
 import type { NavigationReceipt, RouteFacing } from "@pe/host-contracts/agent";
-import { fileWorkRefusal, resolveFileHome } from "./tiered-settings.ts";
+import { fileWorkAdmission } from "./tiered-settings.ts";
 import {
   appRouteByKey,
   appRouteMount,
@@ -334,6 +334,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const receiptsNow: TimelineReceipts =
     options.timelineReceipts ??
     (() => timelineReceipts(options.journal ?? telemetryOf(options).journal));
+  /** The open models, which resolve a `project:<id>` file home and a document's project root. */
+  const openDocuments = async () =>
+    z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []);
 
   const runWorkWrite =
     <T>(
@@ -347,7 +350,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
       const callerRefusal = workCallerRefusal(caller, url.pathname);
       if (callerRefusal) return callerRefusal;
-      const scope = await workKey(url, route, "write");
+      const scope = await workKey(url, route, "write", openDocuments);
       if (scope instanceof Response) return scope;
       try {
         return json(await run({ scope, route, by: workAuthorOf(caller), caller }, body));
@@ -859,7 +862,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "work.get": async ({ params, url, invocation }) => {
       const route = params.route!;
-      const scope = await workKey(url, route, "read");
+      const scope = await workKey(url, route, "read", openDocuments);
       if (scope instanceof Response) return scope;
       try {
         // Read before the Work: a commit between the two reads is then a fact after `seq`, which
@@ -890,9 +893,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }),
 
     "work.history": runWorkWrite(({ by, caller }, write) =>
-      hostTimeline(work, receiptsNow, async () =>
-        z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
-      ).step(write, caller, by),
+      hostTimeline(work, receiptsNow, openDocuments).step(write, caller, by),
     ),
   };
 
@@ -969,12 +970,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
 /**
  * A request names document Work with `?target=<DocumentKey>` or a file's Work with
  * `?file=<home>/<path>`; there is no other binding. A file binds only when its home resolves and
- * its path names the file with the casing it has on disk (`fileWorkRefusal`).
+ * its path names the file with the casing it has on disk (`fileWorkAdmission`).
  */
 async function workKey(
   url: URL,
   route: string,
   shape: "read" | "write",
+  documents: () => Promise<readonly DocumentRow[]>,
 ): Promise<WorkKey | Response> {
   const invalid = (error: string, status = 400) =>
     json(shape === "read" ? { error } : { ok: false, kind: "error", error, hint: error }, status);
@@ -990,7 +992,7 @@ async function workKey(
     const key = parseWorkKey(`file:${file}`);
     if (!key || key.binding !== "file" || key.route !== route)
       return invalid(`Expected a ${route} file address <home>/<path>`);
-    const refusal = fileWorkRefusal(key.file, await resolveFileHome(key.file.home));
+    const refusal = await fileWorkAdmission(key.file, await documents());
     return refusal ? invalid(refusal, 409) : key;
   }
   const parsed = documentKeySchema.safeParse(target);

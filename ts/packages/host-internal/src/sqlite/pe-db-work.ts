@@ -77,7 +77,6 @@ export function writeSubject(
     readonly kind: string;
     readonly scopeKey: string;
     readonly value: unknown;
-    readonly sink?: "work" | "home-file";
     readonly now: number;
   },
 ): void {
@@ -95,7 +94,8 @@ export function writeSubject(
   const set = {
     revision: revisionOf(doc),
     history: hasHistory ? 1 : 0,
-    sink: input.sink ?? "work",
+    // A file Work (`file:<home>/<path>`) lands in a home file; every other Work in its document.
+    sink: input.scopeKey.startsWith("file:") ? ("home-file" as const) : ("work" as const),
     docJson,
     updatedMs: input.now,
   };

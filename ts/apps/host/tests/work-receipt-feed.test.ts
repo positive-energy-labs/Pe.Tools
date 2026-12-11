@@ -16,7 +16,7 @@ const row = (id: string, state = "succeeded", revision = 1): Receipt =>
         state,
         ...(state === "succeeded" ? { result: {} } : {}),
         input: {},
-        target: { kind: "host" },
+        target: { kind: "document", key: "test" },
         caller: { kind: "human", via: "local" },
         basis: null,
         steps: [],
@@ -44,12 +44,10 @@ test("subscribe before snapshot, bound terminals by count/bytes, retain every no
     ),
   };
   const values: ReceiptFeedState[] = [];
-  const release = observeWorkReceipts(
-    journal,
-    { key, target: null },
-    (value) => values.push(value),
-    { maxCount: 1, maxBytes: 2 },
-  );
+  const release = observeWorkReceipts(journal, { key }, (value) => values.push(value), {
+    maxCount: 1,
+    maxBytes: 2,
+  });
   deliver(row("running", "running"));
   deliver(row("unknown", "unknown"));
   ready([row("old"), row("second", "running")]);
@@ -85,9 +83,9 @@ test("two observers share cursor order and only last release detaches the host a
   };
   const a: ReceiptFeedState[] = [],
     b: ReceiptFeedState[] = [];
-  const releaseA = observeWorkReceipts(journal, { key, target: null }, (value) => a.push(value));
+  const releaseA = observeWorkReceipts(journal, { key }, (value) => a.push(value));
   await Promise.resolve();
-  const releaseB = observeWorkReceipts(journal, { key, target: null }, (value) => b.push(value));
+  const releaseB = observeWorkReceipts(journal, { key }, (value) => b.push(value));
   deliver(row("one", "succeeded", 2));
   expect(a.at(-1)).toEqual(b.at(-1));
   expect(journal.subscribe).toHaveBeenCalledOnce();
@@ -126,9 +124,7 @@ test("scope membership is target OR consumed Work, including a refused basis", a
     ],
   };
   const values: ReceiptFeedState[] = [];
-  const release = observeWorkReceipts(journal, { key, target: null }, (value) =>
-    values.push(value),
-  );
+  const release = observeWorkReceipts(journal, { key }, (value) => values.push(value));
   await Promise.resolve();
   const ready = values.at(-1);
   if (ready?.kind !== "ready") throw Error("missing acquisition");
@@ -146,15 +142,15 @@ test("a failed acquisition retires its feed and later subscribers reacquire", as
       .mockResolvedValue([]),
   };
   const first: ReceiptFeedState[] = [];
-  const releaseFirst = observeWorkReceipts(journal, { key, target: null }, (v) => first.push(v));
+  const releaseFirst = observeWorkReceipts(journal, { key }, (v) => first.push(v));
   await Promise.resolve();
   expect(first.at(-1)).toMatchObject({ kind: "failed" });
   const second: ReceiptFeedState[] = [];
-  const releaseSecond = observeWorkReceipts(journal, { key, target: null }, (v) => second.push(v));
+  const releaseSecond = observeWorkReceipts(journal, { key }, (v) => second.push(v));
   releaseFirst();
   await Promise.resolve();
   expect(second.at(-1)).toMatchObject({ kind: "ready" });
-  const releaseThird = observeWorkReceipts(journal, { key, target: null }, () => {});
+  const releaseThird = observeWorkReceipts(journal, { key }, () => {});
   expect(journal.read).toHaveBeenCalledTimes(2);
   expect(journal.subscribe).toHaveBeenCalledTimes(2);
   releaseSecond();
@@ -187,7 +183,7 @@ test("byte trimming counts UTF-8, array overhead and replacement sizes exactly",
     releases.push(
       observeWorkReceipts(
         journal,
-        { key, target: null },
+        { key },
         (v) => {
           latest = v;
         },
@@ -216,12 +212,10 @@ test("byte trimming counts UTF-8, array overhead and replacement sizes exactly",
     receipts: { from: 3, through: 6, rows: [{ id: "c\u00e9" }, { id: "d\u00e9" }] },
   });
   const belowBoundary: ReceiptFeedState[] = [];
-  const releaseBelow = observeWorkReceipts(
-    { ...journal },
-    { key, target: null },
-    (v) => belowBoundary.push(v),
-    { maxCount: 100, maxBytes: maxBytes - 1 },
-  );
+  const releaseBelow = observeWorkReceipts({ ...journal }, { key }, (v) => belowBoundary.push(v), {
+    maxCount: 100,
+    maxBytes: maxBytes - 1,
+  });
   await Promise.resolve();
   expect(belowBoundary.at(-1)).toMatchObject({
     kind: "ready",
@@ -273,7 +267,7 @@ test("T1: completed over-budget Plan and Apply stay in a recreated ready as boun
         subscribe: (_query, listener) => ((deliver = listener), () => {}),
         read: async () => durable,
       },
-      { key, target: { kind: "session", session: "s" } } as never,
+      { key },
       (value) => values.push(value),
       { maxCount: 256, maxBytes },
     );

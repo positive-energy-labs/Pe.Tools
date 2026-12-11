@@ -31,7 +31,8 @@ import { productPodsRootPath } from "./product-paths.ts";
 import { activateImportedPackage, reconcilePackageChanges } from "./package-lifecycle.ts";
 import { sha256Hex as sha256, validatePageHtml, writeArtifact } from "./page-artifacts.ts";
 import { StepFailure } from "@pe/host-internal/command-executor";
-import { rollbackHomeMembers, podMemberKind, type HomeMemberUndo } from "./settings.ts";
+import { rollbackHomeMembers, type HomeMemberUndo } from "./settings.ts";
+import { homeFileKind } from "./home-apply.ts";
 
 export const archiveExportKind = homeKind({
   schema: z.unknown(),
@@ -426,7 +427,7 @@ export async function installArchive(
       for (let parent = dirname(target); parent !== directory; parent = dirname(parent))
         directories.add(parent);
       // A write may throw after creating bytes. Undo still uses only our intended hash.
-      const file = podMemberKind.in(
+      const file = homeFileKind.in(
         stateTree(dirname((options.machine ?? hostState()).state)).home({
           root: dirname(podsRoot),
           tier: "user",

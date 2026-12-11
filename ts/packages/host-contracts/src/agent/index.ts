@@ -28,7 +28,7 @@ export * from "./recording-points.ts";
 export * from "./route-types.ts";
 export { commandCatalogAxes } from "./command-axes.ts";
 export { threadListFields } from "./routes/shared.ts";
-export type { WorkJournalDoor, WorkScope } from "./work-journal-door.ts";
+export type { WorkJournalDoor, WorkJournalScope } from "./work-journal-door.ts";
 export { bare } from "./route-field.ts";
 export { workFeedFailureMessage } from "./work-journal-door.ts";
 export type { WorkFeedFailure } from "./work-journal-door.ts";

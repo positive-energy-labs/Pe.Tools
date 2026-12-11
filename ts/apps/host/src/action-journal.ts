@@ -7,7 +7,11 @@ import type {
   CommandExecutor,
   RecordedOutcome,
 } from "@pe/host-internal/command-executor";
-import { claimRejected, type CommandEnvironment } from "./command-executor.ts";
+import {
+  claimRejected,
+  type CommandEnvironment,
+  type CommandResources,
+} from "./command-executor.ts";
 import {
   CommandRejected,
   StepFailure,
@@ -16,6 +20,7 @@ import {
   refused,
 } from "@pe/host-internal/command-executor";
 import { recordRead, writeAct } from "./read-fences.ts";
+import { fileWorkAdmission } from "./tiered-settings.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
@@ -781,12 +786,18 @@ const RETAIN_RECEIPTS = 10_000;
  * Every document Work selection is fenced by the current SDK document key. A file's Work belongs to
  * no document; its route (Pods or Settings) follows from its home, so no other command binds it.
  */
-function admitWorkTarget(
+async function admitWorkTarget(
   target: ExecutionTarget,
   observed: string | null | void,
   { key }: WorkHandle,
+  admitFile: CommandResources["admitFile"],
 ) {
-  if (target.kind !== "document" || key.binding === "file") return;
+  if (key.binding === "file") {
+    const refusal = await (admitFile ?? ((file) => fileWorkAdmission(file, [])))(key.file);
+    if (refusal) throw refused(refusal, "work.target");
+    return;
+  }
+  if (target.kind !== "document") return;
   if (key.target !== documentKeySchema.safeParse(observed).data)
     throw refused("Work belongs to another document", "work.target");
 }
@@ -1476,7 +1487,12 @@ export class ActionJournal implements ReceiptReader {
       selectWork: async (spec, handle, select) => {
         if (handle.key.route !== spec.route)
           throw refused("Work belongs to another tool", "work.route");
-        admitWorkTarget(admission.target, located.documentKey, handle);
+        await admitWorkTarget(
+          admission.target,
+          located.documentKey,
+          handle,
+          this.environment?.admitFile,
+        );
         const identity = workKey(handle.key);
         let original = context.consumed.find(
           (value) => value.kind === "work" && workKey(value.probe.handle.key) === identity,
@@ -1841,7 +1857,13 @@ export class ActionJournal implements ReceiptReader {
         const { work, readWorks } = admission.input;
         for (const held of [work, ...Object.values(readWorks ?? {})]) {
           const handle = workHandleSchema.safeParse(held);
-          if (handle.success) admitWorkTarget(admission.target, located.documentKey, handle.data);
+          if (handle.success)
+            await admitWorkTarget(
+              admission.target,
+              located.documentKey,
+              handle.data,
+              this.environment?.admitFile,
+            );
         }
       }
       row = { ...row, input: structuredClone(admission.input) };
