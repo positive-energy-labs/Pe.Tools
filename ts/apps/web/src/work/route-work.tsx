@@ -90,14 +90,17 @@ export function useRouteWork<TSchema extends z.ZodType<Record<string, unknown>>>
 
   const work = useWork(nav.workBinding, { route, schema });
   const watchWorks = useMemo(
-    () => (peerRoute ? [work.key, bindWork(peerRoute, nav.documentKey)] : [work.key]),
+    () =>
+      work.key?.binding === "document"
+        ? [work.key, ...(peerRoute ? [bindWork(peerRoute, work.key.target)] : [])]
+        : [],
     [work.key, peerRoute, nav.documentKey],
   );
   const readOnly = nav.recorded ? "Recorded snapshot is read-only" : null;
   const writeRefusal = readOnly ?? (nav.target ? null : "Open a Revit project document");
 
   const timeline = useWorkTimeline({
-    works: [work.key],
+    works: watchWorks,
     document: nav.documentKey,
     route,
     work,

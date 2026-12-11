@@ -5,7 +5,7 @@ import { documentActTargetSchema } from "./document-key.ts";
 import {
   podMemberSchema,
   podMemberSourceSchema,
-  settingsRouteState,
+  podsRouteState,
   type PodMember,
 } from "./settings.ts";
 
@@ -69,10 +69,13 @@ export function derivePodsApplyInput<T extends { member?: PodMember }>(
   key: string,
   schema: z.ZodType<T>,
 ): T & { member: PodMember } {
-  const doc = settingsRouteState.schema.parse(work);
+  const doc = podsRouteState.schema.parse(work);
   const staged = doc.writeIntent[key]?.edit?.value;
   const parsed = schema.parse(staged ?? {});
-  const member = parsed.member ?? doc.basis?.member;
+  const file = doc.basis?.file;
+  const member =
+    parsed.member ??
+    (file?.home.startsWith("pod:") ? { pod: file.home.slice(4), path: file.path } : undefined);
   if (!member)
     throw Error(
       `No ${key} member is chosen: open saved bytes or stage writeIntent["${key}"].edit first.`,

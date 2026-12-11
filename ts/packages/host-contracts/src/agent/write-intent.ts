@@ -63,7 +63,6 @@ export interface WorkIntentBinding {
   /** The Work owner, or `ANY_ROUTE` for a door every route shares (the sheet pair): the handle names the route. */
   route: string;
   key: string;
-  workspace: boolean;
   derive(work: unknown): unknown;
 }
 /** A write door bound to no one owner: its input takes any route's Work handle (ADR 0035 rule 3, the sheet pair). */
@@ -83,7 +82,6 @@ export interface WriteBoundaryBinding extends WorkIntentBinding {
 }
 
 interface WorkIntentOptions {
-  workspace?: boolean;
   derive?: (work: unknown) => unknown;
 }
 
@@ -173,7 +171,7 @@ function bindIntent(
         throw Error(`No ${key} is staged: stage writeIntent["${key}"].edit first.`);
       return definition.input.parse(staged ?? {});
     });
-  return { route, key, workspace: options.workspace ?? false, derive };
+  return { route, key, derive };
 }
 
 /**

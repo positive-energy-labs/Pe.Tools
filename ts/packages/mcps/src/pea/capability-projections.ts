@@ -6,7 +6,7 @@ import {
   nativePrincipals,
   routeAddress,
   routeFacingSchema,
-  settingsRouteState,
+  routeNeeds,
   viewRoutes,
   ROUTE_DIRECTORY,
   agentFields,
@@ -203,7 +203,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
 
 function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const scopeHint = "Read the current Work before editing it with its revision.";
-  const needs = spec.route === settingsRouteState.route ? "nothing" : "document";
+  const needs = routeNeeds(spec);
   const read: Capability = {
     key: `route:${spec.route}`,
     kind: "route-doc",

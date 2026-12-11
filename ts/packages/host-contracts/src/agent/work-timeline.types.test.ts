@@ -1,4 +1,6 @@
 import { expect, it } from "vite-plus/test";
+import type { DocumentKey } from "./document-key.ts";
+import { bindWork } from "./route-state.ts";
 import {
   workStepRequestSchema,
   type TimelineRow,
@@ -6,7 +8,7 @@ import {
   type WorkTimeline,
 } from "./work-timeline.ts";
 
-const work = { binding: "host", route: "pipes", target: null } as const;
+const work = bindWork("pipes", "C:/pipes.rvt" as DocumentKey);
 
 /** Never executed. tsc fails this file if either refusal starts to compile. */
 export function timelineTypeRefusals(): void {

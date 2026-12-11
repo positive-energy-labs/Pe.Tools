@@ -1,3 +1,5 @@
+import { bindWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
@@ -104,7 +106,7 @@ test("direct handles select targets and bind Work from the same command declarat
     expect(commandTarget(key, {})).toEqual({ kind: "host" });
   const ref = fixtureDocumentKey("s/o");
   const work = {
-    key: { binding: "host", route: "parameter-links", target: null },
+    key: bindWork("parameter-links", documentKeySchema.parse("test")),
     revision: 9,
   } as const;
   const bound = hostActions["parameter-links.read"].work.bind({ evaluate: false }, work);

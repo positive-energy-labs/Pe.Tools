@@ -1,7 +1,11 @@
 import { authorSchema } from "@pe/host-contracts/agent";
 import { workActorOf } from "../control.ts";
+import { z } from "zod";
+import { settingOwners } from "@pe/mcps/product-contracts";
 import {
   actionStatusSchema,
+  isFileWorkRoute,
+  siblingWork,
   refuse,
   workTimelineArgsSchema,
   workTimelineSchema,
@@ -56,8 +60,12 @@ export function registerTimelineSource(source: TimelineSource): () => void {
 const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
   const bound = works.find((key) => key.binding === "document");
   const members = works.filter((key) => key.route !== FINDINGS_OWNER);
-  return bound ? [...members, { ...bound, route: FINDINGS_OWNER }] : members;
+  return bound ? [...members, siblingWork(bound, FINDINGS_OWNER)] : members;
 };
+/** Every document Work route this host registers: the Works a document head's Timeline reads. */
+const documentRoutes = new Set<string>();
+const headMembers = (document: WorkKey, routes: Iterable<string>): WorkKey[] =>
+  [...routes].flatMap((route) => (isFileWorkRoute(route) ? [] : [siblingWork(document, route)]));
 
 // ponytail: one scan of every action receipt per Timeline read or step; an index by consumed Work
 // (the action journal's phase 5 C) replaces it when the journal is large enough to feel.
@@ -74,9 +82,15 @@ export function hostTimeline(
   source: Pick<ActionJournal, "read"> | TimelineReceipts,
   documents: () => Promise<readonly DocumentRow[]> = async () => [],
 ) {
+  for (const { route } of workspace.list()) if (!isFileWorkRoute(route)) documentRoutes.add(route);
   const membersOf = (works: readonly WorkKey[], document?: WorkKey) =>
     timelineMembers(
-      document ? workspace.list().map(({ route }) => ({ ...document, route })) : works,
+      document
+        ? headMembers(
+            document,
+            workspace.list().map(({ route }) => route),
+          )
+        : works,
     );
   /** The action journal, or the reader a host with no journal of its own supplies. */
   const receiptsNow: TimelineReceipts =
@@ -134,21 +148,36 @@ export function hostTimeline(
 
 const timelineInput = workTimelineArgsSchema.extend({ by: authorSchema });
 /**
- * Tracked input: it moves with its Works, its document's receipts, and `shell` (every action
- * receipt and home setting write). A document head's other Works are not named by its args
- * (Wave 2 owes that dep); `reads/invalidations.ts` still moves it on any Work write.
+ * What a Timeline read consumes (Seam 2): its Works, or every Work at its document head with that
+ * document's receipts; each file Work's file; every declared setting owner's tier files, which the
+ * home-write source reads (`tiered-settings.ts` `undoRefusal`); and `shell` (every action receipt).
  */
+export const workTimelineDeps = (
+  { works, document }: Pick<z.output<typeof timelineInput>, "works" | "document">,
+  routes: Iterable<string> = documentRoutes,
+) => {
+  const members = timelineMembers(
+    document?.binding === "document" ? headMembers(document, routes) : works,
+  );
+  return [
+    feedDep.shell,
+    ...members.map((work) => feedDep.work(workKey(work))),
+    ...members.flatMap((work) =>
+      work.binding === "file" ? [feedDep.file(work.file.home, work.file.path)] : [],
+    ),
+    ...(document?.binding === "document"
+      ? [feedDep.document(document.target), feedDep.receipts(document.target)]
+      : []),
+    ...Object.keys(settingOwners).flatMap((owner) =>
+      (["user", "firm", "project"] as const).map((tier) => feedDep.settings(tier, owner)),
+    ),
+  ];
+};
 export const workTimelineInput = leaf(
   "work-timeline",
   timelineInput,
   workTimelineSchema,
-  ({ works, document }) => [
-    feedDep.shell,
-    ...works.map((work) => feedDep.work(workKey(work))),
-    ...(document?.binding === "document"
-      ? [feedDep.work(workKey(document)), feedDep.receipts(document.target)]
-      : []),
-  ],
+  (args) => workTimelineDeps(args),
   false,
 );
 /**

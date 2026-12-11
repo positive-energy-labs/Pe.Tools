@@ -2,7 +2,8 @@ import { fixtureDocumentKey } from "../../tests/agent/document-fixture.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { catalogWorks, CatalogWorkRefused, mergeParameterProfile } from "./catalog-work.ts";
 import type { ParameterLinkProfile } from "./parameter-links.ts";
-import { bindWork, canonicalWorkKey, workKey } from "./route-state.ts";
+import { bindWork, workKey } from "./route-state.ts";
+import { workHandle } from "./command.ts";
 
 describe("Work identity", () => {
   it("preserves the SDK key's exact bytes", () => {
@@ -10,7 +11,7 @@ describe("Work identity", () => {
     const different = bindWork("pipes", fixtureDocumentKey("project:file:c:/jobs/A.rvt"));
     expect(workKey(saved)).not.toBe(workKey(different));
     const request = { ...saved, kind: "work", admission: { routeKey: "pipes" } };
-    expect(canonicalWorkKey(request)).toEqual(saved);
+    expect(workHandle(request, 0).key).toEqual(saved);
   });
 });
 

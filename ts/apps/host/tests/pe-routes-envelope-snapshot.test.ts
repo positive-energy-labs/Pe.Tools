@@ -198,8 +198,10 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
         body: {
           error: {
             code: "route.refused",
-            message: "Expected a document key",
-            details: { error: "Expected a document key" },
+            message: "Provide exactly one of ?target=<document key> or ?file=<home>/<path>",
+            details: {
+              error: "Provide exactly one of ?target=<document key> or ?file=<home>/<path>",
+            },
           },
         },
       });
@@ -393,7 +395,7 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
       });
 
       // Unknown work route
-      const unknownWork = await snap(await app.send("/pe/route-state/nonexistent"));
+      const unknownWork = await snap(await app.send("/pe/route-state/nonexistent?target=x"));
       expect(unknownWork).toEqual({
         status: 404,
         contentType: "application/json",
@@ -804,12 +806,12 @@ describe("pe-routes /pe/* refusal & error envelope contract snapshot", () => {
     const identityWeb = HttpRouter.toWebHandler(identityLayer);
     try {
       // 1. work.get receives single-decoded params and pre-parsed input via router match
-      const workRes = await send("/pe/route-state/a%25b?work=w1");
+      const workRes = await send("/pe/route-state/a%25b?target=w1");
       expect(workRes.status).toBe(404);
       expect(seen.at(-1)).toMatchObject({
         id: "work.get",
         params: { route: "a%b" },
-        input: { params: { route: "a%b" }, query: { work: "w1" }, body: undefined },
+        input: { params: { route: "a%b" }, query: { target: "w1" }, body: undefined },
       });
       expect(seen.at(-1)?.route.path).toBe("/pe/route-state/:route");
 

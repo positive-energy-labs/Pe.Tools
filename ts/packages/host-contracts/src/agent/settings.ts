@@ -3,8 +3,8 @@
  * the member hash; settings.observe adopts host-read bytes through a trusted contract.
  */
 import { z } from "zod";
-import { contributionKey, packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
-import { type FileAddress, type RouteStateSpec } from "./route-state.ts";
+import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
+import { fileAddressSchema, type FileAddress, type RouteStateSpec } from "./route-state.ts";
 import { draftCellSchema } from "./draft.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 
@@ -59,9 +59,6 @@ export const podMemberFile = (member: PodMember): FileAddress => ({
   home: `pod:${member.pod}`,
   path: member.path,
 });
-/** The Work key of an authored member: derived from its address, never stored beside it. */
-export const memberWork = (member: PodMember): string =>
-  contributionKey({ kind: "member", packageId: member.pod, path: member.path });
 
 export const settingsValidationIssueSchema = z.looseObject({
   message: z.string(),
@@ -93,30 +90,37 @@ export type SettingsSnapshot = z.infer<typeof settingsSnapshotSchema>;
 
 /* ── The document ──────────────────────────────────────────────────────────── */
 
+/** The saved bytes a file Work's edits stage over, and the file they were read from. */
 export const settingsBasisSchema = z.object({
-  member: podMemberSchema,
+  file: fileAddressSchema,
   rawContent: z.string(),
   sha256: z.string().min(1),
 });
 export type SettingsBasis = z.infer<typeof settingsBasisSchema>;
-const settingsRouteDocumentSchema = z.object({
-  basis: settingsBasisSchema
-    .nullable()
-    .default(null)
-    .meta({ title: "member read", internal: true }),
+const fileWorkDocumentSchema = z.object({
+  basis: settingsBasisSchema.nullable().default(null).meta({ title: "file read", internal: true }),
   fields: z.record(z.string(), settingsFieldStateSchema).default({}),
   writeIntent: writeIntentSchema.default({}),
 });
-export type SettingsRouteDocument = z.infer<typeof settingsRouteDocumentSchema>;
+export type FileWorkDocument = z.infer<typeof fileWorkDocumentSchema>;
 
-export const settingsRouteState = {
+/** One pod member's staged edits. */
+export const podsRouteState = {
   route: "pods",
-  /** A member's Work is its file, open document or not; Pea keys doc-free rules on this, not the route name. */
   scopeKind: "file",
   title: "Pods",
   description: "Review, validate, and save proposed changes to one pod member.",
-  schema: settingsRouteDocumentSchema,
-} satisfies RouteStateSpec<typeof settingsRouteDocumentSchema>;
+  schema: fileWorkDocumentSchema,
+} satisfies RouteStateSpec<typeof fileWorkDocumentSchema>;
+
+/** One `Settings/<owner>.json` tier file's staged edits (user, firm or project home). */
+export const settingsRouteState = {
+  route: "settings",
+  scopeKind: "file",
+  title: "Settings",
+  description: "Review and save staged changes to one settings file at its saved home.",
+  schema: fileWorkDocumentSchema,
+} satisfies RouteStateSpec<typeof fileWorkDocumentSchema>;
 
 /** Decode an RFC 6901 JSON Pointer field key into property segments. */
 export function settingsFieldSegments(pointer: string): string[] {
@@ -230,37 +234,3 @@ export function settingsCandidate(
 }
 
 /** An authored projection, never a fresh disk observation. Invalid raw content remains visible. */
-export function settingsWorkSnapshot(
-  work: SettingsRouteDocument,
-  staged = false,
-): SettingsSnapshot | null {
-  if (!work.basis) return null;
-  let rawContent = work.basis.rawContent;
-  try {
-    if (staged) rawContent = settingsCandidate(rawContent, work.fields);
-    JSON.parse(rawContent.replace(/^\uFEFF/, ""));
-    return {
-      ...work.basis,
-      rawContent,
-      composedContent: rawContent,
-      validation: { isValid: true, issues: [] },
-    };
-  } catch (error) {
-    return {
-      ...work.basis,
-      rawContent,
-      composedContent: null,
-      validation: {
-        isValid: false,
-        issues: [
-          {
-            code: "JsonParseError",
-            message: error instanceof Error ? error.message : String(error),
-            path: "$",
-            severity: "error",
-          },
-        ],
-      },
-    };
-  }
-}

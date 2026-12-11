@@ -4,6 +4,7 @@ import {
   projectSettingsHomeId,
   readSettingTiers,
   readTier,
+  tierHome,
 } from "@pe/host-internal/settings-files";
 import { settingOwners } from "@pe/mcps/product-contracts";
 /**
@@ -12,12 +13,20 @@ import { settingOwners } from "@pe/mcps/product-contracts";
  * with the home it came from, so a sheet can say which tier served a value. A write goes through
  * the one home write door (`writeHome`: compare-and-swap, prior bytes kept) and records a home-write receipt.
  */
-import { existsSync, readFileSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, relative, resolve, sep } from "node:path";
-import type { Caller, HomeWriteRow, SettingTier } from "@pe/host-contracts/agent";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import type {
+  Caller,
+  FileAddress,
+  FileHome,
+  HomeWriteRow,
+  SettingTier,
+} from "@pe/host-contracts/agent";
 import { homeWriteRowSchema } from "@pe/host-contracts/agent";
+import { Effect } from "effect";
 import { z } from "zod";
+import { podFolder } from "./settings.ts";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
@@ -197,7 +206,44 @@ registerTimelineSource({
   },
 });
 
-/** A tier's home for the target model: its folder and its name, or why there is none. */
+/**
+ * The folder a file address is relative to, or null when it does not resolve here. A project home
+ * resolves only from an open model's pointer, which a bare address does not carry, so it refuses
+ * at bind (ADR 0071 Seam 3) until a project id maps to a resolved home.
+ */
+export async function resolveFileHome(home: FileHome): Promise<string | null> {
+  if (home === "user" || home === "firm") return tierHome(home, null).home;
+  if (home.startsWith("pod:")) return Effect.runPromise(podFolder(home.slice(4))).catch(() => null);
+  return null;
+}
+
+/**
+ * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment of its path
+ * must match a directory entry exactly: NTFS folds case, so `Fans.json` and `fans.json` would
+ * otherwise mint two Works for one file. A segment that does not exist yet binds as spelled.
+ */
+export function fileWorkRefusal(file: FileAddress, root: string | null): string | null {
+  if (root === null) return `The ${file.home} home does not resolve here; no Work was bound.`;
+  let folder = root;
+  for (const segment of file.path.split("/")) {
+    let names: string[];
+    try {
+      names = readdirSync(folder);
+    } catch {
+      return null;
+    }
+    if (names.includes(segment)) {
+      folder = join(folder, segment);
+      continue;
+    }
+    const actual = names.find((name) => name.toUpperCase() === segment.toUpperCase());
+    return actual
+      ? `${file.path} names "${actual}" on disk as "${segment}"; bind it with the casing it has there.`
+      : null;
+  }
+  return null;
+}
+
 /** Watch the concrete user/project files consumed by this read owner, including absent files. */
 export function watchSettingTiers(changed: (tier: SettingTier, owner: string) => void) {
   const watching = new Map<string, () => void>();

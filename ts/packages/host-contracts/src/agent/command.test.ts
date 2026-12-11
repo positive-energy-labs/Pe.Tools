@@ -4,12 +4,13 @@ import { builtinTools as tools } from "./semantic-actions.ts";
 import { consumedSchema, type Command, type Consumed, type WorkHandle } from "./command.ts";
 import { retainedConsumedSchema } from "./receipt-evidence.ts";
 import { bindWork } from "./route-state.ts";
+import { fixtureDocumentKey } from "../../tests/agent/document-fixture.ts";
 import { familyApplyResultSchema, type FamilyApplyResult } from "./family-actions.ts";
 
 describe("portable tool consumers", () => {
   it("lets the host choose sealed preview hashes and rejects competing apply intent", () => {
     const input = tools.families.commands["families.apply"].input;
-    const work = { key: bindWork("families", null, "reviewed"), revision: 1 };
+    const work = { key: bindWork("families", fixtureDocumentKey("reviewed")), revision: 1 };
     expect(input.parse({ work })).toEqual({ work });
     // The mode is the entry, never a flag: the write input refuses previewOnly outright.
     expect(input.safeParse({ work, previewOnly: true }).success).toBe(false);
@@ -63,7 +64,10 @@ describe("portable tool consumers", () => {
     expectTypeOf<
       Exclude<z.output<typeof apply.input>["work"], undefined>
     >().toEqualTypeOf<WorkHandle>();
-    const handle: WorkHandle = { key: bindWork("families", null, "reviewed"), revision: 13 };
+    const handle: WorkHandle = {
+      key: bindWork("families", fixtureDocumentKey("reviewed")),
+      revision: 13,
+    };
     expect(apply.work.bind({}, handle)).toEqual({ work: handle });
   });
 });

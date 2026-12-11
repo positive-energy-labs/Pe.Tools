@@ -1,3 +1,5 @@
+import { siblingWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
@@ -9,17 +11,17 @@ import { RouteWorkspace } from "@pe/runtime";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
 
 test("publication members are deduplicated Work leaves, including absent Work, never unread Works", async () => {
-  const ducts = bindWork("duct-systems", null, "one"),
-    fans = { ...ducts, route: "fans" },
-    rooms = { ...ducts, route: "rooms" },
-    schedules = { ...ducts, route: "schedules" };
+  const ducts = bindWork("duct-systems", documentKeySchema.parse("one")),
+    fans = siblingWork(ducts, "fans"),
+    rooms = siblingWork(ducts, "rooms"),
+    schedules = siblingWork(ducts, "schedules");
   const schema = z.object({ n: z.number() });
   const definition = read("membership-proof", {
     input: workKeySchema,
     output: z.literal(true),
     async run(ctx, scope) {
       await ctx.read(workRead("duct-systems", schema), scope);
-      await ctx.read(workRead("fans", schema), { ...scope, route: "fans" });
+      await ctx.read(workRead("fans", schema), siblingWork(scope, "fans"));
       await ctx.read(workInput, { owner: "duct-systems", scope });
       // The input port dispatches by name, including an equivalent leaf from a bundled read.
       await ctx.read(leaf(workInput.name, workInput.input, workInput.output, workInput.dep), {
@@ -58,6 +60,7 @@ test("document Timeline reaches registered Works at that document without route 
     registrations: ["fans", "schedules"].map((route) => ({
       spec: {
         route,
+        scopeKind: "document" as const,
         title: route,
         description: "Document membership",
         schema: z.object({ n: z.number().default(0) }),
@@ -76,8 +79,8 @@ test("document Timeline reaches registered Works at that document without route 
   });
   const document = bindWork("chat", fixtureDocumentKey("proof/a"));
   if (document.binding !== "document") throw Error("Expected the unsaved document fixture");
-  const fans = { ...document, route: "fans" },
-    schedules = { ...document, route: "schedules" };
+  const fans = siblingWork(document, "fans"),
+    schedules = siblingWork(document, "schedules");
   const other = bindWork("fans", fixtureDocumentKey("proof/b"));
   for (const key of [fans, schedules, other]) {
     await workspace.view(key, key.route);

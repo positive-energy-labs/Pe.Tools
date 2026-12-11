@@ -2,7 +2,10 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   WORK_TIMELINE_READ,
+  bindFile,
   bindWork,
+  workQuery,
+  type FileAddress,
   refusalText,
   workKey,
   workTimelineSchema,
@@ -16,8 +19,8 @@ import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed-client";
 import { feedSnapshot } from "./feed-snapshot";
 
-/** Where a tool's Work lives: an open document, a named workspace Work, or (null) the host itself. */
-export type WorkBinding = { readonly target: DocumentKey } | { readonly work: string } | null;
+/** Where a tool's Work lives: an open document, or one home file. Null opens no Work. */
+export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
 /** The part of a tool this hook reads: the route that owns the Work and the schema of its document. */
 export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
   readonly route: string;
@@ -68,7 +71,7 @@ function openWork<TSchema extends z.ZodType>(
   const address = workKey(key);
   const input = {
     params: { route: key.route },
-    query: key.work !== undefined ? { work: key.work } : key.target ? { target: key.target } : {},
+    query: workQuery(key),
   };
   const snapshot = feedSnapshot<Held<Doc>>({
     feed,
@@ -165,6 +168,21 @@ function openWork<TSchema extends z.ZodType>(
   };
 }
 
+const closedOutcome = async () =>
+  ({ ok: false, stale: false, error: "No Work is open: pick a document or a file" }) as const;
+/** No binding opens no Work: nothing loads, and every write refuses. */
+const closedSnapshot = { value: undefined, error: null, loading: false } as const;
+const closedWork = {
+  key: null,
+  get: () => closedSnapshot,
+  subscribe: () => () => {},
+  start: () => {},
+  apply: closedOutcome,
+  restore: closedOutcome,
+  undo: closedOutcome,
+  redo: closedOutcome,
+} as const;
+
 /**
  * A tool's Work at a binding (ADR 0067, Contract 3): the host's snapshot `{ doc, revision, seq }`,
  * kept current by the tab's feed and read again after a gap. `apply` sends `expectedRevision`, and
@@ -175,11 +193,17 @@ export function useWork<TSchema extends z.ZodType>(
   tool: WorkTool<TSchema>,
   ports: WorkPorts = { feed, client: peClient },
 ) {
-  const target = binding && "target" in binding ? binding.target : null;
-  const named = binding && "work" in binding ? binding.work : undefined;
+  const key =
+    binding === null
+      ? null
+      : "target" in binding
+        ? bindWork(tool.route, binding.target)
+        : bindFile(binding.file);
+  const address = key && workKey(key);
   const work = useMemo(
-    () => openWork(bindWork(tool.route, target, named), tool.schema, ports),
-    [tool.route, tool.schema, target, named, ports.feed, ports.client],
+    () => (key ? openWork(key, tool.schema, ports) : closedWork),
+    // `address` is the key's identity; `key` itself is rebuilt each render.
+    [address, tool.schema, ports.feed, ports.client],
   );
   useEffect(() => work.start(), [work]);
   const { value, error, loading } = useSyncExternalStore(work.subscribe, work.get);

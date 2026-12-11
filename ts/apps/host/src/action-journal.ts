@@ -279,7 +279,6 @@ import {
   type Command,
   type ExecutionTarget,
   type WorkHandle,
-  workBinding,
   workHandleSchema,
   workKey,
   cellPatches,
@@ -778,16 +777,17 @@ const unsettled = (row: ActionReceipt) => {
 /** Telemetry facts kept by pruning; command identities and outcomes never expire. */
 const RETAIN_RECEIPTS = 10_000;
 
-/** Every Work selection is fenced by the current SDK document key. */
+/**
+ * Every document Work selection is fenced by the current SDK document key. A file's Work belongs to
+ * no document; its route (Pods or Settings) follows from its home, so no other command binds it.
+ */
 function admitWorkTarget(
   target: ExecutionTarget,
   observed: string | null | void,
   { key }: WorkHandle,
-  workspace?: boolean,
 ) {
-  if (target.kind !== "document") return;
-  if (workspace === undefined && key.binding !== "document") return;
-  if (!workBinding(key).admits(documentKeySchema.safeParse(observed).data ?? null, workspace))
+  if (target.kind !== "document" || key.binding === "file") return;
+  if (key.target !== documentKeySchema.safeParse(observed).data)
     throw refused("Work belongs to another document", "work.target");
 }
 
@@ -1839,21 +1839,9 @@ export class ActionJournal implements ReceiptReader {
         located.documentKey =
           (await this.environment?.target?.(admission.target, definition.needs)) ?? null;
         const { work, readWorks } = admission.input;
-        // A Work command declares whether its Work may be a workspace's (`workIntent.workspace`).
-        const intent = "workIntent" in definition ? definition.workIntent : undefined;
-        const ruled =
-          typeof intent === "object" && intent !== null
-            ? "workspace" in intent && intent.workspace === true
-            : undefined;
         for (const held of [work, ...Object.values(readWorks ?? {})]) {
           const handle = workHandleSchema.safeParse(held);
-          if (handle.success)
-            admitWorkTarget(
-              admission.target,
-              located.documentKey,
-              handle.data,
-              held === work ? ruled : undefined,
-            );
+          if (handle.success) admitWorkTarget(admission.target, located.documentKey, handle.data);
         }
       }
       row = { ...row, input: structuredClone(admission.input) };

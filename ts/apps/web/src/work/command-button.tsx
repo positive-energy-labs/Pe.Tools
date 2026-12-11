@@ -29,7 +29,7 @@ export function ReviewedCommandButton(p: {
   readonly command: CommandRef;
   readonly label: string;
   readonly target: ExecutionTarget | null;
-  readonly work: { readonly key: WorkKey; readonly revision?: number };
+  readonly work: { readonly key: WorkKey | null; readonly revision?: number };
   readonly refusal?: string | null;
   readonly prepare?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
   readonly present?: (preview: z.infer<typeof writePreviewSchema>) => {
@@ -45,13 +45,14 @@ export function ReviewedCommandButton(p: {
       label={p.label}
       refusal={
         p.refusal ??
-        (!p.target
+        (!p.target || !p.work.key
           ? "Choose a document first"
           : p.work.revision === undefined
             ? "Reading Work…"
             : null)
       }
       plan={async () => {
+        if (!p.work.key) return { kind: "advisory", text: "Choose a document first" };
         const work = { key: p.work.key, revision: p.work.revision };
         const planned = await cmd.plan(p.command, p.target!, { work, ...(await p.prepare?.()) });
         if (planned.kind !== "done")

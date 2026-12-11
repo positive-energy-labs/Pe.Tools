@@ -1,3 +1,6 @@
+import { siblingWork } from "@pe/host-contracts/agent";
+import { bindWork } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -266,7 +269,7 @@ test("pe_do admits native and semantic commands with exact Work intent and no ac
     expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
   }
   const work = {
-    key: { binding: "workspace", route: "takeoffs", target: null, work: "reviewed" },
+    key: bindWork("takeoffs", documentKeySchema.parse("C:/Models/A.rvt")),
     revision: 13,
   };
   const partitionId = randomUUID();
@@ -544,27 +547,17 @@ import { runCapability } from "../src/shared/admission.ts";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { workHandle } from "@pe/host-contracts/agent";
-test.each(["draft", "saved", "workspace", "host"] as const)(
+test.each(["draft", "saved"] as const)(
   "Duct Systems preview reads exact %s Work with or without a Fans write scope",
   async (binding) => {
     for (const scoped of [false, true]) {
       const posts: unknown[] = [];
-      const key =
-        binding === "saved"
-          ? {
-              route: "duct-systems",
-              binding: "document",
-              target: fixtureDocumentKey("project:file:c:/models/a.rvt"),
-            }
-          : binding === "draft"
-            ? {
-                route: "duct-systems",
-                binding: "document",
-                target: fixtureDocumentKey("project:unsaved:ducts-draft"),
-              }
-            : binding === "workspace"
-              ? { route: "duct-systems", binding, target: null, work: "draft" }
-              : { route: "duct-systems", binding, target: null };
+      const key = bindWork(
+        "duct-systems",
+        fixtureDocumentKey(
+          binding === "saved" ? "project:file:c:/models/a.rvt" : "project:unsaved:ducts-draft",
+        ),
+      );
       const work = { key, revision: 3 };
       vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
@@ -572,19 +565,13 @@ test.each(["draft", "saved", "workspace", "host"] as const)(
           url.pathname === "/pe/route-state/duct-systems" ||
           url.pathname === "/pe/route-state/fans"
         ) {
-          const expected =
-            binding === "saved" || binding === "draft"
-              ? { target: key.target }
-              : binding === "workspace"
-                ? { work: "draft" }
-                : {};
-          expect(Object.fromEntries(url.searchParams)).toEqual(expected);
+          expect(Object.fromEntries(url.searchParams)).toEqual({ target: key.target });
           // The fan walk lives in fans Work at the same document key (the host derive reads it there).
           return Response.json(
             url.pathname.endsWith("/fans")
               ? {
                   revision: 5,
-                  handle: workHandle({ ...key, route: "fans" } as never, 5),
+                  handle: workHandle(siblingWork(key, "fans"), 5),
                   doc: fansDocumentSchema.parse(
                     scoped
                       ? {
@@ -638,7 +625,7 @@ test("a fans handle runs the losses preflight: it reads both Works at its docume
     seen.push(new URL(input instanceof Request ? input.url : String(input)).pathname);
     return new Response("unavailable", { status: 503 });
   });
-  const work = { key: { route: "fans", binding: "host", target: null }, revision: 1 };
+  const work = { key: bindWork("fans", documentKeySchema.parse("test")), revision: 1 };
   await expect(
     runCapability(
       "sheet.plan",
@@ -661,7 +648,7 @@ test("an unregistered sheet route submits through the generic path without produ
       return Response.json(receipt(JSON.parse(String(init.body))));
     throw Error(`Unexpected ${path}`);
   });
-  const work = { key: { route: "pod.other", binding: "host", target: null }, revision: 1 };
+  const work = { key: bindWork("pod.other", documentKeySchema.parse("test")), revision: 1 };
   expect(
     await runCapability(
       "sheet.plan",

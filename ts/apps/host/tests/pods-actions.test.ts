@@ -8,8 +8,9 @@ import {
   SCHEDULE_PROFILE_SCHEMA,
   scheduleApplyResultSchema,
   scheduleCaptureResultSchema,
-  memberWork,
-  settingsRouteState,
+  bindFile,
+  podMemberFile,
+  podsRouteState,
   type ActionReceipt,
   type PodMember,
 } from "@pe/host-contracts/agent";
@@ -195,8 +196,8 @@ function podsHost(
   ref: PodMember,
   stage: Record<string, unknown> = {},
 ) {
-  const doc = settingsRouteState.schema.parse({
-    basis: { member: ref, rawContent: "{}", sha256: sha },
+  const doc = podsRouteState.schema.parse({
+    basis: { file: podMemberFile(ref), rawContent: "{}", sha256: sha },
     writeIntent: Object.fromEntries(
       Object.entries(stage).map(([key, value]) => [key, { edit: { by: "human", value } }]),
     ),
@@ -216,7 +217,7 @@ function podsHost(
     () => Effect.fail(Error("unused")),
   );
   const work = {
-    key: { route: "pods", target: null, work: memberWork(ref), binding: "workspace" },
+    key: bindFile(podMemberFile(ref)),
     revision: 3,
   };
   const target = { kind: "document" as const, key: docKey, fence, session: "S1" };

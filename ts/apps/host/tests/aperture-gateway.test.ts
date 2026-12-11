@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { bindWork } from "@pe/host-contracts/agent";
 import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
@@ -612,7 +613,7 @@ function settingsTimeline() {
 test("P46 fallback: Save -> Clear -> generic Settings Undo is unavailable/refused and leaves aperture file and T3 in sync", async () => {
   const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
   unbind = bindT3ProviderInstances(t3);
-  const works = [bindWork("settings", null)];
+  const works = [bindWork("settings", documentKeySchema.parse("test"))];
   const timeline = settingsTimeline();
 
   // Save provisions both Aperture lanes and writes the user gateway file.
@@ -664,7 +665,7 @@ test("P46 fallback: Save -> Clear -> generic Settings Undo is unavailable/refuse
 });
 
 test("P46 fallback: generic Settings Undo for another setting (toolbar) still works unchanged", async () => {
-  const works = [bindWork("settings", null)];
+  const works = [bindWork("settings", documentKeySchema.parse("test"))];
   const timeline = settingsTimeline();
   const initial = readTier("user", "toolbar", null);
   const first = writeSettingTier(

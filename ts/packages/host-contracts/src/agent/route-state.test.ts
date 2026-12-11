@@ -1,28 +1,27 @@
 import { expect, test } from "vite-plus/test";
 import type { DocumentKey } from "./document-key.ts";
 import {
+  bindFile,
+  bindWork,
   fileAddressSchema,
   parseWorkKey,
   routeNeeds,
-  routeScopeKind,
   workKey,
-  workScopeSchema,
+  workKeySchema,
   type FileAddress,
-  type WorkRef,
+  type WorkKey,
 } from "./route-state.ts";
-import { podMemberFile, settingsRouteState } from "./settings.ts";
+import { podMemberFile, podsRouteState, settingsRouteState } from "./settings.ts";
 import { cell, product } from "./product.ts";
 
 const doc = "C:/Projects/Tower A.rvt" as DocumentKey;
-const file = (home: FileAddress["home"], path: string): WorkRef => ({
-  scope: { kind: "file", file: { home, path } },
-});
+const file = (home: FileAddress["home"], path: string): WorkKey => bindFile({ home, path });
 
 test("every file home kind and a document round-trip through workKey and parseWorkKey", () => {
-  const refs: WorkRef[] = [
-    { route: "fans", scope: { kind: "document", document: doc } },
+  const refs: WorkKey[] = [
+    bindWork("fans", doc),
     // A document key is opaque: it may itself hold the separator.
-    { route: "fans", scope: { kind: "document", document: "x/document:y" as DocumentKey } },
+    bindWork("fans", "x/document:y" as DocumentKey),
     file("user", "settings/fans.json"),
     file("firm", "standards/ducts.json"),
     file("project:tower-a_2", "schedules/rooms.json"),
@@ -37,17 +36,22 @@ test("every file home kind and a document round-trip through workKey and parseWo
   expect(workKey(refs[5]!)).toBe("file:pod:mech-pack/members/fan-defaults.json");
 });
 
-test("document Work keeps the spelling legacy document Work stores under", () => {
-  expect(workKey({ route: "fans", scope: { kind: "document", document: doc } })).toBe(
-    workKey({ binding: "document", route: "fans", target: doc }),
-  );
+test("document Work keeps the spelling document Work stores under", () => {
+  expect(workKey(bindWork("fans", doc))).toBe(`fans/document:${doc}`);
 });
 
-test("a file is one Work whatever route opened it", () => {
-  const ref = file("pod:mech-pack", "a.json");
-  // The file arm has no route to disagree about; a stray one is refused, not ignored.
-  expect(() => workKey({ ...ref, route: "pods" } as unknown as WorkRef)).toThrow();
-  expect(parseWorkKey(workKey(ref))).not.toHaveProperty("route");
+test("a file is one Work whatever surface opened it: its route follows from its home", () => {
+  expect(bindFile({ home: "pod:mech-pack", path: "a.json" }).route).toBe("pods");
+  for (const home of ["user", "firm", "project:tower"] as const)
+    expect(bindFile({ home, path: "Settings/fans.json" }).route).toBe("settings");
+  // A route that disagrees with the home is refused, not ignored.
+  expect(
+    workKeySchema.safeParse({
+      binding: "file",
+      route: "settings",
+      file: { home: "pod:mech-pack", path: "a.json" },
+    }).success,
+  ).toBe(false);
 });
 
 test("parseWorkKey refuses keys it did not mint", () => {
@@ -97,18 +101,25 @@ test("a project id is as coarse as an NTFS folder: lowercase, never ending in a 
     expect(ok(id), id).toBe(false);
 });
 
-test("WorkScope has no host or named-workspace arm", () => {
-  expect(workScopeSchema.safeParse({ kind: "document", document: doc }).success).toBe(true);
-  expect(workScopeSchema.safeParse({ kind: "host" }).success).toBe(false);
-  expect(workScopeSchema.safeParse({ kind: "workspace", work: "w" }).success).toBe(false);
-  expect(workScopeSchema.safeParse({ kind: "document", document: null }).success).toBe(false);
+test("Work has no host or named-workspace binding", () => {
+  expect(workKeySchema.safeParse(bindWork("fans", doc)).success).toBe(true);
+  expect(workKeySchema.safeParse({ binding: "host", route: "fans", target: null }).success).toBe(
+    false,
+  );
+  expect(
+    workKeySchema.safeParse({ binding: "workspace", route: "fans", target: null, work: "w" })
+      .success,
+  ).toBe(false);
+  expect(
+    workKeySchema.safeParse({ binding: "document", route: "fans", target: null }).success,
+  ).toBe(false);
 });
 
 test("a route names its scope kind, so doc-free rules no longer key on the route name", () => {
-  expect(settingsRouteState.scopeKind).toBe("file");
-  expect(routeNeeds(settingsRouteState)).toBe("nothing");
-  expect(routeScopeKind({})).toBe("document");
-  expect(routeNeeds({})).toBe("document");
+  for (const spec of [podsRouteState, settingsRouteState]) {
+    expect(spec.scopeKind).toBe("file");
+    expect(routeNeeds(spec)).toBe("nothing");
+  }
   expect(routeNeeds({ scopeKind: "document" })).toBe("document");
   const declared = product({
     id: "probe",
@@ -127,7 +138,5 @@ test("a route names its scope kind, so doc-free rules no longer key on the route
 test("a pod member is a pod-home file", () => {
   const address = podMemberFile({ pod: "mech-pack", path: "members/fan.json" });
   expect(address).toEqual({ home: "pod:mech-pack", path: "members/fan.json" });
-  expect(workKey({ scope: { kind: "file", file: address } })).toBe(
-    "file:pod:mech-pack/members/fan.json",
-  );
+  expect(workKey(bindFile(address))).toBe("file:pod:mech-pack/members/fan.json");
 });

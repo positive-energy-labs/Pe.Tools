@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { memoryLanding } from "../src/route-workspace.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -14,13 +15,14 @@ import { mergeTimeline, projectWorks } from "../src/work-timeline.ts";
 
 /** Two Works in one Place, as Fans edits both its own Work and Ducts'. */
 function place() {
-  const ducts = bindWork("ducts-proof", null, "one"),
-    fans = bindWork("fans-proof", null, "one");
+  const ducts = bindWork("ducts-proof", documentKeySchema.parse("one")),
+    fans = bindWork("fans-proof", documentKeySchema.parse("one"));
   const saved = new Map<string, unknown>();
   const host = new RouteWorkspace({
     registrations: [ducts, fans].map((key) => ({
       spec: {
         route: key.route,
+        scopeKind: "document",
         title: key.route,
         description: "Proof",
         schema: z.object({ a: z.number().default(0), b: z.number().default(0) }),

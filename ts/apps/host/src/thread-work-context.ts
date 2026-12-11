@@ -17,6 +17,7 @@ import {
   documentKeySchema,
   type DocumentKey,
   workKey,
+  parseWorkKey,
   workKeySchema,
   type Address,
 } from "@pe/host-contracts/agent";
@@ -79,9 +80,10 @@ export function rememberPlace(
       name: titleOf?.(place.document),
     }));
   }
-  const held = place.fields.workspaceId;
-  const workspace = place.work ?? (typeof held === "string" ? held : undefined);
-  const key = bindWork(route, document?.key ?? null, workspace);
+  // A Place links a file's Work by its key, or its document's Work; a Schedule is document Work.
+  const named = place.work ? parseWorkKey(place.work) : null;
+  const key = named?.binding === "file" ? named : document ? bindWork(route, document.key) : null;
+  if (!key) return context;
   const id = workKey(key);
   const documentId = document?.id ?? null;
   const previous = context.works.filter(

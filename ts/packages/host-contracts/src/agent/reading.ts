@@ -136,10 +136,6 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
       kind: z.literal("work"),
       admission: workAdmissionSchema.optional(),
     }),
-    workKeySchema.options[2].extend({
-      kind: z.literal("work"),
-      admission: workAdmissionSchema.optional(),
-    }),
   ]),
   /**
    * One Work's accepted writes, in acceptance order: each `event` frame is one host-stamped

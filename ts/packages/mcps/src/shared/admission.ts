@@ -9,6 +9,7 @@ import {
   instancesReading,
   workKeySchema,
   workHandleSchema,
+  workQuery,
   documentKeySchema,
   type WorkHandle,
   type ActionControlKey,
@@ -279,12 +280,7 @@ export async function runCapability(
     const read = async (key: WorkHandle["key"]) => {
       const response = await createPeClient(context.hostBaseUrl, fetch).response("work.get", {
         params: { route: key.route },
-        query:
-          key.binding === "document"
-            ? { target: key.target }
-            : key.binding === "workspace"
-              ? { work: key.work }
-              : {},
+        query: workQuery(key),
       });
       if (!response.ok)
         throw Error(`Read route:${key.route} Work before preview (${response.status})`);

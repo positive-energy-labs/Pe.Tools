@@ -1,3 +1,4 @@
+import { bindWork, documentKeySchema } from "@pe/host-contracts/agent";
 import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -131,7 +132,7 @@ test("pre-admission loss survives a client reload and resends exact bytes despit
   });
   let api = await client();
   const work = {
-    key: { binding: "workspace" as const, route: "families", target: null, work: "draft" },
+    key: bindWork("families", documentKeySchema.parse("draft")),
     revision: 13,
   };
   const first = await api.runSemanticAction(
