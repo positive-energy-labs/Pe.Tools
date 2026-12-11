@@ -777,3 +777,124 @@ test.each([false, true])(
     }
   },
 );
+
+test("single-owner door boundaries pin isAppNavigation, localhost redirect/refusal, and devHostProxy key matching", async () => {
+  const navHeaders = {
+    host: "localhost:8123",
+    accept: "text/html",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+  };
+
+  for (const url of [
+    "/ops",
+    "/ops?filter=read",
+    "/family",
+    "/family/123",
+    "/families",
+    "/schedules",
+    "/schedules/123",
+  ])
+    expect(isAppNavigation({ method: "GET", url, headers: navHeaders }), url).toBe(true);
+
+  for (const url of [
+    "/api",
+    "/api/health",
+    "/admin",
+    "/admin/shutdown",
+    "/actions",
+    "/actions/recover",
+    "/actions/foo",
+    "/family/readings",
+    "/family/readings?a=1",
+    "/families/readings",
+    "/families/readings?a=1",
+    "/schedules/readings",
+    "/schedules/readings?a=1",
+  ])
+    expect(isAppNavigation({ method: "GET", url, headers: navHeaders }), url).toBe(false);
+
+  const [pattern] = Object.keys(devHostProxy("http://127.0.0.1:5180"));
+  const proxyRe = new RegExp(pattern!);
+
+  for (const url of [
+    "/actions",
+    "/actions?x=1",
+    "/actions/recover",
+    "/actions/resume",
+    "/actions/cancel",
+    "/actions/recover?x=1",
+    "/ops",
+    "/ops?filter=read",
+    "/ops/123",
+    "/family/readings",
+    "/family/readings?a=1",
+    "/families/readings",
+    "/families/readings?a=1",
+    "/schedules/readings",
+    "/schedules/readings?a=1",
+  ])
+    expect(proxyRe.test(url), `proxy should match ${url}`).toBe(true);
+
+  for (const url of [
+    "/api",
+    "/api/health",
+    "/admin",
+    "/admin/shutdown",
+    "/actions/foo",
+    "/actions/recover/extra",
+    "/family",
+    "/family/123",
+    "/families",
+    "/families/123",
+    "/schedules",
+    "/schedules/123",
+    "/family/readings/extra",
+    "/families/readings/extra",
+    "/schedules/readings/extra",
+  ])
+    expect(proxyRe.test(url), `proxy must not match ${url}`).toBe(false);
+
+  const use = vi.fn();
+  const plugin = checkoutIngress();
+  if (typeof plugin.configureServer !== "function") throw Error("missing ingress");
+  await plugin.configureServer.call({} as never, { middlewares: { use } } as never);
+  const middleware = use.mock.calls[0]![0];
+
+  const run = async (url: string) => {
+    const headers = new Map<string, string>();
+    const response = {
+      statusCode: 200,
+      setHeader: vi.fn((k: string, v: string) => headers.set(k.toLowerCase(), v)),
+      end: vi.fn(),
+    };
+    const next = vi.fn();
+    await middleware(
+      { method: "GET", url, headers: navHeaders, socket: { localPort: 8123 } },
+      response,
+      next,
+    );
+    return { statusCode: response.statusCode, location: headers.get("location"), next };
+  };
+
+  for (const url of ["/ops", "/family", "/families", "/schedules"]) {
+    const res = await run(url);
+    expect(res.statusCode, `localhost 307 for ${url}`).toBe(307);
+    expect(res.location, `localhost location for ${url}`).toBe(`http://127.0.0.1:8123${url}`);
+    expect(res.next, `next not called for ${url}`).not.toHaveBeenCalled();
+  }
+
+  for (const url of [
+    "/api",
+    "/admin",
+    "/actions/foo",
+    "/family/readings",
+    "/families/readings",
+    "/schedules/readings",
+  ]) {
+    const res = await run(url);
+    expect(res.statusCode, `localhost 403 for ${url}`).toBe(403);
+    expect(res.location, `no redirect location for ${url}`).toBeUndefined();
+    expect(res.next, `next not called for ${url}`).not.toHaveBeenCalled();
+  }
+});

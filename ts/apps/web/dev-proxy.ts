@@ -91,11 +91,64 @@ export function checkoutServiceName(): string {
   return serviceName;
 }
 
-const API_ONLY_DOCUMENT_EXCLUSIONS = new Set([
-  "/family/readings",
-  "/families/readings",
-  "/schedules/readings",
-]);
+const API_ONLY_PREFIX_DOORS = [
+  "call",
+  "events",
+  "feed",
+  "schemas",
+  "host",
+  "pe",
+  "mcp",
+  "demo",
+  "captures",
+  "pages",
+] as const;
+
+/** Dual document + JSON API prefix doors: app navigation enters Vite, API calls hit the host. */
+const DUAL_PREFIX_DOORS = ["ops"] as const;
+
+/**
+ * Non-app prefix doors excluded from SPA navigation and intercepted in borrowed mode,
+ * but not broadly proxied by Vite (only exact `/actions` subpaths below are proxied).
+ */
+const NON_APP_EXTRA_PREFIX_DOORS = ["api", "admin", "actions"] as const;
+
+const PROXY_ACTION_SUBPATHS = ["recover", "resume", "cancel"] as const;
+
+/** API-only reading doors under document-owned route prefixes (`/family`, `/families`, `/schedules`). */
+const API_ONLY_READING_DOORS = [
+  "family/readings",
+  "families/readings",
+  "schedules/readings",
+] as const;
+
+const READING_DOOR_ROOT_PREFIXES = ["family", "families", "schedules"] as const;
+
+const prefixDoorPattern = (doors: readonly string[]) => `^/(?:${doors.join("|")})(?:/|\\?|$)`;
+
+const exactDoorPattern = (doors: readonly string[]) => `^/(?:${doors.join("|")})(?:\\?|$)`;
+
+const NON_APP_NAVIGATION_DOOR_RE = new RegExp(
+  [
+    prefixDoorPattern([...API_ONLY_PREFIX_DOORS, ...NON_APP_EXTRA_PREFIX_DOORS]),
+    exactDoorPattern(API_ONLY_READING_DOORS),
+  ].join("|"),
+);
+
+const BORROWED_HOST_DOOR_RE = new RegExp(
+  prefixDoorPattern([
+    ...API_ONLY_PREFIX_DOORS,
+    ...DUAL_PREFIX_DOORS,
+    ...NON_APP_EXTRA_PREFIX_DOORS,
+    ...READING_DOOR_ROOT_PREFIXES,
+  ]),
+);
+
+const DEV_HOST_PROXY_PATTERN = [
+  prefixDoorPattern([...API_ONLY_PREFIX_DOORS, ...DUAL_PREFIX_DOORS]),
+  `^/actions(?:/(?:${PROXY_ACTION_SUBPATHS.join("|")}))?(?:\\?|$)`,
+  exactDoorPattern(API_ONLY_READING_DOORS),
+].join("|");
 
 function hasValidCheckoutMarker(
   req: Pick<IncomingMessage, "headers" | "url">,
@@ -147,7 +200,6 @@ function localhostRedirectLocation(
     return undefined;
   if (!hasValidCheckoutMarker(req, localhostAuthority)) return undefined;
   const parsed = new URL(req.url ?? "/", `http://127.0.0.1:${localPort}`);
-  if (API_ONLY_DOCUMENT_EXCLUSIONS.has(parsed.pathname)) return undefined;
   return `http://127.0.0.1:${localPort}${parsed.pathname}${parsed.search}`;
 }
 
@@ -170,9 +222,7 @@ export function isAppNavigation(req: Pick<IncomingMessage, "method" | "headers" 
   return (
     req.method === "GET" &&
     (req.headers["sec-fetch-mode"] === "navigate" || req.headers.accept?.includes("text/html")) &&
-    !/^\/(?:call|events|feed|schemas|host|pe|mcp|demo|captures|pages|api|admin|actions)(?:\/|\?|$)/.test(
-      req.url ?? "",
-    )
+    !NON_APP_NAVIGATION_DOOR_RE.test(req.url ?? "")
   );
 }
 
@@ -197,13 +247,7 @@ async function checkoutMiddleware(
   const readOnly = readHostCheckout() !== undefined;
   const navigation = isAppNavigation(req);
   // This middleware owns every host door in borrowed mode, before Vite's general proxy.
-  if (
-    readOnly &&
-    !navigation &&
-    /^\/(?:call|events|feed|ops|schemas|host|pe|mcp|demo|captures|pages|api|admin|actions|family|families|schedules)(?:\/|\?|$)/.test(
-      req.url ?? "",
-    )
-  ) {
+  if (readOnly && !navigation && BORROWED_HOST_DOOR_RE.test(req.url ?? "")) {
     try {
       let body: string | undefined;
       if (
@@ -336,63 +380,62 @@ async function checkoutMiddleware(
 export function devHostProxy(target: string): Record<string, ProxyOptions> {
   const serviceName = checkoutServiceName();
   return {
-    "^/(?:call|events|feed|ops|schemas|host|pe|mcp|demo|captures|pages)(?:/|\\?|$)|^/actions(?:/(?:recover|resume|cancel))?(?:\\?|$)|^/(?:family/readings|families/readings|schedules/readings)(?:\\?|$)":
-      {
-        target,
-        changeOrigin: true,
-        ws: true,
-        // A native read has no response deadline; the downstream reader owns its lifetime.
-        timeout: 0,
-        proxyTimeout: 0,
-        configure(proxy) {
-          // Bind each request, not a prior health probe: the port can change owners between them.
-          proxy.on("proxyReq", (outgoing, _req, response) => {
+    [DEV_HOST_PROXY_PATTERN]: {
+      target,
+      changeOrigin: true,
+      ws: true,
+      // A native read has no response deadline; the downstream reader owns its lifetime.
+      timeout: 0,
+      proxyTimeout: 0,
+      configure(proxy) {
+        // Bind each request, not a prior health probe: the port can change owners between them.
+        proxy.on("proxyReq", (outgoing, _req, response) => {
+          outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
+          // A completed POST body is not a departed reader. Watch the response socket.
+          response.once("close", () => {
+            if (!response.writableFinished) outgoing.destroy();
+          });
+        });
+        proxy.on("proxyReqWs", (outgoing, req, socket) => {
+          if (!readHostCheckout() && isCheckoutRequest(req)) {
             outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
-            // A completed POST body is not a departed reader. Watch the response socket.
-            response.once("close", () => {
-              if (!response.writableFinished) outgoing.destroy();
-            });
-          });
-          proxy.on("proxyReqWs", (outgoing, req, socket) => {
-            if (!readHostCheckout() && isCheckoutRequest(req)) {
-              outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
-              return;
-            }
-            outgoing.destroy();
-            socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-          });
-        },
-        // /ops is both a document and a JSON API. Sending document navigation
-        // to the backend would redirect back here forever.
-        bypass(req, res) {
-          if (isAppNavigation(req)) return req.url;
-          // A Page navigation and its <script>/<link>/<img> loads cannot carry a header. The host
-          // writes its own marker into the pe.js it serves, so every door a Page calls is marked.
-          if (
-            (req.method === "GET" || req.method === "HEAD") &&
-            /^\/pages(?:\/|\?|$)/.test(req.url ?? "") &&
-            ["document", "iframe", "script", "style", "image", "font"].includes(
-              String(req.headers["sec-fetch-dest"]),
-            )
-          )
             return;
-          // A Page's CORS preflight cannot carry the marker either; it grants nothing, and the
-          // request it clears still needs the marker here.
-          if (req.method === "OPTIONS" && req.headers["access-control-request-method"]) return;
-          if (
-            (req.headers.origin || req.headers["sec-fetch-site"]) &&
-            !req.headers[HOST_RUNTIME_SERVICE_HEADER] &&
-            !new URL(req.url ?? "/", target).searchParams.has(HOST_RUNTIME_SERVICE_QUERY)
-          ) {
-            if (res) {
-              res.statusCode = 403;
-              res.end(
-                "This browser page has no checkout runtime owner. Reload from the checkout frontend.",
-              );
-            } else req.socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-            return false;
           }
-        },
+          outgoing.destroy();
+          socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        });
       },
+      // /ops is both a document and a JSON API. Sending document navigation
+      // to the backend would redirect back here forever.
+      bypass(req, res) {
+        if (isAppNavigation(req)) return req.url;
+        // A Page navigation and its <script>/<link>/<img> loads cannot carry a header. The host
+        // writes its own marker into the pe.js it serves, so every door a Page calls is marked.
+        if (
+          (req.method === "GET" || req.method === "HEAD") &&
+          /^\/pages(?:\/|\?|$)/.test(req.url ?? "") &&
+          ["document", "iframe", "script", "style", "image", "font"].includes(
+            String(req.headers["sec-fetch-dest"]),
+          )
+        )
+          return;
+        // A Page's CORS preflight cannot carry the marker either; it grants nothing, and the
+        // request it clears still needs the marker here.
+        if (req.method === "OPTIONS" && req.headers["access-control-request-method"]) return;
+        if (
+          (req.headers.origin || req.headers["sec-fetch-site"]) &&
+          !req.headers[HOST_RUNTIME_SERVICE_HEADER] &&
+          !new URL(req.url ?? "/", target).searchParams.has(HOST_RUNTIME_SERVICE_QUERY)
+        ) {
+          if (res) {
+            res.statusCode = 403;
+            res.end(
+              "This browser page has no checkout runtime owner. Reload from the checkout frontend.",
+            );
+          } else req.socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+          return false;
+        }
+      },
+    },
   };
 }
