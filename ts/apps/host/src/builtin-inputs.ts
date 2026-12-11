@@ -80,7 +80,6 @@ import {
 } from "./work-inputs.ts";
 
 import { readingKey } from "@pe/host-contracts/agent";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { canonicalJson, HostNativeRead, type NativeReadInput } from "@pe/host-internal/native-read";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { createRouteRegistrations } from "@pe/mcps";
@@ -416,7 +415,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         Effect.provideService(CurrentInputConsumption, nested),
       );
     });
-  const invocation: PeInvocationFactory = async (request, web, fallback) => {
+  const invocation: PeInvocationFactory = async (request, web, fallback, matched) => {
+    if (![...graphRouteIds, "work.get", "reading.get"].includes(matched.id)) return {};
     const identity = Context.get(request, RequestIdentity);
     const connectionOwner = Option.getOrNull(Context.getOption(request, ResourceConnectionOwner));
     const admitted = Context.add(provided, RequestIdentity, identity);
@@ -446,17 +446,18 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             );
           })
         : undefined;
-    const url = new URL(web.url),
-      declared = matchPeRoute(web.method, url.pathname)!;
-    if (![...graphRouteIds, "work.get", "reading.get"].includes(declared.id)) return {};
-    const stream = declared.id === "reading.get";
-    const input = declared.route.input.parse({
-      params: declared.params,
+    const url = new URL(web.url);
+    const stream = matched.id === "reading.get";
+    const rawBody = web.method === "GET" ? undefined : await web.clone().json();
+    const input = matched.route.input.parse({
+      params: matched.params,
       query: Object.fromEntries(url.searchParams),
-      body: web.method === "GET" ? undefined : await web.clone().json(),
+      body: rawBody,
     });
-    const graphInput = graphRouteIds.includes(declared.id)
-      ? valueReadRequest.parse(input.body)
+    const graphInput = graphRouteIds.includes(matched.id)
+      ? valueReadRequest.parse(
+          input && typeof input === "object" && "body" in input ? input.body : rawBody,
+        )
       : null;
     const at = web.headers.get("x-pe-history-point");
     const saved = Boolean(at && web.headers.get("x-pe-history-compare") !== "now");
@@ -524,7 +525,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       : undefined;
     const graph = graphInput
       ? graphRoute(
-          declared.id,
+          matched.id,
           graphInput,
           undefined,
           identity.caller.kind === "pea"
@@ -589,7 +590,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     }
     try {
       const recipe: ConsumerRecipe = {
-        key: declared.id,
+        key: matched.id,
         input: json(graph ? { body: { read: graph.name, args: graph.args } } : input),
         scope: canonicalJson(json(identity.scope)),
       };

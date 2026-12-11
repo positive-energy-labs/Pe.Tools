@@ -40,6 +40,7 @@ import {
   normalizePeError,
   serveDeclaredRoute,
   threadPresenceSchema,
+  type DeclaredPeRoute,
   type ThreadPresence,
 } from "@pe/host-contracts/pe-api";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
@@ -158,16 +159,23 @@ export interface PeRouteInvocation {
   readonly finish?: (result: { response: Response } | { error: unknown }) => Promise<void>;
 }
 
+export type PeMatchedRoute = {
+  readonly id: string;
+  readonly route: DeclaredPeRoute;
+  readonly params: Record<string, string>;
+};
+
 export type PeInvocationFactory = (
   context: Context.Context<RequestIdentityKey>,
   request: Request,
   fallback: ResourceObserver,
+  matched: PeMatchedRoute,
 ) => Promise<PeRouteInvocation>;
 
 export type PeOwnerRouteHandler = (
   request: Request,
   context: Context.Context<RequestIdentityKey>,
-  matched: { readonly id: string; readonly params: Record<string, string> },
+  matched: PeMatchedRoute,
 ) => Promise<Response>;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
@@ -964,7 +972,17 @@ export function createPeRoutes(options: PeRoutesOptions) {
         url.pathname.startsWith("/pe/revit-command-icons/"))
     )
       return icon(request);
-    const declared = matchPeRoute(request.method, url.pathname);
+    let declared;
+    try {
+      declared = matchPeRoute(request.method, url.pathname);
+    } catch (error) {
+      if (error instanceof URIError)
+        return json(
+          { error: { code: "route.input", message: "Invalid route parameter encoding" } },
+          400,
+        );
+      throw error;
+    }
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
     return dispatch(declared.id, declared.params, request, invocation);
   }
@@ -1031,7 +1049,7 @@ export const addPeHttpRoutes = (
           let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params) =>
-              handle(req, context, { id, params }).catch((error) => {
+              handle(req, context, { id, route, params }).catch((error) => {
                 if (error instanceof StateUnavailable)
                   return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
@@ -1058,7 +1076,7 @@ export const peOwnerHandler =
     invocation?: PeInvocationFactory,
   ): PeOwnerRouteHandler =>
   async (request, context, matched) => {
-    const ports = await invocation?.(context, request, routes.observe);
+    const ports = await invocation?.(context, request, routes.observe, matched);
     let result: { response: Response } | { error: unknown };
     try {
       result = {
@@ -1115,10 +1133,35 @@ export const peApiErrorsLayer = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const response = yield* handler;
-      if (response.status < 400 || normalizedPeResponses.has(response)) return response;
       const path = new URL(request.originalUrl, "http://host").pathname;
-      if (!matchPeRoute(request.method, path)) return response;
+      const outcome = yield* Effect.result(handler);
+      if (outcome._tag === "Failure") {
+        try {
+          matchPeRoute(request.method, path);
+        } catch (error) {
+          if (error instanceof URIError)
+            return HttpServerResponse.jsonUnsafe(
+              { error: { code: "route.input", message: "Invalid route parameter encoding" } },
+              { status: 400 },
+            );
+          throw error;
+        }
+        return yield* Effect.fail(outcome.failure);
+      }
+      const response = outcome.success;
+      if (response.status < 400 || normalizedPeResponses.has(response)) return response;
+      let matched = false;
+      try {
+        matched = Boolean(matchPeRoute(request.method, path));
+      } catch (error) {
+        if (error instanceof URIError)
+          return HttpServerResponse.jsonUnsafe(
+            { error: { code: "route.input", message: "Invalid route parameter encoding" } },
+            { status: 400 },
+          );
+        throw error;
+      }
+      if (!matched) return response;
       return HttpServerResponse.fromWeb(
         yield* Effect.promise(() => normalizePeError(HttpServerResponse.toWeb(response))),
       );

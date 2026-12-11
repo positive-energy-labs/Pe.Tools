@@ -387,11 +387,20 @@ export async function readRequestIdentity(
   return result;
 }
 
+function safeMatchPeRoute(method: string, path: string) {
+  try {
+    return matchPeRoute(method, path);
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
+  }
+}
+
 /** The declared API owns product permissions; protocol and machine lifecycle are separate transports. */
 function requestPermission(path: string, method: string): RoutePermission {
   if (method === nativeReadResolveEndpoint.method && path === nativeReadResolveEndpoint.path)
     return "read";
-  const declared = matchPeRoute(method === "HEAD" ? "GET" : method, path);
+  const declared = safeMatchPeRoute(method === "HEAD" ? "GET" : method, path);
   if (declared) return declared.route.permission;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
   if (path === PE_MCP_PATH) return "mcp";
@@ -520,7 +529,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         if (admission._tag === "Failure")
           return HttpServerResponse.jsonUnsafe({ message: admission.failure }, { status: 400 });
         const admitted = admission.success;
-        const door = matchPeRoute(request.method, path)?.id;
+        const door = safeMatchPeRoute(request.method, path)?.id;
         const fiberOwned =
           path === nativeReadResolveEndpoint.path ||
           door === "operation.call" ||
