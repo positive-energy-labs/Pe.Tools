@@ -6,12 +6,15 @@ import {
   readTier,
   tierHome,
 } from "@pe/host-internal/settings-files";
+import { applyHomeFile, homeWriteFile } from "./home-apply.ts";
+import { reconcilePackageChanges } from "./package-lifecycle.ts";
+import { productPodsRoots, readPackage, type PodsRoots } from "./packages.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
  * the target model's project home and the firm home. A read returns every tier's file as it stands
  * with the home it came from, so a sheet can say which tier served a value. A write goes through
- * the one home write door (`writeHome`: compare-and-swap, prior bytes kept) and records a home-write receipt.
+ * the one file Apply door (`applyHomeFile`), which records its `home_write` row before it lands.
  */
 import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
@@ -24,14 +27,13 @@ import type {
   SettingTier,
 } from "@pe/host-contracts/agent";
 import { homeWriteRowSchema } from "@pe/host-contracts/agent";
-import { Effect } from "effect";
 import { z } from "zod";
-import { podFolder } from "./settings.ts";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { firmOwner } from "@pe/host-internal/read-graph";
 import { homeKind, rested, writeHome, type HomeWrite } from "@pe/host-contracts/kinds";
+import type { DocumentRow } from "./session-inventory.ts";
 import { hostPeDb, hostState } from "./host-ownership.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 const tierFileKind = homeKind({
@@ -132,23 +134,31 @@ export const homeWriteSource: HomeWriteSource = {
       throw Error("Only the save's author can undo it.");
     const refusal = undoRefusal(row);
     if (refusal) throw Error(refusal);
-    const file = tierFileKind.in(hostState().home({ root: row.home, tier: row.tier }), row.owner);
-    if (file.path !== row.path)
+    const setting = Object.hasOwn(settingOwners, row.owner);
+    const file = homeWriteFile(row);
+    if (
+      !file ||
+      (setting &&
+        file.path !==
+          tierFileKind.in(hostState().home({ root: row.home, tier: row.tier }), row.owner).path)
+    )
       throw Error("The home write path does not match its owner. The file is kept.");
     const prior = row.priorSha256 === null ? null : rested(hostState(), row.priorSha256);
     if (prior?.kind !== "ok")
       throw Error("The prior bytes are unavailable or damaged. The file is kept.");
-    const wrote = writeHome(file, prior.bytes, row.sha256);
-    if (wrote.ok) {
-      hostPeDb().transaction("home-undo", (tx) =>
+    // The undo mark lands with the restore: one transaction, recorded before the rename.
+    const wrote = hostPeDb().transaction("home-undo", (tx) =>
+      writeHome(file, prior.bytes, row.sha256, () =>
         tx
           .update(homeWrite)
           .set({ undoneAt: new Date().toISOString(), undoneByJson: JSON.stringify(by) })
           .where(eq(homeWrite.seq, found.seq))
           .run(),
-      );
+      ),
+    );
+    if (wrote.ok && setting)
       for (const listener of listeners) listener({ tier: row.tier, owner: row.owner });
-    }
+    else if (wrote.ok) void reconcilePackageChanges();
     return wrote;
   },
 };
@@ -164,8 +174,22 @@ const timelineSettingsOwners = (
 };
 
 registerTimelineSource({
-  read(works, by, documents, settingsOwners) {
+  async read(works, by, documents, settingsOwners) {
     const roots = new Set(homes().map((home) => home.root));
+    // A Pod member's file Work reads the home writes of that one file.
+    const podFiles = new Set(
+      await Promise.all(
+        works.flatMap((work) =>
+          work.binding === "file" && work.route === "pods"
+            ? [
+                resolveFileHome(work.file.home, documents).then(
+                  (root) => root && join(root, ...work.file.path.split("/")),
+                ),
+              ]
+            : [],
+        ),
+      ),
+    );
     for (const work of works) {
       const document = documents.find(
         (doc) => work.binding === "document" && doc.key === work.target,
@@ -176,7 +200,9 @@ registerTimelineSource({
     const owners = timelineSettingsOwners(works, settingsOwners);
     const all = events();
     const active = new Set(activeWrites(all));
-    const log = all.filter(({ row }) => owners.has(row.owner) && roots.has(row.home));
+    const log = all.filter(
+      ({ row }) => (owners.has(row.owner) && roots.has(row.home)) || podFiles.has(row.path),
+    );
     const rows = log.map(({ row }) => row);
     const latest = rows.findLast((row) => active.has(row) && row.by.kind === by);
     const undoneEvent = log.findLast(({ row }) => !active.has(row) && row.by.kind === by);
@@ -207,15 +233,39 @@ registerTimelineSource({
 });
 
 /**
- * The folder a file address is relative to, or null when it does not resolve here. A project home
- * resolves only from an open model's pointer, which a bare address does not carry, so it refuses
- * at bind (ADR 0071 Seam 3) until a project id maps to a resolved home.
+ * The folder a file address is relative to, or null when it does not resolve here (ADR 0071
+ * Seam 3: an unresolved home refuses at bind). `project:<id>` resolves through the open model whose
+ * accepted project home has that id (`projectSettingsHomeId`); no open model, no project home. A
+ * Pod resolves to its folder; the write door still re-checks that the Pod is enabled.
  */
-export async function resolveFileHome(home: FileHome): Promise<string | null> {
+export async function resolveFileHome(
+  home: FileHome,
+  documents: readonly Pick<DocumentRow, "projectHome">[],
+  podsRoots: PodsRoots = productPodsRoots(null),
+): Promise<string | null> {
   if (home === "user" || home === "firm") return tierHome(home, null).home;
-  if (home.startsWith("pod:")) return Effect.runPromise(podFolder(home.slice(4))).catch(() => null);
-  return null;
+  if (home.startsWith("pod:"))
+    return readPackage(home.slice(4), { podsRoots }).then(
+      (pod) => pod.directory,
+      () => null,
+    );
+  const id = home.slice("project:".length);
+  const pointer = documents.find(
+    ({ projectHome }) => projectHome && projectSettingsHomeId(projectHome) === id,
+  )?.projectHome;
+  return pointer ? tierHome("project", pointer).home : null;
 }
+
+/**
+ * The one bind check every file-Work door runs (the route-state doors and command admission): its
+ * home resolves here and its path has the casing it has on disk. Null admits.
+ */
+export const fileWorkAdmission = async (
+  file: FileAddress,
+  documents: readonly Pick<DocumentRow, "projectHome">[],
+  podsRoots?: PodsRoots,
+): Promise<string | null> =>
+  fileWorkRefusal(file, await resolveFileHome(file.home, documents, podsRoots));
 
 /**
  * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment of its path
@@ -402,32 +452,13 @@ export function writeSettingTier(
   );
   const bytes = `${JSON.stringify(next, null, 2)}\n`;
   const place = `${request.owner} ${changes.map(({ path }) => path.join(".")).join(", ")} at ${request.tier}${read.name ? ` (${read.name})` : ""}`;
-  const wrote = hostPeDb().transaction("home-write", (tx) => {
-    const written = writeHome(file, bytes, request.expectedSha256);
-    if (!written.ok) return written;
-    const row: HomeWriteRow = {
-      kind: "home-write",
-      place,
-      path: file.path,
-      home: read.home!,
-      owner: request.owner,
-      tier: request.tier,
-      sha256: written.sha256,
-      priorSha256: written.priorSha256,
-      by: context.caller ?? { kind: "human", via: "local" },
-      at,
-    };
-    tx.insert(homeWrite)
-      .values({
-        path: row.path,
-        home: row.home,
-        owner: row.owner,
-        sha256: row.sha256,
-        priorSha256: row.priorSha256,
-        rowJson: JSON.stringify(row),
-      })
-      .run();
-    return written;
+  const wrote = applyHomeFile(file, bytes, request.expectedSha256, {
+    place,
+    home: read.home,
+    owner: request.owner,
+    tier: request.tier,
+    by: context.caller ?? { kind: "human", via: "local" },
+    at,
   });
   if (!wrote.ok)
     return { ok: false, status: 409, message: `${read.path} changed since it was read.` };

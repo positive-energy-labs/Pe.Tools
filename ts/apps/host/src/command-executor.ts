@@ -28,6 +28,11 @@ export interface CommandResources {
   /** Confirms the target against the command contract; answers a document's Address, null when unsaved. */
   target?(target: ExecutionTarget, needs: ActionNeed): Promise<string | null | void>;
   effectPath?(effect: Extract<RouteEffect, { kind: "member" }>): Promise<string | undefined>;
+  /**
+   * Why a file cannot bind Work here, or null (`fileWorkAdmission` over this runtime's Pods root).
+   * Absent, the product's homes answer and no project home binds.
+   */
+  admitFile?: (file: import("@pe/host-contracts/agent").FileAddress) => Promise<string | null>;
 }
 export interface CommandEnvironment extends CommandResources {
   resolve: CommandRegistry;

@@ -99,15 +99,22 @@ export const retainedReadingOf = (key: string): Pick<Declared, "scope" | "produc
 const retainedSubject = (raw: RetainedRequest): RetainedRequest =>
   requestSchema.parse(declaredFor(raw).input.parse(raw));
 
-export const retainedScope = (
-  request: RetainedRequest,
-): { target: DocumentKey; session: null } | { target: null; session: string } =>
+/** What a retained reading is about: one open document, or one Revit session. Never both, never neither. */
+export type RetainedScope =
+  | { readonly kind: "document"; readonly document: DocumentKey }
+  | { readonly kind: "session"; readonly session: string };
+export const retainedScope = (request: RetainedRequest): RetainedScope =>
   declaredFor(request).scope === "session"
-    ? { target: null, session: sessionScope.parse(request).session }
-    : { target: documentScope.parse(request).target, session: null };
+    ? { kind: "session", session: sessionScope.parse(request).session }
+    : { kind: "document", document: documentScope.parse(request).target };
+/** The `{target, session}` pair a retained envelope still carries on the wire. */
+const envelopeScope = (scope: RetainedScope) =>
+  scope.kind === "document"
+    ? { target: scope.document, session: null }
+    : { target: null, session: scope.session };
 
 export const canonicalRetained = (request: RetainedRequest, session: string): RetainedRequest =>
-  retainedScope(request).target ? request : { ...request, session };
+  retainedScope(request).kind === "document" ? request : { ...request, session };
 
 const sameCanon = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonicalRouteInput(b);
 
@@ -125,7 +132,9 @@ export function retainedNative(request: RetainedRequest): NativeReadInput {
     key,
     input,
     scope:
-      scope.target !== null ? { documentKey: scope.target } : { bridgeSessionId: scope.session },
+      scope.kind === "document"
+        ? { documentKey: scope.document }
+        : { bridgeSessionId: scope.session },
   };
 }
 
@@ -241,8 +250,8 @@ export class RetainedReadings {
           .values({
             id: rowId,
             kind: "retained",
-            scopeKey: scope.target ?? scope.session,
-            documentKey: scope.target,
+            scopeKey: scope.kind === "document" ? scope.document : scope.session,
+            documentKey: scope.kind === "document" ? scope.document : null,
             capturedAt: stamp,
             ...set,
           })
@@ -292,7 +301,12 @@ export class RetainedReadings {
     const entry: Entry = {
       key,
       request,
-      envelope: { revision: randomUUID(), version: null, state: "idle", ...retainedScope(request) },
+      envelope: {
+        revision: randomUUID(),
+        version: null,
+        state: "idle",
+        ...envelopeScope(retainedScope(request)),
+      },
       listeners: new Set(),
       bytes: 0,
       used: Date.now(),
@@ -331,7 +345,7 @@ export class RetainedReadings {
       revision: randomUUID(),
       version: null,
       state,
-      ...retainedScope(entry.request),
+      ...envelopeScope(retainedScope(entry.request)),
       ...(error ? { error } : {}),
     };
     this.publish(entry);
@@ -379,7 +393,9 @@ export class RetainedReadings {
   refresh(target: { session?: string; key: DocumentKey }): void {
     for (const entry of this.entries.values()) {
       const scope = retainedScope(entry.request);
-      if (scope.target !== null ? scope.target === target.key : scope.session === target.session) {
+      if (
+        scope.kind === "document" ? scope.document === target.key : scope.session === target.session
+      ) {
         this.invalidate(entry);
       }
     }
@@ -389,7 +405,9 @@ export class RetainedReadings {
     const stale = staleBy(event);
     for (const entry of this.entries.values()) {
       const scope = retainedScope(entry.request);
-      const why = stale(scope.target !== null ? { key: scope.target } : { session: scope.session });
+      const why = stale(
+        scope.kind === "document" ? { key: scope.document } : { session: scope.session },
+      );
       if (why === "disconnected") {
         this.invalidate(
           entry,
@@ -474,8 +492,8 @@ export class RetainedReadings {
       }
       const scope = retainedScope(request);
       if (
-        scope.target
-          ? result.target.ranOn?.key !== scope.target ||
+        scope.kind === "document"
+          ? result.target.ranOn?.key !== scope.document ||
             (options.namedSession !== undefined && result.target.session !== options.namedSession)
           : result.target.session !== scope.session
       ) {
@@ -707,8 +725,8 @@ export function createRetainedBasis(
               scope: taking.scope,
             }) &&
             basis.nativeRequestId === taking.outcome.nativeRequestId &&
-            (scoped.target
-              ? basis.target.ranOn?.key === scoped.target &&
+            (scoped.kind === "document"
+              ? basis.target.ranOn?.key === scoped.document &&
                 "fence" in taking.outcome.actualTarget.openDocumentLifetime &&
                 sameJson(taking.outcome.actualTarget.openDocumentLifetime, basis.target.ranOn)
               : basis.target.session === scoped.session &&

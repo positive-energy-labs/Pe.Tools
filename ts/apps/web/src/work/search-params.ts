@@ -85,12 +85,14 @@ export function useRouteSearchParams(pathname: string) {
   );
 
   const workBinding: WorkBinding = useMemo(() => {
-    // `?work=` names a file's Work by its key; any other Work is its document's.
+    // `?work=` names a file's Work by its key; any other Work is its document's. A file's Work
+    // binds only on its own route: a Settings file link never binds under /families.
     const named = workParam === undefined ? null : parseWorkKey(workParam);
-    if (named?.binding === "file") return { file: named.file };
+    if (named?.binding === "file")
+      return named.route === pathname.slice(1) ? { file: named.file } : null;
     if (documentKey) return { target: documentKey };
     return null;
-  }, [documentKey, workParam]);
+  }, [documentKey, workParam, pathname]);
 
   return {
     params,
