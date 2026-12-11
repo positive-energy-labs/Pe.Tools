@@ -3,19 +3,21 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { X } from "lucide-react";
 import { canonicalRouteInput } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
-import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
-import { KeyHint } from "@pe/kit/lang/key-hint";
-import { piece } from "@pe/kit/lang/pane";
-import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { Menu, useCollection, type Node } from "@pe/ui/list";
+import { Key } from "@pe/ui/teach";
+import { Button } from "@pe/ui/write";
+import { glyph } from "./desk/desk";
+import { piece } from "./move";
 import { useOpenRegisterRow } from "./register-rows";
-import { RouteControlsOutlet } from "#/navigation/route-controls";
+import { SHELL_REGIONS } from "#/route/teaching";
 import { SettingsHelpTrigger } from "#/machine/navigation";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { useDeskDoor } from "./desk";
@@ -53,14 +55,16 @@ export function LineShell({ children }: { children: ReactNode }) {
       <div
         ref={attach}
         data-line-shell=""
-        data-surface="page"
+        data-ground="page"
         // The fixed point of every move, and the find's home: it never flies.
         {...piece("line", { travel: "fade" })}
       >
         <Edge value={edge}>
           <Arrived value={arrived}>
             <nav
-              aria-label="Where this window works"
+              data-teach={SHELL_REGIONS.navigation.id}
+              aria-label={SHELL_REGIONS.navigation.label}
+              aria-description={SHELL_REGIONS.navigation.purpose}
               className="pe-frame-caption"
               data-overlay={host.overlay}
             >
@@ -80,152 +84,154 @@ export function LineShell({ children }: { children: ReactNode }) {
   );
 }
 
-function SlotPicker<T extends CommandItem>({
-  slot,
-  triggerLabel,
-  label,
-  groups,
-  searchable,
-  empty,
-  header,
-  footer,
-  onPick,
-}: {
-  slot: Slot;
-  triggerLabel: string;
+/** One row of a frame picker: a pick runs `run`; a row with children is a head that opens them. */
+export type PickRow = {
   label: string;
-  groups: readonly CommandGroup<T>[];
-  searchable?: boolean;
-  empty: ReactNode;
-  header?: ReactNode;
-  footer?: ReactNode;
-  onPick: (item: T) => void;
+  sub?: string;
+  meta?: ReactNode;
+  trail?: ReactNode;
+  run?: () => void;
+  refusal?: string | null;
+  current?: boolean;
+};
+type Rows = readonly Node<PickRow>[];
+const flat = (rows: Rows): Node<PickRow>[] => rows.flatMap((n) => [n, ...flat(n.children ?? [])]);
+
+/**
+ * The frame's pickers on list's `Menu`. `open` has one owner (the line's state, or the plus's), so
+ * the popover follows it and a close of the popover (Escape, a click away, a pick) reports back.
+ */
+export function Picker(p: {
+  open: boolean;
+  onClose: () => void;
+  label: string;
+  source: RefObject<HTMLElement | null>;
+  rows: Rows;
+  search?: boolean;
 }) {
-  const line = useLine();
-  const edge = useContext(Edge);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const open = line.state.picker === slot.name;
-  const refusal = line.state.refusal?.slot === slot.name ? line.state.refusal.says : null;
-  const setOpen = (next: boolean) => (next ? line.press(slot.name) : line.close(slot.name));
-  const hangOffset = edge
-    ? () =>
-        edge.getBoundingClientRect().bottom -
-        (triggerRef.current?.getBoundingClientRect().bottom ?? 0) -
-        1
-    : undefined;
+  const id = useId();
+  const all = flat(p.rows);
+  const of = useCollection({
+    nodes: p.rows,
+    text: (row) => row.label,
+    mode: "fuzzy",
+    closed: all.filter((n) => n.children).map((n) => n.key),
+    refused: (row) => row.refusal ?? null,
+    selected: new Set(all.filter((n) => n.item.current).map((n) => n.key)),
+    onPick: (key) => all.find((n) => n.key === key)?.item.run?.(),
+  });
+  useEffect(() => {
+    const menu = document.getElementById(id);
+    if (!menu || menu.matches(":popover-open") === p.open) return;
+    if (p.open) menu.showPopover({ source: p.source.current ?? undefined });
+    else menu.hidePopover();
+  }, [id, p.open, p.source]);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <span data-word-slot="">
-        <PopoverTrigger
-          ref={triggerRef}
-          data-list-trigger="word"
-          aria-haspopup="listbox"
-          aria-label={triggerLabel}
-          data-derived={slot.state === "derived" ? "" : undefined}
-          data-unset={slot.state === "unset" || slot.state === "none" ? "" : undefined}
-          data-must={slot.state === "must" ? "" : undefined}
-          data-tone={slot.state === "lost" ? "caution" : undefined}
-          data-refused={refusal ? "" : undefined}
-          className="cursor-pointer disabled:cursor-not-allowed disabled:text-ink-2"
-        >
-          {slot.word}
-        </PopoverTrigger>
-        {refusal ? (
-          <span data-word-refusal="" role="status">
-            {refusal}
-          </span>
-        ) : null}
-      </span>
-      <PopoverContent
-        aria-label={label}
-        sideOffset={hangOffset}
-        data-hang={edge ? "" : undefined}
-        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
-      >
-        <Command<T>
-          label={label}
-          searchable={searchable ?? groups.reduce((n, g) => n + g.items.length, 0) > 7}
-          autoFocus
-          header={header}
-          groups={groups}
-          empty={empty}
-          footer={footer}
-          onEscape={() => setOpen(false)}
-          onTab={(back) => {
-            line.step(back);
-            return true;
-          }}
-          onPick={(item) => {
-            onPick(item);
-            setOpen(false);
-          }}
-        />
-      </PopoverContent>
-    </Popover>
+    <Menu
+      id={id}
+      of={of}
+      label={p.label}
+      search={(p.search ?? all.length > 7) || undefined}
+      row={(row) => ({ title: row.label, sub: row.sub, meta: row.meta, trail: row.trail })}
+      onClose={() => p.open && p.onClose()}
+    />
   );
 }
 
-type Line = ReturnType<typeof useLine>;
-type ToolRow =
-  | ({ kind: "place" } & Line["places"][number])
-  | { kind: "open"; route: Line["tools"][number]["route"]; name: string };
+/** A sentence slot's word and its picker; Tab in the picker walks to the next slot. */
+function SlotPicker(p: {
+  slot: Slot;
+  triggerLabel: string;
+  label: string;
+  rows: Rows;
+  search?: boolean;
+}) {
+  const line = useLine();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { slot } = p;
+  const open = line.state.picker === slot.name;
+  const refusal = line.state.refusal?.slot === slot.name ? line.state.refusal.says : null;
+  return (
+    <span
+      data-word-slot=""
+      onKeyDown={(e) => e.key === "Tab" && open && line.step(e.shiftKey) && e.preventDefault()}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        data-list-trigger="word"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={p.triggerLabel}
+        data-popup-open={open || undefined}
+        data-derived={slot.state === "derived" ? "" : undefined}
+        data-unset={slot.state === "unset" || slot.state === "none" ? "" : undefined}
+        data-must={slot.state === "must" ? "" : undefined}
+        data-tone={slot.state === "lost" ? "caution" : undefined}
+        data-refused={refusal ? "" : undefined}
+        className="cursor-pointer"
+        onClick={() => (open ? line.close(slot.name) : line.press(slot.name))}
+      >
+        {slot.word}
+      </button>
+      {refusal ? (
+        <span data-word-refusal="" role="status">
+          {refusal}
+        </span>
+      ) : null}
+      <Picker
+        open={open}
+        onClose={() => line.close(slot.name)}
+        label={p.label}
+        source={trigger}
+        rows={p.rows}
+        search={p.search}
+      />
+    </span>
+  );
+}
+
+const leaf = (key: string, item: PickRow): Node<PickRow> => ({ key, item });
+/** A group head over its rows; an unnamed group is its rows. */
+const group = (key: string, label: string, rows: Node<PickRow>[]): Node<PickRow>[] =>
+  label && rows.length ? [{ key, item: { label }, children: rows }] : rows;
 
 export function ToolSlot({ slot }: { slot: Slot }) {
   const line = useLine();
-  type Item = CommandItem & { row: ToolRow };
-  const placeItems: Item[] = line.places.map((place) => {
-    const row: ToolRow = { kind: "place", ...place };
-    return {
-      value: place.tab.id,
-      row,
+  const places = line.places.map((place) =>
+    leaf(place.tab.id, {
       label: place.name,
       sub: place.context || undefined,
-      meta:
-        place.unwritten > 0 ? (
-          <span>
-            <b className="font-bold">{place.unwritten}</b> not written
-          </span>
-        ) : undefined,
-      active: place.tab.id === line.active,
-      actions: (
+      meta: place.unwritten > 0 ? `${place.unwritten} not written` : undefined,
+      current: place.tab.id === line.active,
+      run: () => line.select(place.tab),
+      trail: (
         <Button
           kind="quiet"
-          icon={X}
+          icon={glyph(X)}
+          iconOnly
           label={"Close " + place.name}
           onPress={() => void line.closePlace(place.tab)}
         />
       ),
-    };
-  });
-  const toolItems: Item[] = line.tools.map((tool) => {
-    const row: ToolRow = { kind: "open", ...tool };
-    return { value: tool.route, row, label: tool.name };
-  });
+    }),
+  );
+  const tools = line.tools.map((tool) =>
+    leaf(tool.route, { label: tool.name, run: () => line.openTool(tool.route) }),
+  );
+  const another = line.canDuplicate
+    ? [leaf("another", { label: "Open another Place", run: () => line.duplicate() })]
+    : [];
   return (
-    <SlotPicker<Item>
+    <SlotPicker
       slot={slot}
       triggerLabel={"Tool: " + slot.word + "; choose a Place"}
       label="Places and tools"
-      groups={[
-        { key: "places", label: "This window", items: placeItems },
-        { key: "tools", label: "Open a tool", items: toolItems },
+      rows={[
+        ...group("places", "This window", places),
+        ...group("tools", "Open a tool", tools),
+        ...another,
       ]}
-      empty="No tools available"
-      footer={
-        line.canDuplicate ? (
-          <Button
-            kind="quiet"
-            label="Open another Place on this route"
-            onPress={() => {
-              line.close("tool");
-              line.duplicate();
-            }}
-          >
-            Open another Place
-          </Button>
-        ) : null
-      }
-      onPick={({ row }) => (row.kind === "place" ? line.select(row.tab) : line.openTool(row.route))}
     />
   );
 }
@@ -233,27 +239,28 @@ export function ToolSlot({ slot }: { slot: Slot }) {
 export function SubjectSlot({ slot }: { slot: Slot }) {
   const line = useLine();
   const subject = line.subject;
-  type Item = CommandItem & { id: unknown };
-  const items: Item[] = (subject?.options ?? []).map((option) => ({
-    value: canonicalRouteInput(option.id),
-    id: option.id,
-    label: option.label,
-    active: subject?.chosen.includes(canonicalRouteInput(option.id)),
-  }));
+  const rows = (subject?.options ?? []).map((option) =>
+    leaf(canonicalRouteInput(option.id), {
+      label: option.label,
+      current: subject?.chosen.includes(canonicalRouteInput(option.id)),
+      run: () => subject?.choose(option.id),
+    }),
+  );
   return (
-    <SlotPicker<Item>
+    <SlotPicker
       slot={slot}
       triggerLabel={"Subject: " + slot.word}
       label={subject ? "Choose a " + subject.noun : "Choose a subject"}
-      searchable
-      groups={[{ key: "subjects", label: "", items }]}
-      empty={subject?.refusal ?? "No subjects available"}
-      footer={
-        <span className="t-small text-ink-2">
-          <KeyHint>Ctrl+K</KeyHint> Find across the app
-        </span>
-      }
-      onPick={({ id }) => subject?.choose(id)}
+      search
+      rows={[
+        ...rows,
+        leaf("find", {
+          label: "Find across the app",
+          refusal: rows.length ? null : (subject?.refusal ?? "No subjects available"),
+          meta: <Key chord="Mod+Shift+K" />,
+          run: () => line.chord("find"),
+        }),
+      ]}
     />
   );
 }
@@ -261,32 +268,25 @@ export function SubjectSlot({ slot }: { slot: Slot }) {
 export function DocumentSlot({ slot }: { slot: Slot }) {
   const line = useLine();
   const desk = useDeskDoor();
-  type Item = CommandItem & { docKey: string };
-  const groups: CommandGroup<Item>[] = (() => {
-    const byGroup = new Map<string, Item[]>();
-    for (const row of line.documents) {
-      const group = line.revits.length > 1 ? (row.revit ?? "") : "";
-      const item: Item = {
-        value: row.key,
-        docKey: row.key,
-        label: row.title,
-        sub:
-          [row.sessionLabel, row.family ? "family" : null, row.front ? "in front in Revit" : null]
-            .filter(Boolean)
-            .join(" · ") || undefined,
-        active: row.here,
-      };
-      byGroup.set(group, [...(byGroup.get(group) ?? []), item]);
-    }
-    return [...byGroup].map(([group, items]) => ({ key: group || "docs", label: group, items }));
-  })();
+  const grouped = line.revits.length > 1;
+  const row = (doc: (typeof line.documents)[number]) =>
+    leaf(doc.key, {
+      label: doc.title,
+      sub:
+        [doc.sessionLabel, doc.family ? "family" : null, doc.front ? "in front in Revit" : null]
+          .filter(Boolean)
+          .join(" · ") || undefined,
+      current: doc.here,
+      run: () => line.chooseDocument(doc.key),
+    });
+  const revits = Map.groupBy(line.documents, (doc) => (grouped ? (doc.revit ?? "") : ""));
   return (
     <span
       className="contents"
       data-bound-document={line.bound?.key}
       data-bound-session={line.bound?.session}
     >
-      <SlotPicker<Item>
+      <SlotPicker
         slot={slot}
         triggerLabel={
           slot.state === "must"
@@ -294,14 +294,10 @@ export function DocumentSlot({ slot }: { slot: Slot }) {
             : "Document: " + slot.word + "; choose this window's document"
         }
         label="Open documents, this window's first"
-        groups={groups}
-        empty={slot.state === "lost" ? "No other document is open" : "No matching document is open"}
-        footer={
-          <Button kind="quiet" label="Open a document in Revit" onPress={() => desk?.reveal()}>
-            Open in Revit…
-          </Button>
-        }
-        onPick={({ docKey }) => line.chooseDocument(docKey)}
+        rows={[
+          ...[...revits].flatMap(([revit, docs]) => group(`revit:${revit}`, revit, docs.map(row))),
+          leaf("open", { label: "Open in Revit…", run: () => desk?.reveal() }),
+        ]}
       />
     </span>
   );
@@ -309,43 +305,37 @@ export function DocumentSlot({ slot }: { slot: Slot }) {
 
 export function RevitSlot({ slot }: { slot: Slot }) {
   const line = useLine();
-  type Item = CommandItem & { revitId: string };
-  const items: Item[] = line.revits.map((row) => ({
-    value: row.id,
-    revitId: row.id,
-    label: row.title,
-    sub: row.label,
-    meta: row.count + " open",
-  }));
   return (
-    <SlotPicker<Item>
+    <SlotPicker
       slot={slot}
       triggerLabel={"Revit: " + slot.word + "; choose a session"}
       label="Running Revits"
-      groups={[{ key: "revits", label: "", items }]}
-      empty="No Revit is connected"
-      onPick={({ revitId }) => line.documentsIn(revitId)}
+      rows={line.revits.map((revit) =>
+        leaf(revit.id, {
+          label: revit.title,
+          sub: revit.label,
+          meta: revit.count + " open",
+          run: () => line.documentsIn(revit.id),
+        }),
+      )}
     />
   );
 }
 
 export function PageSlot({ slot }: { slot: Slot }) {
   const line = useLine();
-  type Item = CommandItem & { stageId: string };
-  const items: Item[] = line.stages.map((stage) => ({
-    value: stage.id,
-    stageId: stage.id,
-    label: stage.word,
-    active: stage.id === line.stage,
-  }));
   return (
-    <SlotPicker<Item>
+    <SlotPicker
       slot={slot}
       triggerLabel={"Page: " + slot.word + "; choose another page"}
       label="This tool's pages"
-      groups={[{ key: "stages", label: "", items }]}
-      empty="This tool has one page"
-      onPick={({ stageId }) => line.chooseStage(stageId)}
+      rows={line.stages.map((stage) =>
+        leaf(stage.id, {
+          label: stage.word,
+          current: stage.id === line.stage,
+          run: () => line.chooseStage(stage.id),
+        }),
+      )}
     />
   );
 }
@@ -405,7 +395,6 @@ export function Dropped({
 export function LineActions() {
   return (
     <div data-line-doors="">
-      <RouteControlsOutlet />
       <span id="pe-feedback-cancel" />
       <SettingsHelpTrigger />
     </div>

@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@pe/kit": "workspace:*",
     "@pe/tla-toolchain": "link:../kernel-tla",
+    "@pe/ui": "workspace:*",
     "three": "catalog:"
   },
   "devDependencies": {
-    "@types/three": "catalog:"
+    "@tailwindcss/vite": "^4.1.18",
+    "@types/three": "catalog:",
+    "tailwindcss": "^4.1.18"
   }
 }

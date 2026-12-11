@@ -1,4 +1,3 @@
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 import {
   createContext,
   useContext,
@@ -9,10 +8,10 @@ import {
   type ReactNode,
   type CSSProperties,
 } from "react";
-import { LayoutPanelLeft, PanelLeft, X as Close } from "lucide-react";
-import { Button } from "@pe/kit/lang/button";
-import { move, piece } from "@pe/kit/lang/pane";
-import { Scroll } from "@pe/kit/lang/scroll";
+import { LayoutPanelLeft, PanelLeft, X as Close, type LucideIcon } from "lucide-react";
+import { Scroll } from "@pe/ui/list";
+import { Button } from "@pe/ui/write";
+import { move, piece } from "../move";
 import { reachOf, useDeskAddress, type Reach } from "../desk";
 import { chordOf } from "../line";
 import { useShellLine } from "../line-scope";
@@ -23,6 +22,9 @@ import { useDeskPlaces, type DeskDoc, type DeskPlace } from "./model";
 import { DeskPlus } from "./plus";
 import { WholeDesk } from "./whole";
 import "./desk.css";
+
+/** A lucide glyph at the frame's icon size, for an icon-only button's face. */
+export const glyph = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.75} aria-hidden />;
 
 /** The desk's state and commands, one reading for the frame: its reach from the address and the
  *  person's sidebar fold, and every move between reaches. */
@@ -126,47 +128,63 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
   );
   return (
     <ActsContext value={acts}>
-      <div data-desk="" data-reach={desk.reach} data-room={room} style={deskStyle}>
+      <div data-desk="" data-desk-reach={desk.reach} data-room={room} style={deskStyle}>
         <section
           data-desk-sheet=""
-          data-surface="sheet"
-          aria-label={active ? `${active.tool}, ${active.tell}` : "No tool is up"}
+          data-teach="tool"
+          data-ground="page"
+          aria-label={active ? `${active.tool}, ${active.tell}` : "The tool"}
           {...piece("sheet", {
             travel: "reveal",
-            home: active ? `place:${active.id}` : undefined,
             hidden: !up,
           })}
         >
           {sheet}
         </section>
-        <div data-desk-ground="" data-surface="desk" {...piece("desk", { travel: "slide" })} />
-        <aside data-desk-floor="" aria-label="The desk">
+        <div data-desk-ground="" data-ground="desk" {...piece("desk", { travel: "slide" })} />
+        <aside
+          data-desk-floor=""
+          data-teach="desk"
+          aria-label="The desk"
+          aria-description="Every open Place, by document; the plus adds one, Ctrl+. puts the tool down."
+        >
           {layer(
             "rail",
             <>
               <div data-desk-top="">
                 <DeskPair active={active} />
               </div>
-              <Scroll className="flex-1 min-h-0" fieldClassName="gap-1.5 py-1.5">
-                {groups
-                  .filter((group) => group.places.length)
-                  .map((group) => (
-                    <section
-                      key={group.key}
-                      data-desk-group=""
-                      data-here={group.doc?.here || undefined}
-                      aria-label={group.doc ? `Open on ${group.doc.title}` : "On no document"}
-                    >
-                      <div data-desk-edge="">
-                        <DocWord id={group.key} title={group.doc?.title ?? "no document"} turned />
-                      </div>
-                      <div data-desk-spines="">
-                        {group.places.map((place) => (
-                          <PlaceObject key={place.id} shape="spine" place={place} doc={group.doc} />
-                        ))}
-                      </div>
-                    </section>
-                  ))}
+              <Scroll className="flex-1 min-h-0">
+                <div className="flex flex-col gap-1.5 py-1.5">
+                  {groups
+                    .filter((group) => group.places.length)
+                    .map((group) => (
+                      <section
+                        key={group.key}
+                        data-desk-group=""
+                        data-here={group.doc?.here || undefined}
+                        aria-label={group.doc ? `Open on ${group.doc.title}` : "On no document"}
+                      >
+                        <div data-desk-edge="">
+                          <DocWord
+                            id={group.key}
+                            title={group.doc?.title ?? "no document"}
+                            turned
+                          />
+                        </div>
+                        <div data-desk-spines="">
+                          {group.places.map((place) => (
+                            <PlaceObject
+                              key={place.id}
+                              shape="spine"
+                              place={place}
+                              doc={group.doc}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                </div>
               </Scroll>
               {plus}
             </>,
@@ -199,7 +217,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
 }
 
 /** The desk's two width controls, one pair in one order at the desk's top left in every reach.
- *  Both are icon-only quiet kit buttons, so they share one height and one glyph; pressed says
+ *  Both are icon-only quiet buttons, so they share one height and one glyph; pressed says
  *  which reach is out. */
 function DeskPair({ active }: { active: DeskPlace | null }) {
   const desk = useDesk();
@@ -209,7 +227,8 @@ function DeskPair({ active }: { active: DeskPlace | null }) {
     <span data-desk-pair="" role="group" aria-label="Desk width" {...piece("desk-pair")}>
       <Button
         kind="quiet"
-        icon={PanelLeft}
+        icon={glyph(PanelLeft)}
+        iconOnly
         pressed={desk.reach === "sidebar"}
         label={
           desk.reach === "sidebar"
@@ -219,16 +238,17 @@ function DeskPair({ active }: { active: DeskPlace | null }) {
               : "Open the sidebar"
         }
         refusal={none}
-        onClick={desk.sidebar}
+        onPress={desk.sidebar}
       />
       <Button
         kind="quiet"
-        icon={LayoutPanelLeft}
+        icon={glyph(LayoutPanelLeft)}
+        iconOnly
         pressed={desk.reach === "whole"}
         aria-keyshortcuts="Control+."
         label={desk.reach === "whole" ? `Back to ${tool} (Ctrl+.)` : "Whole desk (Ctrl+.)"}
         refusal={none}
-        onClick={desk.toggle}
+        onPress={desk.toggle}
       />
     </span>
   );
@@ -290,7 +310,7 @@ function PlaceObject({
       data-desk-place={place.id}
       data-shape={shape}
       data-active={up || undefined}
-      {...piece(`place:${place.id}`, { shape })}
+      {...piece(`place:${place.id}`)}
     >
       <button
         type="button"
@@ -324,9 +344,10 @@ function PlaceObject({
       <span data-place-x="">
         <Button
           kind="quiet"
-          icon={Close}
+          icon={glyph(Close)}
+          iconOnly
           label={`Close ${place.tool}, ${place.tell}`}
-          onClick={() => acts.close(place)}
+          onPress={() => acts.close(place)}
         />
       </span>
     </div>
@@ -353,16 +374,16 @@ function DocWord({ id, title, turned = false }: { id: string; title: string; tur
     return () => watch?.disconnect();
   }, [title, turned]);
   return (
-    <TooltipHint content={title}>
-      <span
-        ref={ref}
-        data-doc-word=""
-        data-turned={turned || undefined}
-        {...piece(`doc:${id}`, { shape: turned ? "edge" : "head" })}
-      >
-        {middle(title, fit)}
-      </span>
-    </TooltipHint>
+    <span
+      ref={ref}
+      data-doc-word=""
+      data-turned={turned || undefined}
+      {...piece(`doc:${id}`)}
+      // Pointer-only, as list's cut titles: the name is the hint, never a tab stop.
+      data-hint={title}
+    >
+      {middle(title, fit)}
+    </span>
   );
 }
 

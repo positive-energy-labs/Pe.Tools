@@ -1,0 +1,50 @@
+{
+  "name": "@pe/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ground.css": "./src/ground/ground.css",
+    "./ground": "./src/ground/index.ts",
+    "./overlay": "./src/overlay/index.tsx",
+    "./list": "./src/list/index.tsx",
+    "./pane": "./src/pane/index.tsx",
+    "./write": "./src/write/index.tsx",
+    "./teach": "./src/teach/index.tsx",
+    "./editor": "./src/editor/index.tsx"
+  },
+  "scripts": {
+    "build": "vp build",
+    "test": "vp test",
+    "check": "vp check"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "catalog:",
+    "@codemirror/commands": "catalog:",
+    "@codemirror/lang-json": "catalog:",
+    "@codemirror/language": "catalog:",
+    "@codemirror/lint": "catalog:",
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
+    "@lezer/common": "catalog:",
+    "@lezer/highlight": "catalog:",
+    "@tanstack/react-hotkeys": "catalog:",
+    "@tanstack/react-virtual": "catalog:",
+    "ajv": "catalog:",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@pe/host-contracts": "workspace:*",
+    "@tailwindcss/vite": "^4.1.18",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "^25.6.2",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "jsdom": "^28.1.0",
+    "playwright-core": "catalog:",
+    "tailwindcss": "^4.1.18",
+    "vite-plus": "catalog:"
+  }
+}

@@ -3,13 +3,11 @@ import { useEffect, useState, useTransition } from "react";
 import type { z } from "zod";
 import type { AppSurface, Machine } from "@pe/agent-contracts";
 import type { httpRoutes } from "@pe/agent-contracts/pe-api";
-import { Button } from "@pe/kit/lang/button";
-import { Input, Label } from "@pe/kit/lang/input";
+import { Button, Input, OutcomeLine } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { PidChip } from "#/components/lang/process";
 import { hostAdmin } from "#/host/machine";
 import { useSurfaceHost } from "#/navigation/surface-host";
+import { PidChip } from "./lifecycle";
 import { uptimeWords } from "./model";
 import { SEED_REFUSAL } from "./use-machine";
 
@@ -31,8 +29,8 @@ export function HostGroup({
     return (
       <OutcomeLine
         kind="advisory"
-        label="Tools can’t identify this computer. Check the connection."
-        detail={machine.legs.host?.error}
+        text="Tools can’t identify this computer. Check the connection."
+        detail={machine.legs.host?.error ?? undefined}
       />
     );
   const refusal = fixture
@@ -51,14 +49,14 @@ export function HostGroup({
   return (
     <div className="flex flex-col gap-2" aria-label="Tools build information">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">Pe.Tools</span>
-        <span className="face-mono">
+        <span className="font-strong">Pe.Tools</span>
+        <span className="font-mono">
           {host.version} · {host.payload === "installed" ? "Installed" : "Development build"}
         </span>
         <PidChip pid={host.process.pid} />
         <span className="text-ink-2">up {uptimeWords(host.uptimeSeconds)}</span>
       </div>
-      <p className="break-all face-mono text-ink-2">
+      <p className="break-all font-mono text-ink-2">
         {host.serviceName} · {host.canonicalUrl}
       </p>
       <p className="break-all text-ink-2">
@@ -73,24 +71,20 @@ export function HostGroup({
       {host.runtimeRefusal && (
         <OutcomeLine
           kind="advisory"
-          label="This copy of Tools couldn’t connect to Revit."
+          text="This copy of Tools couldn’t connect to Revit."
           detail={host.runtimeRefusal}
         />
       )}
       <div className="flex flex-wrap gap-2">
-        <Button label="open window" refusal={refusal} onClick={() => run("window")}>
-          open window
-        </Button>
+        <Button label="open window" refusal={refusal} onPress={() => run("window")} />
         <Button
           label="Quit Tools"
-          reason="Quits Tools and leaves Revit running."
+          hint="Quits Tools and leaves Revit running."
           refusal={refusal}
-          onClick={() => run("shutdown")}
-        >
-          Quit Tools
-        </Button>
+          onPress={() => run("shutdown")}
+        />
       </div>
-      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
+      {said && <OutcomeLine kind="advisory" text={said.text} detail={said.detail} />}
     </div>
   );
 }
@@ -168,46 +162,43 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
   };
   return (
     <div className="flex flex-col gap-2" aria-label="Content homes">
-      <span className="font-semibold">Content homes</span>
+      <span className="font-strong">Content homes</span>
       {status?.homes.map((home) => (
         <p key={home.tier} className="break-all">
-          <span className="font-semibold">{home.tier}</span>{" "}
-          <span className="face-mono">{home.path}</span>{" "}
+          <span className="font-strong">{home.tier}</span>{" "}
+          <span className="font-mono">{home.path}</span>{" "}
           <span className="text-ink-2">({foundWords[home.found]})</span>
         </p>
       ))}
       {status?.firmNotice && <p data-tone="caution">{status.firmNotice}</p>}
-      <Label>
+      <label className="grid gap-1">
         Firm home
         <Input
-          face="mono"
+          className="font-mono"
           value={firm}
           placeholder="The firm default on G:"
           onChange={(event) => setFirm(event.target.value)}
         />
-      </Label>
-      <Label>
+      </label>
+      <label className="grid gap-1">
         User home
         <Input
-          face="mono"
+          className="font-mono"
           value={user}
           placeholder="Documents\Pe.Tools"
           onChange={(event) => setUser(event.target.value)}
         />
-      </Label>
+      </label>
       <p className="text-ink-2">Absolute folders that exist. Blank uses the default.</p>
       <div className="flex flex-wrap gap-2">
         <Button
           label="save homes"
-          refusal={
-            refusal ?? (!status ? "Loading content folders." : pending ? "Saving folders…" : null)
-          }
-          onClick={save}
-        >
-          save homes
-        </Button>
+          refusal={refusal ?? (!status ? "Loading content folders." : null)}
+          busy={pending}
+          onPress={save}
+        />
       </div>
-      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
+      {said && <OutcomeLine kind="advisory" text={said.text} detail={said.detail} />}
     </div>
   );
 }

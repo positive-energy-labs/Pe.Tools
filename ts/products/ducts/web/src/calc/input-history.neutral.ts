@@ -3,7 +3,6 @@ import { z } from "zod";
 import { decode } from "@pe/agent-contracts";
 import type { FansCalcEdits } from "@pe/fans-contract/product";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
-import type { WorkHistoryEntry } from "@pe/agent-contracts";
 import { CRITERION_WORDS } from "@pe/ducts-contract/criterion-words.neutral";
 
 export const editMetaSchema = z.strictObject({
@@ -21,43 +20,9 @@ export const editMetaSchema = z.strictObject({
     .optional(),
 });
 export type EditMeta = z.infer<typeof editMetaSchema>;
-export const inputHistoryMetaSchema = editMetaSchema.omit({ label: true });
 
 export function describeInputHistory({ label, ...meta }: EditMeta) {
   return { label, meta };
-}
-
-export function presentInputHistory(
-  entries: readonly WorkHistoryEntry<z.output<typeof inputHistoryMetaSchema>>[],
-  refusal: string | null,
-) {
-  const undo = entries.filter((entry) => entry.state === "applied").at(-1);
-  const redo = entries.filter((entry) => entry.state === "undone").at(-1);
-  const cleared = undo?.detail === "available" ? undo.meta : null;
-  const last = entries.at(-1);
-  return {
-    undoLabel: undo?.label ?? null,
-    redoLabel: redo?.label ?? null,
-    cleared:
-      undo && cleared?.clear
-        ? {
-            press: undo.press,
-            rowKey: cleared.rowKey ?? null,
-            was: cleared.was ?? undo.label,
-            row: cleared.row ? { ...cleared.row, ids: [...cleared.row.ids] } : undefined,
-          }
-        : null,
-    last: refusal
-      ? { label: "restore", words: "", refusal }
-      : last && !last.internal
-        ? {
-            // Name this entry's state; it does not identify the most recent movement.
-            label: `${last.state === "undone" ? "undid " : ""}${last.label}`,
-            // Entries cannot distinguish a new forward edit from a redo. Never infer effect numbers.
-            words: last.detail === "unavailable" ? "detail unavailable" : "",
-          }
-        : null,
-  };
 }
 
 const NOUNS: Record<string, string> = {

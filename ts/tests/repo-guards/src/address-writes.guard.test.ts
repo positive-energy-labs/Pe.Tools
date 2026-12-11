@@ -29,7 +29,7 @@ test("web address writes go through the visit-aware adapter", () => {
       "--",
       "ts/apps/web/src",
       "ts/packages/web-kernel/src",
-      "ts/packages/kit/src",
+      "ts/packages/ui/src",
       ":(glob)ts/products/*/web/src/**",
     ],
     {

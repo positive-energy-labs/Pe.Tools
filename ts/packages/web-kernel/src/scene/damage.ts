@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { rowDamage } from "@pe/kit/table/model";
 import { landing } from "./marks.ts";
 import { damageAlpha, WHITE } from "./grounds.ts";
 import { instancePositions } from "./primitives.ts";
@@ -12,7 +11,14 @@ import type {
   SceneMeshes,
 } from "./types.ts";
 
-export const damageMark = (row: unknown) => ({ "data-damage": rowDamage(row) || undefined });
+/** A row's damage word: its own non-empty `damage` string, else none. */
+const rowDamage = (row: unknown) =>
+  (row &&
+    typeof row === "object" &&
+    "damage" in row &&
+    typeof row.damage === "string" &&
+    row.damage) ||
+  null;
 export const damageColors = {
   core: new THREE.Color(),
   rim: new THREE.Color(),

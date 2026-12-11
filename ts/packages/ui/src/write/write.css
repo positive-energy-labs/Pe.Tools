@@ -1,0 +1,99 @@
+/* Every framed control is one family (row 20): one hairline, the row height, ground's radius. Hover
+   paints a fill only, so nothing moves. Ground's layer order holds: utilities still win. */
+@layer components {
+  [data-control] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-block-size: var(--spacing-row);
+    padding-inline: 6px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background-color: var(--on);
+    white-space: nowrap;
+  }
+  button[data-control] {
+    cursor: pointer;
+  }
+  [data-control="framed"] {
+    box-shadow: var(--shadow-raised);
+  }
+  [data-control="framed"]:active {
+    box-shadow: var(--shadow-sunk);
+  }
+  /* A field inside a grid cell: the cell's hairlines are its frame (G2). */
+  [data-control="quiet"],
+  [role="gridcell"] label[data-control] {
+    border-color: transparent;
+    background-color: transparent;
+  }
+  /* A refused commit drops its fill; the ring draws outside the fill, never on its edge (L16). */
+  [data-control="commit"]:not([aria-disabled="true"]) {
+    border-color: transparent;
+    background-color: var(--commit);
+    color: var(--page);
+    outline-offset: 2px;
+  }
+  :is(button, label)[data-control]:not([data-control="commit"], [aria-disabled="true"]):hover {
+    background-color: var(--hover);
+  }
+  /* Control state is ground's; this greys write's own controls only, never a list option. */
+  :is([data-control], [data-control] *)[aria-disabled="true"] {
+    color: var(--ink-mute);
+    cursor: default;
+  }
+  /* Busy keeps the label in flow (width and focus hold) and lays a glyph over it. */
+  [data-control][aria-busy="true"] > * {
+    visibility: hidden;
+  }
+  [data-control][aria-busy="true"]::after {
+    content: "···";
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+  }
+
+  /* A text field's ring belongs to its frame (row 19). */
+  label[data-control] {
+    display: flex;
+    cursor: text;
+  }
+  label[data-control]:has(:focus-visible) {
+    outline: 2px solid var(--ink);
+    outline-offset: -2px;
+  }
+  /* A percentage width gives a field no min-content of its own, so a frame fits a narrow track;
+     the 3ch basis keeps a value visible beside a long unit. */
+  [data-control] :is(input, textarea) {
+    all: unset;
+    flex: 1 0 3ch;
+    inline-size: 100%;
+  }
+  [data-control] textarea {
+    field-sizing: content;
+  }
+  /* Busy mutes write's own inputs (a cell, a switch), never another base's input. */
+  :is([data-control], [data-control] *)::placeholder,
+  :is([data-control] input, [role="switch"])[aria-busy="true"] {
+    color: var(--ink-mute);
+  }
+  [data-staged] {
+    font-weight: var(--font-weight-strong);
+  }
+
+  input[role="switch"] {
+    appearance: none;
+    inline-size: 24px;
+    block-size: 14px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: linear-gradient(var(--ink-2), var(--ink-2)) 1px 50% / 10px 10px no-repeat;
+    transition: background-position var(--motion-control) var(--ease-settle);
+  }
+  input[role="switch"]:checked {
+    background-color: var(--commit);
+    background-image: linear-gradient(var(--page), var(--page));
+    background-position: calc(100% - 1px) 50%;
+  }
+}

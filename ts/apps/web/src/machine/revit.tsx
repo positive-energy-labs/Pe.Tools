@@ -1,9 +1,7 @@
 /** Runtime census and repair controls. Open owns document selection and binding. */
 import type { Machine, MachineSession } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
-import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
-import { PidChip } from "#/components/lang/process";
-import { useLifecycle } from "./lifecycle";
+import { Button, OutcomeLine } from "@pe/ui/write";
+import { PidChip, useLifecycle } from "./lifecycle";
 import { useDeskDoor } from "#/frame/desk";
 import { BootstrapAlignment } from "./bootstrap";
 import {
@@ -25,12 +23,12 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
   const execution = executionRefusal(row);
   return (
     <section
-      className="flex flex-col gap-1 hairline-b py-2"
+      className="flex flex-col gap-1 border-b border-line py-2"
       aria-label={`Revit ${row.year} ${nameOf(row)}`}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">Revit {row.year}</span>
-        <span className="face-mono">{nameOf(row)}</span>
+        <span className="font-strong">Revit {row.year}</span>
+        <span className="font-mono">{nameOf(row)}</span>
         {pid && <PidChip pid={pid} />}
         <span data-tone={PHASE_TONE[phase]}>{phase}</span>
         <span className="text-ink-2">
@@ -44,7 +42,8 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
         </p>
       )}
       {execution && <p className="text-ink-2">{execution}</p>}
-      {strip}
+      {/* The outcome's row is held at rest, so a landing outcome moves nothing below it. */}
+      <div className="min-h-row">{strip}</div>
     </section>
   );
 }
@@ -64,23 +63,17 @@ export function RevitGroup({
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
       <BootstrapAlignment machine={machine} refusal={refusal} />
-      {desk && (
-        <Button kind="quiet" label="Show the desk" onClick={() => desk.reveal(session)}>
-          Show the desk
-        </Button>
-      )}
+      {desk && <Button kind="quiet" label="Show the desk" onPress={() => desk.reveal(session)} />}
       {sessions === null ? (
-        <div>
+        machine.legs.sessions?.error ? (
           <OutcomeLine
-            kind={machine.legs.sessions?.error ? "error" : "busy"}
-            label={
-              machine.legs.sessions?.error
-                ? "Tools couldn’t check for open Revit windows."
-                : "Checking for open Revit windows…"
-            }
+            kind="error"
+            text="Tools couldn’t check for open Revit windows."
+            detail={machine.legs.sessions.error}
           />
-          <OutcomeDetails detail={machine.legs.sessions?.error} />
-        </div>
+        ) : (
+          <OutcomeLine kind="busy" text="Checking for open Revit windows…" />
+        )
       ) : !selected?.length ? (
         <p className="text-ink-2">
           {session

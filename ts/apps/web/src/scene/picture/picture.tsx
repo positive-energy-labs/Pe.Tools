@@ -10,27 +10,37 @@ import type * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AttentionDocument,
-  elementUniqueId,
   hovered as hoveredRef,
   setHovered,
   useAttentionDocument,
   useMembers,
   type Members,
   type SubjectKey,
-} from "@pe/kit/lang/attention";
-import { ButtonGroup } from "@pe/kit/lang/button";
-import { land } from "@pe/kit/lib/utils";
+} from "@pe/web-kernel/attention";
+import { elementUniqueId } from "@pe/web-kernel/element-index";
+import {
+  useElementAttention,
+  useHoveredIssue,
+  useIssueHover,
+} from "@pe/web-kernel/scene/attention";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Key as Chord } from "@pe/ui/teach";
+import { Button, OutcomeLine, Switcher, useKeys, type Key } from "@pe/ui/write";
 import { useLiveOrbit } from "#/scene/live-orbit";
-import { PaneOverlay } from "@pe/kit/lang/pane";
 import { PictureReadout } from "#/scene/readout";
-import { nameOrFallback } from "@pe/kit/lang/revit-target";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import type { TeachingPaneRender } from "@pe/kit/lang/teaching-layout";
 import { toggleLayer, type DocumentKey, type PicturePage } from "@pe/agent-contracts";
-import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import "./picture.css";
 
 import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
-import { useElementAttention, useHoveredIssue, useIssueHover } from "@pe/web-kernel/attention";
 import { SelectionBoxButton } from "@pe/web-kernel/revit/element-menu";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { alarmLayers } from "@pe/web-kernel/scene/damage";
@@ -42,7 +52,7 @@ import { pictureModes } from "#/scene/stage-teaching";
 import { strandLayers } from "#/scene/strands";
 import type { Bounds, IssueTarget } from "@pe/web-kernel/scene/types";
 
-import { usePictureFloaters } from "./floaters";
+import { Docked, Docks, usePictureFloaters, type PictureFloater } from "./floaters";
 import { boundsOfIds, ModelPicture, poseOf, usePictureBounds } from "./model";
 import {
   type PictureLayer,
@@ -128,9 +138,46 @@ function jumpSubject(key: SubjectKey, members: Members, elements: ElementIndex) 
   return { selected: key as string, ids: new Set(ids.filter((n) => Number.isFinite(n) && n > 0)) };
 }
 
-const landPicture = (node: HTMLDivElement | null) => {
-  if (node) land(node);
+/** What the route's pane frame draws around the picture: a head (title, help, actions) and the body. */
+export type PicturePane = (
+  body: ReactNode,
+  head: { title?: ReactNode; help: string; actions: ReactNode },
+) => ReactNode;
+
+const CORNERS = ["tl", "tr", "bl", "br"] as const;
+type Corner = (typeof CORNERS)[number];
+// A bottom dock stacks upward, so its first floater sits on the corner.
+const DOCK: Record<Corner, string> = {
+  tl: "top-0 left-0 flex-col items-start",
+  tr: "top-0 right-0 flex-col items-end",
+  bl: "bottom-0 left-0 flex-col-reverse items-start",
+  br: "bottom-0 right-0 flex-col-reverse items-end",
 };
+type Toggle = { key: string; label: string; chord?: string; on?: boolean; open?: boolean };
+/** Layers or floaters as one checkable menu in the head: each row toggles one, its chord beside it. */
+function Toggles(p: { label: string; items: readonly (Toggle & { toggle: () => void })[] }) {
+  const on = p.items.filter((i) => i.on ?? i.open).map((i) => i.key);
+  const of = useCollection({
+    nodes: p.items.map((item) => ({ key: item.key, item })),
+    text: (i) => i.label,
+    selection: "many",
+    selected: new Set(on),
+    onPick: (key) => p.items.find((i) => i.key === key)?.toggle(),
+  });
+  if (!p.items.length) return null;
+  return (
+    <Menu
+      {...{ of, label: p.label }}
+      row={(i) => ({ title: i.label, trail: i.chord && <Chord chord={i.chord} /> })}
+      trigger={(t) => (
+        <Button {...t} kind="quiet" label={p.label}>
+          {`${p.label} ${on.length}/${p.items.length}`}
+        </Button>
+      )}
+    />
+  );
+}
+
 const NO_MEMBERS: Members = new Map();
 const NO_STRANDS: readonly PictureStrand[] = [];
 
@@ -157,7 +204,7 @@ export function Picture<L extends string, F extends string>({
   };
   page: PicturePage<L, F>;
   setPage: (next: Partial<PicturePage<L, F>>) => void;
-  renderPane: TeachingPaneRender;
+  renderPane: PicturePane;
   content: PictureContent<L, F>;
   /** Reports the committed renderer pose as derived facts; never writes Page. */
   onPose?: (pose: OrbitViewport | null) => void;
@@ -165,13 +212,13 @@ export function Picture<L extends string, F extends string>({
   jump?: RefObject<((key: SubjectKey) => void) | null>;
 }) {
   // No document = selection and member registration silently do nothing (the fan sheet's 10-28
-  // defect), so a Picture outside an `AttentionRoot` fails loudly instead.
+  // defect), so a Picture outside an `AttentionScope` fails loudly instead.
   const visibleLayers = useMemo(
     () => layersOn(page.layers, content.layerOptions),
     [page.layers, content.layerOptions],
   );
   const doc = useContext(AttentionDocument);
-  if (!doc) throw new Error("Picture requires an AttentionRoot (attention document)");
+  if (!doc) throw new Error("Picture requires an AttentionScope (attention document)");
   useAttentionDocument(doc, selection);
   const registry = useContext(RegistryContext);
   const selectedKeys = useAtomValue(selection);
@@ -417,7 +464,7 @@ export function Picture<L extends string, F extends string>({
           : null,
     });
   };
-  const jumpTo = (stage: ReturnType<typeof useStage>, key: SubjectKey) => {
+  const jumpTo = (stage: Pick<ReturnType<typeof useStage>, "poseOf">, key: SubjectKey) => {
     const { selected: next, ids } = jumpSubject(key, members, elements);
     const same = next === page.selected;
     const box = ids.size ? boundsOfIds(read.meshes, content.lines, ids, elements) : null;
@@ -433,7 +480,22 @@ export function Picture<L extends string, F extends string>({
     setPage(same ? { viewport: view } : { selected: next, issue: "", viewport: view });
   };
 
-  const floaters = usePictureFloaters({
+  const [legendOpen, setLegendOpen] = useState(true);
+  const legend = content.furniture?.legend;
+  const [docks, setDocks] = useState<Partial<Record<Corner, HTMLElement | null>>>({});
+  const dockRefs = useMemo(
+    () =>
+      Object.fromEntries(
+        CORNERS.map((c) => [
+          c,
+          (el: HTMLElement | null) => setDocks((d) => (d[c] === el ? d : { ...d, [c]: el })),
+        ]),
+      ) as Record<Corner, (el: HTMLElement | null) => void>,
+    [],
+  );
+  const stageScope = useRef<HTMLElement | null>(null);
+  stageScope.current = pictureHost;
+  const pictureFloaters = usePictureFloaters({
     picture,
     pose,
     bounds,
@@ -445,6 +507,44 @@ export function Picture<L extends string, F extends string>({
     swap,
     flat: flat && { key: flat.key, label: flat.label, small: () => flat.render("inset") },
   });
+  const floaters: PictureFloater[] =
+    legend == null || legend === false
+      ? pictureFloaters
+      : [
+          ...pictureFloaters,
+          {
+            key: "legend",
+            label: "legend",
+            says: "Show or hide the legend",
+            corner: "bl",
+            open: legendOpen,
+            toggle: () => setLegendOpen(!legendOpen),
+            body: legend,
+          },
+        ];
+  const toggleKey = (key: L) =>
+    setPage({
+      layers: toggleLayer(
+        content.layerOptions.map((option) => option.key),
+        visibleLayers,
+        key,
+      ),
+    });
+  // The picture's own chords answer while focus is in the picture, like the stage's.
+  const chords: (Key & { chord: string; says: string; run: () => void })[] = [
+    ...(flat
+      ? [{ chord: "S" as const, label: "swap pictures", says: "swap the two pictures", run: swap }]
+      : []),
+    ...content.layerOptions.flatMap((o) =>
+      o.chord
+        ? [{ chord: o.chord, label: o.label, says: o.says ?? o.label, run: () => toggleKey(o.key) }]
+        : [],
+    ),
+    ...floaters.flatMap((f) =>
+      f.chord ? [{ chord: f.chord, label: f.label, says: f.label, run: f.toggle }] : [],
+    ),
+  ];
+  useKeys(chords, stageScope);
 
   return (
     <PictureStage
@@ -463,8 +563,9 @@ export function Picture<L extends string, F extends string>({
 
         const readout = (
           <PictureReadout
-            subject={content.readout.subject}
-            title={pickedKey == null ? undefined : nameOrFallback(content.name(pickedKey))}
+            title={
+              pickedKey == null ? undefined : content.name(pickedKey)?.trim() || "unnamed element"
+            }
             pending={read.pending ? "refreshing" : undefined}
             retained={
               holding
@@ -500,7 +601,7 @@ export function Picture<L extends string, F extends string>({
             capturing={capture.pending}
             bounds={bounds}
             orbit={orbit}
-            wheelHost={pictureHost?.closest<HTMLElement>("[data-slot='pane-field']")}
+            wheelHost={pictureHost}
             layers={layers}
             selected={selected}
             lit={lit}
@@ -520,6 +621,9 @@ export function Picture<L extends string, F extends string>({
             <div
               ref={setPictureHost}
               data-picture=""
+              data-picture-field=""
+              // Focusable, so a press in the picture gives the stage focus and its keys answer.
+              tabIndex={-1}
               aria-busy={read.pending || undefined}
               data-reading={read.pending ? "pending" : undefined}
               className="relative flex size-full min-h-0 flex-col"
@@ -537,18 +641,35 @@ export function Picture<L extends string, F extends string>({
                   setLanded(null);
               }}
             >
-              {picture === "model" || !flat ? model : flat.render("main", readout)}
-
-              {absent ? (
-                <PaneOverlay label="Subject not in picture" place="tl">
-                  <div data-picture-absent="">
-                    <OutcomeLine kind="advisory" label={absent} />
-                  </div>
-                </PaneOverlay>
-              ) : null}
+              <Docks value={docks}>
+                {picture === "model" || !flat ? model : flat.render("main", readout)}
+                {absent ? (
+                  <Docked corner="tl">
+                    <div data-picture-absent="" className="flex min-w-0 p-1">
+                      <OutcomeLine kind="advisory" text={absent} />
+                    </div>
+                  </Docked>
+                ) : null}
+                {floaters.map((f) =>
+                  f.open ? (
+                    <Docked key={f.key} corner={f.corner} label={f.label} resize={f.resize}>
+                      {f.body}
+                    </Docked>
+                  ) : null,
+                )}
+              </Docks>
+              {CORNERS.map((c) => (
+                <div
+                  key={c}
+                  ref={dockRefs[c]}
+                  data-dock={c}
+                  className={`pointer-events-none absolute flex gap-1 *:pointer-events-auto ${DOCK[c]}`}
+                />
+              ))}
               {landed?.box ? (
                 <div
                   aria-hidden
+                  data-reach="landed"
                   className="pointer-events-none absolute"
                   style={{
                     left: landed.box.x - 6,
@@ -557,48 +678,43 @@ export function Picture<L extends string, F extends string>({
                     height: landed.box.height + 12,
                   }}
                   key={landed.n}
-                  ref={landPicture}
                 />
               ) : null}
             </div>
           </>,
           {
             title: content.furniture?.title,
+            help: [stage.help, ...chords.map((c) => `${c.chord}: ${c.says}`)].join(" · "),
             actions: (
-              <ButtonGroup>
+              <span className="flex shrink-0 items-center gap-1 whitespace-nowrap *:shrink-0">
                 {pickedId != null ? (
                   <SelectionBoxButton target={observedElements(observation, [pickedId])} />
                 ) : null}
                 {stage.goTo}
                 {content.furniture?.actions}
-              </ButtonGroup>
+                {flat ? (
+                  <Switcher
+                    label="picture"
+                    value={picture as string}
+                    options={pictureModes(flat).map((o) => ({
+                      value: o.key,
+                      label: o.label,
+                      hint: o.says,
+                    }))}
+                    onChange={(key) => setPage({ picture: key as typeof picture })}
+                  />
+                ) : null}
+                <Toggles
+                  label="layers"
+                  items={content.layerOptions.map((o) => ({
+                    ...o,
+                    on: visibleLayers.includes(o.key),
+                    toggle: () => toggleKey(o.key),
+                  }))}
+                />
+                <Toggles label="floaters" items={floaters} />
+              </span>
             ),
-            modes: flat
-              ? {
-                  label: "picture",
-                  value: picture,
-                  onChange: (key) => setPage({ picture: key as typeof picture }),
-                  // `S` sits on the other picture, so the one chord always swaps.
-                  options: pictureModes(flat).map((option) => ({
-                    ...option,
-                    chord: option.key === picture ? undefined : "S",
-                  })),
-                }
-              : undefined,
-            layers: {
-              value: visibleLayers,
-              options: content.layerOptions,
-              onToggle: (key) =>
-                setPage({
-                  layers: toggleLayer(
-                    content.layerOptions.map((option) => option.key),
-                    visibleLayers,
-                    key as L,
-                  ),
-                }),
-            },
-            legend: content.furniture?.legend,
-            floaters,
           },
         );
       }}

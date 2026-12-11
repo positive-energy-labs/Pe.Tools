@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import type { HostOpResponse } from "@pe/host-contracts/operation-types";
-import { Button } from "@pe/kit/lang/button";
-import { Input } from "@pe/kit/lang/input";
-import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
+import { Popover } from "@pe/ui/overlay";
+import { Button, Input } from "@pe/ui/write";
 import { instanceBounds } from "@pe/web-kernel/scene/geometry";
 import type { PictureLayer } from "@pe/web-kernel/scene/picture/content";
 import { peClient } from "#/host/pe-client";
@@ -119,19 +118,19 @@ export function DigestChanges({
 
   const name = (path: string) => path.split(/[\\/]/).at(-1);
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button label="Digest changes" pressed={changes !== null}>
-            {changes && inputs
-              ? changes.matchesView
-                ? `${name(inputs.before)} → ${name(inputs.after)}`
-                : "Digest Source mismatch"
-              : "Digest changes"}
-          </Button>
-        }
-      />
-      <SubjectPopoverContent>
+    <Popover
+      label="Digest changes"
+      trigger={(t) => (
+        <Button {...t} label="Digest changes" pressed={changes !== null}>
+          {changes && inputs
+            ? changes.matchesView
+              ? `${name(inputs.before)} → ${name(inputs.after)}`
+              : "Digest Source mismatch"
+            : "Digest changes"}
+        </Button>
+      )}
+    >
+      <div className="p-gutter">
         <form onSubmit={(event) => void compare(event)} className="grid gap-2">
           <Input
             required
@@ -150,7 +149,7 @@ export function DigestChanges({
               Compare
             </Button>
             {changes && (
-              <Button label="Clear digest outlines" busy={busy} onClick={() => onChanges(null)}>
+              <Button label="Clear digest outlines" busy={busy} onPress={() => onChanges(null)}>
                 Clear
               </Button>
             )}
@@ -176,7 +175,7 @@ export function DigestChanges({
               ))}
           </div>
         </form>
-      </SubjectPopoverContent>
+      </div>
     </Popover>
   );
 }

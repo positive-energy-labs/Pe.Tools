@@ -99,6 +99,8 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 
 [docs/design/SURFACE-PHILOSOPHY.md](docs/design/SURFACE-PHILOSOPHY.md) holds UI surface philosophy (`house` reads it). Open design-system decisions and gaps live in [docs/features/design-system/LEDGER.md](docs/features/design-system/LEDGER.md). The web app's design-system route is the executable design authority.
 
+**Browser policy (owner, 2026-12-09):** the web UI runs in Chromium/WebView2 only (Tray WebView2, Edge PWA, local Chrome/Edge tabs). Use Baseline Newly available platform features freely; ship no polyfills, no `@supports not` fallbacks, and no Firefox/Safari branches. The UI base is `@pe/ui` ([ADR 0070](docs/adr/0070-hybrid-tactile-ui-base.md)).
+
 ### Tooling Footguns
 
 - **Windows PowerShell quoting & exit codes:** `@name` splats a single string into one argument per character (wrap command output in `@(...)`, or better, let a repo script build the list); `rg` alternation/quotes/globs need PS-safe forms; `$PID`/`$Host` are readonly built-ins; `2>&1` on a native exe fabricates `NativeCommandError` from benign stderr; `rg` exit 1 means "no matches". Never pass JSON inline on a command line (`pea ... --request '{...}'` breaks in re-quoting)—write payloads/patterns to a file or use harness Read/Grep tools.

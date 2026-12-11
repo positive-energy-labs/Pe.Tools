@@ -3,12 +3,10 @@
  * the gateway address; T3's settings hold the provider instances it provisions. Standard
  * subscriptions stay in T3's own provider settings, linked here, never repeated.
  */
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import type { z } from "zod";
 import type { httpRoutes } from "@pe/agent-contracts/pe-api";
-import { Button } from "@pe/kit/lang/button";
-import { Input, Label } from "@pe/kit/lang/input";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Button, Input, OutcomeLine } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
 
 type ApertureStatus = z.output<(typeof httpRoutes)["aperture.get"]["output"]>;
@@ -23,6 +21,7 @@ const laneWords: Record<Lane["state"], string> = {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function ApertureCard({ refusal }: { refusal: string | null }) {
+  const gatewayId = useId();
   const [status, setStatus] = useState<ApertureStatus | null>(null);
   const [gateway, setGateway] = useState("");
   const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
@@ -76,22 +75,23 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
       {status && !status.t3 && (
         <p data-tone="caution">Tools is running without T3, so there are no T3 lanes to set.</p>
       )}
-      <Label>
-        Gateway
+      <div>
+        <label htmlFor={gatewayId}>Gateway</label>
         <Input
-          face="mono"
+          id={gatewayId}
+          className="font-mono"
           value={gateway}
           placeholder={status?.firmGateway ?? "https://aperture.example.ts.net"}
           onChange={(event) => setGateway(event.target.value)}
         />
-      </Label>
+      </div>
       {reading?.state === "off" ? (
         <p className="text-ink-2">
           Aperture is off for you.
           {status?.firmGateway ? (
             <>
               {" "}
-              Your firm’s default is <span className="face-mono">{status.firmGateway}</span> — save
+              Your firm’s default is <span className="font-mono">{status.firmGateway}</span> — save
               an address to turn it back on.
             </>
           ) : (
@@ -108,12 +108,12 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
       )}
       {reading?.state === "unreachable" && <p data-tone="caution">{reading.problem}</p>}
       {reading?.state === "reachable" && (
-        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dl className="m-0 grid gap-y-1" style={{ gridTemplateColumns: "auto 1fr" }}>
           {status?.lanes.map((lane) => (
             <div key={lane.family} className="contents">
               <dt className="font-semibold">{lane.label}</dt>
               <dd className="m-0" data-tone={lane.state === "current" ? undefined : "caution"}>
-                <span className="face-mono">{reading.models[lane.family]?.join(", ")}</span>{" "}
+                <span className="font-mono">{reading.models[lane.family]?.join(", ")}</span>{" "}
                 <span className="text-ink-2">
                   · {laneWords[lane.state]}
                   {lane.mcp ? " · Aperture MCP" : ""}
@@ -153,7 +153,7 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
                     ? "Checking the gateway…"
                     : null)
           }
-          onClick={save}
+          onPress={save}
         >
           save and refresh
         </Button>
@@ -173,12 +173,12 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
                     ? "Updating Aperture lanes…"
                     : null)
           }
-          onClick={clear}
+          onPress={clear}
         >
           clear
         </Button>
       </div>
-      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
+      {said && <OutcomeLine kind="advisory" text={said.text} detail={said.detail} />}
     </div>
   );
 }

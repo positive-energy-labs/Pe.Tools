@@ -1,11 +1,13 @@
-import { useList } from "@pe/kit/lang/list";
-import { PlainList } from "@pe/kit/lang/list";
 /**
  * What the drawings say about one element on hover or selection: its size, length and flows, each
  * value beside where it came from. A missing value is printed as missing, never left blank.
  */
 import { ISSUE_KINDS } from "./issues.tsx";
-import { SubjectText } from "@pe/kit/lang/revit-target";
+import type { ReactNode } from "react";
+import { useHint } from "@pe/ui/overlay";
+import { Section } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
+import { ElementText } from "./subject-text.tsx";
 import type { DuctNode, Issue, Segment } from "./encoding.tsx";
 const num = (value: number | null | undefined, unit: string, digits = 0) =>
   value == null ? null : `${value.toFixed(digits)} ${unit}`;
@@ -20,7 +22,7 @@ function Rows({ rows }: { rows: readonly Row[] }) {
       {rows.map(([label, value, source]) => (
         <div key={`${label}:${source}`} className="contents">
           <dt className="text-ink-2">{label}</dt>
-          <dd className={value == null ? "text-ink-mute" : "face-mono"}>{value ?? "missing"}</dd>
+          <dd className={value == null ? "text-ink-mute" : "font-mono"}>{value ?? "missing"}</dd>
           <dd className="text-ink-mute">{value == null ? "" : source}</dd>
         </div>
       ))}
@@ -32,26 +34,41 @@ function Issues({ issues: all }: { issues: readonly Issue[] }) {
   const issues = all.filter(
     (issue, k) => all.findIndex((x) => x.kind === issue.kind && x.note === issue.note) === k,
   );
-  const list = useList({
-    items: issues,
-    keyOf: (issue) => issue.id,
-    search: (issue) => ({ text: [issue.note, issue.kind] }),
-  });
+  if (!issues.length)
+    return (
+      <Empty story="scope" exit="Select another element">
+        no issue names it
+      </Empty>
+    );
   return (
-    <PlainList
-      list={list}
-      aria-label="element issues"
-      empty={{ message: "no issue names it", exit: "Select another element" }}
-      row={(issue) => ({
-        label: (
-          <SubjectText text={issue.note} revit={issue.elementId == null ? [] : [issue.elementId]} />
-        ),
-        meta: ISSUE_KINDS[issue.kind].label,
-        title: ISSUE_KINDS[issue.kind].what,
-      })}
-    />
+    <ul aria-label="element issues">
+      {issues.map((issue) => (
+        <li key={issue.id} className="flex items-baseline justify-between gap-2">
+          <span>
+            <ElementText text={issue.note} ids={issue.elementId == null ? [] : [issue.elementId]} />
+          </span>
+          <span {...useHint(ISSUE_KINDS[issue.kind].what)} className="text-ink-2">
+            {ISSUE_KINDS[issue.kind].label}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
+/** One element's facts under its heading line, then the findings that name it. */
+const Facts = (p: {
+  label: ReactNode;
+  id: number;
+  rows: readonly Row[];
+  issues: readonly Issue[];
+}) => (
+  <div className="flex flex-col gap-2" data-facts={p.id}>
+    <Section label={p.label}>
+      <Rows rows={p.rows} />
+    </Section>
+    <Issues issues={p.issues} />
+  </div>
+);
 export function SegmentFactsView({
   segment,
   derivedCfm,
@@ -63,48 +80,41 @@ export function SegmentFactsView({
 }) {
   const revit = segment.revit;
   return (
-    <div className="flex flex-col gap-2" data-facts={segment.id}>
-      <p>
-        {segment.kind} · {segment.type ?? "no type"} · {segment.systemName ?? "no system"}
-      </p>
-      <Rows
-        rows={[
-          ["size", `${segment.size} ${segment.shape}`, "geometry"],
-          ["length", num(segment.lengthFt, "ft", 2), "geometry"],
-          ["Pe flow", num(derivedCfm, "cfm"), "derived (pass 1)"],
-          ["Revit flow", num(revit.flowCfm, "cfm"), "revit-reported"],
-          ["velocity", num(revit.velocityFpm, "fpm"), "revit-reported"],
-          ["friction", num(revit.frictionInWgPer100Ft, "in-wg/100 ft", 3), "revit-reported"],
-          ["pressure drop", num(revit.pressureDropInWg, "in-wg", 4), "revit-reported"],
-          ["roughness", num(segment.roughness.valueFt, "ft", 4), segment.roughness.provenance],
-        ]}
-      />
-      <Issues issues={issues} />
-    </div>
+    <Facts
+      id={segment.id}
+      issues={issues}
+      label={`${segment.kind} · ${segment.type ?? "no type"} · ${segment.systemName ?? "no system"}`}
+      rows={[
+        ["size", `${segment.size} ${segment.shape}`, "geometry"],
+        ["length", num(segment.lengthFt, "ft", 2), "geometry"],
+        ["Pe flow", num(derivedCfm, "cfm"), "derived (pass 1)"],
+        ["Revit flow", num(revit.flowCfm, "cfm"), "revit-reported"],
+        ["velocity", num(revit.velocityFpm, "fpm"), "revit-reported"],
+        ["friction", num(revit.frictionInWgPer100Ft, "in-wg/100 ft", 3), "revit-reported"],
+        ["pressure drop", num(revit.pressureDropInWg, "in-wg", 4), "revit-reported"],
+        ["roughness", num(segment.roughness.valueFt, "ft", 4), segment.roughness.provenance],
+      ]}
+    />
   );
 }
 export function NodeFactsView({ node, issues }: { node: DuctNode; issues: readonly Issue[] }) {
   return (
-    <div className="flex flex-col gap-2" data-facts={node.id}>
-      <p>
-        {node.kind} · {node.family ?? node.category}
-        {node.type ? ` · ${node.type}` : ""} · {node.systemName ?? "no system"}
-      </p>
-      <Rows
-        rows={[
-          ["part", node.partType ?? null, "revit-reported"],
-          ...node.facts
-            .filter((fact) => node.kind !== "terminal" || fact.key !== `slot:${node.flowParameter}`)
-            .map(
-              (fact): Row => [
-                fact.key,
-                fact.value != null ? factNumber(fact.value, fact.unit) : (fact.text ?? null),
-                fact.provenance,
-              ],
-            ),
-        ]}
-      />
-      <Issues issues={issues} />
-    </div>
+    <Facts
+      id={node.id}
+      issues={issues}
+      label={`${node.kind} · ${node.family ?? node.category}${node.type ? ` · ${node.type}` : ""} · ${node.systemName ?? "no system"}`}
+      rows={[
+        ["part", node.partType ?? null, "revit-reported"],
+        ...node.facts
+          .filter((fact) => node.kind !== "terminal" || fact.key !== `slot:${node.flowParameter}`)
+          .map(
+            (fact): Row => [
+              fact.key,
+              fact.value != null ? factNumber(fact.value, fact.unit) : (fact.text ?? null),
+              fact.provenance,
+            ],
+          ),
+      ]}
+    />
   );
 }

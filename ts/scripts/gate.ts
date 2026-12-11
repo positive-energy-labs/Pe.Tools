@@ -81,8 +81,8 @@ function fullChecks(): Step[] {
     ],
     [
       "Page projection",
-      resolve(root, "packages/kit"),
-      [process.execPath, "scripts/page.mjs", "--check"],
+      resolve(root, "apps/host"),
+      [process.execPath, "scripts/snowdon-tour-page.mjs", "--check"],
     ],
     ["repo guards", resolve(root, "tests/repo-guards"), ["vp", "test", "run"]],
   );

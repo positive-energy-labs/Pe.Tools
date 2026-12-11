@@ -4,9 +4,8 @@ import { cellPatches, type RouteStatePatch } from "@pe/agent-contracts";
 import { type DuctsDesign } from "@pe/duct-systems-contract/ducts";
 import { fanWriteSegments } from "@pe/fans-contract/product";
 import { LOSS_RULES, ruleByKey } from "@pe/ducts-domain/loss-rules";
-import { Button } from "@pe/kit/lang/button";
-import { cellFromDraft, StateCell } from "@pe/kit/lang/cell";
-import { ValueDiff } from "@pe/kit/lang/outcome";
+import { useEffect, useRef } from "react";
+import { Button, Cell, ValueDiff } from "@pe/ui/write";
 import type { LossesWork } from "@pe/ducts-web/work";
 import { PressureEquivalent } from "./pressure-equivalent.tsx";
 
@@ -34,28 +33,30 @@ export function DropCell({
   work: LossesWork;
   label: string;
 }) {
-  const key = subject;
-  const cell = work.doc?.[segment][key] ?? {};
+  const cell = work.doc?.[segment][subject] ?? {};
   const authored = cell.edit?.value;
+  const at = useRef<HTMLSpanElement>(null);
+  // A landing (a review's go-to) brings the drop into view and focuses it.
+  useEffect(() => {
+    if (land) at.current?.querySelector("input")?.focus({ preventScroll: true });
+    if (land) at.current?.scrollIntoView({ block: "nearest" });
+  }, [land]);
   return (
     <span
+      ref={at}
       className="inline-flex items-baseline gap-1 whitespace-nowrap"
       aria-label={label}
       data-e-cell={`${segment}:${id}`}
     >
-      <StateCell
-        {...cellFromDraft(cell, {
-          value: authored ? String(authored.inWg) : held == null ? "" : String(held),
-          cap: "locked",
-          capReason: "Fan inputs are unavailable",
-          note: authored && held != null ? `Revit holds ${held}` : undefined,
-        })}
-        scale="row"
-        land={land}
-        unit={{ label: "in-wg", short: "wg" }}
-        numeric={{ min: 0, digits: 4 }}
+      {/* Drops are stated in Fans; here they read only, with Revit's own value beside an edit. */}
+      <Cell
+        label={label}
+        value={authored ? authored.inWg : held}
+        staged={cell.edit ? (cell.edit.by === "pea" ? "pea" : "human") : undefined}
+        unit="in-wg"
         placeholder="—"
-        transitions={[]}
+        locked={`Fan inputs are unavailable${authored && held != null ? ` · Revit holds ${held}` : ""}`}
+        commit={() => null}
       />
       <PressureEquivalent inWg={authored?.inWg ?? held} />
     </span>
@@ -72,7 +73,7 @@ export function Chips({
 }) {
   const rule = ruleByKey(ruleKey)!;
   const edit = priced.effective.rules[ruleKey]?.table.toUpperCase();
-  if (rule.options.length === 1) return <span className="face-mono">{rule.options[0]}</span>;
+  if (rule.options.length === 1) return <span className="font-mono">{rule.options[0]}</span>;
   // The pressed chip is the table every instance is looked up under now; a edit one also wears
   return (
     <span
@@ -88,13 +89,13 @@ export function Chips({
             // A row's second line sets its buttons quiet; a table chip is a framed pick.
             kind="framed"
             label={table}
-            reason={
+            hint={
               isStaged
                 ? `${table} is edit for every ${rule.family} : ${rule.type}; pick it again to take it back`
                 : `Stage ${table} for every ${rule.family} : ${rule.type}${rule.cond ? ` (${rule.cond})` : ""}`
             }
             pressed={table.toUpperCase() === tableOf(priced, ruleKey).toUpperCase()}
-            onClick={() => void work.write(tablePatches(work.doc, ruleKey, table))}
+            onPress={() => void work.write(tablePatches(work.doc, ruleKey, table))}
           >
             {isStaged ? (
               <span data-tone="caution" data-edit-table={table}>
@@ -141,9 +142,9 @@ export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork
       ),
     );
   };
-  if (!keys.length && !counts.length) return <p className="text-ink-2 t-small">None edit</p>;
+  if (!keys.length && !counts.length) return <p className="text-small text-ink-2">None edit</p>;
   return (
-    <div className="flex flex-col gap-0.5 t-small" data-e-edit="">
+    <div className="flex flex-col gap-0.5 text-small" data-e-edit="">
       {keys.map((key) => {
         const rule = ruleByKey(key) ?? LOSS_RULES[0]!;
         return (
@@ -163,7 +164,7 @@ export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork
       <div className="flex items-baseline gap-2">
         <Button
           label="Discard every edit rule, drop, catalog link, flow and role"
-          onClick={discard}
+          onPress={discard}
         >
           discard
         </Button>

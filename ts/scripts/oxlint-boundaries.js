@@ -206,7 +206,7 @@ const PRODUCT_PATH_MODULES = new Set([
   "apps/host/src/product-paths.ts",
 ]);
 
-const LOWER_PACKAGES = new Set(["host-contracts", "agent-contracts", "runtime", "kit"]);
+const LOWER_PACKAGES = new Set(["host-contracts", "agent-contracts", "runtime"]);
 
 const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/host/catalog-client.ts",
@@ -225,8 +225,8 @@ const HOST_DOOR_INFRASTRUCTURE = new Set([
   "packages/web-kernel/src/revit/observation.tsx",
 ]);
 
-const CHROME_NAMES = new Set(["Pane", "PaneSplit"]);
-const PANE_MODULE = /(^|\/)(lang\/)?pane(\.tsx?)?$/;
+const CHROME_NAMES = new Set(["Pane", "Split"]);
+const PANE_MODULE = /(^|\/)pane(\.tsx?)?$/;
 const DUCTS_COMPOSITION_FILES = new Set([
   "products/duct-systems/web/src/screen/screen.tsx",
   "products/duct-systems/web/src/screen/picture.tsx",
@@ -277,28 +277,21 @@ const importBoundariesRule = {
     const inSharedPkg = pkgName && pkgName !== "mcps";
     const inProducts = file.startsWith("products/");
     const inHostSrc = file.startsWith("apps/host/src/");
-    const inWebOrKitSrc = file.startsWith("apps/web/src/") || file.startsWith("packages/kit/src/");
 
     const visitors = visitModuleSpecifiers(({ node, spec, kind, typeOnly }) => {
-      // 1. No @radix-ui/* anywhere in ts/
-      if (spec.startsWith("@radix-ui/")) {
-        report(node, "Import the @base-ui primitive instead of @radix-ui/*.");
-      }
-
       // 2. No @tanstack/react-query anywhere in ts/
       if (spec === "@tanstack/react-query" || spec.startsWith("@tanstack/react-query/")) {
         report(node, "@tanstack/react-query is retired; do not import it.");
       }
 
-      // 3. One hotkey door: only packages/kit/src/keys.tsx may import @tanstack/react-hotkeys
+      // 3. One hotkey door: only @pe/ui's key modules (write's `useKeys`, list's keys) import it
       if (
-        inWebOrKitSrc &&
-        file !== "packages/kit/src/keys.tsx" &&
+        !file.startsWith("packages/ui/src/") &&
         (spec === "@tanstack/react-hotkeys" || spec.startsWith("@tanstack/react-hotkeys/"))
       ) {
         report(
           node,
-          "Bind hotkeys through useScopeKeys from @pe/kit/keys instead of @tanstack/react-hotkeys.",
+          "Bind keys through useKeys from @pe/ui/write instead of @tanstack/react-hotkeys.",
         );
       }
 
@@ -346,15 +339,13 @@ const importBoundariesRule = {
         }
       }
 
-      // 8. Lower packages direction (host-contracts, agent-contracts, runtime, kit)
+      // 8. Lower packages direction (host-contracts, agent-contracts, runtime)
       if (inLowerPkgSrc) {
         const forbidden =
           /^@pe\/(?:mcps|host|web)(?:\/|$)/.test(spec) ||
           /(?:^|\/)apps\/(?:host|web)(?:\/|$)/.test(spec) ||
           /(?:^|\/)mcps(?:\/|$)/.test(spec) ||
-          (pkgName === "kit" && /^#\/(?:host|route|scene)(?:\/|$)/.test(spec)) ||
           (pkgName !== "runtime" &&
-            pkgName !== "kit" &&
             (/^@pe\/runtime(?:\/|$)/.test(spec) || /(?:^|\/)runtime(?:\/|$)/.test(spec)));
         if (forbidden) {
           report(node, `Lower package "${pkgName}" cannot depend on "${spec}".`);
@@ -503,16 +494,14 @@ const routeBoundariesRule = {
       inWeb &&
       !isDesignSystem &&
       file.endsWith(".tsx") &&
-      !/^apps\/web\/src\/(?:host|navigation|scene|kit)\//.test(file);
+      !/^apps\/web\/src\/(?:host|navigation|scene)\//.test(file);
     const checkRawTransport = inWeb && file !== "apps/web/src/host/catalog-client.ts";
     const checkDuctsComposition = DUCTS_COMPOSITION_FILES.has(file);
 
     const specVisitors = visitModuleSpecifiers(({ node, spec, kind }) => {
       // 1. Route chrome imports (ADR 0035 rule 5)
       if (inRouteFolder && kind === "import") {
-        const pane = PANE_MODULE.test(spec);
-        const kit = spec === "@pe/kit";
-        if (pane || kit) {
+        if (PANE_MODULE.test(spec)) {
           const taken = (node.specifiers ?? [])
             .map((s) => (s.type === "ImportSpecifier" ? getImportedName(s) : s.local?.name))
             .filter((name) => name && CHROME_NAMES.has(name));

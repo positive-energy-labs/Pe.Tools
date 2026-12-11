@@ -1,4 +1,5 @@
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
+import { useElementIndex } from "@pe/web-kernel/element-index";
 import { cellSource, espWord } from "@pe/agent-contracts/slots";
 /**
  * The fan sheet view of /ducts (`?stage=sheet`, the head's "Pricing fans" stage; protoui rounds 1 to 3, 2026-10-28, variant A "Ledger"
@@ -8,13 +9,12 @@ import { cellSource, espWord } from "@pe/agent-contracts/slots";
  * grouped taken / accept / preview, counts in each group header, one batch verb per group that runs
  * every live closer (`kind="commit"` when live).
  */
-import { Button } from "@pe/kit/lang/button";
-import { emptyListState, useList, type ListState } from "@pe/kit/lang/list";
-import { ListView, PlainList, type ListRowParts } from "@pe/kit/lang/list";
-import { Scroll } from "@pe/kit/lang/scroll";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { Fragment, useMemo, useState } from "react";
+import { List, Table, useCollection, type Node } from "@pe/ui/list";
+import { useHint } from "@pe/ui/overlay";
+import { Button, Empty } from "@pe/ui/write";
+import { Fragment, useMemo } from "react";
 import { BlockerRow } from "./blocker-row.tsx";
+import { settled } from "./calc-cell.tsx";
 import type { Closer } from "./closer.ts";
 import { fanLabel, pressure, stableFanKey, type FanPort } from "@pe/ducts-web/calc/model";
 import {
@@ -33,84 +33,90 @@ const rosterState = (row: FanPort) =>
   row.complete
     ? `ESP ${pressure(row.requiredEspInWg)} in-wg ${espWord(true)}`
     : espWord(row.complete);
-const rosterSearch = (row: FanPort) => ({
-  text: [row.mark, row.kind, row.side, String(row.portIndex)],
-  ids: [row.unitId],
-});
+const FIELDS = [
+  { id: "name", label: "Fan", of: (fan: FanPort) => fan.mark },
+  { id: "kind", label: "Kind", of: (fan: FanPort) => fan.kind },
+  { id: "state", label: "ESP", of: rosterState },
+];
 
 export function Roster({ props }: { props: RosterProps }) {
   const subject = useAdmittedSubject();
+  const elements = useElementIndex();
   const wait = props.busy || props.loading ? "Wait for the current read" : null;
-  const [listState, setListState] = useState<ListState<"name">>(emptyListState<"name">());
-  const list = useList({
-    persist: props.address,
-    sorts: { name: (fan: FanPort) => fan.mark },
-    ...(props.value ? { value: props.value, rowsOf: () => props.roster } : { items: props.roster }),
-    keyOf: stableFanKey,
-    search: rosterSearch,
-    select: "multi",
-    state: {
-      ...listState,
-      selected: props.roster
-        .filter((row) => props.picked?.includes(stableFanKey(row)))
-        .map(stableFanKey),
-    },
-    onState: (next) => setListState({ ...next, selected: [] }),
-    onPick: (row) => props.open(row),
-    refusalOf: (row) => subject?.toggleRefusal(stableFanKey(row)) ?? wait,
-  });
-  // A blank firm tag falls back to the unit's Mark or family; a name shared by two units (Chadds
+  // A blank firm tag falls back to the unit's Mark or family.
   const nameOf = props.nameOf;
-  const unitName = (fan: FanPort) => fan.mark || nameOf(fan.unitId);
   const named = useMemo(
-    () => props.roster.map((fan) => ({ ...fan, mark: unitName(fan) })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => props.roster.map((fan) => ({ ...fan, mark: fan.mark || nameOf(fan.unitId) })),
     [props.roster, nameOf],
   );
-  const labelOf = (fan: FanPort) => fanLabel({ ...fan, mark: unitName(fan) }, named);
-  const row = (fan: FanPort): ListRowParts => ({
-    label: labelOf(fan),
-    aside: fan.kind,
-    meta: (
-      // Incomplete is partial work with open blockers, not calm: caution's own word ("partial"),
-      // so it no longer reads like "not computed" (I2: blocking state reads on the row; I3).
-      <span
-        className="face-mono t-small"
-        data-tone={fan.complete === false || (fan.blockerCount ?? 0) > 0 ? "caution" : undefined}
-      >
-        {rosterState(fan)}
-        {fan.blockerCount == null ? "" : ` · ${fan.blockerCount} open`}
-      </span>
-    ),
-    revit: [fan.unitId],
-    title: `Open ${labelOf(fan)}`,
+  const nodes = useMemo(
+    () => named.map((fan): Node<FanPort> => ({ key: stableFanKey(fan), item: fan })),
+    [named],
+  );
+  const address = props.address;
+  const selected = useMemo(() => new Set(props.picked), [props.picked]);
+  const of = useCollection({
+    nodes,
+    text: (fan) => [fan.mark, fan.kind, fan.side, fan.portIndex, fan.unitId].join(" "),
+    fields: FIELDS,
+    query: address?.search,
+    onQuery: (search) => address?.onChange(search, address.sort),
+    sort: address?.sort === "name" ? { field: "name", dir: "asc" } : null,
+    onSort: (sort) =>
+      address?.onChange(address.search, sort?.field === "name" && sort.dir === "asc" ? "name" : ""),
+    selection: "many",
+    selected,
+    onPick: (key) => props.open(named.find((fan) => stableFanKey(fan) === key)!),
+    refused: (fan) => subject?.toggleRefusal(stableFanKey(fan)) ?? wait,
+    // A row is its fan's Revit element: hover lights it here and in the picture (attention).
+    subject: (fan) => elements.keyOf(fan.unitId) ?? "",
   });
-  // The roster pane clips; the list scrolls in its own Scroll, as the /ducts systems pane does.
   return (
-    <Scroll className="min-h-0 flex-1">
-      <ListView
-        aria-label="fans"
-        search="always"
-        header={
-          <div className="flex flex-wrap items-center justify-between gap-2 p-1">
-            <span className="t-small">
-              {props.roster.length} fan ports / {props.picked?.length ?? 0} open
-            </span>
-            <span className="flex gap-1">
-              <Button label="All fans" onPress={() => subject?.all()}>
-                All
-              </Button>
-              <Button label="Clear fans" onPress={() => subject?.clear()}>
-                Clear
-              </Button>
-            </span>
-          </div>
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 p-1">
+        <span className="text-small">
+          {props.roster.length} fan ports / {props.picked?.length ?? 0} open
+        </span>
+        <span className="flex gap-1">
+          <Button label="All fans" onPress={() => subject?.all()}>
+            All
+          </Button>
+          <Button label="Clear fans" onPress={() => subject?.clear()}>
+            Clear
+          </Button>
+        </span>
+      </div>
+      <Table
+        of={of}
+        label="fans"
+        search={{ label: "Search fans", placeholder: "Mark or kind" }}
+        columns={[
+          { field: "name", cell: (fan) => fanLabel(fan, named) },
+          { field: "kind", cell: (fan) => fan.kind, width: "10ch" },
+          {
+            field: "state",
+            // Incomplete is partial work with open blockers, not calm: caution's own word ("partial").
+            cell: (fan) => (
+              <span
+                className="font-mono text-small"
+                data-tone={
+                  fan.complete === false || (fan.blockerCount ?? 0) > 0 ? "caution" : undefined
+                }
+              >
+                {rosterState(fan)}
+                {fan.blockerCount == null ? "" : ` · ${fan.blockerCount} open`}
+              </span>
+            ),
+          },
+        ]}
+        // F4: the box stays at zero ports; the story sits under the column heads.
+        empty={
+          <Empty story="scope" exit="Read a model with air movers">
+            No fan ports on the roster
+          </Empty>
         }
-        list={list}
-        row={row}
-        empty={{ message: "No fan ports on the roster", exit: "Read a model with air movers" }}
       />
-    </Scroll>
+    </>
   );
 }
 
@@ -118,19 +124,21 @@ function Sides({ props }: { props: LedgerProps }) {
   const totals = props.sheet?.overview.totals;
   const fan = props.sheet?.overview.fan;
   if (!fan || !totals)
-    return props.busy || props.loading ? null : <p className="t-small text-ink-2">No fan open.</p>;
+    return props.busy || props.loading ? null : (
+      <p className="text-small text-ink-2">No fan open.</p>
+    );
   const currentEsp = props.inputs?.units[String(fan.unitId)]?.esp;
   const ws = props.sheet?.calcBreakdown;
   // One aligned overview: the required ESP line, then a side per row with fixed numeric columns,
   return (
     <section aria-label="Required ESP" className="flex flex-col gap-1" data-sheet-esp="">
-      <h3 className="t-head">
+      <h3 className="text-head">
         {fan.mark} · port {fan.portIndex}
       </h3>
       {fan.directionMismatch && <p data-tone="caution">{fan.directionMismatch.evidence}</p>}
-      <div className="t-small grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
+      <div className="text-small grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
         <span className="text-ink-2">required ESP</span>
-        <span className="face-mono truncate">
+        <span className="font-mono truncate">
           {totals.requiredEspInWg == null ? (
             <span className="text-ink-2">— needs two complete sides</span>
           ) : (
@@ -144,10 +152,10 @@ function Sides({ props }: { props: LedgerProps }) {
         <span className="text-ink-2">
           {currentEsp?.value == null ? "rated unknown" : `rated (${currentEsp.source})`}
         </span>
-        <span className="face-mono">{pressure(currentEsp?.value ?? null)}</span>
+        <span className="font-mono">{pressure(currentEsp?.value ?? null)}</span>
       </div>
       {/* L3: one line per cell, ellipsized at the last second; heads never break mid-word. */}
-      <div className="t-small grid grid-cols-[4rem_auto_repeat(2,minmax(0,6rem))] gap-x-3 [&_span]:truncate">
+      <div className="text-small grid grid-cols-[4rem_auto_repeat(2,minmax(0,6rem))] gap-x-3 [&_span]:truncate">
         <span className="contents">
           <span />
           <span />
@@ -165,29 +173,28 @@ function Sides({ props }: { props: LedgerProps }) {
                   ? "priced"
                   : "incomplete"}
             </span>
-            <span className="face-mono text-right">
+            <span className="font-mono text-right">
               {pressure(totals[side].worstPath ?? ws?.[side].worstKnownInWg)}
               {totals[side].worstPath != null && ` ${espWord(true)}`}
               {totals[side].worstPath == null && ws?.[side].worstKnownInWg != null && (
                 <span data-tone="caution"> {espWord(false)}</span>
               )}
             </span>
-            <span className="face-mono text-right">
+            <span className="font-mono text-right">
               {pressure(props.inputs?.criteria.allowanceInWg[side].value ?? null)}{" "}
-              <TooltipHint content={props.inputs?.criteria.allowanceInWg[side].ref}>
-                <span
-                  className="t-small text-ink-2"
-                  data-input-source={
-                    props.inputs
-                      ? cellSource(props.inputs.criteria.allowanceInWg[side].source)
-                      : "none"
-                  }
-                >
-                  {props.inputs
+              <span
+                {...useHint(props.inputs?.criteria.allowanceInWg[side].ref)}
+                className="text-small text-ink-2"
+                data-input-source={
+                  props.inputs
                     ? cellSource(props.inputs.criteria.allowanceInWg[side].source)
-                    : "none"}
-                </span>
-              </TooltipHint>
+                    : "none"
+                }
+              >
+                {props.inputs
+                  ? cellSource(props.inputs.criteria.allowanceInWg[side].source)
+                  : "none"}
+              </span>
             </span>
           </span>
         ))}
@@ -218,12 +225,11 @@ function TierGroup({
         ? null
         : (closers.find((c) => c.refusal)?.refusal ?? "Nothing to close");
   const verb = tier === "preview" ? "heal" : "accept";
-  const taken = useList({
-    items: props.taken,
-    keyOf: (text) => text,
-    search: (text) => ({ text: [text] }),
-    select: "none",
-  });
+  const takenNodes = useMemo(
+    () => props.taken.map((text) => ({ key: text, item: text })),
+    [props.taken],
+  );
+  const taken = useCollection({ nodes: takenNodes, text: (text) => text, onPick: () => {} });
   const count = tier === "taken" ? props.taken.length : blockers.length;
   return (
     <section
@@ -232,7 +238,7 @@ function TierGroup({
       className={tier === "taken" ? "col-span-full flex flex-col gap-1" : "flex flex-col gap-1"}
     >
       <header className="flex items-baseline gap-3">
-        <h3 className="t-head" data-tone={tierTone(tier)}>
+        <h3 className="text-head" data-tone={tierTone(tier)}>
           {tier} · {count}
         </h3>
         {tier !== "taken" && blockers.length > 0 && (
@@ -240,7 +246,13 @@ function TierGroup({
             kind={batch ? "framed" : "commit"}
             label={`${verb} all ${live.length} ${tier} blockers`}
             refusal={batch}
-            onClick={() => props.closeMany(live)}
+            name={`--pe.fans.${verb}-all`}
+            act={async () =>
+              (await settled(props.closeMany(live))) ?? {
+                kind: "ok",
+                text: `${verb === "heal" ? "healed" : "accepted"} ${live.length}`,
+              }
+            }
           >
             {verb} all {live.length}
             {live.length < blockers.length ? ` of ${blockers.length}` : ""}
@@ -248,11 +260,15 @@ function TierGroup({
         )}
       </header>
       {tier === "taken" ? (
-        <PlainList
-          list={taken}
-          aria-label="Taken assumptions"
-          row={(text) => ({ label: text })}
-          empty={{ message: "nothing taken silently", exit: "Review the remaining blockers" }}
+        <List
+          of={taken}
+          label="Taken assumptions"
+          row={(text) => ({ title: text })}
+          empty={
+            <Empty story="scope" exit="Review the remaining blockers">
+              nothing taken silently
+            </Empty>
+          }
         />
       ) : (
         <div role="table">

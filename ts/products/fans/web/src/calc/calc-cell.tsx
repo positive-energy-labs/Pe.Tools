@@ -1,27 +1,20 @@
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 /**
- * The sheet's one editable number: the kit's row-scale `StateCell` (the cell the network stage's
- * inputs and settings use), its unit drawn inside the box and its source word beside it. Every
- * sheet edit is a sheet `edits` request (the host writes Work and reprices), so the cell commits a
- * number, or null to clear when `clearable`; a refusal (busy, no fan) locks the cell and says why.
- * `cell` is the Work cell behind the value, when there is one, so a staged edit or Pea's
- * suggestion draws as the house cell draws it.
+ * The sheet's one editable number: write's `Cell`, its unit drawn inside the frame and its source
+ * word beside it. Every sheet edit is a sheet `edits` request (the host writes Work and reprices), so
+ * the cell commits a number, or null to clear when `clearable`; a refusal (busy, no fan) locks the
+ * cell and says why.
  */
-import { cellFromDraft, StateCell } from "@pe/kit/lang/cell";
+import { useHint } from "@pe/ui/overlay";
+import { Cell } from "@pe/ui/write";
+import type { Outcome } from "@pe/ui/write";
 
-export type WorkCell = Parameters<typeof cellFromDraft>[0];
-
-/** The write's outcome as the cell's commit: a refused write (`{message}`) restores the cell and says why. */
-const settled = (out: void | Promise<unknown>) =>
-  out instanceof Promise
-    ? out.then(
-        (result) =>
-          result && typeof result === "object" && "message" in result
-            ? String((result as { message: unknown }).message)
-            : undefined,
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      )
-    : undefined;
+/** A refused write (`{message}`) is the cell's refused outcome: the cell keeps the draft and says why. */
+export const settled = async (out: void | Promise<unknown>): Promise<Outcome | null> => {
+  const result = await out;
+  return result && typeof result === "object" && "message" in result
+    ? { kind: "refused", text: String(result.message) }
+    : null;
+};
 
 export function CalcCell({
   label,
@@ -31,7 +24,6 @@ export function CalcCell({
   source,
   sourceTitle,
   sourceWrap = false,
-  cell = {},
   refusal,
   positive = false,
   clearable = false,
@@ -43,14 +35,13 @@ export function CalcCell({
   label: string;
   /** The resolved value; null draws an empty box. */
   value: number | null;
-  unit: { label: string; short?: string };
+  unit: string;
   digits: number;
   /** Where the value came from (firm, seed, typed, suggested, revit, none); null draws no word. */
   source: string | null;
-  /** The source word's title, when the word is short for something longer (a derived flow's provenance). */
+  /** The source word's hint, when the word is short for something longer (a derived flow's provenance). */
   sourceTitle?: string;
   sourceWrap?: boolean;
-  cell?: WorkCell;
   refusal: string | null;
   positive?: boolean;
   /** Emptying the box commits null (clear the typed value) instead of refusing. */
@@ -61,7 +52,7 @@ export function CalcCell({
    * two columns, so a list of cells aligns; a caller with no grid passes its own two-column grid.
    */
   className?: string;
-  /** A promise holds the cell's submitted text until the write lands, so a blur after Enter never commits twice. */
+  /** A promise holds the cell busy until the write lands, so a blur after Enter never commits twice. */
   onValue: (value: number | null) => void | Promise<unknown>;
   /**
    * The number in the box as it is typed, before Enter or leaving the box commits it: null for an
@@ -70,57 +61,45 @@ export function CalcCell({
    */
   onDraft?: (value: number | null | undefined) => void;
 }) {
-  const text = value == null ? "" : String(Number(value.toFixed(digits)));
+  const number = (typed: string) => {
+    const n = Number(typed.trim());
+    return typed.trim() && Number.isFinite(n) && n >= 0 && !(positive && n <= 0) ? n : null;
+  };
   return (
     <span
       className={className}
       data-sheet-cell={label}
-      aria-label={label}
       onClick={(event) => event.stopPropagation()}
-      onInput={
-        onDraft &&
-        ((event) => {
-          const typed = (event.target as HTMLInputElement).value.trim();
-          const n = Number(typed);
-          onDraft(typed && Number.isFinite(n) && n >= 0 && !(positive && n <= 0) ? n : null);
-        })
-      }
       onKeyDown={onDraft && ((event) => void (event.key === "Escape" && onDraft(undefined)))}
     >
-      <span className="block min-w-0">
-        <StateCell
-          {...cellFromDraft(
-            cell,
-            refusal
-              ? { value: text, cap: "locked", capReason: refusal }
-              : { value: text, cap: "editable" },
-          )}
-          scale="row"
-          unit={unit}
-          placeholder={placeholder}
-          onCommit={(typed: string) => {
-            const trimmed = typed.trim();
-            if (!trimmed) {
-              if (clearable) return value != null ? settled(onValue(null)) : undefined;
-              return "Type a number";
-            }
-            const n = Number(trimmed);
-            if (!Number.isFinite(n) || n < 0) return "Type a number of zero or more";
-            if (positive && n <= 0) return "Type a number above zero";
-            if (n !== value) return settled(onValue(n));
-          }}
-        />
-      </span>
+      <Cell
+        label={label}
+        value={value == null ? null : Number(value.toFixed(digits))}
+        unit={unit}
+        placeholder={placeholder}
+        locked={refusal}
+        onDraft={onDraft && ((typed) => onDraft(number(typed)))}
+        parse={(typed) => {
+          if (!typed.trim()) {
+            if (clearable) return null;
+            throw Error("Type a number");
+          }
+          const n = number(typed);
+          if (n == null)
+            throw Error(positive ? "Type a number above zero" : "Type a number of zero or more");
+          return n;
+        }}
+        commit={(n) => (n === value ? null : settled(onValue(n as number | null)))}
+      />
       {source != null && (
-        <TooltipHint content={sourceTitle}>
-          <span
-            className={`t-small min-w-0 text-ink-2 ${sourceWrap ? "whitespace-normal" : "truncate"}`}
-            data-input-source={source}
-            data-tone={source === "none" ? "alarm" : undefined}
-          >
-            {source}
-          </span>
-        </TooltipHint>
+        <span
+          {...useHint(sourceTitle)}
+          className={`text-small min-w-0 text-ink-2 ${sourceWrap ? "whitespace-normal" : "truncate"}`}
+          data-input-source={source}
+          data-tone={source === "none" ? "alarm" : undefined}
+        >
+          {source}
+        </span>
       )}
     </span>
   );

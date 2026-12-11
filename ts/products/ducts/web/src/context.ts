@@ -9,8 +9,6 @@ import type {
   SubjectRefCode,
 } from "@pe/agent-contracts";
 import { subjectOf } from "@pe/agent-contracts/subject-ref";
-import type { CellHandle } from "@pe/kit/lang/cell";
-import type { PlanHandle } from "@pe/kit/lang/write-action";
 
 /** Reason text for a refused/stale reading state. */
 export const reasonOf = (reading: ReadingState<unknown>): string =>
@@ -44,6 +42,8 @@ export interface ProductDrawContext<
   TValue,
   TWork = never,
   TEdit = never,
+  /** What `cells.at` hands its surface: the app's Work cell handle, typed by the surface that draws it. */
+  TCell = unknown,
 > {
   readonly page: {
     readonly read: () => Immutable<TPage>;
@@ -72,7 +72,7 @@ export interface ProductDrawContext<
     readonly state: ReadingState<TWork>;
     readonly basis?: { readonly workRevision: number } | null;
     readonly owner?: () => { readonly route: string; readonly label: string };
-    readonly at: (path: readonly [string, ...string[]]) => CellHandle;
+    readonly at: (path: readonly [string, ...string[]]) => TCell;
     readonly patch: (
       patches: readonly RouteStatePatch[],
       history?: unknown,
@@ -80,13 +80,6 @@ export interface ProductDrawContext<
     readonly edit: (input: TEdit, history?: unknown) => Promise<WorkPatchError>;
     readonly label: (input: TEdit, verb: string) => string;
   };
-  readonly verb?: (id: string) =>
-    | PlanHandle
-    | {
-        readonly run: (input?: unknown) => Promise<unknown>;
-        readonly pending?: boolean;
-        readonly refusal?: string | null;
-      };
   readonly refresh: () => void;
   readonly absent: (state: ReadingState<unknown>) => ReactNode;
 }

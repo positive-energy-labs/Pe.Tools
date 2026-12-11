@@ -2,10 +2,11 @@
  * The picture pane's two floaters: the orbit globe (`G`, the camera's minimap, drawing the subject's
  * centrelines in unit-sphere space) and the other picture small, where a click swaps the two.
  */
-import { useMemo, useState, type ReactNode } from "react";
-
-import { Button } from "@pe/kit/lang/button";
-import type { FloaterSpec } from "@pe/kit/lang/pane";
+import { createContext, use, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { ComponentProps } from "react";
+import { Floater } from "@pe/ui/overlay";
+import type { Key } from "@pe/ui/write";
 import type { PicturePage } from "@pe/agent-contracts";
 import { StageGlobe } from "#/scene/stage-globe";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
@@ -16,7 +17,44 @@ import type { PictureBounds } from "@pe/web-kernel/scene/framing";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { PictureLine } from "@pe/web-kernel/scene/picture/content";
 
-const CORNER = { width: 300, height: 176 } as const;
+type Corner = ComponentProps<typeof Floater>["corner"];
+/** The picture field's four corner docks. */
+export const Docks = createContext<Partial<Record<Corner, HTMLElement | null>>>({});
+
+/**
+ * Picture furniture in a corner of the field. Floaters sharing a corner stack in its dock in mount
+ * order (kit's one yield order), each keeping its own size and fold. The furniture is drawn where it
+ * is computed (the model's section controls, the readout), so it reaches the dock by a portal: a
+ * placement in the field, not an overlay, which overlay's no-portal rule is about. A notice (no
+ * label) is never folded behind a button: it says why the picture is empty or wrong.
+ */
+type Furniture = Omit<ComponentProps<typeof Floater>, "corner" | "label"> & { corner: Corner };
+export function Docked(p: Furniture & { label?: string }) {
+  const dock = use(Docks)[p.corner];
+  return dock
+    ? createPortal(
+        <div data-docked className="contents">
+          {p.label ? (
+            <Floater {...p} label={p.label} />
+          ) : (
+            <div className="flex max-w-[50cqi]">{p.children}</div>
+          )}
+        </div>,
+        dock,
+      )
+    : null;
+}
+
+/** One corner floater the picture draws, toggles from its head, and binds a chord to. */
+export type PictureFloater = Pick<ComponentProps<typeof Floater>, "corner" | "resize"> & {
+  key: string;
+  label: string;
+  chord?: Key["chord"];
+  says: string;
+  open: boolean;
+  toggle: () => void;
+  body: ReactNode;
+};
 
 export function usePictureFloaters({
   picture,
@@ -41,7 +79,7 @@ export function usePictureFloaters({
   swap: () => void;
   /** The flat picture, drawn small; absent = the picture has one mode and no corner. */
   flat?: { key: string; label: string; small: () => ReactNode };
-}): FloaterSpec[] {
+}): PictureFloater[] {
   const elements = useElementIndex();
   const [globe, setGlobe] = useState(true);
   const [corner, setCorner] = useState(true);
@@ -62,40 +100,36 @@ export function usePictureFloaters({
   return [
     {
       key: "globe",
-      kind: "picture" as const,
       label: "globe",
       chord: "G",
       says: "Show or hide the globe: drag it to turn the camera, click a stop to look from there; it holds the projection and wiggle",
-      place: "tr",
+      corner: "tr",
+      resize: { key: "pe.picture.globe", min: [220, 220], max: [420, 420] },
       open: globe && picture === "model",
-      onOpenChange: setGlobe,
-      render: () =>
-        pose ? (
-          <StageGlobe
-            orbit={orbit}
-            lines={lines}
-            litLines={litLines}
-            selectedLines={selectedLines}
-          />
-        ) : (
-          <p className="t-small text-ink-2 m-0 p-2">no pose yet</p>
-        ),
+      toggle: () => setGlobe(!globe),
+      body: pose ? (
+        <StageGlobe orbit={orbit} lines={lines} litLines={litLines} selectedLines={selectedLines} />
+      ) : (
+        <p className="p-2 text-ink-2">no pose yet</p>
+      ),
     },
     ...(flat
-      ? [
+      ? ([
           {
             key: "corner",
-            kind: "picture" as const,
             label: picture === "model" ? `${flat.label}, small` : "model, small",
             says: "The other picture, small; a click swaps it with the main one",
-            place: "br" as const,
-            size: CORNER,
+            corner: "br",
+            resize: { key: "pe.picture.corner", min: [300, 176], max: [640, 400] },
             open: corner,
-            onOpenChange: setCorner,
-            render: () => (
-              <Button
-                label={`swap: the ${picture === "model" ? flat.label : "model"} large`}
+            toggle: () => setCorner(!corner),
+            body: (
+              // The whole small picture is the press target, which a framed write button does not fill.
+              <button
+                type="button"
+                aria-label={`swap: the ${picture === "model" ? flat.label : "model"} large`}
                 data-picture-corner={picture === "model" ? flat.key : "model"}
+                className="block size-full"
                 onClick={swap}
               >
                 <span className="pointer-events-none flex size-full min-h-0 flex-col overflow-hidden">
@@ -104,13 +138,13 @@ export function usePictureFloaters({
                   ) : meshes && pose ? (
                     <Scene3D readout={null} className="size-full" meshes={meshes} orbit={orbit} />
                   ) : (
-                    <span className="t-small text-ink-2 m-auto">model</span>
+                    <span className="m-auto text-ink-2">model</span>
                   )}
                 </span>
-              </Button>
+              </button>
             ),
           },
-        ]
+        ] satisfies PictureFloater[])
       : []),
-  ];
+  ] satisfies PictureFloater[];
 }

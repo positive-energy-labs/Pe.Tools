@@ -7,12 +7,9 @@ import {
   type PointerEvent,
 } from "react";
 import type { SceneSection, PlaneViewport } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
-import { ButtonGroup } from "@pe/kit/lang/button";
-import { StateCell, type CellHandle } from "@pe/kit/lang/cell";
-import { PaneOverlay } from "@pe/kit/lang/pane";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { token } from "@pe/kit/lib/token";
+import { varOf } from "@pe/ui/ground";
+import { Docked } from "#/scene/picture/floaters";
+import { Button, Cell, OutcomeLine, Switcher } from "@pe/ui/write";
 import { AXIS_LABEL } from "@pe/web-kernel/scene/plane";
 import {
   CUT_AXES,
@@ -74,33 +71,9 @@ export function SectionEditor({
     setRefusal(reason);
     return reason ? { message: reason } : null;
   };
-  const offset: CellHandle = {
-    owner: { route: "picture", label: "Section offset" },
-    value: { edit: null },
-    refusal: null,
-    transitions: () => [],
-    stage: async (value) => {
-      if (typeof value !== "number" || !Number.isFinite(value))
-        return { message: "Enter finite feet" };
-      return publish({ ...cut, offset: value }) ?? null;
-    },
-    clear: async () => {
-      publish({ ...cut, offset: 0 });
-      return null;
-    },
-  };
-  const side: CellHandle = {
-    ...offset,
-    owner: { route: "picture", label: "Kept side" },
-    stage: async (value) => {
-      if (typeof value !== "boolean") return { message: "Choose a kept side" };
-      return publish({ ...cut, keepInside: value }) ?? null;
-    },
-    clear: async () => {
-      publish({ ...cut, keepInside: true });
-      return null;
-    },
-  };
+  /** A publish the controller refused is the cell's refusal; the cut stays as it was. */
+  const refused = (reason: { message: string } | null | undefined) =>
+    reason ? { kind: "refused" as const, text: reason.message } : null;
   const local = (e: PointerEvent<SVGSVGElement>): Point => {
     if (!viewport) throw new Error("An axis viewport is required to edit a cut");
     const rect = e.currentTarget.getBoundingClientRect();
@@ -142,88 +115,99 @@ export function SectionEditor({
   };
   return (
     <>
-      <PaneOverlay label="Bent section editor" place="bl">
-        <ButtonGroup>
-          {CUT_AXES.map((a) => (
-            <span key={a} className="relative">
+      <Docked corner="bl" label="Bent section editor">
+        <div className="flex max-w-112 flex-col gap-1 p-1">
+          <div className="flex gap-1">
+            {CUT_AXES.map((a) => (
               <Button
+                key={a}
                 label={
                   axis === a
                     ? `Return to orbit from ${AXIS_LABEL[a]}`
                     : `Edit cut from ${AXIS_LABEL[a]}`
                 }
                 pressed={axis === a}
-                onClick={() => {
+                onPress={() => {
                   controller.cancel();
                   onAxis(axis === a ? null : a);
                 }}
               >
-                <canvas ref={thumbnailRefs[a]} width={120} height={72} className="h-12 w-20" />
-                {axis === a ? "Orbit" : AXIS_LABEL[a]}
+                <span className="flex flex-col items-center">
+                  <canvas ref={thumbnailRefs[a]} width={120} height={72} className="h-12 w-20" />
+                  {axis === a ? "Orbit" : AXIS_LABEL[a]}
+                </span>
               </Button>
-            </span>
-          ))}
-        </ButtonGroup>
-        {axis && (
-          <>
-            <ButtonGroup>
-              <Button
-                label="Return to orbit"
-                onClick={() => {
-                  controller.cancel();
-                  onAxis(null);
-                }}
-              >
-                Orbit · Esc
-              </Button>
-              <Button
-                label={cut.closed ? "Reopen cut" : "Close cut"}
-                refusal={cut.polyline.length < 3 ? "Draw three corners first" : null}
-                onClick={() => publish({ ...cut, closed: !cut.closed })}
-              >
-                {cut.closed ? "Reopen" : "Close"}
-              </Button>
-              <Button
-                label="Draw a new cut"
-                onClick={() => publish({ ...cut, polyline: [], closed: false })}
-              >
-                New
-              </Button>
-            </ButtonGroup>
-            <StateCell
-              cell={offset}
-              label="Cut offset in feet"
-              model={cut.offset}
-              parse={Number}
-              format={String}
-            />
-            <StateCell
-              cell={side}
-              label="Kept side"
-              model={cut.keepInside}
-              current={String(cut.keepInside)}
-              options={[
-                { key: "true", label: cut.closed ? "Inside" : "Left", value: true },
-                { key: "false", label: cut.closed ? "Outside" : "Right", value: false },
-              ]}
-            />
-            <OutcomeLine
-              kind="advisory"
-              label={
-                draft?.refusal ??
-                refusal ??
-                "Drag to draw; drag corners or edges. Right-click an edge to insert, a corner to delete. Bent cuts are uncapped."
-              }
-            />
-          </>
-        )}
-      </PaneOverlay>
+            ))}
+          </div>
+          {axis && (
+            <>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  label="Return to orbit"
+                  onPress={() => {
+                    controller.cancel();
+                    onAxis(null);
+                  }}
+                >
+                  Orbit · Esc
+                </Button>
+                <Button
+                  label={cut.closed ? "Reopen cut" : "Close cut"}
+                  refusal={cut.polyline.length < 3 ? "Draw three corners first" : null}
+                  onPress={() => publish({ ...cut, closed: !cut.closed })}
+                >
+                  {cut.closed ? "Reopen" : "Close"}
+                </Button>
+                <Button
+                  label="Draw a new cut"
+                  onPress={() => publish({ ...cut, polyline: [], closed: false })}
+                >
+                  New
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="w-28">
+                  <Cell
+                    label="Cut offset in feet"
+                    unit="ft"
+                    value={cut.offset}
+                    parse={(text) => {
+                      const feet = Number(text);
+                      if (!text.trim() || !Number.isFinite(feet)) throw Error("Enter finite feet");
+                      return feet;
+                    }}
+                    commit={(feet) => refused(publish({ ...cut, offset: feet as number }))}
+                  />
+                </span>
+                <Switcher
+                  label="Kept side"
+                  value={String(cut.keepInside) as "true" | "false"}
+                  options={[
+                    { value: "true", label: cut.closed ? "Inside" : "Left" },
+                    { value: "false", label: cut.closed ? "Outside" : "Right" },
+                  ]}
+                  onChange={(kept) => publish({ ...cut, keepInside: kept === "true" })}
+                />
+              </div>
+              <OutcomeLine
+                kind="advisory"
+                text={
+                  draft?.refusal ??
+                  refusal ??
+                  "Drag to draw; drag corners or edges. Right-click an edge to insert, a corner to delete. Bent cuts are uncapped."
+                }
+              />
+            </>
+          )}
+        </div>
+      </Docked>
       {axis && viewport && (
         <svg
           tabIndex={0}
           aria-label={`${AXIS_LABEL[axis]} cut drawing`}
           className="absolute inset-0 size-full touch-none"
-          onKeyDown={(e) => {
+          // Capture: the stage binds Escape on its own element, which a bubbling stop would miss.
+          onKeyDownCapture={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
@@ -325,7 +309,7 @@ export function SectionEditor({
                       y1={a[1]}
                       x2={b[0]}
                       y2={b[1]}
-                      stroke={token("ink-2")}
+                      stroke={varOf("ink-2")}
                     />
                     <line
                       data-edge={i}

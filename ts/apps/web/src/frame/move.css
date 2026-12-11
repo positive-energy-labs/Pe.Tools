@@ -1,0 +1,23 @@
+/* The frame's moves (move.ts). Only pieces travel; the root keeps no snapshot, and the transition
+   layer passes the pointer through, so a press lands on the live page under a move. */
+:root[data-move] {
+  view-transition-name: none;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(*) {
+  animation-duration: 240ms;
+  animation-timing-function: var(--ease-settle, ease-out);
+}
+:root:is([data-move="open"], [data-move="desk"])::view-transition-group(*) {
+  animation-duration: 320ms;
+}
+/* A fade piece only arrives and leaves: its box lands at once. */
+::view-transition-group(.fade) {
+  animation-name: none;
+}
+/* A piece that can leave hides by visibility, keeping its layout (it is out of flow). */
+[data-piece-hidden] {
+  visibility: hidden;
+}

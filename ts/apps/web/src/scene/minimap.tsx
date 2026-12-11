@@ -1,8 +1,6 @@
-import "@pe/kit/lang/lang.css";
-import { SvgTip } from "@pe/kit/lang/tooltip";
+import { varOf } from "@pe/ui/ground";
+import { useHint } from "@pe/ui/overlay";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-
-import { tokenRef } from "@pe/kit/lib/token";
 
 import { glideLook, type LiveOrbit, type OrbitGesture } from "./live-orbit";
 
@@ -222,6 +220,7 @@ export function OrbitMinimap({
           transform={`translate(${stop.x.toFixed(1)} ${stop.y.toFixed(1)})`}
           style={{ cursor: below ? "not-allowed" : "pointer" }}
           opacity={front ? 1 : 0.35}
+          {...useHint(stopTitle(stop.v, stop.elev))}
           onClick={() => {
             if (below || pressed.current?.moved) return;
             const viewport = live.current.read();
@@ -229,12 +228,11 @@ export function OrbitMinimap({
               live.current.move({ ...viewport, yaw: stop.rel ?? viewport.yaw, elev: stop.elev });
           }}
         >
-          <SvgTip content={stopTitle(stop.v, stop.elev)} />
           <circle r={9} fill="transparent" />
           <circle
             r={stop.pole ? 4 : 2.75}
-            fill={tokenRef(below ? "line" : "page")}
-            stroke={tokenRef("ink-2")}
+            fill={varOf(below ? "line" : "page")}
+            stroke={varOf("ink-2")}
             strokeWidth={1}
           />
           {label ? (
@@ -243,8 +241,8 @@ export function OrbitMinimap({
               y={ly + 3.5}
               fontSize={10}
               textAnchor="middle"
-              className="face-mono"
-              fill={tokenRef(below ? "ink-mute" : "ink")}
+              className="font-mono"
+              fill={varOf(below ? "ink-mute" : "ink")}
               pointerEvents="none"
             >
               {label}
@@ -257,20 +255,13 @@ export function OrbitMinimap({
   // React owns this immutable SVG subtree; the camera subscriber owns its projected attributes.
   const [drawing] = useState(() => (
     <>
-      <circle
-        cx={C}
-        cy={C}
-        r={R}
-        fill={tokenRef("page")}
-        fillOpacity={0.88}
-        stroke={tokenRef("line")}
-      />
+      <circle cx={C} cy={C} r={R} fill={varOf("page")} fillOpacity={0.88} stroke={varOf("line")} />
       <path
         data-orbit-wire="far"
         d={body.far}
         pointerEvents="none"
         fill="none"
-        stroke={tokenRef("ink-2")}
+        stroke={varOf("ink-2")}
         strokeOpacity={0.25}
         strokeWidth={0.75}
       />
@@ -279,16 +270,16 @@ export function OrbitMinimap({
         <path
           data-orbit-mini-selected=""
           fill="none"
-          stroke={tokenRef("select")}
+          stroke={varOf("select")}
           strokeWidth={5}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <path data-orbit-mini-reach="" fill="none" stroke={tokenRef("ink")} strokeWidth={3.5} />
+        <path data-orbit-mini-reach="" fill="none" stroke={varOf("ink")} strokeWidth={3.5} />
         <path
           data-orbit-mini-lines=""
           fill="none"
-          stroke={tokenRef("ink-2")}
+          stroke={varOf("ink-2")}
           strokeOpacity={0.75}
           strokeWidth={1.5}
         />
@@ -298,7 +289,7 @@ export function OrbitMinimap({
         d={body.near}
         pointerEvents="none"
         fill="none"
-        stroke={tokenRef("ink-2")}
+        stroke={varOf("ink-2")}
         strokeWidth={1}
       />
       <g data-orbit-stops="near">{dots(true)}</g>
@@ -307,18 +298,18 @@ export function OrbitMinimap({
         transform={`translate(${body.rim.x.toFixed(1)} ${body.rim.y.toFixed(1)})`}
         opacity={body.rim.front ? 1 : 0.5}
         style={{ cursor: "pointer" }}
+        {...useHint("N · look")}
         onClick={() => {
           if (!pressed.current?.moved) glideLook(live.current);
         }}
       >
-        <SvgTip content="N · look" />
-        <circle r={8} fill={tokenRef("page")} stroke={tokenRef("ink-2")} strokeWidth={1} />
+        <circle r={8} fill={varOf("page")} stroke={varOf("ink-2")} strokeWidth={1} />
         <text
           y={3.5}
           fontSize={10}
           textAnchor="middle"
-          className="face-mono"
-          fill={tokenRef("ink")}
+          className="font-mono"
+          fill={varOf("ink")}
           pointerEvents="none"
         >
           N
@@ -327,10 +318,8 @@ export function OrbitMinimap({
     </>
   ));
 
-  const box = {
-    width: `var(--floater-content-w, ${SIZE}px)`,
-    height: `var(--floater-content-h, ${SIZE}px)`,
-  };
+  // In a floater the globe fills the body the floater sizes; alone it takes its own size.
+  const box = { width: "100%", height: "100%" };
   const globe = (
     <svg
       ref={svg}

@@ -1,18 +1,17 @@
-import { token } from "@pe/kit/lib/token";
 import type { ReactNode } from "react";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance, Section } from "@pe/kit/lang/section";
-import { type Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table";
+import { useHint } from "@pe/ui/overlay";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
+import { OpTable } from "#/ops/primitives";
 import {
   asNumber,
   asRecord,
   asRecords,
   asString,
+  Issues,
   type OpViewProps,
   UnrecognizedShape,
 } from "#/ops/registry";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 type Rec = Record<string, unknown>;
 
@@ -20,30 +19,9 @@ function joinNonEmpty(parts: (string | undefined)[], sep = " · "): string {
   return parts.filter((p): p is string => Boolean(p && p.trim())).join(sep);
 }
 
-function MonoAside({ children }: { children: ReactNode }) {
-  return <span className="">{children}</span>;
-}
-
-function IssuesNote({ data }: { data: Rec }) {
-  const issues = asRecords(data.issues);
-  if (issues.length === 0) return null;
-  return (
-    <div className="mt-1.5 flex flex-col gap-0.5">
-      {issues.map((issue, i) => {
-        const severity = asString(issue.severity) ?? "Info";
-        return (
-          <span
-            key={i}
-            className=""
-            style={{ color: severity === "Info" ? token("ink-2") : token("caution") }}
-          >
-            {severity.toLowerCase()}: {asString(issue.code)} — {asString(issue.message)}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
+const MonoAside = ({ children }: { children: ReactNode }) => (
+  <span className="font-mono text-ink-2">{children}</span>
+);
 
 type BreakerCell = { num: number; load?: string; trip?: string; poles?: string };
 
@@ -93,9 +71,7 @@ function extractBreakerCells(body: Rec): BreakerCell[] | undefined {
 
 function BreakerHalf({ slot, side }: { slot: BreakerCell | undefined; side: "left" | "right" }) {
   const gutter = (
-    <span
-      className={`w-[34px] shrink-0 px-1.5 py-1 ${side === "left" ? "text-right" : "text-left"}`}
-    >
+    <span className={`w-8.5 shrink-0 px-1.5 py-1 ${side === "left" ? "text-right" : "text-left"}`}>
       {slot?.num ?? ""}
     </span>
   );
@@ -105,13 +81,12 @@ function BreakerHalf({ slot, side }: { slot: BreakerCell | undefined; side: "lef
     </span>
   );
   const load = (
-    <TooltipHint content={slot?.load}>
-      <span
-        className={`min-w-0 flex-1 truncate px-1.5 py-1 ${side === "right" ? "text-right" : ""}`}
-      >
-        {slot ? (slot.load ?? <span className="">—</span>) : ""}
-      </span>
-    </TooltipHint>
+    <span
+      {...useHint(slot?.load)}
+      className={`min-w-0 flex-1 truncate px-1.5 py-1 ${side === "right" ? "text-right" : ""}`}
+    >
+      {slot ? (slot.load ?? "—") : ""}
+    </span>
   );
   const inner =
     side === "left" ? (
@@ -127,7 +102,7 @@ function BreakerHalf({ slot, side }: { slot: BreakerCell | undefined; side: "lef
         {gutter}
       </>
     );
-  return <div className={`flex min-w-0 items-center ${side === "left" ? "" : ""}`}>{inner}</div>;
+  return <div className="flex min-w-0 items-center border-b border-line">{inner}</div>;
 }
 
 function Panelboard({ slots }: { slots: BreakerCell[] }) {
@@ -137,7 +112,7 @@ function Panelboard({ slots }: { slots: BreakerCell[] }) {
   return (
     <div>
       {Array.from({ length: rowCount }, (_, i) => (
-        <div key={i} className={`grid grid-cols-2 ${i > 0 ? "" : ""}`}>
+        <div key={i} className="grid grid-cols-2">
           <BreakerHalf slot={odds[i]} side="left" />
           <BreakerHalf slot={evens[i]} side="right" />
         </div>
@@ -162,21 +137,20 @@ function SectionGrid({ section }: { section: Rec }) {
       if (col !== undefined && header && !headers.has(col)) headers.set(col, header);
     }
   }
-  const columns: Column<Rec>[] = columnNumbers.map((col) => ({
-    key: String(col),
+  const columns = columnNumbers.map((col) => ({
+    field: String(col),
     label: headers.get(col) ?? `c${col}`,
-    cell: (row) => {
+    value: (row: Rec) => {
       const cell = asRecords(row.cells).find((c) => asNumber(c.columnNumber) === col);
       return cell && cell.isBlank !== true ? (asString(cell.displayText) ?? "") : "";
     },
   }));
   return (
-    <Table
+    <OpTable
       label="panel schedule cells"
       columns={columns}
       rows={rows}
       rowKey={(row) => String(asNumber(row.rowNumber) ?? rows.indexOf(row))}
-      maxHeight="36rem"
     />
   );
 }
@@ -212,15 +186,10 @@ function PanelScheduleCard({ entry }: { entry: Rec }) {
   const panelName = asString(entry.panelName) ?? asString(entry.scheduleName) ?? "(unnamed panel)";
   return (
     <article className="min-w-0">
-      <div
-        className="flex items-baseline justify-between gap-2 px-2 py-1.5"
-        style={
-          { backgroundColor: token("recess"), "--pe-on": token("recess") } as React.CSSProperties
-        }
-      >
-        <TooltipHint content={panelName}>
-          <h3 className="truncate">{panelName}</h3>
-        </TooltipHint>
+      <div data-ground="recess" className="flex items-baseline justify-between gap-2 px-2 py-1.5">
+        <h3 {...useHint(panelName)} className="truncate font-strong">
+          {panelName}
+        </h3>
         <MonoAside>
           {joinNonEmpty([
             asString(entry.scheduleName),
@@ -232,9 +201,7 @@ function PanelScheduleCard({ entry }: { entry: Rec }) {
       {header && <SectionLines section={header} />}
       {body ? (
         slots ? (
-          <div className={header ? "" : undefined}>
-            <Panelboard slots={slots} />
-          </div>
+          <Panelboard slots={slots} />
         ) : (
           <div className="p-1.5">
             <MonoAside>odd/even reconstruction unavailable — faithful grid</MonoAside>
@@ -245,21 +212,13 @@ function PanelScheduleCard({ entry }: { entry: Rec }) {
         )
       ) : (
         <div className="px-2 py-2">
-          <EmptyState story="scope" exit="request the Body section in the projection">
+          <Empty story="scope" exit="request the Body section in the projection">
             no body section in projection
-          </EmptyState>
+          </Empty>
         </div>
       )}
-      {summary && (
-        <div className="">
-          <SectionLines section={summary} />
-        </div>
-      )}
-      {footer && (
-        <div className="">
-          <SectionLines section={footer} />
-        </div>
-      )}
+      {summary && <SectionLines section={summary} />}
+      {footer && <SectionLines section={footer} />}
     </article>
   );
 }
@@ -273,9 +232,9 @@ export function PanelSchedulesView({ data }: OpViewProps) {
   return (
     <Section label="Panel schedules" aside={<MonoAside>{entries.length} schedules</MonoAside>}>
       {entries.length === 0 ? (
-        <EmptyState story="filter" exit="widen the schedule reference query">
+        <Empty story="filter" exit="widen the schedule reference query">
           no panel schedules resolved
-        </EmptyState>
+        </Empty>
       ) : (
         <div className="flex flex-col gap-3">
           {entries.map((entry, i) => (
@@ -292,7 +251,7 @@ export function PanelSchedulesView({ data }: OpViewProps) {
             : undefined,
         ])}
       </Provenance>
-      <IssuesNote data={record} />
+      <Issues issues={record.issues} />
     </Section>
   );
 }

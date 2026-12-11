@@ -1,5 +1,4 @@
 import type { LayoutNode } from "@pe/agent-contracts";
-import { SPLIT_FLOOR } from "@pe/kit/lang/pane";
 
 /** The frame is compact below this viewport width: the Situation band leaves the bar for the drawer. */
 const COMPACT_WIDTH = 700;
@@ -57,10 +56,10 @@ const extentOf = (axis: Axis, size: number, cross: number): Extent =>
   axis === "width" ? { width: size, height: cross } : { width: cross, height: size };
 const at = (list: readonly number[], index: number) => list[index] ?? 0;
 
-/** The declared floor of a split's child along the split's axis: kit's PaneSplit's, and the sized
+/** The declared floor of a split's child along the split's axis: pane Split's (220/80), and the sized
  * side's declared lips at the measured rail and seam. */
 function declaredFloor(split: Split, index: number, measured: Measured) {
-  const own = split.minSize ?? SPLIT_FLOOR[split.axis === "h" ? "horizontal" : "vertical"];
+  const own = split.minSize ?? (split.axis === "h" ? 220 : 80);
   const sized = split.sized === "start" ? 0 : split.children.length - 1;
   return index === sized
     ? own + (split.lips ?? 0) * (measured.rail + measured.gutter)

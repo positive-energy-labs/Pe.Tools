@@ -1,8 +1,11 @@
-import { RevitTarget } from "@pe/kit/lang/revit-target";
 import { browserAddress } from "../shell/browser-address";
 import { createContext, useContext, type ReactNode } from "react";
-import type { RevitElementReference } from "@pe/kit/lang/revit-target";
-import { type ElementTarget, type RevitObservationScope } from "./element-target.ts";
+import {
+  revitTarget,
+  type ElementTarget,
+  type RevitElementReference,
+  type RevitObservationScope,
+} from "./element-target.ts";
 import {
   documentActTargetSchema,
   sameOpenFence,
@@ -41,6 +44,23 @@ export function NativeObservationScope({
     </Observation>
   );
 }
+
+/** Layout-transparent target boundary: ids are never declared without their scope, and a null
+ * scope is a boundary too (`elementTargetOf` reads the nearest `data-revit-scope`). */
+export const RevitTarget = (p: {
+  ids?: readonly number[];
+  scope: object | null;
+  children: ReactNode;
+}) => (
+  <div
+    data-revit-target=""
+    data-revit-scope={JSON.stringify(p.scope)}
+    {...revitTarget(p.ids)}
+    className="contents"
+  >
+    {p.children}
+  </div>
+);
 
 /** A missing captured member refuses; authored numbers cannot invent a native reference. */
 const referenceIndexes = new WeakMap<

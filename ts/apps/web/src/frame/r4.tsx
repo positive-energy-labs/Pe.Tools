@@ -1,14 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { GraduationCap, Settings2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { GraduationCap } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Scroll } from "@pe/kit/lang/scroll";
-import { Button } from "@pe/kit/lang/button";
-import { OutcomeDetails } from "@pe/kit/lang/outcome";
-import { chipRecipe } from "@pe/kit/lang/chip";
-import { Pane, PaneFloorBoundary, PaneSplit, piece } from "@pe/kit/lang/pane";
+import { Pane, Split } from "@pe/ui/pane";
+import { Tutorial } from "@pe/ui/teach";
+import { Button, Chip, Empty, OutcomeDetails, useKeys } from "@pe/ui/write";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useShellNavigation } from "#/frame/navigation";
 import { ShellLineScope, useShellLine } from "./line-scope";
@@ -18,24 +15,25 @@ import { useThreadWorks } from "#/work/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
-import { HELP_CHORD, TutorialFace } from "#/route/help";
-import { SettingsProjection, useSettingsProjection } from "#/navigation/options";
-import { useScopeKeys } from "@pe/kit/keys";
-import { DeskDoors, useDeskDoor, useFace } from "./desk";
+import { DeskDoors, HELP_CHORD, useDeskDoor, useFace } from "./desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
 import { SentenceLine } from "./line-sentence";
-import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
+import { Desk, DeskStateContext, glyph, useDeskState } from "./desk/desk";
 import { RegisterFind } from "./find";
 import { TrayChrome } from "#/navigation/window-chrome";
 import { SHEETS } from "./sheets";
 import { T3Embed } from "./t3-embed";
+import { piece } from "./move";
 import "./frame.css";
 import "./r4.css";
 
 const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
   routeManifest.map((entry) => [entry.key, entry]),
 );
+
+/** The Foldout manual's id: `?facing=tutorial` shows it, `Alt+/` and the face door toggle it. */
+const MANUAL = "pe-manual";
 
 type FrameProps = { children: ReactNode; renderRoute: (body: ReactNode) => ReactNode };
 
@@ -47,18 +45,25 @@ export function R4Frame(props: FrameProps) {
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
   const face = useFace();
   const desk = useDeskState();
-  // Alt+/ turns the front surface to its Tutorial and back, from anywhere, the composer included.
-  useScopeKeys(
-    [
-      {
-        hotkey: HELP_CHORD.hotkey,
-        label: HELP_CHORD.label,
-        callback: () => void face.toggle("tutorial"),
-        options: { ignoreInputs: false },
-      },
-    ],
-    document.documentElement,
+  // Alt+/ shows the manual beside the tool and back, from anywhere, the composer included.
+  useKeys(
+    [{ chord: "Alt+/", label: HELP_CHORD.label, run: () => face.toggle("tutorial") }],
+    undefined,
+    {
+      ignoreInputs: false,
+    },
   );
+  // The address is the manual's one owner: a face shown opens the sheet, a sheet closed by Escape
+  // drops the face. The tool stays drawn and pressable beside it.
+  const manual = face.face === "tutorial";
+  useEffect(() => {
+    const sheet = document.getElementById(MANUAL);
+    if (sheet?.matches(":popover-open") !== manual) sheet?.togglePopover(manual);
+    const closed = (e: Event) =>
+      (e as ToggleEvent).newState === "closed" && face.toggle("tutorial");
+    if (manual) sheet?.addEventListener("toggle", closed);
+    return () => sheet?.removeEventListener("toggle", closed);
+  });
   return (
     <FrameCompact value={root.solution.compact}>
       <DeskStateContext value={desk}>
@@ -81,6 +86,8 @@ export function R4Frame(props: FrameProps) {
                 )}
                 <Page {...props} />
                 <RegisterFind />
+                {/* The frame's regions are its own `data-teach` marks and every pane's. */}
+                <Tutorial id={MANUAL} root={manual ? root.host.current : null} />
               </div>
             </div>
           </ShellLineScope>
@@ -95,9 +102,6 @@ function Page(props: FrameProps) {
   const parts = useDockParts(props);
   const navigation = useShellNavigation();
   const place = navigation?.active?.id;
-  const route = navigation?.route;
-  const settings = useSettingsProjection({ subject: route ?? undefined, appearance: false });
-  const hasSettingsFace = !!route && settings.sections.length > 0;
   const line = useShellLine();
   // A Place put up, or Pea's open of one, reveals a folded tools pane: the open asked for that
   // tool. With no tool the pane is the whole desk, so nothing folds it back.
@@ -127,76 +131,71 @@ function Page(props: FrameProps) {
     </div>
   );
   const dockSplit = frame.solution.splits["route-dock"];
+  // The solver's leaves are named from the split's children: "end" is the tools pane (Split's
+  // start side), "start" is Pea's dock (its end side). The solver stays the fold's authority.
   const dockFolded = frame.solution.folded.includes("end")
     ? ("start" as const)
     : frame.solution.folded.includes("start")
       ? ("end" as const)
       : null;
-  const dockSolved = dockSplit
-    ? ({
-        mode: dockFolded ? "rail" : dockSplit.mode === "stack" ? "stack" : "fit",
-        size: dockSplit.sizes[1],
-        floor: dockSplit.minimums[1],
-        folded: dockFolded,
-      } as const)
-    : undefined;
+  const rails = SHEETS.kind === "split" ? SHEETS : null;
   return (
     <div
       data-r4-desk=""
-      data-surface="desk"
+      data-ground="desk"
       inert={!!line.state.find}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div
         ref={frame.host}
+        data-teach={SHELL_REGIONS.workspace.id}
         aria-label={SHELL_REGIONS.workspace.label}
+        aria-description={SHELL_REGIONS.workspace.purpose}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <PaneSplit
-          id="route-dock"
-          axis="horizontal"
-          grow
-          ground="desk"
-          resizeReveal="interaction"
-          solved={dockSolved}
-          resize={{
-            target: "end",
-            defaultSize: SHEETS.kind === "split" ? SHEETS.size : 420,
-            minSize: SHEETS.kind === "split" ? (SHEETS.minSize ?? 320) : 320,
-            minOtherSize: SHEETS.kind === "split" ? SHEETS.minOtherSize : 420,
-            size: dockSplit?.sizes[1],
-            onSizeChange: (size) => frame.dispatch({ kind: "size", split: "route-dock", size }),
-            collapse: {
-              start: { title: "tools", collapseBelow: 420 },
-              end: { title: "pea" },
-              collapsed: dockFolded,
-              onCollapsedChange: (side) => {
-                const leaf = (side ?? dockFolded) === "start" ? "end" : "start";
-                frame.dispatch({ kind: side ? "fold" : "expand", leaf });
-              },
-            },
-          }}
+        <Split
+          axis="row"
+          sized={{ side: "end", px: rails?.size ?? 440 }}
+          size={dockSplit?.sizes[1]}
+          onSize={(size) => dispatch({ kind: "size", split: "route-dock", size })}
+          folded={dockFolded}
+          onFold={(side) =>
+            dispatch({
+              kind: side ? "fold" : "expand",
+              leaf: (side ?? dockFolded) === "start" ? "end" : "start",
+            })
+          }
+          startSide={{ fold: "tools", collapseBelow: 420, floor: rails?.minOtherSize ?? 420 }}
+          endSide={{ fold: "pea", floor: rails?.minSize ?? 320 }}
           start={
-            <Pane scroll="clip" flush ground="desk" head={false}>
+            // The desk draws its own plane (desk.css); a desk ground here would dim the hairlines
+            // of the up tool's sheet, which is a page (ground has no reset for a nested page).
+            <Pane scroll="clip" body="flush" head={false}>
               <Desk
                 sheet={column(
-                  <ToolFaces
-                    settings={hasSettingsFace ? <SettingsProjection projection={settings} /> : null}
-                  >
-                    {parts.tools}
-                  </ToolFaces>,
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">{parts.tools}</div>,
                   parts.toolHead,
                   place,
-                  <FaceDoors hasSettingsFace={hasSettingsFace} />,
+                  <FaceDoors />,
                 )}
-                pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
+                pane={dockSplit?.sizes[0] ?? 0}
                 floor={frame.minimums.end?.width ?? 0}
               />
             </Pane>
           }
           end={
-            <Pane scroll="clip" flush ground="sheet" head={false}>
-              {column(parts.pea, parts.peaHead)}
+            <Pane
+              id={SHELL_REGIONS.pea.id}
+              title={SHELL_REGIONS.pea.label}
+              help={SHELL_REGIONS.pea.purpose}
+              scroll="clip"
+              body="flush"
+              ground="artifact"
+              head={false}
+            >
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {column(parts.pea, parts.peaHead)}
+              </div>
             </Pane>
           }
         />
@@ -242,11 +241,9 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   return {
     pea:
       tabs.route || pea ? (
-        <PaneFloorBoundary>
-          <BandDestination value={{ node: peaHead }}>
-            <T3Embed />
-          </BandDestination>
-        </PaneFloorBoundary>
+        <BandDestination value={{ node: peaHead }}>
+          <T3Embed />
+        </BandDestination>
       ) : (
         children
       ),
@@ -255,11 +252,9 @@ function useDockParts({ children, renderRoute }: FrameProps) {
       <>
         {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk?.reveal()} />}
         {missingDocument && (
-          <div className="grid flex-1 place-content-center justify-items-center gap-2 p-(--gutter) text-center">
+          <div className="grid flex-1 place-content-center justify-items-center gap-2 p-gutter text-center">
             <p className="m-0">Open a Revit document to use this tool.</p>
-            <Button label="Open in Revit" onClick={() => desk?.reveal()}>
-              Open in Revit
-            </Button>
+            <Button label="Open in Revit" onPress={() => desk?.reveal()} />
           </div>
         )}
         <div className={missingDocument ? "hidden" : "contents"} inert={missingDocument}>
@@ -271,37 +266,8 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   };
 }
 
-/** The up tool's sheet shows its face: the tool, its Tutorial or its own settings. The tool stays
- *  mounted under a face, so turning back loses nothing. */
-function ToolFaces({ children, settings }: { children: ReactNode; settings: ReactNode }) {
-  const { face } = useFace();
-  const route = useShellNavigation()?.route;
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const name = (route && manifestByKey.get(route)?.title) ?? "This tool";
-  const shown = route && (face !== "settings" || settings) ? face : "tool";
-  return (
-    <>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={shown !== "tool"}>
-        {children}
-      </div>
-      {shown !== "tool" && (
-        <Scroll className="flex-1">
-          {shown === "tutorial" ? (
-            <TutorialFace name={name} pathname={pathname} />
-          ) : (
-            <div data-tool-settings="" className="flex flex-col gap-3 px-8 py-6">
-              <h1 className="t-title">{name} settings</h1>
-              {settings}
-            </div>
-          )}
-        </Scroll>
-      )}
-    </>
-  );
-}
-
-/** The sheet's face doors, pressed while their face is shown. */
-function FaceDoors({ hasSettingsFace }: { hasSettingsFace: boolean }) {
+/** The sheet's face door: the manual opens beside the tool. */
+function FaceDoors() {
   const { face, toggle } = useFace();
   const route = useShellNavigation()?.route;
   if (!route) return null;
@@ -310,21 +276,13 @@ function FaceDoors({ hasSettingsFace }: { hasSettingsFace: boolean }) {
     <span data-face-doors="" role="group" aria-label={`${name} views`}>
       <Button
         kind="quiet"
-        icon={GraduationCap}
+        icon={glyph(GraduationCap)}
+        iconOnly
         pressed={face === "tutorial"}
         aria-keyshortcuts={HELP_CHORD.hotkey}
-        label={face === "tutorial" ? `Back to ${name} (Alt+/)` : `Tutorial for ${name} (Alt+/)`}
-        onClick={() => void toggle("tutorial")}
+        label={`${HELP_CHORD.label} (Alt+/)`}
+        onPress={() => toggle("tutorial")}
       />
-      {hasSettingsFace && (
-        <Button
-          kind="quiet"
-          icon={Settings2}
-          pressed={face === "settings"}
-          label={face === "settings" ? `Back to ${name}` : `${name} settings`}
-          onClick={() => void toggle("settings")}
-        />
-      )}
     </span>
   );
 }
@@ -340,20 +298,18 @@ function ClosedWorkBand({
   onOpen: () => void;
 }) {
   return (
-    <div data-closed-work="" className="flex shrink-0 flex-col gap-1 p-(--gutter) hairline-b">
-      <EmptyState story="scope" exit="reconnect in Revit">
+    <div data-closed-work="" className="flex shrink-0 flex-col gap-1 p-gutter border-b border-line">
+      <Empty story="scope" exit="reconnect in Revit">
         {`${closed.document ?? "Its document"} is closed`}
-      </EmptyState>
+      </Empty>
       <span className="flex min-w-0 flex-wrap items-center gap-1">
-        {closed.unfinished ? (
-          <span className={chipRecipe().base()}>{closed.unfinished} unfinished</span>
-        ) : null}
+        {closed.unfinished ? <Chip>{closed.unfinished} unfinished</Chip> : null}
         <span className="min-w-0 truncate">{closed.intent}</span>
-        <Button label="Open or choose a document in Revit" onClick={onOpen}>
+        <Button label="Open or choose a document in Revit" onPress={onOpen}>
           Open in Revit…
         </Button>
       </span>
-      <p className="m-0 t-small text-ink-mute">
+      <p className="m-0 text-small text-ink-mute">
         Work is kept, read-only, while its document is closed.
       </p>
       <OutcomeDetails detail={closed.reason} />

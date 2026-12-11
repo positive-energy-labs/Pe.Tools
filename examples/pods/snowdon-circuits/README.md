@@ -11,6 +11,6 @@ Read electrical circuits in your own licensed Revit Snowdon Towers electrical sa
 
 The typed `revit.catalog.electrical-circuits.roster` operation owns discovery and circuit/member identities. `src/Census.cs` supplies explicit-unit voltage, apparent current and one-way path length because the typed catalog has formatted voltage/current and omits length and material. `src/InspectRun.cs` reads circuits containing Revit's current selection. Values Revit cannot compute remain null.
 
-The tour is the only UI, including its manual copper voltage-drop worksheet. State is the Page event log. Regenerate its bundled HTML with `node ts/packages/kit/scripts/page.mjs` from the repository root.
+The tour is the only UI, including its manual copper voltage-drop worksheet. State is the Page event log. Regenerate its bundled HTML with `node ts/apps/host/scripts/snowdon-tour-page.mjs` from the repository root.
 
 Use the `circuit-drop` skill to derive a Pod with a new manifest id. Keep readings separate from shipped sources. Check ampacity, derating, reactance, load balance and the full circuit design independently; this worksheet is a design comparison.

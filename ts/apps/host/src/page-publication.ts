@@ -288,8 +288,8 @@ async function capturePage(
           "Page navigation exceeded its 10 second deadline",
         );
         await page.evaluate(async () => {
-          const pe = (globalThis as unknown as { pe?: { kitReady?: Promise<unknown> } }).pe;
-          await pe?.kitReady;
+          const pe = (globalThis as unknown as { pe?: { uiReady?: Promise<unknown> } }).pe;
+          await pe?.uiReady;
           await document.fonts.ready;
           await new Promise<void>((done) =>
             requestAnimationFrame(() => requestAnimationFrame(() => done())),

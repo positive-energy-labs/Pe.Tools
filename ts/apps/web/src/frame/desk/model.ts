@@ -8,7 +8,6 @@ import {
 } from "@pe/agent-contracts";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { registeredPlace } from "#/shell/places";
-import type { OutcomeKind } from "@pe/kit/lang/outcome";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/work/host-reading";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
@@ -78,7 +77,10 @@ export function recentRevitTargets(
 
 export function useRevitLaunch() {
   const owner = useOpenOwner();
-  const [outcome, say] = useState<{ kind: OutcomeKind; label: string } | null>(null);
+  const [outcome, say] = useState<{
+    kind: ReturnType<typeof outcomeOf>["kind"] | "busy" | "error";
+    label: string;
+  } | null>(null);
   const run = (
     kind: "open" | "start",
     request: Readonly<Record<string, unknown>>,

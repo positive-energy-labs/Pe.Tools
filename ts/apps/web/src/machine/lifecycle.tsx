@@ -1,21 +1,18 @@
 /**
  * The per-Revit lifecycle, one hook for the Running desk and the machine drawer: `useLifecycle`
- * returns the verbs (hr only when the SDK says `shape.reload === "hot"`, and Stop) and the
- * `ArmingStrip` the armed verb opens, as two slots a `SessionRow` or `SessionCard` places. Every
- * verb is an `instances.*` semantic action; the SDK resolves the Revit from the selection (pid for
- * an icon-started Revit, id otherwise). Nothing is edit first (ADR 0016).
+ * returns the verbs (hr only when the SDK says `shape.reload === "hot"`, and Stop) and the outcome
+ * line, as two slots a session row places. A verb arms by opening its consequence beside it (an
+ * overlay popover); Escape, a click away or cancel disarms. Every verb is an `instances.*` semantic
+ * action; the SDK resolves the Revit from the selection (pid for an icon-started Revit, id
+ * otherwise). Nothing is edit first (ADR 0016).
  *
  * Stop always passes `--unsaved keep` for a lay user; discard is offered only for a checkout
  * session (host ledger 2026-10-09 ruling 9). hr restarts and discards, so it arms first too.
  */
-import { useState, type ReactNode } from "react";
-import { Square } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 import { instancesActions, nativeProcessSchema, type MachineSession } from "@pe/agent-contracts";
-
-import { ArmingStrip } from "#/machine/arming-strip";
-import { Button } from "@pe/kit/lang/button";
-import { OutcomeLine, type OutcomeKind } from "@pe/kit/lang/outcome";
-import { PidChip } from "../components/lang/process";
+import { Popover } from "@pe/ui/overlay";
+import { Button, Chip, OutcomeLine, type Outcome } from "@pe/ui/write";
 import {
   executionRefusal,
   nameOf,
@@ -27,6 +24,58 @@ import {
   unsavedOf,
 } from "./session";
 import { outcomeOf, useOpenOwner } from "./context";
+
+export const PidChip = ({ pid }: { pid: number }) => (
+  <Chip hint="process id; the SDK addresses a Revit with no session name by it">pid {pid}</Chip>
+);
+
+/** An armed verb: its press opens what it will do; the commit inside is the only filled blue. */
+function Arm(p: {
+  id: string;
+  label: string;
+  hint: string;
+  refusal: string | null;
+  busy: boolean;
+  target: string;
+  says: ReactNode;
+  commit: string;
+  onCommit: () => void;
+  children?: ReactNode;
+}) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <Popover
+      id={p.id}
+      label={`${p.commit}, ${p.target}`}
+      onToggle={setArmed}
+      trigger={(t) => (
+        <Button
+          {...t}
+          {...{ label: p.label, hint: p.hint, refusal: p.refusal, busy: p.busy }}
+          pressed={armed}
+        />
+      )}
+    >
+      <div className="grid max-w-96 gap-gutter p-gutter">
+        <p>
+          <span className="font-strong">{p.commit}</span> {p.target}
+        </p>
+        <p className="text-ink-2">{p.says}</p>
+        <div className="flex flex-wrap justify-end gap-1">
+          <Button kind="quiet" label="cancel" {...{ commandfor: p.id, command: "hide-popover" }} />
+          {p.children}
+          <Button
+            kind="commit"
+            label={p.commit}
+            busy={p.busy}
+            refusal={p.refusal}
+            onPress={p.onCommit}
+          />
+        </div>
+      </div>
+    </Popover>
+  );
+}
 
 type Command = "restart" | "stop";
 
@@ -44,8 +93,6 @@ function lifecycleRequest(command: Command, session: MachineSession, unsaved?: "
   return { key, input };
 }
 
-type Armed = "stop" | "hr" | null;
-
 export function useLifecycle({
   session,
   refusal,
@@ -57,13 +104,12 @@ export function useLifecycle({
   /** False where hr is not offered (the drawer and the tray keep it on the Running list). */
   hr?: boolean;
 }): { verbs: ReactNode; strip: ReactNode } {
-  const [armed, setArmed] = useState<Armed>(null);
-  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; detail: string } | null>(null);
+  const [stopId, hrId] = [useId(), useId()];
+  const [outcome, setOutcome] = useState<{ kind: Outcome["kind"]; detail: string } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
   const checkout = row.shape.payload === "checkout";
-  const ownershipRefusal = executionRefusal(row);
-  const blocked = refusal ?? ownershipRefusal;
+  const blocked = refusal ?? executionRefusal(row);
   const unsaved = unsavedOf(session);
   const owner = useOpenOwner();
   const busy = owner.busy() !== null;
@@ -73,122 +119,69 @@ export function useLifecycle({
       const result = outcomeOf(
         await owner.control(command, { request: input, refusal: blocked }).run(),
       );
-      setOutcome({ kind: result.kind, detail: result.label });
+      setOutcome({ kind: result.kind === "receipt" ? "ok" : result.kind, detail: result.label });
     } catch (caught) {
       setOutcome({ kind: "error", detail: String(caught) });
     } finally {
-      setArmed(null);
+      document.getElementById(command === "stop" ? stopId : hrId)?.hidePopover();
     }
   };
-  /** One sentence per verb: its reason when it can run, its refusal when it cannot. */
-  const gate = (says: string, inert = false) => ({
-    reason: blocked ?? says,
-    refusal: blocked ?? (inert ? says : null),
-  });
   const selector = selectorWords(row);
   const stopLabel = phase === "unresponsive" ? "force stop" : "stop";
   const pid = pidOf(row);
-
-  const verbs = (
-    <>
-      {hr && row.shape.reload === "hot" ? (
-        <Button
-          label="hr"
-          kind="framed"
-          pressed={armed === "hr"}
-          {...gate(
-            "Restart this Revit window and reopen its documents. Unsaved edits are discarded.",
-            busy,
-          )}
-          onClick={() => setArmed(armed === "hr" ? null : "hr")}
-        >
-          hr
-        </Button>
-      ) : null}
-      <Button
-        label={stopLabel}
-        kind="framed"
-        pressed={armed === "stop"}
-        busy={busy && armed === "stop"}
-        {...gate(`pe-revit session stop ${selector}`, busy)}
-        onClick={() => setArmed(armed === "stop" ? null : "stop")}
-      >
-        {stopLabel}
-      </Button>
-    </>
-  );
-
   const said =
     session.documents === null
       ? "Its documents are unknown until it answers."
       : unsaved.length
         ? `Unsaved: ${unsaved.map((document) => document.title ?? document.path).join(", ")}.`
         : "Nothing is unsaved.";
-  const target = `Revit ${row.year} ${nameOf(row)}`;
-  const facts = pid ? <PidChip pid={pid} /> : null;
-  const strip = (
+  const target = `Revit ${row.year} ${nameOf(row)}${pid ? ` · pid ${pid}` : ""}`;
+  const verbs = (
     <>
-      {armed === "stop" ? (
-        <ArmingStrip
-          verb={`${stopLabel}, keep work`}
-          target={target}
-          facts={facts}
-          icon={Square}
-          says={`${said} Tools will save changes and sync cloud models before closing Revit.${
-            row.case === "observed-active" ? " Tools takes control of this window to stop it." : ""
-          }`}
-          state={{ phase: "arming" }}
-          busy={busy}
-          refusal={blocked}
-          onCommit={() => run("stop", "keep")}
-          onCancel={() => setArmed(null)}
-          alternatives={
-            checkout ? (
-              <Button
-                label="stop, discard edits"
-                kind="framed"
-                {...gate(
-                  `pe-revit session stop ${selector} --unsaved discard; offered only for a checkout session`,
-                  busy,
-                )}
-                onClick={() => run("stop", "discard")}
-              >
-                stop, discard edits
-              </Button>
-            ) : null
-          }
-        />
-      ) : armed === "hr" ? (
-        <ArmingStrip
-          verb="restart"
-          target={target}
-          facts={facts}
+      {hr && row.shape.reload === "hot" ? (
+        <Arm
+          {...{ id: hrId, label: "hr", refusal: blocked, busy, target, commit: "restart" }}
+          hint="Restart this Revit window and reopen its documents. Unsaved edits are discarded."
           says={
             <span data-tone="caution">
               {said} hr restarts this Revit and reopens its documents; unsaved edits are discarded.
             </span>
           }
-          state={{ phase: "arming" }}
-          busy={busy}
-          refusal={blocked}
           onCommit={() => run("restart")}
-          onCancel={() => setArmed(null)}
         />
       ) : null}
-      {outcome && (
-        <OutcomeLine
-          kind={outcome.kind}
-          label={
-            outcome.kind === "refused" || outcome.kind === "error"
-              ? "Tools couldn’t complete the request for this Revit window."
-              : outcome.kind === "receipt"
-                ? "The request ended."
-                : "Check the Revit window to confirm the change."
-          }
-          detail={outcome.detail}
-        />
-      )}
+      <Arm
+        {...{ id: stopId, label: stopLabel, refusal: blocked, busy, target }}
+        hint={`pe-revit session stop ${selector}`}
+        commit={`${stopLabel}, keep work`}
+        says={`${said} Tools will save changes and sync cloud models before closing Revit.${
+          row.case === "observed-active" ? " Tools takes control of this window to stop it." : ""
+        }`}
+        onCommit={() => run("stop", "keep")}
+      >
+        {checkout ? (
+          <Button
+            label="stop, discard edits"
+            hint={`pe-revit session stop ${selector} --unsaved discard; offered only for a checkout session`}
+            {...{ refusal: blocked, busy }}
+            onPress={() => run("stop", "discard")}
+          />
+        ) : null}
+      </Arm>
     </>
+  );
+  const strip = outcome && (
+    <OutcomeLine
+      kind={outcome.kind}
+      text={
+        outcome.kind === "refused" || outcome.kind === "error"
+          ? "Tools couldn’t complete the request for this Revit window."
+          : outcome.kind === "ok"
+            ? "The request ended."
+            : "Check the Revit window to confirm the change."
+      }
+      detail={outcome.detail}
+    />
   );
   return { verbs, strip };
 }

@@ -157,7 +157,7 @@ function PageFrame({
           data-refusal-code={refusal.code}
           data-tone="alarm"
           data-wash=""
-          className="px-3 py-2 t-small whitespace-pre-wrap"
+          className="px-3 py-2 text-small whitespace-pre-wrap"
         >
           {refusal.reason}
           {refusal.remedy ? ` ${refusal.remedy}` : ""}

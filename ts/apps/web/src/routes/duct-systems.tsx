@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -31,10 +31,8 @@ import {
   SystemsPane,
   TreePane,
 } from "@pe/duct-systems-web/screen/screen";
-import { Pane, PaneFloorBoundary, PaneLoading, PaneSplit } from "@pe/kit/lang/pane";
-import type { TeachingLayout } from "@pe/kit/lang/teach";
-import { PreviewAction } from "@pe/kit/lang/write-action";
-import { useReviewedCommand } from "#/work/command-button";
+import { Loading, Pane, Split } from "@pe/ui/pane";
+import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { ModelPictureView } from "#/work/picture";
@@ -57,55 +55,15 @@ type NetworkData = NonNullable<z.output<typeof networkRead.output>["value"]>["da
 type RosterData = NonNullable<z.output<typeof rosterReadDef.output>["value"]>["data"];
 type DuctsWorkDoc = z.infer<typeof product.work.schema>;
 
-const DUCT_SYSTEMS_TEACHING: TeachingLayout = {
-  id: "ducts-root",
-  axis: "horizontal",
-  target: "start",
-  size: 420,
-  minSize: 280,
-  start: {
-    id: "ducts-left",
-    axis: "vertical",
-    target: "start",
-    size: 240,
-    start: { id: "e-systems", label: "Systems", purpose: "Choose a system to inspect" },
-    end: {
-      id: "ducts-left-lower",
-      axis: "vertical",
-      target: "end",
-      size: 220,
-      start: {
-        id: "e-sidebar",
-        label: "System tree",
-        purpose: "Inspect the opened systems and their runs",
-      },
-      end: {
-        id: "design",
-        label: "Design",
-        purpose: "Stage the design criteria and friction rate over the firm file",
-      },
-    },
-  },
-  end: {
-    id: "ducts-right",
-    axis: "horizontal",
-    target: "end",
-    size: 340,
-    minSize: 260,
-    start: {
-      id: "ducts-center",
-      axis: "vertical",
-      target: "end",
-      size: 200,
-      start: { id: "e-picture", label: "Picture", purpose: "Inspect the model or schematic" },
-      end: {
-        id: "e-rules-all",
-        label: "All-systems rules",
-        purpose: "Price every read fitting type",
-      },
-    },
-    end: { id: "e-inbox", label: "Rulings", purpose: "Review assumptions and planned writes" },
-  },
+/** Each region's purpose, read by the Foldout manual from the pane's `id` and `help`. */
+const HELP = {
+  systems: "Choose a system to inspect",
+  tree: "Inspect the opened systems and their runs",
+  design: "Stage the design criteria and friction rate over the firm file",
+  picture: "Inspect the model or schematic",
+  allRules: "Price every read fitting type",
+  rules: "Price this system's fitting types",
+  rulings: "Review assumptions and planned writes",
 };
 
 function parseListSearch(raw: string | null) {
@@ -165,8 +123,14 @@ function DuctSystemsScreen({
     }
   }, [fanParam]);
 
+  // The contract maps the Page's open set to the read's input (system keys); the raw open set fails it.
   const scopeArgs = useMemo(
-    () => ({ system: systemSubject.value, fan: fanScope }),
+    () =>
+      pricingRead.args({
+        // The door writes subject codes (`systemCode`), so the open set's ids are codes.
+        system: systemSubject.value as Parameters<typeof pricingRead.args>[0]["system"],
+        fan: fanScope,
+      }),
     [systemSubject.value, fanScope],
   );
 
@@ -210,30 +174,27 @@ function DuctSystemsScreen({
     roster.refresh();
   };
 
-  const lossesVerb = useReviewedCommand({
-    command: handle("sheet.apply"),
-    label: "Write to Revit",
-    target,
-    refusal: readOnly ?? (target ? null : "Open a Revit project document"),
-    present: (result) => presentLosses(result as never, evidence()),
-    onDone: refreshAll,
-  });
-  const healVerb = useReviewedCommand({
-    command: handle("ducts.apply-heal"),
-    label: "Heal",
-    target,
-    refusal: readOnly ?? (target ? null : "Open a Revit project document"),
-    present: (result) => presentHeal(result as never, evidence()),
-    onDone: refreshAll,
-  });
-  const assignVerb = useReviewedCommand({
-    command: handle("ducts.apply-assign-fan"),
-    label: "Make the fan",
-    target,
-    refusal: readOnly ?? (target ? null : "Open a Revit project document"),
-    present: (result) => presentFan(result as never, evidence()),
-    onDone: refreshAll,
-  });
+  const verb = (
+    name: `--pe.duct-systems.${string}`,
+    command: Parameters<typeof handle>[0],
+    label: string,
+    present: (result: unknown, evidence: never) => { sentence: string; rows: string[] },
+  ) =>
+    ({
+      name,
+      command: handle(command),
+      label,
+      target,
+      work: { key: work.key, revision: work.revision },
+      refusal: readOnly,
+      present: (result) => present(result, evidence() as never),
+      onDone: refreshAll,
+    }) satisfies ComponentProps<typeof ReviewedCommandButton>;
+  const verbs = [
+    verb("--pe.duct-systems.write", "sheet.apply", "Write to Revit", presentLosses),
+    verb("--pe.duct-systems.heal", "ducts.apply-heal", "Heal", presentHeal),
+    verb("--pe.duct-systems.assign-fan", "ducts.apply-assign-fan", "Make the fan", presentFan),
+  ];
 
   const selectedItems = useMemo(
     () => pose.selectedIds.map((id) => ({ kind: "focus" as const, id })),
@@ -290,25 +251,13 @@ function DuctSystemsScreen({
         work,
         editPatches,
         describeEdit: describeInputHistory as never,
-        verbs: { losses: lossesVerb, heal: healVerb, assign: assignVerb },
+        verbs: {},
         readOnly,
         onWorkOutcome: (outcome) => setNotice(outcome.ok ? null : outcome.error),
         refresh: refreshAll,
       }) as unknown as DuctsDrawContext,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      pageState,
-      pose,
-      setParams,
-      target,
-      pricing.reading,
-      readsMap,
-      work,
-      lossesVerb,
-      healVerb,
-      assignVerb,
-      readOnly,
-    ],
+    [pageState, pose, setParams, target, pricing.reading, readsMap, work, readOnly],
   );
 
   const systemsCtx = useMemo(
@@ -347,7 +296,6 @@ function DuctSystemsScreen({
   return (
     <WorkRoute
       route="duct-systems"
-      teaching={DUCT_SYSTEMS_TEACHING}
       documentKey={documentKey}
       revision={work.revision}
       status={{
@@ -365,11 +313,9 @@ function DuctSystemsScreen({
               ? "pending"
               : "ready",
       }}
-      verbs={[
-        <PreviewAction key="losses" handle={lossesVerb} label="Write to Revit" />,
-        <PreviewAction key="heal" handle={healVerb} label="Heal" />,
-        <PreviewAction key="assign" handle={assignVerb} label="Make the fan" />,
-      ]}
+      verbs={verbs.map((v) => (
+        <ReviewedCommandButton key={v.name} {...v} />
+      ))}
       timeline={timeline.owner}
       recorded={
         <RecordedPoints
@@ -383,69 +329,52 @@ function DuctSystemsScreen({
       }
       subjectDoor={systemSubject.door}
     >
-      <PaneFloorBoundary>
-        <PaneSplit
-          id="ducts-outer"
-          axis="horizontal"
-          grow
-          resize={{ target: "start", defaultSize: 420, minSize: 280, maxSize: 760 }}
-          start={
-            <PaneSplit
-              id="ducts-left"
-              axis="vertical"
-              grow
-              resize={{ target: "start", defaultSize: 240, minSize: 160 }}
-              start={
-                <Pane title="Systems" scroll="auto" busy={roster.loading}>
-                  <ProductPaneScope
-                    route="duct-systems"
-                    documentKey={documentKey}
-                    value={roster.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
-                  >
-                    <SystemsPane ctx={systemsCtx} />
-                  </ProductPaneScope>
-                </Pane>
-              }
-              end={
-                <PaneSplit
-                  id="ducts-left-lower"
-                  axis="vertical"
-                  grow
-                  resize={{ target: "end", defaultSize: 220, minSize: 140 }}
-                  start={
-                    hasSubject ? (
-                      <Pane title="System tree" scroll="auto" busy={pricing.loading}>
-                        <ProductPaneScope
-                          route="duct-systems"
-                          documentKey={documentKey}
-                          value={pricing.reading}
-                          selected={focusSelected}
-                          members={members}
-                          references={references}
-                        >
-                          <TreePane ctx={drawCtx} />
-                        </ProductPaneScope>
-                      </Pane>
-                    ) : (
-                      <Pane title="All-systems rules" scroll="auto" busy={pricing.loading}>
-                        <ProductPaneScope
-                          route="duct-systems"
-                          documentKey={documentKey}
-                          value={pricing.reading}
-                          selected={focusSelected}
-                          members={members}
-                          references={references}
-                        >
-                          <AllRulesBody ctx={drawCtx} />
-                        </ProductPaneScope>
-                      </Pane>
-                    )
-                  }
-                  end={
-                    <Pane title="Design" scroll="auto" busy={pricing.loading}>
+      <Split
+        id="ducts-outer"
+        axis="row"
+        sized={{ side: "start", px: 420, max: 760 }}
+        startSide={{ floor: 280 }}
+        start={
+          <Split
+            id="ducts-left"
+            axis="column"
+            sized={{ side: "start", px: 240 }}
+            startSide={{ floor: 160 }}
+            start={
+              <Pane
+                id="e-systems"
+                title="Systems"
+                help={HELP.systems}
+                scroll="clip"
+                busy={roster.loading}
+              >
+                <ProductPaneScope
+                  route="duct-systems"
+                  documentKey={documentKey}
+                  value={roster.reading}
+                  selected={focusSelected}
+                  members={members}
+                  references={references}
+                >
+                  <SystemsPane ctx={systemsCtx} />
+                </ProductPaneScope>
+              </Pane>
+            }
+            end={
+              <Split
+                id="ducts-left-lower"
+                axis="column"
+                sized={{ side: "end", px: 220 }}
+                endSide={{ floor: 140 }}
+                start={
+                  hasSubject ? (
+                    <Pane
+                      id="e-sidebar"
+                      title="System tree"
+                      help={HELP.tree}
+                      scroll="clip"
+                      busy={pricing.loading}
+                    >
                       <ProductPaneScope
                         route="duct-systems"
                         documentKey={documentKey}
@@ -454,37 +383,38 @@ function DuctSystemsScreen({
                         members={members}
                         references={references}
                       >
-                        <Sheet
-                          slot={designCalc}
-                          work={work}
-                          read={pricing.value}
-                          reading={pricing.reading}
-                          rows={systemSubject.ids}
-                          target={target}
-                          search={search}
-                          readOnly={readOnly}
-                          onWorkOutcome={(outcome) => setNotice(outcome.ok ? null : outcome.error)}
-                        />
+                        <TreePane ctx={drawCtx} />
                       </ProductPaneScope>
                     </Pane>
-                  }
-                />
-              }
-            />
-          }
-          end={
-            <PaneSplit
-              id="ducts-right"
-              axis="horizontal"
-              grow
-              resize={{ target: "end", defaultSize: 340, minSize: 260, maxSize: 520 }}
-              start={
-                <PaneSplit
-                  id="ducts-center"
-                  axis="vertical"
-                  grow
-                  resize={{ target: "end", defaultSize: 176, minSize: 120 }}
-                  start={
+                  ) : (
+                    <Pane
+                      id="e-rules-all"
+                      title="All-systems rules"
+                      help={HELP.allRules}
+                      scroll="auto"
+                      busy={pricing.loading}
+                    >
+                      <ProductPaneScope
+                        route="duct-systems"
+                        documentKey={documentKey}
+                        value={pricing.reading}
+                        selected={focusSelected}
+                        members={members}
+                        references={references}
+                      >
+                        <AllRulesBody ctx={drawCtx} />
+                      </ProductPaneScope>
+                    </Pane>
+                  )
+                }
+                end={
+                  <Pane
+                    id="design"
+                    title="Design"
+                    help={HELP.design}
+                    scroll="auto"
+                    busy={pricing.loading}
+                  >
                     <ProductPaneScope
                       route="duct-systems"
                       documentKey={documentKey}
@@ -493,7 +423,53 @@ function DuctSystemsScreen({
                       members={members}
                       references={references}
                     >
-                      <Suspense fallback={<PaneLoading what="3D duct scene" />}>
+                      <Sheet
+                        slot={designCalc}
+                        work={work}
+                        read={pricing.value}
+                        rows={systemSubject.ids}
+                        target={target}
+                        search={search}
+                        readOnly={readOnly}
+                        onWorkOutcome={(outcome) => setNotice(outcome.ok ? null : outcome.error)}
+                      />
+                    </ProductPaneScope>
+                  </Pane>
+                }
+              />
+            }
+          />
+        }
+        end={
+          <Split
+            id="ducts-right"
+            axis="row"
+            sized={{ side: "end", px: 340, max: 520 }}
+            endSide={{ floor: 260 }}
+            start={
+              <Split
+                id="ducts-center"
+                axis="column"
+                sized={{ side: "end", px: 176 }}
+                endSide={{ floor: 120 }}
+                start={
+                  <Pane
+                    id="e-picture"
+                    title="Picture"
+                    help={HELP.picture}
+                    head={false}
+                    body="flush"
+                    scroll="clip"
+                  >
+                    <ProductPaneScope
+                      route="duct-systems"
+                      documentKey={documentKey}
+                      value={pricing.reading}
+                      selected={focusSelected}
+                      members={members}
+                      references={references}
+                    >
+                      <Suspense fallback={<Loading what="loading 3D duct scene" />}>
                         <NetworkPicture
                           ctx={drawCtx}
                           scope={{ kind: "subjects", refs: [] }}
@@ -512,56 +488,74 @@ function DuctSystemsScreen({
                         />
                       </Suspense>
                     </ProductPaneScope>
-                  }
-                  end={
-                    hasSubject ? (
-                      <Pane title="This system’s rules" scroll="auto" busy={pricing.loading}>
-                        <ProductPaneScope
-                          route="duct-systems"
-                          documentKey={documentKey}
-                          value={pricing.reading}
-                          selected={focusSelected}
-                          members={members}
-                          references={references}
-                        >
-                          <RulesBody ctx={drawCtx} />
-                        </ProductPaneScope>
-                      </Pane>
-                    ) : (
-                      <Pane title="All-systems rules" scroll="auto" busy={pricing.loading}>
-                        <ProductPaneScope
-                          route="duct-systems"
-                          documentKey={documentKey}
-                          value={pricing.reading}
-                          selected={focusSelected}
-                          members={members}
-                          references={references}
-                        >
-                          <AllRulesBody ctx={drawCtx} />
-                        </ProductPaneScope>
-                      </Pane>
-                    )
-                  }
-                />
-              }
-              end={
-                <Pane title="Rulings" scroll="auto" busy={pricing.loading}>
-                  <ProductPaneScope
-                    route="duct-systems"
-                    documentKey={documentKey}
-                    value={pricing.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
-                  >
-                    <InboxBody ctx={drawCtx} />
-                  </ProductPaneScope>
-                </Pane>
-              }
-            />
-          }
-        />
-      </PaneFloorBoundary>
+                  </Pane>
+                }
+                end={
+                  hasSubject ? (
+                    <Pane
+                      id="e-rules"
+                      title="This system’s rules"
+                      help={HELP.rules}
+                      scroll="auto"
+                      busy={pricing.loading}
+                    >
+                      <ProductPaneScope
+                        route="duct-systems"
+                        documentKey={documentKey}
+                        value={pricing.reading}
+                        selected={focusSelected}
+                        members={members}
+                        references={references}
+                      >
+                        <RulesBody ctx={drawCtx} />
+                      </ProductPaneScope>
+                    </Pane>
+                  ) : (
+                    <Pane
+                      id="e-rules-all"
+                      title="All-systems rules"
+                      help={HELP.allRules}
+                      scroll="auto"
+                      busy={pricing.loading}
+                    >
+                      <ProductPaneScope
+                        route="duct-systems"
+                        documentKey={documentKey}
+                        value={pricing.reading}
+                        selected={focusSelected}
+                        members={members}
+                        references={references}
+                      >
+                        <AllRulesBody ctx={drawCtx} />
+                      </ProductPaneScope>
+                    </Pane>
+                  )
+                }
+              />
+            }
+            end={
+              <Pane
+                id="e-inbox"
+                title="Rulings"
+                help={HELP.rulings}
+                scroll="clip"
+                busy={pricing.loading}
+              >
+                <ProductPaneScope
+                  route="duct-systems"
+                  documentKey={documentKey}
+                  value={pricing.reading}
+                  selected={focusSelected}
+                  members={members}
+                  references={references}
+                >
+                  <InboxBody ctx={drawCtx} />
+                </ProductPaneScope>
+              </Pane>
+            }
+          />
+        }
+      />
     </WorkRoute>
   );
 }

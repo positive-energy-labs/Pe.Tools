@@ -3,7 +3,7 @@
    (the ground slides, the layers fade, Places and names travel), never a CSS transition. */
 
 [data-desk] {
-  --desk-rail: calc(2 * var(--control-h) + 6px);
+  --desk-rail: calc(2 * var(--spacing-row) + 6px);
   --desk-width: var(--desk-rail);
   --desk-left: var(--desk-rail);
   position: relative;
@@ -13,25 +13,27 @@
   /* Only the left edge clips: the ground slides out from there; the sheet's lift shows. */
   clip-path: inset(-24px -24px -24px 0);
 }
-[data-desk][data-reach="sidebar"] {
+[data-desk][data-desk-reach="sidebar"] {
   --desk-width: var(--desk-side);
 }
-[data-desk][data-reach="sidebar"][data-room="push"] {
+[data-desk][data-desk-reach="sidebar"][data-room="push"] {
   --desk-left: var(--desk-side);
 }
-[data-desk][data-reach="whole"] {
+[data-desk][data-desk-reach="whole"] {
   --desk-width: 100%;
 }
 
 /* -- the sheet: the up tool, a gutter from the desk -------------------------------------------- */
 [data-desk-sheet] {
   position: absolute;
-  inset: 0 0 0 calc(var(--desk-left) + var(--gutter));
+  inset: 0 0 0 calc(var(--desk-left) + var(--spacing-gutter));
   z-index: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* A page plane lifted off the desk (COHESION I: whether it becomes an artifact plane is open). */
+  box-shadow: var(--shadow-float);
 }
 
 /* -- the ground slides; the layers lie on it at their own widths ------------------------------ */
@@ -45,7 +47,7 @@
 }
 /* A sidebar with no room to push lies over the tool, and says so with its lift. */
 [data-desk][data-room="over"] > [data-desk-ground] {
-  box-shadow: var(--elevation-2);
+  box-shadow: var(--shadow-float);
 }
 [data-desk-floor] {
   position: absolute;
@@ -84,10 +86,10 @@
   padding: 4px 2px;
 }
 [data-desk-top] {
-  border-bottom: 1px solid var(--pe-line);
+  border-bottom: 1px solid var(--line);
 }
 [data-desk-foot] {
-  border-top: 1px solid var(--pe-line);
+  border-top: 1px solid var(--line);
 }
 [data-desk-pair],
 [data-desk-plus] {
@@ -97,7 +99,7 @@
 [data-desk-title] {
   flex: 1;
   padding-inline: 6px;
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
 }
 
 /* -- the rail: per document, its name on the group's edge, its Places as spines -------------- */
@@ -109,7 +111,7 @@
 [data-desk-edge] {
   min-height: 0;
   overflow: hidden;
-  border-left: 2px solid var(--pe-ink);
+  border-left: 2px solid var(--ink);
 }
 [data-desk-spines] {
   display: flex;
@@ -124,9 +126,9 @@
   max-width: 100%;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: var(--type-small-size);
+  font-size: var(--text-small);
   white-space: nowrap;
-  color: var(--pe-ink);
+  color: var(--ink);
 }
 [data-doc-word][data-turned] {
   max-height: 100%;
@@ -135,7 +137,7 @@
 }
 [data-here] > header > [data-doc-word],
 [data-here] > [data-desk-edge] > [data-doc-word] {
-  background: var(--pe-select);
+  background: var(--select);
 }
 
 /* -- a Place: one object at three sizes, its X inside it ------------------------------------- */
@@ -143,13 +145,13 @@
   position: relative;
   display: flex;
   min-width: 0;
-  background: var(--pe-page);
-  border: 1px solid var(--pe-edge);
-  box-shadow: var(--elevation-1);
+  background: var(--page);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-raised);
 }
 [data-desk-place][data-active] {
-  background: var(--pe-select);
-  border-color: var(--pe-ink);
+  background: var(--select);
+  border-color: var(--ink);
 }
 [data-place-open] {
   display: flex;
@@ -162,13 +164,13 @@
   cursor: pointer;
 }
 [data-place-open] > b {
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
 }
 [data-place-tell] {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--type-small-size);
-  color: var(--pe-ink-2);
+  font-size: var(--text-small);
+  color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -182,7 +184,7 @@
   box-sizing: content-box;
   flex-direction: column;
   align-items: center;
-  width: var(--control-h);
+  width: var(--spacing-row);
 }
 [data-desk-place][data-shape="spine"] [data-place-open] {
   flex: none;
@@ -204,18 +206,18 @@
   padding: 8px 0 6px 10px;
 }
 [data-desk-place][data-shape="card"] [data-place-open] > b {
-  font-size: var(--type-title-size);
+  font-size: var(--text-title);
 }
 [data-desk-place] dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0 8px;
   margin: 0;
-  font-size: var(--type-small-size);
+  font-size: var(--text-small);
 }
 [data-desk-place] dt {
   font-family: var(--font-mono);
-  color: var(--pe-ink-mute);
+  color: var(--ink-mute);
 }
 [data-desk-place] dd {
   min-width: 0;
@@ -223,7 +225,7 @@
   overflow-wrap: anywhere;
 }
 [data-place-unwritten] {
-  font-size: var(--type-small-size);
+  font-size: var(--text-small);
 }
 
 /* -- boards: one per open document, in the sidebar and on the whole desk -------------------- */
@@ -241,7 +243,7 @@
   gap: 6px;
   min-width: 0;
   padding: 6px;
-  border: 1px solid var(--pe-ink);
+  border: 1px solid var(--ink);
 }
 [data-desk-board] > header {
   display: flex;
@@ -251,8 +253,8 @@
 }
 [data-desk-meta],
 [data-desk-empty] {
-  font-size: var(--type-small-size);
-  color: var(--pe-ink-2);
+  font-size: var(--text-small);
+  color: var(--ink-2);
 }
 [data-desk-cards] {
   display: grid;
@@ -285,10 +287,10 @@
   gap: 12px;
   min-height: 2.25rem;
   margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--type-title-size);
-  font-weight: var(--weight-strong);
-  border-bottom: 1px solid var(--pe-edge);
+  font-family: var(--font-serif);
+  font-size: var(--text-title);
+  font-weight: var(--font-weight-strong);
+  border-bottom: 1px solid var(--edge);
 }
 [data-desk-revit],
 [data-desk-recent] {
@@ -297,7 +299,7 @@
   gap: 12px;
   min-width: 0;
   min-height: 2.25rem;
-  border-bottom: 1px solid var(--pe-line);
+  border-bottom: 1px solid var(--line);
 }
 [data-desk-verbs] {
   display: flex;
@@ -306,9 +308,9 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-weight: var(--weight-mono);
-  font-size: var(--type-small-size);
-  color: var(--pe-ink-2);
+  font-weight: var(--font-weight-regular);
+  font-size: var(--text-small);
+  color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -320,8 +322,8 @@
   display: grid;
   grid-template-columns: minmax(8rem, 1.2fr) minmax(6rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
   align-items: center;
-  gap: var(--gutter);
-  border-bottom: 1px solid var(--pe-line);
+  gap: var(--spacing-gutter);
+  border-bottom: 1px solid var(--line);
 }
 @container (max-width: 720px) {
   /* The place word drops; a chat run's provider logo stays beside its mark. */

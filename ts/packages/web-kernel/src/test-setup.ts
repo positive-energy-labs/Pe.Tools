@@ -1,17 +1,3 @@
-/* Test lane only. jsdom loads no stylesheet, so `lib/token.ts` would throw on the first
- * module-scope read. Project base.css's light `:root` block onto the document root so the
- * runtime token read answers the same values the browser does. */
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-
-if (typeof document !== "undefined") {
-  const css = readFileSync(createRequire(import.meta.url).resolve("@pe/kit/base.css"), "utf8");
-  const root = /:root\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-  for (const m of root.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
-    document.documentElement.style.setProperty(m[1], m[2].trim());
-  }
-}
-
 /* Web suites import apps/host modules (resource-adapters, host-ownership) whose lane resolution
  * refuses to guess: PE_LANE is the SDK-owned signal and an unset one is a launch-configuration
  * bug. Tests are a source-lane run, so name the lane here rather than weakening the throw. */
@@ -34,3 +20,6 @@ if (typeof document !== "undefined")
 /* jsdom has no layout, so no scrollIntoView. A rail lane scrolls its focused control into view on
  * focus; the call has nothing to move in jsdom, but it must exist. */
 if (typeof Element !== "undefined") Element.prototype.scrollIntoView ??= () => {};
+
+// A module (it lost its imports with kit's token projection), so the top-level await above is legal.
+export {};

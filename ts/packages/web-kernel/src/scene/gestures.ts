@@ -16,7 +16,7 @@
  * Revit itself is Shift+middle-drag to orbit; here middle-drag pans and left-drag orbits, matching
  * Autodesk Viewer, Fusion 360 (orbit on the primary drag, pan on a modifier) and every web viewer.
  */
-import type { ScopeGesture } from "@pe/kit/keys";
+import type { Gesture } from "@pe/ui/teach";
 import type { PlaneViewport } from "./plane.ts";
 import { clampZoom, zoomPlane } from "./plane.ts";
 
@@ -103,8 +103,8 @@ export function wheelPlane(
 const FRAME = { pointer: "double-click", label: "frame, or fit all" } as const;
 const SELECT = { pointer: "click", label: "select" } as const;
 
-/** The 3D picture's gestures: the declaration help draws, the legend lists, and the scheme above implements. */
-export const ORBIT_GESTURES: readonly ScopeGesture[] = [
+/** The 3D picture's gestures: what its pane help says and the scheme above implements. */
+export const ORBIT_GESTURES: readonly Gesture[] = [
   { pointer: "drag", label: "orbit" },
   { pointer: "drag", keys: ["Shift"], label: "pan the pivot" },
   { pointer: "right-drag", label: "pan the pivot" },
@@ -115,15 +115,14 @@ export const ORBIT_GESTURES: readonly ScopeGesture[] = [
   SELECT,
 ];
 
-/** The 2D pictures' gestures: the same scheme without orbit. */
-export const PLANE_GESTURES: readonly ScopeGesture[] = [
-  { pointer: "drag", label: "pan" },
-  { pointer: "wheel", label: "zoom to cursor" },
-  { pointer: "pinch", label: "zoom (trackpad)" },
-  { pointer: "scroll", label: "pan (trackpad)" },
-  { pointer: "double-click", label: "fit the picture" },
-  SELECT,
-];
+/** Gestures as one help sentence, in the key glyph's own words (`Shift+Drag: pan the pivot`). */
+export const gestureHelp = (gestures: readonly Gesture[]) =>
+  gestures
+    .map(
+      (g) =>
+        `${[...(g.keys ?? []), g.pointer[0]!.toUpperCase() + g.pointer.slice(1)].join("+")}: ${g.label}`,
+    )
+    .join(" · ");
 
 /** A spatial surface owns wheel, browser pinch and touch; none escape to the page. */
 export function captureGestures(

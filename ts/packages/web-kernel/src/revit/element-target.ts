@@ -1,7 +1,23 @@
 import type { DetachedAction } from "@pe/agent-contracts";
 import { documentKeySchema, type ActionReceipt, type DocumentKey } from "@pe/agent-contracts";
-import { revitTarget, type RevitElementReference } from "@pe/kit/lang/revit-target";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
+
+/** Structural projection of a native element handle (COHESION 14: declarations live beside their reader). */
+export type RevitElementReference = {
+  elementId: number | null;
+  uniqueId?: string | null;
+  documentKey?: string;
+  kind?: string;
+  linkInstanceIds?: readonly number[];
+};
+/** What `elementTargetOf` reads: spread on any element that stands for Revit elements. */
+export const revitTarget = (
+  ids: readonly number[] | null | undefined,
+  refs?: readonly RevitElementReference[],
+) => ({
+  "data-revit-ids": ids?.length ? ids.join(",") : undefined,
+  "data-revit-refs": refs?.length ? JSON.stringify(refs) : undefined,
+});
 
 type RevitTargetSource = "native" | "fixture" | "saved" | "dry-run";
 /** Construct from the displayed observation, never the current route selector or thread head. */

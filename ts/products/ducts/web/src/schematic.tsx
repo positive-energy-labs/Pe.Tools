@@ -1,9 +1,12 @@
-import { AttentionDocument, useMembers, useMention, type SubjectKey } from "@pe/kit/lang/attention";
-import { useElementAttention } from "@pe/web-kernel/attention";
+import {
+  AttentionDocument,
+  useMembers,
+  useMention,
+  type SubjectKey,
+} from "@pe/web-kernel/attention";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
-import type { Tone } from "@pe/kit/lib/token";
-import { nameOrFallback } from "@pe/kit/lang/revit-target";
-import { SvgTip } from "@pe/kit/lang/tooltip";
+import { useHint } from "@pe/ui/overlay";
 import type { IssueKind } from "@pe/ducts-domain/issues";
 /**
  * The opened groups as a forest of one-line schematics, fan at the left, registers at the right.
@@ -18,7 +21,6 @@ import type { IssueKind } from "@pe/ducts-domain/issues";
  */
 import { useContext, useMemo, type ReactNode } from "react";
 
-import { tokenRef } from "@pe/kit/lib/token";
 import {
   chainsOf,
   groupTree,
@@ -28,8 +30,8 @@ import {
 } from "@pe/ducts-domain/topology";
 
 import { PanZoom } from "@pe/web-kernel/scene/pan-zoom";
-import { DASH_CLASS, strokeOf, type Encoding, type EncodingFacts } from "./encoding.tsx";
-import { ISSUE_KINDS } from "./issues.tsx";
+import { dashOf, ink, strokeOf, type Encoding, type EncodingFacts } from "./encoding.tsx";
+import { ISSUE_KINDS, type Tone } from "./issues.tsx";
 import { sceneOf, type DuctIndex } from "./scene.ts";
 
 const COL = 168;
@@ -41,7 +43,7 @@ const LABEL_W = 340;
 const INSET_LABEL_W = 24;
 
 /** A tone's ink role: `mute` is the one tone with no role of its own name. */
-const inkOf = (tone: Tone | undefined) => tokenRef(tone ?? "ink-mute");
+const inkOf = (tone: Tone | undefined) => ink(tone ?? "ink-mute");
 const issueInk = (kind: IssueKind) => inkOf(ISSUE_KINDS[kind].color.tone);
 /**
  * An extra root keeps the alarm ink the retired `multi-root` issue gave it (ducts LEDGER 2026-10-29
@@ -202,7 +204,7 @@ export function Schematic({
     return (
       <>
         {readout}
-        <p className="text-ink-2 t-small p-3" data-schematic="empty">
+        <p className="p-3 text-small text-ink-2" data-schematic="empty">
           choose a system to see its schematic
         </p>
       </>
@@ -220,7 +222,7 @@ export function Schematic({
       height={inset ? "100%" : layout.height}
       viewBox={inset ? `0 0 ${layout.width} ${layout.height}` : undefined}
       preserveAspectRatio={inset ? "xMinYMid meet" : undefined}
-      className="face-mono t-small"
+      className="font-mono text-small"
     >
       {forest.map(({ tree, layout, y }, i) => {
         const equipment = snapshot.nodes.find((n) => n.id === tree.root?.equipment);
@@ -232,18 +234,20 @@ export function Schematic({
               className="cursor-pointer"
               aria-label="root"
             >
-              <SvgTip content={"root"} />
               <rect
                 x={4}
                 y={rootY - 12}
                 width={ROOT_W - 16}
                 height={24}
-                fill={tokenRef("artifact")}
-                stroke={tokenRef(tree.rooted === "port" ? "ink" : "caution")}
-                className={tree.rooted === "port" ? undefined : "dash-reference"}
+                fill={ink("artifact")}
+                stroke={ink(tree.rooted === "port" ? "ink" : "caution")}
+                strokeDasharray={tree.rooted === "port" ? undefined : dashOf("reference")}
               />
-              <text x={10} y={rootY} dominantBaseline="central" fill={tokenRef("ink")}>
-                {clip(equipment ? nameOrFallback(equipment.family) : "stand-in root", 16)}
+              <text x={10} y={rootY} dominantBaseline="central" fill={ink("ink")}>
+                {clip(
+                  equipment ? equipment.family?.trim() || "unnamed element" : "stand-in root",
+                  16,
+                )}
               </text>
             </g>
             {layout.placed.map(({ chain, x1, y1, x2, y2 }) => {
@@ -270,12 +274,11 @@ export function Schematic({
                   onClick={() => pick(chain.members[0]!)}
                   {...mark(chainKey(chain))}
                 >
-                  <SvgTip content={"chain"} />
                   {hot ? (
                     <path
                       d={d}
                       fill="none"
-                      stroke={tokenRef("select")}
+                      stroke={ink("select")}
                       strokeWidth={width + SELECT_WIDTH}
                     />
                   ) : null}
@@ -283,7 +286,7 @@ export function Schematic({
                     <path
                       d={d}
                       fill="none"
-                      stroke={tokenRef("ink")}
+                      stroke={ink("ink")}
                       strokeOpacity={0.35}
                       strokeWidth={width + 6}
                     />
@@ -291,13 +294,13 @@ export function Schematic({
                   <path
                     d={d}
                     fill="none"
-                    stroke={stroke?.ink ?? tokenRef("ink-mute")}
+                    stroke={stroke?.ink ?? ink("ink-mute")}
                     strokeWidth={width}
-                    className={stroke?.dash ? DASH_CLASS[stroke.dash] : undefined}
+                    strokeDasharray={dashOf(stroke?.dash)}
                   />
                   {inset ? null : (
                     <>
-                      <text x={labelX} y={y2 - 6} fill={tokenRef("ink-2")}>
+                      <text x={labelX} y={y2 - 6} fill={ink("ink-2")}>
                         {[
                           chain.sizes.slice(0, 2).join("→"),
                           chain.lengthFt ? `${fmt(chain.lengthFt, 1)} ft` : "",
@@ -305,7 +308,7 @@ export function Schematic({
                           .filter(Boolean)
                           .join(" · ")}
                       </text>
-                      <text x={labelX} y={y2 + 13} fill={tokenRef("ink")}>
+                      <text x={labelX} y={y2 + 13} fill={ink("ink")}>
                         {chain.cfm != null ? `${fmt(chain.cfm)} cfm` : ""}
                       </text>
                     </>
@@ -317,9 +320,8 @@ export function Schematic({
                       cy={y2 + 9}
                       r={3.5}
                       fill={issueInk(kind)}
-                    >
-                      <SvgTip content={ISSUE_KINDS[kind].label} />
-                    </circle>
+                      {...useHint(ISSUE_KINDS[kind].label)}
+                    />
                   ))}
                   <Vertex
                     tree={tree}
@@ -346,10 +348,9 @@ export function Schematic({
                   fill="none"
                   stroke={issueInk("loop")}
                   strokeWidth={1.5}
-                  className="dash-seam"
-                >
-                  <SvgTip content={ISSUE_KINDS.loop.label} />
-                </path>
+                  strokeDasharray={dashOf("seam")}
+                  {...useHint(ISSUE_KINDS.loop.label)}
+                />
               );
             })}
           </g>
@@ -405,48 +406,44 @@ function Vertex({
         : null;
   return (
     <g data-vertex={id}>
-      <SvgTip content={kind ?? "part"} />
-      {hot ? <circle cx={x} cy={y} r={9} fill={tokenRef("select")} /> : null}
-      {glow && !hot ? (
-        <circle cx={x} cy={y} r={8} fill={tokenRef("ink")} fillOpacity={0.35} />
-      ) : null}
+      {hot ? <circle cx={x} cy={y} r={9} fill={ink("select")} /> : null}
+      {glow && !hot ? <circle cx={x} cy={y} r={8} fill={ink("ink")} fillOpacity={0.35} /> : null}
       {kind === "terminal" ? (
         <rect
           x={x - 4}
           y={y - 4}
           width={8}
           height={8}
-          fill={cfm != null ? tokenRef("ink") : issueInk("no-terminal-flow")}
+          fill={cfm != null ? ink("ink") : issueInk("no-terminal-flow")}
         />
       ) : kind === "cap" ? (
-        <path d={`M${x} ${y - 6} V${y + 6}`} stroke={tokenRef("ink")} strokeWidth={2.5} />
+        <path d={`M${x} ${y - 6} V${y + 6}`} stroke={ink("ink")} strokeWidth={2.5} />
       ) : (
-        <circle cx={x} cy={y} r={2.5} fill={tokenRef("ink-2")} />
+        <circle cx={x} cy={y} r={2.5} fill={ink("ink-2")} />
       )}
       {label && labelled ? (
         <text
           x={x + 8}
           y={y}
           dominantBaseline="central"
-          fill={cfm == null && kind === "terminal" ? issueInk("no-terminal-flow") : tokenRef("ink")}
+          fill={cfm == null && kind === "terminal" ? issueInk("no-terminal-flow") : ink("ink")}
         >
           {label}
         </text>
       ) : null}
       {open.map((issue, i) => (
-        <g key={issue.id}>
+        <g key={issue.id} {...useHint("open end")}>
           <path
             d={`M${x} ${y} l${22} ${10 + i * 8}`}
             stroke={issueInk("open-end")}
             strokeWidth={1.5}
-            className="dash-void"
+            strokeDasharray={dashOf("void")}
           />
           {labelled ? (
             <text x={x + 24} y={y + 14 + i * 8} fill={issueInk("open-end")}>
               {ISSUE_KINDS["open-end"].label}
             </text>
           ) : null}
-          <SvgTip content={"open end"} />
         </g>
       ))}
       {extra.map((root, i) => (

@@ -1,374 +1,559 @@
 /**
- * The swatch: the one browsable page of the design system. Everything here is the live thing:
- * token values are read off `:root`, the table is kit `Table` over those same tokens, and the
- * editor lints against a real C#-owned request schema. No fixture world, no second catalogue.
- * Alt+/ teaches every control on it, as on any route.
+ * The swatch: the executable design authority (AGENTS.md "Product surfaces"). One grid per `@pe/ui`
+ * family, each specimen the family's own export in every face, tone and state, live. Alt+/ lists the
+ * families as manual regions. The Revit facsimile has its own page.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
-
-import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
-import { Button, ButtonGroup } from "@pe/kit/lang/button";
-import { FactChip } from "@pe/kit/lang/chip";
-import { Code } from "@pe/kit/lang/code";
-import { Command, type CommandItem } from "@pe/kit/lang/command";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";
-import { CodeEditor, type JsonProblem } from "@pe/kit/lang/editor";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Input, Label, Textarea } from "@pe/kit/lang/input";
-import { KeyHint } from "@pe/kit/lang/key-hint";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
-import { Provenance, Section } from "@pe/kit/lang/section";
-import { SwitchRow } from "@pe/kit/lang/switch";
-import { Switcher } from "@pe/kit/lang/switcher";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { ReadCell, Table } from "@pe/kit/table";
-import type { Column } from "@pe/kit/table/model";
-
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import * as editor from "@pe/ui/editor";
+import { Code, JsonEditor, stringify, type Problem } from "@pe/ui/editor";
+import * as ground from "@pe/ui/ground";
+import { colorOf, setTheme, useScheme, useTheme, type Theme, type Token } from "@pe/ui/ground";
+import * as list from "@pe/ui/list";
+import { List, Menu, Palette, Scroll, Table, useCollection, type Node } from "@pe/ui/list";
+import * as overlay from "@pe/ui/overlay";
+import { Dialog, Floater, Popover, Subject, useHint } from "@pe/ui/overlay";
+import * as pane from "@pe/ui/pane";
+import { ArtifactFrame, Loading, Pane, Provenance, Section, Split } from "@pe/ui/pane";
+import * as teach from "@pe/ui/teach";
+import { Key, Select, SelectionBox, SubjectText, mark, type Rung } from "@pe/ui/teach";
+import * as write from "@pe/ui/write";
+import {
+  Button,
+  Cell,
+  Chip,
+  Empty,
+  Input,
+  OutcomeLine,
+  Switch,
+  Switcher,
+  Textarea,
+  ValueDiff,
+} from "@pe/ui/write";
 import { Link } from "#/route/address-link";
-import { Revit } from "#/revit";
-import type { Dialog as RevitDialog } from "#/revit";
 
-interface Token {
-  token: string;
-  group: "ground" | "ink" | "hairline" | "meaning" | "viz";
-  means: string;
-}
+/** How each ground token draws; no list holds a name ground lacks (`satisfies`). */
+const DRAWN = {
+  fill: [
+    "page",
+    "artifact",
+    "recess",
+    "desk",
+    "scrim",
+    "on",
+    "ink",
+    "ink-2",
+    "ink-mute",
+    "edge",
+    "line",
+    "line-2",
+    "line-dim",
+    "line-2-dim",
+    "select",
+    "hover",
+    "indirect",
+    "press",
+    "pea",
+    "alarm",
+    "caution",
+    "done",
+    "commit",
+    "viz-1",
+    "viz-2",
+    "viz-3",
+    "viz-4",
+    "viz-5",
+    "viz-6",
+    "shade",
+    "lift",
+    "cast-near",
+    "cast-far",
+    "contact",
+    "inset",
+  ],
+  shadow: ["shadow-raised", "shadow-sunk", "shadow-float", "shadow-modal", "shadow-well"],
+  radius: ["radius"],
+  dash: ["dash-seam", "dash-reference", "dash-void"],
+  value: ["motion-control", "motion-release", "ease-settle"],
+} as const satisfies Record<string, readonly Token[]>;
+type Listed = (typeof DRAWN)[keyof typeof DRAWN][number];
+/** And none ground has is missing: an unlisted token makes this `never`, which fails to compile below. */
+const ALL = Object.entries(DRAWN).flatMap(([draw, names]) =>
+  names.map((token) => ({ token, draw: draw as keyof typeof DRAWN })),
+) as Exclude<Token, Listed> extends never ? { token: Listed; draw: keyof typeof DRAWN }[] : never;
+const TONES = ["alarm", "caution", "done", "pea", "commit"] as const;
+const GROUNDS = ["page", "artifact", "recess", "desk"] as const;
+const RUNGS: readonly Rung[] = ["selected", "hover", "cited", "lit", "landed"];
+const FAMILIES = { ground, overlay, list, pane, write, teach, editor };
+type Export = { family: string; name: string };
 
-const TOKENS: readonly Token[] = [
-  { token: "--pe-page", group: "ground", means: "the page itself" },
-  { token: "--pe-artifact", group: "ground", means: "a machine-operated object" },
-  { token: "--pe-recess", group: "ground", means: "set into an artifact" },
-  { token: "--pe-select", group: "ground", means: "selection and focus fill, never a hue" },
-  { token: "--pe-ink", group: "ink", means: "values, labels, prose" },
-  { token: "--pe-ink-2", group: "ink", means: "annotations, captions, counts" },
-  { token: "--pe-ink-mute", group: "ink", means: "locked, dropped, never checked" },
-  { token: "--pe-line", group: "hairline", means: "row rules, the frame's edge" },
-  { token: "--pe-line-2", group: "hairline", means: "seams, chip edge, focus" },
-  { token: "--pe-pea", group: "meaning", means: "Pea's mark" },
-  { token: "--pe-pea-ink", group: "meaning", means: "Pea at ink weight" },
-  { token: "--pe-alarm", group: "meaning", means: "the world disagrees" },
-  { token: "--pe-caution", group: "meaning", means: "stale, unsaved, refused" },
-  { token: "--pe-done", group: "meaning", means: "it landed" },
-  { token: "--pe-commit", group: "meaning", means: "writes beyond the page" },
-  { token: "--pe-nav", group: "meaning", means: "back, forward, out" },
-  { token: "--viz-1", group: "viz", means: "series 1" },
-  { token: "--viz-2", group: "viz", means: "series 2" },
-  { token: "--viz-3", group: "viz", means: "series 3" },
-  { token: "--viz-4", group: "viz", means: "series 4" },
-  { token: "--viz-5", group: "viz", means: "series 5" },
-  { token: "--viz-6", group: "viz", means: "series 6" },
-];
-
-const TYPE_TIERS = [
-  { tier: "t-display", size: "--type-display-size", face: "display" },
-  { tier: "t-head", size: "--type-head-size", face: "display" },
-  { tier: "t-title", size: "--type-title-size", face: "body" },
-  { tier: "t-prose", size: "--type-prose-size", face: "body" },
-  { tier: "t-small", size: "--type-small-size", face: "body" },
-] as const;
-
-const MEASURES = ["--item-h", "--control-h", "--rail-h", "--gutter", "--radius"] as const;
-
-/** Live values off `:root`, re-read when the theme flips, so this page cannot drift from `base.css`. */
-function useRootValues(names: readonly string[]): Record<string, string> {
-  const [values, setValues] = useState<Record<string, string>>({});
-  useEffect(() => {
-    const read = () => {
-      const style = getComputedStyle(document.documentElement);
-      setValues(
-        Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name).trim()])),
-      );
-    };
-    read();
-    const observer = new MutationObserver(read);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style"],
-    });
-    return () => observer.disconnect();
-  }, [names]);
-  return values;
-}
-
-const ROOT_NAMES = [
-  ...TOKENS.map((entry) => entry.token),
-  ...TYPE_TIERS.map((entry) => entry.size),
-  ...MEASURES,
-];
-
-type TokenRow = Token & { value: string };
-
-const TOKEN_COLUMNS: readonly Column<TokenRow>[] = [
-  {
-    key: "token",
-    label: "Token",
-    width: "w-44",
-    sort: (row) => row.token,
-    search: (row) => row.token,
-    cell: (row) => (
-      <span className="flex items-center gap-2 px-(--item-pad-x)">
-        <span
-          className="inline-block h-3 w-6 shrink-0 hairline"
-          style={{ backgroundColor: `var(${row.token})` }}
-        />
-        <span className="truncate face-mono">{row.token}</span>
+function Swab({ token, draw }: (typeof ALL)[number]) {
+  useScheme(); // a scheme flip re-reads the computed value
+  const v = `var(--${token})`;
+  const look = {
+    fill: { backgroundColor: v },
+    shadow: { boxShadow: v },
+    radius: { borderRadius: v },
+  };
+  return (
+    <div className="flex items-center gap-2">
+      {draw === "dash" ? (
+        <svg viewBox="0 0 32 8" className="h-4 w-8 shrink-0 stroke-current">
+          <line x1="0" y1="4" x2="32" y2="4" strokeDasharray={v} />
+        </svg>
+      ) : (
+        <span className="size-6 shrink-0 border border-line" style={look[draw as "fill"]} />
+      )}
+      <span className="min-w-0 truncate font-mono">{token}</span>
+      <span className="ml-auto truncate font-mono text-ink-2">
+        {draw === "fill"
+          ? colorOf(token)
+          : getComputedStyle(document.documentElement).getPropertyValue(`--${token}`)}
       </span>
-    ),
-  },
-  {
-    key: "group",
-    label: "Answers",
-    width: "w-20",
-    sort: (row) => row.group,
-    facet: (row) => row.group,
-    cell: (row) => <ReadCell value={row.group} />,
-  },
-  {
-    key: "means",
-    label: "Means",
-    width: "w-64",
-    search: (row) => row.means,
-    cell: (row) => <span className="block truncate px-(--item-pad-x)">{row.means}</span>,
-  },
-  {
-    key: "value",
-    label: "Declared value",
-    cell: (row) => <ReadCell value={row.value || "…"} reason="read off :root at render" />,
-  },
-];
-
-function Tokens({ values }: { values: Record<string, string> }) {
-  const rows = useMemo(
-    () => TOKENS.map((entry) => ({ ...entry, value: values[entry.token] ?? "" })),
-    [values],
-  );
-  return (
-    <Section label="tokens">
-      <Provenance>
-        base.css owns every value · read off :root · drawn by kit Table (TanStack Table)
-      </Provenance>
-      <ArtifactFrame label="Design tokens">
-        <Table
-          label="Design tokens"
-          rows={rows}
-          columns={TOKEN_COLUMNS}
-          rowKey={(row) => row.token}
-          maxHeight="22rem"
-        />
-      </ArtifactFrame>
-    </Section>
+    </div>
   );
 }
 
-function Type({ values }: { values: Record<string, string> }) {
+/** One family: a manual region (Alt+/) holding its specimens as a grid of sections. */
+const Family = (p: { name: string; says: string; children: ReactNode }) => (
+  <section
+    {...{ "data-teach": p.name, "aria-label": p.name, "aria-description": p.says }}
+    className="grid gap-gutter"
+  >
+    <h2 className="text-head">
+      {p.name} <span className="text-small text-ink-2">{p.says}</span>
+    </h2>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-x-6 gap-y-4">
+      {p.children}
+    </div>
+  </section>
+);
+const Row = ({ children }: { children: ReactNode }) => (
+  <div className="flex flex-wrap items-center gap-2">{children}</div>
+);
+
+function Ground() {
+  const theme = useTheme();
   return (
-    <Section label="type and measure">
-      <div className="flex flex-col">
-        {TYPE_TIERS.map((entry) => (
-          <div key={entry.tier} className="flex items-baseline gap-3 hairline-b py-1">
-            <span
-              className={`${entry.tier} ${entry.face === "display" ? "face-display" : ""} truncate`}
-            >
-              Air handler AH-2
+    <Family name="ground" says="tokens, type ladder, ink, tones, planes, control state">
+      <Section label="theme">
+        <Switcher<Theme>
+          label="Theme"
+          value={theme}
+          onChange={setTheme}
+          options={["light", "dark", "auto"].map((t) => ({ value: t as Theme, label: t }))}
+        />
+      </Section>
+      <Section label="type ladder">
+        {(["display", "head", "title", "prose", "small"] as const).map((rung) => (
+          <p key={rung} className={`text-${rung} truncate`}>
+            {rung} · Air handler AH-2
+          </p>
+        ))}
+        <p className="font-mono">mono · 1,240 CFM</p>
+        <p className="font-serif">serif · Newsreader</p>
+        <p className="caps">caps</p>
+        <p className="italic">italic</p>
+      </Section>
+      <Section label="ink and hairlines">
+        <p>ink</p>
+        <p className="text-ink-2">ink-2</p>
+        <p className="text-ink-mute">ink-mute</p>
+        <p className="border-b border-line">border-line</p>
+        <p className="border-b border-line-2">border-line-2</p>
+      </Section>
+      <Section label="tones · wash">
+        {TONES.map((tone) => (
+          <Row key={tone}>
+            <span data-tone={tone}>{tone}</span>
+            <span data-tone={tone} data-wash className="px-1">
+              {tone} wash
             </span>
-            <span className="ml-auto shrink-0 t-small face-mono text-ink-mute">
-              {entry.tier} · {values[entry.size]}
-            </span>
+          </Row>
+        ))}
+      </Section>
+      <Section label="planes">
+        {GROUNDS.map((g) => (
+          <div key={g} data-ground={g} className="border-b border-line p-2">
+            {g} <span className="text-ink-2">ink-2 on {g}</span>
           </div>
         ))}
-        <div className="flex items-baseline gap-3 hairline-b py-1">
-          <span className="t-small face-mono">1,240 CFM · 0.62 in.wg</span>
-          <span className="ml-auto t-small face-mono text-ink-mute">
-            face-mono · machine-measured
+      </Section>
+      <Section label="control state">
+        <Row>
+          <span aria-selected="true" className="px-1">
+            selected
           </span>
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-x-6 gap-y-1 pt-2">
-        {MEASURES.map((name) => (
-          <span key={name} className="t-small face-mono">
-            {name} <span className="text-ink-mute">{values[name]}</span>
+          <span aria-pressed="true" className="px-1">
+            pressed
           </span>
+          <span aria-current="page" className="px-1">
+            current
+          </span>
+          <span data-damage="drift" className="px-1">
+            damage
+          </span>
+          <button type="button" className="px-1">
+            Tab here: focus
+          </button>
+        </Row>
+      </Section>
+      <Section label="tokens">
+        {ALL.map((t) => (
+          <Swab key={t.token} {...t} />
         ))}
-      </div>
-    </Section>
+      </Section>
+    </Family>
   );
 }
 
-const TONES = ["pea", "alarm", "caution", "done", "commit", "nav"] as const;
-
-type Pick = CommandItem & { says: string };
-const PICKS: readonly Pick[] = TOKENS.filter((entry) => entry.group === "meaning").map((entry) => ({
-  value: entry.token,
-  label: entry.token,
-  meta: entry.means,
-  says: entry.means,
-}));
-
-function Primitives() {
-  const [mode, setMode] = useState<"table" | "picture">("table");
-  const [on, setOn] = useState(true);
-  const [pressed, setPressed] = useState(false);
-  const [picked, setPicked] = useState<Pick | null>(null);
-  const [dialog, setDialog] = useState(false);
-  const [name, setName] = useState("AH-2");
+function Overlay() {
   return (
-    <Section label="primitives">
-      <Provenance>
-        @pe/kit over Base UI and cmdk · a route draws controls only through these
-      </Provenance>
-      <div className="grid gap-x-8 gap-y-5 min-[900px]:grid-cols-2">
-        <Specimen name="Button">
-          <Button kind="framed" label="Read model" onClick={() => {}}>
-            Read model
-          </Button>
-          <Button kind="quiet" label="Quiet" onClick={() => {}}>
-            Quiet
-          </Button>
-          <Button kind="commit" label="Write to Revit" onClick={() => {}}>
-            Write to Revit
-          </Button>
-          <Button kind="nav" direction="out" label="Open in Revit" onClick={() => {}}>
-            Open in Revit
-          </Button>
-          <Button
-            kind="framed"
-            label="Refused"
-            refusal="no document is open; open one in Revit"
-            onClick={() => {}}
+    <Family name="overlay" says="popover, hover card, held, dialog, hint, subject, floater">
+      <Section label="popover">
+        <Row>
+          <Popover label="Click popover" trigger={(t) => <Button label="click" {...t} />}>
+            <p className="max-w-56 p-2">Opens beside its anchor; Escape or a press away closes.</p>
+          </Popover>
+          <Popover label="Hover card" hover trigger={(t) => <Button label="hover card" {...t} />}>
+            <p className="max-w-56 p-2">Opens on hover; a press pins it.</p>
+          </Popover>
+          <Popover label="Held popover" held trigger={(t) => <Button label="held" {...t} />}>
+            <p className="max-w-56 p-2">Held: only Escape or its trigger closes it.</p>
+          </Popover>
+        </Row>
+      </Section>
+      <Section label="dialog">
+        <Button label="Open dialog" {...{ commandfor: "swatch-dialog", command: "show-modal" }} />
+        <Dialog id="swatch-dialog" heading="Dialog" dismiss="any">
+          <p>Opens by id; Escape or a press on the scrim closes and returns focus.</p>
+          <Input aria-label="first field takes focus" placeholder="first field" />
+        </Dialog>
+      </Section>
+      <Section label="hint">
+        <Row>
+          <Button label="hinted" hint="a short word" />
+          <Button label="Search" iconOnly icon="⌕" />
+          <span {...useHint("a hint on a span")} className="border-b border-line-2">
+            span hint
+          </span>
+        </Row>
+      </Section>
+      <Section label="subject">
+        <Subject>
+          <span className="border border-line px-1">the subject</span>
+        </Subject>
+      </Section>
+      <Section label="floater">
+        <div className="relative h-40 border border-line [container:field/size]">
+          <Floater
+            corner="br"
+            label="Legend"
+            resize={{ key: "pe.swatch.floater", min: [120, 60], max: [280, 140] }}
           >
-            Refused
-          </Button>
-          <Button label="Search" icon={Search} onClick={() => {}} />
-          <ButtonGroup>
-            <Button
-              kind="framed"
-              label="Pressed"
-              pressed={pressed}
-              onClick={() => setPressed(!pressed)}
-            >
-              Pressed
-            </Button>
-            <Button kind="framed" label="Beside" onClick={() => {}}>
-              Beside
-            </Button>
-          </ButtonGroup>
-        </Specimen>
-        <Specimen name="Switcher · Switch">
-          <Switcher
-            ariaLabel="View mode"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: "table", label: "Table", title: "rows and columns" },
-              { value: "picture", label: "Picture", title: "the model view" },
+            <p className="p-2">Pane-corner furniture</p>
+          </Floater>
+        </div>
+      </Section>
+    </Family>
+  );
+}
+
+function List_() {
+  const exports = useMemo<Node<Export>[]>(
+    () =>
+      Object.entries(FAMILIES).map(([family, ns]) => ({
+        key: family,
+        item: { family, name: family },
+        children: Object.keys(ns).map((name) => ({
+          key: `${family}.${name}`,
+          item: { family, name },
+        })),
+      })),
+    [],
+  );
+  const flat = useMemo(() => exports.flatMap((f) => f.children ?? []), [exports]);
+  const tree = useCollection({
+    nodes: exports,
+    text: (e) => e.name,
+    selection: "many",
+    closed: ["editor"],
+    refused: (e) => (e.name === "themeBoot" ? "boot script text, not a component" : null),
+    marks: (e) => ({ damage: e.name === "overlayOpen" ? "drawn as damage" : null }),
+    onPick: () => {},
+  });
+  const table = useCollection({
+    nodes: flat,
+    text: (e) => `${e.family} ${e.name}`,
+    fields: [
+      { id: "family", label: "Family", of: (e: Export) => e.family },
+      { id: "name", label: "Export", of: (e: Export) => e.name },
+    ],
+    onPick: () => {},
+  });
+  const [picked, setPicked] = useState("nothing yet");
+  const menu = useCollection({
+    nodes: TONES.map((t) => ({ key: t, item: t })),
+    text: (t) => t,
+    onPick: setPicked,
+  });
+  const palette = useCollection({
+    nodes: flat,
+    text: (e) => e.name,
+    mode: "fuzzy",
+    onPick: setPicked,
+  });
+  const row = (e: Export) => ({
+    title: e.name,
+    meta: e.family,
+    sub: e.family === "list" ? "a two-line row" : undefined,
+  });
+  return (
+    <Family name="list" says="one collection, four faces: list, table, menu, palette">
+      <Section label="list · heads, many, refused, damage">
+        <Scroll className="h-64">
+          <List of={tree} label="Exports by family" row={row} search />
+        </Scroll>
+      </Section>
+      <Section label="table · press a head to sort">
+        <Scroll className="h-64">
+          <Table
+            of={table}
+            label="Every export"
+            columns={[
+              { field: "family", cell: (e) => e.family },
+              { field: "name", cell: (e) => e.name },
+              { field: "letters", cell: (e) => e.name.length, align: "end" },
             ]}
           />
-          <SwitchRow
-            label="Show hidden lines"
-            says="draws edges behind faces"
-            checked={on}
-            onCheckedChange={setOn}
+        </Scroll>
+      </Section>
+      <Section label="menu · palette">
+        <Row>
+          <Menu
+            of={menu}
+            label="Tones"
+            row={(t) => ({ title: t, lead: <span data-tone={t}>●</span> })}
+            trigger={(t) => <Button label="menu" {...t} />}
           />
-        </Specimen>
-        <Specimen name="Input · Textarea">
-          <Label htmlFor="swatch-name">Mark</Label>
-          <div className="w-40">
-            <Input
-              id="swatch-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </div>
-          <div className="w-64">
-            <Textarea placeholder="Note for the receipt" />
-          </div>
-        </Specimen>
-        <Specimen name="Tone · Chip · KeyHint">
-          {TONES.map((tone) => (
-            <span key={tone} className="t-small face-mono" data-tone={tone}>
-              {tone}
-            </span>
-          ))}
-          <FactChip title="measured in Revit">1,240 CFM</FactChip>
-          <FactChip tone="caution" title="older than the model">
-            stale
-          </FactChip>
-          <FactChip dashed title="estimated, not measured">
-            est. 0.6 in.wg
-          </FactChip>
-          <KeyHint>Alt+/</KeyHint>
-        </Specimen>
-        <Specimen name="Outcome">
-          <div className="flex w-full flex-col gap-1">
-            <OutcomeLine kind="receipt" label="Wrote 12 parameters" says="AH-2, 0.4 s" />
-            <OutcomeLine kind="refused" label="Write refused" says="the document is read-only" />
-            <OutcomeLine kind="busy" label="Reading model" />
-          </div>
-        </Specimen>
-        <Specimen name="Tooltip · Popover · Dialog">
-          <TooltipHint content="a tooltip adds depth; it never rescues an unclear control">
-            <span className="t-small hairline-b">hover for depth</span>
-          </TooltipHint>
-          <Popover>
-            <PopoverTrigger render={<Button kind="framed" label="Open popover" />}>
-              Popover
-            </PopoverTrigger>
-            <PopoverContent>
-              <p className="max-w-56 p-2 t-small">
-                Opens beside its anchor, moves no layout, one open at a time.
-              </p>
-            </PopoverContent>
-          </Popover>
-          <Button kind="framed" label="Open dialog" onClick={() => setDialog(true)}>
-            Dialog
-          </Button>
-          <Dialog open={dialog} onOpenChange={setDialog}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Dialog</DialogTitle>
-              </DialogHeader>
-              <p className="t-small">Esc closes and returns focus to the button that opened it.</p>
-            </DialogContent>
-          </Dialog>
-        </Specimen>
-        <Specimen name="Command (cmdk)">
-          <div className="w-full">
-            <ArtifactFrame label="Meaning tokens">
-              <Command
-                label="Meaning tokens"
-                placeholder="Search meanings"
-                groups={[{ key: "meaning", label: "Meaning", items: PICKS }]}
-                onPick={setPicked}
-                empty="no meaning matches"
-                maxHeight="9rem"
-              />
-            </ArtifactFrame>
-            <p className="pt-1 t-small face-mono text-ink-mute">
-              picked: {picked ? `${picked.label} · ${picked.says}` : "nothing yet"}
-            </p>
-          </div>
-        </Specimen>
-        <Specimen name="Empty · Code">
-          <div className="flex w-full flex-col gap-2">
-            <EmptyState story="filter" exit="clear the query to see all 22 tokens">
-              no token matches
-            </EmptyState>
-            <Code code={'{ "key": "category-names" }'} lang="json" title="request" />
-          </div>
-        </Specimen>
-      </div>
-    </Section>
+          <Button label="palette" {...{ commandfor: "swatch-palette", command: "show-modal" }} />
+          <span className="text-ink-2">picked: {picked}</span>
+        </Row>
+        <Palette id="swatch-palette" of={palette} label="Find an export" row={row} />
+      </Section>
+      <Section label="empty stories">
+        <Empty story="scope" exit="open a document">
+          nothing in scope
+        </Empty>
+        <Empty story="filter" exit="clear the search">
+          no rows match
+        </Empty>
+      </Section>
+    </Family>
   );
 }
 
-function Specimen({ name, children }: { name: string; children: React.ReactNode }) {
+function Pane_() {
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="t-small face-mono t-upper text-ink-2">{name}</span>
-      <div className="flex flex-wrap items-center gap-2">{children}</div>
-    </div>
+    <Family name="pane" says="split, pane, artifact frame, section, provenance, busy">
+      <Section label="split · panes">
+        <div className="flex h-64">
+          <Split
+            axis="row"
+            sized={{ side: "end", px: 140 }}
+            startSide={{ floor: 120 }}
+            endSide={{ floor: 80, fold: "side" }}
+            start={
+              <Pane
+                title="Pane"
+                help="a pane with a rail"
+                actions={<Button kind="quiet" label="act" />}
+              >
+                <Provenance>where the numbers came from</Provenance>
+              </Pane>
+            }
+            end={
+              <Pane title="Busy" ground="recess">
+                <Loading />
+                busy sweeps the top edge
+              </Pane>
+            }
+          />
+        </div>
+      </Section>
+      <Section label="artifact frame · a long head truncates">
+        <ArtifactFrame
+          label="artifact"
+          head={<span>1 problem · a long head names the first one</span>}
+        >
+          <p className="p-gutter">a machine-operated object</p>
+        </ArtifactFrame>
+      </Section>
+    </Family>
+  );
+}
+
+const settle = (ms = 600) => new Promise((r) => setTimeout(r, ms));
+
+function Write() {
+  const [pressed, setPressed] = useState(false);
+  const [on, setOn] = useState(true);
+  const [mode, setMode] = useState<"table" | "picture">("table");
+  const [cfm, setCfm] = useState<unknown>("1240");
+  return (
+    <Family name="write" says="armed button, outcome, cell, inputs, switches, chips">
+      <Section label="button kinds">
+        <Row>
+          <Button kind="quiet" label="quiet" />
+          <Button kind="framed" label="framed" />
+          <Button kind="commit" label="commit" />
+          <Button label="pressed" pressed={pressed} onPress={() => setPressed(!pressed)} />
+          <Button label="busy" busy />
+          <Button label="refused" refusal="no document is open" />
+        </Row>
+        <Row>
+          <Button nav="back" label="back" />
+          <Button nav="forward" label="forward" />
+          <Button nav="out" label="out" />
+          <Button label="icon" icon="⌕" />
+        </Row>
+      </Section>
+      <Section label="named · outcome lands in its slot">
+        <Row>
+          <Button
+            name="--pe.swatch.ok"
+            label="write"
+            act={async () => (await settle(), { kind: "ok", text: "written" })}
+          />
+        </Row>
+        <Row>
+          <Button
+            name="--pe.swatch.refuse"
+            label="refuse"
+            act={async () => (
+              await settle(),
+              { kind: "refused", text: "the document is read-only" }
+            )}
+          />
+        </Row>
+        <Row>
+          <Button
+            name="--pe.swatch.plan"
+            label="plan"
+            plan={() => ({
+              sentence: "Write 2 parameters to AH-2.",
+              rows: ["CFM 1,200 → 1,240", "ESP 0.5 → 0.62"],
+              apply: async () => (await settle(), { kind: "ok", text: "applied" }),
+            })}
+          />
+        </Row>
+      </Section>
+      <Section label="outcome line">
+        <OutcomeLine kind="ok" text="Wrote 12 parameters" />
+        <OutcomeLine kind="refused" text="Write refused" detail="the document is read-only" />
+        <OutcomeLine kind="error" text="Revit did not answer" detail="timeout after 30 s" />
+        <OutcomeLine kind="advisory" text="3 values are estimates" />
+        <OutcomeLine kind="busy" text="Reading model" />
+        <OutcomeLine kind="ok" text="staged by Pea" by="pea" />
+      </Section>
+      <Section label="cell">
+        <Cell
+          label="CFM"
+          value={cfm}
+          unit="CFM"
+          commit={async (v) => (
+            await settle(),
+            Number.isNaN(+String(v)) ? { kind: "refused", text: "not a number" } : setCfm(v)
+          )}
+        />
+        <Cell label="staged" value="0.62" unit="in.wg" staged="human" commit={() => {}} />
+        <Cell label="Pea staged" value="0.6" staged="pea" commit={() => {}} />
+        <Cell label="locked" value="AH-2" locked="the mark is Revit's" commit={() => {}} />
+        <Cell label="drift" value="0.5" model="0.12" staged="human" commit={() => {}} />
+        <ValueDiff from={null} to="1,240" />
+      </Section>
+      <Section label="inputs · switches">
+        <Input aria-label="Mark" defaultValue="AH-2" />
+        <Textarea aria-label="Note" placeholder="Note for the receipt" />
+        <Switch
+          label="Show hidden lines"
+          says="draws edges behind faces"
+          checked={on}
+          act={async (next) => (await settle(), setOn(next))}
+          row
+        />
+        <Switch label="refused" checked={false} refusal="the view is locked" act={() => {}} />
+        <Switcher
+          label="View mode"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "table", label: "Table", hint: "rows and columns" },
+            { value: "picture", label: "Picture" },
+          ]}
+        />
+      </Section>
+      <Section label="chips">
+        <Row>
+          <Chip>1,240 CFM</Chip>
+          {TONES.slice(0, 4).map((tone) => (
+            <Chip key={tone} tone={tone as "alarm"} hint={tone}>
+              {tone}
+            </Chip>
+          ))}
+          <Chip dashed hint="estimated, not measured">
+            est. 0.6 in.wg
+          </Chip>
+        </Row>
+      </Section>
+    </Family>
+  );
+}
+
+function Teach() {
+  const word = ({ id }: { id: string }) => ({
+    mark: mark(`swatch:${id}`, null),
+    name: id === "a" ? "AH-2" : null,
+    kind: "duct",
+  });
+  return (
+    <Family
+      name="teach"
+      says="keys, Revit verbs, subject words, reach rungs; Alt+/ opens the manual"
+    >
+      <Section label="keys">
+        <Row>
+          <Key chord="Mod+K" />
+          <Key chord="Alt+/" />
+          <Key pointer="drag" keys={["Shift"]} />
+          <SelectionBox />
+          <Select />
+        </Row>
+      </Section>
+      <Section label="subject text">
+        <p>
+          <SubjectText
+            parts={[
+              "Supply from ",
+              { id: "a" },
+              " runs through ",
+              { id: "b" },
+              " and back to ",
+              { id: "a" },
+            ]}
+            word={word}
+          />
+        </p>
+      </Section>
+      <Section label="reach rungs">
+        <Row>
+          {RUNGS.map((r) => (
+            <span key={r} {...mark(`swatch:${r}`, r)} className="px-1">
+              {r}
+            </span>
+          ))}
+        </Row>
+      </Section>
+    </Family>
   );
 }
 
@@ -380,129 +565,91 @@ function miswrite(exampleJson: string | undefined): string {
   try {
     const parsed: unknown = exampleJson ? JSON.parse(exampleJson) : {};
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) example = { ...parsed };
-  } catch {
-    example = {};
-  }
+  } catch {}
   const [first] = Object.keys(example);
-  return JSON.stringify(
-    { ...example, ...(first ? { [first]: 42 } : {}), notAField: true },
-    null,
-    2,
-  );
+  return stringify({ ...example, ...(first ? { [first]: 42 } : {}), notAField: true });
 }
 
 function Editor() {
   const [schema, setSchema] = useState<string>();
   const [text, setText] = useState("{}");
-  const [problems, setProblems] = useState<readonly JsonProblem[]>([]);
+  const [problems, setProblems] = useState<readonly Problem[]>([]);
   useEffect(() => {
-    let live = true;
     void import("@pe/host-contracts/catalog").then(({ hostOpCatalog }) => {
       const op = hostOpCatalog.find((entry) => entry.key === SCHEMA_OP);
-      if (!live || !op?.requestSchemaJson) return;
-      setSchema(op.requestSchemaJson);
-      setText(miswrite(op.requestExamples?.[0]?.json));
+      setSchema(op?.requestSchemaJson ?? undefined);
+      setText(miswrite(op?.requestExamples?.[0]?.json));
     });
-    return () => {
-      live = false;
-    };
   }, []);
   return (
-    <Section label="editor">
-      <Provenance>
-        CodeMirror 6 · linted by Ajv against the C#-owned request schema of {SCHEMA_OP} · seeded
-        wrong on purpose
-      </Provenance>
-      <ArtifactFrame
-        label="JSON editor"
-        head={
-          <>
-            <span className="t-small t-upper text-ink-2">request</span>
-            <span className="t-small face-mono text-ink-mute">{SCHEMA_OP}</span>
-            <span
-              className="ml-auto t-small face-mono"
-              data-tone={problems.length ? "alarm" : undefined}
-            >
-              {problems.length
-                ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"}`
-                : "valid"}
+    <Family
+      name="editor"
+      says={`JSON editor linted by ${SCHEMA_OP}'s C#-owned schema, read-only code`}
+    >
+      <Section label="json editor · seeded wrong">
+        <ArtifactFrame
+          label="request"
+          head={
+            <span data-tone={problems.length ? "alarm" : undefined}>
+              {problems.length} problems
             </span>
-          </>
-        }
-      >
-        <CodeEditor
-          aria-label="Swatch request JSON"
-          className="max-h-80 min-h-32 overflow-auto"
-          value={text}
-          schema={schema}
-          onChange={setText}
-          onProblems={setProblems}
-        />
-      </ArtifactFrame>
-      <div className="flex flex-col gap-0.5">
-        {problems.map((problem) => (
-          <span key={`${problem.path}:${problem.message}`} className="t-small face-mono">
-            <span data-tone="alarm">{problem.path || "/"}</span> {problem.message}
-          </span>
+          }
+        >
+          <JsonEditor
+            aria-label="Swatch request JSON"
+            className="max-h-80 min-h-32 overflow-auto"
+            value={text}
+            schema={schema}
+            onChange={setText}
+            onProblems={setProblems}
+          />
+        </ArtifactFrame>
+        {problems.map((p) => (
+          <p key={`${p.path}:${p.message}`} className="font-mono">
+            <span data-tone="alarm">{p.path || "/"}</span> {p.message}
+          </p>
         ))}
-      </div>
-    </Section>
-  );
-}
-
-const REVIT_DIALOG: RevitDialog = {
-  t: "dialog",
-  title: "Family Types",
-  w: 420,
-  h: 200,
-  padding: "12px 12px 10px",
-  body: [
-    {
-      t: "row",
-      items: [
-        { t: "label", text: "Type name:", w: 70 },
-        { t: "field", text: "Standard", drop: true, grow: true },
-      ],
-    },
-    { t: "field", text: "Search parameters", placeholder: true, icon: "search" },
-  ],
-};
-
-function Facsimile() {
-  return (
-    <Section label="revit facsimile">
-      <Provenance>
-        revit.js draws Revit's own windows for tutorials and Pages · deliberately not house style
-      </Provenance>
-      <div className="flex flex-wrap items-start gap-6">
-        <Revit spec={REVIT_DIALOG} />
-        <p className="max-w-64 t-small text-ink-2">
-          A stand-in for a Revit window, named as one.{" "}
-          <Link to="/design-system/revit">Every facsimile window</Link>
-        </p>
-      </div>
-    </Section>
+      </Section>
+      <Section label="code">
+        <ArtifactFrame>
+          <Code
+            code={stringify({ key: SCHEMA_OP, request: { categories: ["Ducts"] } })}
+            lang="json"
+            title="request"
+          />
+        </ArtifactFrame>
+        <ArtifactFrame>
+          <Code
+            code={"Revit did not answer.\nTimeout after 30 s."}
+            lang="plaintext"
+            tone="caution"
+            wrap
+            head="copy"
+          />
+        </ArtifactFrame>
+      </Section>
+    </Family>
   );
 }
 
 export function Swatch() {
-  const values = useRootValues(ROOT_NAMES);
   return (
-    <div data-swatch="" className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 py-8">
+    <div data-swatch="" className="mx-auto flex w-full max-w-288 flex-col gap-10 px-6 py-8">
       <header className="flex flex-wrap items-baseline gap-3">
-        <h1 className="t-head face-display">Swatch</h1>
-        <span className="t-small text-ink-2">
-          live tokens, kit primitives, the editor and the Revit facsimile
-        </span>
-        <span className="ml-auto flex items-center gap-1.5 t-small text-ink-2">
-          <KeyHint>Alt+/</KeyHint> teaches every control here
+        <h1 className="text-display">Swatch</h1>
+        <span className="text-ink-2">every @pe/ui family, live</span>
+        <span className="ml-auto text-ink-2">
+          <Key chord="Alt+/" /> lists the families ·{" "}
+          <Link to="/design-system/revit">Revit facsimile windows</Link>
         </span>
       </header>
-      <Tokens values={values} />
-      <Type values={values} />
-      <Primitives />
+      <Ground />
+      <Overlay />
+      <List_ />
+      <Pane_ />
+      <Write />
+      <Teach />
       <Editor />
-      <Facsimile />
     </div>
   );
 }

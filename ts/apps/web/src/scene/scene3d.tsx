@@ -1,6 +1,5 @@
 import { viewportCodec } from "@pe/agent-contracts";
-import { useWork } from "@pe/kit/lang/pane";
-import { RevitTarget } from "@pe/kit/lang/revit-target";
+import { useWork } from "@pe/ui/pane";
 /**
  * The one 3D renderer in the web app. The route's viewport (a Page key of kind `orbit`) owns the
  * committed pose. The shared LiveOrbit owns motion from either canvas or globe until release.
@@ -27,8 +26,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useElementAttention } from "@pe/web-kernel/attention";
-import { useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
+import { RevitTarget, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import type { LiveOrbit } from "#/scene/live-orbit";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { LOOK } from "@pe/web-kernel/scene/grounds";
@@ -328,7 +327,7 @@ export function Scene3D(props: Scene3DProps): ReactNode {
         data-scene-pending={pending ? "" : undefined}
         className={`relative min-h-0 overflow-hidden ${props.className ?? ""}`}
       >
-        {failure ? <p className="t-small text-ink-2 p-2">{failure}</p> : null}
+        {failure ? <p className="p-2 text-ink-2">{failure}</p> : null}
         {props.children}
         {props.readout}
       </div>

@@ -184,7 +184,7 @@ export function useHostRead<T>(
         : { state: "reading", publication };
     }
     if (!value || data === undefined) {
-      return { state: "reading", publication: null };
+      return { state: signature === null ? "not-yet-run" : "reading", publication: null };
     }
     if (!value.current) {
       return {
@@ -195,6 +195,6 @@ export function useHostRead<T>(
       };
     }
     return { state: "ready", value: data, publication };
-  }, [value, error, loading]);
+  }, [value, error, loading, signature]);
   return { reading, value: value?.data, error, loading, refresh };
 }

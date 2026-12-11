@@ -7,12 +7,12 @@ import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 import type { Priced } from "@pe/ducts-web/priced";
-import { SubjectText } from "@pe/kit/lang/revit-target";
 import type { Label, Ruling } from "@pe/ducts-web/annotations";
 import { FindingsList, ISSUE_KINDS } from "@pe/ducts-web/issues";
 import type { Scene } from "@pe/ducts-web/scene";
 import type { LossesWork } from "@pe/ducts-web/work";
 import { fmtFt } from "./bar.tsx";
+import { Prose } from "./words.tsx";
 
 /** Cumulative effective length from the fan to each element, in equivalent feet, along priced paths. */
 function cumulativeOf(priced: Priced | null): Map<number, number> {
@@ -126,7 +126,7 @@ export function RulingBody({ r }: { r: Ruling }) {
     return (
       <div className="flex flex-col gap-2" data-ruling={r.n}>
         <p>
-          <span className="face-mono">{r.n}</span>{" "}
+          <span className="font-mono">{r.n}</span>{" "}
           {r.finding.kind === "open-end" ? "open ends, fix in Revit" : "inferred join, bridged"}
         </p>
         <FindingsList findings={[r.finding]} />
@@ -136,14 +136,11 @@ export function RulingBody({ r }: { r: Ruling }) {
   return (
     <div className="flex flex-col gap-2" data-ruling={r.n}>
       <p>
-        <span className="face-mono">{r.n}</span> snapshot issue ·{" "}
+        <span className="font-mono">{r.n}</span> snapshot issue ·{" "}
         <span data-tone={info.color.tone}>{info.label}</span>
       </p>
       <p>
-        <SubjectText
-          text={r.issue.note}
-          revit={r.issue.elementId == null ? [] : [r.issue.elementId]}
-        />
+        <Prose text={r.issue.note} revit={r.issue.elementId == null ? [] : [r.issue.elementId]} />
       </p>
       <p className="text-ink-2">{info.what} No verdict verb exists for a snapshot issue.</p>
     </div>

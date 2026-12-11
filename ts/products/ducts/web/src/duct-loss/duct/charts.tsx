@@ -7,11 +7,10 @@
  */
 import { useRef, useState, type PointerEvent } from "react";
 
-import { dash } from "@pe/kit/lib/token";
 import { C, EXP, diameterFor, read, ticks, type Face, type Range } from "./ductulator";
 import { BASE, INK } from "./wheel";
 
-const INK2 = "var(--color-ink-2)";
+const INK2 = "var(--ink-2)";
 const fmt = (n: number, d = 2) => n.toLocaleString(undefined, { maximumFractionDigits: d });
 
 type Pt = readonly [number, number];
@@ -114,14 +113,14 @@ function LogLog({
 
   return (
     <figure className="flex min-w-0 flex-col gap-1">
-      <figcaption className="t-prose">
-        <span className="font-medium">{title}</span>
-        {note && <span className="face-mono block text-ink-2">{note}</span>}
+      <figcaption className="text-prose">
+        <span className="font-strong">{title}</span>
+        {note && <span className="font-mono block text-ink-2">{note}</span>}
       </figcaption>
       <svg
         ref={svg}
         viewBox={`0 0 ${W} ${H}`}
-        className="face-mono w-full touch-none select-none"
+        className="font-mono w-full touch-none select-none"
         style={{ cursor: onPick ? "crosshair" : "default" }}
         onPointerDown={(e) => {
           down.current = true;
@@ -142,7 +141,7 @@ function LogLog({
           </clipPath>
         </defs>
         {/* grid: decades solid, 2 and 5 faint */}
-        <g stroke="var(--color-line)" strokeWidth={0.5}>
+        <g stroke="var(--line)" strokeWidth={0.5}>
           {ticks(x.range, [1, 2, 5])
             .filter((t) => t.label)
             .map((t) => (
@@ -202,7 +201,7 @@ function LogLog({
               key={s.key}
               d={path(s.pts)}
               stroke={s.color}
-              strokeDasharray={s.dash ? dash(s.dash) : undefined}
+              strokeDasharray={s.dash && `var(--dash-${s.dash})`}
             />
           ))}
         </g>
@@ -222,7 +221,7 @@ function LogLog({
               y2={H - M.b}
               stroke={INK2}
               strokeWidth={0.5}
-              strokeDasharray={dash("seam")}
+              strokeDasharray={"var(--dash-seam)"}
             />
             <line
               y1={sy(hover[1])}
@@ -231,9 +230,9 @@ function LogLog({
               x2={W - M.r}
               stroke={INK2}
               strokeWidth={0.5}
-              strokeDasharray={dash("seam")}
+              strokeDasharray={"var(--dash-seam)"}
             />
-            <text x={W - M.r} y={M.t + 8} textAnchor="end" fontSize={8} fill="var(--color-ink)">
+            <text x={W - M.r} y={M.t + 8} textAnchor="end" fontSize={8} fill="var(--ink)">
               {readout(hover)}
             </text>
           </g>
@@ -244,7 +243,7 @@ function LogLog({
             cy={sy(point[1])}
             r={4}
             fill={INK}
-            stroke="var(--color-document)"
+            stroke="var(--page)"
             strokeWidth={2}
             pointerEvents="none"
           />
@@ -303,7 +302,7 @@ export function DuctCharts({
     // ~690px, the lg breakpoint still held four columns, and 8-unit SVG labels drew at ~3px. One
     // chart per row keeps them near the small type size (house law 6, L3).
     <div className="@container">
-      <div className="grid gap-(--gutter) @min-[64rem]:grid-cols-[2fr_1fr_1fr_1fr]">
+      <div className="grid gap-gutter @min-[64rem]:grid-cols-[2fr_1fr_1fr_1fr]">
         <LogLog
           title="Friction chart"
           note={`Δp = ${C}·Q^${EXP.cfm} / D^${EXP.diameter}  ·  solid: diameter, dashed: velocity`}

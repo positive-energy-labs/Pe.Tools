@@ -93,10 +93,10 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
       // A retained or occluded host has no layout; keep its last committed geometry.
       if (rect.width <= 0 || rect.height <= 0) return;
       const style = getComputedStyle(node);
-      const gutter = px(style, "--gutter", 8);
+      const gutter = px(style, "--spacing-gutter", 8);
       const viewport = { width: Math.round(rect.width), height: Math.round(rect.height) };
       // A folded child is its lip; the solve counts the seam beside it as a gutter.
-      const rail = px(style, "--control-h", 24);
+      const rail = px(style, "--spacing-row", 24);
       setMeasured((prior) =>
         prior.viewport.width === viewport.width &&
         prior.viewport.height === viewport.height &&

@@ -14,7 +14,7 @@
     "attach": "vp exec node --import jiti/register src/dev.ts",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "build:plugin": "pnpm run build",
-    "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/kit build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
+    "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/ui build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
     "t3-pe": "node scripts/run-t3-pe.ts",
     "pretest": "pnpm run build:plugin",
     "test": "vp test",

@@ -7,7 +7,8 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
  * Unjoined lines (loose segments) get overlapping windows of three instead.
  */
 import { browserAddress } from "#/route/url";
-import { elementKey, type SubjectKey } from "@pe/kit/lang/attention";
+import { elementKey } from "@pe/web-kernel/element-index";
+import type { SubjectKey } from "@pe/web-kernel/attention";
 import { boundsOfInstances } from "@pe/web-kernel/scene/orbit";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { PictureLine, PictureStrand } from "@pe/web-kernel/scene/picture/content";

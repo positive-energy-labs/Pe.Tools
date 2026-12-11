@@ -4,7 +4,7 @@
  * ruling pins). Picture behaviour stays in `scene/picture`; these are only marks.
  */
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { useElementAttention } from "@pe/web-kernel/attention";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { LOOK, paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { captionObstacles } from "@pe/web-kernel/scene/framing";

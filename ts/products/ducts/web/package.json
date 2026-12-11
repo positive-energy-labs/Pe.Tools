@@ -48,7 +48,7 @@
     "./selection": "./src/selection.ts",
     "./stub-labels": "./src/stub-labels.ts",
     "./subject-labels": "./src/subject-labels.tsx",
-    "./subject-text": "./src/subject-text.ts",
+    "./subject-text": "./src/subject-text.tsx",
     "./work": "./src/work.ts",
     "./fixtures/fan-sheet.json": "./src/fixtures/fan-sheet.json",
     "./calcs.test-support": "./src/calcs.test-support.ts"
@@ -62,7 +62,7 @@
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-domain": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/kit": "workspace:*",
+    "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "react": "^19.2.0",
     "three": "catalog:",

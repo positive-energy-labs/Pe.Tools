@@ -1,6 +1,6 @@
 """The cross-language dash coupling, proved.
 
-`visual-law.json` owns the semantic dashRole; `base.css` owns the only numeric pattern. Before
+`visual-law.json` owns the semantic dashRole; `ground.css` owns the only numeric pattern. Before
 the 2026-08-28 ruling the law carried its own `dash: [6, 4]` while the web surface had moved to
 `--dash-reference`, so the same zone boundary was drawn two ways. This test is the thing that
 fails if that drift comes back.
@@ -33,17 +33,17 @@ class DashRoleCoupling(unittest.TestCase):
     def test_law_names_a_role_and_never_a_pattern(self):
         stroke = self.law["zone"]["stroke"]
         self.assertIn("dashRole", stroke)
-        self.assertNotIn("dash", stroke, "base.css owns the numeric pattern, not the visual law")
+        self.assertNotIn("dash", stroke, "ground.css owns the numeric pattern, not the visual law")
         self.assertIsInstance(stroke["dashRole"], str)
 
-    def test_role_resolves_against_base_css(self):
+    def test_role_resolves_against_ground_css(self):
         role = self.law["zone"]["stroke"]["dashRole"]
         pattern = self.renderer.dash_pattern(role)
         self.assertTrue(pattern)
         self.assertTrue(all(value >= 0 for value in pattern))
-        # The value the renderer resolved is the value base.css declares — no local copy.
+        # The value the renderer resolved is the value ground.css declares — no local copy.
         declared = f"--dash-{role}:"
-        css = self.renderer.BASE_CSS_PATH.read_text(encoding="utf-8")
+        css = self.renderer.GROUND_CSS_PATH.read_text(encoding="utf-8")
         line = next(one for one in css.splitlines() if declared in one)
         expected = tuple(float(v) for v in line.split(":", 1)[1].strip().rstrip(";").split())
         self.assertEqual(pattern, expected)

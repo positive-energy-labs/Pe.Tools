@@ -8,15 +8,14 @@ import { declutter } from "@pe/web-kernel/declutter";
  */
 import { useContext, useMemo } from "react";
 
-import { revitTarget } from "@pe/kit/lang/revit-target";
-import { token } from "@pe/kit/lib/token";
 import type { DuctFinding } from "@pe/duct-systems-contract/ducts-pricing-read";
-import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import type { StageIssue } from "@pe/ducts-domain/stage-issue";
 import type { Project, Size } from "@pe/web-kernel/scene/projection";
 
 import {
-  DASH_CLASS,
+  dashOf,
+  ink,
   issueInk,
   nodeInk,
   strokeOf,
@@ -26,10 +25,11 @@ import {
 } from "./encoding.tsx";
 import type { Scene } from "./scene.ts";
 import { pathOf, SubjectLabels } from "./subject-labels.tsx";
-import { reachProps, SubjectTextContext } from "@pe/kit/lang/attention";
+// Dated exception (ADR 0069, closes at ub-delete-kit): the surface's go-to is kit's subject scope.
+import { SubjectTextContext } from "@pe/web-kernel/attention";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
+import { useMention } from "@pe/web-kernel/attention";
 import { Footnotes, useFootnotes, type FootnoteProject } from "@pe/web-kernel/scene/footnotes";
-import { useElementAttention } from "@pe/web-kernel/attention";
-import { useMention } from "@pe/kit/lang/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 
 export type Ruling =
@@ -113,17 +113,13 @@ export function Annotations({
   onFrame: (id: number) => void;
   onRuling: (r: Ruling, at: Point) => void;
 }) {
-  const observation = useNativeObservation();
+  const target = useRevitSubjectProps();
   const subjects = useContext(SubjectTextContext);
   const { lit, citation } = useElementAttention();
   const elements = useElementIndex();
   const focusId = citation?.focus ? elements.idOf(citation.focus.key) : NaN;
   const focus = Number.isFinite(focusId) ? focusId : null;
   const mark = useMention();
-  const target = (id: number) => {
-    const t = observedElements(observation, [id]);
-    return revitTarget(t.ids, t.refs);
-  };
   const at = (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY });
   const element = (id: number) => ({
     ...target(id),
@@ -145,7 +141,7 @@ export function Annotations({
     [scene, project, encoding],
   );
   const halo = (id: number) =>
-    selected.has(id) ? token("select") : id === hovered || lit.has(id) ? token("veil") : null;
+    selected.has(id) ? ink("select") : id === hovered || lit.has(id) ? ink("hover") : null;
   const sub = scene.subject;
 
   // Footnote chips are placed together so each can clear the others. A badge sits on a drawn
@@ -219,7 +215,7 @@ export function Annotations({
                   // The only geometry an element has (no mesh drawn) must read, not be a hairline.
                   strokeWidth={meshed?.has(id) ? stroke.width : Math.max(stroke.width, 3)}
                   strokeLinecap="round"
-                  className={stroke.dash ? DASH_CLASS[stroke.dash] : undefined}
+                  strokeDasharray={dashOf(stroke.dash)}
                 />
                 <path d={d} fill="none" stroke="transparent" strokeWidth={12} {...element(id)} />
               </>
@@ -232,7 +228,7 @@ export function Annotations({
         const back = halo(id);
         const xy = facts.node.point ? project(facts.node.point) : null;
         if (!xy || (!back && !layers.has("centrelines"))) return null;
-        const ink = encoding.nodes
+        const glyph = encoding.nodes
           ? strokeOf(encoding, facts).ink
           : nodeInk(encoding, facts.issues);
         return (
@@ -247,7 +243,7 @@ export function Annotations({
             {layers.has("centrelines") ? (
               <g {...element(id)}>
                 <circle r={GLYPH * 2.5} fill="transparent" />
-                <Glyph kind={facts.node.kind} ink={ink} />
+                <Glyph kind={facts.node.kind} ink={glyph} />
               </g>
             ) : null}
           </g>
@@ -270,7 +266,7 @@ export function Annotations({
       ) : null}
       {layers.has("findings")
         ? pins.map(({ value: r, x, y }) => {
-            const ink = r.kind === "issue" ? issueInk(r.issue) : token("caution");
+            const fill = r.kind === "issue" ? issueInk(r.issue) : ink("caution");
             const on = r.kind === "issue" && r.issue.id === issue;
             const finding = r.kind === "issue" ? r.issue.id : r.finding.id;
             const issueTarget = {
@@ -284,7 +280,6 @@ export function Annotations({
                 data-ruling-kind={r.kind}
                 transform={`translate(${x + PIN} ${y + PIN})`}
                 {...target(r.at)}
-                {...reachProps()}
                 style={HIT}
                 tabIndex={0}
                 aria-label={`finding ${r.n}`}
@@ -297,11 +292,11 @@ export function Annotations({
                   y={-PIN}
                   width={PIN * 2}
                   height={PIN * 2}
-                  fill={ink}
-                  stroke={token(on ? "ink" : "page")}
+                  fill={fill}
+                  stroke={ink(on ? "ink" : "page")}
                   strokeWidth={on ? 2.5 : 1}
                 />
-                <text dy="0.35em" textAnchor="middle" fontSize={10} fill={token("page")}>
+                <text dy="0.35em" textAnchor="middle" fontSize={10} fill={ink("page")}>
                   {r.n}
                 </text>
               </g>

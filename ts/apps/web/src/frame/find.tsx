@@ -1,10 +1,9 @@
 import { browserAddress, useAddressVisit } from "#/route/url";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
-import { Button } from "@pe/kit/lang/button";
-import { KeyHint } from "@pe/kit/lang/key-hint";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { emptyListSearch, type ListSearch } from "@pe/agent-contracts/list-search";
+import { Dialog, useHint } from "@pe/ui/overlay";
+import { Button, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
@@ -29,12 +28,22 @@ export function RegisterFind() {
 
 function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> }) {
   const line = useShellLine();
-  const [query, setQuery] = useState(request.text);
+  const [query, setQuery] = useState<ListSearch>(() => ({
+    ...emptyListSearch(),
+    keywords: request.text,
+  }));
   const [select, setSelect] = useState(0);
   useEffect(() => {
-    setQuery(request.text);
+    setQuery({ ...emptyListSearch(), keywords: request.text });
     setSelect((n) => n + 1);
   }, [request]);
+  // The frame's find state owns open; the dialog opens on mount and its close (Escape, a press
+  // outside) reports back. Chrome's first focus is the dialog's first control, so the box takes it.
+  useEffect(() => {
+    const dialog = document.getElementById(FIND) as HTMLDialogElement | null;
+    if (!dialog?.open) dialog?.showModal();
+    dialog?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+  }, []);
   const go = useDestination();
   const visit = useAddressVisit();
   const face = useFace();
@@ -43,7 +52,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const { sessions, idle, recents, years } = useDeskReadings();
   const { start, open, outcome, say } = useRevitLaunch();
   const { href: here, origin, pathname, search, hash } = browserAddress();
-  const text = query.trim();
+  const text = query.keywords.trim();
   const link = !/\s/.test(text) && /^(\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(text);
   const destination = link ? admittedDestination(text, origin) : null;
   const currentLink = pathname + search + hash;
@@ -62,7 +71,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const documents = line.allDocuments.filter(
     ({ key }) => line.allDocuments.filter((doc) => doc.key === key).length === 1,
   );
-  const document = documents.find((doc) => doc.key === line.document?.key);
+  const current = documents.find((doc) => doc.key === line.document?.key);
   const options: FindRow[] = [
     ...(line.subject?.options.map(
       (option): FindRow => ({
@@ -206,41 +215,33 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       ? `${held ? "This Place" : "Open"} · ${locationLabel(new URL(destination, origin).pathname)}`
       : "This link does not open here",
     sub: destination ?? text,
+    words: text,
     refusal: destination ? null : "Use a link to a page in this app.",
     open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
   };
+  const addressHint = useHint(here);
+  const outcomeKind = outcome && (outcome.kind === "receipt" ? "ok" : outcome.kind);
   return (
-    // A light scrim, not `bg-scrim`: the find is a glance over the work, not a modal taking it away.
-    <div
-      className="absolute inset-0 z-modal flex items-start justify-center bg-[color-mix(in_srgb,var(--pe-scrim)_28%,transparent)] px-4"
-      onPointerDown={(event) => event.target === event.currentTarget && line.closeFind()}
-    >
-      <section
-        role="dialog"
-        aria-modal
-        aria-label="Find across the app"
-        className="flex max-h-[calc(100%-3rem)] w-[min(40rem,100%)] flex-col overflow-hidden rounded-b-md bg-(--pe-page) p-1 shadow-modal"
-      >
-        {(outcome || !link) && (
-          <div className="flex min-h-(--item-h) items-center gap-2 px-2 t-small text-ink-2">
-            <TooltipHint content={here}>
-              <code className="face-mono min-w-0 flex-1 truncate">{here}</code>
-            </TooltipHint>
-            {outcome ? (
-              <OutcomeLine kind={outcome.kind} label={outcome.label} />
-            ) : (
-              <Button kind="quiet" label="Copy this Place's link" onClick={() => void copy()}>
-                Copy link <KeyHint>Ctrl+L</KeyHint>
-              </Button>
-            )}
-          </div>
-        )}
+    <Dialog id={FIND} heading="Find across the app" dismiss="any" onClose={line.closeFind}>
+      {(outcome || !link) && (
+        <div className="flex min-h-row min-w-0 items-center gap-2 text-ink-2">
+          <span {...addressHint} className="min-w-0 flex-1 truncate font-mono">
+            {here}
+          </span>
+          {outcome && outcomeKind ? (
+            <OutcomeLine kind={outcomeKind} text={outcome.label} />
+          ) : (
+            <Button kind="quiet" label="Copy this Place's link" onPress={() => void copy()}>
+              Copy link <kbd>Ctrl+L</kbd>
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex max-h-[60dvh] min-h-0 flex-col">
         <OneFind
           label="Find across the app"
-          placeholder="Find a Place, tool, document, thread, Revit view, or paste a link"
-          target={document ?? null}
+          target={current ?? null}
           rows={link ? [linkRow] : options}
-          ranked={!link}
           show={select}
           query={query}
           onQuery={(value) => {
@@ -250,7 +251,9 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
           onEscape={line.closeFind}
           onDone={line.closeFind}
         />
-      </section>
-    </div>
+      </div>
+    </Dialog>
   );
 }
+
+const FIND = "pe-find";

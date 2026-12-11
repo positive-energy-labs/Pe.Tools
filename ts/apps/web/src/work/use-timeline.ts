@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
 import {
   WORK_TIMELINE_READ,
@@ -142,31 +142,13 @@ export function useWorkTimeline(options: {
     [options.readOnly, options.work, options.works, documentScope, value, error, client, refresh],
   );
 
-  // Stable snapshot bridge for TimelineButtons / ShellTimelineBand / HistoryControls.
-  const revRef = useRef(0);
-  const stateKey = canonicalRouteInput({ value, error, stepProblem, readOnly: options.readOnly });
-  const lastKeyRef = useRef(stateKey);
-  if (lastKeyRef.current !== stateKey) {
-    lastKeyRef.current = stateKey;
-    revRef.current += 1;
-  }
-
   const owner = useMemo<TimelineOwner>(
     () => ({
-      subscribe: () => () => {},
-      revision: () => revRef.current,
       timeline: () => value ?? null,
       timelineRefusal: () => (options.readOnly ? "Read-only" : error),
       stepTimeline: step,
-      pendingEdits: () => [],
-      discardIntent: () => {},
-      commandStatuses: () => null,
-      stopCommand: async () => {},
-      reviewProblem: (id) =>
-        stepProblem && id === `work.${stepProblem.direction}` ? stepProblem.message : null,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stateKey, step],
+    [value, error, options.readOnly, step],
   );
 
   return {

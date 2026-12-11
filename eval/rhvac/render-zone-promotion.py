@@ -19,11 +19,11 @@ import overlay
 
 LAW_PATH = Path(__file__).resolve().with_name("visual-law.json")
 
-# base.css is the ONLY numeric dash authority (ruling 2026-08-28). The visual law names a
+# ground.css is the ONLY numeric dash authority (ruling 2026-08-28). The visual law names a
 # semantic role; both this renderer and the web takeoff review resolve the pattern from
 # here, so the two can no longer drift the way they did before 2026-08-23.
-BASE_CSS_PATH = (Path(__file__).resolve().parents[2]
-                 / "ts/packages/kit/src/base.css")
+GROUND_CSS_PATH = (Path(__file__).resolve().parents[2]
+                 / "ts/packages/ui/src/ground/ground.css")
 
 
 def load_visual_law(path=LAW_PATH):
@@ -34,10 +34,10 @@ LAW = load_visual_law()
 
 
 @functools.lru_cache(maxsize=None)
-def dash_pattern(role, path=BASE_CSS_PATH):
-    """Resolve a semantic dash role to its numeric pattern from base.css. Fail fast: a missing
+def dash_pattern(role, path=GROUND_CSS_PATH):
+    """Resolve a semantic dash role to its numeric pattern from ground.css. Fail fast: a missing
     or unparseable role is a broken coupling, not a reason to draw a solid line. Cached — this is
-    called per zone loop, and base.css does not change under a running render."""
+    called per zone loop, and ground.css does not change under a running render."""
     text = Path(path).read_text(encoding="utf-8")
     match = re.search(rf"^\s*--dash-{re.escape(role)}\s*:\s*([^;]+);", text, re.MULTILINE)
     if not match:

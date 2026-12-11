@@ -1,9 +1,7 @@
-import { useMention } from "@pe/kit/lang/attention";
+import { useMention } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
-import { useNativeObservation } from "@pe/web-kernel/revit/observation";
-import { RevitTarget, revitTarget } from "@pe/kit/lang/revit-target";
-import { useList } from "@pe/kit/lang/list";
-import { PlainList } from "@pe/kit/lang/list";
+import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { hint, revit } from "./words.tsx";
 /**
  * The per-run panel, the way RHVAC lays one duct out: its straight length, the design loss per
  * 100 ft against its own actual rate, its roughness, the additional SP loss stated on it, and the
@@ -110,62 +108,59 @@ export function RunDetail({
   const observation = useNativeObservation();
   const mark = useMention();
   const elements = useElementIndex();
-  const list = useList({
-    items: run.parts,
-    keyOf: (part) => `${part.id}:${run.parts.indexOf(part)}`,
-    search: (part) => ({ text: [nameOf(part.id), part.desc], ids: [part.id] }),
-  });
   const over = run.rate != null && run.rate > designRate;
   return (
     <section
-      className="border-line t-small max-h-[45%] shrink-0 overflow-y-auto border-t px-2 py-1.5"
-      {...revitTarget([run.ductId])}
+      className="max-h-80 shrink-0 overflow-y-auto border-t border-line px-2 py-1.5 text-small"
+      {...revit(observedElements(observation, [run.ductId]))}
       data-e-run-detail={run.ductId}
       aria-label="run detail"
       {...mark(elements.keyOf(run.ductId))}
     >
-      <dl className="grid grid-cols-[auto_1fr_auto] gap-x-3">
+      <dl className="grid gap-x-3" style={{ gridTemplateColumns: "auto 1fr auto" }}>
         <dt className="text-ink-2">length</dt>
-        <dd className="face-mono">{run.lengthFt.toFixed(1)} ft</dd>
+        <dd className="font-mono">{run.lengthFt.toFixed(1)} ft</dd>
         <dd />
         <dt className="text-ink-2">design loss/100</dt>
-        <dd className="face-mono">{fmt(designRate, 3)} in-wg</dd>
+        <dd className="font-mono">{fmt(designRate, 3)} in-wg</dd>
         <dd className="text-ink-mute">settings</dd>
         <dt className="text-ink-2">actual loss/100</dt>
-        <dd className="face-mono" data-e-rate={run.rate ?? ""}>
+        <dd className="font-mono" data-e-rate={run.rate ?? ""}>
           {run.rate == null ? "—" : `${run.rate.toFixed(3)} in-wg`}
         </dd>
         <dd className="text-ink-mute">{over ? "over the design rate" : ""}</dd>
         <dt className="text-ink-2">roughness</dt>
-        <dd className="face-mono">
+        <dd className="font-mono">
           {run.roughnessFt == null ? "—" : `${run.roughnessFt.toFixed(4)} ft`}
         </dd>
         <dd className="text-ink-mute">{run.roughness ?? ""}</dd>
         <dt className="text-ink-2">friction loss</dt>
-        <dd className="face-mono">{fmt(run.frictionDp, 4)} in-wg</dd>
+        <dd className="font-mono">{fmt(run.frictionDp, 4)} in-wg</dd>
         <dd />
         <dt className="text-ink-2">additional SP loss</dt>
-        <dd className="face-mono" data-e-additional={run.additionalDp}>
+        <dd className="font-mono" data-e-additional={run.additionalDp}>
           {fmt(run.additionalDp, 4)} in-wg
         </dd>
         <dd className="text-ink-mute">stated drops</dd>
       </dl>
-      <RevitTarget scope={observation.scope}>
-        <div data-e-parts="">
-          <PlainList
-            list={list}
-            aria-label="run fittings"
-            columns={{ label: "fittings", meta: "eq ft · SP loss" }}
-            empty={{ message: "no fittings", exit: "Select another run" }}
-            row={(part) => ({
-              label: nameOf(part.id),
-              aside: part.stated ? "stated" : undefined,
-              title: part.desc,
-              meta: `${fmtFt(part.eqFt)} · ${fmt(part.dp, 4)}`,
-            })}
-          />
-        </div>
-      </RevitTarget>
+      <ul aria-label="run fittings" data-e-parts="">
+        <li className="flex justify-between text-ink-2">
+          <span>fittings</span>
+          <span>eq ft · SP loss</span>
+        </li>
+        {run.parts.map((part, i) => (
+          <li
+            key={`${part.id}:${i}`}
+            className="flex min-h-row items-center gap-2"
+            {...revit(observedElements(observation, [part.id]))}
+            {...hint(part.desc)}
+          >
+            <span className="min-w-0 flex-1 truncate">{nameOf(part.id)}</span>
+            {part.stated && <span className="text-ink-2">stated</span>}
+            <span className="font-mono">{`${fmtFt(part.eqFt)} · ${fmt(part.dp, 4)}`}</span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

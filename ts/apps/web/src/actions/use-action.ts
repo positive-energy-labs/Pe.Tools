@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { useWork } from "@pe/kit/lang/pane";
+import { useWork } from "@pe/ui/pane";
 import { HostCallError } from "@pe/host-contracts/operation-types";
 
 /** The sentence a person reads: a host refusal's own title, never `HostCallError: <op key>: …`. */

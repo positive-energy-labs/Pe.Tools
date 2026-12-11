@@ -5,9 +5,7 @@ import {
   createRouter as createTanStackRouter,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Button } from "@pe/kit/lang/button";
+import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { routeTree } from "./routeTree.gen";
 import { historyOf, searchCodec } from "./route/url";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";
@@ -17,9 +15,9 @@ function NotFound() {
   return (
     <main className="grid min-h-screen place-items-center">
       <Link to="/">
-        <EmptyState story="scope" exit="return home">
+        <Empty story="scope" exit="return home">
           this route does not exist
-        </EmptyState>
+        </Empty>
       </Link>
     </main>
   );
@@ -29,10 +27,8 @@ function RouteError({ error, reset }: ErrorComponentProps) {
   return (
     <main className="grid min-h-screen place-items-center">
       <div>
-        <OutcomeLine kind="error" label="route failed" says={error.message} />
-        <Button label="retry" kind="nav" direction="forward" onClick={reset}>
-          retry
-        </Button>
+        <OutcomeLine kind="error" text={`route failed: ${error.message}`} />
+        <Button label="retry" nav="forward" onPress={reset} />
       </div>
     </main>
   );

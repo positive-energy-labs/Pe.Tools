@@ -1,0 +1,19 @@
+/* JSON token kinds in ground inks, never a new colour (COHESION editor rulings). */
+@layer components {
+  .tk-key {
+    color: var(--ink);
+    font-weight: var(--font-weight-strong);
+  }
+  .tk-string {
+    color: var(--ink-2);
+  }
+  .tk-number {
+    color: var(--commit);
+  }
+  .tk-literal {
+    color: var(--caution);
+  }
+  .tk-mark {
+    color: var(--ink-mute);
+  }
+}

@@ -1,47 +1,31 @@
-import { AttentionDocument, useMembers, useMention, type SubjectKey } from "@pe/kit/lang/attention";
+import {
+  AttentionDocument,
+  useMembers,
+  useMention,
+  type SubjectKey,
+} from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { SystemNote } from "../system-list-search.ts";
-import { useList } from "@pe/kit/lang/list";
-import { PlainList, ListView, listColumns } from "@pe/kit/lang/list";
 import { LeaderDiagram } from "../leader-diagram";
-import { Table } from "@pe/kit/table";
-import type { Column } from "@pe/kit/table/model";
-import { ReadCell } from "@pe/kit/table";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { List, Scroll, Table, useCollection, type Column, type RowParts } from "@pe/ui/list";
+import { Popover } from "@pe/ui/overlay";
+import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 /**
  * The loss bar the tree draws, and its one-line legend.
  * Full width is the group's critical run (Pe's largest fan-to-grille total), so the critical row
  * fills its track and every other row reads as a share of it. Unpriced draws no track: an empty bar
  * would read as zero loss.
  */
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { tableOf, type Priced } from "@pe/ducts-web/priced";
-import { Button } from "@pe/kit/lang/button";
 import type { LossesWork } from "@pe/ducts-web/work";
 import { assignFamilyRule } from "./rule-assignment.tsx";
 import { barRows, ruleConditions, selectedBarRow, type BarRow } from "./bar-model.ts";
 import { fanLoad } from "@pe/duct-systems-domain/fan-headroom";
 import type { Provisional } from "@pe/ducts-domain/calc-runs";
-import {
-  Popover,
-  SubjectPopoverContent as PopoverContent,
-  PopoverTrigger,
-  usePopoverSide,
-} from "@pe/kit/lang/popover";
-import { revitTarget } from "@pe/kit/lang/revit-target";
-import type { ListRowParts } from "@pe/kit/lang/list";
-import { tokenRef } from "@pe/kit/lib/token";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
+import { col, hint as hinted, revit } from "./words.tsx";
 
 import type { Split, SplitPart } from "../loss-split.ts";
 import type { systemList } from "../system-list.ts";
@@ -104,7 +88,7 @@ function useSplitMembers(split: Split, pieces: readonly { key: string; ids: read
 }
 
 /** The bar's one ink; groups are told apart by hairline dividers and, in the popover, leader lines. */
-const INK = "ink-2";
+const INK = "var(--ink-2)";
 
 /**
  * A run's loss as abutting segments against `scale`: one per element group (a duct type, a fitting
@@ -118,7 +102,7 @@ function SplitFill({
 }: {
   split: Split;
   scale: number;
-  /** Each segment its own tooltip. The all-systems list draws none: its row's title carries the hint. */
+  /** Each segment its own hint. The all-systems list draws none: its row's title carries the hint. */
   hint?: boolean;
 }) {
   const observation = useNativeObservation();
@@ -131,8 +115,7 @@ function SplitFill({
     [split],
   );
   useSplitMembers(split, pieces);
-  const tip = (content: string, child: ComponentProps<typeof TooltipHint>["children"]) =>
-    hint ? <TooltipHint content={content}>{child}</TooltipHint> : child;
+  const tip = (content: string) => (hint ? hinted(content) : {});
   let at = 0;
   return (
     <>
@@ -145,24 +128,23 @@ function SplitFill({
             const left = at;
             at += group.dp / scale;
             return (
-              <Fragment key={group.key}>
-                {tip(
+              <span
+                key={group.key}
+                className="absolute inset-y-0"
+                data-e-split={key}
+                data-e-group={group.label}
+                {...revit(target)}
+                {...tip(
                   `${group.label} ${fmt(group.dp, LOSS_PLACES)} in-wg (${Math.round((group.dp / scale) * 100)}% of the fan)`,
-                  <span
-                    className="absolute inset-y-0"
-                    data-e-split={key}
-                    data-e-group={group.label}
-                    {...revitTarget(target.ids, target.refs)}
-                    style={{
-                      left: `${left * 100}%`,
-                      width: `${Math.min(1 - left, group.dp / scale) * 100}%`,
-                      backgroundColor: tokenRef(INK),
-                      boxShadow: `inset -1px 0 0 ${tokenRef("page")}`,
-                    }}
-                    {...mark(splitKey(split, group.key))}
-                  />,
                 )}
-              </Fragment>
+                style={{
+                  left: `${left * 100}%`,
+                  width: `${Math.min(1 - left, group.dp / scale) * 100}%`,
+                  backgroundColor: INK,
+                  boxShadow: "inset -1px 0 0 var(--page)",
+                }}
+                {...mark(splitKey(split, group.key))}
+              />
             );
           });
         // Unknown is drawn, never blank: a dashed stub past any known share. Ducts skip it: an unpriced
@@ -170,18 +152,15 @@ function SplitFill({
         const target = observedElements(observation, part.ids);
         const stub =
           part.unpriced > 0 && key !== "duct" ? (
-            <TooltipHint
+            <span
               key={`${key}?`}
-              content={`${word}: ${part.unpriced} with no drop, so this part is unknown (not zero)`}
-            >
-              <span
-                className="absolute -inset-y-px w-1.5 border border-dashed"
-                data-e-split={`${key}-unpriced`}
-                {...revitTarget(target.ids, target.refs)}
-                style={{ left: `min(${at * 100}%, calc(100% - 6px))`, borderColor: tokenRef(INK) }}
-                {...mark(splitKey(split, `${key}?`))}
-              />
-            </TooltipHint>
+              className="absolute inset-y-0 w-1.5 border border-dashed"
+              data-e-split={`${key}-unpriced`}
+              {...revit(target)}
+              {...tip(`${word}: ${part.unpriced} with no drop, so this part is unknown (not zero)`)}
+              style={{ left: `min(${at * 100}%, calc(100% - 6px))`, borderColor: INK }}
+              {...mark(splitKey(split, `${key}?`))}
+            />
           ) : null;
         return [...segments, stub];
       })}
@@ -282,12 +261,6 @@ export function SystemMark({
   total: number;
   open: (() => void) | undefined;
 }) {
-  const list = useList({
-    items: issues,
-    keyOf: (issue) => issue.says,
-    search: (issue) => ({ text: [issue.says] }),
-    onPick: open,
-  });
   // Set rows alone are a note without an issue word: the chip says so rather than hiding the shade.
   const worst: SystemIssue | undefined =
     issues.find((i) => i.tone === "alarm") ??
@@ -296,38 +269,37 @@ export function SystemMark({
       ? { tone: "caution", word: "set", says: "Set rows wait in this system" }
       : undefined);
   if (!worst) return null;
+  const tone = `var(--${worst.tone})`;
   return (
-    <Popover>
-      <PopoverTrigger
-        aria-label={issues.map((i) => i.says).join("; ")}
-        data-tone={worst.tone}
-        data-e-marker={worst.tone}
-        // A 16 px mark with a 24 px reach (the ::before), ringed in ink while hovered or open.
-        className="face-mono t-small relative inline-flex h-4 shrink-0 items-center rounded-sm border leading-none whitespace-nowrap p-0! min-h-0! before:absolute before:-inset-1 before:content-[''] hover:outline hover:outline-offset-1 hover:outline-ink data-popup-open:outline data-popup-open:outline-offset-1 data-popup-open:outline-ink"
-        // The trigger's own button ground would win over a tone attribute: the fill is stated here.
-        style={{
-          borderColor: tokenRef(worst.tone),
-          backgroundColor: worst.tone === "alarm" ? tokenRef(worst.tone) : "transparent",
-        }}
-      >
-        <span
-          className="px-1"
-          style={{ color: worst.tone === "alarm" ? tokenRef("page") : tokenRef(worst.tone) }}
+    <Popover
+      label="system issues"
+      trigger={(t) => (
+        <button
+          {...t}
+          type="button"
+          aria-label={issues.map((i) => i.says).join("; ")}
+          data-tone={worst.tone}
+          data-e-marker={worst.tone}
+          // A 16 px mark; its fill states the tone, since a button ground would win over the attribute.
+          className="inline-flex h-4 shrink-0 items-center border px-1 font-mono text-small whitespace-nowrap"
+          style={{
+            borderColor: tone,
+            backgroundColor: worst.tone === "alarm" ? tone : "transparent",
+            color: worst.tone === "alarm" ? "var(--page)" : tone,
+          }}
         >
           {worst.word}
           {total > 1 ? ` +${total - 1}` : ""}
-        </span>
-      </PopoverTrigger>
-      <PopoverContent facing className="w-72">
-        <div data-e-issues="" data-facing-rows>
-          <PlainList
-            list={list}
-            aria-label="system issues"
-            empty={{ message: "No issues", exit: "Open the system" }}
-            row={(issue) => ({ label: issue.says })}
-          />
-        </div>
-      </PopoverContent>
+        </button>
+      )}
+    >
+      <ul data-e-issues="" aria-label="system issues" className="w-72 p-1">
+        {issues.map((issue) => (
+          <li key={issue.says}>
+            <Button kind="quiet" label={issue.says} onPress={open} />
+          </li>
+        ))}
+      </ul>
     </Popover>
   );
 }
@@ -349,7 +321,7 @@ export function systemRowParts(
   fans: readonly string[] = [],
   /** The popover's head (the same fans as a table), built only while it is open. */
   head?: () => ReactNode,
-): ListRowParts {
+): RowParts {
   const { issues, total } = systemNoteCount(s, note);
   const load = fanLoad(s.total, s.rating);
   const over = load.state === "rated" && load.over;
@@ -364,40 +336,34 @@ export function systemRowParts(
     .filter(Boolean)
     .join("\n");
   return {
-    metaFill: true,
-    lines: 2,
-    label: s.name,
+    title: <span {...hinted(hint)}>{s.name}</span>,
     sub: s.sub,
-    title: hint,
     meta: (
-      <>
-        <span className="flex w-full items-center gap-2" data-e-fact="">
-          {s.total != null && scale && s.split ? (
-            <BarPopover split={s.split} scale={scale} head={head} className="h-3 min-w-8 flex-1">
-              <span
-                className="relative block h-1.5 w-full"
-                data-e-minibar=""
-                data-e-load={load.state === "rated" ? load.ratio.toFixed(3) : ""}
-                style={over ? { boxShadow: `0 0 0 1px ${tokenRef("alarm")}` } : undefined}
-              >
-                <span className="absolute inset-0" style={{ backgroundColor: tokenRef("line") }} />
-                <SplitFill split={s.split} scale={scale} hint={false} />
-              </span>
-            </BarPopover>
+      <span className="flex items-center gap-2" data-e-fact="">
+        {s.total != null && scale && s.split ? (
+          <BarPopover split={s.split} scale={scale} head={head} className="h-3 w-16">
+            <span
+              className="relative block h-1.5 w-full bg-(--line)"
+              data-e-minibar=""
+              data-e-load={load.state === "rated" ? load.ratio.toFixed(3) : ""}
+              style={over ? { boxShadow: "0 0 0 1px var(--alarm)" } : undefined}
+            >
+              <SplitFill split={s.split} scale={scale} hint={false} />
+            </span>
+          </BarPopover>
+        ) : (
+          <span className="relative block h-1.5 w-16" aria-hidden data-e-minibar="" />
+        )}
+        <span className="shrink-0 font-mono" data-tone={over ? "alarm" : undefined}>
+          {s.total == null && s.groups.length === 0 ? (
+            <span className="text-ink-2">not walked</span>
           ) : (
-            <span className="relative block h-1.5 min-w-8 flex-1" aria-hidden data-e-minibar="" />
+            fmt(s.total)
           )}
-          <span className="face-mono shrink-0" data-tone={over ? "alarm" : undefined}>
-            {s.total == null && s.groups.length === 0 ? (
-              <span className="text-ink-2">not walked</span>
-            ) : (
-              fmt(s.total)
-            )}
-            {load.state === "rated" ? ` / ${fmt(load.available, 2)}` : ""}
-          </span>
-          <SystemMark issues={issues} total={total} open={open} />
+          {load.state === "rated" ? ` / ${fmt(load.available, 2)}` : ""}
         </span>
-      </>
+        <SystemMark issues={issues} total={total} open={open} />
+      </span>
     ),
   };
 }
@@ -408,8 +374,6 @@ const LOSS_PLACES = 4;
 /** The table keeps tiny groups behind one expandable row, with each segment still led to it. */
 function BreakdownList({ split, scale, barW }: { split: Split; scale: number; barW: number }) {
   const context = useContext(RuleContext);
-  const side = usePopoverSide();
-  const attentionDoc = useContext(AttentionDocument) ?? "";
   const [expanded, setExpanded] = useState(false);
   const owner = useContext(DuctsOwner);
   const selected = owner?.selected;
@@ -446,120 +410,88 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
       }
     : null;
   const visible = rolled ? [...entries.filter((entry) => !small.includes(entry)), other!] : entries;
-  const flip = side === "top";
-  const barLeft = side !== "left";
+  // The bar sits above the table at its left, so led rows read right to left along the bar.
   const led = visible.filter((row) => row.at.length);
-  const bare = visible.filter((row) => !row.at.length);
-  const ordered = barLeft !== flip ? [...led].reverse() : led;
-  const rows = flip ? [...bare, ...ordered] : [...ordered, ...bare];
+  const rows = [...led.reverse(), ...visible.filter((row) => !row.at.length)];
   useSplitMembers(split, rows);
   const barCol = Math.min(144, Math.max(96, barW));
 
   const choose = (row: BarRow) =>
     row.key === "other" ? setExpanded(true) : owner?.select(splitKey(split, row.key));
+  const loss = (row: BarRow) =>
+    `${row.dp > 0 || !row.unpriced ? fmt(row.dp, LOSS_PLACES) : "\u2014"}${row.dp > 0 && row.unpriced ? "+?" : ""}`;
+  // A table head names its field; no field is declared, so no column sorts.
   const columns: Column<BarRow>[] = [
     {
-      key: "loss",
-      label: "in-wg",
-      right: true,
-      width: "w-20",
-      state: (row) => ({
-        value: `${row.dp > 0 || !row.unpriced ? fmt(row.dp, LOSS_PLACES) : "\u2014"}${row.dp > 0 && row.unpriced ? "+?" : ""}`,
-        damage: split.rows.some((loss) => row.ids.includes(loss.id) && loss.error)
-          ? "blocked loss"
-          : null,
-      }),
-    },
-    {
-      key: "share",
-      label: "%",
-      right: true,
-      width: "w-14",
+      field: "in-wg",
+      width: "5rem",
+      // The leader line ends at this cell's middle.
       cell: (row) => (
-        <ReadCell value={row.dp > 0 || !row.unpriced ? row.share.toFixed(1) : "\u2014"} />
+        <span data-key={row.key} className="font-mono">
+          {loss(row)}
+        </span>
       ),
+      damage: (row) =>
+        split.rows.some((l) => row.ids.includes(l.id) && l.error) ? "blocked loss" : null,
     },
     {
-      key: "count",
-      label: "count",
-      right: true,
-      width: "w-12",
-      cell: (row) => <ReadCell value={row.count} />,
+      field: "%",
+      width: "3.5rem",
+      cell: (row) => (row.dp > 0 || !row.unpriced ? row.share.toFixed(1) : "\u2014"),
     },
+    { field: "count", width: "3rem", cell: (row) => row.count },
     {
-      key: "group",
-      label: "loss group",
+      field: "loss group",
       cell: (row) => (
         <>
-          <Button
-            kind="quiet"
-            label={row.key === "other" ? row.label : `Edit rule for ${row.label}`}
-            onClick={() => choose(row)}
-          >
-            <span className="whitespace-normal text-left">{row.label}</span>
-          </Button>
-          {row.unpriced ? (
-            <span className="block" data-tone="caution">
-              {row.unpriced} unpriced
-            </span>
-          ) : null}
+          {row.label}
+          {row.unpriced ? <span data-tone="caution"> · {row.unpriced} unpriced</span> : null}
         </>
       ),
     },
     {
-      key: "rule",
-      label: "ASHRAE / rule",
+      field: "ASHRAE / rule",
       cell: (row) => (
-        <>
-          <span className="face-mono">{row.tables.join(", ")}</span>
-          <span className="block">{row.words}</span>
-        </>
+        <span {...hinted(row.words)}>
+          <span className="font-mono">{row.tables.join(", ")}</span> {row.words}
+        </span>
       ),
     },
     {
-      key: "conditions",
-      label: "conditions / inputs",
-      cell: (row) => (
-        <>
-          {row.conditions.length ? (
-            row.conditions.map((condition) => (
-              <span
-                key={condition}
-                className={
-                  row.rules.some((rule) => {
-                    const state = ruleConditions(rule, row);
-                    return state.words === condition && state.inactive;
-                  })
-                    ? "block text-ink-2"
-                    : "block"
-                }
-              >
-                {condition}
+      field: "conditions / inputs",
+      cell: (row) => {
+        const off = row.rules.map((rule) => ruleConditions(rule, row)).filter((c) => c.inactive);
+        return row.conditions.length ? (
+          <>
+            {row.conditions.map((c) => (
+              <span key={c} className={off.some((o) => o.words === c) ? "text-ink-2" : undefined}>
+                {c}{" "}
               </span>
-            ))
-          ) : (
-            <span className="text-ink-2">not applicable</span>
-          )}
-          {row.rules.some((rule) => ruleConditions(rule, row).inactive) ? (
-            <span className="text-ink-2">geometry condition bypassed</span>
-          ) : null}
-        </>
-      ),
+            ))}
+            {off.length ? <span className="text-ink-2">· geometry condition bypassed</span> : null}
+          </>
+        ) : (
+          <span className="text-ink-2">not applicable</span>
+        );
+      },
     },
   ];
+  const of = useCollection({
+    nodes: rows.map((item) => ({ key: item.key, item })),
+    text: (row: BarRow) => row.label,
+    selected: useMemo(() => new Set(current ? [current.key] : []), [current]),
+    subject: (row) => splitKey(split, row.key),
+    onPick: (key) => choose(rows.find((row) => row.key === key)!),
+  });
   return (
-    <div
-      className="flex flex-wrap items-start gap-3"
-      data-e-breakdown=""
-      data-e-side={side}
-      data-e-flip={flip || undefined}
-    >
-      <div className="min-w-0 flex-1 basis-[760px]">
+    <div className="flex flex-wrap items-start gap-3" data-e-breakdown="">
+      <div className="min-w-0 flex-1" style={{ flexBasis: "760px" }}>
+        <p className="text-small text-ink-2">
+          <span className="font-mono">{fmt(scale)}</span> in-wg
+        </p>
         <LeaderDiagram
           label="Loss groups and pricing rules"
           width={barCol}
-          bottom={flip}
-          right={!barLeft}
           track={
             <span className="relative block h-3 w-full">
               <SplitFill split={split} scale={scale} hint={false} />
@@ -567,28 +499,16 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
           }
           items={rows.map((row) => ({ key: row.key, at: row.at, dashed: row.key === "other" }))}
         >
-          <Table
-            rows={rows}
-            columns={columns}
-            rowKey={(row) => row.key}
-            label="Loss groups and pricing rules"
-            visibleKeys={rows.map((row) => row.key)}
-            activeKey={current?.key}
-            onRowClick={choose}
-            subject={(row) => ({ doc: attentionDoc, key: splitKey(split, row.key) })}
-            keep={() => true}
-            caption={
-              <>
-                <span className="face-mono">{fmt(scale)}</span> in-wg
-              </>
-            }
-          />
+          {/* A bounded scroller, so the popover holds a short table and scrolls the rest. */}
+          <Scroll className="max-h-96">
+            <Table of={of} label="Loss groups and pricing rules" columns={columns} />
+          </Scroll>
         </LeaderDiagram>
         {expanded && small.length > 1 ? (
           <Button
             kind="quiet"
             label="Collapse small loss groups"
-            onClick={() => {
+            onPress={() => {
               setExpanded(false);
               owner?.select("");
             }}
@@ -621,25 +541,25 @@ function RulePick({ row, work, priced }: { row: BarRow; work: LossesWork; priced
       setPending(false);
     }
   };
-  const choices = useList({
-    items: row.candidates,
-    keyOf: (rule) => rule.key,
-    search: (rule) => ({
-      text: [priced ? tableOf(priced, rule.key) : rule.table, rule.family, rule.type, rule.cond],
-    }),
-    onPick: (rule) => {
-      if (!pending) void pick(rule.key);
-    },
-    refusalOf: () => (pending ? "Assigning rule" : null),
+  const choices = useCollection({
+    nodes: row.candidates.map((item) => ({ key: item.key, item })),
+    text: (rule: BarRow["candidates"][number]) =>
+      [priced ? tableOf(priced, rule.key) : rule.table, rule.family, rule.type, rule.cond].join(
+        " ",
+      ),
+    selected: new Set(edit ? [edit] : row.rules.map((current) => current.key)),
+    refused: () => (pending ? "Assigning rule" : null),
+    onPick: (key) => void pick(key),
   });
   return (
     <aside
       aria-label="ASHRAE rule picker"
       data-e-rule-picker=""
-      className="min-w-0 flex-1 basis-[280px] hairline-t pt-2"
+      className="min-w-0 flex-1 border-t border-line pt-2"
+      style={{ flexBasis: "280px" }}
     >
       <p>{row.label}</p>
-      <p className="face-mono my-1" data-e-rule-price="">
+      <p className="my-1 font-mono" data-e-rule-price="">
         {fmt(row.dp, LOSS_PLACES)} in-wg{row.unpriced ? ` + ${row.unpriced} unpriced` : ""}
       </p>
       {!row.candidates.length || !family ? (
@@ -648,7 +568,8 @@ function RulePick({ row, work, priced }: { row: BarRow; work: LossesWork; priced
         <>
           {row.families.length > 1 ? (
             <select
-              className="dl-control w-full"
+              data-control
+              className="w-full"
               aria-label="Fitting family"
               value={family}
               onChange={(event) => setFamily(event.target.value)}
@@ -658,52 +579,46 @@ function RulePick({ row, work, priced }: { row: BarRow; work: LossesWork; priced
               ))}
             </select>
           ) : null}
-          <p className="text-ink-2 mb-2">
+          <p className="mb-2 text-ink-2">
             Every fitting in the family {family} uses this rule, across all systems. An assignment
             overrides automatic geometry matching.
           </p>
           {edit ? (
-            <div className="flex flex-wrap items-center gap-2 mb-2" data-e-edit-assignment={family}>
+            <div className="mb-2 flex flex-wrap items-center gap-2" data-e-edit-assignment={family}>
               <strong>edit: {edit}</strong>
-              <Button label="Unstage family rule" busy={pending} onClick={() => void pick("")}>
+              <Button label="Unstage family rule" busy={pending} onPress={() => void pick("")}>
                 unstage
               </Button>
             </div>
           ) : null}
-          <ListView
-            list={choices}
-            aria-label="Applicable ASHRAE rules"
-            maxHeight="16rem"
-            empty={{ message: "No applicable rules", exit: "Choose another family" }}
-            row={(rule) => {
-              const condition = ruleConditions(rule, row);
-              const active = edit
-                ? edit === rule.key
-                : row.rules.some((current) => current.key === rule.key);
-              return {
-                label: `${priced ? tableOf(priced, rule.key) : rule.table} · ${rule.family}${active ? " · current" : ""}`,
-                active,
-                lines: 2,
-                sub: (
-                  <>
-                    <p className={condition.inactive ? "text-ink-2" : undefined}>
-                      {condition.words}
-                      {condition.inactive ? " · not matched" : ""}
-                    </p>
-                    {condition.actual ? <p className="text-ink-2">{condition.actual}</p> : null}
-                    <p className="text-ink-2">{rule.basis}</p>
-                  </>
-                ),
-              };
-            }}
-          />
+          <Scroll className="max-h-64">
+            <List
+              of={choices}
+              label="Applicable ASHRAE rules"
+              search
+              empty={
+                <Empty story="scope" exit="Choose another family">
+                  No applicable rules
+                </Empty>
+              }
+              row={(rule) => {
+                const condition = ruleConditions(rule, row);
+                return {
+                  title: `${priced ? tableOf(priced, rule.key) : rule.table} · ${rule.family}`,
+                  sub: [
+                    `${condition.words}${condition.inactive ? " · not matched" : ""}`,
+                    condition.actual,
+                    rule.basis,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                };
+              }}
+            />
+          </Scroll>
         </>
       )}
-      {error ? (
-        <p role="alert" data-tone="caution">
-          {error}
-        </p>
-      ) : null}
+      {error ? <OutcomeLine kind="refused" text={error} /> : null}
     </aside>
   );
 }
@@ -729,56 +644,65 @@ export function BarPopover({
   children: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const [barW, setBarW] = useState(0);
+  // Closed, it holds no breakdown: hundreds of rows keep only their bars.
+  const [barW, setBarW] = useState<number | null>(null);
   return (
     <Popover
-      onOpenChange={(open) => {
-        if (open) setBarW(trigger.current?.getBoundingClientRect().width ?? 0);
-      }}
+      label="loss breakdown by element group"
+      onToggle={(open) => setBarW(open ? (trigger.current?.offsetWidth ?? 0) : null)}
+      trigger={(t) => (
+        <button
+          {...t}
+          ref={trigger}
+          type="button"
+          aria-label="loss breakdown by element group"
+          data-e-bar-trigger=""
+          className={`relative flex items-center ${className ?? ""}`}
+        >
+          {children}
+        </button>
+      )}
     >
-      <PopoverTrigger
-        ref={trigger}
-        aria-label="loss breakdown by element group"
-        data-e-bar-trigger=""
-        className={`relative flex items-center p-0! min-h-0! border-0 before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] ${className ?? ""}`}
-        onClick={(event) => event.stopPropagation()}
+      {/* A press inside the breakdown stays there: it never picks the row the bar sits in. */}
+      <div
+        className="p-2"
+        style={{ width: "min(74rem, 90vw)" }}
+        onClick={(e) => e.stopPropagation()}
       >
-        {children}
-      </PopoverTrigger>
-      <PopoverContent
-        facing
-        className="w-[min(74rem,var(--available-width))] p-2"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {head?.()}
-        <BreakdownList split={split} scale={scale} barW={barW} />
-      </PopoverContent>
+        {barW !== null && (
+          <>
+            {head?.()}
+            <BreakdownList split={split} scale={scale} barW={barW} />
+          </>
+        )}
+      </div>
     </Popover>
   );
 }
 
-const COL = listColumns({
-  bar: { kind: "bar", priority: 1 },
-  ft: { kind: "number", priority: 0 },
-  wg: { kind: "number", priority: 2 },
-  mark: { kind: "mark", priority: 0 },
-});
-
 export function MetaHeader() {
   return (
     <span className="inline-flex items-center gap-1.5" data-e-columns="">
-      <span {...COL.bar} aria-hidden />
-      <TooltipHint content="effective length from the fan to this row's far end, in equivalent feet at each duct's own friction rate; the small number beside it is the loss in in-wg">
-        <span {...COL.ft}>Σ eq ft</span>
-      </TooltipHint>
-      <span {...COL.wg} aria-hidden />
-      <TooltipHint content="this row's own effective length, in equivalent feet; the small number beside it is its own loss in in-wg">
-        <span {...COL.ft} className="hairline-l pl-1.5">
-          + eq ft
-        </span>
-      </TooltipHint>
-      <span {...COL.wg} aria-hidden />
-      <span {...COL.mark} aria-hidden />
+      <span {...col(5)} aria-hidden />
+      <span
+        {...col(7)}
+        {...hinted(
+          "effective length from the fan to this row's far end, in equivalent feet at each duct's own friction rate; the small number beside it is the loss in in-wg",
+        )}
+      >
+        Σ eq ft
+      </span>
+      <span {...col(7)} aria-hidden />
+      <span
+        {...col(7, "border-l border-line pl-1.5")}
+        {...hinted(
+          "this row's own effective length, in equivalent feet; the small number beside it is its own loss in in-wg",
+        )}
+      >
+        + eq ft
+      </span>
+      <span {...col(7)} aria-hidden />
+      <span {...col(1)} aria-hidden />
     </span>
   );
 }
@@ -814,55 +738,52 @@ export function MetaBar({
         : `+${fmtFt(selfFt)}`;
   return (
     <span className="inline-flex items-center gap-1.5" data-e-bar={share ?? ""}>
-      <span {...COL.bar} className="relative h-1.5" aria-hidden>
+      <span {...col(5)} aria-hidden>
         {share != null ? (
-          <>
-            <span className="absolute inset-0" style={{ backgroundColor: tokenRef("line") }} />
+          <span className="relative block h-1.5 bg-(--line)">
             {split && scale ? (
               <SplitFill split={split} scale={scale} />
             ) : (
               <span
                 className="absolute inset-y-0 left-0"
-                style={{ width: `${share * 100}%`, backgroundColor: tokenRef("ink-2") }}
+                style={{ width: `${share * 100}%`, backgroundColor: INK }}
               />
             )}
-          </>
+          </span>
         ) : null}
       </span>
-      <TooltipHint content={`${fmt(value, LOSS_PLACES)} in-wg to here`}>
-        <span {...COL.ft} data-e-ft={ft ?? ""}>
-          {fmtFt(ft)}
-        </span>
-      </TooltipHint>
-      <TooltipHint content="loss to here, in-wg">
-        <span {...COL.wg} className="text-ink-2 t-small">
-          {fmt(value, LOSS_PLACES)}
-          {partial && value != null && <span data-tone="caution"> partial</span>}
-        </span>
-      </TooltipHint>
+      <span
+        {...col(7)}
+        data-e-ft={ft ?? ""}
+        {...hinted(`${fmt(value, LOSS_PLACES)} in-wg to here`)}
+      >
+        {fmtFt(ft)}
+      </span>
+      <span {...col(7, "text-small text-ink-2")} {...hinted("loss to here, in-wg")}>
+        {fmt(value, LOSS_PLACES)}
+        {partial && value != null && <span data-tone="caution"> partial</span>}
+      </span>
       {self !== undefined ? (
         <>
-          <TooltipHint
-            content={
+          <span
+            {...col(7, "border-l border-line pl-1.5")}
+            data-e-own={unpriced ? "unpriced" : ""}
+            {...hinted(
               unpriced?.why ??
-              (typeof self === "number" ? `+${fmt(self, LOSS_PLACES)} in-wg own` : undefined)
-            }
+                (typeof self === "number" ? `+${fmt(self, LOSS_PLACES)} in-wg own` : undefined),
+            )}
           >
-            <span {...COL.ft} className="hairline-l pl-1.5" data-e-own={unpriced ? "unpriced" : ""}>
-              {own}
-            </span>
-          </TooltipHint>
-          <TooltipHint content="own loss, in-wg">
-            <span {...COL.wg} className="text-ink-2 t-small">
-              {unpriced || self === "" || self == null ? "" : `+${fmt(self, LOSS_PLACES)}`}
-              {partial && typeof self === "number" && !unpriced && (
-                <span data-tone="caution"> partial</span>
-              )}
-            </span>
-          </TooltipHint>
+            {own}
+          </span>
+          <span {...col(7, "text-small text-ink-2")} {...hinted("own loss, in-wg")}>
+            {unpriced || self === "" || self == null ? "" : `+${fmt(self, LOSS_PLACES)}`}
+            {partial && typeof self === "number" && !unpriced && (
+              <span data-tone="caution"> partial</span>
+            )}
+          </span>
         </>
       ) : null}
-      <span {...COL.mark} data-tone={provisional ? "caution" : undefined}>
+      <span {...col(1)} data-tone={provisional ? "caution" : undefined}>
         {provisional ? "~" : ""}
       </span>
     </span>

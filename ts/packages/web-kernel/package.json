@@ -6,7 +6,6 @@
   "exports": {
     "./attention": "./src/attention.tsx",
     "./declutter": "./src/declutter.ts",
-    "./verdict": "./src/verdict.tsx",
     "./element-index": "./src/element-index.ts",
     "./host/build-stamp": "./src/host/build-stamp.ts",
     "./host/read-fetch": "./src/host/read-fetch.ts",
@@ -16,6 +15,7 @@
     "./revit/element-menu": "./src/revit/element-menu.tsx",
     "./revit/element-target": "./src/revit/element-target.ts",
     "./revit/observation": "./src/revit/observation.tsx",
+    "./scene/attention": "./src/scene/attention.ts",
     "./scene/continuations": "./src/scene/continuations.tsx",
     "./scene/cuts": "./src/scene/cuts.ts",
     "./scene/damage": "./src/scene/damage.ts",
@@ -54,7 +54,7 @@
     "@effect/atom-react": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/kit": "workspace:*",
+    "@pe/ui": "workspace:*",
     "@tanstack/react-router": "1.170.31",
     "effect": "catalog:",
     "lucide-react": "1.21.0",
@@ -68,6 +68,7 @@
     "@types/node": "catalog:",
     "@types/react": "^19.2.7",
     "@types/three": "catalog:",
+    "jsdom": "^28.1.0",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -1,17 +1,16 @@
 /**
  * Proportions with an honest legend. Segments spend the viz ladder by index (`viz: 1..6`), never a
  * meaning role; width, order and the legend carry meaning, colour only speeds it up. An empty
- * denominator renders nothing: the caller owns its EmptyState.
+ * denominator renders nothing: the caller owns its empty state.
  */
-import { token } from "@pe/kit/lib/token";
-import "@pe/kit/lang/lang.css";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { useHint } from "@pe/ui/overlay";
+import { vizVar, type VizIndex } from "./primitives";
 
 export interface CoverageSegment {
   label: string;
   count: number;
   /** Viz-ladder rung. Indexed, not named: 1..6. */
-  viz: 1 | 2 | 3 | 4 | 5 | 6;
+  viz: VizIndex;
 }
 
 export function CoverageBar({
@@ -25,36 +24,29 @@ export function CoverageBar({
   const sum = segments.reduce((acc, s) => acc + s.count, 0);
   const denom = total ?? sum;
   if (denom <= 0) return null;
+  const tail = { label: "unaccounted", count: denom - sum, fill: "var(--recess)" };
+  const bars = [
+    ...segments.map((s) => ({
+      ...s,
+      fill: `color-mix(in srgb, ${vizVar(s.viz)} 55%, transparent)`,
+    })),
+    ...(sum < denom ? [tail] : []),
+  ];
   return (
     <div>
       <div className="flex h-2.5 overflow-hidden border border-line">
-        {segments.map((s) => (
-          <TooltipHint content={`${s.label}: ${s.count}`} key={s.label}>
-            <div
-              className="border-r border-on"
-              style={{
-                width: `${(s.count / denom) * 100}%`,
-                backgroundColor: `color-mix(in srgb, ${token(`viz-${s.viz}`)} 55%, transparent)`,
-              }}
-            />
-          </TooltipHint>
+        {bars.map((s) => (
+          <div
+            key={s.label}
+            {...useHint(`${s.label}: ${s.count}`)}
+            style={{ width: `${(s.count / denom) * 100}%`, backgroundColor: s.fill }}
+          />
         ))}
-        {sum < denom && (
-          <TooltipHint content={`unaccounted: ${denom - sum}`}>
-            <div
-              className="bg-(--pe-recess)"
-              style={{ width: `${((denom - sum) / denom) * 100}%` }}
-            />
-          </TooltipHint>
-        )}
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+      <div className="mt-1 flex flex-wrap gap-x-3 font-mono">
         {segments.map((s) => (
-          <span key={s.label} className="inline-flex items-center gap-1 t-small face-mono text-ink">
-            <span
-              className="inline-block size-[7px] rounded-[1px]"
-              style={{ backgroundColor: token(`viz-${s.viz}`) }}
-            />
+          <span key={s.label} className="inline-flex items-center gap-1">
+            <span className="inline-block size-2" style={{ backgroundColor: vizVar(s.viz) }} />
             <span className="text-ink-2">{s.label}</span> {s.count}
           </span>
         ))}

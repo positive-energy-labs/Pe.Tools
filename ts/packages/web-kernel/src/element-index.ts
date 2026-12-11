@@ -1,5 +1,15 @@
 import { createContext, useContext } from "react";
-import { elementKey, elementUniqueId, type SubjectKey } from "@pe/kit/lang/attention";
+import { decode, subjectCode, type UniqueId } from "@pe/agent-contracts";
+import type { SubjectKey } from "./attention.tsx";
+
+/** The attention key of a Revit element; refuses an integer-only ElementId. */
+export const elementKey = (uniqueId: string) =>
+  subjectCode({ keyKind: "UniqueId", key: uniqueId as UniqueId }) as SubjectKey;
+/** The UniqueId an element key names, or null for any other kind of key. */
+export const elementUniqueId = (key: SubjectKey) => {
+  const ref = decode(key);
+  return ref.ok && ref.value.keyKind === "UniqueId" ? ref.value.key : null;
+};
 
 /**
  * ElementId <-> UniqueId for the elements one pane shows (ADR 0035 rule 2). The attention bus

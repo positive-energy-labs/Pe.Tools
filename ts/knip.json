@@ -39,9 +39,6 @@
     "products/ducts/domain": {
       "entry": ["src/tests/*.typecheck.ts"]
     },
-    "packages/kit": {
-      "entry": ["tests/browser.mjs"]
-    },
     "packages/browser": {
       "entry": ["src/keeper.ts", "tests/fixtures/*.ts"]
     },

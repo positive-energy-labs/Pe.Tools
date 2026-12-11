@@ -943,7 +943,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const theme = new MutationObserver(applyLook);
   theme.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["class", "style", "data-theme"],
+    attributeFilter: ["style"],
   });
   const issueRay = new THREE.Raycaster();
   const disposeTree = (root: THREE.Object3D) =>

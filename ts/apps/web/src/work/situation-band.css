@@ -1,56 +1,60 @@
-/* THE SITUATION BAND (situation-band.tsx): one line, never a block. Context leads and gives way
-   first (it ellipsizes); the verbs keep their width. */
-[data-slot="situation-band"] {
-  display: flex;
-  /* The band owns its geometry: full width, natural height. `flex: 1 1 0` grew on the main axis,
-     so in a column parent (no global nav) it filled the page vertically. */
-  flex: 0 1 auto;
-  width: 100%;
-  min-width: 0;
+/* The situation band (situation-band.tsx) as a grid. The context gives way first; the verbs keep
+   their buttons plus a fixed outcome slot, the status a few characters and the tape its floor; the
+   rest is shared by fractions. Every floor is content-free past the buttons, so a landing outcome,
+   a busy glyph or a refusal moves no neighbour (S3: the flex verbs wrapper grew with its outcome and
+   wrapped the Timeline). */
+.pe-band {
+  container-type: inline-size;
+}
+.pe-band-row {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(min-content, 1.5fr) minmax(6ch, 1fr) minmax(
+      18rem,
+      4fr
+    );
   align-items: center;
-  gap: 0.5rem;
-  min-height: var(--control-h);
+  gap: var(--spacing-gutter);
+  min-block-size: var(--spacing-row);
   white-space: nowrap;
 }
-[data-slot="situation-context"],
-[data-slot="situation-alerts"],
-[data-slot="situation-verbs"],
-[data-slot="situation-overflow"] {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+/* One row (ADR 0027 rule 3): an outcome's closed "why" sits beside its cut text, never under it. */
+.pe-band-row output {
+  flex-wrap: nowrap;
 }
-[data-slot="situation-context"] {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--pe-ink-2);
+/* The primary verb's outcome slot: a fixed width whatever it says (a longer one is cut and hinted). */
+.pe-band-row > :nth-child(2) > output {
+  contain: inline-size;
+  min-inline-size: 8ch;
 }
-[data-slot="situation-subject"] {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* A narrow band (the tool beside an open dock) gives the Timeline, tape or steps, its own row; the
+   first row keeps its height when the status empties. */
+@container (width < 44rem) {
+  .pe-band-row {
+    grid-template-columns: minmax(0, auto) minmax(min-content, 1.5fr) minmax(6ch, 1fr);
+    grid-template-rows: var(--spacing-row);
+  }
+  .pe-band-row > :nth-child(4) {
+    grid-column: 1 / -1;
+  }
 }
-[data-slot="situation-alerts"]:empty {
-  display: none;
+.pe-band [data-revision] {
+  min-inline-size: 5ch;
+  font-variant-numeric: tabular-nums;
 }
-[data-slot="situation-verbs"] {
+/* Undo and redo, then their two outcome slots stacked in one reserved box of the row's height. */
+.pe-steps {
+  display: grid;
   flex: none;
-  margin-inline-start: auto;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-rows: 12px 12px;
+  grid-auto-flow: dense;
+  align-items: center;
+  inline-size: 9rem;
+  line-height: 12px;
 }
-[data-slot="situation-overflow"] {
-  flex-direction: column;
-  align-items: stretch;
-  padding: 0.25rem;
+.pe-steps > button {
+  grid-row: span 2;
 }
-/* Overflowed verbs read as menu rows: one width, left-aligned words. */
-[data-slot="situation-overflow"] > * {
-  display: flex;
-  width: 100%;
-  justify-content: flex-start;
-}
-/* A grouped verb stretches its control through the parent layout; Button still owns its paint. */
-[data-slot="situation-overflow"] > [role="group"] {
-  flex-direction: column;
-  align-items: stretch;
+.pe-steps > output {
+  grid-column: 3;
 }

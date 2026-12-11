@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import type { SubjectKey } from "@pe/kit/lang/attention";
+import type { SubjectKey } from "@pe/web-kernel/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { damageColors } from "@pe/web-kernel/scene/damage";
 import { BLACK, LOOK, markAlpha, sceneLineMaterial, WHITE } from "@pe/web-kernel/scene/grounds";

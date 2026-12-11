@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { RefObject } from "react";
 import type { Finding, Mark, Vec3 } from "@pe/agent-contracts/slots";
-import type { SubjectKey } from "@pe/kit/lang/attention";
+import type { SubjectKey } from "@pe/web-kernel/attention";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines, markVolume } from "@pe/web-kernel/scene/marks";
 import type { LayerOption, PictureContent } from "@pe/web-kernel/scene/picture/content";

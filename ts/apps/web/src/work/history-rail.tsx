@@ -1,10 +1,9 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { Button } from "@pe/kit/lang/button";
-import { FactChip } from "@pe/kit/lang/chip";
-import { ListView, listOf, useList } from "@pe/kit/lang/list";
+import { List, useCollection } from "@pe/ui/list";
+import { Button, Chip, Empty } from "@pe/ui/write";
 import { useAddressVisit, type Visit } from "#/route/url";
 import {
   HistoryUnavailableError,
@@ -99,9 +98,6 @@ export function RecordedPoints({
   const reading = loaded?.document === document ? loaded : null;
   const captureOff = reading?.state === "ready" && !reading.observation.capturing;
   const captureProblem = captureFailure?.document === document ? captureFailure.error : undefined;
-  const problem =
-    captureProblem ??
-    (reading?.state === "failed" ? reading.message : reading?.observation.problem);
   useEffect(() => {
     if (!document || isHistoryDisabled()) return;
     const deliveries = createBasisRatchet<HistoryList, string>();
@@ -162,76 +158,101 @@ export function RecordedPoints({
     search.delete("compare");
     address.view(search, visit);
   };
-  const rows = listOf(reading ?? { state: "absent" }, (value) =>
-    value.points.flatMap((point) => {
-      const poses = point.history.poses.filter((p) => p.route === route);
-      const label =
-        point.reason.kind === "afterWrite"
-          ? "After write"
-          : point.reason.kind === "synced"
-            ? "Synced"
-            : "Captured";
-      return (poses.length ? poses : [undefined]).map((pose) => ({
-        point,
-        pose,
-        refusal: pose
-          ? value.unavailable.find(
-              (item) => item.point === point.id && item.instance === pose.instance,
-            )?.reason
-          : "This route was never published at this point",
-        label,
-        id: `${point.id}:${pose?.instance ?? "unavailable"}`,
-      }));
-    }),
+  const points = lastHistoryList(reading);
+  const rows = useMemo(
+    () =>
+      (points?.points ?? []).flatMap((point) => {
+        const poses = point.history.poses.filter((p) => p.route === route);
+        const label = { afterWrite: "After write", synced: "Synced", captured: "Captured" }[
+          point.reason.kind
+        ];
+        return (poses.length ? poses : [undefined]).map((pose) => ({
+          key: `${point.id}:${pose?.instance ?? "unavailable"}`,
+          item: {
+            label,
+            at: new Date(point.at).toLocaleString(),
+            href: pose && pointHref(point, pose.instance),
+            refusal: pose
+              ? points!.unavailable.find(
+                  (item) => item.point === point.id && item.instance === pose.instance,
+                )?.reason
+              : "This route was never published at this point",
+          },
+        }));
+      }),
+    [points, route],
   );
-  const list = useList({
-    ...rows,
-    status: document ? rows.status : "ready",
-    failure: captureProblem ?? rows.failure,
-    keyOf: (item) => item.id,
-    search: (item) => ({ text: [item.label] }),
-    select: "none",
+  // Choosing a point opens it in place; the point on screen is the selected row.
+  const open = (href: string) => {
+    const visit = visitAtPress();
+    address.view(new URLSearchParams(href.split("?")[1]), visit);
+  };
+  const list = useCollection({
+    nodes: rows,
+    text: (item) => item.label,
+    selection: "one",
+    selected: new Set(
+      rows.filter((row) => row.key.startsWith(`${snapshot?.point.id}:`)).map((row) => row.key),
+    ),
+    refused: (item) => (item.refusal ? `Unavailable: ${item.refusal}` : null),
+    onPick: (key) => {
+      const href = rows.find((row) => row.key === key)?.item.href;
+      if (href) open(href);
+    },
   });
   if (isHistoryDisabled()) return null;
+  const said =
+    captureProblem ??
+    (reading?.state === "failed" ? reading.message : reading?.observation.problem);
   return (
-    <div>
-      {captureOff && (
-        <div className="mb-1">
-          <FactChip title="History recording is off in this version; points you already have still open">
-            Capture off
-          </FactChip>
-        </div>
-      )}
-      <ListView
-        list={list}
-        aria-label="Recorded points"
-        maxHeight="min(24rem, 60vh)"
-        row={(item) => ({
-          label: (
-            <a
-              data-point={item.id}
-              href={
-                item.pose && !item.refusal ? pointHref(item.point, item.pose.instance) : undefined
-              }
-              aria-disabled={!!item.refusal}
+    <div className="grid w-80 gap-1">
+      {captureOff && <Chip>Capture off</Chip>}
+      <div className="h-48">
+        <List
+          of={list}
+          label="Recorded points"
+          empty={
+            <Empty
+              story="scope"
+              exit={captureOff ? "Points you already have still open" : "Capture a point"}
             >
-              {item.label}
-            </a>
-          ),
-          meta: new Date(item.point.at).toLocaleString(),
-          sub: item.refusal ? `Unavailable: ${item.refusal}` : undefined,
-        })}
-        empty={
-          captureOff
-            ? {
-                message: "History recording is off in this version",
-                exit: "Points you already have still open",
-              }
-            : { message: "No recorded points", exit: "Capture a point" }
-        }
-      />
+              {captureOff
+                ? "History recording is off in this version"
+                : document && !reading
+                  ? "Reading recorded points"
+                  : "No recorded points"}
+            </Empty>
+          }
+          row={(item) => ({
+            title:
+              item.href && !item.refusal ? (
+                <a
+                  href={item.href}
+                  onClick={(event) => {
+                    if (
+                      event.button !== 0 ||
+                      event.altKey ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      event.shiftKey
+                    )
+                      return;
+                    event.preventDefault();
+                    open(item.href!);
+                  }}
+                >
+                  {item.label}
+                </a>
+              ) : (
+                item.label
+              ),
+            meta: item.at,
+            sub: item.refusal && `Unavailable: ${item.refusal}`,
+          })}
+        />
+      </div>
       {snapshot ? (
-        <>
+        <div className="flex flex-wrap items-center gap-1">
           <span data-tone="caution">
             {compare ? "Now · comparing to" : "Recorded"}{" "}
             {new Date(snapshot.point.at).toLocaleString()}
@@ -240,38 +261,40 @@ export function RecordedPoints({
             kind="quiet"
             label="Compare to now"
             pressed={compare}
-            onClick={() => {
+            onPress={() => {
               const visit = visitAtPress();
               const search = address.read();
               if (compare) search.delete("compare");
               else search.set("compare", "now");
               address.view(search, visit);
             }}
-          >
-            Compare to now
-          </Button>
+          />
           {onRestore && (
-            <Button kind="quiet" label="Restore recorded Work" onPress={() => onRestore(snapshot)}>
+            <Button
+              kind="quiet"
+              label="Restore recorded Work"
+              onPress={() => void onRestore(snapshot)}
+            >
               Restore
             </Button>
           )}
-          <Button kind="quiet" label="Return to live" onClick={live}>
+          <Button kind="quiet" label="Return to live" onPress={live}>
             Live
           </Button>
-        </>
+        </div>
       ) : !captureOff ? (
         <Button
           kind="quiet"
           label="Capture point"
           refusal={document ? null : "Choose a document"}
-          onClick={() => void capture()}
+          onPress={() => void capture()}
         >
           Capture
         </Button>
       ) : null}
-      {problem && rows.status !== "failed" && (
+      {said && (
         <span role="status" data-tone="caution">
-          {problem}
+          {said}
         </span>
       )}
     </div>
