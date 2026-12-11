@@ -11,6 +11,7 @@
     "./airflow": "./src/airflow.ts",
     "./annotations": "./src/annotations.tsx",
     "./assumptions": "./src/assumptions.tsx",
+    "./attention": "./src/attention.ts",
     "./calc/input-history.neutral": "./src/calc/input-history.neutral.ts",
     "./calc/kind-meaning": "./src/calc/kind-meaning.ts",
     "./calc/model": "./src/calc/model.ts",

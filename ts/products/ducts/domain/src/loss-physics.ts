@@ -26,6 +26,9 @@ export const rectSection = (wIn: number, hIn: number): Section => ({
   dhIn: (2 * wIn * hIn) / (wIn + hIn),
 });
 
+const isPositive = (n: number | null | undefined): n is number =>
+  typeof n === "number" && Number.isFinite(n) && n > 0;
+
 /** The section of a connector or segment; null where Pe cannot state one (oval, other, no size). */
 export function sectionOf(
   shape: string,
@@ -33,8 +36,9 @@ export function sectionOf(
   widthIn?: number | null,
   heightIn?: number | null,
 ): Section | null {
-  if (shape === "round" && diameterIn) return roundSection(diameterIn);
-  if (shape === "rectangular" && widthIn && heightIn) return rectSection(widthIn, heightIn);
+  if (shape === "round" && isPositive(diameterIn)) return roundSection(diameterIn);
+  if (shape === "rectangular" && isPositive(widthIn) && isPositive(heightIn))
+    return rectSection(widthIn, heightIn);
   return null;
 }
 

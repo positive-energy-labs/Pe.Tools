@@ -180,7 +180,7 @@ The falsifier builds one fan port (`UniqueId:<fan>#port:1`) seen through two lin
 
 - `poseFields`: `ts/apps/web/src/route/defaults.ts:60-82`; its callers `ts/apps/web/src/fans/route.ts:31-39` and `ts/apps/web/src/ducts/route.ts:35-43`.
 - `ductsPictureFields` on fans: `ts/apps/web/src/fans/route.ts:26` (`const shared = ductsPictureFields`); the definition `ts/packages/agent-contracts/src/routes/picture.ts:86-91` and its barrel export `ts/packages/agent-contracts/src/index.ts:35`.
-- Route-authored SceneRequests: `ts/apps/web/src/ducts/sheet/picture.tsx:388` (`sceneRequest(...)`) over `ts/apps/web/src/scene/host.ts:6`; the type `ts/apps/web/src/scene/scene-controller.ts:7`. The slot builds the request from the scope.
+- Route-authored SceneRequests: `ts/apps/web/src/ducts/sheet/picture.tsx:388` (`sceneRequest(...)`) over `ts/apps/web/src/scene/host.ts:6`; the type (now private in `ts/apps/web/src/scene/scene3d.tsx`). The slot builds the request from the scope.
 - Halo and context aliases: the `halo`/`context` layer keys `ts/packages/agent-contracts/src/routes/picture.ts:77-78` and `contextStyle` `:44`; the `contextOn` alias `ts/apps/web/src/ducts/sheet/picture.tsx:177`.
 - Selection-string bridges: `ts/apps/web/src/fans/bindings.ts:6` (`attentionSubjects` over `ductElements`), `ts/apps/web/src/ducts/cell-focus.ts:42`, `ts/apps/web/src/ducts/selection.ts:18-19`, and the kit's `elementKey`/`elementUniqueId` `ts/packages/kit/src/components/lang/attention.tsx:39-45`.
 - The borrowed picture body: `ts/apps/web/src/fans/route.ts:108` draws `ts/apps/web/src/ducts/sheet/mount.tsx:359` (`PictureBody`); ducts draws its own at `ts/apps/web/src/ducts/route.ts:133`.

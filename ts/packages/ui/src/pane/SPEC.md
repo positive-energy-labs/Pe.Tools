@@ -1,7 +1,7 @@
 # pane — SPEC
 
 Clean-room contract for `@pe/ui/pane` (ADR 0069). Written without reading the retired kit. Inputs: `docs/design/SURFACE-PHILOSOPHY.md` (cited `SP:<rule>`), `house`, `docs/features/design-system/LEDGER.md` (cited `L:<line>`), the consumer census, the precedent sheet, Modern Web Guidance (`css-layout`, `size-aware-styling`, `responsive-design`). Tags: **[R]** verified from a ruling, **[I]** inferred by this writer.
-Consumer files opened to understand behavior, by name: `apps/web/src/scene/stage-controller.ts` (what `PANE_OBSTACLES` feeds), `scene/picture/model.tsx` (what `PaneOverlay` holds), `route/plain-route.tsx`, `routes/duct-systems.tsx` (split nesting and sizes), `ops/views/detail/sheets.tsx`, `design-system/mount.tsx` (Section, Provenance, ArtifactFrame use).
+Consumer files opened to understand behavior, by name: `apps/web/src/scene/stage-controller.ts` (what `PANE_OBSTACLES` feeds), `scene/picture/picture.tsx` (what `PaneOverlay` holds), `route/plain-route.tsx`, `routes/duct-systems.tsx` (split nesting and sizes), `ops/views/detail/sheets.tsx`, `design-system/mount.tsx` (Section, Provenance, ArtifactFrame use).
 
 ## Purpose
 

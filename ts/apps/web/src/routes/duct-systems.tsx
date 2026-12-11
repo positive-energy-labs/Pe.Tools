@@ -4,6 +4,8 @@ import type { Many, SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { DUCTS_DETAIL_LIMIT } from "@pe/duct-systems-contract/ducts-read";
 import { ductSystemsWork } from "@pe/duct-systems-contract/product";
+import { useDuctAttention } from "@pe/ducts-web/attention";
+import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { presentFan, presentHeal, presentLosses } from "@pe/ducts-web/reviews";
 import {
   network as networkRead,
@@ -27,13 +29,12 @@ import { ReviewedCommandButton } from "#/work/command-button";
 import { RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import {
-  HvacPaneScope,
-  HvacRouteBoundary,
+  PaneScope,
+  RouteWorkBoundary,
   parseListSearch,
-  useDuctAttention,
-  useHvacRoute,
-  type HvacRouteNav,
-} from "#/work/hvac-route";
+  useRouteWork,
+  type RouteWorkNav,
+} from "#/work/route-work";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
 import { useSubjectParam } from "#/work/subject-param";
@@ -62,13 +63,13 @@ export const Route = createFileRoute("/duct-systems")({
 
 export function DuctSystemsRoute() {
   return (
-    <HvacRouteBoundary path="/duct-systems">
+    <RouteWorkBoundary path="/duct-systems">
       {(nav) => <DuctSystemsScreen nav={nav} />}
-    </HvacRouteBoundary>
+    </RouteWorkBoundary>
   );
 }
 
-function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
+function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
   const {
     params,
     search,
@@ -81,12 +82,13 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
     recorded,
   } = nav;
   const systemSubject = useSubjectParam("system", params, setParams, { max: DUCTS_DETAIL_LIMIT });
-  const hvac = useHvacRoute({
+  const hvac = useRouteWork({
     route: "duct-systems",
     peerRoute: "fans",
     schema: ductSystemsWork.schema,
     restoreLabel: "Restore recorded Ducts Work",
     nav,
+    describeEdit: (history) => describeInputHistory(history as never),
   });
 
   const fanParam = params.get("fan") ?? "";
@@ -234,14 +236,14 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                 scroll="clip"
                 busy={roster.loading}
               >
-                <HvacPaneScope
+                <PaneScope
                   route="duct-systems"
                   documentKey={documentKey}
                   value={roster.reading}
                   attention={attention}
                 >
                   <SystemsPane pane={pane} roster={roster.reading} systemSearch={systemSearch} />
-                </HvacPaneScope>
+                </PaneScope>
               </Pane>
             }
             end={
@@ -259,14 +261,14 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                       scroll="clip"
                       busy={pricing.loading}
                     >
-                      <HvacPaneScope
+                      <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
                         value={pricing.reading}
                         attention={attention}
                       >
                         <TreePane pane={pane} treeSearch={treeSearch} />
-                      </HvacPaneScope>
+                      </PaneScope>
                     </Pane>
                   ) : (
                     <Pane
@@ -276,14 +278,14 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                       scroll="auto"
                       busy={pricing.loading}
                     >
-                      <HvacPaneScope
+                      <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
                         value={pricing.reading}
                         attention={attention}
                       >
                         <AllRulesBody pane={pane} />
-                      </HvacPaneScope>
+                      </PaneScope>
                     </Pane>
                   )
                 }
@@ -295,7 +297,7 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                     scroll="auto"
                     busy={pricing.loading}
                   >
-                    <HvacPaneScope
+                    <PaneScope
                       route="duct-systems"
                       documentKey={documentKey}
                       value={pricing.reading}
@@ -311,7 +313,7 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                         readOnly={hvac.readOnly}
                         onWorkOutcome={hvac.onWorkOutcome}
                       />
-                    </HvacPaneScope>
+                    </PaneScope>
                   </Pane>
                 }
               />
@@ -339,7 +341,7 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                     body="flush"
                     scroll="clip"
                   >
-                    <HvacPaneScope
+                    <PaneScope
                       route="duct-systems"
                       documentKey={documentKey}
                       value={pricing.reading}
@@ -363,7 +365,7 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                           )}
                         />
                       </Suspense>
-                    </HvacPaneScope>
+                    </PaneScope>
                   </Pane>
                 }
                 end={
@@ -375,14 +377,14 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                       scroll="auto"
                       busy={pricing.loading}
                     >
-                      <HvacPaneScope
+                      <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
                         value={pricing.reading}
                         attention={attention}
                       >
                         <RulesBody pane={pane} />
-                      </HvacPaneScope>
+                      </PaneScope>
                     </Pane>
                   ) : (
                     <Pane
@@ -392,14 +394,14 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                       scroll="auto"
                       busy={pricing.loading}
                     >
-                      <HvacPaneScope
+                      <PaneScope
                         route="duct-systems"
                         documentKey={documentKey}
                         value={pricing.reading}
                         attention={attention}
                       >
                         <AllRulesBody pane={pane} />
-                      </HvacPaneScope>
+                      </PaneScope>
                     </Pane>
                   )
                 }
@@ -413,14 +415,14 @@ function DuctSystemsScreen({ nav }: { nav: HvacRouteNav }) {
                 scroll="clip"
                 busy={pricing.loading}
               >
-                <HvacPaneScope
+                <PaneScope
                   route="duct-systems"
                   documentKey={documentKey}
                   value={pricing.reading}
                   attention={attention}
                 >
                   <InboxBody pane={pane} rulingSearch={rulingSearch} />
-                </HvacPaneScope>
+                </PaneScope>
               </Pane>
             }
           />

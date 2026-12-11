@@ -91,7 +91,7 @@ Extreme: an overlay opens on the side away from what you look at, its nearest ro
 
 **I6. Bind short words to marks; send explanation to the tutorial.**
 "its an incomprehensible wall of text with not clear relation to anything. and it takes so much space." (2026-10-23, on the eq ft legend). "prose like this should live in tutorial." (2026-10-21). "i want to feel and use the ux" (2026-10-21)
-Explains: legends are keys of mark plus word; the why lives in [Pea's ducts skill text](../../ts/packages/agent-contracts/src/ducts-sheet.ts).
+Explains: legends are keys of mark plus word; the why lives in Pea's ducts skill text and tutorial.
 Extreme: the working surface carries no sentences. Each word sits next to the mark it names, and the why is one keypress away.
 
 ### Layout and ground
@@ -237,7 +237,7 @@ The long rationale is in git history.
 
 ### 7 · Route anatomy
 
-- Each screen is a plain TanStack file route (`ts/apps/web/src/routes/`) reading typed host state via `useReading()` / `useHostRead()` and staging shared Human+Pea edits via `useWork()` over `/feed?after=<seq>` (ADR 0067; the legacy `RouteGraph` kernel in `apps/web/src/shell/` is retired). Route metadata and teaching descriptions live in `ts/packages/agent-contracts/src/route-manifest.ts` and `ts/apps/web/src/route/`.
+- Each screen is a plain TanStack file route (`ts/apps/web/src/routes/`) reading typed host state via `useReading()` / `useHostRead()` and staging shared Human+Pea edits via `useWork()` over `/feed?after=<seq>` (ADR 0067; the legacy `RouteGraph` kernel in `apps/web/src/shell/` is retired). Route metadata and teaching descriptions live in `ts/packages/host-contracts/src/agent/route-manifest.ts` and `ts/apps/web/src/route/`.
 - Routes call the host only through the shared host door (`ts/scripts/oxlint-boundaries.js` enforces the boundary; `design-guard.test.ts` enforces CSS class ownership and token hard zeros). Descendants render typed state and return typed verbs.
 
 The owner ruled on 2026-10-26 that “opinionated primitives that force a certain pattern for composing uis also forces consistency onto our interfaces”. Prefer shared primitives that enforce how a surface composes. “Breaking compile is not a concern either. a better deeper integration is much higher priority”.
