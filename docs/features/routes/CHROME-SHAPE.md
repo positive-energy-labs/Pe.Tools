@@ -26,7 +26,7 @@ export interface ConsentSweepProps { windows: readonly ConsentWindow[]; onReject
 export function ConsentSweep(props: ConsentSweepProps): ReactNode   // stub: throws "kernel gap"
 ```
 
-**Notice feed**, `ts/packages/agent-contracts/src/notice-feed.ts` (exported from the barrel):
+**Notice feed**, `ts/packages/host-contracts/src/agent/notice-feed.ts` (exported from the barrel):
 
 ```ts
 export const NOTICE_GROUPS = ["waits", "working", "interrupted", "failed", "unread"] as const;
@@ -52,7 +52,7 @@ Contract: the pane head is the kernel's, derived from the declaration and the fi
 Deletes, `path:line` at `4fb8159a`:
 - `apps/web/src/shell/history-rail.tsx:32` `HistoryRail` and its render at `apps/web/src/shell/typed-shell.tsx:103` and import at `:19`. `HistoryBoundary` stays (it resolves the recorded point, not chrome). Its capture and live verbs move into the Timeline popover (`shell/situation-band.tsx` `TimelineHead`), which already is the recorded-history door.
 - Per-pane Refresh: `apps/web/src/shell/typed-shell.tsx:134`, the `Button` minted into every pane's `actions`. An explicit-demand read (`read.demand === "explicit"`) keeps its Read as a Situation verb in the topbar; nothing else re-reads from chrome.
-- The `frame` knobs: `packages/agent-contracts/src/route-kernel-data.ts:135-142` (`frame: { picture, scroll, flush, header: false }`), `@pe/ui` pane layout pass-throughs (formerly `graph-layout.tsx` / `teaching-layout.tsx` in retired `@pe/kit`), `apps/web/src/workbench/route-panes.tsx:117` and `:124` (`frame: { header: false, flush: true, scroll: "clip" }`), `apps/web/src/chat/chat-drawing.tsx:256` and `apps/web/src/chat/thread-palette.tsx:1028` (`scroll="clip"` on route-drawn `Pane`s). `scene/picture/picture.tsx:74` keeps `scroll="clip" flush` because the picture is a kernel module (the picture slot), not a route; it becomes a `fillBody` when slice 8 lands.
+- The `frame` knobs: retired `route-kernel-data.ts` (deleted under ADR 0067 Contract 3; formerly `frame: { picture, scroll, flush, header: false }`), `@pe/ui` pane layout pass-throughs (formerly `graph-layout.tsx` / `teaching-layout.tsx` in retired `@pe/kit`), `apps/web/src/workbench/route-panes.tsx:117` and `:124` (`frame: { header: false, flush: true, scroll: "clip" }`), `apps/web/src/chat/chat-drawing.tsx:256` and `apps/web/src/chat/thread-palette.tsx:1028` (`scroll="clip"` on route-drawn `Pane`s). `scene/picture/picture.tsx:74` keeps `scroll="clip" flush` because the picture is a kernel module (the picture slot), not a route; it becomes a `fillBody` when slice 8 lands.
 - `Pane` and `GraphLayoutView` exports to routes, the guard's red list: `chat/chat-drawing.tsx:40,53,54`, `chat/composer.tsx:14`, `chat/thread-palette.tsx:45`, `rooms/inbox.tsx:15`, `rooms/mount.tsx:20`, `rooms/plan.tsx:20`. `@pe/ui/pane` (`ts/packages/ui/src/pane/`) now owns `Pane`; the guard holds the route line.
 - `chat/route.ts`: the one `main` pane and `paneLayout("main")` become two panes `threads` (`body: "scroll"`) and `chat` (`body: "scroll"`) on `chatLayout` (the split already declared at `chat/route.ts:13-25`), and `chat-drawing.tsx` stops nesting its own `GraphLayoutView`. `fields.mode` (`threads | world`) and the world inspector die with it (the triage diff, kept).
 

@@ -192,12 +192,43 @@ describe("grid-core reducer & TSV codec", () => {
 
   it("clamps coordinates and computes afterCommit destinations", () => {
     expect(clampCell({ row: -3, col: 99 }, size)).toEqual({ row: 0, col: 11 });
+    expect(clampCell({ row: 999, col: -2 }, size)).toEqual({ row: 349, col: 0 });
+    expect(clampCell({ row: size.rows, col: size.cols }, size)).toEqual({ row: 349, col: 11 });
     expect(afterCommit({ row: 5, col: 2 }, "Enter", false, size)).toEqual({ row: 6, col: 2 });
     expect(afterCommit({ row: 5, col: 2 }, "Enter", true, size)).toEqual({ row: 4, col: 2 });
     expect(afterCommit({ row: 5, col: 2 }, "Tab", false, size)).toEqual({ row: 5, col: 3 });
     expect(afterCommit({ row: 5, col: 2 }, "Tab", true, size)).toEqual({ row: 5, col: 1 });
     expect(isPrintableKey({ key: "a", ctrlKey: false, metaKey: false, altKey: false })).toBe(true);
     expect(isPrintableKey({ key: "c", ctrlKey: true, metaKey: false, altKey: false })).toBe(false);
+  });
+
+  it("clamps End, PageDown, and Shift+ArrowDown/Shift+ArrowRight at the last row and column", () => {
+    const lastRow = size.rows - 1;
+    const lastCol = size.cols - 1;
+
+    // End moves to the last column of the current row and stays clamped there.
+    let s = reduceGrid(initialGridState, { type: "focus", cell: { row: lastRow - 2, col: 2 } });
+    s = reduceGrid(s, { type: "key", key: "End", shift: false, ctrl: false, size });
+    expect(s.active).toEqual({ row: lastRow - 2, col: lastCol });
+
+    // PageDown near the bottom clamps on size.rows - 1 rather than overflowing to size.rows.
+    s = reduceGrid(s, { type: "key", key: "PageDown", shift: false, ctrl: false, size });
+    expect(s.active).toEqual({ row: lastRow, col: lastCol });
+    expect(reduceGrid(s, { type: "key", key: "PageDown", shift: false, ctrl: false, size })).toBe(
+      s,
+    );
+
+    // End at the bottom-right corner remains on (lastRow, lastCol).
+    expect(reduceGrid(s, { type: "key", key: "End", shift: false, ctrl: false, size })).toBe(s);
+
+    // Shift+ArrowDown and Shift+ArrowRight at the bottom-right corner stay clamped on (lastRow, lastCol).
+    s = reduceGrid(s, { type: "key", key: "ArrowDown", shift: true, ctrl: false, size });
+    expect(s.extent).toEqual({ row: lastRow, col: lastCol });
+    expect(boundsOf(s)).toEqual({ top: lastRow, left: lastCol, bottom: lastRow, right: lastCol });
+
+    s = reduceGrid(s, { type: "key", key: "ArrowRight", shift: true, ctrl: false, size });
+    expect(s.extent).toEqual({ row: lastRow, col: lastCol });
+    expect(boundsOf(s)).toEqual({ top: lastRow, left: lastCol, bottom: lastRow, right: lastCol });
   });
 
   it("round-trips TSV with tabs, quotes, embedded newlines, and CRLF", () => {

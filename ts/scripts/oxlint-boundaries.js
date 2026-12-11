@@ -277,6 +277,7 @@ const importBoundariesRule = {
     const inSharedPkg = pkgName && pkgName !== "mcps";
     const inProducts = file.startsWith("products/");
     const inHostSrc = file.startsWith("apps/host/src/");
+    const uiSdkBindings = new Set();
 
     const visitors = visitModuleSpecifiers(({ node, spec, kind, typeOnly }) => {
       // 2. No @tanstack/react-query anywhere in ts/
@@ -302,6 +303,36 @@ const importBoundariesRule = {
             node,
             `"${spec}" is private to @pe/ui; import tactile controls from @pe/ui/tactile instead.`,
           );
+        }
+        if (spec === "@ui-sdk/core/history" || spec === "@ui-sdk/react/history") {
+          report(node, `"${spec}" is forbidden; Host Work owns undo/redo across the repo.`);
+        }
+        if (kind === "dynamic" || kind === "require") {
+          report(
+            node,
+            `Dynamic/require import of "${spec}" is forbidden; use static named imports inside @pe/ui.`,
+          );
+        }
+        if (kind === "export" && node.type === "ExportAllDeclaration") {
+          report(
+            node,
+            `Re-exporting all of "${spec}" is forbidden; use explicit named exports (createHistory is banned).`,
+          );
+        }
+        if (kind === "import" && node.specifiers?.length) {
+          for (const s of node.specifiers) {
+            if (s.type === "ImportNamespaceSpecifier" || s.type === "ImportDefaultSpecifier") {
+              if (s.local?.name) uiSdkBindings.add(s.local.name);
+              if (spec === "@ui-sdk/core" || spec.startsWith("@ui-sdk/core/")) {
+                report(
+                  node,
+                  `Namespace/default import of "${spec}" is forbidden; use named imports only (createHistory is banned).`,
+                );
+              }
+            } else if (s.type === "ImportSpecifier" && s.local?.name) {
+              uiSdkBindings.add(s.local.name);
+            }
+          }
         }
         const importsCreateHistory =
           (kind === "import" || kind === "export") &&
@@ -453,6 +484,22 @@ const importBoundariesRule = {
       }
 
       // 12. Neutral modules: explicit extensions + no React/styles/host runtime
+      visitors.MemberExpression = (node) => {
+        if (uiSdkBindings.size === 0) return;
+        if (node.object?.type !== "Identifier" || !uiSdkBindings.has(node.object.name)) return;
+        const propName = !node.computed
+          ? node.property?.type === "Identifier"
+            ? node.property.name
+            : undefined
+          : literalString(node.property);
+        if (propName === "createHistory") {
+          report(
+            node,
+            "createHistory from @ui-sdk/* is forbidden; Host Work owns undo/redo across the repo.",
+          );
+        }
+      };
+
       if (neutral) {
         if (spec.startsWith(".") && !extname(spec)) {
           report(
@@ -472,6 +519,22 @@ const importBoundariesRule = {
         }
       }
     });
+
+    visitors.MemberExpression = (node) => {
+      if (uiSdkBindings.size === 0) return;
+      if (node.object?.type !== "Identifier" || !uiSdkBindings.has(node.object.name)) return;
+      const propName = !node.computed
+        ? node.property?.type === "Identifier"
+          ? node.property.name
+          : undefined
+        : literalString(node.property);
+      if (propName === "createHistory") {
+        report(
+          node,
+          "createHistory from @ui-sdk/* is forbidden; Host Work owns undo/redo across the repo.",
+        );
+      }
+    };
 
     if (neutral) {
       visitors.JSXElement = (node) => report(node, "Neutral module cannot contain JSX.");
