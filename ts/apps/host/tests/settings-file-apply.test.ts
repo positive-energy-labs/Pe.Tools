@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
@@ -79,8 +79,24 @@ test("Settings file Work: adopt, drift refusal, Apply with home_write and retire
       if (!staged.ok) throw Error(JSON.stringify(staged));
     };
 
-    // Adopt: the Work records the file's exact bytes and hash as its basis.
+    // A pinned adopt refuses bytes other than the ones the caller was shown. Null pins an absent
+    // file: it adopts while the file is absent and refuses once one exists.
+    const changed = "The settings file changed; read it and adopt the current bytes";
     const original = readFileSync(path, "utf8");
+    expect(errorOf(await invoke("settings.adopt", { sha256: sha256Hex("other") }))).toContain(
+      changed,
+    );
+    expect(errorOf(await invoke("settings.adopt", { sha256: null }))).toContain(changed);
+    rmSync(path);
+    expect(errorOf(await invoke("settings.adopt", { sha256: sha256Hex(original) }))).toContain(
+      changed,
+    );
+    const absent = await invoke("settings.adopt", { sha256: null });
+    expect(absent.state, errorOf(absent) ?? "").toBe("succeeded");
+    expect((await view()).doc.basis).toMatchObject({ rawContent: "{}", sha256: null });
+    writeFileSync(path, original);
+
+    // Adopt: the Work records the file's exact bytes and hash as its basis.
     expect((await invoke("settings.adopt")).state).toBe("succeeded");
     expect((await view()).doc.basis).toEqual({
       file: { home: "firm", path: "Settings/ducts.json" },

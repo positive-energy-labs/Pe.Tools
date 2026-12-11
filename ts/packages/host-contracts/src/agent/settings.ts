@@ -147,7 +147,11 @@ export const settingsFileActions = {
     needs: "nothing",
     effect: "command",
     dirties: [],
-    input: z.object({ sha256: z.string().optional(), replaceEdits: z.boolean().default(false) }),
+    // `sha256` pins the adoption to the bytes the caller was shown; null pins an absent file.
+    input: z.object({
+      sha256: z.string().nullable().optional(),
+      replaceEdits: z.boolean().default(false),
+    }),
   },
   "settings.apply": {
     catalogEffect: "SessionWrite",
