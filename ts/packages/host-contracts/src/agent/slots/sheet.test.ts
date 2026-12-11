@@ -197,3 +197,97 @@ test("stateCells is pure: same inputs, same cells", () => {
   expect(stateCells(s, input)).toEqual(stateCells(s, input));
   expect(input.work.flow.A.edit.value).toBe(1);
 });
+
+test("a held edit without a valid author is not pending, and a missing stamp is null", () => {
+  const cells = stateCells(slot({ flow: parameter }), {
+    rows: ["anon", "stranger", "unstamped"],
+    work: {
+      flow: {
+        anon: { edit: { value: 5 } },
+        stranger: { edit: { value: 6, by: "robot", at } },
+        unstamped: { edit: { value: 7, by: "pea" } },
+      },
+    },
+    read: {
+      layers: { anon: { value: 1 }, stranger: { value: 2 }, unstamped: { value: 3 } },
+    } satisfies Read,
+  });
+  expect(one(cells, "anon")).toMatchObject({ value: 1, pending: null, source: "model" });
+  expect(one(cells, "stranger")).toMatchObject({ value: 2, pending: null, source: "model" });
+  expect(one(cells, "unstamped")).toMatchObject({
+    value: 7,
+    pending: { by: "pea", value: 7, at: null },
+    source: "pea",
+  });
+  // A Work document that is not an object at some address holds no edit.
+  const scalar = stateCells(slot({ flow: parameter }), { rows: ["A"], work: { flow: 4 } });
+  expect(one(scalar, "A")).toMatchObject({ pending: null });
+});
+
+test("staged-differs is structural, unknown on a valueless layer, and unread tiers do not claim drift", () => {
+  const cells = stateCells(slot({ flow: parameter }), {
+    rows: ["reordered", "refused", "nullModel"],
+    work: {
+      flow: {
+        reordered: staged({ a: 1, b: { c: 2, d: 3 } }, "human"),
+        refused: staged(5, "pea"),
+        nullModel: staged({}, "pea"),
+      },
+    },
+    read: {
+      layers: {
+        reordered: { value: { b: { d: 3, c: 2 }, a: 1 } },
+        refused: { value: undefined, refusal: "no flow parameter" },
+        nullModel: { value: null },
+      },
+    } satisfies Read,
+  });
+  expect(one(cells, "reordered").drift.stagedDiffersFromModel).toBe(false);
+  expect(one(cells, "refused").drift.stagedDiffersFromModel).toBe("unknown");
+  // An empty object is not the model's null.
+  expect(one(cells, "nullModel").drift.stagedDiffersFromModel).toBe(true);
+
+  const setting: SheetBinding = {
+    domain: flow,
+    per: "route",
+    home: { at: "setting", owner: "fans", path: ["flow"], tiers: ["project"] },
+  };
+  const [unread] = stateCells(slot({ setting }), { rows: [], work: null, read: {} });
+  expect(one([unread!])).toMatchObject({
+    freshness: "never",
+    drift: { modelDrift: "unknown", stagedDiffersFromModel: false },
+  });
+  const tiers = [
+    { tier: "project", home: "/p", sha256: "a".repeat(64), document: { flow: 12 } },
+  ] as unknown as SettingTierRead[];
+  const [read] = stateCells(slot({ setting }), {
+    rows: [],
+    work: null,
+    read: { settings: { fans: tiers } } satisfies Read,
+  });
+  expect(one([read!]).drift.modelDrift).toBe(false);
+});
+
+test("source names the branch that produced the value", () => {
+  const withDefault: SheetBinding = { ...parameter, default: 5 };
+  const cells = stateCells(slot({ flow: withDefault, bare: parameter }), {
+    rows: ["nullModel", "unread", "observed"],
+    work: null,
+    read: {
+      layers: { nullModel: { value: null, source: "model" }, observed: { value: 8 } },
+    } satisfies Read,
+  });
+  const flowCells = cells.filter((c) => c.binding === "flow");
+  const bareCells = cells.filter((c) => c.binding === "bare");
+  // The model read null, so the default wins and says so.
+  expect(one(flowCells, "nullModel")).toMatchObject({ value: 5, model: null, source: "default" });
+  expect(one(flowCells, "unread")).toMatchObject({ value: 5, source: "default" });
+  expect(one(flowCells, "observed")).toMatchObject({ value: 8, source: "model" });
+  // No default: an observed null is the model's; an unread cell has no source to name.
+  expect(one(bareCells, "nullModel")).toMatchObject({ value: null, source: "model" });
+  expect(one(bareCells, "unread")).toMatchObject({
+    value: null,
+    freshness: "never",
+    source: "unknown",
+  });
+});

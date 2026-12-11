@@ -7,6 +7,7 @@ import {
 } from "../tiered-setting.ts";
 import type { ValueSource } from "../work-value.ts";
 import { authorSchema, type Author } from "../author.ts";
+import { canonicalRouteInput } from "../route-doc.ts";
 import type { native } from "../handle.ts";
 import type { OpRequestOf } from "../../operation-types.ts";
 type OptionsRequest = OpRequestOf<"revit.catalog.field-options">;
@@ -369,7 +370,10 @@ export const stateCellSchema = z.strictObject({
   domain: domainDataSchema,
   value: z.unknown(),
   model: z.unknown(),
-  pending: z.strictObject({ by: authorSchema, value: z.unknown(), at: z.string() }).nullable(),
+  /** `at` is null when the stored edit carries no stamp (a draft edit's `at` is optional). */
+  pending: z
+    .strictObject({ by: authorSchema, value: z.unknown(), at: z.string().nullable() })
+    .nullable(),
   drift: cellDriftSchema,
   freshness: z.enum(["fresh", "stale", "unverified", "never"]),
   source: stateCellSourceSchema,
@@ -385,7 +389,23 @@ export interface StateCellsInput {
   readonly read?: unknown;
 }
 
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+/** Structural equality, blind to key order. `canonicalRouteInput` reads null as `{}`, so null compares by identity. */
+const same = (left: unknown, right: unknown) =>
+  left === null || right === null
+    ? left === right
+    : canonicalRouteInput(left) === canonicalRouteInput(right);
+/** A staged ADR 0030 edit as the sheet reads it: an edit with no valid author is not pending. */
+const stagedEditSchema = z.object({
+  value: z.unknown(),
+  by: authorSchema,
+  at: z.string().nullish(),
+});
+const stagedEdit = (held: unknown) => {
+  const edit = (held as { edit?: unknown } | null | undefined)?.edit;
+  if (typeof edit !== "object" || edit === null || !Object.hasOwn(edit, "value")) return undefined;
+  const parsed = stagedEditSchema.safeParse(edit);
+  return parsed.success ? parsed.data : undefined;
+};
 const settingTiers = (read: unknown, owner: string) =>
   (read as { settings?: Record<string, readonly SettingTierRead[]> } | undefined)?.settings?.[
     owner
@@ -405,23 +425,47 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
       b.per === "subject" ? (read !== undefined && b.rows?.(read)) || input.rows : [undefined];
     return rows.map((row): StateCellData => {
       const path = [...binding.split("."), ...(row === undefined ? [] : [row])];
-      const held = path.reduce<any>((doc, key) => doc?.[key], work);
-      const edit =
-        slot.draft && home.at !== "setting" && held?.edit && Object.hasOwn(held.edit, "value")
-          ? (held.edit as { value: unknown; by: Author; at?: string | null })
-          : undefined;
+      const held = path.reduce<unknown>(
+        (doc, key) =>
+          typeof doc === "object" && doc !== null
+            ? (doc as Record<string, unknown>)[key]
+            : undefined,
+        work,
+      );
+      const edit = slot.draft && home.at !== "setting" ? stagedEdit(held) : undefined;
       const layer = read !== undefined ? b.model?.(read, row) : undefined;
       const model = layer?.value ?? null;
       const fallback = home.at === "setting" ? undefined : b.default;
       const tiers = home.at === "setting" ? settingTiers(read, home.owner) : undefined;
+      // A setting's tiers are written through their own door, so a read tier cannot drift; an
+      // unread one is no evidence either way.
       const modelDrift =
-        home.at === "local" || home.at === "setting" ? false : (layer?.drift ?? "unknown");
+        home.at === "local"
+          ? false
+          : home.at === "setting"
+            ? tiers === undefined
+              ? "unknown"
+              : false
+            : (layer?.drift ?? "unknown");
+      // A layer with no value (a refusal) observed nothing to compare the staged value against.
       const stagedDiffersFromModel =
         !edit || home.at === "local"
           ? false
-          : layer
-            ? !same(edit.value, layer.value ?? null)
+          : layer && layer.value !== undefined
+            ? !same(edit.value, layer.value)
             : "unknown";
+      // Source names whichever branch produced `value`, never a layer that lost to the default.
+      const layerSource = (): StateCellSource =>
+        layer?.source === "work" ? (layer.by ?? "unknown") : (layer?.source ?? "model");
+      const source: StateCellSource = edit
+        ? edit.by
+        : layer?.value != null
+          ? layerSource()
+          : fallback !== undefined
+            ? "default"
+            : layer?.value === null
+              ? layerSource()
+              : "unknown";
       return {
         binding,
         ...(row === undefined ? {} : { row }),
@@ -429,7 +473,7 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
         domain,
         value: edit ? edit.value : (layer?.value ?? fallback ?? null),
         model,
-        pending: edit ? { by: edit.by, value: edit.value, at: edit.at ?? "" } : null,
+        pending: edit ? { by: edit.by, value: edit.value, at: edit.at ?? null } : null,
         drift: { modelDrift, stagedDiffersFromModel },
         freshness:
           home.at === "setting"
@@ -441,12 +485,7 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
               : home.at === "local"
                 ? "fresh"
                 : "never",
-        source: edit
-          ? edit.by
-          : layer?.source === "work"
-            ? (layer.by ?? "unknown")
-            : (layer?.source ??
-              (layer?.value != null ? "model" : fallback !== undefined ? "default" : "model")),
+        source,
       };
     });
   });

@@ -88,6 +88,15 @@ test("FileAddress admits only home-relative, non-traversing paths", () => {
   expect(fileAddressSchema.safeParse({ home: "user", path: "a", extra: 1 }).success).toBe(false);
 });
 
+test("a project id is as coarse as an NTFS folder: lowercase, never ending in a dot", () => {
+  const ok = (id: string) =>
+    fileAddressSchema.safeParse({ home: `project:${id}`, path: "a.json" }).success;
+  for (const id of ["tower", "tower-a_2", "t", "0", "tower.v2", "a".repeat(128)])
+    expect(ok(id), id).toBe(true);
+  for (const id of ["Tower", "TOWER", "tower.", "t.", ".tower", "-tower", "", "a".repeat(129)])
+    expect(ok(id), id).toBe(false);
+});
+
 test("WorkScope has no host or named-workspace arm", () => {
   expect(workScopeSchema.safeParse({ kind: "document", document: doc }).success).toBe(true);
   expect(workScopeSchema.safeParse({ kind: "host" }).success).toBe(false);
