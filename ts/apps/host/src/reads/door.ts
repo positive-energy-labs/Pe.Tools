@@ -60,13 +60,18 @@ export function depClock(facts: Pick<HostFacts, "subscribe"> | undefined) {
   };
 }
 
+/**
+ * One evaluation's inputs. `attempt` begins a run over them: a run retried after a race starts
+ * from nothing the raced run observed (the document opening its native replies confirmed).
+ */
+export type LanePort = InputPort & { readonly attempt?: () => void };
 type Shared = { readonly seq: number; readonly flight: Flight<Value<unknown>> };
 /**
  * The inputs one evaluation takes, opened by the evaluation itself: a shared run outlives the caller
  * that started it, so it never borrows that caller's input context. `close` runs when it settles.
  */
 export type ReadLane = (signal: AbortSignal) => Promise<{
-  readonly port: InputPort;
+  readonly port: LanePort;
   readonly close?: () => Promise<void>;
 }>;
 
@@ -152,7 +157,7 @@ export function readDoor(options: {
 async function settle<I>(
   definition: Read<I, unknown>,
   args: I,
-  port: InputPort,
+  port: LanePort,
   signal: AbortSignal,
   left: number,
   /** Each input's deps as taken: what a refusal carries, and whether `machine` raced it. */
@@ -164,6 +169,7 @@ async function settle<I>(
     for (const dep of leafDeps(declaredDep(name), raw, name)) taken.add(dep);
     return port.take(name, raw, context, signal, demand, label);
   };
+  port.attempt?.();
   try {
     // `origin` stays live: the evaluation seals it after its native inputs named their opening.
     return await evaluate(definition, args, {

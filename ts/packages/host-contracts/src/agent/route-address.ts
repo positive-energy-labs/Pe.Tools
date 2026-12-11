@@ -21,7 +21,14 @@ import {
 import { carryKeys, serializeRouteQuery, windowKeys, type Carry } from "./route-query.ts";
 import { routeAddresses } from "./routes/index.ts";
 import { threadListFields } from "./routes/shared.ts";
-export { serializeRouteQuery, windowKeys, withoutWindowKeys, type Carry } from "./route-query.ts";
+export {
+  placeQuery,
+  serializeRouteQuery,
+  windowHeldKeys,
+  windowKeys,
+  withoutWindowKeys,
+  type Carry,
+} from "./route-query.ts";
 
 /**
  * A route's address, deep: `routeAddress(route)` is the one door every caller reaches a route through,

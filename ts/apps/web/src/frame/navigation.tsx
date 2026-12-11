@@ -19,6 +19,7 @@ import {
   placeFieldsOf,
   placeLink,
   placePolicy,
+  placeQuery,
   placeSearch,
   placesFileSchema,
   routeAddress,
@@ -99,18 +100,6 @@ function placePath(route: string): string | null {
 export function linkOf(row: Place): string | null {
   const path = placePath(row.route);
   return path ? placeLink(path, row, registeredPlace(row.route)) : null;
-}
-
-/** The keys an address keeps when it moves to another Place: the window's own. */
-const carried = ["thread", "fixture", "facing", "desk", "shell"] as const;
-/** The address of Place `id` (ADR 0063 rule 2): `?place=<id>` and the window keys, no field. */
-export function placeAddress(current: URLSearchParams, id: string): URLSearchParams {
-  const next = new URLSearchParams({ place: id });
-  for (const key of carried) {
-    const value = current.get(key);
-    if (value !== null) next.set(key, value);
-  }
-  return next;
 }
 
 /* ── Place acts (ADR 0063 rule 3): every change is a host act that names a Place by id ───────── */
@@ -265,8 +254,25 @@ const ShellNavigationContext = createContext<ShellNavigationValue | null>(null);
 export const useShellNavigation = () => useContext(ShellNavigationContext);
 
 const saveAsJournal = z.object({ saveAs: z.array(z.unknown()).default([]) });
-/** A Place as an act left it, shown until the stream reaches that act (`basis`; null: unanswered). */
-type Echo = { readonly place: Place; readonly basis: ShellBasis | null };
+/** A Place as an act left it, shown until the stream reaches that act (`basis`). */
+type Echo = { readonly place: Place; readonly basis: ShellBasis };
+type Fields = Readonly<Record<string, JsonValue>>;
+/** A field change the host has not answered: shown over the row until it does. */
+type Unanswered = { readonly seq: number; readonly id: string; readonly fields: Fields };
+/** `row` with each change laid over it in the order it was made; a `null` clears its field. */
+const withChanges = (row: Place, changes: readonly Unanswered[]): Place =>
+  changes.reduce(
+    (place, { id, fields }) =>
+      id === place.id
+        ? {
+            ...place,
+            fields: Object.fromEntries(
+              Object.entries({ ...place.fields, ...fields }).filter(([, value]) => value !== null),
+            ),
+          }
+        : place,
+    row,
+  );
 const hasPlace = (route: string) => placeFieldsOf(route, registeredPlace(route)) !== null;
 
 export function ShellNavigationProvider({ children }: { children: ReactNode }) {
@@ -275,6 +281,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     select: (state) => ({
       pathname: state.location.pathname,
       searchStr: state.location.searchStr,
+      /** This history entry: every push or replace writes a new one. */
+      entry: state.location.state.__TSR_key,
     }),
   });
   const cut = useShellCut();
@@ -283,6 +291,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const [peaOpens, setPeaOpens] = useState(0);
   const [closedWork, setClosedWork] = useState<ClosedWorkNotice | null>(null);
   const [echo, setEcho] = useState<Readonly<Record<string, Echo>>>({});
+  const [unanswered, setUnanswered] = useState<readonly Unanswered[]>([]);
+  const patches = useRef(0);
   /** A `?fixture=` window has no host: it applies the same acts to its own Places (ADR 0063). */
   const [local, setLocal] = useState<readonly Place[]>([]);
 
@@ -302,16 +312,19 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   );
   const reached = frame?.basis;
   const tabs = useMemo<readonly Place[]>(() => {
-    if (fixture !== null) return local;
-    const held = Object.values(echo).filter(
-      (entry) => !entry.basis || !reached || compareBasis(reached, entry.basis) < 0,
-    );
-    const rows = (stream ?? []).map(
-      (row) => held.find((entry) => entry.place.id === row.id)?.place ?? row,
-    );
-    const added = held.filter((entry) => !rows.some((row) => row.id === entry.place.id));
-    return [...rows, ...added.map((entry) => entry.place)];
-  }, [fixture, local, echo, stream, reached]);
+    const answered = () => {
+      if (fixture !== null) return local;
+      const held = Object.values(echo).filter(
+        (entry) => !reached || compareBasis(reached, entry.basis) < 0,
+      );
+      const rows = (stream ?? []).map(
+        (row) => held.find((entry) => entry.place.id === row.id)?.place ?? row,
+      );
+      const added = held.filter((entry) => !rows.some((row) => row.id === entry.place.id));
+      return [...rows, ...added.map((entry) => entry.place)];
+    };
+    return unanswered.length ? answered().map((row) => withChanges(row, unanswered)) : answered();
+  }, [fixture, local, echo, stream, reached, unanswered]);
   const rows = useRef(tabs);
   rows.current = tabs;
   const shown =
@@ -375,7 +388,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     async (
       visit: Visit,
       acting: Promise<Acted>,
-      options: { replace?: boolean; thread?: string } = {},
+      /** `point`: the address is this Place's own opener, so its recorded point stays. */
+      options: { replace?: boolean; thread?: string; point?: boolean } = {},
     ): Promise<Landing> => {
       const acted = await settled(acting);
       if (acted.kind === "refused")
@@ -383,7 +397,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       const path = acted.kind === "saved" ? placePath(acted.place.route) : null;
       if (acted.kind !== "saved" || !path) return { kind: "stayed", reason: "closed" };
       if (!visit.current()) return { kind: "stayed", reason: "superseded" };
-      const query = placeAddress(rawQuery(router), acted.place.id);
+      const query = placeQuery(rawQuery(router), acted.place.id, options.point);
       if (options.thread) query.set("thread", options.thread);
       await commitAddress(visit, router, path, query, { replace: options.replace });
       return { kind: "landed", href: addressHref(path, query) };
@@ -391,16 +405,18 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     [router, settled],
   );
 
-  // An address that names no Place of this route is an opener: followed once, then replaced.
-  const followed = useRef("");
+  // An address that names no Place of this route is an opener: followed once, then replaced. Once
+  // is per history entry, never per address: the same link followed again is a new entry.
+  const followed = useRef<string | undefined>(undefined);
   const reading = fixture === null && stream === null;
   useEffect(() => {
-    const address = location.pathname + location.searchStr;
-    if (!route || !hasPlace(route) || shown || reading || followed.current === address) return;
-    followed.current = address;
+    if (!route || !hasPlace(route) || shown || reading || followed.current === location.entry)
+      return;
+    followed.current = location.entry;
     const from = manifestEntry?.needs === "project" ? lastShown.current?.document : null;
     void land(captureVisit(historyOf(router)), acts.follow(route, search, from ?? null), {
       replace: true,
+      point: true,
     });
   }, [route, shown, reading, location, manifestEntry, search, acts, land, router]);
 
@@ -424,7 +440,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       const path = placePath(tab.route);
       if (!path) return { kind: "stayed", reason: "refused" };
       if (!visit.current()) return { kind: "stayed", reason: "superseded" };
-      const query = placeAddress(rawQuery(router), tab.id);
+      const query = placeQuery(rawQuery(router), tab.id);
       setFailure(null);
       await commitAddress(visit, router, path, query);
       return { kind: "landed", href: addressHref(path, query) };
@@ -434,11 +450,30 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
 
   const close = useCallback<ShellNavigationValue["close"]>(
     async (tab) => {
+      const before = rows.current;
+      const history = historyOf(router);
+      // The stream may drop the row before the host answers the close: until the address moves,
+      // the entry that names the closing Place is no opener.
+      const opener = followed.current;
+      if (rawQuery(router).get("place") === tab.id)
+        followed.current = history.location.state.__TSR_key;
       const acted = await settled(acts.close(tab.id));
-      if (acted.kind === "refused")
+      if (acted.kind === "refused") {
+        followed.current = opener;
         return { kind: "stayed", reason: "refused", message: acted.message };
+      }
       setEcho(({ [tab.id]: _closed, ...rest }) => rest);
-      return { kind: "landed", href: historyOf(router).location.href };
+      const query = rawQuery(router);
+      if (query.get("place") !== tab.id) return { kind: "landed", href: history.location.href };
+      // The address named the closed Place: it moves to the tab beside it, else to the bare route.
+      // Left as it was, it would read as an opener and seed a new Place once the row is gone.
+      const at = before.findIndex((row) => row.id === tab.id);
+      const beside = [before[at + 1], before[at - 1]].find((row) => row && placePath(row.route));
+      const path = (beside && placePath(beside.route)) ?? history.location.pathname;
+      const next = placeQuery(query, beside?.id ?? "");
+      if (!beside) next.delete("place");
+      await commitAddress(captureVisit(history), router, path, next, { replace: true });
+      return { kind: "landed", href: addressHref(path, next) };
     },
     [acts, settled, router],
   );
@@ -458,17 +493,13 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     async (fields) => {
       const place = rows.current.find((tab) => tab.id === placeParam);
       if (!place) return { kind: "stayed", reason: "unchanged" };
-      // The field shows as the person set it while the host saves it; a refusal draws the row back.
-      const merged = Object.fromEntries(
-        Object.entries({ ...place.fields, ...fields }).filter(([, value]) => value !== null),
-      );
-      setEcho((all) => ({
-        ...all,
-        [place.id]: { place: { ...place, fields: merged }, basis: null },
-      }));
+      // The field shows as the person set it while the host saves it; a refusal draws it back.
+      // Each change is held on its own, so one settling never takes another's with it.
+      const seq = ++patches.current;
+      setUnanswered((all) => [...all, { seq, id: place.id, fields }]);
       const acted = await settled(acts.patch(place.id, fields));
+      setUnanswered((all) => all.filter((change) => change.seq !== seq));
       if (acted.kind === "saved") return { kind: "landed", href: historyOf(router).location.href };
-      setEcho(({ [place.id]: _refused, ...rest }) => rest);
       return {
         kind: "stayed",
         reason: "refused",

@@ -6,7 +6,6 @@ import {
   type DocumentKey,
   type executionTargetSchema,
   workKeySchema,
-  bindWork,
   NATIVE_BODY_VERSION_HEADER,
 } from "@pe/host-contracts/agent";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
@@ -34,6 +33,7 @@ import type { WorkInputRunner } from "../work-inputs.ts";
 import type { InputConsumption } from "@pe/host-internal/input-occurrence";
 import { BridgeError } from "@pe/host-internal/bridge";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
+import type { LanePort } from "./door.ts";
 
 export interface ReadSources {
   inputs?: { consumption: InputConsumption; run: WorkInputRunner; work: WorkReadContext };
@@ -68,20 +68,28 @@ export function inputPort(options: {
   shellLog?: HostFacts;
   peaSessions?: PeaSessionPort;
   timeline?: ReturnType<typeof import("./work-timeline.ts").hostTimeline>;
-}): InputPort {
-  // The one opening this evaluation's native inputs confirmed; null once two disagree.
-  let opening: DocumentActTarget | null | undefined;
-  const opened = (act: DocumentActTarget) => {
-    opening =
+}): LanePort {
+  // The one opening an attempt's native inputs confirmed; null once two disagree. Each attempt
+  // holds its own: a raced run's opening, or its late reply, never reaches the run that answers.
+  type Attempt = { opening: DocumentActTarget | null | undefined };
+  let attempt: Attempt = { opening: undefined };
+  const openedIn = (held: Attempt) => (act: DocumentActTarget) => {
+    const { opening } = held;
+    held.opening =
       opening === undefined || (opening?.key === act.key && sameOpenFence(opening.fence, act.fence))
         ? act
         : null;
   };
-  const port: InputPort = {
+  const port: LanePort = {
     evaluation: options.evaluation,
+    attempt: () => {
+      attempt = { opening: undefined };
+    },
     get origin() {
       const lane = options.origin();
-      return lane.kind === "live" && opening ? { ...lane, document: opening } : lane;
+      return lane.kind === "live" && attempt.opening
+        ? { ...lane, document: attempt.opening }
+        : lane;
     },
     revision: options.revision,
     async take(name, raw, context, signal, demand, label) {
@@ -158,7 +166,7 @@ export function inputPort(options: {
             signal,
             demand,
             label,
-            opened,
+            openedIn(attempt),
           );
         } catch (error) {
           if (error instanceof BridgeError && error.outcome === "refused")
