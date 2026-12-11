@@ -3,14 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": {},
+  "exports": {
+    "./screen": "./src/screen.tsx"
+  },
   "scripts": {
     "check": "vp exec tsc --noEmit",
     "test": "vp test --passWithNoTests"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@pe/host-contracts": "workspace:*",
+    "@pe/rooms-contract": "workspace:*",
+    "@pe/ui": "workspace:*",
+    "@pe/web-kernel": "workspace:*",
+    "effect": "catalog:",
+    "react": "^19.2.0",
+    "zod": "4.3.6"
+  },
   "devDependencies": {
     "@types/node": "^25.6.2",
+    "@types/react": "^19.2.10",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:"
   }
