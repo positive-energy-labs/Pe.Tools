@@ -7,9 +7,7 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/url";
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
-import { sceneDiagnostics } from "./scene-diagnostics";
-import { SceneGpuMemory } from "./scene-gpu";
-import { sceneMemory } from "./scene-memory";
+import { gpuBytesOf, sceneCache, type ResourceHandle } from "./scene-cache";
 import { planPaint, type ScenePlan } from "./scene-plan";
 import { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { instancePositions } from "@pe/web-kernel/scene/primitives";
@@ -1302,21 +1300,19 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   };
   const capRay = new THREE.Raycaster();
   capRay.layers.enableAll();
-  const gpuMemory = new SceneGpuMemory();
-  const geometryMemory = sceneMemory.acquire("uploaded", {});
+  const gpuSceneKey = {};
+  let edgeLease: ResourceHandle | null = null;
   let edgeStorage: ArrayBufferLike[] = [];
   const accountGeometry = () => {
     if (!geometryAccountPending) return;
     geometryAccountPending = false;
-    const footprint = gpuMemory.footprint(scene, [veil.veilField.value]);
-    geometryMemory.update({
-      ...footprint,
-      buffers: [...(footprint.buffers ?? []), ...edgeStorage, ...fallbackEdgeStorage],
-    });
+    sceneCache.trackGpu(gpuSceneKey, gpuBytesOf(scene, [veil.veilField.value]));
+    edgeLease?.release();
+    edgeLease = sceneCache.trackBuffers([...edgeStorage, ...fallbackEdgeStorage]);
   };
   const api = {
     meshes: () => meshes,
-    diagnostics: sceneDiagnostics,
+    diagnostics: () => sceneCache.diagnostics(),
     clear() {
       api.setLayers([]);
       batch.disposeExcept();
@@ -1373,7 +1369,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         material,
         preserveLayers ? batch : undefined,
         check,
-        gpuMemory,
+        sceneCache,
       );
       try {
         await uploadFaceBatches(renderer, incoming, batch, active(), check);
@@ -1440,7 +1436,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           batch.translucent?.mesh.layers.set(CONTEXT_LAYER);
           batch.translucent?.mesh.layers.enable(SHELL_LAYER);
           batch.addTo(scene);
-          for (const part of batch.parts) gpuMemory.uploaded(part.mesh);
           byId.splice(0, byId.length, ...next.instances);
           paintBy = nextPaint;
           paints.splice(0, paints.length, ...nextPaints);
@@ -1838,7 +1833,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     dispose() {
       mark("dispose");
       api.clear();
-      geometryMemory.release();
+      sceneCache.trackGpu(gpuSceneKey, 0).release();
+      edgeLease?.release();
+      edgeLease = null;
       onFrame = null;
       cancelAnimationFrame(frame);
       motion.removeEventListener("change", motionChanged);

@@ -27,12 +27,13 @@ Wave-Status: 0 CLOSED
 Estimate: w0-docs-adr-map 0.5h +240L +
 
 Wave: 1 w1-ui-base-onto-main w1-host-floor w1-dev-proxy-localhost
-Wave-Status: 1 ACTIVE
+Wave-Status: 1 CLOSED
 Estimate: w1-ui-base-onto-main 2.0h -14000L -
 Estimate: w1-host-floor 1.5h -400L -
 Estimate: w1-dev-proxy-localhost 0.5h +45L +
 
 Wave: 2a w2a-scene-cache w2a-desk-middle-drop-hvac
+Wave-Status: 2a ACTIVE
 Estimate: w2a-scene-cache 1.0h -970L -
 Estimate: w2a-desk-middle-drop-hvac 1.5h -300L -
 

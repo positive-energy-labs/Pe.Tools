@@ -1,15 +1,23 @@
 /**
- * The one route-level picture. It owns every picture behaviour: capture with context, retention,
- * pose and orbit, stage verbs, selection and member registration on attention, hover (with the
- * reverse group expansion), globe, go-to, section, completeness, the readout and pane furniture.
- * A surface hands it content only and writes no other picture code. Content may change freely:
- * capture keys on the document and the focus, the camera on the document and the picture mode,
- * so neither remounts when a view or variant swaps its content.
+ * The one route-level 3D picture shell: capture, retention, orbit/pose, stage verbs, attention
+ * selection/hover, section editor, context controls, annotations overlay, readout, and furniture.
  */
 import type * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  sceneViewSchema,
+  toggleLayer,
+  type DocumentKey,
+  type PicturePage,
+  type PlaneViewport,
+} from "@pe/agent-contracts";
+import { Menu, useCollection } from "@pe/ui/list";
+import { useWork } from "@pe/ui/pane";
+import { Key as Chord } from "@pe/ui/teach";
+import { Button, OutcomeLine, Switcher, useKeys, type Key } from "@pe/ui/write";
+import {
   AttentionDocument,
+  holdCitation,
   hovered as hoveredRef,
   setHovered,
   useAttentionDocument,
@@ -17,58 +25,112 @@ import {
   type Members,
   type SubjectKey,
 } from "@pe/web-kernel/attention";
-import { elementUniqueId } from "@pe/web-kernel/element-index";
+import { elementUniqueId, useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
+import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
+import { SelectionBoxButton } from "@pe/web-kernel/revit/element-menu";
+import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import {
   useElementAttention,
   useHoveredIssue,
   useIssueHover,
 } from "@pe/web-kernel/scene/attention";
-import { Menu, useCollection } from "@pe/ui/list";
-import { Key as Chord } from "@pe/ui/teach";
-import { Button, OutcomeLine, Switcher, useKeys, type Key } from "@pe/ui/write";
-import { useLiveOrbit } from "#/scene/live-orbit";
-import { PictureReadout } from "#/scene/readout";
-import { toggleLayer, type DocumentKey, type PicturePage } from "@pe/agent-contracts";
+import { ContinuationMarks } from "@pe/web-kernel/scene/continuations";
+import { alarmLayers } from "@pe/web-kernel/scene/damage";
+import { framingPoints, type PictureBounds } from "@pe/web-kernel/scene/framing";
+import { LOOK } from "@pe/web-kernel/scene/grounds";
 import {
+  boundsOfInstances,
+  boundsOfPoints,
+  frame,
+  type OrbitViewport,
+} from "@pe/web-kernel/scene/orbit";
+import {
+  layersOn,
+  type PictureContent,
+  type PictureLayer,
+  type PictureLine,
+  type PictureStrand,
+} from "@pe/web-kernel/scene/picture/content";
+import { fitPlane, type PlaneAxis } from "@pe/web-kernel/scene/plane";
+import {
+  sectionProject,
+  viewportProject,
+  type Project,
+  type Size,
+} from "@pe/web-kernel/scene/projection";
+import { fitSection, sectionVolume, type Section } from "@pe/web-kernel/scene/section";
+import type { Bounds, ContextMode, IssueTarget, SceneMeshes } from "@pe/web-kernel/scene/types";
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
+import {
+  useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
-import "./picture.css";
-
-import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
-import { SelectionBoxButton } from "@pe/web-kernel/revit/element-menu";
-import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
-import { alarmLayers } from "@pe/web-kernel/scene/damage";
+import { browserAddress } from "#/route/url";
+import { cutCurtain } from "#/scene/cut-curtain";
 import { sceneRequest, type ContextRepresentation } from "#/scene/host";
-import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
-import { viewportProject } from "@pe/web-kernel/scene/projection";
+import { useLiveOrbit } from "#/scene/live-orbit";
+import { PictureReadout } from "#/scene/readout";
+import { Scene3D } from "#/scene/scene3d";
+import { SectionControls, SectionHandles } from "#/scene/section-controls";
+import { SectionEditor } from "#/scene/section-editor";
+import { SectionEditorController } from "#/scene/section-editor-controller";
 import { PictureStage, projectBounds, stageViewport, useStage } from "#/scene/stage-controller";
 import { pictureModes } from "#/scene/stage-teaching";
 import { strandLayers } from "#/scene/strands";
-import type { Bounds, IssueTarget } from "@pe/web-kernel/scene/types";
-
+import { DetailedRead } from "./detail";
 import { Docked, Docks, usePictureFloaters, type PictureFloater } from "./floaters";
-import { boundsOfIds, ModelPicture, poseOf, usePictureBounds } from "./model";
-import {
-  type PictureLayer,
-  type PictureContent,
-  type PictureStrand,
-  layersOn,
-} from "@pe/web-kernel/scene/picture/content";
 import { useCapture, usePictureRead } from "./read";
-import { strandFixture, strandFixtureOn } from "./strand-fixture";
+import "./picture.css";
 
-/** How context is drawn; `none` is the focus read's own and never a choice here. */
-export type PictureContext = Extract<ContextRepresentation, "overview" | "meshes">;
-/** Zero-native-geometry overview is the default; detail is an explicit read (kaitpw, 2026-11-02). */
-export const CONTEXT_DEFAULT = "overview" satisfies PictureContext;
+type PictureContext = Extract<ContextRepresentation, "overview" | "meshes">;
+const CONTEXT_DEFAULT: PictureContext = "overview";
+const NONE: ReadonlySet<string> = new Set();
+const NO_MEMBERS: Members = new Map();
+const NO_STRANDS: readonly PictureStrand[] = [];
+const CONTEXT_LIMITS: Record<string, string> = {
+  "output-budget": "Context limited by geometry budget",
+  "acquisition-budget": "Context limited by geometry budget",
+  "memory-growth": "Context limited to protect Revit memory",
+  "memory-headroom": "Context limited to protect Revit memory",
+  "element-acquisition-limit": "Some context elements exceed the geometry limit",
+};
 
-/** The capture request a focus asks for; null when nothing is walked or near. */
+const centrelinePoints = (
+  lines: readonly PictureLine[],
+  elements?: ElementIndex,
+  ids?: ReadonlySet<number>,
+) => lines.flatMap((line) => (!ids || ids.has(elements!.idOf(line.key)) ? line.points : []));
+
+function boundsOfIds(
+  meshes: SceneMeshes | null,
+  lines: readonly PictureLine[],
+  ids: ReadonlySet<number>,
+  elements: ElementIndex,
+): Bounds | null {
+  return (
+    (meshes && boundsOfInstances(meshes, (i) => i.revitId !== null && ids.has(i.revitId))) ??
+    boundsOfPoints(centrelinePoints(lines, elements, ids))
+  );
+}
+
+const poseOf = (
+  viewport: PicturePage["viewport"],
+  bounds: PictureBounds | null,
+  size?: Size | null,
+): OrbitViewport | null =>
+  viewport?.kind === "orbit"
+    ? { ...viewport, pivot: [viewport.pivot[0], viewport.pivot[1], viewport.pivot[2]] }
+    : bounds && size
+      ? frame(bounds.scene, bounds.subject, undefined, size.width / size.height, bounds.points?.())
+      : null;
+
 function captureRequest(
   focus: PictureContent["focus"],
   context: boolean,
@@ -85,23 +147,17 @@ function captureRequest(
       representation === "meshes" ? Math.max(5, radiusFt) : radiusFt,
       representation,
     ),
-    // Whole-document exact focus exceeds 1.5M triangles on Project A. Never drop focus to fit.
     maxTriangles,
   };
 }
 
-/** A subject's leaves through the declared members: transitive, cycle-bounded; an undeclared key
- * is its own leaf (attention's `expand`, over a plain map). */
-function leavesOf(members: Members, key: SubjectKey, seen = new Set<SubjectKey>()) {
+function leavesOf(members: Members, key: SubjectKey, seen = new Set<SubjectKey>()): SubjectKey[] {
   if (seen.has(key)) return [];
   seen.add(key);
   const children = members.get(key);
-  return children
-    ? children.flatMap((child): SubjectKey[] => leavesOf(members, child, seen))
-    : [key];
+  return children ? children.flatMap((child) => leavesOf(members, child, seen)) : [key];
 }
 
-/** Each element's smallest admitted group's leaves, from the declared members. */
 function hoverGroupsOf(members: Members, admits: (group: SubjectKey) => boolean) {
   const best = new Map<SubjectKey, readonly SubjectKey[]>();
   for (const group of members.keys()) {
@@ -113,7 +169,6 @@ function hoverGroupsOf(members: Members, admits: (group: SubjectKey) => boolean)
   return best;
 }
 
-/** The declared members plus each strand's path, unless the surface already declared the strand. */
 function membersWithStrands(members: Members, strands: readonly PictureStrand[]): Members {
   const missing = strands.filter((strand) => !members.has(strand.key));
   return missing.length
@@ -121,16 +176,11 @@ function membersWithStrands(members: Members, strands: readonly PictureStrand[])
     : members;
 }
 
-/** What a mark pick writes to the page: a subject mark (a strand) selects its own key; an issue
- * mark selects its element's SubjectRef and the issue. The selection holds SubjectRefs, never an ElementId. */
 const markPick = (target: IssueTarget, elements: ElementIndex) =>
   target.subject
     ? { selected: target.key, issue: "" }
     : { selected: elements.keyOf(target.elementId) ?? "", issue: target.key };
 
-/** What a jump to `key` selects and frames. An element frames itself, not the section a pick
- * widens it to (a footnote names the element); a group (a run, an issue, a path) selects itself
- * and frames its element leaves. */
 function jumpSubject(key: SubjectKey, members: Members, elements: ElementIndex) {
   const id = elements.idOf(key);
   if (Number.isFinite(id) && id > 0) return { selected: key as string, ids: new Set([id]) };
@@ -178,8 +228,38 @@ function Toggles(p: { label: string; items: readonly (Toggle & { toggle: () => v
   );
 }
 
-const NO_MEMBERS: Members = new Map();
-const NO_STRANDS: readonly PictureStrand[] = [];
+type DevStrandFixture = {
+  strands: PictureStrand[];
+  over: Set<SubjectKey>;
+  lines: readonly PictureLine[];
+} | null;
+
+function useDevStrands(
+  hasStrands: boolean,
+  lines: readonly PictureLine[],
+  meshes: SceneMeshes | null,
+): DevStrandFixture {
+  const [result, setResult] = useState<DevStrandFixture>(null);
+  useEffect(() => {
+    if (
+      !import.meta.env.DEV ||
+      hasStrands ||
+      !browserHasDocument() ||
+      browserAddress().searchParams.get("strands") !== "fixture"
+    ) {
+      setResult(null);
+      return;
+    }
+    let cancelled = false;
+    void import("../../../tests/strand-fixture").then((mod) => {
+      if (!cancelled) setResult(mod.strandFixture(lines, meshes));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasStrands, lines, meshes]);
+  return result;
+}
 
 export function Picture<L extends string, F extends string>({
   selection,
@@ -191,10 +271,7 @@ export function Picture<L extends string, F extends string>({
   onPose,
   jump,
 }: {
-  /** The page's derived selection atom: the one selection, registered here for the document. */
   selection: Atom.Atom<ReadonlySet<SubjectKey>>;
-  /** `native` follows the snapshot revision; `doc` is the bound document that keeps retention;
-   * `label` names what a retained read shows; `refreshing` holds the last read while re-reading. */
   source: {
     native: DocumentKey | null;
     doc: DocumentKey | null;
@@ -206,13 +283,9 @@ export function Picture<L extends string, F extends string>({
   setPage: (next: Partial<PicturePage<L, F>>) => void;
   renderPane: PicturePane;
   content: PictureContent<L, F>;
-  /** Reports the committed renderer pose as derived facts; never writes Page. */
   onPose?: (pose: OrbitViewport | null) => void;
-  /** Alias picks elsewhere call this when the subject is already the selection: fly again. */
   jump?: RefObject<((key: SubjectKey) => void) | null>;
 }) {
-  // No document = selection and member registration silently do nothing (the fan sheet's 10-28
-  // defect), so a Picture outside an `AttentionScope` fails loudly instead.
   const visibleLayers = useMemo(
     () => layersOn(page.layers, content.layerOptions),
     [page.layers, content.layerOptions],
@@ -221,25 +294,26 @@ export function Picture<L extends string, F extends string>({
   if (!doc) throw new Error("Picture requires an AttentionScope (attention document)");
   useAttentionDocument(doc, selection);
   const registry = useContext(RegistryContext);
-  const selectedKeys = useAtomValue(selection);
-  // A new subject or revision starts cheap; a prior click cannot warm its geometry.
+  const selectedKeysAtom = useAtomValue(selection);
+
   const detailScope = JSON.stringify([source.native, source.version, content.focus]);
   const [detailedScope, setDetailedScope] = useState<string | null>(null);
   const contextRepresentation: PictureContext =
     detailedScope === detailScope ? "meshes" : CONTEXT_DEFAULT;
   const setContextRepresentation = (representation: PictureContext) =>
     setDetailedScope(representation === "meshes" ? detailScope : null);
+
   const { lit: attentionLit, selected: attentionSelected } = useElementAttention();
   const elements = useElementIndex();
-  // Reverse hover answers a hovered element only, never a row's expansion into elements.
   const over = useAtomValue(hoveredRef);
   const hoveredElement = over?.doc === doc && elementUniqueId(over.key) !== null ? over.key : null;
   const hoveredIssue = useHoveredIssue();
   const onIssueHover = useIssueHover();
   const observation = useNativeObservation();
   const native = source.native;
+
   const [pictureHost, setPictureHost] = useState<HTMLDivElement | null>(null);
-  const [pictureSize, setPictureSize] = useState<{ width: number; height: number } | null>(null);
+  const [pictureSize, setPictureSize] = useState<Size | null>(null);
   useEffect(() => {
     if (!pictureHost) return;
     const observer = new ResizeObserver(([entry]) => {
@@ -255,6 +329,7 @@ export function Picture<L extends string, F extends string>({
     observer.observe(pictureHost);
     return () => observer.disconnect();
   }, [pictureHost]);
+
   const request = useMemo(
     () =>
       captureRequest(
@@ -272,7 +347,6 @@ export function Picture<L extends string, F extends string>({
       content.capture?.maxTriangles,
     ],
   );
-  // The kernel builds every capture from the focus; a route authors no scene request (ADR 0035 rule 2).
   const overviewRequest = request
     ? { ...request, contextRepresentation: "overview" as const }
     : null;
@@ -285,18 +359,22 @@ export function Picture<L extends string, F extends string>({
   );
   const fixture = content.capture?.meshes;
   const capture = fixture ? { ...captured, meshes: fixture, focusMeshes: fixture } : captured;
-  // Capture provenance owns visual retention; the bound document remains its fallback
-  // while pricing withdraws capture readiness. Neither grants native action authority.
   const pictureDocument = native ?? source.doc;
   const pictureKey = request ? pictureDocument : null;
   const { read, holding } = usePictureRead(capture, pictureKey, source.label, source.refreshing);
-  const bounds = usePictureBounds(read.meshes, content.lines);
-  // Dev only: `?strands=fixture` draws strands from the content's centrelines (else the meshes').
-  const devStrands = useMemo(
-    () =>
-      !content.strands && strandFixtureOn() ? strandFixture(content.lines, read.meshes) : null,
-    [content.strands, content.lines, read.meshes],
-  );
+  const meshes = read.meshes;
+  const bounds = useMemo<PictureBounds | null>(() => {
+    if (meshes)
+      return {
+        scene: meshes.bounds,
+        subject: boundsOfInstances(meshes, (i) => i.focus) ?? meshes.bounds,
+        points: () => framingPoints(meshes),
+      };
+    const own = boundsOfPoints(centrelinePoints(content.lines));
+    return own && { scene: own, subject: own };
+  }, [meshes, content.lines]);
+
+  const devStrands = useDevStrands(!!content.strands, content.lines, meshes);
   const strands = content.strands ?? devStrands?.strands ?? NO_STRANDS;
   const strandLines = devStrands?.lines ?? content.lines;
   const overSubjects = content.over ?? devStrands?.over;
@@ -305,7 +383,7 @@ export function Picture<L extends string, F extends string>({
     [content.members, strands],
   );
   useMembers(doc, members);
-  // Fit once per document/mode. Resizes, selection and newly acquired geometry cannot move the eye.
+
   const cameraScope = `${pictureKey}/${page.picture}`;
   const initial = useRef<{ scope: string; pose: OrbitViewport | null }>({
     scope: cameraScope,
@@ -323,12 +401,10 @@ export function Picture<L extends string, F extends string>({
     if (!jump) return;
     const callback = pictureJump.current;
     jump.current = callback;
-    // The retained route owns selection state, not the disposed picture's geometry closure.
     return () => {
       if (jump.current === callback) jump.current = null;
     };
   });
-  // Kernel projections clone Page values. Equal pose data is an acknowledgement, not a flight.
   const orbit = useLiveOrbit(
     pose,
     stageViewport(setPage),
@@ -340,9 +416,8 @@ export function Picture<L extends string, F extends string>({
   useEffect(() => {
     onPose?.(pose);
   }, [pose, onPose]);
+
   const layers = new Set<string>(visibleLayers);
-  // Stable while the layers and the page's toggles hold, so the renderer's layers do too.
-  // Strands and over paint are the core's own layer: always drawn while the content gives them.
   const overKeys = useMemo(
     () =>
       new Set(
@@ -358,7 +433,7 @@ export function Picture<L extends string, F extends string>({
     return built.length || overIds.size
       ? {
           key: "strands",
-          draw: ({ meshes }) => [...built, ...(meshes ? alarmLayers(meshes, overIds) : [])],
+          draw: ({ meshes: m }) => [...built, ...(m ? alarmLayers(m, overIds) : [])],
         }
       : null;
   }, [strands, strandLines, overKeys, elements]);
@@ -369,35 +444,30 @@ export function Picture<L extends string, F extends string>({
     ],
     [coreLayer, content.layers, visibleLayers],
   );
-  // A strand lit (its subject hovered here or on a row) or selected flows: the renderer reads it
-  // through the same hover and focus rungs an issue mark takes.
+
   const hoveredStrand =
     over?.doc === doc && strands.some((strand) => strand.key === over.key) ? over.key : null;
-  const selectedStrand = strands.find((strand) => selectedKeys.has(strand.key))?.key ?? "";
+  const selectedStrand = strands.find((strand) => selectedKeysAtom.has(strand.key))?.key ?? "";
   const picture = page.picture;
   const flat = content.flat;
   const swap = () => setPage({ picture: picture === "model" && flat ? flat.key : "model" });
 
-  // The page's element pick; a claim or a row selects through `issue` and its members.
   const pickedElement = elements.idOf(page.selected);
   const pickedId = Number.isFinite(pickedElement) ? pickedElement : null;
   const pickedKey: SubjectKey | null = page.selected.includes(":")
     ? (page.selected as SubjectKey)
     : null;
   const widen = content.widen;
-  const selectionOf = (id: number) => {
-    const key = elements.keyOf(id);
+  const selectedSig = [...attentionSelected].join();
+  const selected = useMemo(() => {
+    if (pickedId == null) return new Set(attentionSelected);
+    const key = elements.keyOf(pickedId);
     return new Set([
-      id,
+      pickedId,
       ...(key && widen ? widen(key) : []).map(elements.idOf).filter(Number.isFinite),
     ]);
-  };
-  // Attention is the one selection; keyed on its members so a hover elsewhere redraws nothing.
-  const selectedSig = [...attentionSelected].join();
-  const selected = useMemo(
-    () => (pickedId == null ? new Set(attentionSelected) : selectionOf(pickedId)),
-    [selectedSig, pickedId, widen], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  }, [selectedSig, pickedId, widen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const groupsOf = useMemo(
     () =>
       content.hoverGroups && content.members
@@ -414,7 +484,155 @@ export function Picture<L extends string, F extends string>({
     [attentionLit, hoverGroup],
   );
 
-  // Where a box in the world sits on screen now, from the live camera; null when off the picture.
+  // Section, clip, plane, and annotation overlay state (folded from ModelPicture).
+  const sceneView = useMemo(() => sceneViewSchema.parse(page.sceneView), [page.sceneView]);
+  const paintOf = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
+  const sectionSubject = useMemo(
+    () =>
+      meshes
+        ? (boundsOfInstances(meshes, (i) => (paintOf ? paintOf(i)?.tier === "subject" : i.focus)) ??
+          bounds?.subject ??
+          null)
+        : (bounds?.subject ?? null),
+    [meshes, paintOf, bounds],
+  );
+  const look = useSyncExternalStore(knobsChanged, LOOK.read, LOOK.read);
+  const preset = look.layers.preset === "page" ? sceneView.preset : look.layers.preset;
+  const latestSection = useRef({ sceneView, documentKey: pictureKey, bounds, setPage });
+  latestSection.current = { sceneView, documentKey: pictureKey, bounds, setPage };
+  const [editor] = useState(
+    () =>
+      new SectionEditorController(
+        () => ({
+          document: latestSection.current.documentKey,
+          section: latestSection.current.sceneView.section,
+        }),
+        () => latestSection.current.bounds?.scene ?? null,
+        (section) =>
+          latestSection.current.setPage({
+            sceneView: { ...latestSection.current.sceneView, section },
+          }),
+      ),
+  );
+  const draft = useSyncExternalStore(editor.subscribe, editor.read);
+  useEffect(() => {
+    editor.reconcile();
+  }, [editor, sceneView.section, pictureKey]);
+  useEffect(() => () => editor.cancel(), [editor]);
+  const [sectionDraft, setSectionDraft] = useState<Section | undefined>();
+  const section = draft && !draft.refusal ? draft.section : (sectionDraft ?? sceneView.section);
+  const [editing, setEditing] = useState(false);
+  const [axis, setAxis] = useState<PlaneAxis | null>(null);
+  const [axisPose, setAxisPose] = useState<{ axis: PlaneAxis; viewport: PlaneViewport } | null>(
+    null,
+  );
+  const [thumbs, setThumbs] = useState<Partial<Record<PlaneAxis, HTMLCanvasElement | null>>>({});
+  const thumbnail = useCallback((a: PlaneAxis, canvas: HTMLCanvasElement | null) => {
+    setThumbs((before) => (before[a] === canvas ? before : { ...before, [a]: canvas }));
+  }, []);
+  useEffect(() => {
+    setEditing(false);
+    setAxis(null);
+    setAxisPose(null);
+  }, [pictureKey]);
+
+  const clip = useMemo(() => {
+    const cut =
+      section ??
+      (look.layers.preset === "nearby-structure" && sectionSubject
+        ? fitSection(sectionSubject, look.section.paddingFt)
+        : null);
+    try {
+      const volume = sectionVolume(cut, bounds?.scene);
+      return {
+        volume: volume && { ...volume, preview: draft !== null || sectionDraft !== undefined },
+        refusal: null,
+      };
+    } catch (error) {
+      return { volume: null, refusal: error instanceof Error ? error.message : "Invalid section" };
+    }
+  }, [
+    section,
+    sectionSubject,
+    look.layers.preset,
+    look.section.paddingFt,
+    draft,
+    sectionDraft,
+    bounds,
+  ]);
+  const clipVolume = clip.volume;
+  const shownView = { preset, section: section ?? clipVolume?.section ?? null };
+  const baseLayers = useMemo(
+    () => drawn.flatMap((layer) => layer.draw({ meshes, paintOf })),
+    [drawn, meshes, paintOf],
+  );
+  const pictureLayers = useMemo(
+    () => [
+      ...baseLayers,
+      ...(editing && section?.kind === "cuts" && bounds && !draft?.refusal && !clip.refusal
+        ? [cutCurtain(section.cuts, bounds.scene)]
+        : []),
+    ],
+    [baseLayers, editing, section, bounds, draft?.refusal, clip.refusal],
+  );
+  const commitSection = (next: Section) => {
+    setSectionDraft(undefined);
+    setPage({ sceneView: { ...sceneView, section: next } });
+  };
+
+  const held = useRef<OrbitViewport | null>(null);
+  const livePose = useSyncExternalStore(orbit.subscribe, () =>
+    meshes && held.current && orbit.moving() ? held.current : (held.current = orbit.read()),
+  );
+  const fade = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!meshes) return;
+    return orbit.subscribe(() => {
+      const flying = orbit.moving();
+      if (fade.current && (fade.current.dataset.flying === "") !== flying)
+        if (flying) fade.current.dataset.flying = "";
+        else delete fade.current.dataset.flying;
+    });
+  }, [orbit, meshes]);
+  const [said, setSaid] = useState<string | null>(null);
+  const [framed, setFramed] = useState<{ project: Project; size: Size } | null>(null);
+  const lastFrame = useRef(framed);
+  useEffect(() => {
+    if (lastFrame.current !== framed && !orbit.moving()) setFramed(lastFrame.current);
+  }, [livePose]); // eslint-disable-line react-hooks/exhaustive-deps
+  const overlayFrame = meshes
+    ? framed
+    : livePose && bounds && pictureSize
+      ? { project: viewportProject(livePose, bounds.scene, pictureSize), size: pictureSize }
+      : null;
+  const annotationProject =
+    overlayFrame &&
+    sectionProject(overlayFrame.project, clip.refusal ? null : shownView.section, bounds?.scene);
+  const plane = useMemo(
+    () =>
+      axis && bounds && pictureSize
+        ? {
+            axis,
+            viewport:
+              axisPose?.axis === axis
+                ? axisPose.viewport
+                : fitPlane(axis, bounds.scene, pictureSize),
+          }
+        : null,
+    [axis, axisPose, bounds, pictureSize],
+  );
+
+  const keysOf = useMemo(() => {
+    const out = new Map<number, string[]>();
+    for (const i of meshes?.instances ?? [])
+      if (i.revitId !== null) out.set(i.revitId, [...(out.get(i.revitId) ?? []), i.key]);
+    return out;
+  }, [meshes]);
+  const toKeys = (ids: ReadonlySet<number>) =>
+    ids.size ? new Set([...ids].flatMap((id) => keysOf.get(id) ?? [])) : NONE;
+  const selectedMeshKeys = useMemo(() => toKeys(selected), [selected, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const litMeshKeys = useMemo(() => toKeys(lit), [lit, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onScreen = (b: Bounds | null): DOMRect | null => {
     const rect = pictureHost?.querySelector("[data-model-picture]")?.getBoundingClientRect();
     const now = orbit.read();
@@ -427,7 +645,6 @@ export function Picture<L extends string, F extends string>({
     if (id == null || key) content.onPick?.(key);
     setPage({ selected: key ?? "", issue: "" });
   };
-  // Escape and a click on empty picture both clear.
   const clearPick = () => {
     if (page.selected || page.issue) pick(null);
   };
@@ -438,26 +655,23 @@ export function Picture<L extends string, F extends string>({
     content.onPick?.(target.key as SubjectKey);
     setPage(markPick(target, elements));
   };
-  // A subject mark lights its own key; an issue mark lights `issue:<key>` (useIssueHover).
   const hoverMark = (target: IssueTarget | null) =>
     target?.subject
       ? setHovered(registry, { doc, key: target.key as SubjectKey })
       : onIssueHover(target?.key ?? null);
 
-  // A named alias jump writes selection and view together; its landing marks the subject.
   const [landed, setLanded] = useState<{ box: DOMRect | null; n: number } | null>(null);
-  // A jump whose subject has neither meshes nor a centreline here says so instead of doing nothing.
   const [absent, setAbsent] = useState<string | null>(null);
   const markLanding = (ids: ReadonlySet<number>) => () => {
-    const host = pictureHost?.getBoundingClientRect();
-    const box = onScreen(boundsOfIds(read.meshes, content.lines, ids, elements));
+    const hostRect = pictureHost?.getBoundingClientRect();
+    const box = onScreen(boundsOfIds(meshes, content.lines, ids, elements));
     setLanded({
       n: performance.now(),
       box:
-        box && host
+        box && hostRect
           ? DOMRect.fromRect({
-              x: box.x - host.left,
-              y: box.y - host.top,
+              x: box.x - hostRect.left,
+              y: box.y - hostRect.top,
               width: box.width,
               height: box.height,
             })
@@ -467,7 +681,7 @@ export function Picture<L extends string, F extends string>({
   const jumpTo = (stage: Pick<ReturnType<typeof useStage>, "poseOf">, key: SubjectKey) => {
     const { selected: next, ids } = jumpSubject(key, members, elements);
     const same = next === page.selected;
-    const box = ids.size ? boundsOfIds(read.meshes, content.lines, ids, elements) : null;
+    const box = ids.size ? boundsOfIds(meshes, content.lines, ids, elements) : null;
     setLanded(null);
     setAbsent(
       picture === "model" && !box
@@ -500,7 +714,7 @@ export function Picture<L extends string, F extends string>({
     pose,
     bounds,
     lines: content.lines,
-    meshes: read.meshes,
+    meshes,
     orbit,
     lit,
     selected: attentionSelected,
@@ -546,21 +760,35 @@ export function Picture<L extends string, F extends string>({
   ];
   useKeys(chords, stageScope);
 
+  const status =
+    (clip.refusal
+      ? `Section refused: ${clip.refusal}. Clear or edit the cut; showing the unsectioned scene.`
+      : null) ??
+    said ??
+    (read.error
+      ? `scene: ${read.error instanceof Error ? read.error.message : JSON.stringify(read.error)}`
+      : !meshes
+        ? "no meshes: choose a system on a Revit document"
+        : null);
+  useWork(capture.pending, "capturing meshes…");
+
   return (
     <PictureStage
       goTo={(stage) => content.goTo?.((key) => jumpTo(stage, key)) ?? null}
-      {...{
-        kind: "orbit",
-        orbit,
-        bounds,
-        host: pictureHost,
-        selectedBounds: boundsOfIds(read.meshes, content.lines, selected, elements),
-        clearSelection: clearPick,
-      }}
+      kind="orbit"
+      orbit={orbit}
+      bounds={bounds}
+      host={pictureHost}
+      selectedBounds={boundsOfIds(meshes, content.lines, selected, elements)}
+      clearSelection={clearPick}
     >
       {(stage) => {
         pictureJump.current = (key) => jumpTo(stage, key);
-
+        const frameAt = (key: string | null) =>
+          stage.frameOn(key && meshes ? boundsOfInstances(meshes, (i) => i.key === key) : null);
+        const detailRefusal = native
+          ? null
+          : "Choose a current Revit document to read detailed geometry";
         const readout = (
           <PictureReadout
             title={
@@ -581,41 +809,193 @@ export function Picture<L extends string, F extends string>({
           </PictureReadout>
         );
         const model = (
-          <ModelPicture
-            documentKey={pictureKey}
-            sceneView={page.sceneView}
-            paint={content.paint}
-            // How context draws changes drawing only; detailed acquisition stays explicit.
-            contextMode={page.context}
-            onContextMode={(context) => setPage({ context })}
-            kinds={content.kinds}
-            colour={content.colour}
-            contextRadiusFt={page.contextRadiusFt}
-            contextRepresentation={contextRepresentation}
-            onContextRepresentation={setContextRepresentation}
-            detailRefusal={
-              native ? null : "Choose a current Revit document to read detailed geometry"
-            }
-            readout={readout}
-            read={read}
-            capturing={capture.pending}
-            bounds={bounds}
-            orbit={orbit}
-            wheelHost={pictureHost}
-            layers={layers}
-            selected={selected}
-            lit={lit}
-            drawn={drawn}
-            overlay={content.overlay}
-            hoveredIssue={hoveredIssue ?? hoveredStrand}
-            onIssueHover={hoverMark}
-            onIssuePick={pickMark}
-            issue={page.issue || selectedStrand}
-            setPage={setPage}
-            onPick={pick}
-            onClear={clearPick}
-          />
+          <div
+            data-model-picture=""
+            aria-busy={read.pending || undefined}
+            data-reading={read.pending ? "pending" : undefined}
+            className="relative min-h-0 flex-1 overflow-hidden"
+            onPointerMove={() => holdCitation(registry)}
+          >
+            {!read.pending && status && (
+              <Docked corner="tl">
+                <div className="flex min-w-0 p-1">
+                  <OutcomeLine kind={read.error ? "error" : "advisory"} text={status} />
+                </div>
+              </Docked>
+            )}
+            <Scene3D
+              readout={readout}
+              className="size-full"
+              meshes={meshes}
+              focusMeshes={read.focusMeshes}
+              pickingEnabled={!read.pending || read.focusReady === true}
+              orbit={orbit}
+              orbitPivot={stage.orbitPivot}
+              wheelHost={pictureHost}
+              selected={selectedMeshKeys}
+              lit={litMeshKeys}
+              paintOf={paintOf}
+              contextMode={
+                page.context === "off"
+                  ? "off"
+                  : preset === "nearby-structure"
+                    ? "lines"
+                    : page.context
+              }
+              kinds={content.kinds}
+              colour={content.colour}
+              contextRadiusFt={page.contextRadiusFt}
+              preset={preset}
+              clipVolume={clipVolume}
+              plane={plane}
+              onPlane={(viewport) => {
+                if (axis) setAxisPose({ axis, viewport });
+              }}
+              thumbs={thumbs}
+              isolated={layers.has("meshes") ? null : NONE}
+              layers={pictureLayers}
+              hoveredIssue={hoveredIssue ?? hoveredStrand}
+              focusedIssue={page.issue || selectedStrand}
+              onIssueHover={hoverMark}
+              onIssuePick={pickMark}
+              onProject={(project, at, _ray, moving) => {
+                lastFrame.current = { project, size: at };
+                if (!moving && !orbit.moving()) setFramed(lastFrame.current);
+              }}
+              onDoubleClick={(hit) => frameAt(hit?.instance.key ?? null)}
+              onPick={(hit, event) => {
+                if (event.detail > 1) return;
+                if (!hit) return clearPick();
+                if (hit.instance.revitId === null) return setSaid("linked element, not selectable");
+                setSaid(null);
+                pick(hit.instance.revitId);
+              }}
+            />
+            <Docked corner="tr" label="section and context">
+              <div className="flex max-w-112 flex-col items-start gap-1 p-1">
+                {sectionSubject && (
+                  <SectionControls
+                    view={shownView}
+                    subject={sectionSubject}
+                    padding={look.section.paddingFt}
+                    proximity={{
+                      radiusFt: page.contextRadiusFt,
+                      onChange: (radius) => setPage({ contextRadiusFt: radius }),
+                    }}
+                    onChange={(next) => {
+                      editor.cancel();
+                      setSectionDraft(undefined);
+                      setPage({ sceneView: next });
+                    }}
+                    onEdit={() => {
+                      editor.cancel();
+                      setSectionDraft(undefined);
+                      setEditing(!editing);
+                      setAxis(editing ? null : "top");
+                    }}
+                  />
+                )}
+                <Switcher
+                  label="Context style"
+                  value={page.context ?? "off"}
+                  options={[
+                    { value: "off", label: "off", hint: "Hide context" },
+                    { value: "lines", label: "lines", hint: "Context edges" },
+                    { value: "glass", label: "glass", hint: "Transparent context" },
+                  ]}
+                  onChange={(style) => setPage({ context: style as ContextMode })}
+                />
+                <OutcomeLine
+                  kind="advisory"
+                  text={[
+                    contextRepresentation === "meshes" ? "Detailed context" : "Overview",
+                    read.notice ?? "",
+                    read.contextError
+                      ? `context: ${read.contextError instanceof Error ? read.contextError.message : JSON.stringify(read.contextError)}`
+                      : "",
+                    read.completeness?.complete === false
+                      ? (CONTEXT_LIMITS[read.completeness.limitReason ?? ""] ?? "Context limited")
+                      : "",
+                    read.completeness?.deferredCandidates === null
+                      ? "Additional context deferred"
+                      : read.completeness?.deferredCandidates
+                        ? `${read.completeness.deferredCandidates} deferred`
+                        : "",
+                    read.completeness?.acquisitionLimitedElements
+                      ? `${read.completeness.acquisitionLimitedElements} geometry limited`
+                      : "",
+                    read.omittedElements
+                      ? `${read.omittedElements} omitted at the geometry limit`
+                      : "",
+                    read.unavailableElements ? `${read.unavailableElements} unavailable` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" / ")}
+                />
+                <DetailedRead
+                  refusal={detailRefusal}
+                  metadata={read.metadata}
+                  pending={!detailRefusal && contextRepresentation === "meshes" && read.pending}
+                  overview={contextRepresentation === "meshes"}
+                  onRead={() =>
+                    setContextRepresentation(
+                      contextRepresentation === "meshes" ? CONTEXT_DEFAULT : "meshes",
+                    )
+                  }
+                />
+              </div>
+            </Docked>
+            {overlayFrame && annotationProject ? (
+              <div
+                inert={read.pending || undefined}
+                ref={fade}
+                className="pointer-events-none absolute inset-0 transition-opacity duration-(--motion-release) data-flying:opacity-0"
+              >
+                {meshes && (
+                  <svg className="pointer-events-none absolute inset-0 size-full">
+                    <ContinuationMarks meshes={meshes} project={annotationProject} />
+                  </svg>
+                )}
+                {content.overlay?.({
+                  project: annotationProject,
+                  camera: overlayFrame.project,
+                  size: overlayFrame.size,
+                  meshes,
+                  paintOf,
+                  selected,
+                  pick: (id) => pick(id),
+                  frame: (id) =>
+                    frameAt(meshes?.instances.find((i) => i.revitId === id)?.key ?? null),
+                })}
+                {meshes &&
+                  sectionSubject &&
+                  shownView.section &&
+                  shownView.section.kind !== "cuts" &&
+                  !axis && (
+                    <SectionHandles
+                      section={shownView.section}
+                      subject={sectionSubject}
+                      project={overlayFrame.project}
+                      onPreview={setSectionDraft}
+                      onCommit={commitSection}
+                    />
+                  )}
+              </div>
+            ) : null}
+            {editing && bounds && (
+              <SectionEditor
+                controller={editor}
+                section={sceneView.section}
+                bounds={bounds.scene}
+                axis={axis}
+                viewport={plane?.viewport ?? null}
+                onAxis={setAxis}
+                thumbnail={thumbnail}
+              />
+            )}
+          </div>
         );
+
         return renderPane(
           <>
             <div
