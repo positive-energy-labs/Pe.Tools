@@ -122,12 +122,12 @@ export const shellActReads = {
 const placeCommitSchemas = [
   z.strictObject({
     kind: z.literal("place-saved"),
-    bases: shellVectorSchema,
+    bases: shellBasisSchema,
     place: placeSchema,
   }),
   z.strictObject({
     kind: z.literal("place-closed"),
-    bases: shellVectorSchema,
+    bases: shellBasisSchema,
   }),
 ] as const;
 export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
@@ -150,7 +150,7 @@ export const shellRefusalCodes = [
 
 export const shellActResultSchema = z.discriminatedUnion("kind", [
   ...placeCommitSchemas,
-  z.strictObject({ kind: z.literal("committed"), bases: shellVectorSchema }),
+  z.strictObject({ kind: z.literal("committed"), bases: shellBasisSchema }),
   z.discriminatedUnion("reason", [
     z.strictObject({
       kind: z.literal("refused"),
@@ -193,7 +193,6 @@ export const shellFrameSchema = z.strictObject({
   domain,
   hostStart: z.uuid().optional(),
   basis: shellBasisSchema,
-  vector: shellVectorSchema,
   outcome: shellOutcomeSchema,
 });
 export type ShellFrame = z.infer<typeof shellFrameSchema>;
@@ -203,4 +202,4 @@ export const shellTransferSchema = z.strictObject({
   frames: z.array(shellFrameSchema).min(1).max(shellDomains.length),
 });
 export type ShellTransfer = z.infer<typeof shellTransferSchema>;
-export type ShellCut = Readonly<Record<ShellDomain, ShellFrame>>;
+export type ShellCut = Readonly<Record<ShellDomain, ShellFrame>> & { readonly seq: number };

@@ -9,10 +9,11 @@ import { shellReadings } from "#/work/host-reading";
 import { peClient } from "#/host/pe-client";
 
 export function currentRegister(cut: ShellCut | null) {
-  const frame = cut?.Runs;
-  if (frame?.outcome.kind !== "success") return undefined;
+  if (!cut) return undefined;
+  const frame = cut.Runs;
+  if (frame.outcome.kind !== "success") return undefined;
   const parsed = shellRunsSchema.safeParse(frame.outcome.value);
-  return parsed.success ? { ...parsed.data, basis: frame.basis } : undefined;
+  return parsed.success ? { ...parsed.data, basis: frame.basis, seq: cut.seq } : undefined;
 }
 
 type Row = Pick<RegisterRow, "key" | "revision">;
@@ -46,7 +47,7 @@ export async function markSeen(row: Row) {
     };
     stop = readings.subscribe((cut, fresh) => {
       const register = fresh && currentRegister(cut);
-      if (register && register.basis !== current.basis) finish(register);
+      if (register && register.seq !== current.seq) finish(register);
     });
   });
   if (next && isUnseen(next, row)) await send(next);

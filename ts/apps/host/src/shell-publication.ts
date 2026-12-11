@@ -2,10 +2,10 @@ import type { DocumentKey, DocumentLineageEvent, OpenFence, PlacesFile } from "@
 import type { ReadingOutcome } from "@pe/runtime/basis";
 import type { z } from "zod";
 import type {
+  ShellBasis,
   ShellDomain,
   ShellFrame,
   ShellRuns,
-  ShellVector,
   shellWorkSchema,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 
@@ -29,13 +29,6 @@ export type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outc
   outcome: Required<Update>[D];
 };
 export type HostCut = { readonly [D in ShellDomain]: HostFrame<D> };
-export const entries = <T>(read: (domain: ShellDomain) => T) => ({
-  Machine: read("Machine"),
-  Inventory: read("Inventory"),
-  Places: read("Places"),
-  Work: read("Work"),
-  Runs: read("Runs"),
-});
 
 export function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostCut {
   return Object.freeze({
@@ -49,14 +42,13 @@ export function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>)
 
 export function makeFrame<D extends ShellDomain>(
   domain: D,
-  vector: ShellVector,
+  basis: ShellBasis,
   outcome: Required<Update>[D],
   hostStart: string,
 ): HostFrame<D> {
   return immutable({
     domain,
-    basis: vector[domain],
-    vector,
+    basis,
     outcome,
     ...(domain === "Places" && { hostStart }),
   });
