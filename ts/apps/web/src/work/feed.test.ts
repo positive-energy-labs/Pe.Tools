@@ -95,6 +95,25 @@ test("a gap frame tells every subscriber and moves the cursor to the host's last
   expect(seen).toEqual([91]);
 });
 
+test("host-restart gap resets the cursor to a lower seq so subsequent facts are not dropped (M32)", () => {
+  const { feed, sources } = fakeFeed(() => 1000);
+  const gap = vi.fn();
+  const seen: number[] = [];
+  feed.subscribe({ gap, fact: (fact) => seen.push(fact.seq) });
+  sources[0]!.ping(50);
+  expect(feed.seq).toBe(50);
+
+  sources[0]!.fail();
+  vi.advanceTimersByTime(1000);
+  sources[1]!.gap(2);
+  expect(gap).toHaveBeenCalledTimes(1);
+  expect(feed.seq).toBe(2);
+
+  sources[1]!.fact(3, edit(1));
+  expect(seen).toEqual([3]);
+  expect(feed.seq).toBe(3);
+});
+
 test("ready waits for the stream to be live; a stream that could not open reports a gap once it does", async () => {
   const { feed, sources } = fakeFeed(() => 1000);
   const gap = vi.fn();

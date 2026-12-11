@@ -6,6 +6,7 @@ import {
   bindWork,
   feedDep,
   refusalText,
+  staleUnder,
   statelessReadResponse,
   workKey,
   workQuery,
@@ -35,7 +36,7 @@ export type WorkOutcome =
   /** `stale`: the Work moved past the revision this edit was made on; the snapshot is read again. */
   | { readonly ok: false; readonly stale: boolean; readonly error: string };
 
-export interface WorkEdit {
+interface WorkEdit {
   /** What History calls this edit. */
   readonly label?: string;
   /** Route presentation kept beside the edit in History. */
@@ -97,6 +98,7 @@ function openWork<TSchema extends z.ZodType>(
 ) {
   type Doc = z.infer<TSchema>;
   const dep = feedDep.work(workKey(key));
+  const deps: readonly string[] = [dep];
   const input = { params: { route: key.route }, query: workQuery(key) };
 
   let state: WorkState<Doc> = { value: undefined, error: null, loading: true };
@@ -113,8 +115,7 @@ function openWork<TSchema extends z.ZodType>(
   };
 
   const isStale = (fact: FeedFact, held: Held<Doc> | undefined): boolean =>
-    fact.event.dep === dep &&
-    fact.seq > (held?.seq ?? -1) &&
+    staleUnder({ seq: held?.seq ?? -1, deps }, fact) &&
     (fact.event.kind !== "work" || fact.event.revision !== held?.revision);
 
   const settle = (next: Pick<WorkState<Doc>, "value" | "error">) => {

@@ -9,7 +9,10 @@ import {
   feedDep,
   readingKey,
   shellTransferSchema,
+  staleUnder,
+  workKey,
   type DocumentKey,
+  type FeedDep,
   type FeedFact,
   type Reading,
   type ReadingRequest,
@@ -38,23 +41,30 @@ export const previousOf = <T>(reading: Reading<T>): T | undefined =>
       ? undefined
       : reading.previous;
 
-function resourceStale(request: ReadingRequest, key: string, { event }: FeedFact): boolean {
-  if (request.kind === "machine") return event.dep === feedDep.machine;
-  if (request.kind === "inventory") return event.dep === feedDep.inventory;
-  if (request.kind === "shell")
-    return event.dep === feedDep.shell || event.kind === "work" || event.kind === "command";
-  if (request.kind === "capabilities" || request.kind === "field-options")
-    return event.dep === feedDep.inventory || (event.kind === "reading" && event.key === key);
-  if (request.kind === "thread-work")
-    return (
-      event.dep === feedDep.inventory ||
-      event.kind === "work" ||
-      event.kind === "command" ||
-      (event.kind === "reading" && event.key === key)
-    );
-  if (request.kind === "receipts")
-    return event.kind === "command" || (event.kind === "reading" && event.key === key);
-  return event.kind === "reading" && event.key === key;
+function resourceDeps(request: ReadingRequest): readonly FeedDep[] {
+  switch (request.kind) {
+    case "machine":
+      return [feedDep.machine];
+    case "inventory":
+    case "capabilities":
+      return [feedDep.inventory];
+    case "shell":
+      return [feedDep.shell];
+    case "field-options":
+      return [feedDep.inventory, feedDep.document(request.target)];
+    case "thread-work":
+      return [feedDep.inventory, feedDep.shell];
+    case "receipts": {
+      const target =
+        request.target ??
+        (request.scope?.target?.kind === "document" ? request.scope.target.key : undefined);
+      return target ? [feedDep.receipts(target), feedDep.shell] : [feedDep.shell];
+    }
+    case "work":
+      return [feedDep.work(workKey(request))];
+    default:
+      return [feedDep.shell];
+  }
 }
 
 function decodeResource(request: ReadingRequest, value: unknown): Reading<unknown> {
@@ -78,7 +88,9 @@ function decodeResource(request: ReadingRequest, value: unknown): Reading<unknow
 
 interface ResourceEntry {
   readonly key: string;
+  readonly deps: readonly FeedDep[];
   reading: Reading<unknown>;
+  seq: number;
   refs: number;
   readonly listeners: Set<() => void>;
   inflight: AbortController | null;
@@ -96,7 +108,9 @@ function getEntry(request: ReadingRequest): ResourceEntry {
   if (existing) return existing;
   const entry: ResourceEntry = {
     key,
+    deps: resourceDeps(request),
     reading: { state: "loading", requestId: key, deadline: Date.now() + 30_000 },
+    seq: 0,
     refs: 0,
     listeners: new Set(),
     inflight: null,
@@ -105,9 +119,11 @@ function getEntry(request: ReadingRequest): ResourceEntry {
     reload() {
       entry.inflight?.abort();
       const controller = (entry.inflight = new AbortController());
+      let startedSeq = 0;
       void feed
         .ready()
         .then(async (): Promise<Reading<unknown>> => {
+          startedSeq = feed.seq ?? 0;
           const answer = await peClient.call(
             "reading.get",
             { body: request },
@@ -139,8 +155,8 @@ function getEntry(request: ReadingRequest): ResourceEntry {
         .then((next) => {
           if (controller.signal.aborted) return;
           entry.inflight = null;
-          const again =
-            entry.missed || entry.arrived.some((fact) => resourceStale(request, key, fact));
+          entry.seq = startedSeq;
+          const again = entry.missed || entry.arrived.some((fact) => staleUnder(entry, fact));
           entry.arrived = [];
           entry.missed = false;
           entry.reading = next;
@@ -161,7 +177,7 @@ function acquire(request: ReadingRequest, listener: () => void): () => void {
     entry.stop = feed.subscribe({
       fact(fact) {
         if (entry.inflight) entry.arrived.push(fact);
-        else if (resourceStale(request, entry.key, fact)) entry.reload();
+        else if (staleUnder(entry, fact)) entry.reload();
       },
       gap() {
         if (entry.inflight) entry.missed = true;
@@ -208,7 +224,7 @@ export function useResourceReading<T = unknown>(request: ReadingRequest | null):
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useResourceReadingSlice<T, S>(
+function useResourceReadingSlice<T, S>(
   request: ReadingRequest | null,
   select: (reading: Reading<T>) => S,
 ): S {
