@@ -29,7 +29,7 @@ export interface CommandResources {
   target?(target: ExecutionTarget, needs: ActionNeed): Promise<string | null | void>;
   effectPath?(effect: Extract<RouteEffect, { kind: "member" }>): Promise<string | undefined>;
   /**
-   * Why a file cannot bind Work here, or null (`fileWorkAdmission` over this runtime's Pods root).
+   * Why a file cannot bind Work here, or null (`fileHomes(...).admit` over this runtime's Pods root).
    * Absent, the product's homes answer and no project home binds.
    */
   admitFile?: (file: import("@pe/host-contracts/agent").FileAddress) => Promise<string | null>;

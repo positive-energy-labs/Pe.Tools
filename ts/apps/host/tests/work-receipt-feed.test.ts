@@ -1,4 +1,4 @@
-import { bindWork } from "@pe/host-contracts/agent";
+import { bindFile, bindWork, type WorkKey } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { expect, test, vi } from "vite-plus/test";
 import { actionReceiptSchema, actionStatusSchema, type Receipt } from "@pe/host-contracts/agent";
@@ -130,6 +130,49 @@ test("scope membership is target OR consumed Work, including a refused basis", a
   if (ready?.kind !== "ready") throw Error("missing acquisition");
   expect(ready.receipts.rows.map((row) => row.id)).toEqual(["target", "consumed", "basis"]);
   release();
+});
+
+test("a document Work takes only its own document's receipts; a file Work takes only its consumers", async () => {
+  const file = bindFile({ home: "user", path: "Settings/ducts.json" });
+  const consuming = (work: WorkKey) => ({
+    kind: "work",
+    probe: { handle: { key: work, revision: 1 }, paths: [["a"]] },
+    expected: { a: 1 },
+  });
+  const on = (id: string, document: string, consumes: unknown[] = []) =>
+    ({
+      ...row(id),
+      body: {
+        kind: "action",
+        value: actionReceiptSchema.parse({
+          ...((row(id).body as { value: unknown }).value as object),
+          target: { kind: "document", key: document },
+          consumes,
+        }),
+      },
+    }) as Receipt;
+  const journal = {
+    subscribe: () => () => {},
+    read: async () => [
+      on("own", "test"),
+      on("elsewhere", "other"),
+      on("elsewhere-consumed", "other", [consuming(key)]),
+      on("file-consumed", "test", [consuming(file)]),
+    ],
+  };
+  const ids = async (work: WorkKey) => {
+    const values: ReceiptFeedState[] = [];
+    const release = observeWorkReceipts(journal, { key: work }, (value) => values.push(value));
+    await Promise.resolve();
+    release();
+    const ready = values.at(-1);
+    if (ready?.kind !== "ready") throw Error("missing acquisition");
+    return ready.receipts.rows.map((row) => row.id);
+  };
+  // Another document's receipt joins only by consuming this Work.
+  expect(await ids(key)).toEqual(["own", "elsewhere-consumed", "file-consumed"]);
+  // A file Work belongs to no document: a receipt on a document joins only by consuming the file.
+  expect(await ids(file)).toEqual(["file-consumed"]);
 });
 
 test("a failed acquisition retires its feed and later subscribers reacquire", async () => {

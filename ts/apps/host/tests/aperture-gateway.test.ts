@@ -655,7 +655,7 @@ test("P46 fallback: Save -> Clear -> generic Settings Undo is unavailable/refuse
     ok: false,
     error: "Change the Aperture gateway from its card in Settings › Host.",
   });
-  expect(() => homeWriteSource.step(apertureStepRef, human)).toThrow(
+  await expect(homeWriteSource.step(apertureStepRef, human)).rejects.toThrow(
     "Change the Aperture gateway from its card in Settings › Host.",
   );
 

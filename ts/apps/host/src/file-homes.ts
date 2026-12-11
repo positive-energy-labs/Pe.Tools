@@ -1,0 +1,87 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import type { FileAddress, FileHome } from "@pe/host-contracts/agent";
+import { projectSettingsHomeId, tierHome } from "@pe/host-internal/settings-files";
+import { productPodsRoots, readPackage, type PodsRoots } from "./packages.ts";
+import type { DocumentRow } from "./session-inventory.ts";
+
+type OpenModels = readonly Pick<DocumentRow, "projectHome">[];
+
+/**
+ * The one file-home resolver a runtime owns (ADR 0071 Seam 3): its open models and its Pods roots.
+ * Every file-Work door (route-state binding, command admission, the Timeline's Pod files) resolves
+ * a home through one of these, so the doors cannot drift on what `<home>/<path>` names.
+ */
+export type FileHomes = {
+  /** The folder a file address is relative to, or null when its home does not resolve here. */
+  readonly resolve: (home: FileHome) => Promise<string | null>;
+  /** Why a file cannot bind Work here, or null: its home resolves and its path has its disk casing. */
+  readonly admit: (file: FileAddress) => Promise<string | null>;
+};
+
+/**
+ * `documents` answers the open models at each use; `podsRoots` absent means the product's own Pods
+ * roots, read at each use.
+ */
+export function fileHomes(
+  documents: () => OpenModels | Promise<OpenModels>,
+  podsRoots?: PodsRoots,
+): FileHomes {
+  const resolve = async (home: FileHome) =>
+    resolveFileHome(home, await documents(), podsRoots ?? productPodsRoots(null));
+  return {
+    resolve,
+    admit: async (file) => fileWorkRefusal(file, await resolve(file.home)),
+  };
+}
+
+/**
+ * The folder a file address is relative to, or null when it does not resolve here (ADR 0071
+ * Seam 3: an unresolved home refuses at bind). `project:<id>` resolves through the open model whose
+ * accepted project home has that id (`projectSettingsHomeId`); no open model, no project home. A
+ * Pod resolves to its folder; the write door still re-checks that the Pod is enabled.
+ */
+export async function resolveFileHome(
+  home: FileHome,
+  documents: OpenModels,
+  podsRoots: PodsRoots,
+): Promise<string | null> {
+  if (home === "user" || home === "firm") return tierHome(home, null).home;
+  if (home.startsWith("pod:"))
+    return readPackage(home.slice(4), { podsRoots }).then(
+      (pod) => pod.directory,
+      () => null,
+    );
+  const id = home.slice("project:".length);
+  const pointer = documents.find(
+    ({ projectHome }) => projectHome && projectSettingsHomeId(projectHome) === id,
+  )?.projectHome;
+  return pointer ? tierHome("project", pointer).home : null;
+}
+
+/**
+ * Why a file cannot bind Work, or null. Its home must resolve, and each existing segment of its path
+ * must match a directory entry exactly: NTFS folds case, so `Fans.json` and `fans.json` would
+ * otherwise mint two Works for one file. A segment that does not exist yet binds as spelled.
+ */
+export function fileWorkRefusal(file: FileAddress, root: string | null): string | null {
+  if (root === null) return `The ${file.home} home does not resolve here; no Work was bound.`;
+  let folder = root;
+  for (const segment of file.path.split("/")) {
+    let names: string[];
+    try {
+      names = readdirSync(folder);
+    } catch {
+      return null;
+    }
+    if (names.includes(segment)) {
+      folder = join(folder, segment);
+      continue;
+    }
+    const actual = names.find((name) => name.toUpperCase() === segment.toUpperCase());
+    return actual
+      ? `${file.path} names "${actual}" on disk as "${segment}"; bind it with the casing it has there.`
+      : null;
+  }
+  return null;
+}
