@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "vp build",
-    "test": "vp test",
+    "test": "vp test && node --test ../../../examples/pods/snowdon-circuits/tests",
     "check": "vp check"
   },
   "dependencies": {
