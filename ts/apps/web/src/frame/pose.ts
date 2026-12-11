@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type { LayoutNode } from "@pe/agent-contracts";
 
-export type GraphFrameAct =
+type GraphFrameAct =
   | { readonly kind: "size"; readonly split: string; readonly size: number }
   | { readonly kind: "fold"; readonly leaf: string }
   | { readonly kind: "expand"; readonly leaf: string }
@@ -137,25 +137,6 @@ function usePose(key: string) {
   );
   const dispatch = useCallback((act: GraphFrameAct) => dispatchPose(key, act), [key]);
   return { ...entry, dispatch };
-}
-
-/** One fold the person chose outside any solved tree (the desk's sidebar), with its first-run
- *  state. Only `set` writes it: no address move and no Pea act does. */
-export function useFold(key: string, leaf: string, initial: boolean) {
-  const start = useMemo<Pose>(
-    () => ({ sizes: {}, folded: initial ? [leaf] : [] }),
-    [leaf, initial],
-  );
-  const { pose } = useSyncExternalStore(
-    subscribe,
-    () => readPose(key, start),
-    () => readPose(key, start),
-  );
-  const set = useCallback(
-    (folded: boolean) => dispatchPose(key, { kind: folded ? "fold" : "expand", leaf }, start),
-    [key, leaf, start],
-  );
-  return { folded: pose.folded.includes(leaf), set };
 }
 
 /** One solved layout host: measure the host, read the pose at `key`, solve the reduced tree. */

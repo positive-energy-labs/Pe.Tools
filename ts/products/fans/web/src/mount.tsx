@@ -5,15 +5,20 @@ import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 
 import type { FansCalcEdits } from "@pe/fans-contract/product";
-import type { SubjectRefCode } from "@pe/agent-contracts";
+import type {
+  ExecutionTarget,
+  Immutable,
+  ListSearch,
+  Many,
+  ReadingState,
+  SubjectRefCode,
+} from "@pe/agent-contracts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/web-kernel/attention";
-// Dated exception (ADR 0069, closes at ub-delete-kit): the subject scope `ElementText`, go-to and
-// the picture's annotations read is kit's context, shared with the unported duct-systems surface.
 import { SubjectTextContext } from "@pe/web-kernel/attention";
-import { useMemo } from "react";
-import { calc as sheet, type FansDrawContext } from "./context.ts";
-import { valueOf } from "@pe/ducts-web/context";
+import { useMemo, type ReactNode, type RefObject } from "react";
+import type { FansCalcData } from "./context.ts";
+import { valueOf, type WorkPatchError } from "@pe/ducts-web/context";
 import { issueOf, issueSubject } from "@pe/ducts-web/cell-focus";
 import { ductsLink } from "@pe/ducts-web/identity";
 import { subjectNamer } from "@pe/ducts-web/subject-text";
@@ -32,26 +37,53 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { calcSystems } from "@pe/ducts-web/calc/scoped-snapshot";
 import { EMPTY_CALC_STATE } from "./calc/state.ts";
 import { Ledger, Roster } from "./calc/view.tsx";
-export type CalcContext = FansDrawContext;
-export function useCalcData(ctx: CalcContext, snapshot: DuctSnapshot) {
-  const authored = ctx.page.read();
-  const reading = ctx.value;
-  const value = reading.value;
+export interface FansRosterProps {
+  readonly roster: ReadingState<FansCalcData>;
+  readonly calc: ReadingState<FansCalcData>;
+  readonly target: ExecutionTarget | null;
+  readonly fan: Many<string>;
+  readonly rosterSearch: ListSearch;
+  readonly rosterSort: "" | "name";
+  readonly onQuery: (search: ListSearch, sort: "" | "name") => void;
+  readonly onSelect: (id: string) => void;
+}
+
+export interface FansLedgerProps {
+  readonly calc: ReadingState<FansCalcData>;
+  readonly target: ExecutionTarget | null;
+  readonly selected: readonly string[];
+  readonly onSelect: (id: string) => void;
+  readonly onEdit: (edits: FansCalcEdits, history?: EditMeta) => Promise<WorkPatchError>;
+}
+
+export function useCalcData(
+  {
+    calc,
+    selected: selectedIds,
+    onEdit,
+  }: {
+    readonly calc: ReadingState<FansCalcData>;
+    readonly selected: readonly string[];
+    readonly onEdit?: (edits: FansCalcEdits, history?: EditMeta) => Promise<WorkPatchError>;
+  },
+  snapshot: DuctSnapshot,
+) {
+  const value = valueOf(calc);
   const sheet = value?.open ?? null;
-  const fans = ctx.value.value?.fans;
+  const fans = value?.fans;
   const roster = rosterOrder(value?.rows ?? fans?.rows ?? []);
   const nameOf = useMemo(() => subjectNamer(snapshot), [snapshot]);
-  const selected = authored.selected.map(({ id }) => id).join(",");
+  const selected = selectedIds.join(",");
   const changeInputs = async (
     edits: FansCalcEdits,
     history: EditMeta = { label: editLabel(edits, (key) => nameOf(workElementId(snapshot, key))) },
   ) => {
-    return ctx.cells.edit(edits, history).then((result) => result ?? undefined);
+    if (!onEdit) return undefined;
+    return onEdit(edits, history).then((result) => result ?? undefined);
   };
   return {
-    authored,
     snapshot,
-    reading,
+    reading: calc,
     value,
     sheet,
     fans,
@@ -63,34 +95,42 @@ export function useCalcData(ctx: CalcContext, snapshot: DuctSnapshot) {
     state: value?.calcView ?? EMPTY_CALC_STATE,
     fanKey: stableFanKey,
     changeInputs,
-    busy: reading.state === "refreshing",
+    busy: calc.state === "refreshing",
   };
 }
-export function RosterBody({ ctx }: { ctx: CalcContext }) {
-  const authored = ctx.page.read();
+
+export function RosterBody({
+  roster: rosterRead,
+  calc,
+  target,
+  fan,
+  rosterSearch,
+  rosterSort,
+  onQuery,
+  onSelect,
+}: FansRosterProps) {
   // This pane's read is the roster; the open sheet is a second reading, and it wins where it is held.
-  const opened = ctx.read(sheet),
-    held = valueOf(opened) ?? ctx.value.value;
+  const held = valueOf(calc) ?? valueOf(rosterRead);
   const snapshot = calcSnapshot(held?.calcSnapshot);
   const fans = held?.fans;
   const roster = rosterOrder(held?.rows ?? fans?.rows ?? []);
-  const busy = opened.state === "reading" || opened.state === "refreshing";
+  const busy = calc.state === "reading" || calc.state === "refreshing";
   const nameOf = useMemo(
     () => ("kind" in snapshot ? (id: number) => String(id) : subjectNamer(snapshot)),
     [snapshot],
   );
   const subject = useAdmittedSubject();
   const open = (row: FanPort) => subject?.toggle(stableFanKey(row));
-  const pickedFans = authored.fan.kind === "all" ? [] : authored.fan.ids;
+  const pickedFans = fan.kind === "all" ? [] : fan.ids;
   const search = useRouteSearchSlice((search) => search);
   const ownPane = (
     <>
       <Roster
         props={{
           address: {
-            search: authored.rosterSearch,
-            sort: authored.rosterSort,
-            onChange: (rosterSearch, rosterSort) => ctx.page.query({ rosterSearch, rosterSort }),
+            search: rosterSearch,
+            sort: rosterSort,
+            onChange: onQuery,
           },
           nameOf,
           roster: roster,
@@ -108,43 +148,51 @@ export function RosterBody({ ctx }: { ctx: CalcContext }) {
     </>
   );
   return (
-    <CalcFrame ctx={ctx} snapshot={snapshot} nameOf={nameOf}>
+    <CalcFrame target={target} onSelect={onSelect} snapshot={snapshot} nameOf={nameOf}>
       {ownPane}
     </CalcFrame>
   );
 }
-export function CalcEmpty({ value }: { value: CalcContext["value"] }) {
+
+export function CalcEmpty({ value }: { value: ReadingState<FansCalcData> }) {
   return value.state === "refreshing" ? (
     <p role="status">computing</p>
   ) : (
     <p>Open a fan from the roster.</p>
   );
 }
-export function LedgerBody({ ctx }: { ctx: CalcContext }) {
-  const snapshot = calcSnapshot(ctx.value.value?.calcSnapshot);
+
+export function LedgerBody(props: FansLedgerProps) {
+  const snapshot = calcSnapshot(valueOf(props.calc)?.calcSnapshot);
   return "kind" in snapshot ? (
-    <CalcEmpty value={ctx.value} />
+    <CalcEmpty value={props.calc} />
   ) : (
-    <LedgerContent ctx={ctx} snapshot={snapshot} />
+    <LedgerContent {...props} snapshot={snapshot} />
   );
 }
-function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnapshot }) {
+
+function LedgerContent({
+  calc,
+  target,
+  selected: selectedIds,
+  onSelect,
+  onEdit,
+  snapshot,
+}: FansLedgerProps & { snapshot: DuctSnapshot }) {
   const nativeElement = (id: number) => {
     const e = [...snapshot.nodes, ...snapshot.segments].find((e) => e.id === id);
     if (!e) throw Error(`Element ${id} is unavailable`);
     return e;
   };
-  const { reading, sheet, roster, nameOf, selected, changeInputs, busy } = useCalcData(
-    ctx,
+  const { reading, value, sheet, roster, nameOf, selected, changeInputs, busy } = useCalcData(
+    { calc, selected: selectedIds, onEdit },
     snapshot,
   );
   const fan = sheet?.overview.fan;
   const port =
     fan &&
     roster.find(({ unitId, portIndex }) => unitId === fan.unitId && portIndex === fan.portIndex);
-  const select = (selected: string) =>
-    ctx.selection.set(selected ? [{ kind: "focus", id: selected }] : []);
-  const state = ctx.value.value?.calcView ?? EMPTY_CALC_STATE;
+  const state = value?.calcView ?? EMPTY_CALC_STATE;
   const search = useRouteSearchSlice((search) => search);
   const closerOf = (
     blocker: import("./calc/tiers.ts").CalcBlocker,
@@ -181,8 +229,7 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
       fittingOf: (key) => sheet?.inputs?.fittings.find((f) => f.key === key) ?? null,
       tableTitles: sheet?.inputs?.tableTitles ?? {},
     });
-    const labelled = (verb: string, action: Closer["action"]) =>
-      action ? ctx.cells.label(editsFor([{ ...closer, action }]), verb) : verb;
+    const labelled = (verb: string) => verb;
     // No cross-route write (ruling 2026-11-10): a fix whose Work is /ducts' is a link that opens /ducts
     // on the blocker's element, named by what it fixes; only Fans' own fixes stage here.
     const linkTo = (action: CloserAction | null | undefined): CloserLink | null => {
@@ -222,7 +269,7 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
       action: own(link, closer.action),
       input: link ? null : closer.input,
       refusal: link ? null : closer.refusal,
-      verb: link ? link.says : labelled(closer.verb, closer.action),
+      verb: link ? link.says : labelled(closer.verb),
       secondary:
         closer.secondary &&
         (() => {
@@ -232,7 +279,7 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
             link: l,
             action: own(l, closer.secondary.action),
             refusal: l ? null : closer.secondary.refusal,
-            verb: l ? l.says : labelled(closer.secondary.verb, closer.secondary.action),
+            verb: l ? l.says : labelled(closer.secondary.verb),
           };
         })(),
       crossing:
@@ -244,14 +291,14 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
             link: l,
             action: own(l, closer.crossing.action),
             refusal: l ? null : closer.crossing.refusal,
-            verb: l ? l.says : labelled(closer.crossing.verb, closer.crossing.action),
+            verb: l ? l.says : labelled(closer.crossing.verb),
           };
         })(),
       choices: link
         ? null
         : closer.choices?.map((choice) => ({
             ...choice,
-            verb: labelled(choice.verb, choice.action),
+            verb: labelled(choice.verb),
           })),
     };
   };
@@ -306,7 +353,7 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
         taken: state.taken,
         inputs: state.inputs,
         busy: busy,
-        loading: ctx.value.state === "refreshing",
+        loading: calc.state === "refreshing",
         error: null,
         changeInputs: changeInputs,
         subjectFor: (id) => elementSubject(nativeElement(id)),
@@ -315,7 +362,7 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
         closeMany: (closers: readonly Closer[]) => changeInputs(editsFor(closers)),
         focusedBlocker: issueOf(selected) || null,
         focusBlocker: (issue: string | null) => {
-          select(issue ? issueSubject(issue) : "");
+          onSelect(issue ? issueSubject(issue) : "");
         },
       }}
     />
@@ -327,7 +374,7 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
     sheet?.inputs?.tableTitles ?? {},
   );
   return (
-    <CalcFrame ctx={ctx} snapshot={snapshot} nameOf={nameOf}>
+    <CalcFrame target={target} onSelect={onSelect} snapshot={snapshot} nameOf={nameOf}>
       {ownPane}
       <FittingReadouts
         groups={groups}
@@ -339,26 +386,27 @@ function LedgerContent({ ctx, snapshot }: { ctx: CalcContext; snapshot: DuctSnap
 }
 /** Drawing consumers own a mutable clone; the kernel retains immutable evidence. */
 export function calcSnapshot(
-  value: import("@pe/agent-contracts").Immutable<DuctSnapshot | { kind: "absent" }> | undefined,
+  value: Immutable<DuctSnapshot | { kind: "absent" }> | undefined,
 ): (DuctSnapshot & { sourceVersion?: string }) | { kind: "absent" } {
   return structuredClone(value ?? { kind: "absent" }) as
     | (DuctSnapshot & { sourceVersion?: string })
     | { kind: "absent" };
 }
 export function CalcFrame({
-  ctx,
+  target,
+  onSelect,
   snapshot,
   nameOf,
   jump,
   children,
 }: {
-  ctx: CalcContext;
+  target: ExecutionTarget | null;
+  onSelect: (id: string) => void;
   snapshot: DuctSnapshot | { kind: "absent" };
   nameOf: ReturnType<typeof subjectNamer>;
-  jump?: import("react").RefObject<((key: SubjectKey) => void) | null>;
-  children: import("react").ReactNode;
+  jump?: RefObject<((key: SubjectKey) => void) | null>;
+  children: ReactNode;
 }) {
-  const target = ctx.target;
   const document = target?.kind === "document" ? target.key : null;
   const attentionDoc = document ?? "fans:unbound";
   const refProps = useRevitSubjectProps();
@@ -366,7 +414,7 @@ export function CalcFrame({
   const go = (id: number) => {
     const key = elements.keyOf(id);
     if (!key) return;
-    return jump?.current ? jump.current(key) : ctx.selection.set([{ kind: "focus", id: key }]);
+    return jump?.current ? jump.current(key) : onSelect(key);
   };
   return (
     <>

@@ -1,13 +1,4 @@
-import type { ReactNode } from "react";
-import type {
-  ExecutionTarget,
-  Immutable,
-  Many,
-  Present,
-  ReadingState,
-  RouteStatePatch,
-  SubjectRefCode,
-} from "@pe/agent-contracts";
+import type { Immutable, Many, ReadingState, SubjectRefCode } from "@pe/agent-contracts";
 import { subjectOf } from "@pe/agent-contracts/subject-ref";
 
 /** Reason text for a refused/stale reading state. */
@@ -33,53 +24,4 @@ export function namesOf(value: Many<SubjectRefCode>): string[] | "all" {
   });
 }
 
-export type FocusItem = { readonly kind: "focus"; readonly id: string };
-
 export type WorkPatchError = { readonly code?: string; readonly message: string } | null;
-
-export interface ProductDrawContext<
-  TPage extends Record<string, unknown>,
-  TValue,
-  TWork = never,
-  TEdit = never,
-  /** What `cells.at` hands its surface: the app's Work cell handle, typed by the surface that draws it. */
-  TCell = unknown,
-> {
-  readonly page: {
-    readonly read: () => Immutable<TPage>;
-    readonly pose: (patch: Partial<Immutable<TPage>>) => void;
-    readonly query: (patch: Partial<Immutable<TPage>>) => void;
-    readonly select: (items: readonly FocusItem[]) => void;
-    readonly subject?: (value: unknown) => void;
-  };
-  readonly selection: {
-    readonly read: () => readonly FocusItem[];
-    readonly set: (items: readonly FocusItem[]) => void;
-    readonly toggle?: (item: FocusItem) => void;
-    readonly clear?: () => void;
-  };
-  readonly target: ExecutionTarget | null;
-  readonly value: Present<TValue>;
-  readonly read: <
-    R extends {
-      readonly output: import("zod").ZodType<{ readonly value?: { readonly data: any } | null }>;
-    },
-  >(
-    handle: R,
-  ) => ReadingState<NonNullable<import("zod").output<R["output"]>["value"]>["data"]>;
-  readonly cells: {
-    readonly doc: Immutable<TWork> | null;
-    readonly state: ReadingState<TWork>;
-    readonly basis?: { readonly workRevision: number } | null;
-    readonly owner?: () => { readonly route: string; readonly label: string };
-    readonly at: (path: readonly [string, ...string[]]) => TCell;
-    readonly patch: (
-      patches: readonly RouteStatePatch[],
-      history?: unknown,
-    ) => Promise<WorkPatchError>;
-    readonly edit: (input: TEdit, history?: unknown) => Promise<WorkPatchError>;
-    readonly label: (input: TEdit, verb: string) => string;
-  };
-  readonly refresh: () => void;
-  readonly absent: (state: ReadingState<unknown>) => ReactNode;
-}

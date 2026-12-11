@@ -318,14 +318,6 @@ export function hardFloor(input: FrameInput): number {
     : 0;
 }
 
-/** The desk's widths beside the tool, as data. ponytail: round 3's tuned numbers (`side` the
- *  sidebar, `comfort` the least a pushed tool keeps), the owner's to move. */
-export const DESK = { side: 272, comfort: 720 } as const;
-/** The open sidebar pushes the tool while the tool keeps its comfort and its own floor, else it
- *  lies over the tool. Derived from the solved tools pane, never stored. */
-export const deskRoom = (pane: number, floor = 0): "push" | "over" =>
-  pane - DESK.side >= Math.max(DESK.comfort, floor) ? "push" : "over";
-
 /** The frame's whole arrangement as data: no DOM, no storage, no React. */
 export function solveFrame(input: FrameInput): FrameSolution {
   const { measured, tree } = input;

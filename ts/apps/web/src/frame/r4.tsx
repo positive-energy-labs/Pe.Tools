@@ -178,8 +178,6 @@ function Page(props: FrameProps) {
                   place,
                   <FaceDoors />,
                 )}
-                pane={dockSplit?.sizes[0] ?? 0}
-                floor={frame.minimums.end?.width ?? 0}
               />
             </Pane>
           }

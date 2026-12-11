@@ -39,9 +39,9 @@ export function useFace() {
   };
 }
 
-/** How much of the tools pane the desk takes: its rail beside the up tool, its sidebar beside
- *  it, or the whole pane with the tool put down. Derived, never stored. */
-export type Reach = "rail" | "sidebar" | "whole";
+/** How much of the tools pane the desk takes: its rail beside the up tool, or the whole pane with
+ *  the tool put down. Derived, never stored. */
+export type Reach = "rail" | "whole";
 /** `?desk=whole`, a window key: the up Place is put down on the whole desk, and the address
  *  still names it, so a reload keeps the tool to pick up. */
 const DESK = "desk";
@@ -56,9 +56,9 @@ function putDown(search: URLSearchParams, down: boolean) {
   return next;
 }
 
-/** No tool up, or the tool put down, is the whole desk; else the person's sidebar choice. */
-export const reachOf = ({ tool, down, wide }: { tool: boolean; down: boolean; wide: boolean }) =>
-  (!tool || down ? "whole" : wide ? "sidebar" : "rail") satisfies Reach;
+/** No tool up, or the tool put down, is the whole desk; else its spine rail beside the tool. */
+export const reachOf = ({ tool, down }: { tool: boolean; down: boolean }): Reach =>
+  !tool || down ? "whole" : "rail";
 
 /** The desk's commands, for surfaces outside it (a Register row, a Revit session, Find): put the
  *  tool down or pick it up (Ctrl+.), and show the whole desk at one row. Null outside the frame. */

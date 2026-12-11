@@ -1,22 +1,38 @@
 /**
  * The /fans picture slot's overlay (ADR 0035 rule 2): what the closed marks cannot express of the
  * open fans' walk, handed to the kernel's picture pane as parts. The walk's drawing is the duct
- * sheet's own (`ducts/sheet/picture.tsx`); this file only adapts the route's context to it. It
+ * sheet's own (`ducts/sheet/picture.tsx`); this file only adapts the route's props to it. It
  * mounts no picture: the kernel pane owns capture, pose, selection, marks and findings.
  */
 import { systemScope } from "@pe/ducts-domain/system-scope";
 import { espWord } from "@pe/agent-contracts/slots";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { SubjectKey } from "@pe/web-kernel/attention";
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { CalcPicture } from "./calc/picture.tsx";
-import type { PictureOverlayProps } from "@pe/web-kernel/scene/picture/content";
+import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { CalcEmpty, CalcFrame, calcSnapshot, useCalcData } from "./mount.tsx";
-import type { FansDrawContext } from "./context.ts";
+import type { FansCalcData } from "./context.ts";
+import { valueOf } from "@pe/ducts-web/context";
 import type { FanEspValues } from "@pe/fans-contract/fans-inputs";
-import type { Immutable } from "@pe/agent-contracts";
+import type {
+  ExecutionTarget,
+  Immutable,
+  Many,
+  PicturePage,
+  ReadingState,
+} from "@pe/agent-contracts";
 
-type Props = PictureOverlayProps<FansDrawContext>;
+export interface FanPictureProps {
+  readonly calc: ReadingState<FansCalcData>;
+  readonly target: ExecutionTarget | null;
+  readonly fan: Many<string>;
+  readonly pose: Pick<PicturePage, "layers" | "context" | "encoding">;
+  readonly onPose: (patch: Partial<PicturePage>) => void;
+  readonly selected: readonly string[];
+  readonly onSelect: (id: string) => void;
+  readonly picture: (parts: PictureParts) => ReactNode;
+}
 
 const inWg = (value: number) => `${value.toFixed(2)} in-wg`;
 /**
@@ -42,30 +58,36 @@ export function espWarnings({ rated, required }: Immutable<FanEspValues>): strin
   ];
 }
 
-export function FanPicture({ ctx, picture }: Props) {
-  const snapshot = calcSnapshot(ctx.value.value?.calcSnapshot);
+export function FanPicture(props: FanPictureProps) {
+  const snapshot = calcSnapshot(valueOf(props.calc)?.calcSnapshot);
   return "kind" in snapshot ? (
-    <CalcEmpty value={ctx.value} />
+    <CalcEmpty value={props.calc} />
   ) : (
-    <FanWalk ctx={ctx} snapshot={snapshot} picture={picture} />
+    <FanWalk {...props} snapshot={snapshot} />
   );
 }
 
 function FanWalk({
-  ctx,
+  calc,
+  target,
+  fan,
+  pose,
+  onPose,
+  selected,
+  onSelect,
   snapshot,
   picture,
-}: Pick<Props, "ctx" | "picture"> & { snapshot: DuctSnapshot & { sourceVersion?: string } }) {
-  const { authored, value, sheet, roster, nameOf, issue, state, fanKey } = useCalcData(
-    ctx,
+}: FanPictureProps & { snapshot: DuctSnapshot & { sourceVersion?: string } }) {
+  const { value, sheet, roster, nameOf, issue, state, fanKey } = useCalcData(
+    { calc, selected },
     snapshot,
   );
-  const picked = authored.fan.kind === "all" ? "all" : authored.fan.ids;
+  const picked = fan.kind === "all" ? "all" : fan.ids;
   const jump = useRef<((key: SubjectKey) => void) | null>(null);
   const esp = sheet?.overview.espValues,
     direction = sheet?.overview.fan?.directionMismatch?.evidence;
   return (
-    <CalcFrame ctx={ctx} snapshot={snapshot} nameOf={nameOf} jump={jump}>
+    <CalcFrame target={target} onSelect={onSelect} snapshot={snapshot} nameOf={nameOf} jump={jump}>
       {[
         ...(direction ? [`Family direction differs from the network: ${direction}`] : []),
         ...(esp ? espWarnings(esp) : []),
@@ -77,15 +99,15 @@ function FanWalk({
       <CalcPicture
         props={{
           page: {
-            layers: authored.layers,
-            context: authored.context,
-            encoding: authored.encoding,
+            layers: pose.layers,
+            context: pose.context,
+            encoding: pose.encoding,
             issue,
           },
-          pose: (patch) => void ctx.page.pose(patch),
-          select: (key) => void ctx.selection.set([{ kind: "focus", id: key }]),
-          work: { doc: ctx.value.value?.design ?? null },
-          source: { version: snapshot.sourceVersion ?? "", current: ctx.value.state === "ready" },
+          pose: (patch) => void onPose(patch),
+          select: (key) => void onSelect(key),
+          work: { doc: value?.design ?? null },
+          source: { version: snapshot.sourceVersion ?? "", current: calc.state === "ready" },
         }}
         snapshot={snapshot}
         sheet={sheet}

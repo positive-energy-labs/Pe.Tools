@@ -21,7 +21,7 @@ export const roundSection = (dIn: number): Section => ({
   areaFt2: (Math.PI / 4) * (dIn / 12) ** 2,
   dhIn: dIn,
 });
-const rectSection = (wIn: number, hIn: number): Section => ({
+export const rectSection = (wIn: number, hIn: number): Section => ({
   areaFt2: (wIn * hIn) / 144,
   dhIn: (2 * wIn * hIn) / (wIn + hIn),
 });
@@ -38,7 +38,21 @@ export function sectionOf(
   return null;
 }
 
-const velocityPressure = (fpm: number) => RHO * (fpm / 1097) ** 2;
+/** Re = 8.56 * D_h * V for standard air (D_h in, V fpm). */
+export const reynoldsNumber = (dhIn: number, velocityFpm: number) => 8.56 * dhIn * velocityFpm;
+
+/** Altshul-Tsal Darcy friction factor: f' = 0.11(12ε/D_h + 68/Re)^0.25; f = f' if f' >= 0.018 else 0.85f' + 0.0028. */
+export function altshulTsalFriction(dhIn: number, roughnessFt: number, reynolds: number): number {
+  const f0 = reynolds > 0 ? 0.11 * ((12 * roughnessFt) / dhIn + 68 / reynolds) ** 0.25 : 0;
+  return f0 >= 0.018 ? f0 : 0.85 * f0 + 0.0028;
+}
+
+/** Velocity pressure Pv = density * (V / 1097)^2 in. wg. */
+export const velocityPressure = (fpm: number, density = RHO) => density * (fpm / 1097) ** 2;
+
+/** Straight-duct Darcy pressure drop Δp = 12 * f * (L / D_h) * Pv in. wg. */
+export const darcyLoss = (frictionFactor: number, lengthFt: number, dhIn: number, pvInWg: number) =>
+  dhIn > 0 ? ((12 * frictionFactor * lengthFt) / dhIn) * pvInWg : 0;
 
 export interface Friction {
   dp: number;
@@ -57,8 +71,7 @@ export function friction(
   const fpm = cfm / section.areaFt2;
   const pv = velocityPressure(fpm);
   if (!(fpm > 0)) return { dp: 0, fpm: 0, pv: 0, f: 0, re: 0 };
-  const re = 8.56 * section.dhIn * fpm;
-  const fp = 0.11 * ((12 * roughnessFt) / section.dhIn + 68 / re) ** 0.25;
-  const f = fp >= 0.018 ? fp : 0.85 * fp + 0.0028;
-  return { dp: ((12 * f * lengthFt) / section.dhIn) * pv, fpm, pv, f, re };
+  const re = reynoldsNumber(section.dhIn, fpm);
+  const f = altshulTsalFriction(section.dhIn, roughnessFt, re);
+  return { dp: darcyLoss(f, lengthFt, section.dhIn, pv), fpm, pv, f, re };
 }

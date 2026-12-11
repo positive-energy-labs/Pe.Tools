@@ -13,7 +13,12 @@ import { ductElements } from "@pe/ducts-web/identity";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
-import { subjectCode, type RouteStatePatch } from "@pe/agent-contracts";
+import {
+  subjectCode,
+  type ListSearch,
+  type ReadingState,
+  type RouteStatePatch,
+} from "@pe/agent-contracts";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
 import { neutralFansWork } from "@pe/fans-contract/fans";
 import { stagedValues } from "@pe/duct-systems-contract/ducts";
@@ -33,8 +38,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
-import type { DuctsDrawContext, DuctsReads, DuctsSystemsContext } from "../context.ts";
-import { network as networkSource, pricing as pricingSource } from "../context.ts";
+import type { DuctsPaneProps, DuctsRosterData } from "../context.ts";
 import { refusalOf } from "@pe/ducts-web/context";
 import { airflowOptions } from "@pe/ducts-web/airflow";
 import {
@@ -53,7 +57,7 @@ import {
   type InboxItem,
 } from "../inbox-rows.ts";
 import { activeName, namesOf, systemCode } from "@pe/ducts-web/identity";
-import { DuctsOwner, commands } from "../pane-context.tsx";
+import { DuctsOwner, ReadingAbsent, commands } from "../pane-context.tsx";
 import { DUCTS_MULTI } from "@pe/ducts-web/selection";
 import type { EditMeta } from "@pe/ducts-web/calc/input-history.neutral";
 import { EMPTY_SNAPSHOT } from "@pe/ducts-web/calc/scoped-snapshot";
@@ -72,26 +76,22 @@ import { Inbox, type FanVerbs } from "./inbox.tsx";
 import { useDrawing } from "./words.tsx";
 import { grilleLabels } from "./labels.ts";
 import { DuctsPicture } from "./picture.tsx";
-import type { PictureOverlayProps } from "@pe/web-kernel/scene/picture/content";
+import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { RulesTree, ruleOfIds } from "./rules-pane.tsx";
 import { SystemColours } from "./settings.tsx";
 import { SystemTree } from "./tree-sidebar.tsx";
-// Every ducts pane shares this data, whichever read its pane names: pricing is read as a second reading.
-type NetworkContext = DuctsReads;
-function useNetworkData(ctx: NetworkContext) {
-  const pricing = ctx.read(pricingSource);
+// Every ducts pane shares this data directly from route props.
+function useNetworkData(pane: DuctsPaneProps) {
+  const { pricing, network: networkRead, target, work: workAccess } = pane;
   const held = "value" in pricing ? pricing.value : undefined;
   const workDoc = held?.design ?? null;
-  const target = ctx.target;
-  const page = ctx.page.read();
-  const system = namesOf(page.system);
-  const fanScope = system !== "all" && !system.length ? page.fan : null;
+  const system = namesOf(pane.system);
+  const fanScope = system !== "all" && !system.length ? pane.fan : null;
   const hasScope = system !== "all" && (system.length > 0 || fanScope !== null);
-  const systems = useMemo(() => (system === "all" ? [] : system), [page.system]);
-  const active = activeName(page.system, []);
-  const selected = page.selected.map((item) => item.id).join(",");
+  const systems = useMemo(() => (system === "all" ? [] : system), [pane.system]);
+  const active = activeName(pane.system, []);
+  const selected = pane.selected.join(",");
   const doc = target?.kind === "document" ? target.key : null;
-  const networkRead = ctx.read(networkSource);
   // The existing drawing views accept mutable arrays; decoded Values stay immutable.
   const snapshot = ("value" in networkRead ? networkRead.value : null) as
     | import("@pe/duct-systems-contract/ducts-read").DuctsNetworkData
@@ -107,17 +107,15 @@ function useNetworkData(ctx: NetworkContext) {
   const seen = held ? withStoredRulings(workDoc, held.network.store, held.network) : null;
   const attentionDoc = doc ?? "ducts:unbound";
   const selection = useMemo(
-    () =>
-      Atom.make<ReadonlySet<SubjectKey>>(new Set(selectedKeys(page.selected.map(({ id }) => id)))),
-    [page.selected],
+    () => Atom.make<ReadonlySet<SubjectKey>>(new Set(selectedKeys(pane.selected))),
+    [pane.selected],
   );
-  const select = (selected: string) =>
-    ctx.page.select(selected ? [{ kind: "focus", id: selected }] : []);
+  const select = pane.onSelect;
   const write = useCallback(
     async (patches: RouteStatePatch[], history?: EditMeta) => {
-      return ctx.cells.patch(patches, history);
+      return workAccess.patch(patches, history);
     },
-    [ctx],
+    [workAccess],
   );
   const scope = useMemo(() => (snapshot ? scopeOf(snapshot, systems) : null), [snapshot, systems]);
   const subjectIds = scope?.groups
@@ -154,7 +152,7 @@ function useNetworkData(ctx: NetworkContext) {
       intent = { fan: { unitId: row.unitId, systemId: row.systemId } };
     }
     return intent
-      ? ctx.cells.at(["writeIntent"]).stage(intent, { label: "Choose write scope" })
+      ? workAccess.at(["writeIntent"]).stage(intent, { label: "Choose write scope" })
       : { code: "scope", message: "Choose a write target in the active system" };
   };
   /** "Choose write scope": one named command per scope, so Pea and the tutorial press the same act. */
@@ -173,7 +171,7 @@ function useNetworkData(ctx: NetworkContext) {
         label="Choose write scope"
         icon={compact ? <Eye size={14} /> : undefined}
         iconOnly={compact}
-        refusal={refusalOf(ctx.cells.state)}
+        refusal={refusalOf(workAccess.state)}
         act={async () => {
           const refused = await stageScope(choice.data);
           return refused ? { kind: "refused", text: refused.message } : null;
@@ -182,7 +180,6 @@ function useNetworkData(ctx: NetworkContext) {
     );
   };
   return {
-    page,
     hasScope,
     fanScope,
     systems,
@@ -202,7 +199,7 @@ function useNetworkData(ctx: NetworkContext) {
     subject: subjectIds ? { ids: subjectIds, work: workDoc } : null,
     work: {
       doc: seen,
-      revision: ctx.cells.basis?.workRevision ?? null,
+      revision: workAccess.revision,
       write: (patches: RouteStatePatch[]) => write(patches),
     },
     captureSource:
@@ -235,12 +232,10 @@ type Coverage =
   | undefined;
 
 function NetworkFrame({
-  ctx,
   data,
   children,
   jump,
 }: {
-  ctx: NetworkContext;
   data: NetworkData;
   children: ReactNode;
   jump?: import("react").RefObject<((key: SubjectKey) => void) | null>;
@@ -253,7 +248,6 @@ function NetworkFrame({
       value={{
         selected: data.selected,
         select: data.select,
-        cells: ctx.cells,
         commands: data.scopeCommand,
         fanRoster: data.fanRoster,
       }}
@@ -271,7 +265,7 @@ function NetworkFrame({
         }}
       >
         {children}
-        {"value" in data.snapshotRead ? null : ctx.absent(data.snapshotRead)}
+        {"value" in data.snapshotRead ? null : <ReadingAbsent reading={data.snapshotRead} />}
       </SubjectTextContext.Provider>
     </DuctsOwner>
   );
@@ -308,16 +302,23 @@ function ReadCoverage({ coverage }: { coverage: Coverage }) {
     </p>
   );
 }
-export function SystemsPane({ ctx }: { ctx: DuctsSystemsContext }) {
+export function SystemsPane({
+  pane,
+  roster,
+  systemSearch,
+}: {
+  pane: DuctsPaneProps;
+  roster: ReadingState<DuctsRosterData>;
+  systemSearch: ListSearch;
+}) {
   const search = useRouteSearchSlice((search) => search);
-  const data = useNetworkData(ctx);
-  const { snapshot, priced, page, systems, active, work, analysis, coverage } = data;
+  const data = useNetworkData(pane);
+  const { snapshot, priced, systems, active, work, analysis, coverage } = data;
   const { drawn, nameOf } = useTreeProjection(snapshot, priced, work.doc, systems);
-  const overview = useDrawing(ctx.value.value);
+  const overview = useDrawing("value" in roster ? roster.value : undefined);
   const systemRows =
     (data.hasScope ? analysis?.systems : undefined) ?? overview?.rows ?? NO_SYSTEMS;
   const notes = (data.hasScope ? analysis?.notes : undefined) ?? NO_NOTES;
-  const { systemSearch } = page;
   const system = systems;
   const systemKeys = { system, active, systemSearch };
   const fansOf = useCallback(
@@ -348,29 +349,29 @@ export function SystemsPane({ ctx }: { ctx: DuctsSystemsContext }) {
           </div>
         }
         systems={systemRows}
-        all={page.system.kind === "all"}
+        all={pane.system.kind === "all"}
         fansOf={fansOf}
         nameOf={nameOf}
         notes={notes}
         drawn={drawn}
         page={systemKeys}
-        onQuery={(systemSearch) => ctx.page.query({ systemSearch })}
+        onQuery={(nextSearch) => pane.onQuery({ systemSearch: nextSearch })}
         coverage={coverage}
       />
       <ReadCoverage coverage={coverage} />
     </>
   );
   return (
-    <NetworkFrame ctx={ctx} data={data}>
+    <NetworkFrame data={data}>
       <BarRules snapshot={drawn} work={work} priced={priced}>
         {systemsPane}
       </BarRules>
     </NetworkFrame>
   );
 }
-export function TreePane({ ctx }: { ctx: DuctsDrawContext }) {
-  const data = useNetworkData(ctx);
-  const { snapshot, priced, page, systems, work, selectElement, select } = data;
+export function TreePane({ pane, treeSearch }: { pane: DuctsPaneProps; treeSearch: ListSearch }) {
+  const data = useNetworkData(pane);
+  const { snapshot, priced, systems, work, selectElement, select } = data;
   const selectedElement = focusedElement(data.selected, ductElements(snapshot));
   const ruleOf = ruleOfIds(priced);
   const { scope, trees, labels, nameOf } = useTreeProjection(snapshot, priced, work.doc, systems);
@@ -385,7 +386,7 @@ export function TreePane({ ctx }: { ctx: DuctsDrawContext }) {
           via.set(system, [...(via.get(system) ?? []), n.unit]);
     return [...via].map(([system, units]) => ({ system, units }));
   })();
-  const encoded = useGroupEncoding(snapshot, priced, drawGroups, page.encoding);
+  const encoded = useGroupEncoding(snapshot, priced, drawGroups, pane.pose.encoding);
   const reading = encoded.encoding.quantity ? encoded.encoding : null;
   const grilleName = useCallback(
     (n: TreeNode) => {
@@ -412,8 +413,8 @@ export function TreePane({ ctx }: { ctx: DuctsDrawContext }) {
           <SystemTree
             key={scope?.name}
             address={{
-              search: page.treeSearch,
-              onSearch: (treeSearch) => ctx.page.query({ treeSearch }),
+              search: treeSearch,
+              onSearch: (nextSearch) => pane.onQuery({ treeSearch: nextSearch }),
             }}
             ctx={{
               trees: tree,
@@ -442,22 +443,32 @@ export function TreePane({ ctx }: { ctx: DuctsDrawContext }) {
       </Scroll>
     </>
   ) : null;
-  return (
-    <NetworkFrame ctx={ctx} data={data}>
-      {treePane}
-    </NetworkFrame>
-  );
+  return <NetworkFrame data={data}>{treePane}</NetworkFrame>;
 }
-export function InboxBody({ ctx }: { ctx: DuctsDrawContext }) {
-  const data = useNetworkData(ctx);
+export function InboxBody({
+  pane,
+  rulingSearch,
+}: {
+  pane: DuctsPaneProps;
+  rulingSearch: ListSearch;
+}) {
+  const data = useNetworkData(pane);
   return data.hasScope ? (
-    <ScopedInbox ctx={ctx} data={data} />
+    <ScopedInbox pane={pane} data={data} rulingSearch={rulingSearch} />
   ) : (
     <p className="p-3 text-ink-2">Choose a system to see its rulings.</p>
   );
 }
-function ScopedInbox({ ctx, data }: { ctx: DuctsDrawContext; data: NetworkData }) {
-  const { snapshot, priced, page, systems, work, edit, selected, select } = data;
+function ScopedInbox({
+  pane,
+  data,
+  rulingSearch,
+}: {
+  pane: DuctsPaneProps;
+  data: NetworkData;
+  rulingSearch: ListSearch;
+}) {
+  const { snapshot, priced, systems, work, edit, selected, select } = data;
   const projection = useTreeProjection(snapshot, priced, work.doc, systems);
   const { inbox } = useInboxProjection(snapshot, priced, work.doc, projection, edit, data.analysis);
   const inboxWork = useMemo(
@@ -474,7 +485,7 @@ function ScopedInbox({ ctx, data }: { ctx: DuctsDrawContext; data: NetworkData }
     : null;
   const handles: FanVerbs = { render: commands };
   return (
-    <NetworkFrame ctx={ctx} data={data}>
+    <NetworkFrame data={data}>
       {inbox && (
         <Inbox
           groups={inbox}
@@ -488,8 +499,8 @@ function ScopedInbox({ ctx, data }: { ctx: DuctsDrawContext; data: NetworkData }
           focused={focused}
           onPick={(key) => select(issueSubject(key))}
           address={{
-            search: page.rulingSearch,
-            onSearch: (rulingSearch) => ctx.page.query({ rulingSearch }),
+            search: rulingSearch,
+            onSearch: (nextSearch) => pane.onQuery({ rulingSearch: nextSearch }),
           }}
         />
       )}
@@ -497,20 +508,34 @@ function ScopedInbox({ ctx, data }: { ctx: DuctsDrawContext; data: NetworkData }
   );
 }
 /** The /ducts picture slot's overlay: the opened systems' network as parts for the kernel's picture pane. */
-export function NetworkPicture({ ctx, picture }: PictureOverlayProps<DuctsDrawContext>) {
-  const data = useNetworkData(ctx);
+export function NetworkPicture({
+  pane,
+  rulingSearch,
+  picture,
+}: {
+  pane: DuctsPaneProps;
+  rulingSearch: ListSearch;
+  picture: (parts: PictureParts) => ReactNode;
+}) {
+  const data = useNetworkData(pane);
   return data.hasScope ? (
-    <ScopedNetworkPicture ctx={ctx} picture={picture} data={data} />
+    <ScopedNetworkPicture pane={pane} rulingSearch={rulingSearch} picture={picture} data={data} />
   ) : (
     <p className="p-3 text-ink-2">Choose a system to see its picture.</p>
   );
 }
 function ScopedNetworkPicture({
-  ctx,
+  pane,
+  rulingSearch,
   picture,
   data,
-}: Pick<PictureOverlayProps<DuctsDrawContext>, "ctx" | "picture"> & { data: NetworkData }) {
-  const { snapshot, priced, page, systems, active, work, edit, analysis, coverage } = data;
+}: {
+  pane: DuctsPaneProps;
+  rulingSearch: ListSearch;
+  picture: (parts: PictureParts) => ReactNode;
+  data: NetworkData;
+}) {
+  const { snapshot, priced, systems, active, work, edit, analysis, coverage } = data;
   const projection = useTreeProjection(snapshot, priced, work.doc, systems);
   const { drawn, scope, groups, trees, nameOf } = projection;
   const { heal, inbox } = useInboxProjection(
@@ -552,12 +577,12 @@ function ScopedNetworkPicture({
     [scope, drawn, groups],
   );
   const diagnostic =
-    page.rulingSearch.pills.find((pill) => pill.field === "kind" && pill.op === "=")?.value ?? "";
+    rulingSearch.pills.find((pill) => pill.field === "kind" && pill.op === "=")?.value ?? "";
   const annotated = useMemo(
     () => (inbox ? annotatedFindings(inbox, heal, diagnostic) : new Set<string>()),
     [inbox, heal, diagnostic],
   );
-  const encoded = useGroupEncoding(snapshot, priced, drawGroups, page.encoding);
+  const encoded = useGroupEncoding(snapshot, priced, drawGroups, pane.pose.encoding);
   const activeCritical = runNodesOf(trees)
     .filter(
       (run) =>
@@ -581,11 +606,11 @@ function ScopedNetworkPicture({
   };
   const jump = useRef<((key: SubjectKey) => void) | null>(null);
   return (
-    <NetworkFrame ctx={ctx} data={data} jump={jump}>
+    <NetworkFrame data={data} jump={jump}>
       <div className="relative flex size-full min-w-0 flex-col">
         <div className="relative min-h-0 flex-1">
           <DuctsPicture
-            ctx={ctx}
+            pane={pane}
             snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
             priced={priced}
             analysis={analysis}
@@ -699,8 +724,8 @@ function useInboxProjection(
     };
   }, [snapshot, priced, doc, projection, edit, analysis]);
 }
-export function RulesBody({ ctx, wide = false }: { ctx: DuctsDrawContext; wide?: boolean }) {
-  const data = useNetworkData(ctx);
+export function RulesBody({ pane, wide = false }: { pane: DuctsPaneProps; wide?: boolean }) {
+  const data = useNetworkData(pane);
   const { snapshot, priced, systems, selected, work, select } = data;
   const { drawn, groups, nameOf } = useTreeProjection(snapshot, priced, work.doc, systems);
   const ruleFocus = selected.startsWith("rule:") ? selected.slice(5) : null;
@@ -721,17 +746,13 @@ export function RulesBody({ ctx, wide = false }: { ctx: DuctsDrawContext; wide?:
           landing={landing}
           nameOf={nameOf}
         />
-      ) : ctx.value.state === "refreshing" ? (
+      ) : pane.pricing.state === "refreshing" ? (
         // Loading only while a newer pricing is read; a settled refusal is the shell's line.
         <p className="text-ink-2 p-2">Loading rules</p>
       ) : null}
     </>
   );
-  return (
-    <NetworkFrame ctx={ctx} data={data}>
-      {rulesPane}
-    </NetworkFrame>
-  );
+  return <NetworkFrame data={data}>{rulesPane}</NetworkFrame>;
 }
 type SystemListItem = ReturnType<typeof systemList>[number];
 /** Keep query renders below the model, drawing and ruling builders. */
@@ -759,9 +780,9 @@ const SystemsList = memo(function SystemsList({
   page: {
     system: readonly string[];
     active: string;
-    systemSearch: NetworkData["page"]["systemSearch"];
+    systemSearch: ListSearch;
   };
-  onQuery: (search: NetworkData["page"]["systemSearch"]) => void;
+  onQuery: (search: ListSearch) => void;
   coverage: Coverage;
 }) {
   const door = useAdmittedSubject();
@@ -825,8 +846,8 @@ const SystemsList = memo(function SystemsList({
     </>
   );
 });
-export function AllRulesBody({ ctx }: { ctx: DuctsDrawContext }) {
-  const { snapshot } = useNetworkData(ctx);
+export function AllRulesBody({ pane }: { pane: DuctsPaneProps }) {
+  const { snapshot } = useNetworkData(pane);
   const kinds = new Map(
     (snapshot?.nodes ?? [])
       .filter((node) => node.kind === "equipment")
@@ -834,11 +855,11 @@ export function AllRulesBody({ ctx }: { ctx: DuctsDrawContext }) {
   );
   return (
     <>
-      <RulesBody ctx={ctx} wide />
+      <RulesBody pane={pane} wide />
       <section aria-label="Unit kinds" className="flex flex-col gap-2 p-2">
         <h3 className="text-head">Unit kinds</h3>
         {[...kinds].map(([key, node]) => {
-          const cell = ctx.cells.at(["kinds", key]);
+          const cell = pane.work.at(["kinds", key]);
           const label = [node.family, node.type].filter(Boolean).join(" / ");
           return (
             <div key={key} className="flex flex-col gap-1">
@@ -851,7 +872,7 @@ export function AllRulesBody({ ctx }: { ctx: DuctsDrawContext }) {
     </>
   );
 }
-type KindCell = ReturnType<DuctsDrawContext["cells"]["at"]>;
+type KindCell = ReturnType<DuctsPaneProps["work"]["at"]>;
 type KindNode = Parameters<typeof suggestKind>[0];
 const refusedOutcome = (refusal: { message: string } | null) =>
   refusal ? ({ kind: "refused", text: refusal.message } as const) : null;

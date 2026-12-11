@@ -111,7 +111,7 @@ function useLineValue(compact: boolean) {
       session.sdkSessionId ?? (session.processId === null ? undefined : "pid " + session.processId),
     count: choose.filter((doc) => doc.session === session.sessionId).length,
   }));
-  const ordered = [...choose].sort((a, b) => Number(b.key === key) - Number(a.key === key));
+  const ordered = choose.toSorted((a, b) => Number(b.key === key) - Number(a.key === key));
   const [pickerRevit, setPickerRevit] = useReducer(
     (_prior: string | null, next: string | null) => next,
     null,
@@ -178,8 +178,8 @@ function useLineValue(compact: boolean) {
 
   const allTools = manifestTools;
   const tools = allTools.filter(({ route }) => !nav?.tabs.some((tab) => tab.route === route));
-  const places = [...(nav?.tabs ?? [])]
-    .sort(
+  const places = (nav?.tabs ?? [])
+    .toSorted(
       (a, b) =>
         Number(b.id === nav?.active?.id) - Number(a.id === nav?.active?.id) ||
         b.at.localeCompare(a.at),
