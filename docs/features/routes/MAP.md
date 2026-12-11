@@ -54,9 +54,14 @@ a field query string is a one-shot opener only, consumed by open-place and repla
 
 ## Ordered deletable slices
 
-Wave: 1 — Docs, ADR 0071, MAP, Host Hygiene & Public Contracts (High-Stakes Triad)
-Wave-Status: ACTIVE
-Estimate: 6.0h
+### Wave 1 — Docs, ADR 0071, MAP, Host Hygiene & Public Contracts (High-Stakes Triad)
+
+Wave: 1 crusade/work-seam-revit-proof-20261211-w1-docs-adr0071-map crusade/work-seam-revit-proof-20261211-w1-host-owed-hygiene crusade/work-seam-revit-proof-20261211-w1-contracts-reads-and-feed-deps crusade/work-seam-revit-proof-20261211-w1-contracts-work-scope-and-state-cells
+Wave-Status: 1 ACTIVE
+Estimate: crusade/work-seam-revit-proof-20261211-w1-docs-adr0071-map 1.0h 250L +
+Estimate: crusade/work-seam-revit-proof-20261211-w1-host-owed-hygiene 3.0h 80L -
+Estimate: crusade/work-seam-revit-proof-20261211-w1-contracts-reads-and-feed-deps 4.0h 220L +
+Estimate: crusade/work-seam-revit-proof-20261211-w1-contracts-work-scope-and-state-cells 4.0h 220L +
 
 | Slice | Observed paths | Falsifier |
 | --- | --- | --- |
@@ -65,9 +70,12 @@ Estimate: 6.0h
 | `w1-contracts-reads-and-feed-deps` | `ts/packages/host-contracts/src/agent/{feed.ts,value.ts,reading.ts}`, `ts/packages/host-internal/src/reads/evaluator.ts`, `ts/apps/host/src/{feed.ts,pe-services.ts,builtin-inputs.ts}` | Stateless read schema + canonical `dep` constructors compile; `leaf()` guard rejects missing `dep`/immutable; missing feed facts emit. |
 | `w1-contracts-work-scope-and-state-cells` | `ts/packages/host-contracts/src/agent/{route-state.ts,settings.ts,slots/sheet.ts,product.ts}` + tests | `WorkScope` (`document` \| `file`), `workKey <-> parseWorkKey` round-trip, pure `stateCells(...)` preserves `human`/`pea` and `modelDrift`. |
 
-Wave: 2 — Host Cutover & Pure Slot Migration
-Wave-Status: PENDING
-Estimate: 8.0h
+### Wave 2 — Host Cutover & Pure Slot Migration (Pending)
+
+Wave: 2 crusade/work-seam-revit-proof-20261211-w2-host-stateless-reads-cutover crusade/work-seam-revit-proof-20261211-w2-host-file-work-and-settings-cutover crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts
+Estimate: crusade/work-seam-revit-proof-20261211-w2-host-stateless-reads-cutover 3.0h 350L -
+Estimate: crusade/work-seam-revit-proof-20261211-w2-host-file-work-and-settings-cutover 3.0h 300L 0
+Estimate: crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts 2.0h 200L +
 
 | Slice | Observed paths | Falsifier |
 | --- | --- | --- |
@@ -75,9 +83,12 @@ Estimate: 8.0h
 | `w2-host-file-work-and-settings-cutover` | `ts/packages/host-internal/src/sqlite/{pe-db.schema.ts,pe-db-work.ts,retained.ts}`, `ts/apps/host/src/{route-workspace.ts,settings.ts,tiered-settings.ts,work-receipt-feed.ts,schedule-actions.ts,action-journal.ts,reads/work-timeline.ts,pe-routes.ts}` | Unified file-scoped Work for Settings + Pods with atomic temp→SQLite→rename; `host`/`workspace` bindings deleted; orphaned rows cleaned via ADR 0065. |
 | `w2-product-slots-to-contracts` | `ts/products/{fans,duct-systems,rooms}/contract/src/**` | Pure slot declarations live in product contracts; Host reads project `StateCell[]` from Place `rows` args. |
 
-Wave: 3 — Radical Web Floor Collapse (`work/`, `frame/`, `@pe/ui/grid`, Single-Owner Place)
-Wave-Status: PENDING
-Estimate: 7.0h
+### Wave 3 — Radical Web Floor Collapse (`work/`, `frame/`, `@pe/ui/grid`, Single-Owner Place) (Pending)
+
+Wave: 3 crusade/work-seam-revit-proof-20261211-w3-web-stateless-feed-and-hooks crusade/work-seam-revit-proof-20261211-w3-web-active-work-route-and-place crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-cutover
+Estimate: crusade/work-seam-revit-proof-20261211-w3-web-stateless-feed-and-hooks 2.5h 300L -
+Estimate: crusade/work-seam-revit-proof-20261211-w3-web-active-work-route-and-place 2.5h 300L -
+Estimate: crusade/work-seam-revit-proof-20261211-w3-web-sheet-and-families-grid-cutover 2.0h 220L 0
 
 | Slice | Observed paths | Falsifier |
 | --- | --- | --- |
@@ -85,9 +96,13 @@ Estimate: 7.0h
 | `w3-web-active-work-route-and-place` | `ts/apps/web/src/work/{work-route.tsx,search-params.ts}`, `ts/apps/web/src/frame/{navigation.tsx,line-scope.tsx}`, `ts/packages/web-kernel/src/revit/{observation.tsx,element-target.ts,element-menu.tsx}` | `route-work.tsx`, `subject-param.ts`, `PaneScope` deleted; URL holds `?place=<id>` + window keys; `ranOn` observation fence threaded. |
 | `w3-web-sheet-and-families-grid-cutover` | `ts/apps/web/src/work/{sheet.tsx,sheet-model.ts}`, `ts/products/families/web/src/pivot-grid.tsx` | Host-computed `StateCell[]` renders on `@pe/ui/grid` with distinct `human`/`pea` badges and `modelDrift` alarm; ADR 0070 decision 2 closed. |
 
-Wave: 4 — Route Cutovers, Product Boundary Cleanup & Minimal `pe.js`
-Wave-Status: PENDING
-Estimate: 6.0h
+### Wave 4 — Route Cutovers, Product Boundary Cleanup & Minimal `pe.js` (Pending)
+
+Wave: 4 crusade/work-seam-revit-proof-20261211-w4-routes-fans-ducts-settings crusade/work-seam-revit-proof-20261211-w4-routes-families-pods-root crusade/work-seam-revit-proof-20261211-w4-routes-rooms-takeoffs-packages crusade/work-seam-revit-proof-20261211-w4-ducts-boundary-and-pe-js
+Estimate: crusade/work-seam-revit-proof-20261211-w4-routes-fans-ducts-settings 1.5h 180L -
+Estimate: crusade/work-seam-revit-proof-20261211-w4-routes-families-pods-root 1.5h 180L -
+Estimate: crusade/work-seam-revit-proof-20261211-w4-routes-rooms-takeoffs-packages 1.5h 180L 0
+Estimate: crusade/work-seam-revit-proof-20261211-w4-ducts-boundary-and-pe-js 1.5h 160L 0
 
 | Slice | Observed paths | Falsifier |
 | --- | --- | --- |
@@ -96,9 +111,7 @@ Estimate: 6.0h
 | `w4-routes-rooms-takeoffs-packages` | `ts/products/{rooms,takeoffs}/web/**`, `ts/apps/web/src/routes/{rooms.tsx,takeoffs.tsx}` | Screen composition moved into product packages and cut over cleanly to `<WorkRoute>`. |
 | `w4-ducts-boundary-and-pe-js` | `ts/products/ducts/{contract,web}/**`, `ts/products/{fans,duct-systems}/web/**`, `ts/apps/host/src/pages/pe.js` | Duct-systems-only files moved out of `ducts/web`; neutral types in `ducts/contract`; minimal opt-in `pe.work` in `pe.js`. |
 
-Wave: 5 — Real Revit Drives on `windows-desk`, Preemptive Backlog Fixes & Zoom-Out Redesigns
-Wave-Status: PENDING
-Estimate: 8.0h
+### Wave 5 — Real Revit Drives on `windows-desk`, Preemptive Backlog Fixes & Zoom-Out Redesigns (Pending, 8.0h)
 
 | Slice | Observed paths | Falsifier |
 | --- | --- | --- |
