@@ -200,12 +200,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     const guides = await load<{ productGuides: readonly { instructions: string }[] }>(
       productAssemblyPaths.guides,
     );
-    const tutorial = await load<
-      typeof import("../../../apps/web/src/route/tutorial-products.generated.ts")
-    >(productAssemblyPaths.tutorial);
-    expect(tutorial.tutorialProducts).toMatchObject([
-      { id: "proof", homes: { standards: { key: "home-file:proof", rung: 3 } } },
-    ]);
     const hostExecutors = await load<
       typeof import("../../../apps/host/src/product-executors.generated.ts")
     >(productAssemblyPaths.executors);

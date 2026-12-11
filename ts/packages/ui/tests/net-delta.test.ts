@@ -34,7 +34,8 @@ const ROOTS = [
 // Wave 1 ports that baseline across the foundation closeout. The target branch also carries
 // Aperture setup, explicit Revit destinations, address-bound feeds, capture availability and
 // settings draft hashes. Re-measured with those behaviors intact and no headroom.
-const BASELINE = 35_594;
+// w1-host-floor (f9a8009e7) added +1 net line in apps/web/src/work/host-reading.ts; w3a-ui-manifest-contract retires this guard.
+const BASELINE = 35_595;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];

@@ -160,7 +160,7 @@ export function problemsOf(text: string, schema?: string): readonly Problem[] {
 }
 
 /** Follow local `$ref`s and fold composed branches into one shape; a `null` branch is never the shape. */
-export function settle(root: Shape, node: unknown, depth = 0): Shape | undefined {
+function settle(root: Shape, node: unknown, depth = 0): Shape | undefined {
   if (!isNode(node) || depth > 16) return undefined;
   if (typeof node.$ref === "string")
     return settle(

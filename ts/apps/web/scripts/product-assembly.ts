@@ -11,7 +11,6 @@ export const productAssemblyPaths = {
   guides: "ts/packages/mcps/src/pea/guides.generated.ts",
   executors: "ts/apps/host/src/product-executors.generated.ts",
   operations: "ts/packages/mcps/src/pea/product-operations.generated.ts",
-  tutorial: "ts/apps/web/src/route/tutorial-products.generated.ts",
 };
 
 const manifest = z.object({ name: z.string() });
@@ -81,11 +80,6 @@ export function renderProductAssembly(checkout: string) {
         `export const tsOnlyOperationCatalog: readonly HostLocalCatalogEntry<TsOnlyOperationKey>[] = [${spread([...members("local").map((local) => `localCatalog(${local})`), "builtinLocalCatalog"])}];`,
         "export const isTsOnlyOperationKey = (key: string): key is TsOnlyOperationKey => Object.hasOwn(tsOnlyOperationSchemas, key);",
         "export const isAnyOperationKey = (key: string): key is AnyOperationKey => isHostOperationKey(key) || isTsOnlyOperationKey(key);",
-      ),
-      [productAssemblyPaths.tutorial]: source(
-        'import type { ProductDeclaration } from "@pe/agent-contracts/product";',
-        ...contractImports,
-        `export const tutorialProducts: readonly ProductDeclaration[] = [${products.join(", ")}];`,
       ),
       [productAssemblyPaths.actions]: source(
         'import { builtinCommands, builtinTools, targetForCommand, withHostActions, type CommandDocument } from "@pe/agent-contracts/semantic-actions";',

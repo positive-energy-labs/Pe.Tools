@@ -36,7 +36,6 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@effect/atom-react": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/duct-systems-domain": "workspace:*",
