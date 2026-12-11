@@ -341,4 +341,21 @@ test("rooms.regions computes 7-axis StateCells from read args, keeping human and
     source: "model",
     drift: { modelDrift: "unknown", stagedDiffersFromModel: false },
   });
+  // Both omitted `rooms` and empty `rooms: []` project all regions (P11).
+  const omitted = await evaluate(
+    bodyOf(regions.handle),
+    { target: ref, view: FLOOR },
+    port(native, work),
+  );
+  expect(new Set((omitted.data as Data<"regions">).cells.map((c) => c.row))).toEqual(
+    new Set([codeA, codeB]),
+  );
+  const empty = await evaluate(
+    bodyOf(regions.handle),
+    { target: ref, view: FLOOR, rooms: [] },
+    port(native, work),
+  );
+  expect(new Set((empty.data as Data<"regions">).cells.map((c) => c.row))).toEqual(
+    new Set([codeA, codeB]),
+  );
 });

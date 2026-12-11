@@ -1,6 +1,6 @@
 /** What the Work has edit for a write, counted from the document alone. */
 import { workElementId } from "./work-subject.ts";
-import { decode } from "@pe/host-contracts/agent";
+import { decode, type Immutable } from "@pe/host-contracts/agent";
 import { fanWriteSegments, type FanWriteCell } from "@pe/fans-contract/product";
 import type { DuctsApplyInput, DuctsDesign } from "@pe/duct-systems-contract/ducts";
 import type { WorkPath } from "@pe/host-contracts/agent";
@@ -15,8 +15,8 @@ import type { DuctSnapshot } from "./types.ts";
  * clips every segment. Required ESP has no Work cell; its native cohort belongs to the write mint.
  */
 export function fanWriteCells(
-  doc: FansDocument | null,
-  snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
+  doc: Immutable<FansDocument> | null,
+  snapshot: Immutable<Pick<DuctSnapshot, "nodes" | "segments">>,
 ) {
   const here = new Set(
     [...snapshot.nodes, ...snapshot.segments].map((element) => element.uniqueId),

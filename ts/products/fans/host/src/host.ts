@@ -18,10 +18,7 @@ import { z } from "zod";
 import { designLayers } from "@pe/ducts-host/design-layers";
 import { ductsInputs } from "@pe/ducts-host/ducts-input-acquisition";
 import { stateCells } from "@pe/host-contracts/agent/slots";
-import { createFansCalcSlot } from "@pe/fans-contract/slots";
-import { receiptDrift } from "@pe/ducts-domain/calc/inputs";
-import { suggestKind, suggestRole } from "@pe/ducts-domain/roster";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { fansDomainSlot } from "@pe/fans-domain/slots";
 
 import { read } from "@pe/host-internal/read-graph";
 import {
@@ -34,15 +31,6 @@ import {
   fanCalcBreakdown,
 } from "./fan-calc.ts";
 
-const hostFansSlot = createFansCalcSlot({
-  receiptDrift: (snapshot, segment, id) =>
-    receiptDrift(snapshot as unknown as DuctSnapshot, segment, id),
-  suggestRole: (node) =>
-    suggestRole(
-      node as unknown as DuctSnapshot["nodes"][number],
-      suggestKind(node as unknown as DuctSnapshot["nodes"][number]).kind,
-    ),
-});
 const openFan = read("fans.open", {
   input: fansReadArgs
     .pick({ target: true, calcPath: true })
@@ -207,7 +195,7 @@ export const fansCalc = body(contracts.calc, async function (ctx, args) {
     return {
       ...payload,
       cells: [
-        ...stateCells(hostFansSlot, {
+        ...stateCells(fansDomainSlot, {
           rows: args.fan === "all" ? [] : args.fan,
           work: fansDoc,
           read: payload,

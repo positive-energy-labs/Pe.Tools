@@ -2,6 +2,7 @@ import { elementSubject } from "../work-subject.ts";
 import { criteriaCellOf, type DuctsCriteriaCell } from "@pe/ducts-contract/duct-inputs";
 import {
   resolveValue,
+  type Immutable,
   type ValueCell,
   type ValueLayers,
   type ValueSource,
@@ -129,7 +130,8 @@ export interface InputLayers {
   versions?: Partial<Record<ValueSource, string | number>>;
 }
 
-const factOf = (n: Node, key: string) => n.facts.find((f) => f.key === key)?.value ?? null;
+const factOf = (n: Immutable<Node>, key: string) =>
+  n.facts.find((f) => f.key === key)?.value ?? null;
 const positive = (v: number | null | undefined) => (v != null && v > 0 ? v : null);
 
 type Slots = CalcSnapshot["slots"];
@@ -152,45 +154,50 @@ const WRITTEN = {
   roles: null,
   // A component drop lands in the `specificLoss` entity, which the snapshot does not read back.
   componentDrops: null,
-  flows: (n: Node, slots: Slots, store: StoreLayer) =>
+  flows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(
       slots.terminalFlow,
       slotFlowOf(n, slots.terminalFlow).cfm,
       store.terminalFlows?.[n.uniqueId],
     ),
-  terminalDrops: (n: Node, slots: Slots, store: StoreLayer) =>
+  terminalDrops: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     written(
       slots.terminalDrop,
       n.terminalDrop?.catalogDropInWg,
       store.terminals?.[n.uniqueId]?.inWg,
       "in-wg",
     ),
-  equipmentFlows: (n: Node, slots: Slots, store: StoreLayer) =>
+  equipmentFlows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(slots.fanFlow, factOf(n, "fanFlow"), store.equipmentFlows?.[n.uniqueId]),
 } satisfies Record<FanWriteCell, unknown>;
 type Drifting = {
   [K in FanWriteCell]: (typeof WRITTEN)[K] extends null ? never : K;
 }[FanWriteCell];
 
-/** Drift: the one place a receipt is compared with the live parameter. Null where Pe never wrote or the two agree; else what the cell says beside its value. Shown, never blocking, and no write re-asserts it. */
+export type ReceiptDrift =
+  | { readonly drift: false }
+  | { readonly drift: true; readonly note: string };
+
+/** Drift: the one place a receipt is compared with the live parameter. Null where Pe never wrote; `{ drift: false }` where the two agree; `{ drift: true, note }` where they disagree. Shown, never blocking, and no write re-asserts it. */
 export function receiptDrift(
-  snapshot: Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null },
+  snapshot: Immutable<Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null }>,
   segment: Drifting,
   id: number,
-): string | null {
+): ReceiptDrift | null {
   const node = snapshot.nodes.find((n) => n.id === id);
   if (!node) return null;
   const { at, live, wrote, unit } = WRITTEN[segment](node, snapshot.slots, snapshot.store ?? {});
   if (wrote == null) return null;
-  if (live == null) return `Pe wrote ${wrote} ${unit} to ${at}, which no longer reads`;
+  if (live == null)
+    return { drift: true, note: `Pe wrote ${wrote} ${unit} to ${at}, which no longer reads` };
   // DuctSnapshots rounds each connector flow to 3 places and parameter reads to 4.
   const tolerance =
     segment === "flows" && at === REVIT_FLOW_SLOT
       ? 0.5e-3 * node.connectors.filter((c) => c.flowCfm != null).length
       : 0.5e-4;
   return Math.abs(live - wrote) <= tolerance + 1e-9
-    ? null
-    : `Changed in Revit since Pe wrote ${wrote} ${unit}`;
+    ? { drift: false }
+    : { drift: true, note: `Changed in Revit since Pe wrote ${wrote} ${unit}` };
 }
 
 export const JOIN_KEY = (pair: readonly [string, string]) => `join:${[...pair].sort().join("|")}`;

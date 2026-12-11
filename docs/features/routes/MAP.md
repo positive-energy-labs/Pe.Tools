@@ -57,7 +57,7 @@ a field query string is a one-shot opener only, consumed by open-place and repla
 ### Wave 1 — Docs, ADR 0071, MAP, Host Hygiene & Public Contracts (High-Stakes Triad)
 
 Wave: 1 crusade/work-seam-revit-proof-20261211-w1-docs-adr0071-map crusade/work-seam-revit-proof-20261211-w1-host-owed-hygiene crusade/work-seam-revit-proof-20261211-w1-contracts-reads-and-feed-deps crusade/work-seam-revit-proof-20261211-w1-contracts-work-scope-and-state-cells
-Wave-Status: 1 ACTIVE
+Wave-Status: 1 CLOSED
 Estimate: crusade/work-seam-revit-proof-20261211-w1-docs-adr0071-map 1.0h 250L +
 Estimate: crusade/work-seam-revit-proof-20261211-w1-host-owed-hygiene 3.0h 80L -
 Estimate: crusade/work-seam-revit-proof-20261211-w1-contracts-reads-and-feed-deps 4.0h 220L +
@@ -73,6 +73,7 @@ Estimate: crusade/work-seam-revit-proof-20261211-w1-contracts-work-scope-and-sta
 ### Wave 2 — Host Cutover & Pure Slot Migration (Pending)
 
 Wave: 2 crusade/work-seam-revit-proof-20261211-w2-host-stateless-reads-cutover crusade/work-seam-revit-proof-20261211-w2-host-file-work-and-settings-cutover crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts
+Wave-Status: 2 ACTIVE
 Estimate: crusade/work-seam-revit-proof-20261211-w2-host-stateless-reads-cutover 3.0h 350L -
 Estimate: crusade/work-seam-revit-proof-20261211-w2-host-file-work-and-settings-cutover 3.0h 300L 0
 Estimate: crusade/work-seam-revit-proof-20261211-w2-product-slots-to-contracts 2.0h 200L +

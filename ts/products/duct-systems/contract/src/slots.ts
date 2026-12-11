@@ -55,9 +55,7 @@ export const designCalcSlot = {
                 model: (read: DesignSlotRead): CellLayer | null => {
                   const [key, side] = DUCTS_CRITERIA_CELLS[cell].layer;
                   const at = read?.criteria?.[key],
-                    resolved = side
-                      ? (at as DuctsInputs["criteria"]["velocityLimitFpm"] | undefined)?.[side]
-                      : (at as DuctsInputs["criteria"]["autoJoinGapIn"] | undefined);
+                    resolved = at && "supply" in at ? (side ? at[side] : undefined) : at;
                   if (!resolved || resolved.value == null) return null;
                   const refused =
                     (resolved.source === "default" || resolved.source === "firm") &&

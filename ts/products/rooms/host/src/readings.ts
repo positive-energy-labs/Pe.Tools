@@ -87,7 +87,7 @@ export const readings: HostBodies<typeof product, ReadContext, never>["readings"
       })),
       unreadable: unreadable(body.unreadable),
     };
-    const rows = rooms ?? data.regions.map((row) => row.subject);
+    const rows = rooms?.length ? rooms : data.regions.map((row) => row.subject);
     return {
       ...data,
       cells: [...stateCells(roomsSheetSlot, { rows, work: work?.doc ?? null, read: data })],

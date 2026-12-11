@@ -302,4 +302,47 @@ test("fansCalc projects 7-axis StateCells preserving human vs pea provenance and
     source: "pea",
     drift: { modelDrift: true, stagedDiffersFromModel: false },
   });
+
+  // P12: a matching receipt emits modelDrift: false (distinct from "unknown" when no receipt exists).
+  const matchingWalk = {
+    ...walk,
+    store: {
+      ...walk.store,
+      terminalFlows: {
+        [terminal.uniqueId]: {
+          parameter: base.slots.terminalFlow,
+          cfm: 200,
+          appliedAt: "2026-12-10T00:00:00Z",
+        },
+      },
+    },
+  };
+  const matchingPort: InputPort = {
+    ...port,
+    async take(name, args) {
+      if (name === "native") {
+        const call = args as { key: string };
+        if (call.key === "ducts.snapshot.roster") return { body: matchingWalk, version: "roster" };
+        if (call.key === "ducts.snapshot.walk") return { body: matchingWalk, version: "walk" };
+      }
+      return port.take(name, args);
+    },
+  };
+  const { data: matched } = await evaluate(
+    fansCalc,
+    { target, fan: [fanSubject], calcPath: "" },
+    matchingPort,
+  );
+  const matchedFlowCell = matched.cells.find(
+    (c) => c.binding === "flows" && c.row === terminalSubject,
+  );
+  const unreceiptedDropCell = matched.cells.find(
+    (c) => c.binding === "terminalDrops" && c.row === terminalSubject,
+  );
+  expect(matchedFlowCell).toMatchObject({
+    drift: { modelDrift: false },
+  });
+  expect(unreceiptedDropCell).toMatchObject({
+    drift: { modelDrift: "unknown" },
+  });
 });

@@ -1,3 +1,4 @@
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
 import type { DuctSnapshot } from "./types.ts";
 
@@ -34,11 +35,12 @@ const words = (text: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-const name = (node: Node) => words(`${node.family ?? ""} ${node.type ?? ""}`);
-const passiveName = (node: Node) => /\b(filter|chassis|silencer|heater|damper)\b/.test(name(node));
+const name = (node: Immutable<Node>) => words(`${node.family ?? ""} ${node.type ?? ""}`);
+const passiveName = (node: Immutable<Node>) =>
+  /\b(filter|chassis|silencer|heater|damper)\b/.test(name(node));
 
 /** The family and type name read as a hint only (ducts LEDGER 2026-10-29: never a value of its own). */
-function nameKind(node: Node): FanPort["kind"] | null {
+function nameKind(node: Immutable<Node>): FanPort["kind"] | null {
   const text = name(node);
   if (/\b(fan coil|fancoil|fcu)\b/.test(text)) return "fan-coil";
   if (/\b(muas?|make up air|makeup air)\b/.test(text)) return "muas";
@@ -54,7 +56,7 @@ function nameKind(node: Node): FanPort["kind"] | null {
  * unit; supply and return alone is a fan coil unless the name says air handler or dehumidifier;
  * anything else falls to the name, then `other`. A ruling per family type overrides it.
  */
-export function suggestKind(node: Node): { kind: FanPort["kind"]; ref: string } {
+export function suggestKind(node: Immutable<Node>): { kind: FanPort["kind"]; ref: string } {
   const classes = new Set(
     node.connectors.flatMap((p) => {
       const side = sideOf(p);
@@ -75,7 +77,7 @@ export function suggestKind(node: Node): { kind: FanPort["kind"]; ref: string } 
 }
 
 /** A unit's role suggested from its name (a filter, heater or damper chassis is passive) and kind. */
-export function suggestRole(node: Node, kind: FanPort["kind"]): "fan" | "passive" {
+export function suggestRole(node: Immutable<Node>, kind: FanPort["kind"]): "fan" | "passive" {
   return passiveName(node) || kind === "other" ? "passive" : "fan";
 }
 
@@ -85,7 +87,7 @@ export interface RosterInputs {
   roles?: Readonly<Record<string, "fan" | "passive">>;
 }
 
-function sideOf(port: Port): FanPort["side"] | undefined {
+function sideOf(port: Immutable<Port>): FanPort["side"] | undefined {
   switch (words(port.classification ?? "").replaceAll(" ", "")) {
     case "supplyair":
       return "supply";
