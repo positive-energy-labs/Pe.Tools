@@ -1,11 +1,13 @@
 /**
  * The swatch: the executable design authority (AGENTS.md "Product surfaces"). One grid per `@pe/ui`
  * family, each specimen the family's own export in every face, tone and state, live. Alt+/ lists the
- * families as manual regions. The Revit facsimile has its own page.
+ * families as manual regions. The Revit facsimile has its own page. Tactile controls and the grid
+ * live in their own files (`tactile.tsx`, `grid.tsx`); this file draws their family regions.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import * as editor from "@pe/ui/editor";
 import { Code, JsonEditor, stringify, type Problem } from "@pe/ui/editor";
+import * as grid from "@pe/ui/grid";
 import * as ground from "@pe/ui/ground";
 import { colorOf, setTheme, useScheme, useTheme, type Theme, type Token } from "@pe/ui/ground";
 import * as list from "@pe/ui/list";
@@ -14,6 +16,7 @@ import * as overlay from "@pe/ui/overlay";
 import { Dialog, Floater, Popover, Subject, useHint } from "@pe/ui/overlay";
 import * as pane from "@pe/ui/pane";
 import { ArtifactFrame, Loading, Pane, Provenance, Section, Split } from "@pe/ui/pane";
+import * as tactile from "@pe/ui/tactile";
 import * as teach from "@pe/ui/teach";
 import { Key, Select, SelectionBox, SubjectText, mark, type Rung } from "@pe/ui/teach";
 import * as write from "@pe/ui/write";
@@ -30,6 +33,8 @@ import {
   ValueDiff,
 } from "@pe/ui/write";
 import { Link } from "#/route/address-link";
+import { GridSpecimen } from "./grid";
+import { TactileSpecimens } from "./tactile";
 
 /** How each ground token draws; no list holds a name ground lacks (`satisfies`). */
 const DRAWN = {
@@ -83,7 +88,7 @@ const ALL = Object.entries(DRAWN).flatMap(([draw, names]) =>
 const TONES = ["alarm", "caution", "done", "pea", "commit"] as const;
 const GROUNDS = ["page", "artifact", "recess", "desk"] as const;
 const RUNGS: readonly Rung[] = ["selected", "hover", "cited", "lit", "landed"];
-const FAMILIES = { ground, overlay, list, pane, write, teach, editor };
+const FAMILIES = { ground, overlay, list, pane, write, teach, editor, tactile, grid };
 type Export = { family: string; name: string };
 
 function Swab({ token, draw }: (typeof ALL)[number]) {
@@ -114,7 +119,7 @@ function Swab({ token, draw }: (typeof ALL)[number]) {
 }
 
 /** One family: a manual region (Alt+/) holding its specimens as a grid of sections. */
-const Family = (p: { name: string; says: string; children: ReactNode }) => (
+const Family = (p: { name: string; says: string; wide?: boolean; children: ReactNode }) => (
   <section
     {...{ "data-teach": p.name, "aria-label": p.name, "aria-description": p.says }}
     className="grid gap-gutter"
@@ -122,7 +127,13 @@ const Family = (p: { name: string; says: string; children: ReactNode }) => (
     <h2 className="text-head">
       {p.name} <span className="text-small text-ink-2">{p.says}</span>
     </h2>
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-x-6 gap-y-4">
+    <div
+      className={
+        p.wide
+          ? "grid gap-y-4"
+          : "grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-x-6 gap-y-4"
+      }
+    >
       {p.children}
     </div>
   </section>
@@ -650,6 +661,19 @@ export function Swatch() {
       <Write />
       <Teach />
       <Editor />
+      <Family
+        name="tactile"
+        says="popover, dialog, drawer, combobox, menu, slider, sortable: in place, controlled"
+      >
+        <TactileSpecimens />
+      </Family>
+      <Family
+        name="grid"
+        says="virtualized 2D grid: keys, ranges, TSV clipboard, Host commit, refusal, drift, Pea"
+        wide
+      >
+        <GridSpecimen />
+      </Family>
     </div>
   );
 }
