@@ -387,11 +387,10 @@ export function Grid<TRow>({
       const row = rows[coord.row];
       const col = columns[coord.col];
       if (!row || !col || !canEditCell(coord)) return;
-      const trimmed = rawText.trim();
-      const baseline = (draft.originalValue ?? getCellRef.current(row, col, coord).value).trim();
-      if (trimmed === baseline) return;
+      const baseline = draft.originalValue ?? getCellRef.current(row, col, coord).value;
+      if (rawText === baseline) return;
       setNotice(null);
-      commitEdits([{ rowId: draft.rowId, columnKey: draft.columnKey, coord, value: trimmed }]);
+      commitEdits([{ rowId: draft.rowId, columnKey: draft.columnKey, coord, value: rawText }]);
     },
     [rows, columns, canEditCell, commitEdits],
   );
@@ -410,7 +409,7 @@ export function Grid<TRow>({
             rowId: getRowIdRef.current(row),
             columnKey: col.key,
             coord,
-            value: line[dc]!.trim(),
+            value: line[dc]!,
           });
         }
       }
