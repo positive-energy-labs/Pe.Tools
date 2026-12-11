@@ -16,8 +16,11 @@ export function useSettle<B>() {
   return [s, go] as const;
 }
 
-/** The one framed field: the frame shows at rest, carries the focus mark for its input, and holds the unit (pressing it edits). */
-const Field = (p: { unit?: string; damage?: boolean; children: ReactNode }) => (
+/**
+ * The one framed field: the frame shows at rest, carries the focus mark for its input, and holds the
+ * unit (pressing it edits). Internal to `@pe/ui`: grid's inline editor wears it too.
+ */
+export const Field = (p: { unit?: string; damage?: boolean; children: ReactNode }) => (
   <label data-control data-damage={p.damage || undefined} className="min-w-0">
     {p.children}
     {p.unit && <span className="truncate text-ink-2">{p.unit}</span>}
