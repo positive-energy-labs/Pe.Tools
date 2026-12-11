@@ -33,6 +33,16 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     `import * as Dialog from "@radix-ui/react-dialog";\nexport { Dialog };\n`,
     "import-boundaries",
   ],
+  "ui-sdk-outside-ui": [
+    "apps/web/src/shell/bad-ui-sdk.ts",
+    `import { Popover } from "@ui-sdk/react";\nexport { Popover };\n`,
+    "import-boundaries",
+  ],
+  "ui-sdk-create-history-inside-ui": [
+    "packages/ui/src/tactile/bad-history.ts",
+    `import { createHistory } from "@ui-sdk/core";\nexport { createHistory };\n`,
+    "import-boundaries",
+  ],
   "ui-imports-web": [
     "packages/ui/src/bad-web.ts",
     `import { x } from "@pe/web/route";\nexport { x };\n`,
@@ -184,6 +194,10 @@ const allowed: Record<string, [relPath: string, source: string]> = {
   "hotkeys-inside-keys": [
     "packages/ui/src/write/keys.ts",
     `import { useHotkey } from "@tanstack/react-hotkeys";\nexport { useHotkey };\n`,
+  ],
+  "ui-sdk-inside-ui": [
+    "packages/ui/src/tactile/ok-ui-sdk.ts",
+    `import { Popover } from "@ui-sdk/react";\nexport { Popover };\n`,
   ],
   "neutral-type-only-react": [
     "products/ducts/contract/src/ok.neutral.ts",

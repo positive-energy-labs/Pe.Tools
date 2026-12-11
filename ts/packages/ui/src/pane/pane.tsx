@@ -12,12 +12,12 @@ import { Scroll } from "../list/index.tsx";
 import { Rail } from "./rail.tsx";
 import type { Ground } from "./split.tsx";
 
-/** Registers one piece of work with the nearest owner (Pane, else Surface) and returns its release.
+/** Registers one piece of busy work with the nearest owner (Pane, else Surface) and returns its release.
  *  Above the outermost owner there is none: the root draws nothing (B21). */
-export const Work = createContext<(what: string) => () => void>(() => () => {});
+export const Busy = createContext<(what: string) => () => void>(() => () => {});
 
-export function useWork(active: boolean, what = "work") {
-  const add = use(Work);
+export function useBusy(active: boolean, what = "work") {
+  const add = use(Busy);
   useEffect(() => (active ? add(what) : undefined), [active, add, what]);
 }
 
@@ -56,13 +56,16 @@ export function Surface({ children }: { children: ReactNode }) {
   const [attrs, add] = useOwner();
   return (
     <div data-ground="recess" {...attrs} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <Work value={add}>{children}</Work>
+      <Busy value={add}>{children}</Busy>
     </div>
   );
 }
 
 /** A lazy chunk's fallback: busy on its owner while it loads (a chunk outside a pane passes `what`). */
-export const Loading = ({ what = "loading" }) => (useWork(true, what), null);
+export function Loading({ what = "loading" }) {
+  useBusy(true, what);
+  return null;
+}
 
 type PaneProps = {
   head?: false;
@@ -94,7 +97,7 @@ export function Pane(p: PaneProps) {
           {p.actions}
         </Rail>
       )}
-      <Work value={add}>
+      <Busy value={add}>
         <Fault key={p.id} pane={p.id ?? p.title ?? ""} report={use(FaultReport)}>
           <Suspense fallback={<Loading />}>
             {p.scroll === "clip" ? (
@@ -104,7 +107,7 @@ export function Pane(p: PaneProps) {
             )}
           </Suspense>
         </Fault>
-      </Work>
+      </Busy>
     </section>
   );
 }

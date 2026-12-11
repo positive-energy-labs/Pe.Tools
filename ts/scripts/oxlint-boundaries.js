@@ -294,6 +294,38 @@ const importBoundariesRule = {
         report(node, `"${spec}" is retired; build on @pe/ui instead.`);
       }
 
+      // 2c. Facade rule (ADR 0070): @ui-sdk/* may only be imported inside packages/ui/,
+      //     and createHistory from @ui-sdk/* is forbidden everywhere (Host Work owns undo/redo).
+      if (spec.startsWith("@ui-sdk/")) {
+        if (!file.startsWith("packages/ui/")) {
+          report(
+            node,
+            `"${spec}" is private to @pe/ui; import tactile controls from @pe/ui/tactile instead.`,
+          );
+        }
+        const importsCreateHistory =
+          (kind === "import" || kind === "export") &&
+          node.specifiers?.some((s) => {
+            if (s.type === "ImportSpecifier") return getImportedName(s) === "createHistory";
+            if (s.type === "ExportSpecifier") {
+              const localName =
+                s.local?.type === "Identifier"
+                  ? s.local.name
+                  : s.local?.type === "Literal"
+                    ? String(s.local.value)
+                    : undefined;
+              return localName === "createHistory";
+            }
+            return false;
+          });
+        if (importsCreateHistory) {
+          report(
+            node,
+            `createHistory from "${spec}" is forbidden; Host Work owns undo/redo across the repo.`,
+          );
+        }
+      }
+
       // 3. One hotkey door: only @pe/ui's key modules (write's `useKeys`, list's keys) import it
       if (
         !file.startsWith("packages/ui/src/") &&
