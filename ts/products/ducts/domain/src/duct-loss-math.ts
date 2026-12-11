@@ -1,4 +1,13 @@
 import { GALVANIZED_STEEL_ROUGHNESS } from "@pe/ducts-contract/duct-loss-read";
+import {
+  altshulTsalFriction,
+  darcyLoss,
+  rectSection,
+  reynoldsNumber,
+  roundSection,
+  velocityPressure,
+} from "./loss-physics.ts";
+
 /**
  * Imperial duct friction loss — ASHRAE Fundamentals, Duct Design (Darcy with the Altshul-Tsal
  * friction factor). Units: cfm, ft, in, fpm, lbm/ft³, in. wg.
@@ -53,21 +62,13 @@ export function solve(d: DuctInput): DuctResult {
   const error = ductInputError(d);
   if (error) throw Error(error);
   const [a, b] = d.shape === "round" ? [d.a, d.a] : [d.a, d.b];
-  const area = (d.shape === "round" ? (Math.PI * a * a) / 4 : a * b) / 144;
-  const hydraulicDiameter = d.shape === "round" ? a : (2 * a * b) / (a + b);
+  const { areaFt2: area, dhIn: hydraulicDiameter } =
+    d.shape === "round" ? roundSection(a) : rectSection(a, b);
   const equivalentDiameter = d.shape === "round" ? a : (1.3 * (a * b) ** 0.625) / (a + b) ** 0.25;
   const velocity = area > 0 ? d.cfm / area : 0;
-  // Re = 8.56·D_h·V for standard air (D_h in, V fpm).
-  const reynolds = 8.56 * hydraulicDiameter * velocity;
-  // Altshul-Tsal: f' = 0.11(12ε/D_h + 68/Re)^0.25; f = f' if f' ≥ 0.018 else 0.85f' + 0.0028.
-  const f0 =
-    reynolds > 0 ? 0.11 * ((12 * d.roughness) / hydraulicDiameter + 68 / reynolds) ** 0.25 : 0;
-  const friction = f0 >= 0.018 ? f0 : 0.85 * f0 + 0.0028;
-  // Δp = 12·f·(L/D_h)·ρ·(V/1097)²
-  const per = (L: number) =>
-    hydraulicDiameter > 0
-      ? 12 * friction * (L / hydraulicDiameter) * d.density * (velocity / 1097) ** 2
-      : 0;
+  const reynolds = reynoldsNumber(hydraulicDiameter, velocity);
+  const friction = altshulTsalFriction(hydraulicDiameter, d.roughness, reynolds);
+  const pv = velocityPressure(velocity, d.density);
   return {
     area,
     velocity,
@@ -75,7 +76,7 @@ export function solve(d: DuctInput): DuctResult {
     equivalentDiameter,
     reynolds,
     friction,
-    lossPer100: per(100),
-    loss: per(d.length),
+    lossPer100: darcyLoss(friction, 100, hydraulicDiameter, pv),
+    loss: darcyLoss(friction, d.length, hydraulicDiameter, pv),
   };
 }

@@ -1,20 +1,29 @@
+import type { ExecutionTarget, Immutable, ReadingState } from "@pe/agent-contracts";
 import type { PictureScope } from "@pe/agent-contracts/slots";
 import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
-import { calc as sheet, type FansDrawContext } from "./context.ts";
 import { valueOf } from "@pe/ducts-web/context";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
 import { ductElements } from "@pe/ducts-web/identity";
-export function bindings(ctx: FansDrawContext) {
-  // The roster pane names the roster as its read; the open sheet's snapshot rides the sheet reading on every pane.
-  const snapshot = valueOf(ctx.read(sheet))?.calcSnapshot;
-  const elements = ductElements(snapshot),
-    selected = selectedKeys(ctx.selection.read().map(({ id }) => id));
+import type { FansCalcData } from "./context.ts";
+
+export function bindings({
+  calc,
+  selected: selectedIds,
+  target,
+}: {
+  readonly calc: ReadingState<FansCalcData>;
+  readonly selected: readonly string[];
+  readonly target: ExecutionTarget | null;
+}) {
+  const snapshot = valueOf(calc)?.calcSnapshot;
+  const elements = ductElements(snapshot);
+  const selected = selectedKeys(selectedIds);
   return {
     selected,
     members: cellMembers(selected, elements),
     observation: {
       scope: {
-        document: ctx.target?.kind === "document" ? ctx.target.key : null,
+        document: target?.kind === "document" ? target.key : null,
         source: "native" as const,
       },
       references:
@@ -29,9 +38,8 @@ export function bindings(ctx: FansDrawContext) {
 }
 
 /** The picture's scope (ADR 0035 rule 2): the open fans' walk, as each walked element and fan unit the snapshot names. */
-export function fanScope(ctx: FansDrawContext): PictureScope {
-  const value = ctx.value.value,
-    snapshot = value?.calcSnapshot;
+export function fanScope(value: Immutable<FansCalcData> | undefined): PictureScope {
+  const snapshot = value?.calcSnapshot;
   if (!value || !snapshot || "kind" in snapshot) return { kind: "subjects", refs: [] };
   const walked = new Set(
     (value.opened ?? []).flatMap((sheet) => [

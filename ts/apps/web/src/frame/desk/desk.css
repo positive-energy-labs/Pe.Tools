@@ -1,9 +1,9 @@
-/* The desk: the tools pane, laid on the desk ground. The sidebar width comes from solve.ts `DESK`
-   as --desk-side; the rail is as wide as the pair of desk controls. Moves are move.ts pieces
-   (the ground slides, the layers fade, Places and names travel), never a CSS transition. */
+/* The desk: the tools pane, laid on the desk ground. Two reaches only (ADR 0068): the spine
+   rail beside the up tool, or the whole desk with the tool put down. Moves play via move.ts
+   pieces, with crisp CSS fallbacks honoring --motion-control and prefers-reduced-motion. */
 
 [data-desk] {
-  --desk-rail: calc(2 * var(--spacing-row) + 6px);
+  --desk-rail: calc(var(--spacing-row) + 22px);
   --desk-width: var(--desk-rail);
   --desk-left: var(--desk-rail);
   position: relative;
@@ -12,12 +12,6 @@
   min-height: 0;
   /* Only the left edge clips: the ground slides out from there; the sheet's lift shows. */
   clip-path: inset(-24px -24px -24px 0);
-}
-[data-desk][data-desk-reach="sidebar"] {
-  --desk-width: var(--desk-side);
-}
-[data-desk][data-desk-reach="sidebar"][data-room="push"] {
-  --desk-left: var(--desk-side);
 }
 [data-desk][data-desk-reach="whole"] {
   --desk-width: 100%;
@@ -43,11 +37,8 @@
   z-index: 2;
   width: 100%;
   transform: translateX(calc(var(--desk-width) - 100%));
+  transition: transform var(--motion-control) ease;
   pointer-events: none;
-}
-/* A sidebar with no room to push lies over the tool, and says so with its lift. */
-[data-desk][data-room="over"] > [data-desk-ground] {
-  box-shadow: var(--shadow-float);
 }
 [data-desk-floor] {
   position: absolute;
@@ -61,18 +52,18 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  opacity: 1;
+  transition: opacity var(--motion-control) ease;
   pointer-events: auto;
 }
 [data-desk-layer="rail"] {
   width: var(--desk-rail);
 }
-[data-desk-layer="sidebar"] {
-  width: var(--desk-side);
-}
 [data-desk-layer="whole"] {
   right: 0;
 }
 [data-desk-layer][data-piece-hidden] {
+  opacity: 0;
   pointer-events: none;
 }
 
@@ -140,7 +131,7 @@
   background: var(--select);
 }
 
-/* -- a Place: one object at three sizes, its X inside it ------------------------------------- */
+/* -- a Place: one object at two sizes, its X inside it --------------------------------------- */
 [data-desk-place] {
   position: relative;
   display: flex;
@@ -148,6 +139,9 @@
   background: var(--page);
   border: 1px solid var(--edge);
   box-shadow: var(--shadow-raised);
+  transition:
+    background-color var(--motion-control) ease,
+    border-color var(--motion-control) ease;
 }
 [data-desk-place][data-active] {
   background: var(--select);
@@ -228,7 +222,7 @@
   font-size: var(--text-small);
 }
 
-/* -- boards: one per open document, in the sidebar and on the whole desk -------------------- */
+/* -- boards: one per open document, on the whole desk ---------------------------------------- */
 [data-desk-boards] {
   display: grid;
   gap: 12px;
@@ -339,4 +333,11 @@
 }
 [data-desk-layer="whole"] {
   container-type: inline-size;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-desk-ground],
+  [data-desk-layer],
+  [data-desk-place] {
+    transition: none;
+  }
 }

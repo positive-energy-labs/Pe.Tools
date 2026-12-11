@@ -6,9 +6,8 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type CSSProperties,
 } from "react";
-import { LayoutPanelLeft, PanelLeft, X as Close, type LucideIcon } from "lucide-react";
+import { LayoutPanelLeft, X as Close, type LucideIcon } from "lucide-react";
 import { Scroll } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
 import { move, piece } from "../move";
@@ -16,8 +15,6 @@ import { reachOf, useDeskAddress, type Reach } from "../desk";
 import { chordOf } from "../line";
 import { useShellLine } from "../line-scope";
 import { useShellNavigation } from "#/frame/navigation";
-import { useFold } from "../pose";
-import { DESK, deskRoom } from "../solve";
 import { useDeskPlaces, type DeskDoc, type DeskPlace } from "./model";
 import { DeskPlus } from "./plus";
 import { WholeDesk } from "./whole";
@@ -26,17 +23,16 @@ import "./desk.css";
 /** A lucide glyph at the frame's icon size, for an icon-only button's face. */
 export const glyph = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.75} aria-hidden />;
 
-/** The desk's state and commands, one reading for the frame: its reach from the address and the
- *  person's sidebar fold, and every move between reaches. */
+/** The desk's state and commands, one reading for the frame: its reach from the address
+ *  (spine rail or whole desk), and every move between reaches. */
 export function useDeskState() {
   const address = useDeskAddress();
-  const sidebar = useFold("frame:desk", "sidebar", true);
-  const reach = reachOf({ tool: address.tool, down: address.down, wide: !sidebar.folded });
+  const reach = reachOf({ tool: address.tool, down: address.down });
   const [revealed, setRevealed] = useState<string | null>(null);
   const toggle = () => {
     if (address.tool) void move("desk", () => address.put(!address.down));
   };
-  // Ctrl+. puts the tool down on the whole desk and picks it back up at the width it had.
+  // Ctrl+. puts the tool down on the whole desk and picks it back up beside the spine rail.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || chordOf(event) !== "desk") return;
@@ -52,13 +48,6 @@ export function useDeskState() {
     tool: address.tool,
     revealed: reach === "whole" ? revealed : null,
     toggle,
-    /** The sidebar control: from the rail it opens, from the sidebar it narrows, and from the
-     *  whole desk it picks the tool back up with the sidebar open. Only it writes the fold. */
-    sidebar: () =>
-      void move("desk", () => {
-        sidebar.set(reach === "sidebar");
-        if (reach === "whole") return address.put(false);
-      }),
     /** The whole desk, at one row (a Register row, a Revit session). */
     reveal: (row?: string) => {
       setRevealed(row ?? null);
@@ -82,7 +71,6 @@ type Acts = Readonly<{
   close: (place: DeskPlace) => void;
 }>;
 const ActsContext = createContext<Acts | null>(null);
-const deskStyle: CSSProperties & { "--desk-side": string } = { "--desk-side": `${DESK.side}px` };
 const useActs = () => {
   const acts = useContext(ActsContext);
   if (!acts) throw Error("Desk actions require a desk.");
@@ -90,11 +78,11 @@ const useActs = () => {
 };
 
 /**
- * The desk is the tools pane: the up tool's sheet beside the desk's rail or sidebar, or the whole
- * desk with the tool put down on its card. A Place is one object at three sizes (a spine, a
- * compact card, a card); it is pressed to open, and its X is inside it.
+ * The desk is the tools pane: the up tool's sheet beside the desk's spine rail, or the whole
+ * desk with the tool put down on its card. A Place is one object at two sizes (a spine or a
+ * card); it is pressed to open, and its X is inside it.
  */
-export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; floor: number }) {
+export function Desk({ sheet }: { sheet: ReactNode }) {
   const desk = useDesk();
   const line = useShellLine();
   const nav = useShellNavigation();
@@ -107,7 +95,6 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
     open: (place) => line.select(place.tab),
     close: (place) => void move("desk", () => line.closePlace(place.tab)),
   };
-  const room = desk.reach === "sidebar" ? deskRoom(pane, floor) : undefined;
   const groups = [
     ...docs.map((doc) => ({ key: doc.key, doc, places: doc.places })),
     ...(loose.length ? [{ key: "", doc: null, places: loose }] : []),
@@ -128,7 +115,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
   );
   return (
     <ActsContext value={acts}>
-      <div data-desk="" data-desk-reach={desk.reach} data-room={room} style={deskStyle}>
+      <div data-desk="" data-desk-reach={desk.reach}>
         <section
           data-desk-sheet=""
           data-teach="tool"
@@ -152,7 +139,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
             "rail",
             <>
               <div data-desk-top="">
-                <DeskPair active={active} />
+                <DeskToggle active={active} />
               </div>
               <Scroll className="flex-1 min-h-0">
                 <div className="flex flex-col gap-1.5 py-1.5">
@@ -190,24 +177,12 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
             </>,
           )}
           {layer(
-            "sidebar",
-            <>
-              <div data-desk-top="">
-                <DeskPair active={active} />
-              </div>
-              <Scroll className="flex-1">
-                <Boards groups={groups} shape="compact" />
-              </Scroll>
-              {plus}
-            </>,
-          )}
-          {layer(
             "whole",
             <WholeDesk
-              top={<DeskPair active={active} />}
+              top={<DeskToggle active={active} />}
               foot={plus}
               revealed={desk.revealed}
-              boards={<Boards groups={groups} shape="card" />}
+              boards={<Boards groups={groups} />}
             />,
           )}
         </aside>
@@ -216,30 +191,13 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
   );
 }
 
-/** The desk's two width controls, one pair in one order at the desk's top left in every reach.
- *  Both are icon-only quiet buttons, so they share one height and one glyph; pressed says
- *  which reach is out. */
-function DeskPair({ active }: { active: DeskPlace | null }) {
+/** The desk's Spine ↔ Whole-Desk toggle, at the desk's top left in both reaches. */
+function DeskToggle({ active }: { active: DeskPlace | null }) {
   const desk = useDesk();
   const tool = active?.tool ?? "the tool";
   const none = desk.tool ? undefined : "No tool is open to pick back up";
   return (
-    <span data-desk-pair="" role="group" aria-label="Desk width" {...piece("desk-pair")}>
-      <Button
-        kind="quiet"
-        icon={glyph(PanelLeft)}
-        iconOnly
-        pressed={desk.reach === "sidebar"}
-        label={
-          desk.reach === "sidebar"
-            ? "Narrow the desk to its rail"
-            : desk.reach === "whole"
-              ? `Back to ${tool} with the sidebar`
-              : "Open the sidebar"
-        }
-        refusal={none}
-        onPress={desk.sidebar}
-      />
+    <span data-desk-pair="" {...piece("desk-pair")}>
       <Button
         kind="quiet"
         icon={glyph(LayoutPanelLeft)}
@@ -256,10 +214,10 @@ function DeskPair({ active }: { active: DeskPlace | null }) {
 
 type Group = { key: string; doc: DeskDoc | null; places: readonly DeskPlace[] };
 
-/** The sidebar's and the whole desk's boards: one per open document. */
-function Boards({ groups, shape }: { groups: readonly Group[]; shape: "compact" | "card" }) {
+/** The whole desk's boards: one per open document. */
+function Boards({ groups }: { groups: readonly Group[] }) {
   return (
-    <div data-desk-boards="" data-shape={shape}>
+    <div data-desk-boards="" data-shape="card">
       {groups.map(({ key, doc, places }) => (
         <section
           key={key}
@@ -270,17 +228,15 @@ function Boards({ groups, shape }: { groups: readonly Group[]; shape: "compact" 
         >
           <header>
             <DocWord id={key} title={doc?.title ?? "on no document"} />
-            {shape === "card" && (
-              <span data-desk-meta="">
-                {doc
-                  ? `${doc.revit} · ${doc.family ? "family" : "project"}${doc.here ? " · here" : ""}`
-                  : "these Places follow the window's document"}
-              </span>
-            )}
+            <span data-desk-meta="">
+              {doc
+                ? `${doc.revit} · ${doc.family ? "family" : "project"}${doc.here ? " · here" : ""}`
+                : "these Places follow the window's document"}
+            </span>
           </header>
           <div data-desk-cards="">
             {places.map((place) => (
-              <PlaceObject key={place.id} shape={shape} place={place} doc={doc} />
+              <PlaceObject key={place.id} shape="card" place={place} doc={doc} />
             ))}
             {!places.length && (
               <span data-desk-empty="">Nothing open here. The plus below opens a tool on it.</span>
@@ -292,13 +248,13 @@ function Boards({ groups, shape }: { groups: readonly Group[]; shape: "compact" 
   );
 }
 
-/** A Place, one object at three sizes. Its X is inside it; a press or Enter opens it. */
+/** A Place, one object at two sizes (spine or card). Its X is inside it; a press or Enter opens it. */
 function PlaceObject({
   shape,
   place,
   doc,
 }: {
-  shape: "spine" | "compact" | "card";
+  shape: "spine" | "card";
   place: DeskPlace;
   doc: DeskDoc | null;
 }) {
@@ -326,19 +282,21 @@ function PlaceObject({
         <b>{place.tool}</b>
         <span data-place-tell="">{place.tell}</span>
         {shape === "card" && (
-          <dl>
-            <dt>page</dt>
-            <dd>{place.page ?? "first page"}</dd>
-            {place.subject && (
-              <>
-                <dt>{place.subject.noun}</dt>
-                <dd>{place.subject.value ?? "none chosen"}</dd>
-              </>
+          <>
+            <dl>
+              <dt>page</dt>
+              <dd>{place.page ?? "first page"}</dd>
+              {place.subject && (
+                <>
+                  <dt>{place.subject.noun}</dt>
+                  <dd>{place.subject.value ?? "none chosen"}</dd>
+                </>
+              )}
+            </dl>
+            {place.unwritten > 0 && (
+              <strong data-place-unwritten="">{place.unwritten} not written</strong>
             )}
-          </dl>
-        )}
-        {shape !== "spine" && place.unwritten > 0 && (
-          <strong data-place-unwritten="">{place.unwritten} not written</strong>
+          </>
         )}
       </button>
       <span data-place-x="">

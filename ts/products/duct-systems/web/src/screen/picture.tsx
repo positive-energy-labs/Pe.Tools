@@ -31,8 +31,8 @@ import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/duct-systems-domain/equivalent-length";
 import type { Priced } from "@pe/ducts-web/priced";
 import { fanFacts } from "./fan-sections.tsx";
-import type { DuctsDrawContext } from "../context.ts";
-import { network } from "../context.ts";
+import type { DuctsPaneProps } from "../context.ts";
+import { ReadingAbsent } from "../pane-context.tsx";
 import type { Ruling } from "@pe/ducts-web/annotations";
 import { elementNamer } from "@pe/ducts-web/element-names";
 import { coloursOf } from "@pe/ducts-web/colours";
@@ -65,9 +65,8 @@ import { DUCTS_FLAT, DUCTS_LAYER_OPTIONS } from "@pe/ducts-web/picture-options";
 
 import { issueOf, issueSubject } from "@pe/ducts-web/cell-focus";
 
-type PictureContext = DuctsDrawContext;
 interface DuctsPictureProps {
-  ctx: PictureContext;
+  pane: DuctsPaneProps;
   snapshot: DuctSnapshot | null;
   /** The network read's model revision and whether it is current: what the capture follows. Pricing
    * withdraws action authority, but does not invalidate current native geometry. */
@@ -141,8 +140,12 @@ function rulingIssue(r: Ruling, issues: readonly StageIssue[]) {
 export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
   const { snapshot } = props;
   if (!snapshot) {
-    const read = props.ctx.read(network);
-    return "value" in read ? <p className="p-3 text-ink-2">No snapshot</p> : props.ctx.absent(read);
+    const read = props.pane.network;
+    return "value" in read ? (
+      <p className="p-3 text-ink-2">No snapshot</p>
+    ) : (
+      <ReadingAbsent reading={read} />
+    );
   }
   // Route UI stays retained; capture buffers, clipped meshes and layer descriptors do not.
   return (
@@ -158,7 +161,7 @@ function Content({
   source,
   priced,
   analysis,
-  ctx,
+  pane,
   subject,
   work,
   issueScope,
@@ -173,19 +176,18 @@ function Content({
   identity,
   jump,
 }: DuctsPictureProps & DuctsPictureExtra & { snapshot: DuctSnapshot }) {
-  const authored = ctx.page.read();
-  const openedSystems = namesOf(authored.system);
+  const openedSystems = namesOf(pane.system);
   const page = {
-    ...authored,
+    layers: pane.pose.layers,
+    encoding: pane.pose.encoding,
     system: openedSystems === "all" ? [] : openedSystems,
-    active: activeName(authored.system, []),
-    selected: authored.selected.map((item) => item.id).join(","),
+    active: activeName(pane.system, []),
+    selected: pane.selected.join(","),
   };
-  const select = (selected: string) =>
-    ctx.page.select(selected ? [{ kind: "focus", id: selected }] : []);
+  const select = pane.onSelect;
   const pickIssue = (issue: string) => {
     select(issueSubject(issue));
-    ctx.page.query({ rulingSearch: emptyListSearch() });
+    pane.onQuery({ rulingSearch: emptyListSearch() });
   };
   const index = useMemo(() => indexOf(snapshot, priced), [snapshot, priced]);
   const door = useAdmittedSubject();
@@ -579,7 +581,7 @@ function Content({
       actions: (
         <EncodingPicker
           value={scale.encoding.key}
-          onPick={(key) => ctx.page.pose({ encoding: key })}
+          onPick={(key) => pane.onPose({ encoding: key })}
         />
       ),
       legend: (
