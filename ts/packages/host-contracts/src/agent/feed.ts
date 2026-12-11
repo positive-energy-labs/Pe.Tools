@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
+import type { FileAddress } from "./route-state.ts";
 
 /**
  * The one change stream (ADR 0067, Contract 3): `GET /feed?after=<seq>` is Server-Sent Events over
@@ -51,6 +52,23 @@ export const feedDep = {
    */
   settings: (tier: "firm" | "user" | "project", owner: string) =>
     tier === "firm" ? fileDep("firm", "Settings") : fileDep(tier, `Settings/${owner}.json`),
+  /**
+   * What one home's watcher publishes on any change under it. The firm watcher names no owner, so
+   * the firm home moves its whole `Settings` directory (the dep every firm owner shares).
+   */
+  ofHome: (home: string): FeedDep =>
+    home === "firm" ? feedDep.settings("firm", "*") : feedDep.home(home),
+  /**
+   * The fact a file Work's file moves with, as its watcher publishes it: a pod member with the Pods
+   * home, a tier's `Settings/<owner>.json` with that tier's setting dep. Any other file has no
+   * watcher, so it refuses rather than name a dep no fact ever moves.
+   */
+  ofFile: ({ home, path }: FileAddress): FeedDep => {
+    if (home.startsWith("pod:")) return feedDep.home("pods");
+    const owner = /^Settings\/([^/]+)\.json$/.exec(path)?.[1];
+    if (!owner) throw Error(`No watcher publishes a change of ${home}/${path}`);
+    return feedDep.settings(home === "user" || home === "firm" ? home : "project", owner);
+  },
   receipts: (document: DocumentKey) => feedDepSchema.parse(`receipts:${document}`),
   /**
    * One entry of the host's own capture store (`cache.db`): what a saved families capture, families

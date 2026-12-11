@@ -57,7 +57,7 @@ import type {
 } from "@pe/host-internal/input-recording";
 import { inputPort, type ReadSources } from "./reads/inputs.ts";
 import { fingerprint } from "@pe/host-internal/reads/evaluator";
-import { depClock, readDoor } from "./reads/door.ts";
+import { depClock, readDoor, type ReadLane } from "./reads/door.ts";
 import { History, localHistory } from "./reads/history.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { historyPoseSchema, addressSchema } from "@pe/host-contracts/agent";
@@ -1101,19 +1101,28 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         ...(graph && source && consumption
           ? {
               readGraph: async () => {
-                const port = inputPort({
-                  leaves: registeredReads.leaves,
-                  timeline,
-                  shellLog,
-                  peaSessions,
-                  source,
-                  workspace,
-                  marks,
-                  run: scoped(consumption),
-                  evaluation: consumption.id,
-                  origin: () => inputs.source,
-                  revision: clock.revision,
-                });
+                const portOf = (current: InputConsumption) =>
+                  inputPort({
+                    leaves: registeredReads.leaves,
+                    timeline,
+                    shellLog,
+                    peaSessions,
+                    source: sources(current),
+                    workspace,
+                    marks,
+                    run: scoped(current),
+                    evaluation: current.id,
+                    origin: () => inputs.source,
+                    revision: clock.revision,
+                  });
+                // A capturing lane's evaluation is this caller's alone and records into its read
+                // set. A shared one opens its own inputs: the caller that started it may leave first.
+                const lane: ReadLane = writer
+                  ? async () => ({ port: portOf(consumption) })
+                  : async () => {
+                      const own = await invoke(readSets.open(recipe, null));
+                      return { port: portOf(own), close: () => invoke(own.close) };
+                    };
                 // The caller's admission and its lane's inputs are the evaluation's: only an equal
                 // caller shares it, and a capturing lane shares none (each read set is its own).
                 const share = fingerprint([
@@ -1127,7 +1136,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                     share,
                     graph.definition,
                     graph.args,
-                    port,
+                    lane,
                     web.signal,
                   );
                   if (history && writer && document) {

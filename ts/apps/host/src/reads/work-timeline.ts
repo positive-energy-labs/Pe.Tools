@@ -18,7 +18,6 @@ import {
   type WorkKey,
   type WorkStepRequest,
   type WorkTimeline,
-  type FileAddress,
 } from "@pe/host-contracts/agent";
 import { FINDINGS_OWNER } from "@pe/host-contracts/agent/slots";
 import {
@@ -29,7 +28,7 @@ import {
   type TimelineReceipts,
 } from "@pe/runtime";
 import type { ActionJournal } from "../action-journal.ts";
-import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import type { DocumentRow } from "../session-inventory.ts";
 
@@ -149,18 +148,6 @@ export function hostTimeline(
 
 const timelineInput = workTimelineArgsSchema.extend({ by: authorSchema });
 /**
- * The fact a file Work's file moves with, as its watcher publishes it (`feed.ts`): a pod member
- * with the Pods home, a tier's `Settings/<owner>.json` with that tier's setting dep (the firm tier
- * as its whole directory). Any other file has no watcher, so its read refuses rather than hold a
- * dep no fact names.
- */
-const fileFact = ({ home, path }: FileAddress): FeedDep => {
-  if (home.startsWith("pod:")) return feedDep.home("pods");
-  const owner = /^Settings\/([^/]+)\.json$/.exec(path)?.[1];
-  if (!owner) throw Error(`No watcher publishes a change of ${home}/${path}`);
-  return feedDep.settings(home === "user" || home === "firm" ? home : "project", owner);
-};
-/**
  * What a Timeline read consumes (Seam 2): its Works, or every Work at its document head with that
  * document's receipts; each file Work's file; every declared setting owner's tier files, which the
  * home-write source reads (`tiered-settings.ts` `undoRefusal`); and `shell` (every action receipt).
@@ -175,7 +162,7 @@ export const workTimelineDeps = (
   return [
     feedDep.shell,
     ...members.map((work) => feedDep.work(workKey(work))),
-    ...members.flatMap((work) => (work.binding === "file" ? [fileFact(work.file)] : [])),
+    ...members.flatMap((work) => (work.binding === "file" ? [feedDep.ofFile(work.file)] : [])),
     ...(document?.binding === "document"
       ? [feedDep.document(document.target), feedDep.receipts(document.target)]
       : []),

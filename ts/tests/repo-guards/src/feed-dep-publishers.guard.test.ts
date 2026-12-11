@@ -43,6 +43,45 @@ function feedDepUses(file: string, text: string): Use[] {
   return uses;
 }
 
+/**
+ * A `feedDep` method spelled from other methods (`ofFile`, `ofHome`) stands for the uses in its own
+ * body, read from the contract itself: a composed dep is checked as the deps it can return.
+ */
+function composedUses(text: string): Map<string, Use[]> {
+  const source = ts.createSourceFile("feed.ts", text, ts.ScriptTarget.Latest, true);
+  const composed = new Map<string, Use[]>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "feedDep"
+    ) {
+      const literal =
+        node.initializer && ts.isAsExpression(node.initializer)
+          ? node.initializer.expression
+          : node.initializer;
+      if (literal && ts.isObjectLiteralExpression(literal))
+        for (const property of literal.properties)
+          if (
+            ts.isPropertyAssignment(property) &&
+            ts.isIdentifier(property.name) &&
+            ts.isArrowFunction(property.initializer)
+          ) {
+            const body = feedDepUses("feed.ts", property.initializer.getText(source));
+            if (body.length) composed.set(property.name.text, body);
+          }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return composed;
+}
+/** Each use of a composed method becomes the uses it composes, at the caller's site. */
+const expand = (uses: Use[], composed: Map<string, Use[]>): Use[] =>
+  uses.flatMap(
+    (use) => composed.get(use.method)?.map((inner) => ({ ...inner, at: use.at })) ?? [use],
+  );
+
 /** A reader's dep no publisher names: a read holding it would never be told it moved. */
 function unpublished(readers: Use[], publishers: Use[]): string[] {
   return readers
@@ -96,7 +135,12 @@ test("every dep a host read leaf names has a fact publisher", () => {
         /\.(?:[cm]?ts|tsx)$/.test(file) && !/\.test\./.test(file) && existsSync(join(repo, file)),
     );
   for (const file of PUBLISHERS) expect(files).toContain(file);
-  const uses = (file: string) => feedDepUses(file, readFileSync(join(repo, file), "utf8"));
+  const composed = composedUses(
+    readFileSync(join(repo, "ts/packages/host-contracts/src/agent/feed.ts"), "utf8"),
+  );
+  expect(composed.get("ofFile")?.map((use) => use.method)).toEqual(["home", "settings"]);
+  const uses = (file: string) =>
+    expand(feedDepUses(file, readFileSync(join(repo, file), "utf8")), composed);
   const publishers = PUBLISHERS.flatMap(uses);
   const readers = files.filter((file) => !PUBLISHERS.includes(file)).flatMap(uses);
   expect(readers.length).toBeGreaterThan(0);

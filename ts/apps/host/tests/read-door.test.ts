@@ -2,16 +2,20 @@ import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { contract } from "@pe/host-contracts/agent/handle";
 import { feedDep, type FeedDep, type HostFactEntry } from "@pe/host-contracts/agent";
+import { InvalidRead } from "@pe/host-internal/read-errors";
 import { body, leaf, leafDeps, type InputPort } from "@pe/host-internal/reads/evaluator";
-import { depClock, readDoor } from "../src/reads/door.ts";
+import { depClock, readDoor, type ReadLane } from "../src/reads/door.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-const port = (take: InputPort["take"]): InputPort => ({
+const port = (take: InputPort["take"], revision: InputPort["revision"] = () => 0): InputPort => ({
   evaluation: "door-test",
   origin: { kind: "fixture", name: "door-test" },
   take,
-  revision: () => 0,
+  revision,
 });
+const lane =
+  (inputs: InputPort): ReadLane =>
+  async () => ({ port: inputs });
 /** One read over one waiting leaf: each take parks until `answer` settles it. */
 function parked(name: string) {
   const input = leaf(`${name}-input`, z.null(), z.number(), () => feedDep.machine, false);
@@ -24,14 +28,14 @@ function parked(name: string) {
     signals.push(signal!);
     return new Promise<number>((resolve) => answers.push(resolve));
   });
-  return { definition, signals, answers, port: waiting };
+  return { definition, signals, answers, lane: lane(waiting) };
 }
 
 test("seq is the last fact before evaluation, never one committed while the read runs", async () => {
   let last = 5;
-  const { definition, answers, port } = parked("probe.door.seq");
+  const { definition, answers, lane } = parked("probe.door.seq");
   const door = readDoor({ last: () => last });
-  const pending = door("s", definition, null, port, new AbortController().signal);
+  const pending = door("s", definition, null, lane, new AbortController().signal);
   await tick();
   last = 6;
   answers[0]!(1);
@@ -42,16 +46,16 @@ test("seq is the last fact before evaluation, never one committed while the read
 
 test("equal reads share one flight only at the same seq", async () => {
   let last = 1;
-  const { definition, signals, answers, port } = parked("probe.door.share");
+  const { definition, signals, answers, lane } = parked("probe.door.share");
   const door = readDoor({ last: () => last });
   const signal = new AbortController().signal;
-  const first = door("s", definition, null, port, signal);
-  const joined = door("s", definition, null, port, signal);
+  const first = door("s", definition, null, lane, signal);
+  const joined = door("s", definition, null, lane, signal);
   await tick();
   expect(signals).toHaveLength(1);
   // A fact landed: a later read must not take the older evaluation's answer.
   last = 2;
-  const later = door("s", definition, null, port, signal);
+  const later = door("s", definition, null, lane, signal);
   await tick();
   expect(signals).toHaveLength(2);
   answers[0]!(1);
@@ -62,11 +66,11 @@ test("equal reads share one flight only at the same seq", async () => {
 });
 
 test("the evaluation stops when every waiter has gone, and only then", async () => {
-  const { definition, signals, port } = parked("probe.door.abort");
+  const { definition, signals, lane } = parked("probe.door.abort");
   const door = readDoor({ last: () => 0 });
   const [a, b] = [new AbortController(), new AbortController()];
-  const first = door("s", definition, null, port, a.signal);
-  const second = door("s", definition, null, port, b.signal);
+  const first = door("s", definition, null, lane, a.signal);
+  const second = door("s", definition, null, lane, b.signal);
   await tick();
   expect(signals).toHaveLength(1);
   a.abort(Error("gone"));
@@ -92,7 +96,7 @@ test("deps are the sorted unique leaf deps of the trace; an immutable leaf adds 
     "s",
     definition,
     null,
-    port(async () => 1),
+    lane(port(async () => 1)),
     new AbortController().signal,
   );
   expect(answer.deps).toEqual([feedDep.inventory, feedDep.shell]);
@@ -129,4 +133,123 @@ test("the dep clock moves a leaf's revision and a held read only on a fact namin
   expect(clock.revision("probe-door-clock", null)).toBe(4);
   expect(clock.moved(3, [feedDep.inventory])).toBe(true);
   expect(clock.moved(4, [feedDep.inventory])).toBe(false);
+});
+
+test("the dep clock reads a seq it has forgotten past as moved", () => {
+  const listeners: ((entry: HostFactEntry) => void)[] = [];
+  const clock = depClock({ subscribe: (listener) => (listeners.push(listener), () => {}) });
+  const fact = (seq: number, dep: FeedDep) =>
+    listeners.forEach((l) =>
+      l({ seq, at: new Date(0).toISOString(), event: { kind: "reading", key: "probe", dep } }),
+    );
+  fact(1, feedDep.inventory);
+  // 4,096 later deps push `inventory` (moved at 1) out of the clock.
+  for (let seq = 2; seq <= 4097; seq++) fact(seq, feedDep.work(`probe-${seq}`));
+  // Mutant: forget the floor → `inventory` reads unmoved and a reader at 0 stays current.
+  expect(clock.moved(0, [feedDep.inventory])).toBe(true);
+  expect(clock.moved(1, [feedDep.inventory])).toBe(false);
+  expect(clock.moved(1, [feedDep.shell])).toBe(false);
+});
+
+test("a shared evaluation opens its own inputs, keeps them past the waiter that started it, and closes them once", async () => {
+  const { definition, answers } = parked("probe.door.lane");
+  const opened: string[] = [];
+  let closed = 0;
+  // Each lane is the inputs one evaluation opens; a taking after its close refuses, as a closed
+  // input context does.
+  const own =
+    (who: string): ReadLane =>
+    async () => {
+      opened.push(who);
+      return {
+        port: port(() =>
+          closed
+            ? Promise.reject(Error("closed"))
+            : new Promise<number>((resolve) => answers.push(resolve)),
+        ),
+        close: async () => void closed++,
+      };
+    };
+  const door = readDoor({ last: () => 0 });
+  const [a, b] = [new AbortController(), new AbortController()];
+  const first = door("s", definition, null, own("first"), a.signal);
+  const second = door("s", definition, null, own("second"), b.signal);
+  await tick();
+  expect(opened).toEqual(["first"]);
+  a.abort(Error("left"));
+  await expect(first).rejects.toThrow("left");
+  // Mutant: close the inputs with the waiter that opened them → the joined read refuses.
+  expect(closed).toBe(0);
+  answers[0]!(7);
+  expect((await second).answer).toMatchObject({ value: 7 });
+  expect(closed).toBe(1);
+});
+
+/** A read over one leaf whose revision moves while it is taken, `races` times. */
+function racing(name: string, dep: FeedDep, races: number) {
+  const input = leaf(`${name}-input`, z.null(), z.number(), () => dep, false);
+  const definition = body(contract(name, { input: z.null(), data: z.number(), uses: [] }), (ctx) =>
+    ctx.read(input, null),
+  );
+  let revision = 0,
+    takes = 0;
+  const inputs = port(
+    async () => {
+      if (takes++ < races) revision++;
+      return takes;
+    },
+    () => revision,
+  );
+  return { definition, lane: lane(inputs), takes: () => takes };
+}
+
+test("an input that moves while it is taken re-reads, and past the retries refuses with the seq and deps it took", async () => {
+  const signal = new AbortController().signal;
+  const settles = racing("probe.door.settles", feedDep.inventory, 1);
+  // Mutant M27 (no in-flight revision fence): the first take answers 1, the stale input.
+  const { answer } = await readDoor({ last: () => 3 })(
+    "s",
+    settles.definition,
+    null,
+    settles.lane,
+    signal,
+  );
+  expect(answer).toMatchObject({ value: 2, seq: 3, deps: [feedDep.inventory] });
+  const refuses = racing("probe.door.refuses", feedDep.inventory, Infinity);
+  const refusal = await readDoor({ last: () => 3 })(
+    "s",
+    refuses.definition,
+    null,
+    refuses.lane,
+    signal,
+  ).catch((error: unknown) => error);
+  expect(refusal).toBeInstanceOf(InvalidRead);
+  expect(refusal).toMatchObject({
+    status: 409,
+    problem: "read.refresh-needed",
+    read: { seq: 3, deps: [feedDep.inventory] },
+  });
+  expect(refuses.takes()).toBe(3);
+});
+
+test("only a raced machine input asks the Machine for its retry fact", async () => {
+  const signal = new AbortController().signal;
+  for (const [dep, asked] of [
+    [feedDep.machine, 1],
+    [feedDep.inventory, 0],
+  ] as const) {
+    let raced = 0;
+    const read = racing(`probe.door.raced-${dep}`, dep, Infinity);
+    await expect(
+      readDoor({ last: () => 0, raced: () => raced++ })(
+        "s",
+        read.definition,
+        null,
+        read.lane,
+        signal,
+      ),
+    ).rejects.toMatchObject({ problem: "read.refresh-needed" });
+    // Mutant M26 (no `raced()` on a refusal): a machine race waits for a fact nothing publishes.
+    expect(raced, dep).toBe(asked);
+  }
 });

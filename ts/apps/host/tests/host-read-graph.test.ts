@@ -35,6 +35,7 @@ import { openRecordingWriter, openRecordingReader } from "../src/native-recordin
 import { hostNativeReadFor } from "../src/recorded-native-read.ts";
 import { type HostInputLane } from "@pe/host-internal/input-recording";
 import { settle } from "./effect-test.ts";
+import { pea } from "./callers.ts";
 import {
   fixture,
   ref,
@@ -229,7 +230,52 @@ test("History reopens the host's exact answer after newer answers, with no live 
   }
 }, 60_000);
 
+test("F1 a shared read outlives the caller that started it; only an equal caller on a non-capturing lane shares it", async () => {
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+  for (const capture of [false, true]) {
+    const f = await fixture(capture);
+    let hold: ReturnType<typeof gate> | undefined;
+    try {
+      const roster = await f.send([]);
+      const row = roster.value.fans.rows.find((row) => row.mark === "MUAS-1")!;
+      const body = { read: "fans.calc", args: { target: ref, fan: [fanCode(row)], calcPath: "" } };
+      hold = f.holdNative();
+      const leaving = new AbortController();
+      const first = f.probe(body, { signal: leaving.signal });
+      await hold.entered.promise;
+      await settled();
+      const before = f.nativeCalls;
+      const joined = f.probe(body);
+      await settled();
+      const afterJoin = f.nativeCalls;
+      // An equal caller joins the held evaluation and takes nothing; a capturing lane records each
+      // read set apart, so there it runs its own.
+      if (capture) expect(afterJoin, "capture: an equal read shared").toBeGreaterThan(before);
+      else expect(afterJoin, "an equal read ran its own evaluation").toBe(before);
+      // Another caller never takes this caller's evaluation (its History is its own to settle, so
+      // the capturing lane leaves it out).
+      const other = capture ? undefined : f.probe(body, { caller: pea("isolated") });
+      await settled();
+      if (other)
+        expect(f.nativeCalls, "another caller shared the evaluation").toBeGreaterThan(afterJoin);
+      // The caller that started a shared evaluation leaves (a StrictMode remount, a refresh) and
+      // its request closes its own inputs; a waiter still subscribed answers, never 409.
+      if (!capture) leaving.abort(Error("left"));
+      hold.release.resolve();
+      await first.catch(() => null);
+      for (const response of await Promise.all([joined, ...(other ? [other] : [])]))
+        expect(response.status, `capture=${capture}: ${await response.clone().text()}`).toBe(200);
+      // A capturing lane records each answer after it answers; let History land before closing.
+      if (capture) await f.history("", { kind: "captured", document: path });
+    } finally {
+      hold?.release.resolve();
+      await f.close();
+    }
+  }
+}, 60_000);
+
 test("F2 a Work, firm criteria or document mark change during a multi-read Fans evaluation never answers with the old inputs", async () => {
+  let answered = 0;
   for (const cause of ["work", "firm", "mark", "same-ms-mark", "all"]) {
     const f = await fixture();
     let hold: ReturnType<typeof gate> | undefined;
@@ -276,12 +322,16 @@ test("F2 a Work, firm criteria or document mark change during a multi-read Fans 
       hold.release.resolve();
       const response = await pending;
       const result = await response.json();
-      // The door re-reads a raced input; past its retries it refuses rather than answer stale.
+      // The door re-reads a raced input; past its retries it refuses rather than answer stale,
+      // naming the seq and deps it took so its reader re-reads on the fact that raced it.
       if (response.status !== 200) {
         expect(response.status, `${cause}: ${JSON.stringify(result)}`).toBe(409);
         expect(result.problem).toBe("read.refresh-needed");
+        expect(result.read.seq, cause).toBeTypeOf("number");
+        expect(result.read.deps, cause).toContain(feedDep.document(ref));
         continue;
       }
+      answered++;
       const after = await f.send(selected);
       expect(result.value, cause).toEqual(after.value);
       if (cause !== "mark" && cause !== "same-ms-mark")
@@ -291,6 +341,8 @@ test("F2 a Work, firm criteria or document mark change during a multi-read Fans 
       await f.close();
     }
   }
+  // A door that refused every race would pass the loop above without proving a re-read answers.
+  expect(answered, "no cause re-read to an answer").toBeGreaterThan(0);
 }, 60_000);
 
 test("F3 three native batches retain the middle refusal on offline replay; no live bridge is constructed", async () => {

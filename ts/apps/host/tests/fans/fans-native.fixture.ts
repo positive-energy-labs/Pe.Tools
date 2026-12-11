@@ -193,7 +193,13 @@ export async function nativeFixture(
       );
       const graph = graphRoute("reads.value", raw);
       return (
-        await door(graph.key, graph.definition, graph.args, port, new AbortController().signal)
+        await door(
+          graph.key,
+          graph.definition,
+          graph.args,
+          async () => ({ port }),
+          new AbortController().signal,
+        )
       ).answer;
     },
     observeHostResource,
