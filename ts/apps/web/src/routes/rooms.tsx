@@ -11,6 +11,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { sheetCells as productSheetCells } from "@pe/host-contracts/agent/product";
+import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import {
   product,
   ROOM_FIELDS,
@@ -110,9 +111,20 @@ function RoomsScreen({
   const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
+  const roomScope = useMemo<Parameters<typeof declared.core.args>[0]["room"]>(() => {
+    if (roomSubject.value.kind === "all") return { kind: "all" };
+    return {
+      kind: "ids",
+      ids: roomSubject.value.ids.flatMap((id) => {
+        const parsed = subjectRefCodeSchema.safeParse(id);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    };
+  }, [roomSubject.value]);
+
   const core = useHostRead<RoomsCoreData>(
     declared.core,
-    target || fixture ? declared.core.args({ view, room: roomSubject.value }) : null,
+    target || fixture ? declared.core.args({ view, room: roomScope }) : null,
     {
       target,
       fixture,
