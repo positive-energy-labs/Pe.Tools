@@ -6,6 +6,7 @@ import {
   workTimelineArgsSchema,
   workTimelineSchema,
   WORK_TIMELINE_READ,
+  workKey,
   type ActionStatus,
   type Caller,
   type StepRef,
@@ -23,6 +24,7 @@ import {
   type TimelineReceipts,
 } from "@pe/runtime";
 import type { ActionJournal } from "../action-journal.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import type { DocumentRow } from "../session-inventory.ts";
 
@@ -131,8 +133,24 @@ export function hostTimeline(
 }
 
 const timelineInput = workTimelineArgsSchema.extend({ by: authorSchema });
-/** Tracked input: it moves with any Work write and any action receipt (`reads/invalidations.ts`). */
-export const workTimelineInput = leaf("work-timeline", timelineInput, workTimelineSchema, false);
+/**
+ * Tracked input: it moves with its Works, its document's receipts, and `shell` (every action
+ * receipt and home setting write). A document head's other Works are not named by its args
+ * (Wave 2 owes that dep); `reads/invalidations.ts` still moves it on any Work write.
+ */
+export const workTimelineInput = leaf(
+  "work-timeline",
+  timelineInput,
+  workTimelineSchema,
+  ({ works, document }) => [
+    feedDep.shell,
+    ...works.map((work) => feedDep.work(workKey(work))),
+    ...(document?.binding === "document"
+      ? [feedDep.work(workKey(document)), feedDep.receipts(document.target)]
+      : []),
+  ],
+  false,
+);
 /**
  * `work.timeline`. Its answer is per caller, so the read door stamps `by` from the request's
  * identity over anything the client sent (`withTimelineCaller`).

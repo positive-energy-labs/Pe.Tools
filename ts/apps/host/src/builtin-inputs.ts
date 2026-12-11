@@ -62,7 +62,8 @@ import type { QueueHolder } from "@pe/host-contracts/agent/value";
 import { History, localHistory } from "./reads/history.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { historyPoseSchema, addressSchema } from "@pe/host-contracts/agent";
-import type { HostFactEntry } from "@pe/host-contracts/agent";
+import type { HostFactEntry, SettingTier } from "@pe/host-contracts/agent";
+import { publishDepFacts } from "./feed.ts";
 import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
 import { peaSessionPort } from "./reads/shell-timeline.ts";
@@ -276,6 +277,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     : Option.getOrUndefined(yield* Effect.serviceOption(HostFactsService));
   const peaSessions = peaSessionPort();
   let settingWatches: ReturnType<typeof watchSettingTiers> | undefined;
+  // External tier edits reach the read graph and `/feed` alike; the watches start with the graph's.
+  const tierEdits = new Set<(tier: SettingTier, owner: string) => void>();
   const invalidations = readInvalidations(
     workspace,
     marks,
@@ -287,7 +290,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         changed(name);
         if (name === "firm") changed("settings");
       });
-      settingWatches = watchSettingTiers(() => changed("settings"));
+      settingWatches = watchSettingTiers((tier, owner) => {
+        changed("settings");
+        for (const edited of tierEdits) edited(tier, owner);
+      });
       const stopSettings = onSettingWritten(() => changed("settings"));
       return () => {
         stopFiles?.();
@@ -301,6 +307,23 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     peaSessions.subscribe,
   );
   yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
+  // The same causes as facts (Seam 2), for readers that hold deps instead of a publication.
+  const depFacts =
+    shellLog &&
+    publishDepFacts(shellLog, {
+      files: files.subscribe,
+      settings: (changed) => {
+        tierEdits.add(changed);
+        const stopWrites = onSettingWritten(({ tier, owner }) => changed(tier, owner));
+        return () => {
+          tierEdits.delete(changed);
+          stopWrites();
+        };
+      },
+      peaSessions: peaSessions.subscribe,
+      machine: options.machine ?? hostMachineClock,
+    });
+  if (depFacts) yield* Effect.addFinalizer(() => Effect.sync(depFacts.close));
   const json = (value: unknown) =>
     Schema.decodeUnknownSync(Schema.Json)(JSON.parse(JSON.stringify(value)));
   const assetInput = (sha: string) => ({ kind: "files" as const, file: `capture:${sha}` });

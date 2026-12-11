@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { settingTiersSchema } from "@pe/host-contracts/agent/tiered-setting";
+import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
 import {
   nativeArgs,
   nativeOutputAssets,
@@ -66,22 +67,49 @@ export function bodyOf<I, D>(h: Pick<ReadHandle<string, I, D>, "key">): Read<I, 
 }
 const isOperation = (key: string): key is HostOperationKey =>
   nativeDispatchDeclaration(key) !== undefined;
+/**
+ * What a leaf depends on (Seam 2): the canonical deps its args name, or `"immutable"` when no fact
+ * can ever change its answer (a content-addressed file). Every leaf declares one; `leaf()` refuses
+ * one that declares neither, and `repo-guards/leaf-deps` refuses a leaf built without `leaf()`.
+ */
+export type LeafDep<I> = DepOf<I> | "immutable";
+// Method-declared, so a leaf stays assignable where a read infers its input from the call's args
+// (like `content` below); `leaf()` still checks the dep against its own input.
+type DepOf<I> = { dep(args: I): FeedDep | readonly FeedDep[] }["dep"];
 export interface Leaf<I, O> {
   readonly name: string;
   readonly input: z.ZodType<I>;
   readonly output: z.ZodType<O>;
   readonly leaf: true;
+  readonly dep: LeafDep<I>;
   /** Re-read this input before publication. Native bodies use their document mark instead. */
   readonly validate: boolean;
   /** Content identity may exclude sampling telemetry; the full evidence still reaches the pane. */
   content?(value: O, args: I): unknown;
 }
+/** The first dep each leaf name declared: a take by bare name (a host module's own sub-input) reads it. */
+const declared = new Map<string, LeafDep<any>>();
 export const leaf = <I, O>(
   name: string,
   input: z.ZodType<I>,
   output: z.ZodType<O>,
+  dep: LeafDep<I>,
   validate = true,
-): Leaf<I, O> => Object.freeze({ name, input, output, leaf: true, validate });
+): Leaf<I, O> => {
+  if (dep !== "immutable" && typeof dep !== "function")
+    throw Error(`Leaf '${name}' declares neither dep(args) nor "immutable"`);
+  if (!declared.has(name)) declared.set(name, dep);
+  return Object.freeze({ name, input, output, leaf: true, dep, validate });
+};
+/** The dep a leaf name declared; a name no leaf declared is refused, never read as dependency-free. */
+export function declaredDep(name: string): LeafDep<unknown> {
+  const dep = declared.get(name);
+  if (!dep) throw Error(`No leaf named '${name}' declares its dep`);
+  return dep;
+}
+/** One leaf's deps for these args: sorted and unique; an immutable leaf has none. */
+export const leafDeps = <I>(dep: LeafDep<I>, args: I): readonly FeedDep[] =>
+  dep === "immutable" ? [] : [...new Set([dep(args)].flat())].sort();
 /** Validated last: a document mark fences every other input the read re-checked. */
 export const documentMark = leaf(
   "document-mark",
@@ -91,18 +119,26 @@ export const documentMark = leaf(
     changedAt: z.number().nullable(),
     generation: z.number().int().nonnegative(),
   }),
+  feedDep.document,
 );
 const assetFile = leaf(
   "file:capture",
   z.string().regex(/^[0-9a-f]{64}$/),
   z.string().regex(/^[0-9a-f]{64}$/),
+  // Content-addressed: the sha names the bytes.
+  "immutable",
   false,
 );
 export { nativeArgs, type NativeArgs, type NativeValue };
+/**
+ * A native answer moves with its document (the mark every document change moves) or, for a
+ * host/session target, with the Machine census that names the sessions.
+ */
 const nativeLeaf = leaf(
   "native",
   nativeArgs,
   z.object({ body: z.unknown(), version: z.string().nullable() }),
+  ({ target }) => (target.kind === "document" ? feedDep.document(target.key) : feedDep.machine),
   false,
 );
 const natives = new Map<string, unknown>();
@@ -155,7 +191,9 @@ export type FirmValue<T> =
     }
   | z.output<typeof noSharedRoot>;
 /** The firm file layer (ADR 0026): the firm's per-owner `<owner>.json` as read, before `resolveFirm` decodes it. */
-export const firm = leaf("file:firm", firmOwner, firmFileSchema);
+export const firm = leaf("file:firm", firmOwner, firmFileSchema, (owner) =>
+  feedDep.settings("firm", owner),
+);
 /**
  * Every home tier's per-owner settings file for a target model, as read (ADR 0037 rule 8; homes MAP
  * slice 6b). The project tier is the home the model's pointer names; `target: null` has none.
@@ -164,6 +202,11 @@ export const settingsFile = leaf(
   "file:settings",
   z.strictObject({ owner: firmOwner, target: documentKeySchema.nullable() }),
   settingTiersSchema,
+  ({ owner, target }) => [
+    feedDep.settings("user", owner),
+    ...(target ? [feedDep.settings("project", owner)] : []),
+    feedDep.settings("firm", owner),
+  ],
 );
 /** Each value carries its source: the firm file when it decodes, else the engine default (seed). */
 export function resolveFirm<T>(file: FirmFile, schema: z.ZodType<T>, seed: T): FirmValue<T> {

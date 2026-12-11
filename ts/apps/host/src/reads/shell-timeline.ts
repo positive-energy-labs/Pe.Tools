@@ -14,15 +14,23 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
 import { isActiveRun, type SessionView } from "@pe/host-contracts/agent/pea-session";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import { DateTime } from "effect";
 import { z } from "zod";
 import { receiptHold } from "../runs.ts";
 
+/**
+ * Moves with this document's lifecycle and receipts, and with `shell`: the host publishes it for
+ * every shell-log fact and Pea session change (`publishFeedSources`). A Work write moves it too,
+ * and its fact names only that Work: the Timeline cannot name every Work at a document from its
+ * args (Wave 2 owes that dep).
+ */
 export const shellTimelineInput = leaf(
   "shell-timeline",
   shellTimelineArgsSchema,
   shellTimelineSchema,
+  ({ document }) => [feedDep.shell, feedDep.receipts(document), feedDep.document(document)],
   false,
 );
 export const shellTimelineRead = read(SHELL_TIMELINE_READ, {

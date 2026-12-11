@@ -27,6 +27,7 @@ test("the Pod read door imports only zod and effect-free subpaths", () => {
     "zod",
     "@pe/host-contracts/agent/target",
     "@pe/host-contracts/agent/tiered-setting", // Imports only zod, already admitted by this door.
+    "@pe/host-contracts/agent/feed", // Zod and the document key only: the dep constructors.
     "@pe/host-contracts/agent/native-output-read",
     "../native-declaration.ts",
   ]);

@@ -9,6 +9,7 @@ import {
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent/target";
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import type { ReadHandle } from "@pe/host-contracts/agent/handle";
+import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
 import type { ReadingDemand } from "../native-read.ts";
 import {
   bodyOf,
@@ -17,6 +18,7 @@ import {
   settingsFile,
   firmOwner,
   leaf,
+  leafDeps,
   nativeRead,
   resolveFirm,
   type CatalogReadKey,
@@ -111,6 +113,8 @@ export interface Value<T> {
   readonly evaluation: string;
   readonly inputs: string;
   readonly works: readonly WorkKey[];
+  /** Sorted unique canonical deps of every leaf this evaluation took (Seam 1). */
+  readonly deps: readonly FeedDep[];
   readonly trace: readonly Trace[];
   readonly coverage: Coverage;
   readonly origin: unknown;
@@ -181,6 +185,8 @@ export const workInput = leaf(
   "work",
   z.object({ owner: z.string(), scope: z.unknown() }),
   z.unknown(),
+  ({ owner, scope }) =>
+    feedDep.work(workKey(workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner }))),
 );
 
 /** A recipe executes once per evaluation; input starts are owned by the real input services. */
@@ -194,6 +200,7 @@ export async function evaluate<I, O>(
   let closed = false;
   const trace: Trace[] = [];
   const works = new Map<string, WorkKey>();
+  const deps = new Set<FeedDep>();
   const checks = new Map<
     string,
     { definition: Leaf<unknown, unknown>; args: unknown; hash: string; revision: number }
@@ -215,6 +222,7 @@ export async function evaluate<I, O>(
         return Promise.reject(error);
       }
       const args = immutable(wireValue(definition.input.parse(input)));
+      if ("leaf" in definition) for (const dep of leafDeps(definition.dep, args)) deps.add(dep);
       if ("leaf" in definition && definition.name === workInput.name) {
         const { owner, scope } = workInput.input.parse(args);
         const member = workKeySchema.parse({ ...workKeySchema.parse(scope), route: owner });
@@ -363,6 +371,7 @@ export async function evaluate<I, O>(
     evaluation: fingerprint([dependencies, data]),
     inputs: port.evaluation,
     works: [...works.values()].sort((a, b) => workKey(a).localeCompare(workKey(b))),
+    deps: [...deps].sort(),
     trace: dependencies,
     coverage: {
       requested: [...requested].sort(),

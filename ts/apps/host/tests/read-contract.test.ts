@@ -177,7 +177,7 @@ test("ctx.read(native(key)) is the native door: same body, same input, same valu
 
 test("the host owns a read's lifetime: the last subscriber's release stops the read, and only then", async () => {
   const signals: AbortSignal[] = [];
-  const input = leaf("probe-wait", z.null(), z.number(), false);
+  const input = leaf("probe-wait", z.null(), z.number(), "immutable", false);
   const definition = body(
     contract("probe.lifetime", { input: z.null(), data: z.number(), uses: [] }),
     (ctx) => ctx.read(input, null),

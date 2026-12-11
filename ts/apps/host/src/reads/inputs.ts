@@ -9,6 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import {
+  declaredDep,
   leaf,
   nativeArgs,
   nativeRead,
@@ -77,7 +78,7 @@ export function inputPort(options: {
           ...port,
           take: async (key: string, args: unknown) =>
             context
-              ? context.read(leaf(key, z.unknown(), z.unknown()), args)
+              ? context.read(leaf(key, z.unknown(), z.unknown(), declaredDep(key)), args)
               : port.take(key, args),
         });
       if (name === "resource") return source.resource(raw);

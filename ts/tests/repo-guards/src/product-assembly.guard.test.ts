@@ -126,6 +126,7 @@ function loadFixtureModules(root: string, commandTable?: string) {
     "@pe/host-contracts/agent/route-state",
     "@pe/host-contracts/agent/target",
     "@pe/host-contracts/agent/tiered-setting",
+    "@pe/host-contracts/agent/feed",
     "@pe/host-contracts/agent/slots",
     "@pe/host-contracts/agent",
     "@pe/host-contracts/catalog",

@@ -137,6 +137,7 @@
     "./agent/work-value": "./src/agent/work-value.ts",
     "./agent/space-view": "./src/agent/space-view.ts",
     "./agent/value": "./src/agent/value.ts",
+    "./agent/feed": "./src/agent/feed.ts",
     "./agent/slots": "./src/agent/slots/index.ts",
     "./agent/target": "./src/agent/target.ts",
     "./agent/tiered-setting": "./src/agent/tiered-setting.ts",
