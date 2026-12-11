@@ -7,6 +7,7 @@ import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 import { fileAddressSchema, type FileAddress, type RouteStateSpec } from "./route-state.ts";
 import { draftCellSchema } from "./draft.ts";
 import { writeIntentSchema } from "./write-intent.ts";
+import type { Command } from "./command.ts";
 
 /* ── Field trichotomy — the shared cell over any JSON value.
    A staged `{ value }` assigns JSON; `{ delete: true }` removes the property. ── */
@@ -113,14 +114,50 @@ export const podsRouteState = {
   schema: fileWorkDocumentSchema,
 } satisfies RouteStateSpec<typeof fileWorkDocumentSchema>;
 
+/**
+ * A tier file may be absent where a pod member never is: its basis then records the absence
+ * (`sha256: null`, edits staged over `{}`), and Apply creates the file only while it stays absent.
+ */
+const settingsFileWorkDocumentSchema = fileWorkDocumentSchema.extend({
+  basis: settingsBasisSchema
+    .extend({ sha256: z.string().min(1).nullable() })
+    .nullable()
+    .default(null)
+    .meta({ title: "file read", internal: true }),
+});
 /** One `Settings/<owner>.json` tier file's staged edits (user, firm or project home). */
 export const settingsRouteState = {
   route: "settings",
   scopeKind: "file",
   title: "Settings",
   description: "Review and save staged changes to one settings file at its saved home.",
-  schema: fileWorkDocumentSchema,
-} satisfies RouteStateSpec<typeof fileWorkDocumentSchema>;
+  schema: settingsFileWorkDocumentSchema,
+} satisfies RouteStateSpec<typeof settingsFileWorkDocumentSchema>;
+
+/**
+ * The Settings route's file Work commands. The Work key names the file (`user|firm|project:<id>`
+ * home, `Settings/<owner>.json`), so neither takes an address: adopt records the saved bytes as the
+ * basis, apply lands the staged edits on that basis through the tier writer (`home_write` + rename).
+ */
+export const settingsFileActions = {
+  "settings.adopt": {
+    catalogEffect: "SessionWrite",
+    autoAdopt: true,
+    says: "Adopt the settings file's saved bytes as the Work's basis; replacing pending edits requires explicit intent.",
+    needs: "nothing",
+    effect: "command",
+    dirties: [],
+    input: z.object({ sha256: z.string().optional(), replaceEdits: z.boolean().default(false) }),
+  },
+  "settings.apply": {
+    catalogEffect: "SessionWrite",
+    says: "Apply the reviewed edits to the settings file they were staged on; refused when the file changed since its basis.",
+    needs: "nothing",
+    effect: "command",
+    dirties: [],
+    input: z.strictObject({}),
+  },
+} as const satisfies Record<string, Command>;
 
 /** Decode an RFC 6901 JSON Pointer field key into property segments. */
 export function settingsFieldSegments(pointer: string): string[] {
