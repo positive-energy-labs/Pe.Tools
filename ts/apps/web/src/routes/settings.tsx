@@ -1,14 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import {
-  bindFile,
-  feedDepSchema,
-  readWorks,
-  writeSettingTier,
-  type Machine,
-  type Reading,
-} from "@pe/host-contracts/agent";
+import { bindFile, writeSettingTier, type Machine, type Reading } from "@pe/host-contracts/agent";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
@@ -19,12 +12,10 @@ import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { machine } from "#/settings/contract";
 import { settingsSheet } from "#/settings/sheet";
-import { useRead } from "#/work/use-read";
-import { useRouteSearchParams } from "#/work/search-params";
+import { useDisplayedRead, useRead } from "#/work/use-read";
 import { Sheet } from "#/work/sheet";
 import { useCommand } from "#/work/use-command";
-import { useWorkTimeline } from "#/work/use-timeline";
-import { WorkRoute } from "#/work/work-route";
+import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const loaded = hostRead(machine);
 type SettingsData = z.output<typeof loaded.output>["value"];
@@ -35,37 +26,30 @@ export const Route = createFileRoute("/settings")({
 });
 
 export function SettingsRoute() {
-  const { params, search, setParams, documentKey, target, fixture } =
-    useRouteSearchParams("/settings");
+  return <WorkRoute route="settings" screen={useSettingsScreen} />;
+}
+
+function useSettingsScreen(s: WorkSurface<"settings">): WorkView {
+  const { page, patch, search, target, fixture } = s.place;
   const host = useSurfaceHost();
-  const sectionRaw = params.get("section");
   const section: "none" | SettingsSection | undefined =
-    sectionRaw === "none"
+    page.section === "none"
       ? "none"
-      : SETTINGS_SECTIONS.find((candidate) => candidate === sectionRaw);
-  const session = params.get("session") ?? "";
+      : SETTINGS_SECTIONS.find((candidate) => candidate === page.section);
+  const { session } = page;
 
   const core = useRead<SettingsData>(loaded, {}, { target, fixture });
-  const coreLoading = core.status === "loading";
 
-  const coreWorks = useMemo(
-    () => readWorks(core.deps.map((dep) => feedDepSchema.parse(dep))),
-    [core.deps],
-  );
+  const displayed = useDisplayedRead(core);
   const timelineWorks = useMemo(
     () =>
-      coreWorks.length
-        ? coreWorks
+      displayed.works.length
+        ? displayed.works
         : Object.keys(settingOwners).map((owner) =>
             bindFile({ home: "user", path: `Settings/${owner}.json` }),
           ),
-    [coreWorks],
+    [displayed.works],
   );
-  const timeline = useWorkTimeline({
-    works: timelineWorks,
-    document: documentKey,
-    route: "settings",
-  });
 
   const machine = core.data?.machine as Machine | undefined;
   const reading: Reading<Machine> =
@@ -75,24 +59,22 @@ export function SettingsRoute() {
         ? { state: "stale", reason: "disconnected", previous: machine }
         : { state: "absent" };
 
-  return (
-    <WorkRoute
-      route="settings"
-      documentKey={documentKey}
-      status={{
-        says:
-          core.error ??
-          (coreLoading && !core.data
-            ? "Loading Settings…"
-            : coreLoading
-              ? "Refreshing Settings…"
-              : null),
-        blocked: Boolean(core.error),
-        detail: core.error,
-        readiness: core.error ? "blocked" : coreLoading ? "pending" : "ready",
-      }}
-      timeline={timeline.owner}
-    >
+  return {
+    ...displayed,
+    works: timelineWorks,
+    status: {
+      says:
+        core.error ??
+        (core.status === "loading" && !core.data
+          ? "Loading Settings…"
+          : core.status === "loading"
+            ? "Refreshing Settings…"
+            : null),
+      blocked: Boolean(core.error),
+      detail: core.error,
+      readiness: core.error ? "blocked" : core.status === "loading" ? "pending" : "ready",
+    },
+    panes: (
       <Split
         id="settings-split"
         axis="row"
@@ -105,7 +87,7 @@ export function SettingsRoute() {
             title="This machine"
             help="Revit, updates, the host and appearance on this machine"
             scroll="auto"
-            busy={coreLoading}
+            busy={core.status === "loading"}
           >
             <main aria-label="settings" className="mx-auto w-full max-w-192">
               <SettingsBody
@@ -114,7 +96,7 @@ export function SettingsRoute() {
                 shell={host.surface}
                 group={section === "none" ? null : section}
                 session={session || undefined}
-                onGroup={(next) => setParams({ section: next ?? "none" })}
+                onGroup={(next) => void patch({ section: next ?? "none" })}
               />
             </main>
           </Pane>
@@ -125,7 +107,7 @@ export function SettingsRoute() {
             title="Settings"
             help="Read and change settings at their saved home"
             scroll="auto"
-            busy={coreLoading}
+            busy={core.status === "loading"}
           >
             <div className="flex flex-col gap-3">
               <Sheet slot={settingsSheet} work={null} read={core.data} search={search} />
@@ -134,8 +116,8 @@ export function SettingsRoute() {
           </Pane>
         }
       />
-    </WorkRoute>
-  );
+    ),
+  };
 }
 
 type JsonDraft = {

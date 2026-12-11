@@ -4,8 +4,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  addressSchema,
-  documentKeySchema,
   feedDep,
   readingKey,
   shellTransferSchema,
@@ -17,9 +15,7 @@ import {
   type Reading,
   type ReadingRequest,
   type ShellCut,
-  type TargetInventory,
 } from "@pe/host-contracts/agent";
-import type { Custody, Lane } from "@pe/host-contracts/contracts";
 import {
   bridgeSessionsListSchema,
   type BridgeSessionListEntry,
@@ -296,89 +292,10 @@ export function useEnvironmentReadingSlice<T, S>(
   };
 }
 
-export interface SessionInventory {
-  sessionId: string;
-  processId: number | null;
-  processStartUtcUnixMs?: number | null;
-  lane: Lane | null;
-  sdkSessionId?: string;
-  year?: string;
-  custody: Custody | null;
-  activeDocumentId?: string;
-  activeDocumentTitle?: string;
-  openDocumentCount: number;
-  openDocuments?: BridgeSessionListEntry["openDocuments"];
-  observedAtUnixMs?: number;
-}
-
-const CUSTODIES: readonly Custody[] = ["controlled", "observed"];
-const LANES: readonly Lane[] = ["dev", "installed"];
-
-export function inventoryOf(entriesList: readonly BridgeSessionListEntry[]): SessionInventory[] {
-  return entriesList
-    .filter((e) => e.connected)
-    .map((e) => ({
-      sessionId: e.sessionId,
-      processId: e.processId ?? null,
-      processStartUtcUnixMs: e.processStartUtcUnixMs ?? null,
-      lane: LANES.find((l) => l === e.lane) ?? null,
-      sdkSessionId: e.sdkSessionId ?? undefined,
-      year: e.revitVersion ?? undefined,
-      custody: CUSTODIES.find((c) => c === e.custody) ?? null,
-      activeDocumentId: e.activeDocumentCloudModelGuid ?? e.activeDocumentPath ?? undefined,
-      activeDocumentTitle: e.activeDocumentTitle ?? undefined,
-      observedAtUnixMs: e.activeDocumentObservedAtUnixMs ?? undefined,
-      openDocumentCount: e.openDocumentCount,
-      openDocuments: e.openDocuments,
-    }));
-}
-
 export const useInventory = (enabled = true) =>
   useResourceReading<{ sessions: BridgeSessionListEntry[] }>(
     enabled ? { kind: "inventory" } : null,
   );
-
-export function targetInventory(
-  reading: Reading<{ sessions: BridgeSessionListEntry[] }>,
-): TargetInventory {
-  const seen = previousOf(reading);
-  if (reading.state === "failed" && !seen) return { kind: "failed", message: reading.message };
-  if (!seen) return { kind: "checking" };
-  const sessions: Extract<TargetInventory, { kind: "ready" }>["sessions"] = {};
-  for (const session of seen.sessions) {
-    sessions[session.sessionId] =
-      !session.connected || session.openDocuments == null
-        ? { kind: "checking" }
-        : {
-            kind: "ready",
-            values: session.openDocuments.map((doc) => ({
-              openId: doc.openId,
-              key: documentKeySchema.safeParse(doc.key).data ?? null,
-              fence: doc.fence ?? null,
-              address: addressSchema.safeParse(doc.address).data ?? null,
-              kind: doc.isFamilyDocument ? "family" : "project",
-            })),
-          };
-  }
-  return { kind: "ready", sessions };
-}
-
-export function retainTargetInventory(
-  next: TargetInventory,
-  last: TargetInventory,
-): TargetInventory {
-  if (next.kind !== "ready") return last.kind === "ready" ? last : next;
-  if (last.kind !== "ready") return next;
-  return {
-    kind: "ready",
-    sessions: Object.fromEntries(
-      Object.entries(next.sessions).map(([id, value]) => [
-        id,
-        value.kind === "checking" ? (last.sessions[id] ?? value) : value,
-      ]),
-    ),
-  };
-}
 
 export type FieldOptionsData = HostOpResponse<"revit.catalog.field-options">;
 

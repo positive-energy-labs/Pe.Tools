@@ -233,8 +233,8 @@ function useDockParts({ children, renderRoute }: FrameProps) {
     needs === "project" &&
     (noRevit || !tabs.document.busy) &&
     !tabs.document.bound &&
-    !tabs.target &&
-    !tabs.currentWork &&
+    !tabs.document.key &&
+    !tabs.active?.work &&
     !allDocuments.some((doc) => !doc.family);
   return {
     pea:

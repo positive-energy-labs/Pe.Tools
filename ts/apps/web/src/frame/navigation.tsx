@@ -2,33 +2,48 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
+import { z } from "zod";
 import {
+  applyPlaceIntent,
+  focusSelectionSchema,
+  jsonValue,
+  openerOf,
+  parseWorkKey,
+  placeFieldsOf,
   placeLink,
   placePolicy,
   placeSearch,
-  placesReadingSchema,
-  resolveInventoryDocument,
+  placesFileSchema,
   routeAddress,
   routeOf,
-  type Carry,
+  shellRefusalText,
+  type DocumentActTarget,
   type DocumentKey,
+  type ExecutionTarget,
+  type JsonValue,
   type NavigationReceipt,
+  type OpenPlaceAct,
   type Place,
+  type PlaceAct,
+  type PlaceOpenTicket,
   type RouteKey,
+  type RoutePage,
+  type ShellActResult,
   type ShellBasis,
-  type TargetResolution,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
+import { compareBasis } from "@pe/runtime/basis";
+import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { subjectState } from "@pe/web-kernel/shell/subject";
 import { peClient } from "#/host/pe-client";
 import { useShellCut } from "#/navigation/notice-feed";
-import { parseTarget } from "#/route/target-codec";
 import {
   addressHref,
   captureVisit,
@@ -38,19 +53,15 @@ import {
   type Visit,
 } from "#/route/url";
 import { registeredPlace } from "#/shell/places";
-import {
-  inventoryOf,
-  previousOf,
-  retainTargetInventory,
-  targetInventory,
-  useInventory,
-} from "#/host/environment-state";
+import type { HistoryAddressPort } from "#/work/history-rail";
+import type { WorkBinding } from "#/work/use-work";
+import { useDocuments } from "./documents";
 
 export type Landing =
-  | { kind: "landed"; href: string; places?: ShellBasis }
+  | { kind: "landed"; href: string }
   | {
       kind: "stayed";
-      reason: "refused" | "superseded" | "unchanged" | "failed" | "closed";
+      reason: "refused" | "superseded" | "unchanged" | "closed";
       message?: string;
     };
 
@@ -63,6 +74,14 @@ export interface ClosedWorkNotice {
 }
 
 type Source = NavigationReceipt["source"];
+type Destination = OpenPlaceAct["destination"];
+/** What a caller names to open a Place: its document, its Work and its fields as values. */
+export interface Opener {
+  readonly document?: DocumentKey | null;
+  readonly work?: string | null;
+  readonly fields?: Readonly<Record<string, JsonValue>>;
+  readonly thread?: string;
+}
 
 const manifestByPath = new Map<string, (typeof routeManifest)[number]>(
   routeManifest.map((entry) => [entry.path, entry]),
@@ -82,48 +101,151 @@ export function linkOf(row: Place): string | null {
   return path ? placeLink(path, row, registeredPlace(row.route)) : null;
 }
 
-function withThreadCarry(query: URLSearchParams, current: URLSearchParams) {
-  const thread = current.get("thread");
-  if (thread && !query.has("thread")) query.set("thread", thread);
-  return query;
+/** The keys an address keeps when it moves to another Place: the window's own. */
+const carried = ["thread", "fixture", "facing", "desk", "shell"] as const;
+/** The address of Place `id` (ADR 0063 rule 2): `?place=<id>` and the window keys, no field. */
+export function placeAddress(current: URLSearchParams, id: string): URLSearchParams {
+  const next = new URLSearchParams({ place: id });
+  for (const key of carried) {
+    const value = current.get(key);
+    if (value !== null) next.set(key, value);
+  }
+  return next;
 }
+
+/* ── Place acts (ADR 0063 rule 3): every change is a host act that names a Place by id ───────── */
+
+export type Acted =
+  | { readonly kind: "saved"; readonly place: Place; readonly basis: ShellBasis }
+  | { readonly kind: "closed" }
+  | { readonly kind: "refused"; readonly reason: string; readonly message: string };
+
+export interface PlacePorts {
+  /** `places.put`: the host applies the act to the row as it stands. */
+  readonly send: (act: PlaceAct) => Promise<ShellActResult>;
+  /** `places.get`: the ticket one open is made under. */
+  readonly ticket: () => Promise<PlaceOpenTicket>;
+  /** The Places as this window last saw them. */
+  readonly rows: () => readonly Place[];
+  /** How many Save Ases this window has seen: the basis a field patch names. */
+  readonly seenSaveAs: () => number;
+  readonly now?: () => string;
+}
+
+const refused = (reason: string, message: string): Acted => ({ kind: "refused", reason, message });
+
+/** The window's five verbs over the host's Places. The host record is the only store they write. */
+export function placeActs(ports: PlacePorts) {
+  const now = ports.now ?? (() => new Date().toISOString());
+  let tail: Promise<unknown> = Promise.resolve();
+  /** Field moves land in the order they were made. */
+  const inOrder = <T,>(run: () => Promise<T>) => {
+    const next = tail.then(run, run);
+    tail = next.catch(() => undefined);
+    return next;
+  };
+  const settle = async (act: PlaceAct): Promise<Acted> => {
+    const result = await ports.send(act);
+    if (result.kind === "place-saved")
+      return { kind: "saved", place: result.place, basis: result.bases };
+    if (result.kind !== "refused") return { kind: "closed" };
+    const text = shellRefusalText(result.reason);
+    return refused(result.reason, "error" in result ? `${text} ${result.error}` : text);
+  };
+  const open = async (destination: Destination): Promise<Acted> => {
+    const act = {
+      kind: "open-place" as const,
+      reads: {},
+      requestId: crypto.randomUUID(),
+      destination,
+    };
+    const first = await settle({ ...act, ...(await ports.ticket()) });
+    // The host restarted between the ticket and the send: one renewed ticket, the same request.
+    return first.kind === "refused" && first.reason === "open-expired"
+      ? settle({ ...act, ...(await ports.ticket()) })
+      : first;
+  };
+  const openAt = (route: string, { document = null, work = null, fields = {} }: Opener = {}) =>
+    open({
+      route,
+      document,
+      work,
+      ...(Object.keys(fields).length ? { fields: { ...fields } } : {}),
+    });
+  return {
+    open: openAt,
+    /**
+     * A link with fields is a one-shot opener (rule 4): the host shows the Place that holds them
+     * or seeds one, and the address then names that Place. A link that names no document opens on
+     * `fallback`, the document of the Place it was followed from.
+     */
+    follow(route: string, search: URLSearchParams, fallback: DocumentKey | null = null) {
+      const read = openerOf(route, search, registeredPlace(route));
+      if (!read.ok)
+        return Promise.resolve(
+          refused("invalid-place-link", `${shellRefusalText("invalid-place-link")} ${read.error}`),
+        );
+      const { document, work, fields } = read.opener;
+      return openAt(route, { document: document ?? fallback, work, fields });
+    },
+    duplicate: (id: string) => open({ copyOf: id }),
+    /** A field change, saved while the Place is on the document the person saw it on. */
+    patch: (id: string, patch: Readonly<Record<string, JsonValue>>) =>
+      inOrder(async () => {
+        const row = ports.rows().find((place) => place.id === id);
+        if (!row) return refused("missing", shellRefusalText("missing"));
+        return settle({
+          kind: "patch-place",
+          reads: {},
+          id,
+          on: row.document,
+          basis: ports.seenSaveAs(),
+          patch: { ...patch },
+          at: now(),
+        });
+      }),
+    retarget: (id: string, document: DocumentKey) =>
+      inOrder(() => settle({ kind: "retarget-place", reads: {}, id, document, at: now() })),
+    close: (id: string) => settle({ kind: "close-place", reads: {}, id }),
+  };
+}
+
+/* ── The window ──────────────────────────────────────────────────────────────── */
 
 export interface ShellNavigationValue {
   readonly route: RouteKey | null;
   readonly tabs: readonly Place[];
-  readonly active: { readonly id: string } | null;
+  /** The Place the address names. */
+  readonly active: Place | null;
   readonly canDuplicate: boolean;
-  readonly target: DocumentKey | null;
-  readonly currentWork: string | null;
   readonly failure: string | null;
   readonly peaOpens: number;
   readonly closedWork: ClosedWorkNotice | null;
+  /** The shown Place's document and its one opening (`useDocuments`). */
   readonly document: {
     readonly key: DocumentKey | null;
     readonly title: string | null;
     readonly bound: boolean;
     readonly closed: boolean;
     readonly busy: boolean;
+    readonly act: DocumentActTarget | null;
   };
   readonly open: (
     visit: Visit,
     route: string,
-    page?: Record<string, unknown>,
-    carry?: Partial<Carry>,
+    opener?: Opener,
     source?: Source,
   ) => Promise<Landing>;
   readonly select: (visit: Visit, tab: Place) => Promise<Landing>;
   readonly close: (tab: Place) => Promise<Landing>;
-  readonly retarget: (visit: Visit, tab: Place | null, key: string | null) => Promise<void>;
-  readonly patch: (fields: Record<string, unknown>) => Promise<Landing>;
+  /** Move the shown Place onto `key`; with no Place shown, open the route there. */
+  readonly retarget: (visit: Visit, key: DocumentKey) => Promise<Landing>;
+  /** A field change on the shown Place: each name its value, `null` its default. */
+  readonly patch: (fields: Readonly<Record<string, JsonValue>>) => Promise<Landing>;
+  /** A window-key move (the desk, the face, a recorded point): never a save, never a Back step. */
   readonly write: (visit: Visit, query: URLSearchParams) => void;
-  readonly duplicate: (visit: Visit) => Promise<void>;
-  readonly showPlace: (
-    visit: Visit,
-    id: string,
-    revision: ShellBasis,
-    stillCurrent?: () => boolean,
-  ) => Promise<void>;
+  readonly duplicate: (visit: Visit) => Promise<Landing>;
+  readonly showPlace: (visit: Visit, id: string) => Promise<void>;
   readonly work: (
     visit: Visit,
     thread: string,
@@ -142,6 +264,11 @@ const ShellNavigationContext = createContext<ShellNavigationValue | null>(null);
 
 export const useShellNavigation = () => useContext(ShellNavigationContext);
 
+const saveAsJournal = z.object({ saveAs: z.array(z.unknown()).default([]) });
+/** A Place as an act left it, shown until the stream reaches that act (`basis`; null: unanswered). */
+type Echo = { readonly place: Place; readonly basis: ShellBasis | null };
+const hasPlace = (route: string) => placeFieldsOf(route, registeredPlace(route)) !== null;
+
 export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const location = useRouterState({
@@ -151,144 +278,204 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     }),
   });
   const cut = useShellCut();
-  const inventoryReading = useInventory();
+  const documents = useDocuments();
   const [failure, setFailure] = useState<string | null>(null);
   const [peaOpens, setPeaOpens] = useState(0);
   const [closedWork, setClosedWork] = useState<ClosedWorkNotice | null>(null);
+  const [echo, setEcho] = useState<Readonly<Record<string, Echo>>>({});
+  /** A `?fixture=` window has no host: it applies the same acts to its own Places (ADR 0063). */
+  const [local, setLocal] = useState<readonly Place[]>([]);
 
   const manifestEntry = manifestByPath.get(location.pathname);
   const route = manifestEntry ? (routeOf(manifestEntry.key) ?? null) : null;
-  const searchParams = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
-  const target = parseTarget(searchParams.get("target"));
-  const currentWork = searchParams.get("work") || null;
-  const placeParam = searchParams.get("place") || null;
+  const search = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
+  const fixture = fixtureName(Object.fromEntries(search));
+  const placeParam = search.get("place");
 
-  const placesFrame = cut?.Places;
-  const parsedPlaces = useMemo(() => {
-    if (placesFrame?.outcome.kind !== "success") return null;
-    const parsed = placesReadingSchema.safeParse(placesFrame.outcome.value);
-    return parsed.success ? { ...parsed.data, basis: placesFrame.basis } : null;
-  }, [placesFrame]);
-  const tabs: readonly Place[] = parsedPlaces?.places ?? [];
-  const shownRow =
-    (placeParam ? tabs.find((tab) => tab.id === placeParam) : null) ??
-    (route ? tabs.find((tab) => tab.route === route) : null) ??
-    null;
+  const frame = cut?.Places;
+  const stream = useMemo(
+    () =>
+      frame?.outcome.kind === "success"
+        ? (placesFileSchema.safeParse(frame.outcome.value).data?.places ?? null)
+        : null,
+    [frame],
+  );
+  const reached = frame?.basis;
+  const tabs = useMemo<readonly Place[]>(() => {
+    if (fixture !== null) return local;
+    const held = Object.values(echo).filter(
+      (entry) => !entry.basis || !reached || compareBasis(reached, entry.basis) < 0,
+    );
+    const rows = (stream ?? []).map(
+      (row) => held.find((entry) => entry.place.id === row.id)?.place ?? row,
+    );
+    const added = held.filter((entry) => !rows.some((row) => row.id === entry.place.id));
+    return [...rows, ...added.map((entry) => entry.place)];
+  }, [fixture, local, echo, stream, reached]);
+  const rows = useRef(tabs);
+  rows.current = tabs;
+  const shown =
+    tabs.find((tab) => tab.id === placeParam && placePath(tab.route) === location.pathname) ?? null;
+  const lastShown = useRef<Place | null>(null);
+  if (shown) lastShown.current = shown;
 
-  // Target resolution against live Revit inventory
-  const lastInventory = useRef<ReturnType<typeof targetInventory>>({ kind: "checking" });
-  const inventoryView = retainTargetInventory(
-    targetInventory(inventoryReading),
-    lastInventory.current,
+  const seenSaveAs = useRef(0);
+  const inventory = cut?.Inventory.outcome;
+  // A failed Inventory reading forgets no Save As it saw (else an old rename would read as a move).
+  if (inventory?.kind === "success")
+    seenSaveAs.current =
+      saveAsJournal.safeParse(inventory.value).data?.saveAs.length ?? seenSaveAs.current;
+
+  const acts = useMemo(() => {
+    const zero = { incarnation: 0, epoch: 0, rev: 0 };
+    return placeActs({
+      rows: () => rows.current,
+      seenSaveAs: () => seenSaveAs.current,
+      ticket: async () => {
+        if (fixture !== null) return { hostStart: crypto.randomUUID(), ticket: 1 };
+        const { hostStart, ticket } = await peClient.call("places.get", {});
+        return { hostStart, ticket };
+      },
+      send: async (act) => {
+        if (fixture === null) return peClient.call("places.put", { body: act });
+        // A fixture window admits whichever document its link names.
+        const named =
+          act.kind === "retarget-place"
+            ? act.document
+            : act.kind === "open-place" && "document" in act.destination
+              ? act.destination.document
+              : null;
+        const applied = applyPlaceIntent(rows.current, act, [], named ? [named] : []);
+        if (applied.kind === "refused") return applied;
+        rows.current = applied.places;
+        setLocal(applied.places);
+        return applied.kind === "place-saved"
+          ? { kind: "place-saved", place: applied.place, bases: zero }
+          : { kind: "place-closed", bases: zero };
+      },
+    });
+  }, [fixture]);
+
+  /** Settle one act: its refusal is the frame's failure, its saved row shows before the stream. */
+  const settled = useCallback(async (acting: Promise<Acted>): Promise<Acted> => {
+    const acted = await acting.catch(
+      (error: unknown): Acted => ({
+        kind: "refused",
+        reason: "failed",
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    setFailure(acted.kind === "refused" ? acted.message : null);
+    if (acted.kind === "saved")
+      setEcho((all) => ({ ...all, [acted.place.id]: { place: acted.place, basis: acted.basis } }));
+    return acted;
+  }, []);
+  /** Settle an act and show the Place it saved: the address names it, with the window keys. */
+  const land = useCallback(
+    async (
+      visit: Visit,
+      acting: Promise<Acted>,
+      options: { replace?: boolean; thread?: string } = {},
+    ): Promise<Landing> => {
+      const acted = await settled(acting);
+      if (acted.kind === "refused")
+        return { kind: "stayed", reason: "refused", message: acted.message };
+      const path = acted.kind === "saved" ? placePath(acted.place.route) : null;
+      if (acted.kind !== "saved" || !path) return { kind: "stayed", reason: "closed" };
+      if (!visit.current()) return { kind: "stayed", reason: "superseded" };
+      const query = placeAddress(rawQuery(router), acted.place.id);
+      if (options.thread) query.set("thread", options.thread);
+      await commitAddress(visit, router, path, query, { replace: options.replace });
+      return { kind: "landed", href: addressHref(path, query) };
+    },
+    [router, settled],
   );
-  lastInventory.current = inventoryView;
-  const resolution: TargetResolution = target
-    ? resolveInventoryDocument(target, inventoryView)
-    : { kind: "choose", reason: "missing" };
-  const docs = inventoryOf(previousOf(inventoryReading)?.sessions ?? []).flatMap(
-    (session) => session.openDocuments ?? [],
-  );
-  const titleByKey = useRef(new Map<string, string>());
-  for (const doc of docs) if (doc.key) titleByKey.current.set(doc.key, doc.title);
-  const resolvedDoc =
-    resolution.kind === "resolved" && resolution.target.kind === "document"
-      ? resolution.target
-      : null;
-  const documentKey = target ?? resolvedDoc?.key ?? null;
-  const documentTitle = documentKey ? (titleByKey.current.get(documentKey) ?? null) : null;
-  const bindingLost =
-    !!target && resolution.kind === "choose" && resolution.reason === "document-closed";
-  const documentBusy = !!target && inventoryReading.state !== "ready";
+
+  // An address that names no Place of this route is an opener: followed once, then replaced.
+  const followed = useRef("");
+  const reading = fixture === null && stream === null;
+  useEffect(() => {
+    const address = location.pathname + location.searchStr;
+    if (!route || !hasPlace(route) || shown || reading || followed.current === address) return;
+    followed.current = address;
+    const from = manifestEntry?.needs === "project" ? lastShown.current?.document : null;
+    void land(captureVisit(historyOf(router)), acts.follow(route, search, from ?? null), {
+      replace: true,
+    });
+  }, [route, shown, reading, location, manifestEntry, search, acts, land, router]);
 
   const open = useCallback<ShellNavigationValue["open"]>(
-    async (visit, nextRoute, page, carry, source) => {
-      if (!visit.current()) return { kind: "stayed", reason: "superseded" };
-      const key = routeOf(nextRoute);
-      const path = placePath(nextRoute);
-      if (!path)
-        return { kind: "stayed", reason: "refused", message: `Unknown route: ${nextRoute}` };
-      const query = new URLSearchParams();
-      if (key && page) {
-        const encoded = routeAddress(key).write(page as never);
-        for (const [k, v] of Object.entries(encoded)) if (v != null) query.set(k, v);
-      }
-      if (carry?.target) query.set("target", carry.target);
-      if (carry?.work) query.set("work", carry.work);
-      if (carry?.thread) query.set("thread", carry.thread);
-      withThreadCarry(query, rawQuery(router));
-      const href = addressHref(path, query);
-      setFailure(null);
+    (visit, nextRoute, opener, source) => {
+      if (!placePath(nextRoute))
+        return Promise.resolve({
+          kind: "stayed",
+          reason: "refused",
+          message: `Unknown route: ${nextRoute}`,
+        });
       setClosedWork(null);
       if (source === "pea") setPeaOpens((n) => n + 1);
-      await commitAddress(visit, router, path, query);
-      return { kind: "landed", href };
+      return land(visit, acts.open(nextRoute, opener), { thread: opener?.thread });
     },
-    [router],
+    [acts, land],
   );
 
   const select = useCallback<ShellNavigationValue["select"]>(
     async (visit, tab) => {
-      if (!visit.current()) return { kind: "stayed", reason: "superseded" };
       const path = placePath(tab.route);
       if (!path) return { kind: "stayed", reason: "refused" };
-      const query = withThreadCarry(placeSearch(tab, registeredPlace(tab.route)), rawQuery(router));
-      query.set("place", tab.id);
-      const href = addressHref(path, query);
+      if (!visit.current()) return { kind: "stayed", reason: "superseded" };
+      const query = placeAddress(rawQuery(router), tab.id);
       setFailure(null);
       await commitAddress(visit, router, path, query);
-      return { kind: "landed", href };
+      return { kind: "landed", href: addressHref(path, query) };
     },
     [router],
   );
 
   const close = useCallback<ShellNavigationValue["close"]>(
     async (tab) => {
-      const basis = parsedPlaces?.basis;
-      if (!basis) return { kind: "stayed", reason: "unchanged" };
-      try {
-        await peClient.call("places.put", {
-          body: { kind: "close-place", id: tab.id, reads: {} },
-        });
-        return { kind: "landed", href: historyOf(router).location.href };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        setFailure(message);
-        return { kind: "stayed", reason: "failed", message };
-      }
+      const acted = await settled(acts.close(tab.id));
+      if (acted.kind === "refused")
+        return { kind: "stayed", reason: "refused", message: acted.message };
+      setEcho(({ [tab.id]: _closed, ...rest }) => rest);
+      return { kind: "landed", href: historyOf(router).location.href };
     },
-    [parsedPlaces?.basis, router],
+    [acts, settled, router],
   );
 
   const retarget = useCallback<ShellNavigationValue["retarget"]>(
-    async (visit, _tab, key) => {
-      if (!visit.current()) return;
-      const next = rawQuery(router);
-      if (key) next.set("target", key);
-      else next.delete("target");
-      await commitAddress(visit, router, historyOf(router).location.pathname, next, {
-        replace: true,
-      });
+    (visit, key) => {
+      const place = rows.current.find((tab) => tab.id === placeParam);
+      if (place) return land(visit, acts.retarget(place.id, key), { replace: true });
+      return route
+        ? open(visit, route, { document: key })
+        : Promise.resolve({ kind: "stayed", reason: "unchanged" });
     },
-    [router],
+    [acts, land, open, placeParam, route],
   );
 
   const patch = useCallback<ShellNavigationValue["patch"]>(
     async (fields) => {
-      if (!route) return { kind: "stayed", reason: "unchanged" };
-      const next = rawQuery(router);
-      const encoded = routeAddress(route).write(fields as never);
-      for (const [k, v] of Object.entries(encoded)) {
-        if (v === undefined || v === null) next.delete(k);
-        else next.set(k, v);
-      }
-      const pathname = historyOf(router).location.pathname;
-      const href = addressHref(pathname, next);
-      await commitAddress(captureVisit(historyOf(router)), router, pathname, next, {
-        replace: true,
-      });
-      return { kind: "landed", href };
+      const place = rows.current.find((tab) => tab.id === placeParam);
+      if (!place) return { kind: "stayed", reason: "unchanged" };
+      // The field shows as the person set it while the host saves it; a refusal draws the row back.
+      const merged = Object.fromEntries(
+        Object.entries({ ...place.fields, ...fields }).filter(([, value]) => value !== null),
+      );
+      setEcho((all) => ({
+        ...all,
+        [place.id]: { place: { ...place, fields: merged }, basis: null },
+      }));
+      const acted = await settled(acts.patch(place.id, fields));
+      if (acted.kind === "saved") return { kind: "landed", href: historyOf(router).location.href };
+      setEcho(({ [place.id]: _refused, ...rest }) => rest);
+      return {
+        kind: "stayed",
+        reason: "refused",
+        ...(acted.kind === "refused" ? { message: acted.message } : {}),
+      };
     },
-    [route, router],
+    [acts, settled, placeParam, router],
   );
 
   const write = useCallback<ShellNavigationValue["write"]>(
@@ -301,77 +488,68 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   );
 
   const duplicate = useCallback<ShellNavigationValue["duplicate"]>(
-    async (visit) => {
-      if (!route) return;
-      await open(visit, route, undefined, target ? { target } : {});
-    },
-    [open, route, target],
+    (visit) =>
+      placeParam
+        ? land(visit, acts.duplicate(placeParam))
+        : Promise.resolve({ kind: "stayed", reason: "unchanged" }),
+    [acts, land, placeParam],
   );
 
+  // A Place Pea opened may reach this window before its row does: show it when the row arrives.
+  const wanted = useRef<{ id: string; visit: Visit } | null>(null);
   const showPlace = useCallback<ShellNavigationValue["showPlace"]>(
-    async (visit, id, _revision, stillCurrent) => {
-      if (stillCurrent && !stillCurrent()) return;
-      const match = tabs.find((tab) => tab.id === id);
+    async (visit, id) => {
+      const match = rows.current.find((tab) => tab.id === id);
+      wanted.current = match ? null : { id, visit };
       if (match) await select(visit, match);
     },
-    [tabs, select],
+    [select],
   );
+  useEffect(() => {
+    const want = wanted.current;
+    const match = want && tabs.find((tab) => tab.id === want.id);
+    if (!want || !match) return;
+    wanted.current = null;
+    void select(want.visit, match);
+  }, [tabs, select]);
 
   const work = useCallback<ShellNavigationValue["work"]>(
     async (visit, thread, nextRoute, resumed, closed) => {
       if (!visit.current()) return;
       setClosedWork(closed ? { ...closed, reason: resumed?.reason ?? null } : null);
-      if (resumed?.url) {
-        const parsed = new URL(resumed.url, "http://app.invalid");
-        const query = new URLSearchParams(parsed.search);
-        query.set("thread", thread);
-        if (resumed.document) query.set("target", resumed.document);
-        await commitAddress(visit, router, parsed.pathname, query);
-        return;
-      }
-      await open(visit, nextRoute, undefined, {
-        thread,
-        ...(resumed?.document ? { target: resumed.document } : {}),
-      });
+      const url = resumed?.url ? new URL(resumed.url, "http://app.invalid") : null;
+      const resumedRoute = url && manifestByPath.get(url.pathname)?.key;
+      // A resumed link is an opener like any other; the Work's own document wins over the link's.
+      const query = new URLSearchParams(url?.search);
+      if (resumed?.document) query.set("target", resumed.document);
+      await land(visit, acts.follow(resumedRoute ?? nextRoute, query), { thread });
     },
-    [router, open],
+    [acts, land],
   );
 
   const workLink = useCallback(() => {
-    if (shownRow) {
-      return (
-        subjectState(
-          shownRow.route,
-          Object.fromEntries(placeSearch(shownRow, registeredPlace(shownRow.route))),
-        ).link ??
-        linkOf(shownRow) ??
-        undefined
-      );
-    }
-    if (!route) return undefined;
-    const path = placePath(route);
-    if (!path) return undefined;
-    const query = rawQuery(router);
-    return subjectState(route, Object.fromEntries(query)).link ?? addressHref(path, query);
-  }, [shownRow, route, router]);
+    if (!shown) return undefined;
+    const fields = Object.fromEntries(placeSearch(shown, registeredPlace(shown.route)));
+    return subjectState(shown.route, fields).link ?? linkOf(shown) ?? undefined;
+  }, [shown]);
 
+  const opening = documents.opening(shown?.document ?? null);
   const value = useMemo<ShellNavigationValue>(
     () => ({
       route,
       tabs,
-      active: shownRow ? { id: shownRow.id } : null,
-      canDuplicate: !!route && placePolicy(route) !== "singleton",
-      target,
-      currentWork,
+      active: shown,
+      canDuplicate: !!shown && placePolicy(shown.route) !== "singleton",
       failure,
       peaOpens,
       closedWork,
       document: {
-        key: documentKey,
-        title: documentTitle,
-        bound: resolvedDoc !== null,
-        closed: bindingLost,
-        busy: documentBusy,
+        key: shown?.document ?? null,
+        title: documents.titleOf(shown?.document ?? null),
+        bound: opening.kind === "bound",
+        closed: opening.kind === "closed",
+        busy: opening.kind === "checking",
+        act: opening.kind === "bound" ? opening.act : null,
       },
       open,
       select,
@@ -387,17 +565,12 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     [
       route,
       tabs,
-      shownRow,
-      target,
-      currentWork,
+      shown,
       failure,
       peaOpens,
       closedWork,
-      documentKey,
-      documentTitle,
-      resolvedDoc,
-      bindingLost,
-      documentBusy,
+      documents,
+      opening,
       open,
       select,
       close,
@@ -414,4 +587,89 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   return (
     <ShellNavigationContext.Provider value={value}>{children}</ShellNavigationContext.Provider>
   );
+}
+
+/* ── A route's Place ─────────────────────────────────────────────────────────── */
+
+/**
+ * The Place a route shows, as its declared page: every field its stored value or its default. The
+ * route reads its fields here and changes them through `patch`; nothing else holds them. The
+ * recorded point (`at`, `compare`) and the fixture are the window's, read from the address.
+ */
+export function usePlace<R extends RouteKey>(route: R) {
+  const nav = useShellNavigation();
+  const router = useRouter();
+  const keys = useRouterState({
+    select: ({ location: { search } }) => ({
+      fixture: fixtureName(search),
+      compare: search.compare === "now",
+    }),
+  });
+  // A retained route keeps the Place it last showed while another route is on top.
+  const held = useRef<Place | null>(null);
+  if (nav?.active?.route === route) held.current = nav.active;
+  const row = held.current;
+  const address = routeAddress(route);
+  const path = address.path;
+  const fields = row?.fields;
+  const page = useMemo(() => address.pageOf(fields ?? {}), [address, fields]);
+  const document = row?.document ?? null;
+  const work = row?.work ?? null;
+  const target = useMemo<ExecutionTarget | null>(
+    () => (document ? { kind: "document", key: document } : null),
+    [document],
+  );
+  /** `work` names a file's Work by its key, on its own route; any other Work is the document's. */
+  const workBinding = useMemo<WorkBinding>(() => {
+    const named = work ? parseWorkKey(work) : null;
+    if (named?.binding === "file") return named.route === route ? { file: named.file } : null;
+    return document ? { target: document } : null;
+  }, [document, work, route]);
+  const search = useMemo(
+    () => (row ? Object.fromEntries(placeSearch(row, registeredPlace(row.route))) : {}),
+    [row],
+  );
+  const historyAddress = useMemo<HistoryAddressPort>(
+    () => ({
+      read: () => rawQuery(router),
+      view: (query, visit) => void commitAddress(visit, router, path, query, { replace: true }),
+      subscribe: (listener) => historyOf(router).subscribe(listener),
+    }),
+    [router, path],
+  );
+  const send = nav?.patch;
+  const patch = useCallback(
+    (change: Partial<RoutePage<R>>) =>
+      send?.(
+        Object.fromEntries(
+          Object.entries(change).map(([name, value]) => [
+            name,
+            value === undefined ? null : jsonValue.parse(value),
+          ]),
+        ),
+      ),
+    [send],
+  );
+  const picked = fields?.selected;
+  const selected = useMemo(
+    () => (focusSelectionSchema.safeParse(picked).data ?? []).map(({ id }) => id),
+    [picked],
+  );
+  const select = useCallback(
+    (ids: readonly string[]) =>
+      send?.({ selected: ids.length ? ids.map((id) => ({ kind: "focus", id })) : null }),
+    [send],
+  );
+  return {
+    ...keys,
+    page,
+    patch,
+    selected,
+    select,
+    document,
+    target,
+    workBinding,
+    search,
+    historyAddress,
+  };
 }

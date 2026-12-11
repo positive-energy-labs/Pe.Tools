@@ -20,7 +20,7 @@ export type {
   ParamColumn,
 } from "../../../../packages/host-contracts/src/agent/families-read";
 
-export type ProposeFamilyCell = (
+type ProposeFamilyCell = (
   address: FamilyCellAddress,
   value: FamilyCellValue | null,
   current: string,

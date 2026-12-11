@@ -37,13 +37,9 @@ import { author, roster } from "#/pods/contract";
 import { RunDetail, runRow } from "#/pods/run-row";
 import { cellProps, workCellAt, type WorkDoor } from "#/work/cell-handle";
 import { ReviewedCommandButton, said } from "#/work/command-button";
-import { useRead } from "#/work/use-read";
-import { useRouteSearchParams } from "#/work/search-params";
-import { useSubjectParam } from "#/work/subject-param";
+import { useDisplayedRead, useRead } from "#/work/use-read";
 import { useCommand, type CommandRef } from "#/work/use-command";
-import { useWorkTimeline } from "#/work/use-timeline";
-import { useWork } from "#/work/use-work";
-import { WorkRoute } from "#/work/work-route";
+import { WorkRoute, openSet, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const loaded = hostRead(author);
 const inventory = hostRead(roster);
@@ -74,34 +70,51 @@ export const Route = createFileRoute("/pods")({
   component: PodsRoute,
 });
 
+/** The chosen member, from the Place's subject field. */
+const memberOf = (member: { kind: "all" } | { kind: "ids"; ids: readonly string[] }) =>
+  member.kind === "ids" && member.ids[0] ? podMemberOfCode(member.ids[0]) : null;
+
 export function PodsRoute() {
-  const { params, setParams, documentKey, target, fixture } = useRouteSearchParams("/pods");
-  const memberSubject = useSubjectParam("member", params, setParams, { multiple: false });
-  const ref = memberSubject.ids[0] ? podMemberOfCode(memberSubject.ids[0]) : null;
-  const runsScope: "member" | "pod" = params.get("runs") === "pod" ? "pod" : "member";
-  const view: PodsView = podsViewSchema.safeParse(params.get("view")).data ?? "all";
-  const [notice, setNotice] = useState<string | null>(null);
+  return (
+    <WorkRoute
+      route="pods"
+      work={{
+        schema: podsRouteState.schema,
+        restoreLabel: "Restore recorded Pods Work",
+        // A Pod member's Work is its own file's.
+        bind: (page) => {
+          const ref = memberOf(page.member);
+          return ref ? { file: podMemberFile(ref) } : null;
+        },
+      }}
+      screen={usePodsScreen}
+    />
+  );
+}
+
+function usePodsScreen(s: WorkSurface<"pods", typeof podsRouteState.schema>): WorkView {
+  const { work, notice, say: setNotice } = s;
+  const { page, patch, document: documentKey, target, fixture } = s.place;
+  const memberSubject = useMemo(
+    () => openSet(page.member, (member) => patch({ member }), { multiple: false }),
+    [page.member, patch],
+  );
+  const ref = useMemo(() => memberOf(page.member), [page.member]);
+  const runsScope = page.runs;
+  const view: PodsView = page.view;
   const [typedOnly, setTypedOnly] = useState(false);
   const [rawJsonOpen, setRawJsonOpen] = useState(false);
   const [rawJsonDraft, setRawJsonDraft] = useState<string | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
-
-  const workBinding = useMemo(() => (ref ? { file: podMemberFile(ref) } : null), [ref]);
-  const work = useWork(workBinding, { route: "pods", schema: podsRouteState.schema });
-  const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
 
   const roster = useRead<PodsRosterData>(inventory, {}, { target, fixture });
   const authorArgs = useMemo(
     () => ({ pod: ref?.pod ?? "", path: ref?.path ?? "", runs: runsScope }),
     [ref?.pod, ref?.path, runsScope],
   );
-  const author = useRead<PodsAuthorData>(loaded, authorArgs, { target, fixture });
-
-  const timeline = useWorkTimeline({
-    works: watchWorks,
-    document: documentKey,
-    route: "pods",
-    work: ref ? work : null,
+  const author = useRead<PodsAuthorData>(loaded, authorArgs, {
+    target,
+    fixture,
   });
 
   const hostTarget: ExecutionTarget = target ?? { kind: "host" };
@@ -219,27 +232,24 @@ export function PodsRoute() {
     }
   };
 
-  return (
-    <WorkRoute
-      route="pods"
-      documentKey={documentKey}
-      revision={ref ? work.revision : undefined}
-      context={ref ? <span className="truncate">{`${ref.pod} · ${ref.path}`}</span> : null}
-      status={{
-        says: notice ?? work.error ?? author.error ?? roster.error ?? null,
-        blocked: Boolean(notice || work.error || author.error || roster.error),
-        detail: notice ?? work.error ?? author.error ?? roster.error ?? null,
-        readiness:
-          work.error || author.error || roster.error
-            ? "blocked"
-            : author.status === "loading" || roster.status === "loading"
-              ? "pending"
-              : "ready",
-      }}
-      verbs={bandVerbs}
-      timeline={timeline.owner}
-      subjectDoor={memberSubject.door}
-    >
+  const displayed = useDisplayedRead(author);
+  return {
+    ...displayed,
+    context: ref ? <span className="truncate">{`${ref.pod} · ${ref.path}`}</span> : null,
+    status: {
+      says: notice ?? work.error ?? author.error ?? roster.error ?? null,
+      blocked: Boolean(notice || work.error || author.error || roster.error),
+      detail: notice ?? work.error ?? author.error ?? roster.error ?? null,
+      readiness:
+        work.error || author.error || roster.error
+          ? "blocked"
+          : author.status === "loading" || roster.status === "loading"
+            ? "pending"
+            : "ready",
+    },
+    verbs: bandVerbs,
+    subject: memberSubject.door,
+    panes: (
       <Split
         id="pods-outer"
         axis="row"
@@ -257,7 +267,7 @@ export function PodsRoute() {
               <Button
                 kind="quiet"
                 label="Show all Pod members"
-                onPress={() => setParams({ view: null })}
+                onPress={() => void patch({ view: "all" })}
               >
                 Filtered: {view} · Show all
               </Button>
@@ -447,7 +457,7 @@ export function PodsRoute() {
                 actions={
                   <Button
                     label="Change run scope"
-                    onPress={() => setParams({ runs: runsScope === "pod" ? null : "pod" })}
+                    onPress={() => void patch({ runs: runsScope === "pod" ? "member" : "pod" })}
                   >
                     {runsScope === "pod" ? "whole pod" : "this member"}
                   </Button>
@@ -469,8 +479,8 @@ export function PodsRoute() {
           />
         }
       />
-    </WorkRoute>
-  );
+    ),
+  };
 }
 
 /** A direct host command as a named write `Button`: one press runs it; the host's answer lands in its slot. */

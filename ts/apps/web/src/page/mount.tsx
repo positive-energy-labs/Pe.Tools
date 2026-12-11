@@ -1,5 +1,5 @@
 import { historyOf, captureVisit } from "#/route/url";
-import { pageAddress, shellBasisSchema } from "@pe/host-contracts/agent";
+import { pageAddress } from "@pe/host-contracts/agent";
 import { paneIntentSchema, panePresentationSchema } from "@pe/host-contracts/agent/browser";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -7,7 +7,7 @@ import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { useRead } from "#/work/use-read";
 import { PlainRoute } from "#/route/plain-route";
-import { useRouteFields } from "#/route/route-fields";
+import { usePlace } from "#/frame/navigation";
 import { useRouteSubject } from "#/route/route-subject";
 import * as contracts from "./contract";
 import { useShellNavigation } from "#/frame/navigation";
@@ -119,9 +119,7 @@ function PageFrame({
           openings.delete(port);
           port.close();
           if (!current() || !visit.current() || reply?.kind !== "show-place") return;
-          const revision = shellBasisSchema.safeParse(reply.revision);
-          if (revision.success && typeof reply.place === "string")
-            void showPlace.current?.(visit, reply.place, revision.data, current);
+          if (typeof reply.place === "string") void showPlace.current?.(visit, reply.place);
         };
         port.postMessage("ready");
       }
@@ -184,8 +182,11 @@ function PageFrame({
  * document the address's `target`, and the roster one host reading.
  */
 export function PageRoute() {
-  const { page, target, search, set } = useRouteFields("page");
-  const reading = useRead(contracts.roster, {}, { target });
+  const place = usePlace("page");
+  const { page, patch: set } = place;
+  // The Place's own link text: the scope its subject is stated under (`useRouteSubject`).
+  const search = new URLSearchParams(place.search).toString();
+  const reading = useRead(contracts.roster, {}, { target: place.target });
   const pages = reading.data?.pages;
   useRouteSubject("page", search, {
     field: "page",
@@ -211,7 +212,7 @@ export function PageRoute() {
           node: pages ? (
             <PublishedPage
               slug={nameOf(page.page)}
-              target={target.kind === "document" ? target.key : null}
+              target={place.document}
               query={page.query}
               fragment={page.fragment}
               pages={pages}

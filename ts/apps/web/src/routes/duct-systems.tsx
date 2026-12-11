@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import type { Many, SubjectRefCode } from "@pe/host-contracts/agent";
+import { routeAddress, type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { DUCTS_DETAIL_LIMIT } from "@pe/duct-systems-contract/ducts-read";
 import { ductSystemsWork } from "@pe/duct-systems-contract/product";
@@ -26,19 +26,16 @@ import {
 } from "@pe/duct-systems-web/screen/screen";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { RecordedPoints } from "#/work/history-rail";
-import { toReadingState, useRead } from "#/work/use-read";
-import {
-  PaneScope,
-  RouteWorkBoundary,
-  parseListSearch,
-  useRouteWork,
-  type RouteWorkNav,
-} from "#/work/route-work";
+import { toReadingState, useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
-import { useSubjectParam } from "#/work/subject-param";
-import { WorkRoute } from "#/work/work-route";
+import {
+  WorkRoute,
+  openSet,
+  picturePose,
+  type WorkSurface,
+  type WorkView,
+} from "#/work/work-route";
 
 const NetworkPicture = lazy(() =>
   import("@pe/duct-systems-web/screen/screen").then((module) => ({
@@ -63,43 +60,43 @@ export const Route = createFileRoute("/duct-systems")({
 
 export function DuctSystemsRoute() {
   return (
-    <RouteWorkBoundary path="/duct-systems">
-      {(nav) => <DuctSystemsScreen nav={nav} />}
-    </RouteWorkBoundary>
+    <WorkRoute
+      route="duct-systems"
+      work={{
+        schema: ductSystemsWork.schema,
+        restoreLabel: "Restore recorded Ducts Work",
+        describeEdit: (history) => describeInputHistory(history as never),
+      }}
+      screen={useDuctSystemsScreen}
+    />
   );
 }
 
-function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
+function useDuctSystemsScreen(
+  hvac: WorkSurface<"duct-systems", typeof ductSystemsWork.schema>,
+): WorkView {
   const {
-    params,
+    page,
+    patch,
+    selected,
+    select,
     search,
-    setParams,
-    historyAddress,
-    documentKey,
+    document: documentKey,
     target,
     fixture,
-    compare,
-    recorded,
-  } = nav;
-  const systemSubject = useSubjectParam("system", params, setParams, { max: DUCTS_DETAIL_LIMIT });
-  const hvac = useRouteWork({
-    route: "duct-systems",
-    peerRoute: "fans",
-    schema: ductSystemsWork.schema,
-    restoreLabel: "Restore recorded Ducts Work",
-    nav,
-    describeEdit: (history) => describeInputHistory(history as never),
-  });
-
-  const fanParam = params.get("fan") ?? "";
-  const fanScope = useMemo(() => {
-    if (!fanParam) return null;
-    try {
-      return JSON.parse(fanParam);
-    } catch {
-      return null;
-    }
-  }, [fanParam]);
+  } = hvac.place;
+  const systemSubject = useMemo(
+    () => openSet(page.system, (system) => patch({ system }), { max: DUCTS_DETAIL_LIMIT }),
+    [page.system, patch],
+  );
+  const pose = picturePose(
+    page,
+    selected,
+    (change) => patch(routeAddress("duct-systems").schema.partial().parse(change)),
+    select,
+  );
+  const onSelect = (id: string) => void select(id ? [id] : []);
+  const fanScope = page.fan ?? null;
 
   // The contract maps the Page's open set to the read's input (system keys); the raw open set fails it.
   const scopeArgs = useMemo(
@@ -127,7 +124,7 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
   const rosterReading = toReadingState(roster);
   const networkReading = toReadingState(network);
   const pricingReading = toReadingState(pricing);
-  const pricingLoading = pricing.status === "loading";
+  const displayed = useDisplayedRead(pricing);
 
   const evidence = () => ({
     page: { stage: "network" as const },
@@ -167,9 +164,7 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
     verb("--pe.duct-systems.assign-fan", "ducts.apply-assign-fan", "Make the fan", presentFan),
   ];
 
-  const systemSearch = useMemo(() => parseListSearch(params.get("systemSearch")), [params]);
-  const treeSearch = useMemo(() => parseListSearch(params.get("treeSearch")), [params]);
-  const rulingSearch = useMemo(() => parseListSearch(params.get("rulingSearch")), [params]);
+  const { systemSearch, treeSearch, rulingSearch } = page;
 
   const pane: DuctsPaneProps = {
     target,
@@ -183,61 +178,47 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
     },
     system: systemSubject.value as Many<SubjectRefCode>,
     fan: fanScope,
-    pose: hvac.pose.page,
-    selected: hvac.pose.selectedIds,
-    onSelect: hvac.select,
-    onPose: hvac.pose.setPage,
-    onQuery: hvac.onQuery,
+    pose: pose.page,
+    selected: selected,
+    onSelect: onSelect,
+    onPose: pose.setPage,
+    onQuery: (change) => void patch(routeAddress("duct-systems").schema.partial().parse(change)),
   };
 
-  const attention = useDuctAttention(
-    pricing.data?.network ?? network.data ?? undefined,
-    hvac.pose.selectedIds,
-  );
+  const attention = useDuctAttention(pricing.data?.network ?? network.data ?? undefined, selected);
   const hasSubject = systemSubject.ids.length > 0 || systemSubject.value.kind === "all";
   const design = (
-    <Pane id="design" title="Design" help={HELP.design} scroll="auto" busy={pricingLoading}>
-      <PaneScope
-        route="duct-systems"
-        documentKey={documentKey}
-        value={pricingReading}
-        attention={attention}
-      >
-        <Sheet
-          slot={designCalc}
-          work={hvac.work}
-          read={pricing.data}
-          rows={systemSubject.ids}
-          search={search}
-          readOnly={hvac.readOnly}
-          onWorkOutcome={hvac.onWorkOutcome}
-        />
-      </PaneScope>
+    <Pane
+      id="design"
+      title="Design"
+      help={HELP.design}
+      scroll="auto"
+      busy={pricing.status === "loading"}
+    >
+      {/* The body draws once its first read answers, so arriving data moves nothing. */}
+      {pricingReading.state === "reading" ? null : (
+        <>
+          <Sheet
+            slot={designCalc}
+            work={hvac.work}
+            read={pricing.data}
+            rows={systemSubject.ids}
+            search={search}
+            readOnly={hvac.readOnly}
+            onWorkOutcome={hvac.onWorkOutcome}
+          />
+        </>
+      )}
     </Pane>
   );
 
-  return (
-    <WorkRoute
-      route="duct-systems"
-      documentKey={documentKey}
-      revision={hvac.work.revision}
-      status={hvac.statusOf(pricing, "Loading Ducts…")}
-      verbs={verbs.map((v) => (
-        <ReviewedCommandButton key={v.name} {...v} />
-      ))}
-      timeline={hvac.timeline.owner}
-      recorded={
-        <RecordedPoints
-          document={documentKey}
-          route="duct-systems"
-          address={historyAddress}
-          snapshot={recorded}
-          compare={compare}
-          onRestore={recorded ? hvac.onRestoreRecorded : undefined}
-        />
-      }
-      subjectDoor={systemSubject.door}
-    >
+  return {
+    ...displayed,
+    status: hvac.statusOf(pricing, "Loading Ducts…"),
+    verbs: verbs.map((v) => <ReviewedCommandButton key={v.name} {...v} />),
+    subject: systemSubject.door,
+    attention,
+    panes: (
       <Split
         id="ducts-outer"
         axis="row"
@@ -257,14 +238,12 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                 scroll="clip"
                 busy={roster.status === "loading"}
               >
-                <PaneScope
-                  route="duct-systems"
-                  documentKey={documentKey}
-                  value={rosterReading}
-                  attention={attention}
-                >
-                  <SystemsPane pane={pane} roster={rosterReading} systemSearch={systemSearch} />
-                </PaneScope>
+                {/* The body draws once its first read answers, so arriving data moves nothing. */}
+                {rosterReading.state === "reading" ? null : (
+                  <>
+                    <SystemsPane pane={pane} roster={rosterReading} systemSearch={systemSearch} />
+                  </>
+                )}
               </Pane>
             }
             end={
@@ -282,16 +261,14 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                       title="System tree"
                       help={HELP.tree}
                       scroll="clip"
-                      busy={pricingLoading}
+                      busy={pricing.status === "loading"}
                     >
-                      <PaneScope
-                        route="duct-systems"
-                        documentKey={documentKey}
-                        value={pricingReading}
-                        attention={attention}
-                      >
-                        <TreePane pane={pane} treeSearch={treeSearch} />
-                      </PaneScope>
+                      {/* The body draws once its first read answers, so arriving data moves nothing. */}
+                      {pricingReading.state === "reading" ? null : (
+                        <>
+                          <TreePane pane={pane} treeSearch={treeSearch} />
+                        </>
+                      )}
                     </Pane>
                   }
                   end={design}
@@ -323,31 +300,29 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                     body="flush"
                     scroll="clip"
                   >
-                    <PaneScope
-                      route="duct-systems"
-                      documentKey={documentKey}
-                      value={pricingReading}
-                      attention={attention}
-                    >
-                      <Suspense fallback={<Loading what="loading 3D duct scene" />}>
-                        <NetworkPicture
-                          pane={pane}
-                          rulingSearch={rulingSearch}
-                          picture={(parts) => (
-                            <ModelPictureView
-                              doc={documentKey}
-                              name="Ducts"
-                              page={hvac.pose.page}
-                              onPage={hvac.pose.setPage}
-                              parts={parts}
-                              compareDigests
-                              evaluation={network.evaluation ?? ""}
-                              current={network.status === "ready"}
-                            />
-                          )}
-                        />
-                      </Suspense>
-                    </PaneScope>
+                    {/* The body draws once its first read answers, so arriving data moves nothing. */}
+                    {pricingReading.state === "reading" ? null : (
+                      <>
+                        <Suspense fallback={<Loading what="loading 3D duct scene" />}>
+                          <NetworkPicture
+                            pane={pane}
+                            rulingSearch={rulingSearch}
+                            picture={(parts) => (
+                              <ModelPictureView
+                                doc={documentKey}
+                                name="Ducts"
+                                page={pose.page}
+                                onPage={pose.setPage}
+                                parts={parts}
+                                compareDigests
+                                evaluation={network.evaluation ?? ""}
+                                current={network.status === "ready"}
+                              />
+                            )}
+                          />
+                        </Suspense>
+                      </>
+                    )}
                   </Pane>
                 }
                 end={
@@ -357,16 +332,14 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                       title="This system’s rules"
                       help={HELP.rules}
                       scroll="auto"
-                      busy={pricingLoading}
+                      busy={pricing.status === "loading"}
                     >
-                      <PaneScope
-                        route="duct-systems"
-                        documentKey={documentKey}
-                        value={pricingReading}
-                        attention={attention}
-                      >
-                        <RulesBody pane={pane} />
-                      </PaneScope>
+                      {/* The body draws once its first read answers, so arriving data moves nothing. */}
+                      {pricingReading.state === "reading" ? null : (
+                        <>
+                          <RulesBody pane={pane} />
+                        </>
+                      )}
                     </Pane>
                   ) : (
                     <Pane
@@ -374,16 +347,14 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                       title="All-systems rules"
                       help={HELP.allRules}
                       scroll="auto"
-                      busy={pricingLoading}
+                      busy={pricing.status === "loading"}
                     >
-                      <PaneScope
-                        route="duct-systems"
-                        documentKey={documentKey}
-                        value={pricingReading}
-                        attention={attention}
-                      >
-                        <AllRulesBody pane={pane} />
-                      </PaneScope>
+                      {/* The body draws once its first read answers, so arriving data moves nothing. */}
+                      {pricingReading.state === "reading" ? null : (
+                        <>
+                          <AllRulesBody pane={pane} />
+                        </>
+                      )}
                     </Pane>
                   )
                 }
@@ -395,21 +366,19 @@ function DuctSystemsScreen({ nav }: { nav: RouteWorkNav }) {
                 title="Rulings"
                 help={HELP.rulings}
                 scroll="clip"
-                busy={pricingLoading}
+                busy={pricing.status === "loading"}
               >
-                <PaneScope
-                  route="duct-systems"
-                  documentKey={documentKey}
-                  value={pricingReading}
-                  attention={attention}
-                >
-                  <InboxBody pane={pane} rulingSearch={rulingSearch} />
-                </PaneScope>
+                {/* The body draws once its first read answers, so arriving data moves nothing. */}
+                {pricingReading.state === "reading" ? null : (
+                  <>
+                    <InboxBody pane={pane} rulingSearch={rulingSearch} />
+                  </>
+                )}
               </Pane>
             }
           />
         }
       />
-    </WorkRoute>
-  );
+    ),
+  };
 }

@@ -1,12 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import {
-  canonicalRouteInput,
-  cellPatches,
-  type JsonValue,
-  type RouteStatePatch,
-} from "@pe/host-contracts/agent";
+import { canonicalRouteInput, cellPatches, type JsonValue } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
@@ -14,12 +9,8 @@ import { Pane } from "@pe/ui/pane";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
-import { useRead } from "#/work/use-read";
-import { useRouteSearchParams } from "#/work/search-params";
-import { useWorkTimeline } from "#/work/use-timeline";
-import { useWork } from "#/work/use-work";
-import { WorkRoute } from "#/work/work-route";
+import { useDisplayedRead, useRead } from "#/work/use-read";
+import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const declared = product.routes.takeoffs;
 type TakeoffsCoreData = z.output<typeof declared.core.output>["value"];
@@ -53,50 +44,24 @@ function adoptRequest(rows: readonly Row[]) {
   return views.size ? { views: [...views].map(([view, items]) => ({ view, items })) } : null;
 }
 
-function parseViewsParam(raw: string | null): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === "string");
-  } catch {
-    /* csv fallback */
-  }
-  return raw.split(",").filter(Boolean);
-}
-
 export const Route = createFileRoute("/takeoffs")({
   component: TakeoffsRoute,
 });
 
 export function TakeoffsRoute() {
-  const nav = useRouteSearchParams("/takeoffs");
   return (
-    <HistoryBoundary address={nav.historyAddress}>
-      {(snapshot) => <TakeoffsScreen {...nav} recorded={snapshot} />}
-    </HistoryBoundary>
+    <WorkRoute
+      route="takeoffs"
+      work={{ schema: takeoffsWork.schema, restoreLabel: "Restore recorded View adoption Work" }}
+      screen={useTakeoffsScreen}
+    />
   );
 }
 
-function TakeoffsScreen({
-  params,
-  setParams,
-  historyAddress,
-  documentKey,
-  target,
-  workBinding,
-  fixture,
-  compare,
-  recorded,
-}: ReturnType<typeof useRouteSearchParams> & {
-  recorded?: import("#/work/history").HistorySnapshot;
-}) {
-  const views = useMemo(() => parseViewsParam(params.get("views")), [params]);
-  const capture = params.get("capture") ?? "";
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const work = useWork(workBinding, { route: "takeoffs", schema: takeoffsWork.schema });
-  const watchWorks = useMemo(() => (work.key ? [work.key] : []), [work.key]);
-  const readOnly = recorded ? "Recorded snapshot is read-only" : null;
+function useTakeoffsScreen(s: WorkSurface<"takeoffs", typeof takeoffsWork.schema>): WorkView {
+  const { work, readOnly, notice, say: setNotice } = s;
+  const { page, patch, target, fixture } = s.place;
+  const { views, capture } = page;
 
   const core = useRead<TakeoffsCoreData>(declared.core, target || fixture ? { views } : null, {
     target,
@@ -111,14 +76,6 @@ function TakeoffsScreen({
     target || fixture ? { capture } : null,
     { target, fixture },
   );
-  const coreLoading = core.status === "loading";
-  const timeline = useWorkTimeline({
-    works: watchWorks,
-    document: documentKey,
-    route: "takeoffs",
-    work,
-    readOnly: Boolean(recorded),
-  });
 
   const rows = core.data?.rows ?? [];
   const unreadable = core.data?.unreadable ?? [];
@@ -133,19 +90,6 @@ function TakeoffsScreen({
       { checked: row.checked, name: row.name, systemTag: row.systemTag, ...patch },
       { label: "Edit adoption choice" },
     );
-
-  const onRestoreRecorded = async (snap: import("#/work/history").HistorySnapshot) => {
-    const saved = snap.work.find((entry) => entry.handle.key.route === "takeoffs");
-    if (!saved) return;
-    const parsed = takeoffsWork.schema.safeParse(saved.doc);
-    if (!parsed.success) return;
-    const patches: RouteStatePatch[] = Object.entries(parsed.data).map(([key, value]) => ({
-      path: [key],
-      value: value as JsonValue,
-    }));
-    const outcome = await work.restore(patches, { label: "Restore recorded Takeoffs Work" });
-    if (!outcome.ok) setNotice(outcome.error);
-  };
 
   const regions = useCollection({
     nodes: useMemo(() => rows.map((item) => ({ key: item.key, item })), [rows]),
@@ -204,40 +148,31 @@ function TakeoffsScreen({
     },
   ];
 
-  return (
-    <WorkRoute
-      route="takeoffs"
-      documentKey={documentKey}
-      revision={work.revision}
-      status={{
-        says:
-          notice ??
-          work.error ??
-          core.error ??
-          (coreLoading && !core.data ? "Loading View adoption…" : null),
-        blocked: Boolean(notice || work.error || core.error),
-        detail: notice ?? work.error ?? core.error ?? null,
-        readiness:
-          work.error || core.error ? "blocked" : work.loading || coreLoading ? "pending" : "ready",
-      }}
-      timeline={timeline.owner}
-      recorded={
-        <RecordedPoints
-          document={documentKey}
-          route="takeoffs"
-          address={historyAddress}
-          snapshot={recorded}
-          compare={compare}
-          onRestore={recorded ? onRestoreRecorded : undefined}
-        />
-      }
-    >
+  const displayed = useDisplayedRead(core);
+  return {
+    ...displayed,
+    status: {
+      says:
+        notice ??
+        work.error ??
+        core.error ??
+        (core.status === "loading" && !core.data ? "Loading View adoption…" : null),
+      blocked: Boolean(notice || work.error || core.error),
+      detail: notice ?? work.error ?? core.error ?? null,
+      readiness:
+        work.error || core.error
+          ? "blocked"
+          : work.loading || core.status === "loading"
+            ? "pending"
+            : "ready",
+    },
+    panes: (
       <Pane
         id="takeoffs"
         title="View adoption"
         help="Choose plans and stage designer region names and system tags"
         scroll="auto"
-        busy={coreLoading}
+        busy={core.status === "loading"}
       >
         {/* The plans and regions draw once their first reads answer, so arriving rows move nothing. */}
         {(core.status === "loading" && !core.data) ||
@@ -265,7 +200,7 @@ function TakeoffsScreen({
                         const next = event.target.checked
                           ? [...views, plan.view]
                           : views.filter((v) => v !== plan.view);
-                        setParams({ views: next.length ? JSON.stringify(next) : null });
+                        void patch({ views: next });
                       }}
                     />
                     {level.name} · {plan.name} · {plan.type}
@@ -355,7 +290,7 @@ function TakeoffsScreen({
               <select
                 aria-label="Saved capture"
                 value={capture}
-                onChange={(event) => setParams({ capture: event.target.value || null })}
+                onChange={(event) => void patch({ capture: event.target.value })}
               >
                 <option value="">Live document</option>
                 {archive?.captures.map((row) => (
@@ -369,8 +304,8 @@ function TakeoffsScreen({
           </section>
         )}
       </Pane>
-    </WorkRoute>
-  );
+    ),
+  };
 }
 
 function SavedZones({
