@@ -20,7 +20,7 @@ export interface RouteEnvelope<D> {
 
 export type WorkAuthor = Author;
 
-export type RouteRefusal = {
+type RouteRefusal = {
   ok: false;
   kind: RouteWriteKind;
   error: string;
@@ -28,7 +28,7 @@ export type RouteRefusal = {
   code?: RouteRefusalCode;
   revision?: number;
 };
-export type RouteLanded<D> = {
+type RouteLanded<D> = {
   ok: true;
   envelope: RouteEnvelope<D>;
   changed: boolean;
@@ -149,7 +149,7 @@ export function routeDocDelta(
   return [{ path, ...(after === undefined ? {} : { value: structuredClone(after) }) }];
 }
 
-export function checkRevision(
+function checkRevision(
   envelope: Pick<RouteEnvelope<unknown>, "revision">,
   expectedRevision: number,
 ): RouteRefusal | null {
@@ -173,7 +173,7 @@ export function canonicalRouteInput(input: unknown): string {
   return serialized;
 }
 
-export function commitDoc<S extends z.ZodType>(
+function commitDoc<S extends z.ZodType>(
   spec: RouteStateSpec<S>,
   envelope: RouteEnvelope<unknown>,
   next: unknown,
@@ -192,7 +192,7 @@ export function commitDoc<S extends z.ZodType>(
   };
 }
 
-export function applyPatch(root: Record<string, unknown>, patch: RouteStatePatch): void {
+function applyPatch(root: Record<string, unknown>, patch: RouteStatePatch): void {
   if (patch.path.length === 0) return;
   if (patch.path.some((segment) => FORBIDDEN_SEGMENTS.has(String(segment))))
     throw new Error(`patch path ${formatPath(patch.path)} contains a forbidden segment`);

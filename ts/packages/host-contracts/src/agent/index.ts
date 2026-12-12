@@ -8,19 +8,7 @@ export * from "./catalog-work.ts";
 export * from "./work-value.ts";
 export * from "./value.ts";
 
-export {
-  field,
-  codecOf,
-  spellingOf,
-  spellingCodec,
-  manyField,
-  manyCodec,
-  resolveMany,
-  decodePageField,
-  sortField,
-  keyedSetField,
-  orderedListField,
-} from "./route-field.ts";
+export { field, codecOf, manyField } from "./route-field.ts";
 
 export * from "./input-lane.ts";
 export * from "./recording-points.ts";
@@ -29,7 +17,6 @@ export * from "./route-types.ts";
 export { commandCatalogAxes } from "./command-axes.ts";
 export { threadListFields } from "./routes/shared.ts";
 export type { WorkJournalDoor, WorkJournalScope } from "./work-journal-door.ts";
-export { bare } from "./route-field.ts";
 export { workFeedFailureMessage } from "./work-journal-door.ts";
 export type { WorkFeedFailure } from "./work-journal-door.ts";
 export * from "./history.ts";

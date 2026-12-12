@@ -66,7 +66,7 @@ export type UrlPage<R extends RouteKey> = R extends RouteKey
   ? Closed<Pick<Fielded<R>, UrlKey<R> & keyof Fielded<R>>>
   : never;
 /** The fields a link carries: URL keys, drafts excepted. */
-export type LinkPage<R extends RouteKey> = R extends RouteKey
+type LinkPage<R extends RouteKey> = R extends RouteKey
   ? Closed<Partial<Pick<Fielded<R>, ShareKey<R> & keyof Fielded<R>>>>
   : never;
 
@@ -81,7 +81,7 @@ type LinkedPage<R extends RouteKey> = R extends RouteKey
 type Moved<P> = { ok: true; page: P; patch: Partial<P> } | { ok: false; error: string };
 
 /** Pea's lease of a mounted view: present on a route that declares `agent`. */
-export interface RouteLease<R extends RouteKey> {
+interface RouteLease {
   /** What the person sees, and the rule Pea follows when it sets a key. */
   readonly policy: string;
   /** Search words Pea finds the view by, beside its title. */
@@ -96,14 +96,9 @@ export interface RouteLease<R extends RouteKey> {
   readonly fields: z.ZodObject<Record<string, z.ZodType>>;
   /** The patch Pea sends: a nonempty subset of `fields`, each a value. */
   readonly patch: z.ZodType<Record<string, JsonValue>>;
-  /** Page → the lease page: every agent key's value. */
-  write(page: Partial<RoutePage<R>>): Record<string, JsonValue>;
 }
 
-export type RouteAddressProblem = { kind: "non-text"; field: string };
-
-export interface RouteAddress<R extends RouteKey> {
-  readonly route: R;
+interface RouteAddress<R extends RouteKey> {
   /** The link target; the web file route of the same path owns it. */
   readonly path: Routes[R]["path"];
   readonly title: string;
@@ -111,29 +106,19 @@ export interface RouteAddress<R extends RouteKey> {
   readonly schema: R extends RouteKey
     ? z.ZodObject<{ [K in keyof FieldsOf<R> & string]: SchemaOf<FieldsOf<R>[K]> }>
     : never;
-  /** Every field at its default: the bare Place. */
-  readonly defaults: RoutePage<R>;
-  /** The keys the address bar holds. */
-  readonly keys: readonly UrlKey<R>[];
   /** Search (router-parsed or raw strings) → the URL page, typed, and the root carry. */
   read(search: Record<string, unknown>): {
     page: UrlPage<R>;
     carry: Carry;
-    problems: readonly RouteAddressProblem[];
   };
   /** A Place's stored values → its typed page: each declared field its value, else its default. */
   pageOf(fields: Readonly<Record<string, unknown>>): RoutePage<R>;
-  /**
-   * Page → the address bar's search: each URL key the page names, a default as `undefined` so a
-   * merge drops it. Draft keys (`share: false`) included; this is the address, not a link.
-   */
-  write(page: Partial<RoutePage<R>>): Record<string, string | undefined>;
   /**
    * The one link builder: a shareable path with the given keys and carry, defaults and drafts
    * dropped. A key that is not a URL key is a type error, and a thrown one for an untyped caller;
    * nothing is read from the current location, so no draft or window key leaks.
    */
-  link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry, options?: { explicit?: boolean }): string;
+  link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry): string;
   /**
    * The one transition rule, the same for a person and for Pea: `patch` (the keys the mover named)
    * over `current`. A named key that breaks the route's `conflict` rule is refused; a key it did
@@ -143,10 +128,10 @@ export interface RouteAddress<R extends RouteKey> {
   transition<P extends Partial<RoutePage<R>>>(current: P, patch: Partial<P>): Moved<P>;
   /** A union of routes that mixes leasing and non-leasing ones may or may not hold a lease. */
   readonly agent: [R] extends [RouteViewRoute]
-    ? RouteLease<R>
+    ? RouteLease
     : [Extract<R, RouteViewRoute>] extends [never]
       ? undefined
-      : RouteLease<Extract<R, RouteViewRoute>> | undefined;
+      : RouteLease | undefined;
 }
 
 /* ── Field reads and writes ──────────────────────────────────────────────────── */
@@ -169,13 +154,12 @@ const textOf = (raw: unknown): string | undefined => {
 };
 
 /** One field from raw search or lease text; malformed or refused falls to the default. */
-const readField = (field: RouteField, raw: unknown, refuse: () => void = () => {}): unknown => {
+const readField = (field: RouteField, raw: unknown): unknown => {
   if (raw !== null && typeof raw === "object") {
     const typed = field.schema.safeParse(raw);
     if (typed.success) return typed.data;
   }
   const text = textOf(raw);
-  if (text === undefined && raw != null) refuse();
   const decoded = text === undefined ? undefined : field.codec.decode(text);
   // `INVALID` reads as absent (the default); a decoded `null` is a value the schema judges.
   const parsed = field.schema.safeParse(decoded === INVALID ? undefined : decoded);
@@ -201,7 +185,6 @@ function build(route: RouteKey) {
   const urlKeys = Object.keys(fields);
   const agentKeys = keysWhere(fields, (field) => !!field.agent);
   const initial = (key: string) => fields[key]!.schema.parse(undefined);
-  const defaults = Object.fromEntries(Object.keys(fields).map((key) => [key, initial(key)]));
 
   /** `page` with each key that breaks the `conflict` rule reset to its default. */
   const settle = (page: Page): Page => {
@@ -226,16 +209,8 @@ function build(route: RouteKey) {
   };
 
   const read = (search: Page) => {
-    const problems: RouteAddressProblem[] = [];
     const page = settle(
-      Object.fromEntries(
-        urlKeys.map((key) => [
-          key,
-          readField(fields[key]!, search[key], () =>
-            problems.push({ kind: "non-text", field: key }),
-          ),
-        ]),
-      ),
+      Object.fromEntries(urlKeys.map((key) => [key, readField(fields[key]!, search[key])])),
     );
     const carry: Carry = {};
     for (const key of carryKeys) {
@@ -244,12 +219,11 @@ function build(route: RouteKey) {
           ? documentKeyCodec.safeParse(search[key]).data
           : textOf(search[key])?.trim();
       if (value) carry[key] = value;
-      else if (search[key] != null) problems.push({ kind: "non-text", field: key });
     }
-    return { page, carry, problems };
+    return { page, carry };
   };
 
-  const link = (page: Page = {}, carry: Carry = {}, { explicit = false } = {}) => {
+  const link = (page: Page = {}, carry: Carry = {}) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(page)) {
       const field = fields[key];
@@ -261,8 +235,7 @@ function build(route: RouteKey) {
       }
       if (!field) throw Error(`${route} links carry no '${key}'`);
       if (field.share === false) continue;
-      const written =
-        explicit && value !== undefined ? field.codec.encode(value) : writeField(field, value);
+      const written = writeField(field, value);
       if (written !== undefined) params.set(key, written);
     }
     for (const key of carryKeys) if (carry[key]) params.set(key, carry[key]);
@@ -271,12 +244,9 @@ function build(route: RouteKey) {
   };
 
   return {
-    route,
     path: spec.path,
     title: spec.title,
     schema: z.object(Object.fromEntries(Object.entries(fields).map(([key, f]) => [key, f.schema]))),
-    defaults,
-    keys: urlKeys,
     read,
     pageOf: (values: Readonly<Record<string, unknown>>) =>
       Object.fromEntries(
@@ -284,12 +254,6 @@ function build(route: RouteKey) {
           const parsed = field.schema.safeParse(values[key]);
           return [key, parsed.success ? parsed.data : field.schema.parse(undefined)];
         }),
-      ),
-    write: (page: Page) =>
-      Object.fromEntries(
-        urlKeys
-          .filter((key) => key in page)
-          .map((key) => [key, writeField(fields[key]!, page[key])]),
       ),
     link,
     transition,
@@ -334,13 +298,6 @@ function lease(fields: Fields, agentKeys: string[], spec: NonNullable<RouteDecla
     keys: agentKeys,
     fields: sets,
     patch: named,
-    write: (page: Page) =>
-      Object.fromEntries(
-        agentKeys.flatMap((key) => {
-          const value = jsonValue.safeParse(page[key] ?? fields[key]!.schema.parse(undefined));
-          return value.success ? [[key, value.data]] : [];
-        }),
-      ),
   };
 }
 
@@ -366,7 +323,7 @@ type PlaceShape = Pick<Place, "document" | "work" | "fields">;
  * default (a Place leaves a default absent), and who owns it. Every route kind has one table of
  * these: a builtin's from its address row, a registered Pod's from its live admission.
  */
-export interface PlaceField {
+interface PlaceField {
   readonly schema: z.ZodType;
   readonly codec: Codec<unknown>;
   readonly initial: unknown;
@@ -383,7 +340,7 @@ export interface RegisteredPlace {
 }
 
 /** A declared field as its table holds it; a field naming no codec has its type's (`codecOf`). */
-export function placeField<T>(field: {
+function placeField<T>(field: {
   schema: z.ZodType;
   codec?: Codec<T> | undefined;
   initial?: unknown;
@@ -431,7 +388,7 @@ export const linkDocument = (search: URLSearchParams) =>
  * becomes a value. A `null` (a reset) stays `null`. `canonicalPlace` checks the values where they
  * are stored.
  */
-export function placeValues(
+function placeValues(
   route: string,
   texts: Iterable<readonly [string, string | null]>,
   registered?: RegisteredPlace,

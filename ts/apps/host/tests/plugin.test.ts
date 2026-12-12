@@ -10,6 +10,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import WebSocket from "ws";
@@ -18,6 +19,7 @@ import { claimsPeHttpPath, claimsPeWsPath, type T3PluginAuthResult } from "../sr
 import { createMockPluginServer, loadBundledPlugin, pluginBundlePath } from "./plugin-harness.ts";
 
 const execFileAsync = promisify(execFile);
+const pluginHostFixturePath = fileURLToPath(new URL("./fixtures/plugin-host.ts", import.meta.url));
 const mcpProtocolVersion = "2025-11-25";
 
 function probeWs(
@@ -599,6 +601,7 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
       import { readdirSync, readlinkSync } from "node:fs";
       import { pathToFileURL } from "node:url";
 
+      const { testPluginHost } = await import(pathToFileURL(process.env.TEST_PLUGIN_HOST_FIXTURE).href);
       const pluginUrl = pathToFileURL(process.env.TEST_PLUGIN_PATH).href;
       const tempRoot = process.env.PE_HOST_RUNTIME_ROOT;
       const mod = await import(pluginUrl);
@@ -608,19 +611,12 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
       const shutdownCbs = [];
       let shutdownRequested = 0;
 
-      await mod.default({
+      await mod.default(testPluginHost({
         registerHttpHandler: (h) => httpHandlers.push(h),
-        registerWsUpgrade: () => {},
-        authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
-        registerMcpServer: () => {},
-        resolveMcpSession: async () => undefined,
-        onRunLifecycle: () => {},
-        issueDesktopSession: async () => undefined,
         onListening: (cb) => listeningCbs.push(cb),
         onShutdown: (cb) => shutdownCbs.push(cb),
         requestShutdown: () => { shutdownRequested += 1; },
-        providerInstances: { read: async () => ({}), apply: async () => ({}) },
-      });
+      }));
 
       const server = createServer((req, res) => {
         for (const h of httpHandlers) if (h(req, res)) return;
@@ -665,6 +661,7 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
         env: {
           ...process.env,
           TEST_PLUGIN_PATH: pluginBundlePath,
+          TEST_PLUGIN_HOST_FIXTURE: pluginHostFixturePath,
           PE_HOST_RUNTIME_ROOT: tempRoot,
           PE_HOST_LANE: "dev",
           T3CODE_PLUGIN_ENTRY: pluginBundlePath,
@@ -699,6 +696,7 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
       import { join } from "node:path";
       import { pathToFileURL } from "node:url";
 
+      const { testPluginHost } = await import(pathToFileURL(process.env.TEST_PLUGIN_HOST_FIXTURE).href);
       const pluginUrl = pathToFileURL(process.env.TEST_PLUGIN_PATH).href;
       const tempRoot = process.env.PE_HOST_RUNTIME_ROOT;
       const serviceName = process.env.TEST_SERVICE_NAME;
@@ -706,19 +704,7 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
 
       let errorMessage = null;
       try {
-        await mod.default({
-          registerHttpHandler: () => {},
-          registerWsUpgrade: () => {},
-          authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
-          registerMcpServer: () => {},
-          resolveMcpSession: async () => undefined,
-          onRunLifecycle: () => {},
-          issueDesktopSession: async () => undefined,
-          onListening: () => {},
-          onShutdown: () => {},
-          requestShutdown: () => {},
-          providerInstances: { read: async () => ({}), apply: async () => ({}) },
-        });
+        await mod.default(testPluginHost());
       } catch (error) {
         errorMessage = error instanceof Error ? error.message : String(error);
       }
@@ -746,6 +732,7 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
         env: {
           ...process.env,
           TEST_PLUGIN_PATH: pluginBundlePath,
+          TEST_PLUGIN_HOST_FIXTURE: pluginHostFixturePath,
           TEST_SERVICE_NAME: hostOwnership.serviceName,
           PE_HOST_RUNTIME_ROOT: tempRoot,
           PE_HOST_LANE: "dev",

@@ -1,4 +1,3 @@
-import type { GraphJsonValue as JsonValue } from "../../host-contracts/src/agent/route-graph.ts";
 import {
   canonicalRouteInput,
   refusalText,
@@ -12,28 +11,22 @@ import {
 } from "@pe/host-contracts/agent";
 import type { InvocationOutcome, ActionStatus } from "@pe/host-contracts/agent";
 import { compareRevision } from "./basis.ts";
-export interface TimelineEntry {
-  kind: "invocation" | "receipt" | "checkpoint" | "feed";
+interface TimelineEntry {
+  kind: "receipt";
   at: string | number;
-  press?: string;
-  /** Stable declaration/command key, never display text. Retained before a receipt exists. */
-  verb?: string;
-  subject?: unknown;
   receiptId?: string;
   paths?: readonly RouteStatePatch["path"][];
   basis?: unknown;
   outcome?: InvocationOutcome;
 }
-export type TimelineBarrier = TimelineEntry & {
-  kind: "receipt";
+type TimelineBarrier = TimelineEntry & {
   paths: readonly RouteStatePatch["path"][];
 };
-export const receiptBarrier = (entry: TimelineEntry): TimelineBarrier | null => {
+const receiptBarrier = (entry: TimelineEntry): TimelineBarrier | null => {
   const receipt = (entry.basis as { receipt?: ActionStatus } | undefined)?.receipt;
   // Reading Work during a successful preview does not commit the edits it consumed.
   if (receipt?.state === "succeeded" && !receipt.effects.length) return null;
-  return entry.kind === "receipt" &&
-    entry.paths?.length &&
+  return entry.paths?.length &&
     // A write still running holds what it consumed; only a terminal outcome releases it.
     (!entry.outcome || ["running", "succeeded", "outcome-unknown"].includes(entry.outcome.state))
     ? (structuredClone(entry) as TimelineBarrier)
@@ -46,27 +39,12 @@ type Transition = {
   inverse: RouteStatePatch[];
   paths: RouteStatePatch["path"][];
 };
-/** Route-owned presentation only; never part of the host's patch or inverse authority. */
-export interface JournalDetail {
-  label: string;
-  meta?: unknown;
-  /** The host withheld trust in stored `meta`: it no longer decodes under the admitted schema. */
-  detail?: "unavailable";
-  /** Every path is kernel or route staging (`writeIntent`): History names it, Inputs omits it. */
-  internal?: true;
-}
-/** One accepted move on the journal, newest last: History lists undo and redo as entries too. */
-export interface JournalMove {
-  kind: "apply" | "undo" | "redo";
+type JournalMove = {
   press: string;
-  label: string;
-  internal?: true;
-  by: "human" | "pea";
   at: number;
-  revision: number;
-}
-type Namer = (patches: readonly RouteStatePatch[]) => JournalDetail;
-type Step = JournalDetail & {
+};
+type Step = {
+  label: string;
   id: string;
   press: string;
   /** Who authored the step: the person in this tab, or Pea through the shared Work door. */
@@ -81,7 +59,7 @@ type Step = JournalDetail & {
   superseded?: { revision: number; path: RouteStatePatch["path"]; message: string };
 };
 
-export type JournalResult =
+type JournalResult =
   | { ok: true; press: string; revision: number }
   | {
       ok: false;
@@ -89,19 +67,12 @@ export type JournalResult =
       message: string;
       barrier?: TimelineBarrier;
     };
-export type JournalWriter = (write: WorkWrite) => Promise<RouteStateWriteResult>;
+type JournalWriter = (write: WorkWrite) => Promise<RouteStateWriteResult>;
 
 const overlaps = (a: RouteStatePatch["path"], b: RouteStatePatch["path"]) =>
   a
     .slice(0, Math.min(a.length, b.length))
     .every((part, index) => String(part) === String(b[index]));
-/** Carry the host's presentation verdict; untrusted stored `meta` never reaches a step. */
-const presentation = (ack: WorkWriteAck): Pick<JournalDetail, "meta" | "detail"> =>
-  ack.detail === "unavailable"
-    ? { detail: "unavailable" }
-    : ack.meta === undefined
-      ? {}
-      : { meta: ack.meta };
 const footprint = (write: Pick<WorkWriteAck, "patches" | "inverse">) =>
   [...write.patches, ...write.inverse].map(({ path }) => path);
 
@@ -131,59 +102,24 @@ function project(doc: unknown, patches: RouteStatePatch[]): unknown {
   return doc;
 }
 
-/** In-memory history for exactly one Work. Call accept for local acks AND accepted host deltas. */
+/** In-memory history rebuilt from the host's accepted writes for one Work. */
 export function createWorkJournal(key: WorkKey) {
   const identity = workKey(key);
-  const intents = new Map<
-    string,
-    {
-      id: string;
-      owner: WorkKey;
-      input: WorkWrite;
-      label: string;
-      at: number;
-      status: "pending" | "refused";
-      reason?: string;
-    }
-  >();
   let revision: number | null = null;
-  let from = 0;
   let current: { revision: number; doc: unknown } | null = null;
   let undo: Step[] = [];
   let redo: Step[] = [];
-  /** The latest move and who made it: an undo or redo may be Pea's (`work.history`) or this person's. */
-  let last: { kind: "apply" | "undo" | "redo"; step: Step; by: "human" | "pea" } | null = null;
   let moves: JournalMove[] = [];
-  let namer: Namer = () => ({ label: "Edit Work" });
-  const unnamed = new Set<string>();
-  const move = (kind: JournalMove["kind"], step: Step, by: "human" | "pea", at: number) => {
-    last = { kind, step, by };
-    moves = [
-      ...moves,
-      {
-        kind,
-        press: step.press,
-        label: step.label,
-        ...(step.internal && { internal: true as const }),
-        by,
-        at,
-        revision: revision ?? 0,
-      },
-    ];
-  };
+  const move = (step: Step, at: number) => moves.push({ press: step.press, at });
   let pending: { direction: "undo" | "redo"; step: Step } | null = null;
   let sending: WorkWrite | null = null;
   let busy = false;
   let generation = 0;
-  // A stale write marks the Work as changed under the person: nothing replays across it until it clears.
-  let held = false;
 
   const clear = () => {
     undo = [];
     redo = [];
-    last = null;
     moves = [];
-    unnamed.clear();
     pending = null;
     generation++;
   };
@@ -228,13 +164,10 @@ export function createWorkJournal(key: WorkKey) {
       message: `${step.label} was changed elsewhere at r${at}`,
     };
   };
-  const applyAcknowledgement = (acknowledged: WorkWriteAck, detail?: JournalDetail): void => {
+  const accept = (acknowledged: WorkWriteAck): void => {
     if (workKey(acknowledged.key) !== identity) return;
-    for (const [id, intent] of intents)
-      if (intent.input.press && intent.input.press === acknowledged.press) intents.delete(id);
+    if (revision !== null && compareRevision(acknowledged.revision, revision) <= 0) return;
     const ack = structuredClone(acknowledged);
-    // Local callbacks and the host stream can deliver the same acknowledgement twice.
-    if (revision !== null && compareRevision(ack.revision, revision) <= 0) return;
     if (revision !== null && ack.base !== revision)
       for (const step of [...undo, ...redo]) supersede(step, ack.revision, []);
     revision = ack.revision;
@@ -257,7 +190,7 @@ export function createWorkJournal(key: WorkKey) {
         back.revision = ack.revision;
         if (--undone.cursor === 0) {
           redo.push(...undo.splice(undo.indexOf(undone), 1));
-          move("undo", undone, ack.by, ack.at);
+          move(undone, ack.at);
         }
         return;
       }
@@ -270,28 +203,16 @@ export function createWorkJournal(key: WorkKey) {
         ahead.revision = ack.revision;
         if (++redone.cursor === redone.transitions.length) {
           undo.push(...redo.splice(redo.indexOf(redone), 1));
-          move("redo", redone, ack.by, ack.at);
+          move(redone, ack.at);
         }
         return;
       }
     }
     const pea = ack.by === "pea" && ack.kind === "apply" && ack.undoable;
-    if (ack.kind === "apply" && ack.undoable) {
-      ack.press = pea
-        ? `pea:${ack.press ?? `r${ack.revision}`}`
-        : (ack.press ?? `r${ack.revision}`);
-      if (!detail && !ack.label) unnamed.add(ack.step ?? ack.press);
-      detail ??= ack.label
-        ? { label: ack.label, ...presentation(ack) }
-        : { ...namer(ack.patches), ...presentation(ack) };
-    }
-    if (
-      !detail ||
-      (!pea && ack.by !== "human") ||
-      ack.kind !== "apply" ||
-      !ack.press ||
-      !ack.undoable
-    ) {
+    const press = pea
+      ? `pea:${ack.press ?? `r${ack.revision}`}`
+      : (ack.press ?? `r${ack.revision}`);
+    if ((!pea && ack.by !== "human") || ack.kind !== "apply" || !ack.undoable || !press) {
       for (const step of [...undo, ...redo]) {
         const path = step.transitions
           .flatMap(({ paths }) => paths)
@@ -318,7 +239,7 @@ export function createWorkJournal(key: WorkKey) {
       inverse: ack.inverse,
       paths: footprint(ack),
     };
-    const prior = undo.find((step) => step.id === (ack.step ?? ack.press));
+    const prior = undo.find((step) => step.id === (ack.step ?? press));
     if (prior) {
       const index = undo.indexOf(prior);
       const intervening = undo.slice(index + 1);
@@ -343,38 +264,15 @@ export function createWorkJournal(key: WorkKey) {
       undo.push(prior);
     } else
       undo.push({
-        ...structuredClone(detail),
-        label: detail.label.trim() || namer(ack.patches).label,
-        id: ack.step ?? ack.press,
-        press: ack.press,
+        label: ack.label?.trim() || "Edit Work",
+        id: ack.step ?? press,
+        press,
         by: pea ? "pea" : "human",
         at: ack.at,
         transitions: [transition],
         cursor: 1,
       });
-    move("apply", undo.at(-1)!, pea ? "pea" : "human", ack.at);
-  };
-
-  // Receipts outlive the visible revision and undo branch.
-  const receipts = new Map<number, WorkWriteAck>();
-  const reconcile = (
-    ack: WorkWriteAck,
-    detail?: JournalDetail,
-  ): "recorded" | "duplicate" | "contradiction" | "wrong-work" => {
-    if (workKey(ack.key) !== identity) return "wrong-work";
-    const canonical = (write: WorkWriteAck) => {
-      const { replay: _replay, key: _key, ...rest } = write;
-      return canonicalRouteInput({ ...rest, key: identity });
-    };
-    const prior = receipts.get(ack.revision);
-    if (prior) return canonical(prior) === canonical(ack) ? "duplicate" : "contradiction";
-    receipts.set(ack.revision, structuredClone(ack));
-    // Late history is retained verbatim. Never replay it into a newer undo branch or Work.
-    applyAcknowledgement(ack, detail);
-    return "recorded";
-  };
-  const accept = (ack: WorkWriteAck, detail?: JournalDetail): void => {
-    reconcile(ack, detail);
+    move(undo.at(-1)!, ack.at);
   };
 
   const replay = async (
@@ -392,7 +290,6 @@ export function createWorkJournal(key: WorkKey) {
         code: "busy",
         message: `Finish the partial ${pending.direction} before ${direction}`,
       };
-    if (held) return { ok: false, code: "barrier", message: "Work changed; review and retry" };
     const source = direction === "undo" ? undo : redo;
     const step =
       pending?.step ?? (author ? source.findLast((entry) => entry.by === author) : source.at(-1));
@@ -416,7 +313,7 @@ export function createWorkJournal(key: WorkKey) {
           ? {
               ok: false,
               code: "barrier",
-              message: `Cannot ${direction} '${step.press}': barrier '${step.barrier.receiptId ?? step.barrier.verb ?? step.barrier.at}' changed its paths`,
+              message: `Cannot ${direction} '${step.press}': barrier '${step.barrier.receiptId ?? step.barrier.at}' changed its paths`,
               barrier: structuredClone(step.barrier),
             }
           : null;
@@ -466,7 +363,6 @@ export function createWorkJournal(key: WorkKey) {
     pending = { direction, step };
     const started = generation;
     let acceptedAt = Date.now();
-    let acceptedBy: "human" | "pea" = "human";
     try {
       while (direction === "undo" ? step.cursor > 0 : step.cursor < step.transitions.length) {
         const barrier = blocked();
@@ -504,7 +400,6 @@ export function createWorkJournal(key: WorkKey) {
           };
         }
         acceptedAt = result.write.at;
-        acceptedBy = result.write.by === "pea" ? "pea" : "human";
         accept(result.write);
         if (Object.hasOwn(result, "doc") && (!current || result.write.revision >= current.revision))
           current = { revision: result.write.revision, doc: structuredClone(result.doc) };
@@ -528,7 +423,7 @@ export function createWorkJournal(key: WorkKey) {
       source.splice(index, 1);
       (direction === "undo" ? redo : undo).push(step);
       pending = null;
-      move(direction, step, acceptedBy, acceptedAt);
+      move(step, acceptedAt);
       return { ok: true, press: step.press, revision };
     } catch (cause) {
       return {
@@ -545,75 +440,7 @@ export function createWorkJournal(key: WorkKey) {
   };
 
   return {
-    key: structuredClone(key),
-    retainIntent(input: WorkWrite, label: string) {
-      if (intents.size >= 32)
-        throw Error("Discard a retained edit in History before editing again (32 retained edits)");
-      const id = crypto.randomUUID();
-      intents.set(
-        id,
-        structuredClone({
-          id,
-          owner: key,
-          input,
-          label,
-          at: Date.now(),
-          status: "pending" as const,
-        }),
-      );
-      return id;
-    },
-    refuseIntent(id: string, reason: string) {
-      const intent = intents.get(id);
-      if (intent) {
-        intent.status = "refused";
-        intent.reason = reason;
-      }
-    },
-    discardIntent(id: string) {
-      intents.delete(id);
-    },
     accept,
-    reconcile,
-    /** Rebuild only the journal view from the host's canonical acquisition. Never publish Work. */
-    restoreView(
-      snapshot: { revision: number; doc: unknown },
-      history: Extract<
-        import("../../host-contracts/src/agent/work-journal-door.ts").WorkFeedState,
-        { kind: "ready" }
-      >["history"],
-    ) {
-      if (revision !== null && compareRevision(snapshot.revision, revision) < 0) return;
-      clear();
-      sending = null;
-      revision = null;
-      from = history.from;
-      for (const ack of history.acks) {
-        receipts.set(ack.revision, structuredClone(ack));
-        applyAcknowledgement(ack);
-      }
-      revision = snapshot.revision;
-      current = structuredClone(snapshot);
-    },
-    /** Projection only; the host decoded every meta at its door. Callers copy before exposing. */
-    entries: () =>
-      [
-        ...undo.map((step) => ({ step, state: "applied" as const })),
-        ...redo.map((step) => ({ step, state: "undone" as const })),
-      ].map(({ step, state }) => ({
-        id: step.id,
-        press: step.press,
-        label: step.label,
-        ...(step.internal && { internal: true as const }),
-        by: step.by,
-        at: step.at,
-        state,
-        ...(step.detail === "unavailable"
-          ? { detail: "unavailable" as const }
-          : step.meta === undefined
-            ? { detail: "none" as const }
-            : { detail: "available" as const, meta: step.meta as JsonValue }),
-      })),
     /** A read proves values only at its own revision; a newer acknowledgement invalidates it. */
     observe(snapshot: { revision: number; doc: unknown }) {
       // A delayed Reading cannot erase already accepted history. A revision is not a lifetime id.
@@ -621,38 +448,7 @@ export function createWorkJournal(key: WorkKey) {
       if (!current || compareRevision(snapshot.revision, current.revision) >= 0)
         current = structuredClone(snapshot);
     },
-    /** Attach cloneable presentation to an accepted press, including a late Reading result. */
-    describe(press: string, detail: Partial<JournalDetail>) {
-      const step = [...undo, ...redo].find((entry) => entry.press === press);
-      if (!step) return;
-      unnamed.delete(step.id);
-      Object.assign(
-        step,
-        structuredClone({ ...detail, label: detail.label?.trim() || step.label }),
-      );
-      for (const entry of moves)
-        if (entry.press === press) {
-          entry.label = step.label;
-          if (step.internal) entry.internal = true;
-        }
-    },
-    /** The mounted route's Work names, for steps that arrive without local detail. */
-    name(next: Namer) {
-      namer = next;
-      for (const step of [...undo, ...redo]) {
-        const detail = namer(step.transitions.flatMap((transition) => transition.forward));
-        if (unnamed.has(step.id)) {
-          Object.assign(step, detail);
-          for (const entry of moves) if (entry.press === step.press) Object.assign(entry, detail);
-        }
-      }
-    },
-    /** Subscribe this to the route timeline before dispatching commands; retain barriers after its log is trimmed. */
     record,
-    /** The mount's conflict flag: while held, undo and redo refuse with a barrier. */
-    hold(on: boolean) {
-      held = on;
-    },
     undo: (write: JournalWriter, press?: string, author?: Step["by"]) =>
       replay("undo", write, press, author),
     redo: (write: JournalWriter, press?: string, author?: Step["by"]) =>
@@ -696,17 +492,7 @@ export function createWorkJournal(key: WorkKey) {
             };
         }
       }
-      return structuredClone({
-        intents: [...intents.values()],
-        revision,
-        from,
-        undo,
-        redo,
-        busy,
-        last,
-        moves,
-        receipts: [...receipts.values()].sort((a, b) => a.revision - b.revision),
-      });
+      return structuredClone({ undo, redo, moves });
     },
   };
 }

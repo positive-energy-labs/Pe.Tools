@@ -30,31 +30,8 @@ export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {
   codec: Codec<z.output<S>>;
 }
 
-/** Presence survives decoding: an explicit empty/default value must override Place memory. */
-export function decodePageField(
-  field: Pick<RouteField, "schema" | "codec">,
-  search: Record<string, unknown>,
-  id: string,
-) {
-  const present = Object.hasOwn(search, id) && search[id] !== undefined;
-  const raw = search[id];
-  let decoded = field.schema.safeParse(raw);
-  if (!decoded.success && ["string", "number", "boolean"].includes(typeof raw)) {
-    try {
-      decoded = field.schema.safeParse(field.codec.decode(String(raw)));
-    } catch (error) {
-      console.warn(
-        "ts/packages/host-contracts/src/agent/route-field.ts: fallback after failure",
-        error,
-      );
-      // The original failed schema result is the refusal, never an empty selection.
-    }
-  }
-  return { present, decoded };
-}
-
 const WRAPPERS = new Set(["default", "optional", "nullable", "readonly", "catch", "prefault"]);
-export const bare = (schema: z.ZodType): z.ZodType =>
+const bare = (schema: z.ZodType): z.ZodType =>
   WRAPPERS.has(schema.def.type)
     ? bare((schema.def as unknown as { innerType: z.ZodType }).innerType)
     : schema;
@@ -65,7 +42,7 @@ export const textCodec: Codec<string> = { encode: (value) => value, decode: (tex
  * text for a string or an enum, digits for a number, `true`/`false` for a boolean, and JSON for
  * anything structured. A Place stores the value itself (`places.ts`), never this text.
  */
-export type LinkSpelling = "text" | "number" | "boolean" | "json";
+type LinkSpelling = "text" | "number" | "boolean" | "json";
 const SPELLINGS = {
   text: textCodec,
   number: {
@@ -80,7 +57,7 @@ const SPELLINGS = {
 };
 
 /** The spelling a value of `schema` has in a link: its type's. */
-export function spellingOf(schema: z.ZodType): LinkSpelling {
+function spellingOf(schema: z.ZodType): LinkSpelling {
   const inner = bare(schema);
   const type = inner.def.type;
   if (type === "string" || type === "enum") return "text";
@@ -90,10 +67,7 @@ export function spellingOf(schema: z.ZodType): LinkSpelling {
 }
 
 /** The codec that writes `spelling`, checking JSON against `schema`. */
-export function spellingCodec<S extends z.ZodType>(
-  spelling: LinkSpelling,
-  schema: S,
-): Codec<z.output<S>> {
+function spellingCodec<S extends z.ZodType>(spelling: LinkSpelling, schema: S): Codec<z.output<S>> {
   return (spelling === "json" ? jsonCodec(schema) : SPELLINGS[spelling]) as Codec<z.output<S>>;
 }
 
@@ -102,7 +76,7 @@ export const codecOf = <S extends z.ZodType>(schema: S) =>
   spellingCodec(spellingOf(schema), schema);
 
 /** Top-level collection values require a collection constructor. Objects may contain arrays. */
-export type ScalarSchema<S extends z.ZodType> =
+type ScalarSchema<S extends z.ZodType> =
   Extract<z.output<S>, readonly unknown[]> extends never ? S : never;
 type Primitive = string | number | boolean | bigint | symbol | null | undefined;
 
@@ -167,8 +141,8 @@ export const keysWhere = (fields: Fields, keep: (field: RouteField) => boolean) 
 export const setKeys = (fields: Fields) => keysWhere(fields, (field) => field.agent === "set");
 
 /** Exact set spelling, including ids containing commas. `all` resolves against the current roster. */
-export type Many = string[] | "all";
-export const manyCodec: Codec<Many> = {
+type Many = string[] | "all";
+const manyCodec: Codec<Many> = {
   encode: (value) =>
     value === "all"
       ? "all"
@@ -188,8 +162,8 @@ export const manyCodec: Codec<Many> = {
     }
   },
 };
-export const stableKeyKinds = ["UniqueId", "system-name", "name"] as const;
-export type StableKeyKind = (typeof stableKeyKinds)[number];
+const stableKeyKinds = ["UniqueId", "system-name", "name"] as const;
+type StableKeyKind = (typeof stableKeyKinds)[number];
 export function manyField<
   const A extends Access & {
     cap?: number;
@@ -236,44 +210,3 @@ const jsonCodec = <S extends z.ZodType>(schema: S): Codec<z.output<S>> => ({
     }
   },
 });
-export const resolveMany = (value: Many, roster: readonly string[]) =>
-  value === "all" ? [...roster] : [...new Set(value)];
-
-/** Ordered column priorities; order and direction survive URL and agent projections. */
-export function sortField<const A extends Access>(access: A) {
-  const schema = z
-    .object({
-      columns: z
-        .array(
-          z
-            .object({
-              key: z.string().min(1).max(512),
-              dir: z.enum(["asc", "desc"]),
-            })
-            .strict(),
-        )
-        .max(8),
-    })
-    .strict()
-    .default({ columns: [] });
-  return { ...access, schema, codec: jsonCodec(schema) };
-}
-/** A set of column keys: presence means hidden, with no ordered-list semantics. */
-export function keyedSetField<const A extends Access>(access: A) {
-  const schema = z.record(z.string().min(1).max(512), z.literal(true)).default({});
-  return { ...access, schema, codec: jsonCodec(schema) };
-}
-
-/** Ordered non-subject Page data, e.g. /captures' open-picture list. Unlike Many,
- * it preserves duplicates and has no `all`. The wrapper keeps bare arrays refused.
- * /captures keeps its current ids/all behavior until U9 rules on its migration. */
-export function orderedListField<S extends z.ZodType, const A extends Access>(
-  itemSchema: S,
-  access: A & { cap: number },
-) {
-  const { cap, ...projection } = access;
-  if (!Number.isSafeInteger(cap) || cap < 0)
-    throw Error("Ordered list cap must be a nonnegative integer");
-  const schema = z.strictObject({ items: z.array(itemSchema).max(cap) }).default({ items: [] });
-  return { ...projection, schema, codec: jsonCodec(schema) };
-}
