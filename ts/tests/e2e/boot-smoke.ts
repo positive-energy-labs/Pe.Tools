@@ -115,12 +115,14 @@ try {
             const state = await page.evaluate(() => ({
               ready: document.readyState,
               pathname: location.pathname,
+              hasPlace: new URLSearchParams(location.search).has("place"),
               hasSettingsSelect: !!document.querySelector('select[aria-label="Setting owner"]'),
               alert: document.querySelector('[role="alert"]')?.textContent ?? null,
             }));
             if (state.alert) throw new Error(`/settings showed alert: ${state.alert}`);
             return state.ready === "complete" &&
               state.pathname === "/settings" &&
+              state.hasPlace &&
               state.hasSettingsSelect
               ? state
               : undefined;
@@ -128,6 +130,9 @@ try {
           "settled /settings route",
           60_000,
         );
+        // Let the one-shot post-Place read burst (shell, thread-work, work.timeline) settle
+        // after PUT /pe/places updates `?place=` before measuring the 2s steady-state idle window.
+        await new Promise((resolve) => setTimeout(resolve, 300));
         const pathOf = (raw: string) => {
           try {
             return new URL(raw).pathname;
