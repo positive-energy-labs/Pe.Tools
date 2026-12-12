@@ -1,2 +1,8 @@
-// Owned by Wave 3 slice `w2-cache-and-history`.
-export {};
+export {
+  HISTORY_READ_ONLY_HEADER,
+  MAX_KEEP_QUEUE,
+  assertNotHistoryReadOnly,
+  checkpointHistoryLayer,
+  makeCheckpointHistory,
+} from "./checkpoint-history.ts";
+export { historyKv, historySubject } from "./schema.ts";
