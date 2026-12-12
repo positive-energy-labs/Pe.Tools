@@ -174,6 +174,14 @@ function promoteLateFrame(
   return frame;
 }
 
+export const isUnknownRequestFrame = (
+  frame: Pick<OpWireFrame, "verdict" | "code" | "requestId">,
+  requestId: string,
+): boolean =>
+  frame.requestId === requestId &&
+  frame.verdict === "refused" &&
+  frame.code === BridgeWireCodes.UnknownRequest;
+
 export interface ClassifiedWireReply {
   readonly outcome: AttemptOutcome;
   readonly ranOn: DocumentActTarget | null;
@@ -181,6 +189,8 @@ export interface ClassifiedWireReply {
   readonly requiresEvidence: boolean;
   /** True when the wire reply is matched and its raw bytes are worth storing in BlobStore. */
   readonly storeEvidence: boolean;
+  /** True when Revit says the attempt is still unsettled (`started`/`running`/`abandoned`/post-dispatch `timed-out`) and the per-session serial slot must stay held. */
+  readonly awaitsSettlement: boolean;
 }
 
 export function classifyWireReply(
@@ -208,6 +218,7 @@ export function classifyWireReply(
       ranOn: null,
       requiresEvidence: false,
       storeEvidence: true,
+      awaitsSettlement: false,
     };
   }
 
@@ -225,6 +236,7 @@ export function classifyWireReply(
       ranOn: null,
       requiresEvidence: false,
       storeEvidence: true,
+      awaitsSettlement: false,
     };
   }
 
@@ -242,6 +254,7 @@ export function classifyWireReply(
       ranOn: null,
       requiresEvidence: false,
       storeEvidence: false,
+      awaitsSettlement: false,
     };
   }
 
@@ -261,6 +274,7 @@ export function classifyWireReply(
       ranOn: parsedRanOn ?? null,
       requiresEvidence: false,
       storeEvidence: false,
+      awaitsSettlement: awaitsSettlement(effective),
     };
   }
 
@@ -277,6 +291,7 @@ export function classifyWireReply(
       ranOn: null,
       requiresEvidence: false,
       storeEvidence: true,
+      awaitsSettlement: false,
     };
   }
 
@@ -289,6 +304,7 @@ export function classifyWireReply(
       ranOn: parsedRanOn ?? expected.fallbackTarget,
       requiresEvidence: true,
       storeEvidence: true,
+      awaitsSettlement: false,
     };
   }
 
@@ -298,6 +314,7 @@ export function classifyWireReply(
       ranOn: parsedRanOn ?? null,
       requiresEvidence: true,
       storeEvidence: true,
+      awaitsSettlement: false,
     };
   }
 
@@ -311,5 +328,6 @@ export function classifyWireReply(
     ranOn: parsedRanOn ?? null,
     requiresEvidence: true,
     storeEvidence: true,
+    awaitsSettlement: false,
   };
 }

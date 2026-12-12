@@ -14,6 +14,11 @@ export {
 export { RevitFleetLimits, revitFleetLayer, type RevitFleetLimitsConfig } from "./revit-fleet.ts";
 export { revitReadLayer } from "./revit-read.ts";
 export {
+  makeContributedSteps,
+  type ContributedStepDispatchInput,
+  type ContributedStepsClient,
+} from "./contributed-steps.ts";
+export {
   makeRevitOps,
   type RevitOpKey,
   type RevitOpRequest,

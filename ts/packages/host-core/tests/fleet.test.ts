@@ -10,19 +10,27 @@ import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
   fleetLayer,
+  makeContributedSteps,
   makeRevitOps,
   RevitFleet,
   RevitFleetLimits,
   RevitRead,
+  type ContributedStepDispatchInput,
+  type ContributedStepsClient,
   type FleetEvent,
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
 import {
   BlobStore,
+  HostContributions,
   RequestIdentity,
   RevitTransport,
   sha256Hex,
+  TransportLost,
+  type AttemptOutcome,
+  type RevitRoster,
   type RevitSessionRef,
+  type StepContribution,
 } from "../src/index.ts";
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
@@ -85,10 +93,8 @@ const bootFleet = (serviceName: string, limits?: Partial<RevitFleetLimitsConfig>
       ? Layer.mergeAll(
           mem.layer,
           Layer.succeed(RevitFleetLimits, {
-            maxQueuePerSession: limits.maxQueuePerSession ?? 64,
-            maxSettledCache: limits.maxSettledCache ?? 512,
-            reconnectDelay: limits.reconnectDelay ?? "500 millis",
-            eventBuffer: limits.eventBuffer ?? 256,
+            ...RevitFleetLimits.defaultValue(),
+            ...limits,
           }),
         )
       : mem.layer;
@@ -306,9 +312,9 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(notSent.evidence).toBeNull();
         expect(controls.revit.executionCount("s1", "fail-notsent")).toBe(0);
 
-        // 3c. Transport drop AFTER admission -> honest unknown (never retried), then opState recovers + persists evidence.
+        // 3c. Transport drop AFTER admission -> automatic GET /op/:id recovery (never re-posts POST /op/run) + persists evidence.
         controls.revit.failNextExchange("s1", "uncertain", { admitBeforeFail: true });
-        const lost = yield* fleet.dispatch({
+        const autoRecovered = yield* fleet.dispatch({
           requestId: "recover-1",
           intentSha: sha256Hex("recover-1"),
           sessionId: "s1",
@@ -316,22 +322,25 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           body: {},
           target: null,
         });
-        expect(lost.outcome.kind).toBe("unknown");
-        if (lost.outcome.kind === "unknown") expect(lost.outcome.dispatched).toBe(true);
-        expect(lost.evidence).toBeNull();
-        expect(controls.revit.executionCount("s1", "recover-1")).toBe(1);
-
-        const recovered = yield* fleet.opState("s1", "recover-1");
-        expect(recovered.outcome).toEqual({
+        expect(autoRecovered.outcome).toEqual({
           kind: "succeeded",
           result: { echoedKey: "ducts.apply", recovered: true },
         });
-        expect(recovered.evidence).not.toBeNull();
-        const blobBytes = yield* blobs.get(recovered.evidence!.sha256);
+        expect(controls.revit.executionCount("s1", "recover-1")).toBe(1);
+        expect(autoRecovered.evidence).not.toBeNull();
+        const blobBytes = yield* blobs.get(autoRecovered.evidence!.sha256);
         expect(Option.isSome(blobBytes)).toBe(true);
         if (Option.isSome(blobBytes)) {
-          expect(sha256Hex(blobBytes.value)).toBe(recovered.evidence!.sha256);
+          expect(sha256Hex(blobBytes.value)).toBe(autoRecovered.evidence!.sha256);
         }
+
+        // Direct opState on an already-recovered request also returns verified wire evidence.
+        const directRecovered = yield* fleet.opState("s1", "recover-1");
+        expect(directRecovered.outcome).toEqual({
+          kind: "succeeded",
+          result: { echoedKey: "ducts.apply", recovered: true },
+        });
+        expect(directRecovered.evidence).not.toBeNull();
 
         // 3d. opState on an unknown requestId returns refused (404 op.unknown-request).
         const unknownId = yield* fleet.opState("s1", "never-existed");
@@ -807,31 +816,38 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(preCancelled.evidence).toBeNull();
         expect(controls.revit.executionCount("s1", "pre-cancelled-id")).toBe(0);
 
-        // 8b. Re-dispatch after `unknown` MUST NOT re-send the body (`opState` is the sole recovery read).
-        controls.revit.failNextExchange("s1", "uncertain", { admitBeforeFail: true });
+        // 8b. Re-dispatch after `unknown` (when bounded settlement cannot reach GET /op/:id)
+        // MUST NOT re-send the body (`opState` is the sole recovery read).
+        const {
+          controls: unkControls,
+          fleet: unkFleet,
+          blobs: unkBlobs,
+        } = yield* bootFleet("fleet-p031-unk", { maxSettlementPolls: 0 });
+        yield* unkControls.revit.addSession(makeSession("s-unk", 803));
+        unkControls.revit.failNextExchange("s-unk", "uncertain", { admitBeforeFail: true });
         const unknownAttempt = {
           requestId: "unk-no-resend",
           intentSha: sha256Hex("unk-no-resend"),
-          sessionId: "s1",
+          sessionId: "s-unk",
           key: "ducts.apply",
           body: { once: true },
           target: null,
         } as const;
-        const firstUnknown = yield* fleet.dispatch(unknownAttempt);
+        const firstUnknown = yield* unkFleet.dispatch(unknownAttempt);
         expect(firstUnknown.outcome.kind).toBe("unknown");
-        expect(controls.revit.executionCount("s1", "unk-no-resend")).toBe(1);
+        expect(unkControls.revit.executionCount("s-unk", "unk-no-resend")).toBe(1);
 
-        const secondUnknown = yield* fleet.dispatch(unknownAttempt);
+        const secondUnknown = yield* unkFleet.dispatch(unknownAttempt);
         expect(secondUnknown.outcome.kind).toBe("unknown");
-        expect(controls.revit.executionCount("s1", "unk-no-resend")).toBe(1);
+        expect(unkControls.revit.executionCount("s-unk", "unk-no-resend")).toBe(1);
 
-        const recovered = yield* fleet.opState("s1", "unk-no-resend");
+        const recovered = yield* unkFleet.opState("s-unk", "unk-no-resend");
         expect(recovered.outcome).toEqual({
           kind: "succeeded",
           result: { echoedKey: "ducts.apply", recovered: true },
         });
         expect(recovered.evidence).not.toBeNull();
-        expect(Option.isSome(yield* blobs.get(recovered.evidence!.sha256))).toBe(true);
+        expect(Option.isSome(yield* unkBlobs.get(recovered.evidence!.sha256))).toBe(true);
 
         // 8c. Cancelled queued jobs immediately free queue depth slots AND block later re-dispatch.
         const hold = yield* controls.revit.holdOp("slot-run");
@@ -915,12 +931,14 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(q4Res.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.q4" } });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
-        // 8d. In-flight cancel getting `op.unknown-request` retries once POST /op/run lands.
+        // 8d. In-flight cancel getting `op.unknown-request` retries once POST /op/run lands (`started`),
+        // and Rule 1 holds the slot until GET /op/:id confirms terminal `cancelled`.
         const encoder = new TextEncoder();
         const mem2 = createInMemoryTestLayer({ serviceName: "fleet-cancel-race" });
         const runArrived = yield* Deferred.make<void>();
         const firstCancel404 = yield* Deferred.make<void>();
         let cancelPostCount = 0;
+        let raceCancelledOnRevit = false;
         const racingTransportLayer = Layer.effect(
           RevitTransport,
           Effect.gen(function* () {
@@ -934,7 +952,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                     const parsed = JSON.parse(request.body ?? "{}") as { requestId?: string };
                     if (parsed.requestId === "race-core-1") {
                       yield* Deferred.succeed(runArrived, undefined);
-                      // Hold before forwarding to FakeRevitTransport until first cancel sees 404.
+                      // Hold before answering until first cancel sees 404 op.unknown-request.
                       yield* Deferred.await(firstCancel404);
                       return {
                         status: 200,
@@ -963,6 +981,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                         ),
                       };
                     }
+                    raceCancelledOnRevit = true;
                     return {
                       status: 200,
                       body: encoder.encode(
@@ -970,6 +989,18 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                           requestId: "race-core-1",
                           key: "op.race",
                           verdict: "cancelled",
+                        }),
+                      ),
+                    };
+                  }
+                  if (request.method === "GET" && request.path === "/op/race-core-1") {
+                    return {
+                      status: 200,
+                      body: encoder.encode(
+                        JSON.stringify({
+                          requestId: "race-core-1",
+                          key: "op.race",
+                          verdict: raceCancelledOnRevit ? "cancelled" : "running",
                         }),
                       ),
                     };
@@ -998,11 +1029,893 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Deferred.await(runArrived);
 
-        // Cancel gets 404 on first POST, waits for wireFinished, and retries POST /op/race-core-1/cancel.
+        // Cancel gets 404 on first POST, wakes as soon as POST /op/run returns `started`, and retries.
         yield* raceFleet.cancel("race-core-1");
         expect(cancelPostCount).toBe(2);
+        // Advance TestClock for Rule 1's GET /op/race-core-1 settlement poll -> confirms cancelled!
+        yield* TestClock.adjust("250 millis");
         const raceOpResult = yield* Fiber.join(raceOpFiber);
-        expect(raceOpResult.outcome.kind).toBe("unknown");
+        expect(raceOpResult.outcome).toEqual({ kind: "cancelled" });
+        expect(raceOpResult.evidence).not.toBeNull();
+        expect(
+          Option.isSome(yield* Context.get(raceCtx, BlobStore).get(raceOpResult.evidence!.sha256)),
+        ).toBe(true);
+        expect(Option.isSome(yield* blobs.stat(sha256Hex("unused-sanity-check")))).toBe(false);
+      }),
+  );
+
+  effectTest(
+    "9. P-030 Rule 1: holds per-session serial slot across running/unsettled replies until GET /op/:id settles (or bounded settlement ends)",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-p030-rule1" });
+        const attempt1Posted = yield* Deferred.make<void>();
+        const attempt1PolledOnce = yield* Deferred.make<void>();
+        const postOrder: string[] = [];
+        let attempt1Terminal = false;
+        let attempt1GetCount = 0;
+        let attempt2PostCount = 0;
+
+        const unsettledTransport = Layer.effect(
+          RevitTransport,
+          Effect.gen(function* () {
+            const base = yield* RevitTransport;
+            return RevitTransport.of({
+              roster: base.roster,
+              events: base.events,
+              exchange: (sessionId, request) =>
+                Effect.gen(function* () {
+                  if (request.method === "POST" && request.path === "/op/run") {
+                    const parsed = JSON.parse(request.body ?? "{}") as {
+                      requestId: string;
+                      key: string;
+                    };
+                    postOrder.push(parsed.requestId);
+                    if (parsed.requestId === "r1-attempt-1") {
+                      yield* Deferred.succeed(attempt1Posted, undefined);
+                      return {
+                        status: 200,
+                        body: encoder.encode(
+                          JSON.stringify({
+                            requestId: "r1-attempt-1",
+                            key: parsed.key,
+                            verdict: "running",
+                          }),
+                        ),
+                      };
+                    }
+                    if (parsed.requestId === "r1-attempt-2") {
+                      attempt2PostCount++;
+                      return {
+                        status: 200,
+                        body: encoder.encode(
+                          JSON.stringify({
+                            requestId: "r1-attempt-2",
+                            key: parsed.key,
+                            verdict: "ok",
+                            result: { second: true },
+                          }),
+                        ),
+                      };
+                    }
+                    if (parsed.requestId === "r1-bounded") {
+                      return {
+                        status: 200,
+                        body: encoder.encode(
+                          JSON.stringify({
+                            requestId: "r1-bounded",
+                            key: parsed.key,
+                            verdict: "running",
+                          }),
+                        ),
+                      };
+                    }
+                  }
+                  if (request.method === "GET" && request.path === "/op/r1-attempt-1") {
+                    attempt1GetCount++;
+                    yield* Deferred.succeed(attempt1PolledOnce, undefined);
+                    return {
+                      status: 200,
+                      body: encoder.encode(
+                        JSON.stringify(
+                          attempt1Terminal
+                            ? {
+                                requestId: "r1-attempt-1",
+                                key: "work.apply",
+                                verdict: "ok",
+                                result: { settled: true, polls: attempt1GetCount },
+                              }
+                            : {
+                                requestId: "r1-attempt-1",
+                                key: "work.apply",
+                                verdict: "running",
+                              },
+                        ),
+                      ),
+                    };
+                  }
+                  if (request.method === "GET" && request.path === "/op/r1-bounded") {
+                    return {
+                      status: 200,
+                      body: encoder.encode(
+                        JSON.stringify({
+                          requestId: "r1-bounded",
+                          key: "work.slow",
+                          verdict: "running",
+                        }),
+                      ),
+                    };
+                  }
+                  return yield* base.exchange(sessionId, request);
+                }),
+            });
+          }),
+        ).pipe(Layer.provide(mem.layer));
+
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                mem.layer,
+                unsettledTransport,
+                Layer.succeed(RevitFleetLimits, {
+                  ...RevitFleetLimits.defaultValue(),
+                  pollDelay: "250 millis",
+                  maxSettlementPolls: 2,
+                }),
+              ),
+            ),
+          ),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        const blobs = Context.get(ctx, BlobStore);
+        yield* mem.controls.revit.addSession(makeSession("s1", 901));
+
+        // 9a. Attempt 1 receives `verdict: "running"` on POST /op/run; Attempt 2 queues behind it.
+        const finishOrder: string[] = [];
+        const f1 = yield* Effect.forkChild(
+          fleet
+            .dispatch({
+              requestId: "r1-attempt-1",
+              intentSha: sha256Hex("r1-attempt-1"),
+              sessionId: "s1",
+              key: "work.apply",
+              body: {},
+              target: null,
+            })
+            .pipe(Effect.tap(() => Effect.sync(() => finishOrder.push("r1-attempt-1")))),
+        );
+        yield* Deferred.await(attempt1Posted);
+
+        const f2 = yield* Effect.forkChild(
+          fleet
+            .dispatch({
+              requestId: "r1-attempt-2",
+              intentSha: sha256Hex("r1-attempt-2"),
+              sessionId: "s1",
+              key: "work.apply",
+              body: {},
+              target: null,
+            })
+            .pipe(Effect.tap(() => Effect.sync(() => finishOrder.push("r1-attempt-2")))),
+        );
+        yield* Effect.yieldNow;
+
+        // First poll still returns `running` -> Attempt 2 MUST NOT enter POST /op/run!
+        yield* TestClock.adjust("250 millis");
+        yield* Deferred.await(attempt1PolledOnce);
+        expect(attempt1GetCount).toBe(1);
+        expect(attempt2PostCount).toBe(0);
+        expect(postOrder).toEqual(["r1-attempt-1"]);
+
+        // Now Attempt 1 finishes on Revit -> next poll settles Attempt 1, THEN Attempt 2 runs!
+        attempt1Terminal = true;
+        yield* TestClock.adjust("250 millis");
+        const [res1, res2] = yield* Effect.all([Fiber.join(f1), Fiber.join(f2)]);
+        expect(res1.outcome).toEqual({
+          kind: "succeeded",
+          result: { settled: true, polls: 2 },
+        });
+        expect(res1.evidence).not.toBeNull();
+        expect(Option.isSome(yield* blobs.get(res1.evidence!.sha256))).toBe(true);
+        expect(res2.outcome).toEqual({ kind: "succeeded", result: { second: true } });
+        expect(attempt2PostCount).toBe(1);
+        expect(postOrder).toEqual(["r1-attempt-1", "r1-attempt-2"]);
+        expect(finishOrder).toEqual(["r1-attempt-1", "r1-attempt-2"]);
+
+        // 9b. Bounded settlement: if Revit stays `running` past `maxSettlementPolls`,
+        // slot stays held across the polls then settles honestly as `unknown(dispatched: true)`.
+        const boundedFiber = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "r1-bounded",
+            intentSha: sha256Hex("r1-bounded"),
+            sessionId: "s1",
+            key: "work.slow",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* TestClock.adjust("250 millis");
+        yield* TestClock.adjust("250 millis");
+        const boundedRes = yield* Fiber.join(boundedFiber);
+        expect(boundedRes.outcome.kind).toBe("unknown");
+        if (boundedRes.outcome.kind === "unknown") {
+          expect(boundedRes.outcome.dispatched).toBe(true);
+        }
+      }),
+  );
+
+  effectTest(
+    "10. P-030 Rule 2: re-posts ONCE on op.unknown-request iff bridge session incarnation is unchanged, else honest unknown",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+
+        // Helper harness that exposes controllable roster head & per-request exchange behavior.
+        const makeRule2Harness = (
+          name: string,
+          initialSession: RevitSessionRef,
+          onExchange: (
+            req: { readonly method: "GET" | "POST"; readonly path: string; readonly body?: string },
+            setRosterHead: (next: RevitRoster) => void,
+          ) => Effect.Effect<{ readonly status: number; readonly body: Uint8Array }, TransportLost>,
+        ) =>
+          Effect.gen(function* () {
+            const mem = createInMemoryTestLayer({ serviceName: name });
+            let rosterHead: RevitRoster = { sessions: [initialSession], complete: true };
+            const setRosterHead = (next: RevitRoster) => {
+              rosterHead = next;
+            };
+            const customTransport = Layer.succeed(
+              RevitTransport,
+              RevitTransport.of({
+                roster: Stream.suspend(() => Stream.make(rosterHead)),
+                events: () => Stream.never,
+                exchange: (_sessionId, request) => onExchange(request, setRosterHead),
+              }),
+            );
+            const ctx = yield* Layer.build(
+              fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, customTransport))),
+            );
+            return {
+              fleet: Context.get(ctx, RevitFleet),
+              blobs: Context.get(ctx, BlobStore),
+            };
+          });
+
+        const baseSession = makeSession("s-r2", 1001);
+
+        // Case A: POST /op/run -> TransportLost(uncertain), GET /op/:id -> op.unknown-request on
+        // SAME incarnation (complete: true) -> fleet re-posts POST /op/run ONCE and succeeds!
+        let caseAPosts = 0;
+        let caseAGets = 0;
+        const caseA = yield* makeRule2Harness("fleet-r2-same", baseSession, (req) =>
+          Effect.gen(function* () {
+            if (req.method === "POST" && req.path === "/op/run") {
+              caseAPosts++;
+              if (caseAPosts === 1) {
+                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
+              }
+              return {
+                status: 200,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-same",
+                    key: "work.apply",
+                    verdict: "ok",
+                    result: { repostedOnce: true },
+                  }),
+                ),
+              };
+            }
+            if (req.method === "GET" && req.path === "/op/r2-same") {
+              caseAGets++;
+              return {
+                status: 404,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-same",
+                    verdict: "refused",
+                    code: "op.unknown-request",
+                  }),
+                ),
+              };
+            }
+            return { status: 404, body: encoder.encode("{}") };
+          }),
+        );
+        const resA = yield* caseA.fleet.dispatch({
+          requestId: "r2-same",
+          intentSha: sha256Hex("r2-same"),
+          sessionId: "s-r2",
+          key: "work.apply",
+          body: { v: 1 },
+          target: null,
+        });
+        expect(resA.outcome).toEqual({ kind: "succeeded", result: { repostedOnce: true } });
+        expect(caseAPosts).toBe(2);
+        expect(caseAGets).toBe(1);
+        expect(resA.evidence).not.toBeNull();
+        expect(Option.isSome(yield* caseA.blobs.get(resA.evidence!.sha256))).toBe(true);
+
+        // Case A2: Bounded to ONE re-post (if the re-post ALSO drops uncertain + unknown-request, never re-post a 2nd time!).
+        let caseA2Posts = 0;
+        let caseA2Gets = 0;
+        const caseA2 = yield* makeRule2Harness("fleet-r2-once-only", baseSession, (req) =>
+          Effect.gen(function* () {
+            if (req.method === "POST" && req.path === "/op/run") {
+              caseA2Posts++;
+              return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
+            }
+            if (req.method === "GET" && req.path === "/op/r2-once") {
+              caseA2Gets++;
+              return {
+                status: 404,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-once",
+                    verdict: "refused",
+                    code: "op.unknown-request",
+                  }),
+                ),
+              };
+            }
+            return { status: 404, body: encoder.encode("{}") };
+          }),
+        );
+        const resA2 = yield* caseA2.fleet.dispatch({
+          requestId: "r2-once",
+          intentSha: sha256Hex("r2-once"),
+          sessionId: "s-r2",
+          key: "work.apply",
+          body: {},
+          target: null,
+        });
+        expect(resA2.outcome.kind).toBe("unknown");
+        if (resA2.outcome.kind === "unknown") expect(resA2.outcome.dispatched).toBe(true);
+        expect(caseA2Posts).toBe(2);
+        expect(caseA2Gets).toBe(2);
+
+        // Case B1: Session restarts with NEW `instanceId` before GET /op/:id returns op.unknown-request
+        // -> NEVER re-posts (`postCount === 1`) and returns honest `unknown(dispatched: true)`!
+        let caseB1Posts = 0;
+        let caseB1Gets = 0;
+        const caseB1 = yield* makeRule2Harness(
+          "fleet-r2-new-inst",
+          baseSession,
+          (req, setRosterHead) =>
+            Effect.gen(function* () {
+              if (req.method === "POST" && req.path === "/op/run") {
+                caseB1Posts++;
+                // Session restarts with a new instanceId before GET /op/:id runs.
+                setRosterHead({
+                  sessions: [
+                    {
+                      ...baseSession,
+                      process: { ...baseSession.process, instanceId: "inst-s-r2-restarted" },
+                    },
+                  ],
+                  complete: true,
+                });
+                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
+              }
+              if (req.method === "GET" && req.path === "/op/r2-restarted-inst") {
+                caseB1Gets++;
+                return {
+                  status: 404,
+                  body: encoder.encode(
+                    JSON.stringify({
+                      requestId: "r2-restarted-inst",
+                      verdict: "refused",
+                      code: "op.unknown-request",
+                    }),
+                  ),
+                };
+              }
+              return { status: 404, body: encoder.encode("{}") };
+            }),
+        );
+        const resB1 = yield* caseB1.fleet.dispatch({
+          requestId: "r2-restarted-inst",
+          intentSha: sha256Hex("r2-restarted-inst"),
+          sessionId: "s-r2",
+          key: "work.apply",
+          body: {},
+          target: null,
+        });
+        expect(resB1.outcome.kind).toBe("unknown");
+        if (resB1.outcome.kind === "unknown") expect(resB1.outcome.dispatched).toBe(true);
+        expect(caseB1Posts).toBe(1);
+        expect(caseB1Gets).toBe(1);
+
+        // Case B2: Session changes `sdkSessionId` (same instanceId/pid) -> NEVER re-posts, honest `unknown(dispatched: true)`!
+        let caseB2Posts = 0;
+        let caseB2Gets = 0;
+        const caseB2 = yield* makeRule2Harness(
+          "fleet-r2-new-sdk",
+          baseSession,
+          (req, setRosterHead) =>
+            Effect.gen(function* () {
+              if (req.method === "POST" && req.path === "/op/run") {
+                caseB2Posts++;
+                setRosterHead({
+                  sessions: [{ ...baseSession, sdkSessionId: "sdk-s-r2-restarted" }],
+                  complete: true,
+                });
+                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
+              }
+              if (req.method === "GET" && req.path === "/op/r2-restarted-sdk") {
+                caseB2Gets++;
+                return {
+                  status: 404,
+                  body: encoder.encode(
+                    JSON.stringify({
+                      requestId: "r2-restarted-sdk",
+                      verdict: "refused",
+                      code: "op.unknown-request",
+                    }),
+                  ),
+                };
+              }
+              return { status: 404, body: encoder.encode("{}") };
+            }),
+        );
+        const resB2 = yield* caseB2.fleet.dispatch({
+          requestId: "r2-restarted-sdk",
+          intentSha: sha256Hex("r2-restarted-sdk"),
+          sessionId: "s-r2",
+          key: "work.apply",
+          body: {},
+          target: null,
+        });
+        expect(resB2.outcome.kind).toBe("unknown");
+        if (resB2.outcome.kind === "unknown") expect(resB2.outcome.dispatched).toBe(true);
+        expect(caseB2Posts).toBe(1);
+        expect(caseB2Gets).toBe(1);
+
+        // Case B3: Incomplete roster (`complete: false`) -> NEVER re-posts, honest `unknown(dispatched: true)`!
+        let caseB3Posts = 0;
+        let caseB3Gets = 0;
+        const caseB3 = yield* makeRule2Harness(
+          "fleet-r2-incomplete",
+          baseSession,
+          (req, setRosterHead) =>
+            Effect.gen(function* () {
+              if (req.method === "POST" && req.path === "/op/run") {
+                caseB3Posts++;
+                setRosterHead({ sessions: [baseSession], complete: false });
+                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
+              }
+              if (req.method === "GET" && req.path === "/op/r2-incomplete") {
+                caseB3Gets++;
+                return {
+                  status: 404,
+                  body: encoder.encode(
+                    JSON.stringify({
+                      requestId: "r2-incomplete",
+                      verdict: "refused",
+                      code: "op.unknown-request",
+                    }),
+                  ),
+                };
+              }
+              return { status: 404, body: encoder.encode("{}") };
+            }),
+        );
+        const resB3 = yield* caseB3.fleet.dispatch({
+          requestId: "r2-incomplete",
+          intentSha: sha256Hex("r2-incomplete"),
+          sessionId: "s-r2",
+          key: "work.apply",
+          body: {},
+          target: null,
+        });
+        expect(resB3.outcome.kind).toBe("unknown");
+        if (resB3.outcome.kind === "unknown") expect(resB3.outcome.dispatched).toBe(true);
+        expect(caseB3Posts).toBe(1);
+        expect(caseB3Gets).toBe(1);
+
+        // Case B4: Already admitted (`started`) -> later `op.unknown-request` NEVER re-posts!
+        let caseB4Posts = 0;
+        let caseB4Gets = 0;
+        const caseB4 = yield* makeRule2Harness("fleet-r2-admitted", baseSession, (req) =>
+          Effect.sync(() => {
+            if (req.method === "POST" && req.path === "/op/run") {
+              caseB4Posts++;
+              return {
+                status: 200,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-admitted",
+                    key: "work.apply",
+                    verdict: "started",
+                  }),
+                ),
+              };
+            }
+            if (req.method === "GET" && req.path === "/op/r2-admitted") {
+              caseB4Gets++;
+              return {
+                status: 404,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-admitted",
+                    verdict: "refused",
+                    code: "op.unknown-request",
+                  }),
+                ),
+              };
+            }
+            return { status: 404, body: encoder.encode("{}") };
+          }),
+        );
+        const b4Fiber = yield* Effect.forkChild(
+          caseB4.fleet.dispatch({
+            requestId: "r2-admitted",
+            intentSha: sha256Hex("r2-admitted"),
+            sessionId: "s-r2",
+            key: "work.apply",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* TestClock.adjust("250 millis");
+        const resB4 = yield* Fiber.join(b4Fiber);
+        expect(resB4.outcome.kind).toBe("unknown");
+        if (resB4.outcome.kind === "unknown") expect(resB4.outcome.dispatched).toBe(true);
+        expect(caseB4Posts).toBe(1);
+        expect(caseB4Gets).toBe(1);
+
+        // Case B5: Cancel requested during uncertain recovery -> same-incarnation op.unknown-request
+        // proves Revit never ran it, so it settles as `cancelled` with ZERO re-post!
+        let caseB5Posts = 0;
+        let caseB5Gets = 0;
+        const caseB5GetStarted = yield* Deferred.make<void>();
+        const caseB5ReleaseGet = yield* Deferred.make<void>();
+        const caseB5 = yield* makeRule2Harness("fleet-r2-cancel-recovery", baseSession, (req) =>
+          Effect.gen(function* () {
+            if (req.method === "POST" && req.path === "/op/run") {
+              caseB5Posts++;
+              return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
+            }
+            if (req.method === "GET" && req.path === "/op/r2-cancel-recovery") {
+              caseB5Gets++;
+              yield* Deferred.succeed(caseB5GetStarted, undefined);
+              yield* Deferred.await(caseB5ReleaseGet);
+              return {
+                status: 404,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-cancel-recovery",
+                    verdict: "refused",
+                    code: "op.unknown-request",
+                  }),
+                ),
+              };
+            }
+            if (req.method === "POST" && req.path === "/op/r2-cancel-recovery/cancel") {
+              return {
+                status: 404,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: "r2-cancel-recovery",
+                    verdict: "refused",
+                    code: "op.unknown-request",
+                  }),
+                ),
+              };
+            }
+            return { status: 404, body: encoder.encode("{}") };
+          }),
+        );
+        const b5Fiber = yield* Effect.forkChild(
+          caseB5.fleet.dispatch({
+            requestId: "r2-cancel-recovery",
+            intentSha: sha256Hex("r2-cancel-recovery"),
+            sessionId: "s-r2",
+            key: "work.apply",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Deferred.await(caseB5GetStarted);
+        const b5CancelFiber = yield* Effect.forkChild(caseB5.fleet.cancel("r2-cancel-recovery"));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(caseB5ReleaseGet, undefined);
+        yield* Fiber.join(b5CancelFiber);
+        const resB5 = yield* Fiber.join(b5Fiber);
+        expect(resB5.outcome).toEqual({ kind: "cancelled" });
+        expect(caseB5Posts).toBe(1);
+        expect(caseB5Gets).toBe(1);
+      }),
+  );
+
+  effectTest(
+    "11. P-030 Rule 3: cancel(requestId) ALWAYS posts POST /op/:id/cancel even for untracked or post-settled IDs while bypassing serial slots",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-p030-rule3" });
+        const cancelPosts: Array<{ readonly sessionId: string; readonly path: string }> = [];
+
+        const spyTransport = Layer.effect(
+          RevitTransport,
+          Effect.gen(function* () {
+            const base = yield* RevitTransport;
+            return RevitTransport.of({
+              roster: base.roster,
+              events: base.events,
+              exchange: (sessionId, request) =>
+                Effect.gen(function* () {
+                  if (request.method === "POST" && request.path.endsWith("/cancel")) {
+                    cancelPosts.push({ sessionId, path: request.path });
+                    if (request.path === "/op/post-restart-op/cancel" && sessionId === "s1") {
+                      return {
+                        status: 200,
+                        body: encoder.encode(
+                          JSON.stringify({
+                            requestId: "post-restart-op",
+                            key: "work.apply",
+                            verdict: "cancelled",
+                          }),
+                        ),
+                      };
+                    }
+                  }
+                  return yield* base.exchange(sessionId, request);
+                }),
+            });
+          }),
+        ).pipe(Layer.provide(mem.layer));
+
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                mem.layer,
+                spyTransport,
+                Layer.succeed(RevitFleetLimits, {
+                  ...RevitFleetLimits.defaultValue(),
+                  maxSettlementPolls: 0,
+                }),
+              ),
+            ),
+          ),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        yield* mem.controls.revit.addSession(makeSession("s1", 1101));
+        yield* mem.controls.revit.addSession(makeSession("s2", 1102));
+
+        // Hold an unrelated op on s1's serial slot to prove untracked cancel bypasses serial slots!
+        const holdBlocker = yield* mem.controls.revit.holdOp("blocker-op");
+        const blockerFiber = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "blocker-op",
+            intentSha: sha256Hex("blocker-op"),
+            sessionId: "s1",
+            key: "op.block",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Deferred.await(holdBlocker.started);
+
+        // Queue a pre-dispatch op behind blocker-op to prove queued cancel still settles locally with 0 POST /op/run.
+        const queuedFiber = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "queued-behind-blocker",
+            intentSha: sha256Hex("queued-behind-blocker"),
+            sessionId: "s1",
+            key: "op.queued",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Effect.yieldNow;
+
+        // 11a. Untracked request ID (never dispatched by this fleet instance, e.g. post-restart recovery cancel):
+        // MUST post POST /op/post-restart-op/cancel to live sessions immediately without blocking on blocker-op!
+        yield* fleet.cancel("post-restart-op");
+        const untrackedPosts = cancelPosts.filter((p) => p.path === "/op/post-restart-op/cancel");
+        expect(untrackedPosts.map((p) => p.sessionId).sort()).toEqual(["s1", "s2"]);
+
+        // 11b. Queued pre-dispatch op settles immediately as cancelled without ever hitting POST /op/run.
+        yield* fleet.cancel("queued-behind-blocker");
+        const queuedRes = yield* Fiber.join(queuedFiber);
+        expect(queuedRes.outcome).toEqual({ kind: "cancelled" });
+        expect(mem.controls.revit.executionCount("s1", "queued-behind-blocker")).toBe(0);
+
+        // Release blocker-op -> succeeds cleanly.
+        yield* holdBlocker.release({ verdict: "ok", result: { unblocked: true } });
+        const blockerRes = yield* Fiber.join(blockerFiber);
+        expect(blockerRes.outcome).toEqual({ kind: "succeeded", result: { unblocked: true } });
+
+        // 11c. Late cancel after inFlight cleared (attempt settled as `unknown` on s2):
+        // MUST still post POST /op/late-settled-op/cancel specifically to s2!
+        mem.controls.revit.failNextExchange("s2", "uncertain", { admitBeforeFail: true });
+        const lateUnknown = yield* fleet.dispatch({
+          requestId: "late-settled-op",
+          intentSha: sha256Hex("late-settled-op"),
+          sessionId: "s2",
+          key: "work.apply",
+          body: {},
+          target: null,
+        });
+        expect(lateUnknown.outcome.kind).toBe("unknown");
+
+        cancelPosts.length = 0;
+        yield* fleet.cancel("late-settled-op");
+        expect(cancelPosts).toEqual([{ sessionId: "s2", path: "/op/late-settled-op/cancel" }]);
+      }),
+  );
+
+  effectTest(
+    "12. Rule 4: HostContributions.steps coordination (dispatch, opState, cancel, and reactive roster arrival)",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-contributed-steps" });
+        const dispatchedSteps: Array<{
+          readonly requestId: string;
+          readonly key: string;
+          readonly input: unknown;
+        }> = [];
+        const cancelledIds: string[] = [];
+        const opStates = new Map<string, AttemptOutcome>();
+        const launchReturned = yield* Deferred.make<void>();
+
+        const revitLaunchContribution: StepContribution = {
+          kind: "revit-launch",
+          dispatch: (step) =>
+            Effect.gen(function* () {
+              dispatchedSteps.push(step);
+              const payload = step.input as {
+                readonly targetSessionId?: string;
+                readonly fail?: boolean;
+              };
+              if (payload.fail) {
+                const outcome: AttemptOutcome = {
+                  kind: "failed",
+                  status: 502,
+                  message: "Revit failed to start.",
+                };
+                opStates.set(step.requestId, outcome);
+                return outcome;
+              }
+              const outcome: AttemptOutcome = {
+                kind: "succeeded",
+                result: { sessionId: payload.targetSessionId ?? "launched-2026" },
+              };
+              opStates.set(step.requestId, outcome);
+              yield* Deferred.succeed(launchReturned, undefined);
+              return outcome;
+            }),
+          opState: (requestId) =>
+            Effect.sync(
+              (): AttemptOutcome =>
+                opStates.get(requestId) ?? {
+                  kind: "refused",
+                  message: "Unknown CLI step request.",
+                },
+            ),
+          cancel: (requestId) =>
+            Effect.sync(() => {
+              cancelledIds.push(requestId);
+              opStates.set(requestId, { kind: "cancelled" });
+            }),
+        };
+
+        const contributionsLayer = Layer.succeed(HostContributions, {
+          routes: [],
+          tools: [],
+          steps: [revitLaunchContribution],
+        });
+
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, contributionsLayer))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        const steps: ContributedStepsClient = yield* makeContributedSteps.pipe(Effect.provide(ctx));
+
+        // 12a. Discovery & missing-kind refusal.
+        expect(steps.kinds).toEqual(["revit-launch"]);
+        expect(Option.isSome(steps.lookup("revit-launch"))).toBe(true);
+        expect(Option.isNone(steps.lookup("missing-kind"))).toBe(true);
+
+        const missingDispatch = yield* steps.dispatch({
+          kind: "missing-kind",
+          requestId: "req-missing",
+          key: "session.start",
+          input: {},
+        });
+        expect(missingDispatch.kind).toBe("refused");
+        expect((yield* steps.opState("missing-kind", "req-missing")).kind).toBe("refused");
+        yield* steps.cancel("missing-kind", "req-missing");
+
+        // 12b. launchAndAwaitSession: dispatches CLI step and reactively awaits session arrival on fleet.events!
+        const launchInput: ContributedStepDispatchInput = {
+          kind: "revit-launch",
+          requestId: "launch-req-1",
+          key: "session.start",
+          input: { targetSessionId: "s-launched" },
+        };
+        const launchFiber = yield* Effect.forkChild(
+          steps.launchAndAwaitSession(
+            launchInput,
+            (session, result) =>
+              session.sessionId === (result as { readonly sessionId: string }).sessionId,
+            { timeout: "5 seconds" },
+          ),
+        );
+
+        // Wait for the CLI step itself to finish, then simulate the newly launched Revit connecting.
+        yield* Deferred.await(launchReturned);
+        const launchedRef = makeSession("s-launched", 1201);
+        yield* mem.controls.revit.addSession(launchedRef);
+
+        const launchRes = yield* Fiber.join(launchFiber);
+        expect(launchRes.outcome).toEqual({
+          kind: "succeeded",
+          result: { sessionId: "s-launched" },
+        });
+        expect(Option.isSome(launchRes.session)).toBe(true);
+        if (Option.isSome(launchRes.session)) {
+          expect(launchRes.session.value.sessionId).toBe("s-launched");
+          // Immediately dispatch a native Revit op on the newly connected session!
+          const nativeRes = yield* fleet.dispatch({
+            requestId: "post-launch-op",
+            intentSha: sha256Hex("post-launch-op"),
+            sessionId: launchRes.session.value.sessionId,
+            key: "work.apply",
+            body: { ready: true },
+            target: null,
+          });
+          expect(nativeRes.outcome).toEqual({
+            kind: "succeeded",
+            result: { echoedKey: "work.apply" },
+          });
+          expect(nativeRes.evidence).not.toBeNull();
+        }
+
+        // 12c. opState recovery does not re-dispatch; cancel forwards to the contributed runner.
+        const recoveredStep = yield* steps.opState("revit-launch", "launch-req-1");
+        expect(recoveredStep).toEqual({
+          kind: "succeeded",
+          result: { sessionId: "s-launched" },
+        });
+        expect(dispatchedSteps).toHaveLength(1);
+
+        yield* steps.cancel("revit-launch", "launch-req-1");
+        expect(cancelledIds).toEqual(["launch-req-1"]);
+        expect(yield* steps.opState("revit-launch", "launch-req-1")).toEqual({
+          kind: "cancelled",
+        });
+
+        // 12d. awaitSession finds an already-connected session immediately AND honors timeout on TestClock.
+        const alreadyPresent = yield* steps.awaitSession((s) => s.sessionId === "s-launched", {
+          timeout: "1 second",
+        });
+        expect(Option.isSome(alreadyPresent)).toBe(true);
+
+        const timedOutFiber = yield* Effect.forkChild(
+          steps.awaitSession((s) => s.sessionId === "never-arrives", { timeout: "1 second" }),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(Option.isNone(yield* Fiber.join(timedOutFiber))).toBe(true);
+
+        // Failed launch does not wait for a session.
+        const failedLaunch = yield* steps.launchAndAwaitSession(
+          {
+            kind: "revit-launch",
+            requestId: "launch-req-fail",
+            key: "session.start",
+            input: { fail: true },
+          },
+          () => true,
+          { timeout: "5 seconds" },
+        );
+        expect(failedLaunch.outcome.kind).toBe("failed");
+        expect(Option.isNone(failedLaunch.session)).toBe(true);
       }),
   );
 });
