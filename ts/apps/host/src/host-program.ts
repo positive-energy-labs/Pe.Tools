@@ -1,7 +1,5 @@
-import { makeHostPeRoutes } from "./pe-services.ts";
-import { Option } from "effect";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
-import { HttpRouter, HttpServer } from "effect/http";
+import type { ServiceFile, ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import {
   ActionJournal,
   CheckpointHistory,
@@ -15,38 +13,12 @@ import {
   WorkRead,
   WorkWrite,
 } from "@pe/host-core";
-import { UpdateReader } from "./update-reader.ts";
-import { bindShellInventory } from "./session-inventory.ts";
-import { MachineOwner } from "./machine.ts";
-import { httpProblems } from "./http-problems.ts";
-import {
-  addCapabilityIconRoutes,
-  addPeHttpRoutes,
-  peOwnerHandler,
-  type HostWork,
-  type PeInvocationFactory,
-} from "./pe-routes.ts";
-
-import { createHash } from "node:crypto";
-import type { ReceiptStamp } from "@pe/host-contracts/agent";
-import { HostInputContext } from "./input-context.ts";
-import {
-  nativeCatalogIdentity,
-  openRecordingReader,
-  openRecordingWriter,
-} from "./native-recording.ts";
-import { type HostInputLane } from "@pe/host-internal/input-recording";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-
-import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { execHostFile } from "@pe/host-internal/host-child";
-import { resolve } from "node:path";
-import { Context, Deferred, Effect, Layer, type Scope } from "effect";
-import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
-import type { ServiceFile, ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
-import type { ClaimTelemetry } from "./claim-telemetry.ts";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { Context, Deferred, Effect, Layer, Option, type Scope } from "effect";
+import { HttpRouter, HttpServer } from "effect/http";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
+import type { ClaimTelemetry } from "./claim-telemetry.ts";
 import { desktopHostLayer, type DesktopHostOptions } from "./compose.ts";
 import {
   DesktopHostConfig,
@@ -54,174 +26,31 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { installedTrayArguments, trayExecutable, startInstalledTray } from "./installed-tray.ts";
-import { makeInstalledUpdateReader } from "./update-route.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
+import { bindHomesServices } from "./home-apply.ts";
+import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
+import { httpProblems } from "./http-problems.ts";
+import { installedTrayArguments, startInstalledTray, trayExecutable } from "./installed-tray.ts";
+import { MachineOwner } from "./machine.ts";
+import {
+  addCapabilityIconRoutes,
+  addPeHttpRoutes,
+  peOwnerHandler,
+  type HostWork,
+  type PeInvocationFactory,
+} from "./pe-routes.ts";
+import { makeHostPeRoutes } from "./pe-services.ts";
+import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
+import {
+  admittedReceiptStamps,
+  ReceiptExport,
+  recordUpdateFact,
+  type ReceiptExporter,
+} from "./receipt-export.ts";
+import { bindShellInventory } from "./session-inventory.ts";
+import { UpdateReader } from "./update-reader.ts";
+import { makeInstalledUpdateReader } from "./update-route.ts";
 import { readUpdateTimings } from "./update-timings.ts";
-
-export type HostInputSelection =
-  | { readonly kind: "live"; readonly capture: "automatic" | "off" }
-  | {
-      readonly kind: "recording";
-      readonly directory: string;
-      readonly at: string | null;
-      readonly bindings?: ReadonlyMap<string, string>;
-    };
-
-/**
- * Single owner of the default live History capture mode.
- * Exception to ADR 0031 rule 5 (2026-12-09 root ruling): History capture ships dormant (off by
- * default) while the recording cap/WAL/CAS seam undergoes a cold-read redesign. Existing on-disk
- * History remains readable; pass `--capture-recording` to opt in to capture.
- */
-export const defaultHostInputSelection: HostInputSelection = { kind: "live", capture: "off" };
-
-/** Select the process input mode from the recording flags. */
-export const recordingInputSelection = (
-  argv: readonly string[],
-): Effect.Effect<HostInputSelection, InvalidRead> => {
-  const flags = argv.filter((arg) => arg.toLowerCase().startsWith("--recording"));
-  const capture = argv.includes("--capture-recording");
-  const noCapture = argv.includes("--no-capture-recording");
-  if (!flags.length)
-    return Effect.succeed({
-      kind: "live",
-      capture: capture && !noCapture ? "automatic" : defaultHostInputSelection.capture,
-    });
-  if (capture)
-    return Effect.fail(
-      new InvalidRead({
-        message: "Use either --capture-recording or --recording <directory>",
-        status: 400,
-        problem: "recording.argument",
-      }),
-    );
-  // Historical entry cannot inherit the live launcher's incumbent-eviction authority.
-  if (argv.includes("--take-over-host"))
-    return Effect.fail(
-      new InvalidRead({
-        message: "Recording cannot take over another host",
-        status: 400,
-        problem: "recording.argument",
-      }),
-    );
-  const directory = argv[argv.indexOf("--recording") + 1];
-  if (
-    flags.length !== 1 ||
-    flags[0] !== "--recording" ||
-    !directory?.trim() ||
-    directory.startsWith("-") ||
-    directory.includes("\0")
-  )
-    return Effect.fail(
-      new InvalidRead({
-        message: "Use --recording <directory> exactly once",
-        status: 400,
-        problem: "recording.argument",
-      }),
-    );
-  return Effect.try({
-    try: (): HostInputSelection => ({ kind: "recording", directory: resolve(directory), at: null }),
-    catch: () =>
-      new InvalidRead({
-        message: "Invalid --recording directory",
-        status: 400,
-        problem: "recording.argument",
-      }),
-  });
-};
-
-/** Identity comes from the already admitted artifact stamp, never current HEAD or a path. */
-export const hostInputs = (
-  config: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
-  stamp: ReceiptStamp | null,
-  selection: HostInputSelection,
-) =>
-  Effect.gen(function* () {
-    const bounds = { maxBytes: 256 * 1024 * 1024, maxTakings: 10_000 };
-    const identityFor = (admitted: ReceiptStamp) => ({
-      build: JSON.stringify({
-        version: admitted.version,
-        build: admitted.build,
-        commit: admitted.commit,
-      }),
-      catalog: nativeCatalogIdentity(),
-    });
-    const historyStorageFor = (identity: { build: string; catalog: string }) =>
-      config
-        .stateTree()
-        .directory(
-          "recordings",
-          createHash("sha256").update(identity.build).digest("hex"),
-          identity.catalog,
-          config.serviceName,
-          "history",
-        );
-    if (selection.kind === "live" && selection.capture === "off") {
-      if (!stamp)
-        return yield* HostInputContext.pipe(
-          Effect.provide(HostInputContext.layer({ kind: "live" })),
-        );
-      const identity = identityFor(stamp);
-      const storage = historyStorageFor(identity);
-      // Dormant mode never creates or writes a History store, but keeps existing on-disk History readable.
-      const lane = yield* openRecordingReader(storage.path, identity, bounds).pipe(
-        Effect.map((historyReader): HostInputLane => ({ kind: "live", historyReader })),
-        Effect.catch(() => Effect.succeed<HostInputLane>({ kind: "live" })),
-      );
-      return yield* HostInputContext.pipe(Effect.provide(HostInputContext.layer(lane)));
-    }
-    if (!stamp)
-      return yield* new InvalidRead({
-        message: "Recording requires an admitted host build",
-        status: 409,
-        problem: "recording.identity",
-      });
-    const identity = identityFor(stamp);
-    if (selection.kind === "recording") {
-      if (selection.at !== null)
-        return yield* new InvalidRead({
-          message: "Timeline recording points are not available yet",
-          status: 409,
-          problem: "recording.point",
-        });
-      const reader = yield* openRecordingReader(selection.directory, identity, bounds);
-      return yield* HostInputContext.pipe(
-        Effect.provide(
-          HostInputContext.layer({
-            kind: "recording",
-            recordingStore: reader,
-            at: null,
-            bindings: selection.bindings && new Map(selection.bindings),
-          }),
-        ),
-      );
-    }
-    const storage = historyStorageFor(identity);
-    const directory = storage.path;
-    // Recording is ancillary to live input. A store that cannot open must leave the host usable.
-    const lane = yield* openRecordingWriter(storage, identity, bounds).pipe(
-      Effect.map((writer): HostInputLane => ({ kind: "live", captureStore: writer })),
-      Effect.catch((error) =>
-        Effect.sync((): HostInputLane => {
-          console.warn(
-            `Recording is off for this build (${error.problem}) at ${directory}: ${error.message}`,
-          );
-          return {
-            kind: "live",
-            captureSetup: {
-              at: 1,
-              stoppedAt: Date.now(),
-              reason: "setup",
-              site: "builtin",
-              op: "capture.setup",
-            },
-          };
-        }),
-      ),
-    );
-    return yield* HostInputContext.pipe(Effect.provide(HostInputContext.layer(lane)));
-  });
 
 /** Let the SDK handoff outlive the serving process, while the Tray records its resume route. */
 export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
@@ -266,10 +95,9 @@ export const hostProgram = (
     ready: Deferred.Deferred<string>,
   ) => Effect.Effect<never, Error, Scope.Scope>,
   onShutdown?: () => void,
-  // History capture ships dormant by default; `--capture-recording` opts in (see defaultHostInputSelection).
-  inputSelection: HostInputSelection = defaultHostInputSelection,
   configArg?: DesktopHostConfigValue,
   hostOptions?: DesktopHostOptions,
+  onExporter?: (exporter: ReceiptExporter) => void,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -278,14 +106,19 @@ export const hostProgram = (
       const config =
         configArg ??
         resolveDesktopHostConfig(process.argv, { buildStamp: stamps.host?.build ?? null });
-      const inputs = yield* hostInputs(config, stamps.host, inputSelection);
+      const readRuntime: DesktopReadRuntime = hostOptions?.readRuntime ?? {};
       // One scoped composition root for the entire host lifetime (`CoreServices` + `DesktopPorts`).
-      const coreContext = yield* Layer.build(desktopHostLayer(config, hostOptions));
+      const coreContext = yield* Layer.build(
+        desktopHostLayer(config, { ...hostOptions, readRuntime }),
+      );
+      const releaseHomes = bindHomesServices(coreContext);
+      yield* Effect.addFinalizer(() => Effect.sync(releaseHomes));
       const coreLayer = Layer.succeedContext(coreContext);
       const telemetry = Context.get(
         yield* Layer.build(ReceiptExport.layer(stamps).pipe(Layer.provide(coreLayer))),
         ReceiptExport,
       );
+      onExporter?.(telemetry);
       const open = process.argv.includes("--open");
       const showTray = process.argv.includes("--show-tray");
       if (showTray && config.lane !== "installed")
@@ -301,12 +134,10 @@ export const hostProgram = (
             timeout: 10_000,
           });
       };
-      // A historical launch never reuses or retires an incumbent with an unknown input graph.
-      // It requests its own ephemeral listener; the existing service claim still refuses another owner.
       let boundPort: number | null = null;
       const latch = yield* Deferred.make<void>();
       const updates =
-        inputs.lane.kind === "live" && config.lane === "installed"
+        config.lane === "installed"
           ? yield* hostUpdateLifecycle(
               config,
               telemetry,
@@ -315,18 +146,9 @@ export const hostProgram = (
             )
           : undefined;
       const recovering = updates?.recovering;
-      const binding =
-        inputs.lane.kind === "live"
-          ? yield* Effect.promise(() =>
-              prepareHostBinding(
-                open,
-                resolveHostVersion(),
-                undefined,
-                undefined,
-                recovering?.port,
-              ),
-            )
-          : 0;
+      const binding = yield* Effect.promise(() =>
+        prepareHostBinding(open, resolveHostVersion(), undefined, undefined, recovering?.port),
+      );
       if (typeof binding !== "number") {
         yield* Effect.promise(() => reuse(binding));
         return;
@@ -345,9 +167,7 @@ export const hostProgram = (
                   kind: "usage",
                   event: "app_boot",
                   counters: {
-                    ...(inputs.lane.kind === "live" && config.lane === "installed"
-                      ? installedForeignAddins()
-                      : {}),
+                    ...(config.lane === "installed" ? installedForeignAddins() : {}),
                     ...claimMeasured,
                     postUpdate: Boolean(recovering),
                   },
@@ -359,12 +179,11 @@ export const hostProgram = (
           ),
         ),
       );
-      const webUrl =
-        web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
+      const webUrl = web ? yield* Deferred.make<string>() : undefined;
       const HttpLive = makeHttpLive({
         config,
         coreLayer,
-        inputs,
+        readRuntime,
         port,
         webUrl,
         capabilities: toDesktopCapabilities(config),
@@ -388,7 +207,7 @@ export const hostProgram = (
             });
           },
           startTray:
-            inputs.lane.kind === "live" && config.lane === "installed"
+            config.lane === "installed"
               ? (handle) =>
                   startInstalledTray(handle, showTray, recovering?.requestId, updates?.requestId)
               : undefined,
@@ -423,7 +242,6 @@ export const hostProgram = (
             Effect.catchTag("ServeError", (error) => {
               const cause = error.cause;
               if (
-                inputs.lane.kind !== "live" ||
                 config.lane !== "installed" ||
                 typeof cause !== "object" ||
                 cause === null ||
@@ -454,6 +272,7 @@ export const peRoutesLayer = (
   hostWork?: HostWork,
   invocation?: PeInvocationFactory,
   resolveHostBaseUrl?: () => string,
+  readRuntime?: DesktopReadRuntime,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -478,7 +297,6 @@ export const peRoutesLayer = (
       const workWrite = yield* WorkWrite;
       const update = yield* UpdateReader;
       const telemetry = yield* ReceiptExport;
-      const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
 
       const core = {
         config,
@@ -502,6 +320,7 @@ export const peRoutesLayer = (
           update,
           hostWork,
           telemetry,
+          readRuntime,
         );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
@@ -520,7 +339,7 @@ export const peRoutesLayer = (
         pe: peOwnerHandler(routes, invocation),
         plugins: plugins.fetch,
       };
-      if (!inputs || inputs.lane.kind === "live") yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(router, handlers, inputs);
+      yield* addCapabilityIconRoutes(router, routes);
+      yield* addPeHttpRoutes(router, handlers);
     }),
   ).pipe(Layer.provide(httpProblems));

@@ -8,7 +8,7 @@ import {
   mintPageLoad,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
-} from "../src/control.ts";
+} from "../src/page-identity.ts";
 
 const local = { kind: "local" } as const;
 const target = { kind: "host" } as const;
@@ -22,7 +22,7 @@ test("an opaque browser needs a minted Page load and can act only through its Pa
   if (!("caller" in identity)) throw new Error("Expected a minted Page caller");
   expect(identity.caller).toMatchObject({ kind: "page", page, load: { document: null } });
   expect(() => admitCrossing(identity.caller, target, "/actions")).toThrow(
-    expect.objectContaining({ refusal: expect.objectContaining({ code: "page.use-page-door" }) }),
+    expect.objectContaining({ problem: "page.use-page-door" }),
   );
 });
 

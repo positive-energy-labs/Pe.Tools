@@ -35,7 +35,7 @@ import {
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { fleetCurrentDocument } from "../fleet-helpers.ts";
-import { workActorOf } from "../control.ts";
+import { workActorOf } from "../gateway-catalog.ts";
 
 /*
  * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per

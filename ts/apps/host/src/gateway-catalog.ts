@@ -1,9 +1,22 @@
-import { Schema } from "effect";
-import type { Caller, ExecutionTarget, Principal } from "@pe/host-contracts/agent";
+import { Effect, Schema } from "effect";
+import {
+  shellTimelineActor,
+  type Caller,
+  type DocumentActTarget,
+  type DocumentKey,
+  type ExecutionTarget,
+  type Footprint,
+  type Principal,
+} from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
-import { Refused, type FleetRoster } from "@pe/host-core";
-import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
+import { Refused, RequestIdentity, type FleetRoster, type RevitRead } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
+import { randomUUID } from "node:crypto";
+import { admitCrossing, pairedDevice } from "./page-identity.ts";
+
+export { pairedDevice };
 
 /*
  * The door policy every HTTP door shares: who may call which operation, and what it runs on. Pure
@@ -65,11 +78,7 @@ export function requireEligibleCaller(
     );
 }
 
-export function assertExplicitDocumentKey(
-  key: string,
-  needs: string,
-  documentKey?: string | null,
-): void {
+function assertExplicitDocumentKey(key: string, needs: string, documentKey?: string | null): void {
   if (!isTsOnlyOperationKey(key) && needs !== "nothing" && needs !== "session" && !documentKey)
     throw refuse(
       "read.target",
@@ -120,7 +129,48 @@ export function gatewayTarget(
       409,
       "A matching exact open document lifetime is required; no active-document fallback",
     );
+  if (needs === "project" && document.isFamilyDocument === true)
+    throw refuse("read.target", 409, `'${key}' requires a project document, not a family.`);
+  if (needs === "family" && document.isFamilyDocument === false)
+    throw refuse("read.target", 409, `'${key}' requires a family document, not a project.`);
   return { kind: "document", ...document.act, session: document.sessionId };
+}
+
+/** Resolve one operation's catalog metadata (host-local or generated + live Revit bound catalog). */
+export async function operationDefinition(
+  key: string,
+  revitRead?: RevitRead["Service"],
+  sessionId?: string,
+) {
+  const local = tsOnlyOperationCatalog.find((row) => row.key === key);
+  if (local) return local;
+  const generated = generatedByKey.get(key);
+  if (!generated) throw refuse("read.contract", 404, `Generated metadata unavailable for '${key}'`);
+  if (!revitRead || !sessionId) return generated;
+  // effect-edge: island, phase 5
+  const answer = await Effect.runPromise(
+    revitRead
+      .native("host.ops.catalog", {
+        request: {},
+        target: { kind: "session", session: sessionId },
+      })
+      .pipe(
+        Effect.provide(FeedDepsNoopLayer),
+        Effect.provideService(RequestIdentity, {
+          requestId: randomUUID(),
+          caller: { kind: "human", via: "local" },
+          readOnly: true,
+        }),
+      ),
+  );
+  const bound = boundOperations(answer.body).find((row) => row.key === key);
+  if (!bound)
+    throw refuse(
+      "operation.unavailable",
+      409,
+      `Operation '${key}' is not bound by the connected Revit session.`,
+    );
+  return bound;
 }
 
 /* ── Caller policy (moved here from the deleted control module) ─────────────────────────── */
@@ -155,8 +205,32 @@ export const readsOnly = (key: string, input: unknown): boolean => {
     : run.permissionMode === "ReadOnly";
 };
 
-/** An MCP client a person paired in Sharing settings: it carries the device it was paired as. */
-export const pairedDevice = (caller: Caller) => caller.kind === "external-mcp" && !!caller.device;
+/** Only authenticated human and Pea invocations author shared Work. */
+export const workActorOf = (caller: Caller) => {
+  const actor = shellTimelineActor(caller);
+  if (actor.kind === "human" || actor.kind === "pea") return actor;
+  throw refuse(
+    caller.kind === "page" ? "page.use-page-door" : "context.missing",
+    403,
+    "Shared Work edits require a human or Pea invocation; trust-adapter callers cannot author as Pea",
+  );
+};
+
+/** A human-only door: anonymous is `context.missing`, any other caller `human.only`. */
+export function requireHuman(caller: Caller, door: string, what: string) {
+  if (caller.kind === "human") return caller;
+  throw caller.kind === "anonymous"
+    ? refuse(
+        "context.missing",
+        401,
+        `Refused at ${door}: no caller context; ${what} is a human act.`,
+      )
+    : refuse(
+        "human.only",
+        403,
+        `Refused at ${door}: ${what} is human-only; ${caller.kind} calls are refused.`,
+      );
+}
 
 /** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does. */
 export const consentedRead = (
@@ -170,3 +244,29 @@ export const consentedRead = (
   readsOnly(key, input) &&
   (caller.kind === "human" ||
     ((caller.kind === "pea" || caller.kind === "page" || pairedDevice(caller)) && !!target));
+
+/** Admit a script action on `target`, returning its document footprint (empty for ReadOnly reads). */
+export function admitScript(
+  caller: Caller,
+  target: { readonly key: DocumentKey; readonly fence?: DocumentActTarget["fence"] },
+  door: string,
+  readOnly: boolean,
+): Footprint {
+  const readConsent =
+    caller.kind === "human" ||
+    caller.kind === "pea" ||
+    caller.kind === "page" ||
+    pairedDevice(caller);
+  if (readOnly && readConsent) return [];
+  if (caller.kind !== "human")
+    admitCrossing(
+      caller,
+      target.fence
+        ? { kind: "document", key: target.key, fence: target.fence }
+        : { kind: "document", key: target.key },
+      door,
+    );
+  if (!target.fence)
+    throw refuse("grant.required", 403, "A script write requires an exact document fence.");
+  return [{ kind: "document", key: target.key }];
+}

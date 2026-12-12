@@ -61,8 +61,10 @@ async function settingsFileOf(
     pointer = pointers.find((p) => projectSettingsHomeId(p) === id);
   }
   if (!pointer && deps.homeRead) {
+    // effect-edge: island, phase 5
     const roster = await Effect.runPromise(fleet.roster);
     for (const doc of roster.documents) {
+      // effect-edge: island, phase 5
       const home = await Effect.runPromise(
         deps.homeRead.projectHome(doc.act.key).pipe(
           Effect.provide(FeedDepsNoopLayer),

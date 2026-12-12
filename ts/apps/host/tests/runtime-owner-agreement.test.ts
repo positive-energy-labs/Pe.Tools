@@ -45,7 +45,7 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
   const sourceHome = join(tempRoot, "source-home");
   vi.stubEnv("PE_LANE", "dev");
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", sourceHome);
-  const source = (await import("../src/host-ownership.ts")).hostOwnership;
+  const source = (await import("../src/desktop-config.ts")).resolveDesktopHostConfig();
   const expectedSourceRoot = join(sourceHome, ".local-state");
   expect(source).toMatchObject({
     lane: "dev",
@@ -66,7 +66,7 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", "");
   vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
   vi.stubEnv("PE_TOOLS_WEB_DIST", join(installed, "bin", "host", "web", "client"));
-  const host = (await import("../src/host-ownership.ts")).hostOwnership;
+  const host = (await import("../src/desktop-config.ts")).resolveDesktopHostConfig();
   expect(host).toMatchObject({
     lane: "installed",
     rootPath: installed,
@@ -92,7 +92,8 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
   vi.resetModules();
   vi.stubEnv("PE_LANE", "dev");
   expect(() => runtimeRoot()).toThrow(/claim a checkout/i);
-  await expect(import("../src/host-ownership.ts")).rejects.toThrow(/claim a checkout/i);
+  const { resolveDesktopHostConfig } = await import("../src/desktop-config.ts");
+  expect(() => resolveDesktopHostConfig()).toThrow(/claim a checkout/i);
 
   vi.resetModules();
   vi.stubEnv("PE_LANE", "installed");
@@ -103,7 +104,7 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
   vi.stubEnv("PE_LANE", "dev");
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", installed);
   expect(() => runtimeRoot()).toThrow(/installed product state/i);
-  await expect(import("../src/host-ownership.ts")).rejects.toThrow(/installed product state/i);
+  expect(() => resolveDesktopHostConfig()).toThrow(/installed product state/i);
 });
 
 test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE is unset", async () => {
@@ -117,7 +118,7 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
     "T3CODE_PLUGIN_ENTRY",
     join(checkoutRoot, "ts", "apps", "host", "dist", "pe-plugin.mjs"),
   );
-  const pluginDevHost = (await import("../src/host-ownership.ts")).hostOwnership;
+  const pluginDevHost = (await import("../src/desktop-config.ts")).resolveDesktopHostConfig();
   expect(pluginDevHost).toMatchObject({
     lane: "dev",
     sourceRoot: checkoutRoot,
@@ -129,9 +130,8 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
   // Without PE_LANE and without T3CODE_PLUGIN_ENTRY, dev host ownership must still refuse.
   vi.resetModules();
   vi.stubEnv("T3CODE_PLUGIN_ENTRY", "");
-  await expect(import("../src/host-ownership.ts")).rejects.toThrow(
-    /PE_LANE must be 'dev' or 'installed'/i,
-  );
+  const { resolveDesktopHostConfig: resolveNoLane } = await import("../src/desktop-config.ts");
+  expect(() => resolveNoLane()).toThrow(/PE_LANE must be 'dev' or 'installed'/i);
 
   // (c) Installed host with plugin entry and unset PE_LANE resolves installed root from shared Node + bin.mjs.
   vi.resetModules();
@@ -142,7 +142,7 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
   vi.stubEnv("PE_HOST_LANE", "");
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", "");
   vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
-  const pluginInstalledHost = (await import("../src/host-ownership.ts")).hostOwnership;
+  const pluginInstalledHost = (await import("../src/desktop-config.ts")).resolveDesktopHostConfig();
   expect(pluginInstalledHost).toMatchObject({
     lane: "installed",
     installedRoot: installed,

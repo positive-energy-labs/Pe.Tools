@@ -159,7 +159,7 @@ export function instrumentHostMcp(server: unknown, exporter: ReceiptExporter) {
       if (rpcId === undefined) return work();
       joins.set(rpcId, {
         requestId: randomUUID(),
-        ...(await exporter.journal.callerReceiptJoin(caller)),
+        ...(await exporter.callerReceiptJoin(caller)),
       });
       try {
         return await work();

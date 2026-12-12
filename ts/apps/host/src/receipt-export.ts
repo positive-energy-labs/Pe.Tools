@@ -824,6 +824,7 @@ function createReceiptExport(
 
   return {
     stamps,
+    client,
     track,
     replayAgentFeedback,
     observeActions,

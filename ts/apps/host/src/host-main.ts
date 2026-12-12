@@ -4,11 +4,11 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { hostProgram, recordingInputSelection } from "./host-program.ts";
+import { hostProgram } from "./host-program.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts";
-import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
+import { fatalReceipt, type ReceiptExporter } from "./receipt-export.ts";
 import {
   diagnosticStdioCapture,
   redactDiagnosticLines,
@@ -73,6 +73,7 @@ if (
   process.exit(0);
 
 let fatal = false;
+let activeExporter: ReceiptExporter | undefined;
 for (const [event, code] of [
   ["uncaughtException", "process.uncaught"],
   ["unhandledRejection", "process.unhandled-rejection"],
@@ -80,7 +81,7 @@ for (const [event, code] of [
   process.on(event, (error: unknown) => {
     if (fatal) return;
     fatal = true;
-    void fatalReceipt(currentReceiptExport(), code, error);
+    void fatalReceipt(activeExporter, code, error);
   });
 
 if (config.lane === "dev" && process.env.PE_RUNTIME_TRACE === "1")
@@ -88,10 +89,9 @@ if (config.lane === "dev" && process.env.PE_RUNTIME_TRACE === "1")
     process.stdout.write("pe-runtime-trace " + JSON.stringify(event) + "\n"),
   );
 
-// Live capture and replay both require an explicit recording flag.
 // effect-edge: process-main
 NodeRuntime.runMain(
-  recordingInputSelection(process.argv).pipe(
-    Effect.flatMap((selection) => hostProgram(undefined, undefined, selection, config)),
-  ),
+  hostProgram(undefined, undefined, config, undefined, (exporter) => {
+    activeExporter = exporter;
+  }),
 );

@@ -3,6 +3,7 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   documentKeySchema,
   sameOpenFence,
+  type Address,
   type DocumentActTarget,
   type DocumentKey,
   type OpenFence,
@@ -16,6 +17,7 @@ export interface TargetDocumentRow {
   readonly isActive: boolean;
   readonly changeRevision: number;
   readonly isFamilyDocument?: boolean;
+  readonly address?: Address | null;
   readonly projectHome?: string | null;
 }
 

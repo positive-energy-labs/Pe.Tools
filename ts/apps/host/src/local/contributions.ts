@@ -18,7 +18,7 @@ import {
   type ToolContribution,
 } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { peaProductTools } from "@pe/mcps";
+import { inProcessToolHost, peaProductTools, processToolHost } from "@pe/mcps";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -33,7 +33,6 @@ import {
   rhvacTakeoffDesktop,
   type RhvacRoots,
 } from "./rhvac-runner.ts";
-import { withInvocationContext } from "@pe/runtime/context";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
 import { capturePage } from "../page-publication.ts";
@@ -198,13 +197,15 @@ function toolWrites(key: LocalToolKey, tool: unknown): boolean {
 }
 
 export interface LocalMcpToolsOptions {
-  /** Bound host base URL forwarded into `withInvocationContext` for `contextFetch`. */
+  /** Bound host base URL for out-of-process fallback (`processToolHost`). */
   readonly hostBaseUrl?: string;
-  /** Additional transport headers forwarded into `withInvocationContext`. */
-  readonly headers?: Readonly<Record<string, string>>;
+  /** Optional in-process HTTP handler (`InProcDoor`) for zero-loopback MCP tool calls (P-009). */
+  readonly handle?: (
+    identity: import("@pe/host-core").RequestIdentityValue,
+  ) => (request: Request) => Promise<Response>;
 }
 
-/** Build desktop-only MCP `ToolContribution`s wrapped in `withInvocationContext` so `contextFetch` preserves caller/signal. */
+/** Build desktop-only MCP `ToolContribution`s over explicit `PeaToolHost` (zero ALS, P-009). */
 export function makeLocalMcpTools(
   options: LocalMcpToolsOptions = {},
 ): ReadonlyArray<ToolContribution> {
@@ -217,7 +218,8 @@ export function makeLocalMcpTools(
       writes: toolWrites(key, tool),
       run: (input: unknown) =>
         Effect.gen(function* () {
-          const { requestId, caller } = yield* RequestIdentity;
+          const identity = yield* RequestIdentity;
+          const { requestId, caller } = identity;
           const parsed = yield* Effect.try({
             try: () => tool.inputSchema.parse(input),
             catch: (error) => ({
@@ -225,20 +227,25 @@ export function makeLocalMcpTools(
             }),
           });
           return yield* Effect.tryPromise({
-            try: (signal) =>
-              withInvocationContext(
-                {
-                  caller,
-                  signal,
-                  ...(options.hostBaseUrl ? { hostBaseUrl: options.hostBaseUrl } : {}),
-                  ...(options.headers ? { headers: options.headers } : {}),
-                },
-                () =>
-                  tool.execute(parsed as never, {
-                    agent: { toolCallId: requestId },
-                    mcp: { extra: { requestId } },
-                  }),
-              ),
+            try: async (signal) => {
+              const bound = options.handle
+                ? inProcessToolHost({
+                    handle: options.handle(identity),
+                    caller,
+                    publicBaseUrl: options.hostBaseUrl ?? "http://127.0.0.1:0",
+                    signal,
+                  })
+                : { host: processToolHost(options.hostBaseUrl, signal), release: () => {} };
+              try {
+                return await tool.execute(parsed as never, {
+                  agent: { toolCallId: requestId },
+                  mcp: { extra: { requestId } },
+                  host: bound.host,
+                });
+              } finally {
+                bound.release();
+              }
+            },
             catch: (error) => ({
               message: error instanceof Error ? error.message : String(error),
             }),

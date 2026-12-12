@@ -58,7 +58,7 @@ export const openHostFacts = Effect.fn("HostFacts.open")(function* () {
  * What a browser needs of one host fact, with the dep it moves (Seam 2). A receipt is its command's
  * status, never its evidence: a document's command moves that document's receipts, any other the shell.
  */
-export function feedEventOf(event: HostEvent): FeedEvent | null {
+function feedEventOf(event: HostEvent): FeedEvent | null {
   switch (event.kind) {
     case "work":
       return { ...event, dep: feedDep.work(event.key) };
@@ -85,6 +85,19 @@ export function feedEventOf(event: HostEvent): FeedEvent | null {
   }
 }
 
+type CaptureChanged =
+  | { readonly kind: "kept" }
+  | { readonly kind: "families-reading"; readonly id: string }
+  | { readonly kind: "family"; readonly id: string }
+  | { readonly kind: "families-matrix"; readonly id: string };
+
+const captureListeners = new Set<(event: CaptureChanged) => void>();
+
+/** Notify the live host feed that a kept capture or heavy reading changed. */
+export function notifyCaptureChanged(event: CaptureChanged): void {
+  for (const listener of captureListeners) listener(event);
+}
+
 /**
  * Publish what the host's other owners change: each Work commit's own `host_fact` row, and a
  * reading invalidation for every Revit document change and every stored reading that moved.
@@ -97,9 +110,29 @@ export function publishFeedSources(
   },
 ): () => void {
   const quiet = quietReadings(facts);
+  const onCapture = (event: CaptureChanged) => {
+    switch (event.kind) {
+      case "kept":
+        quiet.dep(feedDep.capture("kept"));
+        return;
+      case "families-reading":
+        quiet.dep(feedDep.capture("families-reading", event.id));
+        return;
+      case "family":
+        quiet.dep(feedDep.capture("family", event.id));
+        return;
+      case "families-matrix":
+        quiet.dep(feedDep.capture("families-matrix", event.id));
+        return;
+    }
+  };
+  captureListeners.add(onCapture);
   const releases = [
     sources.workspace.subscribeUncaptured(() => facts.publish()),
     sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
+    () => {
+      captureListeners.delete(onCapture);
+    },
   ];
   return () => {
     for (const release of releases) release?.();
@@ -137,7 +170,7 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
  * re-read after its write, a setting write's file is on disk, a receipt or lifecycle row commits
  * before the `shell` fact it moves, and a Machine retry follows the sample it waits for.
  */
-export function publishDepFacts(
+function publishDepFacts(
   facts: Pick<HostFacts, "append" | "subscribe">,
   sources: {
     /** The home files watcher: `firm`, or a declared home's key. */

@@ -184,7 +184,12 @@ export function hostCoreLayer(
       )
     : fleetLayer;
 
-  const journal = journalLayer(options.journal).pipe(Layer.provideMerge(fleet));
+  // Build ONE FactClock per host instance before journal/homes so WorkWrite, ActionJournal,
+  // HomesService, RevitFleet, ContentStore, and ReadDoor all share the single monotonic clock (P-049).
+  const clock = FactClock.layer(options.factClockMaxDeps);
+  const journal = journalLayer(options.journal).pipe(
+    Layer.provideMerge(Layer.mergeAll(fleet, clock)),
+  );
   const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
     Layer.provideMerge(journal),
   );
@@ -192,13 +197,7 @@ export function hostCoreLayer(
     heavyReadCacheLayer,
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
   );
-  const readDeps = Layer.mergeAll(
-    homes,
-    cacheAndHistory,
-    // One clock per build: `ReadDoorLive` fences on it and `factFeedLayer` moves it.
-    FactClock.layer(options.factClockMaxDeps),
-    ReadRegistry.from(options.reads ?? []),
-  );
+  const readDeps = Layer.mergeAll(homes, cacheAndHistory, ReadRegistry.from(options.reads ?? []));
   const doorBase = ReadDoorLive.pipe(Layer.provideMerge(readDeps));
   const door =
     options.readDoorMaxRetries !== undefined

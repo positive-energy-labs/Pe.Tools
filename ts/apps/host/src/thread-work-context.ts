@@ -95,9 +95,7 @@ const threadWork = stateKind({
   maxBytes: MAX_SAVED_BYTES,
 });
 
-export const openThreadWork = Effect.fn("ThreadWork.open")(function* (
-  admittedRoutes: AdmittedRoutes,
-) {
+const openThreadWork = Effect.fn("ThreadWork.open")(function* (admittedRoutes: AdmittedRoutes) {
   const desktop = yield* DesktopHostConfig;
   const file = threadWork.in(desktop.stateTree());
   const listeners = new Set<() => void>();

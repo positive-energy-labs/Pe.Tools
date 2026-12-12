@@ -51,9 +51,10 @@ import {
   desktopRevitTransportLayer,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
+import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 /** Desktop-only services provided beside the 9 portable `CorePorts`. */
-export type DesktopOnlyServices = DesktopHostConfig | PagePreviewCapturer | RhvacRunner;
+type DesktopOnlyServices = DesktopHostConfig | PagePreviewCapturer | RhvacRunner;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
@@ -82,6 +83,8 @@ export interface LocalPortsOptions {
 export interface DesktopHostOptions {
   readonly ports?: LocalPortsOptions;
   readonly core?: HostCoreOptions;
+  /** Per-host late-bound read runtime bridged into `@pe/host-core`'s `ReadRegistry`. */
+  readonly readRuntime?: DesktopReadRuntime;
 }
 
 /**
@@ -141,5 +144,12 @@ export function desktopHostLayer(
   options: DesktopHostOptions = {},
 ): Layer.Layer<DesktopHostServices> {
   const ports = localPortsLayer(config, options.ports);
-  return hostCoreLayer(options.core).pipe(Layer.provideMerge(ports));
+  const coreOptions: HostCoreOptions =
+    options.core?.reads !== undefined
+      ? options.core
+      : {
+          ...options.core,
+          reads: makeDesktopReadDefinitions(options.readRuntime ?? {}),
+        };
+  return hostCoreLayer(coreOptions).pipe(Layer.provideMerge(ports));
 }

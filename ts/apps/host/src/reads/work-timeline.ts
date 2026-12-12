@@ -1,5 +1,5 @@
 import { authorSchema } from "@pe/host-contracts/agent";
-import { workActorOf } from "../control.ts";
+import { workActorOf } from "../gateway-catalog.ts";
 import { z } from "zod";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import {
@@ -168,7 +168,7 @@ const workTimelineDeps = (
     ),
   ];
 };
-export const workTimelineInput = leaf(
+const workTimelineInput = leaf(
   "work-timeline",
   timelineInput,
   workTimelineSchema,

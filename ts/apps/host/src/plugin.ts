@@ -27,8 +27,9 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
+import { bindHomesServices } from "./home-apply.ts";
 import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
-import { defaultHostInputSelection, hostInputs, hostUpdateLifecycle } from "./host-program.ts";
+import { hostUpdateLifecycle } from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   isDirectLoopback,
@@ -37,6 +38,7 @@ import {
   type T3RunLifecycleEvent,
 } from "./local/plugin-types.ts";
 import { normalizePePath, signInNext } from "./pe-path.ts";
+import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { logHttpResponse } from "./request-log.ts";
 
@@ -289,22 +291,29 @@ export default async function registerPePlugin(
   };
 
   const boot = Effect.gen(function* () {
-    const inputs = yield* hostInputs(config, stamps.host, defaultHostInputSelection);
+    const readRuntime: DesktopReadRuntime = {};
     // Build the single `@pe/host-core` + desktop ports graph ONCE in pluginScope.
     // `PrincipalVerifier` wraps T3's `authenticateRequest`, `resolveMcpSession`, and `onRunLifecycle`,
     // feeding core's `RunRegistry` Stop subscription automatically.
     const coreContext = yield* Layer.build(
       desktopHostLayer(config, {
+        readRuntime,
         ports: {
           principalVerifier: {
             port: () => activePort(),
-            authenticateRequest: host.authenticateRequest,
-            resolveMcpSession: host.resolveMcpSession,
+            authenticateRequest: host.authenticateRequest
+              ? (req) => host.authenticateRequest!(req)
+              : undefined,
+            resolveMcpSession: host.resolveMcpSession
+              ? (bearer) => host.resolveMcpSession!(bearer)
+              : undefined,
             onRunLifecycle: host.onRunLifecycle,
           },
         },
       }),
     );
+    const releaseHomes = bindHomesServices(coreContext);
+    yield* Effect.addFinalizer(() => Effect.sync(releaseHomes));
     const coreLayer = Layer.succeedContext(coreContext);
     // Verify pe.db WAL is alive at plugin boot before serving requests.
     yield* Context.get(coreContext, AuthorityDb).fence;
@@ -335,11 +344,15 @@ export default async function registerPePlugin(
       {
         config,
         coreLayer,
-        inputs,
+        readRuntime,
         port: 0,
         capabilities: toDesktopCapabilities(config),
-        authenticateRequest: host.authenticateRequest,
-        resolveMcpSession: host.resolveMcpSession,
+        authenticateRequest: host.authenticateRequest
+          ? (req) => host.authenticateRequest!(req)
+          : undefined,
+        resolveMcpSession: host.resolveMcpSession
+          ? (bearer) => host.resolveMcpSession!(bearer)
+          : undefined,
         onRunLifecycle: host.onRunLifecycle,
         lifecycle,
         updateReader: updates?.reader,

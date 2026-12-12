@@ -322,7 +322,8 @@ export function desktopContentStoreLayer(
               segments,
             );
             if (expect !== "any") {
-              const outcome = writeHome(file, snapshot, expect.priorSha256);
+              // HomesService rests prior bytes into BlobStore before calling ContentStore.write (P-022a).
+              const outcome = writeHome(file, snapshot, expect.priorSha256, { restPrior: false });
               if (!outcome.ok) {
                 throw new ContentError({
                   op: "write",
@@ -340,7 +341,7 @@ export function desktopContentStoreLayer(
             const initial = await readBytesOrNull(target);
             let expected: string | null = initial === null ? null : sha256Hex(initial);
             for (let attempt = 0; attempt < 4; attempt++) {
-              const outcome = writeHome(file, snapshot, expected);
+              const outcome = writeHome(file, snapshot, expected, { restPrior: false });
               if (outcome.ok) {
                 return {
                   sha256: outcome.sha256 as Sha256,

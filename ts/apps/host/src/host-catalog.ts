@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { documentActTargetSchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { RequestIdentity, type RevitFleet, type RevitRead } from "@pe/host-core";
+import { RequestIdentity, type FleetRoster, type RevitFleet, type RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { targetHomeDocument } from "@pe/host-internal/target-homes";
 import { createCapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
@@ -39,7 +39,8 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
       targetHomeDocument(
         {
           roster: (
-            fleet?.roster ?? Effect.succeed({ sessions: [], documents: [], complete: true })
+            fleet?.roster ??
+            Effect.succeed<FleetRoster>({ sessions: [], documents: [], complete: true })
           ).pipe(
             Effect.map((roster) => {
               const sdk = scope.session;

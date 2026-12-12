@@ -90,7 +90,9 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
           } else {
             if (candidates.length === 0)
               return yield* refused(
-                "No connected Revit session matches the requested selector.",
+                bridgeSessionId
+                  ? "The exact bridge attachment is no longer available"
+                  : "No connected Revit session matches the requested selector.",
                 "no-revit-session",
                 503,
               );

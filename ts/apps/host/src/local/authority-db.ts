@@ -14,7 +14,7 @@ export interface DesktopAuthorityDbOptions {
 }
 
 /** Wrap an already-opened `PeDb` (`synchronous=FULL`, discard fence file, incarnation) as `AuthorityDb`. */
-export function makeDesktopAuthorityDb(
+function makeDesktopAuthorityDb(
   peDb: PeDb,
   checkpointer?: AsyncWalCheckpointer,
 ): AuthorityDb["Service"] {

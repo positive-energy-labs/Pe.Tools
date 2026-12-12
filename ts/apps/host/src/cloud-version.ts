@@ -28,7 +28,7 @@ const versionResource = z.object({
   }),
 });
 
-export interface VersionDownload {
+interface VersionDownload {
   sha256: string;
   bytes: number;
   version: CloudVersion;
@@ -41,7 +41,7 @@ export type CloudVersionDownloader = (
   to: string,
 ) => Promise<VersionDownload>;
 
-export const cloudVersionDownloader =
+const cloudVersionDownloader =
   (aps: Pick<ReturnType<typeof makeAutodeskSignIn>, "token">): CloudVersionDownloader =>
   (source, version, to) =>
     downloadCloudVersion(source, version, to, {

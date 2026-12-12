@@ -12,6 +12,7 @@ import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Clock, Effect, Exit, Layer, Option } from "effect";
 import type { Caller, DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import { FactClock } from "../reads/fact-clock.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -136,8 +137,28 @@ const makeHomesService = Effect.gen(function* () {
   const blobs = yield* BlobStore;
   const content = yield* ContentStore;
   const runs = yield* RunRegistry;
+  const factClock = Option.getOrUndefined(yield* Effect.serviceOption(FactClock));
   /** Rows this instance recorded and has not settled; recovery never touches them. */
   const inflight = new Set<number>();
+
+  const commitContentDeps = (at: ContentAddress) => {
+    if (!factClock) return Effect.void;
+    const segments = at.relPath.split("/").filter((segment) => segment !== "");
+    const deps: FeedDep[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      try {
+        deps.push(feedDep.file(at.homeId, segments.slice(0, i + 1).join("/")));
+      } catch {
+        // Ignore unspellable adapter ids.
+      }
+    }
+    try {
+      deps.push(feedDep.home(at.homeId));
+    } catch {
+      // Ignore unspellable adapter ids.
+    }
+    return Effect.forEach(deps, (dep) => factClock.commit(dep), { discard: true });
+  };
 
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
     db.tx(label, f).pipe(Effect.mapError(fromDb));
@@ -248,6 +269,7 @@ const makeHomesService = Effect.gen(function* () {
           ),
         ),
       );
+      yield* commitContentDeps(at);
       return toWrite(row!);
     }).pipe(Effect.uninterruptible);
 

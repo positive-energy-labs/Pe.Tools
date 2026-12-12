@@ -173,7 +173,7 @@ const editAt = (
   );
 
 /** Effect-native save through `HomesService.apply` using an already-minted `Writer`. */
-export const applyHomeWithWriter = (
+const applyHomeWithWriter = (
   file: HomeFileAt,
   bytes: Uint8Array | string,
   expectedSha256: string | null,
@@ -186,7 +186,7 @@ export const applyHomeWithWriter = (
   });
 
 /** Effect-native file-first save through `HomesService.applyThen` using an already-minted `Writer`. */
-export const applyHomeThenWithWriter = <A, R = never>(
+const applyHomeThenWithWriter = <A, R = never>(
   file: HomeFileAt,
   bytes: Uint8Array | string,
   expectedSha256: string | null,
@@ -204,7 +204,7 @@ export const applyHomeThenWithWriter = <A, R = never>(
   });
 
 /** Effect-native undo through `HomesService.undo` using an already-minted `Writer`. */
-export const undoHomeWithWriter = (
+const undoHomeWithWriter = (
   seq: number,
   by: Writer,
 ): Effect.Effect<HomeWrite, Refused, HomesService> =>
@@ -265,7 +265,7 @@ export type HomeWriteRecord = HomeWrite & {
 };
 
 /** Effect-native read of every applied home write in `seq` order, with its author. */
-export const homeWriteLogEffect: Effect.Effect<readonly HomeWriteRecord[], never, AuthorityDb> =
+const homeWriteLogEffect: Effect.Effect<readonly HomeWriteRecord[], never, AuthorityDb> =
   Effect.gen(function* () {
     const db = yield* AuthorityDb;
     return yield* db.read((d) => d.select().from(homeWrite).orderBy(homeWrite.seq).all());

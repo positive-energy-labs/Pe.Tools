@@ -41,6 +41,7 @@ export async function readSchedule(
   const { process } = await fleetLifetime(fleet, target, "project");
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
+    // effect-edge: island, phase 5
     const catalog = await Effect.runPromise(
       readFleet<RevitCatalogSchedules.Res.Response>(fleet, target, "revit.catalog.schedules", {
         projection: { view: "Summary" },
@@ -77,6 +78,7 @@ export async function readSchedule(
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
+  // effect-edge: island, phase 5
   const response = await Effect.runPromise(
     readFleet<RevitDetailSchedules.Res.Response>(fleet, target, "revit.detail.schedules", {
       query,

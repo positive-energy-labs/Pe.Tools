@@ -31,6 +31,7 @@ import { runPods, type FamilyActionDependencies } from "./family-actions.ts";
 import { fleetResolveSession } from "./fleet-helpers.ts";
 import { isDoorFailure } from "./http-problems.ts";
 import { readMachineSession, withinLifecycleCensus } from "./machine.ts";
+import { DesktopHostConfig, resolveDesktopHostConfig } from "./desktop-config.ts";
 import { readOriginalProcess } from "./native-receipts.ts";
 import { type NativeReads } from "./native-reads.ts";
 import { captureDirectory, listPackages, onePackage, type AdmittedPackage } from "./packages.ts";
@@ -53,7 +54,7 @@ export interface CommandResources {
   admitFile?: (file: FileAddress) => Promise<string | null>;
 }
 
-export interface CommandEnvironment extends CommandResources {
+interface CommandEnvironment extends CommandResources {
   resolve: CommandRegistry;
 }
 
@@ -72,6 +73,7 @@ export function commandReadOwnership(
   const lifetime = createReadOwnership({
     native: async (identity, key, input, signal) => {
       if (!native) throw Error("Native read service is unavailable");
+      // effect-edge: island, phase 5
       const result = await Effect.runPromise(
         native
           .read({ key, input, scope: identity.scope })
@@ -85,7 +87,8 @@ export function commandReadOwnership(
       live?.state(identity) ?? { kind: "settled", requiredDescendants: [], evidence: [] },
     settle: async (identity) =>
       live
-        ? Effect.runPromise(live.settle(identity))
+        ? // effect-edge: island, phase 5
+          Effect.runPromise(live.settle(identity))
         : { kind: "settled", requiredDescendants: [], evidence: [] },
   });
   const readOwnership = {
@@ -141,9 +144,11 @@ export function commandResources(
     async target(target, _needs) {
       if (target.kind !== "document" && target.kind !== "session") return;
       if (target.kind === "session") {
+        // effect-edge: island, phase 5
         await Effect.runPromise(fleetResolveSession(fleet, { session: target.session }));
         return;
       }
+      // effect-edge: island, phase 5
       const roster = await Effect.runPromise(fleet.roster);
       const documents = roster.documents.filter(
         (doc) =>
@@ -210,11 +215,15 @@ export function commandResources(
         case "incarnation": {
           const sdkProof = moment === undefined || moment === "admit" || moment === "dispatch";
           const target = dependency.probe.target;
+          const config = deps.config ?? resolveDesktopHostConfig();
           const readProcess = (signal?: AbortSignal) =>
-            readOriginalProcess(
-              dependency.probe.process.pid,
-              dependency.probe.process.processStartUtc,
-              signal,
+            // effect-edge: island, phase 5
+            Effect.runPromise(
+              readOriginalProcess(
+                dependency.probe.process.pid,
+                dependency.probe.process.processStartUtc,
+              ).pipe(Effect.provideService(DesktopHostConfig, config)),
+              signal ? { signal } : undefined,
             );
           const actual = sdkProof
             ? await (target.kind === "sdk-session"
@@ -222,6 +231,7 @@ export function commandResources(
                 : readProcess())
             : dependency.probe.process;
           if (target.kind === "document") {
+            // effect-edge: island, phase 5
             const roster = await Effect.runPromise(fleet.roster);
             if (
               !roster.sessions.some(
@@ -234,6 +244,7 @@ export function commandResources(
                 "Original process incarnation or document lifetime is no longer available",
               );
           } else if (target.kind === "session") {
+            // effect-edge: island, phase 5
             const resolved = await Effect.runPromise(
               fleetResolveSession(fleet, { session: target.session }),
             );
@@ -253,6 +264,7 @@ export function commandResources(
             if (!session.documents) throw Error("SDK document census unavailable");
             return documentCensus(session.attachment?.documents ?? session.documents);
           }
+          // effect-edge: island, phase 5
           const resolved = await Effect.runPromise(
             fleetResolveSession(fleet, { session: dependency.probe.session }),
           );

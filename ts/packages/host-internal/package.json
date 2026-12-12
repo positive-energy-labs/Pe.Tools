@@ -11,7 +11,6 @@
       "types": "./src/request-contracts.d.ts"
     },
     "./read-graph": "./src/reads/door.ts",
-    "./reads/evaluator": "./src/reads/evaluator.ts",
     "./catalog-command-context": "./src/catalog-command-context.ts",
     "./command-read-identity": "./src/command-read-identity.ts",
     "./resource-content": "./src/resource-content.ts",
@@ -25,8 +24,6 @@
     "./reads/local": "./src/reads/local.ts",
     "./builtin-read-handles": "./src/builtin-read-handles.ts",
     "./refused": "./src/refused.ts",
-    "./input-recording": "./src/input-recording.ts",
-    "./input-occurrence": "./src/input-occurrence.ts",
     "./product": "./src/product.ts",
     "./local-files": "./src/local-files.ts",
     "./kept-captures": "./src/kept-captures.ts",

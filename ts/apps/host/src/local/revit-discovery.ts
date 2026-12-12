@@ -16,7 +16,7 @@ import { z } from "zod";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { runPeRevitCliWithConfig } from "./sdk-cli-step.ts";
 
-export interface SdkEndpoint {
+interface SdkEndpoint {
   readonly port: number;
   readonly token: string;
 }
@@ -110,7 +110,7 @@ const fetchBridgeJson = (
   }).pipe(Effect.timeout("7 seconds"));
 
 /** The SDK census proves the process. The pid-named SDK port file supplies its private token. */
-export const discoverSdkBridge = Effect.fn("DesktopRevitDiscovery.discover")(function* (
+const discoverSdkBridge = Effect.fn("DesktopRevitDiscovery.discover")(function* (
   config: RevitDiscoveryConfig,
   rootsInput: string | readonly string[],
   fetchImpl: typeof fetch = fetch,

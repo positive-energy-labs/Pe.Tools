@@ -50,7 +50,7 @@ const hold = (act: GuardedAct, doc: GuardedDocument | undefined, how: string, ca
  * Pure `@pe/host-core` `Bound.held` projection for save/synchronize guards (ADR 0038 / ADR 0052).
  * Returns null when the caller is allowed to proceed, or `{ kind, message }` to refuse at admission.
  */
-export function heldActForSave(
+function heldActForSave(
   caller: Caller,
   to: "self" | "save-as" | "central",
   doc: GuardedDocument | undefined,
@@ -64,7 +64,7 @@ export function heldActForSave(
 /**
  * Pure `@pe/host-core` `Bound.held` projection for discard/close/stop/reset guards (ADR 0038 / ADR 0052).
  */
-export function heldActForDiscard(
+function heldActForDiscard(
   caller: Caller,
   docs: readonly GuardedDocument[],
   verb: string,

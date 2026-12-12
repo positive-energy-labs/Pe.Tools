@@ -20,14 +20,9 @@ import {
   type CommandFleet,
 } from "@pe/host-internal/product";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { Context, Effect } from "effect";
+import { Effect } from "effect";
 
 export type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
-
-/** Optional callback recorded for read-only command native executions (`recordRead`). */
-export const NativeReadRecorder = Context.Reference<
-  ((confirmed: { readonly key: DocumentKey; readonly fence: OpenFence }) => void) | null
->("pe/NativeReadRecorder", { defaultValue: () => null });
 
 /** Provenance grants only the Internal leaves its owner declares in the catalog. */
 export function commandLeafRefusal(
@@ -96,7 +91,7 @@ export const checkFailure = (error: unknown, result: unknown): DispatchFailure =
 };
 
 /** Project a `RevitSessionRef` onto the contract `NativeProcess` identity. */
-export function processOfSession(session: RevitSessionRef): NativeProcess {
+function processOfSession(session: RevitSessionRef): NativeProcess {
   return {
     pid: session.process.id,
     processStartUtc: new Date(session.process.startUtcUnixMs).toISOString(),
@@ -226,6 +221,7 @@ export async function fleetCurrentDocument(
   readonly session: RevitSessionRef;
   readonly document: FleetDocument;
 }> {
+  // effect-edge: island, phase 5
   const roster = await Effect.runPromise(fleet.roster);
   const key = typeof target === "string" ? target : target.key;
   const fence = typeof target === "string" ? undefined : target.fence;

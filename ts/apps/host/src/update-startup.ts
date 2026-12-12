@@ -34,7 +34,7 @@ export function recordStartup(
     .catch(() => {});
 }
 
-export function recordRevitConnection(
+function recordRevitConnection(
   sessionId: string | null,
   config: Pick<
     DesktopHostConfigValue,

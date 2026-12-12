@@ -49,7 +49,7 @@ export interface HostBridgeSessionView {
 }
 
 /** Project a `@pe/host-core` `FleetRoster` into `HostBridgeSessionView` rows for status/list ops. */
-export function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[] {
+function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[] {
   return roster.sessions.map((session) => {
     const docs = roster.documents.filter((doc) => doc.sessionId === session.sessionId);
     const active = docs.find((doc) => doc.isActive);
@@ -157,7 +157,7 @@ export function getHostStatus(
   });
 }
 
-export function getBridgeSessionSummary(bridge: HostBridgeSessionView) {
+function getBridgeSessionSummary(bridge: HostBridgeSessionView) {
   const s = bridge.state;
   const sharedParametersFilename = s?.sharedParametersFilename ?? null;
   return Effect.succeed({

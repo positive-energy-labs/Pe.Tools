@@ -1918,4 +1918,38 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(Option.isNone(failedLaunch.session)).toBe(true);
       }),
   );
+
+  effectTest(
+    "13. P-047: roster-pending duplicate dispatch + cancel before session arrives -> 1 wire POST, cancelled outcome",
+    () =>
+      Effect.gen(function* () {
+        const { controls, fleet } = yield* bootFleet("fleet-p047");
+        const attempt = {
+          requestId: "p047-raced-req",
+          intentSha: sha256Hex("p047-intent"),
+          sessionId: "s-pending",
+          key: "duct.size",
+          body: { n: 1 },
+          target: null,
+        };
+        const hold = yield* controls.revit.holdOp(attempt.requestId);
+
+        // Add session to transport roster without yielding so `applyRoster` has not yet populated
+        // `sessions`: both dispatches enter the roster-pending `sessionWaiters` path concurrently.
+        yield* controls.revit.addSession(makeSession("s-pending", 1301));
+
+        const f1 = yield* Effect.forkChild(fleet.dispatch(attempt), { startImmediately: true });
+        const f2 = yield* Effect.forkChild(fleet.dispatch(attempt), { startImmediately: true });
+
+        // Once the first dispatch reaches the wire, cancel the attempt and release the held op.
+        yield* Deferred.await(hold.started);
+        yield* fleet.cancel(attempt.requestId);
+        yield* hold.release();
+
+        const [r1, r2] = yield* Effect.all([Fiber.join(f1), Fiber.join(f2)]);
+        expect(controls.revit.executionCount("s-pending", attempt.requestId)).toBe(1);
+        expect(r1.outcome.kind).toBe("cancelled");
+        expect(r2.outcome.kind).toBe("cancelled");
+      }),
+  );
 });

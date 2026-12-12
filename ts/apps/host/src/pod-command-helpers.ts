@@ -127,7 +127,7 @@ const podContext = (
   });
 
 /** A session-less host composes schema-only; it never pretends a fleet session is there. */
-export const scopePodContext = Effect.fnUntraced(function* (
+const scopePodContext = Effect.fnUntraced(function* (
   fleet: CommandFleet,
   scope: HostSessionScope | undefined,
 ) {

@@ -33,8 +33,11 @@ import {
   HomeRead,
   ReadDoor,
   Refused,
+  hostCoreLayer,
   RevitRead,
   WorkRead,
+  WorkWrite,
+  writer,
   type ReadDefinition,
 } from "../src/index.ts";
 import {
@@ -830,6 +833,63 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           yield* Fiber.interrupt(lone);
           yield* Deferred.await(interrupted2);
         }).pipe(Effect.provide(host2.layer));
+      }),
+  );
+
+  effectTest(
+    "P-049: WorkWrite.put advances FactClock immediately so ReadDoor retries and sees the new Work",
+    () =>
+      Effect.gen(function* () {
+        const paused = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let attempts = 0;
+
+        const workReadDef = defineRead({
+          key: "test.p049.work",
+          input: z.object({}),
+          run: () =>
+            Effect.gen(function* () {
+              attempts += 1;
+              const work = yield* WorkRead;
+              const got = yield* work.get(WORK_A);
+              if (attempts === 1) {
+                yield* Deferred.succeed(paused, undefined);
+                yield* Deferred.await(release);
+              }
+              return { revision: got.revision, doc: got.doc };
+            }),
+        });
+
+        const mem = createInMemoryTestLayer();
+        const fullLayer = hostCoreLayer({ reads: [workReadDef], readDoorMaxRetries: 1 }).pipe(
+          Layer.provideMerge(mem.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const door = yield* ReadDoor;
+          const workWrite = yield* WorkWrite;
+          const ownerId = { requestId: "p049-write", caller: HUMAN_LOCAL, readOnly: false };
+          const ownerWriter = yield* writer(ownerId);
+
+          // Start a read that reads WORK_A (revision 0) and pauses mid-flight.
+          const readFiber = yield* Effect.forkChild(
+            withCaller(HUMAN_LOCAL, "p049-read", door.value({ read: "test.p049.work", args: {} })),
+          );
+          yield* Deferred.await(paused);
+
+          // Commit a WorkWrite on WORK_A while the read is in flight: FactClock MUST advance
+          // immediately on commit so ReadDoor detects drift and retries to see revision 1!
+          yield* workWrite.put(
+            WORK_A,
+            { doc: { value: "fresh" }, expectedRevision: 0 },
+            ownerWriter,
+          );
+          yield* Deferred.succeed(release, undefined);
+
+          const answer = yield* Fiber.join(readFiber);
+          expect(attempts).toBe(2);
+          expect(answer.value).toEqual({ revision: 1, doc: { value: "fresh" } });
+        }).pipe(Effect.provide(fullLayer));
       }),
   );
 });

@@ -2,7 +2,8 @@ import { sameOpenFence, type DocumentActTarget } from "@pe/host-contracts/agent"
 import { RevitFleet, sha256Hex } from "@pe/host-core";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import { InvalidRead, ReadBusy, ReadRetiring } from "@pe/host-internal/read-errors";
-import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
+
+const READ_VALUE_BYTES = 32 * 1024 * 1024;
 import type {
   CausalTerminalState,
   DoorFailure,

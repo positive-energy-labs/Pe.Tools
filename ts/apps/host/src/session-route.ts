@@ -27,7 +27,7 @@ export function resolveStartProject(lane: HostLane, sourceRoot: string | null): 
 const STATUS_TIMEOUT_MS = 60_000;
 
 /** `pe-revit` as this host's configuration launches it (its lane, checkout and Revit home). */
-export const runPeRevitCli = (args: readonly string[]) =>
+const runPeRevitCli = (args: readonly string[]) =>
   Effect.flatMap(Effect.service(DesktopHostConfig), (config) =>
     runPeRevitCliWithConfig(config, args),
   );
@@ -59,7 +59,7 @@ function sdkReadingArgs(request: SdkReading): string[] {
 
 const sdkReads = new Demand();
 
-export function observeSdkReading(
+function observeSdkReading(
   config: SdkCliLaunchConfig,
   request: SdkReading,
   readMachine: () => Machine,

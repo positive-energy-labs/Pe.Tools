@@ -919,7 +919,7 @@ export class MachineOwner extends Context.Service<
  * The Promise face for callers that are not on a fiber yet: control binds, local ops and the
  * action doors. Sync reads pass through; the two asks cross one marked edge.
  */
-export const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
+const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
   const edge = <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal) =>
     // effect-edge: island, phase 5
     Effect.runPromise(effect, { signal });
@@ -960,7 +960,7 @@ const liveMachine = () => {
   return hostMachine;
 };
 /** The host Machine's InputClock, late-bound like the face below; no owner, no clock. */
-export const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
+const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
   hostMachine ? hostMachine.observe((_, clock) => stamped(clock)) : () => {};
 export const hostMachineFace: MachineOwnerPromise = {
   refresh: () => liveMachine().refresh(),
@@ -1013,7 +1013,7 @@ export async function readMachineSession(
 }
 
 /** The acquisition that holds one exact product lifetime now; unproven (no census) is none. */
-export function machineAcquisition(lifetime: DocumentActTarget): string | null {
+function machineAcquisition(lifetime: DocumentActTarget): string | null {
   for (const row of hostMachine?.current().revit.sessions ?? [])
     for (const doc of row.attachment?.documents ?? [])
       if (doc.key === lifetime.key && doc.fence && sameOpenFence(doc.fence, lifetime.fence))
@@ -1022,7 +1022,7 @@ export function machineAcquisition(lifetime: DocumentActTarget): string | null {
 }
 
 /** The held acquisition that started the Revit behind one bridge session; none when unproven. */
-export function machineSessionAcquisition(session: string): string | null {
+function machineSessionAcquisition(session: string): string | null {
   const row = hostMachine
     ?.current()
     .revit.sessions?.find((each) => each.attachment?.session === session);
@@ -1305,15 +1305,17 @@ const fleetAttachments = Effect.fn("machine.attachments")(function* (
       pid: session.process.id,
       processStartUtcUnixMs: session.process.startUtcUnixMs,
       documentIdentity: DOCUMENT_IDENTITY_AUTHORITY,
-      lineage: undefined,
+      lineage: roster.lineage?.filter((ev) =>
+        docs.some((doc) => doc.act.fence.incarnationId === ev.incarnationId),
+      ),
       documents: docs.map((doc) => ({
         session: session.sessionId,
         openId: doc.act.fence.openId,
         title: doc.title,
-        address: null,
+        address: doc.address ?? null,
         key: doc.act.key,
         fence: doc.act.fence,
-        isFamilyDocument: false,
+        isFamilyDocument: doc.isFamilyDocument ?? false,
         isActive: doc.isActive,
       })),
     };

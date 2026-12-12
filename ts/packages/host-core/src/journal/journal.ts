@@ -68,6 +68,7 @@ import {
   type StepRecovery,
   type StepRunner,
 } from "../services.ts";
+import { FactClock } from "../reads/fact-clock.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
@@ -272,6 +273,21 @@ const blockPending = (draft: Draft, error: string) => {
 
 /* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
 
+/** Decode a stored command row, unwrapping pre-cutover `{ body: { kind: "action", value } }` envelopes. */
+function parseDraft(json: string): Draft {
+  const parsed = JSON.parse(json) as Draft | { body?: { kind?: unknown; value?: Draft } };
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "body" in parsed &&
+    parsed.body?.kind === "action" &&
+    parsed.body.value
+  ) {
+    return parsed.body.value;
+  }
+  return parsed as Draft;
+}
+
 const load = (db: CoreDb, id: string) => {
   const row = db
     .select({
@@ -283,15 +299,18 @@ const load = (db: CoreDb, id: string) => {
     .from(command)
     .where(eq(command.id, id))
     .get();
-  return row && { ...row, draft: JSON.parse(row.json) as Draft };
+  return row && { ...row, draft: parseDraft(row.json) };
 };
 type Loaded = NonNullable<ReturnType<typeof load>>;
+
+type FactCollector = (deps: ReadonlyArray<FeedDep>, seq: number) => void;
 
 function save(
   db: CoreDb,
   row: Loaded,
   at: number,
   evidence?: { readonly step: string; readonly sha: Sha256 },
+  onFact?: FactCollector,
 ) {
   const { draft } = row;
   const stamps = draft.steps.flatMap((step) =>
@@ -324,31 +343,43 @@ function save(
       .where(and(eq(opAttempt.commandId, draft.id), eq(opAttempt.id, step.id)))
       .returning({ id: opAttempt.id })
       .all();
-  if (draft.state !== "running")
-    fact(
-      db,
-      "receipt",
-      row.runRef,
-      { id: draft.id, deps: [`receipts:${draft.id}`], receipt: draft },
-      at,
-    );
+  if (draft.state !== "running") {
+    const deps: ReadonlyArray<FeedDep> = [`receipts:${draft.id}` as FeedDep];
+    fact(db, "receipt", row.runRef, { id: draft.id, deps, receipt: draft }, at, onFact);
+  }
   row.revision += 1;
 }
 
-function fact(db: CoreDb, kind: string, runRef: string | null, payload: unknown, at: number) {
-  return db
+function fact(
+  db: CoreDb,
+  kind: string,
+  runRef: string | null,
+  payload: { readonly deps?: ReadonlyArray<FeedDep>; readonly [key: string]: unknown },
+  at: number,
+  onFact?: FactCollector,
+) {
+  const seq = db
     .insert(hostFact)
     .values({ kind, runRef, payloadJson: JSON.stringify(payload), createdMs: at })
     .returning({ seq: hostFact.seq })
     .get()!.seq;
+  if (onFact && payload.deps?.length) onFact(payload.deps, seq);
+  return seq;
 }
 
 /** Flags the command, blocks its queued steps, and names the dispatched steps to signal. */
-function requestCancel(db: CoreDb, row: Loaded, at: number, reason: string, open: boolean) {
+function requestCancel(
+  db: CoreDb,
+  row: Loaded,
+  at: number,
+  reason: string,
+  open: boolean,
+  onFact?: FactCollector,
+) {
   row.draft.cancellationRequested = true;
   const queued = blockPending(row.draft, reason);
   decide(row.draft, open);
-  save(db, row, at);
+  save(db, row, at, undefined, onFact);
   const inFlight = row.draft.steps.filter((step) => step.state === "running" && step.dispatchedAt);
   return { receipt: row.draft, inFlight, queued };
 }
@@ -362,7 +393,7 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256) {
     .get();
   if (!stored) return null;
   return stored.intentSha === intentSha
-    ? { kind: "replay" as const, draft: JSON.parse(stored.json) as Draft }
+    ? { kind: "replay" as const, draft: parseDraft(stored.json) }
     : {
         kind: "refused" as const,
         refused: new Refused({
@@ -374,14 +405,16 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256) {
 }
 
 /** Writes the admitted command row and its first receipt fact. */
-function record(db: CoreDb, draft: Draft, intentSha: Sha256, runRef: string | null, at: number) {
-  const seq = fact(
-    db,
-    "receipt",
-    runRef,
-    { id: draft.id, deps: [`receipts:${draft.id}`], receipt: draft },
-    at,
-  );
+function record(
+  db: CoreDb,
+  draft: Draft,
+  intentSha: Sha256,
+  runRef: string | null,
+  at: number,
+  onFact?: FactCollector,
+) {
+  const deps: ReadonlyArray<FeedDep> = [`receipts:${draft.id}` as FeedDep];
+  const seq = fact(db, "receipt", runRef, { id: draft.id, deps, receipt: draft }, at, onFact);
   db.insert(command)
     .values({
       id: draft.id,
@@ -452,6 +485,7 @@ function retireCells(
     readonly paths: ReadonlyArray<WorkPath>;
   },
   at: number,
+  onFact?: FactCollector,
 ): ActionReceipt["retirements"] {
   const { fulfilled } = retireWork(
     db,
@@ -459,7 +493,8 @@ function retireCells(
     { consumedAt: plan.consumedAt, paths: plan.paths, receiptId },
     at,
   );
-  fact(db, "work", null, { deps: [`work:${workAddress(plan.key)}`], receipt: receiptId }, at);
+  const deps: ReadonlyArray<FeedDep> = [`work:${workAddress(plan.key)}` as FeedDep];
+  fact(db, "work", null, { deps, receipt: receiptId }, at, onFact);
   return [{ work: plan.key, route: plan.key.route, paths: fulfilled.map((path) => [...path]) }];
 }
 
@@ -532,7 +567,8 @@ function strand(db: CoreDb, draft: Draft) {
 
 export const makeJournal = (options: JournalOptions = {}) =>
   Effect.gen(function* () {
-    const db = yield* AuthorityDb;
+    const rawDb = yield* AuthorityDb;
+    const factClock = Option.getOrUndefined(yield* Effect.serviceOption(FactClock));
     const fleet = yield* RevitFleet;
     const blobs = yield* BlobStore;
     const contributions = yield* HostContributions;
@@ -541,6 +577,37 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const changes = yield* PubSub.unbounded<string>();
     const live = yield* FiberMap.make<string>();
     const commands = options.commands ?? {};
+    /** Per-transaction committed fact collector; populated synchronously during `rawDb.tx` and flushed to `FactClock` only after commit (P-049). */
+    let activeFacts: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> | null =
+      null;
+    const onFact: FactCollector = (deps, seq) => {
+      activeFacts?.push({ deps, seq });
+    };
+    const db = {
+      ...rawDb,
+      tx: <A>(label: string, run: (tx: CoreDb) => Sync<A>) =>
+        Effect.gen(function* () {
+          const collected: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> =
+            [];
+          const result = yield* rawDb.tx(label, (tx) => {
+            const prev = activeFacts;
+            activeFacts = collected;
+            try {
+              return run(tx);
+            } finally {
+              activeFacts = prev;
+            }
+          });
+          if (factClock && collected.length) {
+            for (const entry of collected) {
+              for (const dep of entry.deps) {
+                yield* factClock.commit(dep, entry.seq);
+              }
+            }
+          }
+          return result;
+        }),
+    };
     /** `execute` rows whose run is live: they stay `running` however their steps settle. */
     const executing = new Set<string>();
     /** `execute` rows that concluded `unknown`, with what settling them later needs (this process). */
@@ -568,7 +635,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
      * evidence blob: the same `BlobStore` proof the evidence triggers demand of a Revit step.
      */
     const witness = (requestId: string, outcome: AttemptOutcome) =>
-      outcome.kind === "succeeded" || outcome.kind === "failed" || outcome.kind === "cancelled"
+      outcome.kind === "succeeded" ||
+      outcome.kind === "failed" ||
+      (outcome.kind === "cancelled" && !outcome.notDispatched)
         ? blobs
             .put(encoder.encode(canonicalJson({ requestId, outcome })), true)
             .pipe(Effect.orElseSucceed(() => null))
@@ -638,7 +707,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       const state = decide(row.draft, executing.has(id));
       if (state === "succeeded") retire(tx, row.draft, at);
       if (!owned(id)) strand(tx, row.draft);
-      save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined);
+      save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined, onFact);
       return state === "running";
     }
 
@@ -671,6 +740,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
         draft.id,
         { key: declared.work, consumedAt: declared.consumedAt, paths },
         at,
+        onFact,
       );
     }
 
@@ -697,12 +767,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
         if (refusal || !route) {
           blockPending(row.draft, refusal ?? blocked.unrouted);
           decide(row.draft);
-          save(tx, row, at);
+          save(tx, row, at, undefined, onFact);
           return null;
         }
         // ADR 0050: the dispatch stamp commits strictly before the first wire send.
         step.dispatchedAt = iso(at);
-        save(tx, row, at);
+        save(tx, row, at, undefined, onFact);
         return {
           step: { ...step },
           intentSha: row.intentSha as Sha256,
@@ -922,7 +992,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               .returning({ id: opAttempt.id })
               .all();
             row.draft.steps.push(step);
-            save(tx, row, at);
+            save(tx, row, at, undefined, onFact);
             if (refusal) return refusal;
             return route instanceof Refused
               ? route
@@ -1089,13 +1159,13 @@ export const makeJournal = (options: JournalOptions = {}) =>
               if (answer.result !== undefined) draft.result = answer.result;
               const confirmed = narrowed(plan, answer.confirmedRetirement);
               draft.retirements = confirmed?.paths.length
-                ? retireCells(tx, id, confirmed, at)
+                ? retireCells(tx, id, confirmed, at, onFact)
                 : plan
                   ? []
                   : "none";
             }
             remark(tx, draft, ran);
-            save(tx, row, at);
+            save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
           })
           .pipe(Effect.mapError(storage));
@@ -1245,7 +1315,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
-                record(tx, draft, intentSha, runRef, at);
+                record(tx, draft, intentSha, runRef, at, onFact);
                 remark(tx, draft, false);
                 executing.add(id);
                 return { kind: "admitted" as const };
@@ -1279,6 +1349,32 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const cancelRun = (run: { readonly thread: string; readonly turn: string }) =>
       Effect.gen(function* () {
         const family = book.family(run);
+        // Signal already-dispatched Revit/contributed steps IMMEDIATELY via a non-blocking WAL
+        // read so Stop reaches Revit even while another writer holds the SQLite write lock (P-024).
+        const preSignalled = yield* db.read((tx) =>
+          tx
+            .select({ id: command.id })
+            .from(command)
+            .where(eq(command.state, "running"))
+            .all()
+            .flatMap(({ id }) => {
+              const row = load(tx, id);
+              if (!row) return [];
+              const agent = agentOf(row.draft.caller);
+              const lineage = [agent?.run, agent?.root].flatMap((ref) =>
+                ref ? [runKey(ref)] : [],
+              );
+              if (!lineage.some((key) => family.has(key))) return [];
+              return row.draft.steps
+                .filter((s) => s.state === "running" && s.dispatchedAt !== undefined)
+                .map((s) => ({ id: s.id, via: s.via }));
+            }),
+        );
+        const signalledIds = new Set<string>();
+        if (preSignalled.length > 0) {
+          for (const target of preSignalled) signalledIds.add(target.id);
+          yield* Effect.forEach(preSignalled, signal, { concurrency: "unbounded", discard: true });
+        }
         const at = yield* Clock.currentTimeMillis;
         const hits = yield* db.tx("journal.cancel-run", (tx) =>
           tx
@@ -1300,16 +1396,18 @@ export const makeJournal = (options: JournalOptions = {}) =>
                       at,
                       "Stopped: the turn or an ancestor turn was stopped.",
                       executing.has(id),
+                      onFact,
                     ),
                   ]
                 : [];
             }),
         );
-        yield* Effect.forEach(
-          hits.flatMap((hit) => hit.inFlight),
-          signal,
-          { concurrency: "unbounded", discard: true },
-        );
+        const remaining = hits
+          .flatMap((hit) => hit.inFlight)
+          .filter((target) => !signalledIds.has(target.id));
+        if (remaining.length > 0) {
+          yield* Effect.forEach(remaining, signal, { concurrency: "unbounded", discard: true });
+        }
         yield* announce(hits.map((hit) => hit.receipt.id));
         return hits.length;
       }).pipe(Effect.orDie);
@@ -1349,7 +1447,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               blockPending(row.draft, blocked.restart);
               decide(row.draft);
               strand(tx, row.draft);
-              save(tx, row, at);
+              save(tx, row, at, undefined, onFact);
             });
             continue;
           }
@@ -1401,7 +1499,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             if (!row || row.draft.state !== "running") return;
             decide(row.draft);
             strand(tx, row.draft);
-            save(tx, row, at);
+            save(tx, row, at, undefined, onFact);
           });
           yield* announce([id]);
         }
@@ -1481,7 +1579,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               // Run admission reads the run book inside this transaction: no await between them.
               const refusal = book.refusal(caller, "admit");
               if (refusal) return { kind: "refused" as const, refused: refusal };
-              record(tx, draft, intentSha, runRef, at);
+              record(tx, draft, intentSha, runRef, at, onFact);
               const act = actOf(target);
               tx.insert(opAttempt)
                 .values(
@@ -1530,7 +1628,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                     query.id === undefined ? undefined : eq(command.id, query.id),
                     query.document === undefined
                       ? undefined
-                      : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
+                      : sql`coalesce(json_extract(${command.receiptJson}, '$.target.key'), json_extract(${command.receiptJson}, '$.body.value.target.key')) = ${query.document}`,
                   ),
                 )
                 .orderBy(desc(command.firstSeq))
@@ -1539,7 +1637,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             )
             .pipe(Effect.orDie);
           return rows
-            .map(({ json }) => JSON.parse(json) as Draft)
+            .map(({ json }) => parseDraft(json))
             .filter((draft) => visible(caller, draft.caller))
             .map(asReceipt);
         }),
@@ -1560,6 +1658,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 at,
                 "Cancelled before this step was sent.",
                 executing.has(id),
+                onFact,
               );
             })
             .pipe(Effect.mapError(storage));
@@ -1629,7 +1728,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
         return yield* result instanceof Refused ? Effect.fail(result) : Effect.succeed(result as A);
       });
     const published = (tx: CoreDb, key: WorkKey, at: number) =>
-      fact(tx, "work", null, { deps: [`work:${workAddress(key)}`] }, at);
+      fact(tx, "work", null, { deps: [`work:${workAddress(key)}` as FeedDep] }, at, onFact);
 
     const workWrite = WorkWrite.of({
       put: (key, update, by) =>

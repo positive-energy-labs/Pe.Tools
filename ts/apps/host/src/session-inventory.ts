@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Context, Effect, Layer, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Stream } from "effect";
 import {
   addressSchema,
   documentActTargetSchema,
@@ -11,12 +11,10 @@ import {
   type DocumentLineageEvent,
   type OpenFence,
 } from "@pe/host-contracts/agent";
-import { canonicalJson } from "@pe/host-internal/native-read";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_SDK_SESSION_HEADER,
-  bridgeSessionsListSchema,
   type BridgeSessionsListData,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
@@ -28,15 +26,6 @@ import type { HostFacts } from "./host-facts.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import {
-  captureSelector,
-  replaySelector,
-  type RecordingReader,
-  type RecordingWriter,
-  type SelectRecorded,
-  type Selection,
-  type TakingObserver,
-} from "@pe/host-internal/input-recording";
 
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
@@ -70,7 +59,7 @@ const shellRoster = Effect.fnUntraced(function* (roster: FleetRoster) {
     key: doc.act.key,
     fence: doc.act.fence as OpenFence | null,
   }));
-  const lineage: readonly DocumentLineageEvent[] = [];
+  const lineage: readonly DocumentLineageEvent[] = roster.lineage ?? [];
   return { documents, sessions, lineage } satisfies ShellRoster;
 });
 
@@ -115,49 +104,6 @@ interface Inventory {
   readonly session: (scope: HostSessionScope) => Read<{ readonly sessionId: string }>;
   readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
 }
-
-const sessionCodec = Schema.Struct({ sessionId: Schema.String });
-const rowCodec = Schema.declare((u): u is DocumentRow => documentRowSchema.safeParse(u).success);
-const selector = (name: Exclude<keyof Inventory, "subscribe">, args: Schema.Json): Selection => {
-  const scope = canonicalJson([name, args]);
-  return { input: { kind: "document", scope }, scope, op: `inventory.${name}` };
-};
-const inventorySelectors = (
-  select: SelectRecorded<RequestIdentity>,
-  live?: Inventory,
-): Inventory => {
-  const owner = () => {
-    if (!live) throw Error("Recorded inventory cannot use the live owner");
-    return live;
-  };
-  return {
-    list: () =>
-      select(
-        () => selector("list", null),
-        bridgeSessionsListSchema,
-        () => owner().list(),
-      ),
-    subscribe: live?.subscribe ?? (() => () => {}),
-    attachment: (id) =>
-      select(
-        () => selector("attachment", id),
-        sessionCodec,
-        () => owner().attachment(id),
-      ),
-    session: (scope) =>
-      select(
-        () => selector("session", scope),
-        sessionCodec,
-        () => owner().session(scope),
-      ),
-    document: (ref, session) =>
-      select(
-        () => selector("document", session === undefined ? ref : [ref, session]),
-        rowCodec,
-        () => owner().document(ref, session),
-      ),
-  };
-};
 
 function resolveSessionInRoster(
   roster: FleetRoster,
@@ -230,7 +176,7 @@ function resolveSessionInRoster(
   );
 }
 
-export class HostSessionInventory extends Context.Service<HostSessionInventory, Inventory>()(
+class HostSessionInventory extends Context.Service<HostSessionInventory, Inventory>()(
   "pe/HostSessionInventory",
 ) {
   static readonly layer = Layer.effect(
@@ -291,7 +237,7 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
                     key: ref,
                     session: open.sessionId,
                     fence: open.act.fence,
-                    address: null,
+                    address: open.address ?? null,
                     projectHome: open.projectHome ?? null,
                   })
                 : Effect.fail(
@@ -306,28 +252,6 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
       } satisfies Inventory;
     }),
   );
-  static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
-    Layer.effect(
-      HostSessionInventory,
-      Effect.map(Effect.service(HostSessionInventory), (live) => {
-        const capture = captureSelector(writer, observed);
-        return inventorySelectors(
-          (sel, codec, read) =>
-            Effect.flatMap(Effect.context<RequestIdentity>(), (context) =>
-              capture(sel, codec, () => Effect.provide(read(), context)),
-            ),
-          live,
-        );
-      }),
-    );
-  static readonly recorded = (
-    reader: RecordingReader,
-    bindings: ReadonlyMap<string, string> = new Map(),
-  ) =>
-    Layer.succeed(
-      HostSessionInventory,
-      inventorySelectors(replaySelector<RequestIdentity>(reader, bindings)),
-    );
 }
 
 /** Fleet arrivals and document lineage advance the same shell inventory. */

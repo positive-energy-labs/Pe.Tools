@@ -417,6 +417,7 @@ export async function preparePagePublication(
     if (!capturer) return capturePage(input, origin, library);
     const pageKey = pageKeyOf(input.slug);
     if (!pageKey) throw Error(`Invalid Page slug '${input.slug}'`);
+    // effect-edge: island, phase 5
     const preview = await Effect.runPromise(
       capturer.capture({
         pageKey,

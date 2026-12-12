@@ -44,7 +44,8 @@ import {
   runtimeOwnerRejection,
   trayOwnerArguments,
 } from "@pe/host-contracts/node/service-identity";
-import { currentCaller, writeTerminalContext } from "./control.ts";
+import { RequestIdentity } from "@pe/host-core";
+import { writeTerminalContext } from "./page-identity.ts";
 
 /** The SDK's refusal when the host's own start time could not be read in time; transient under load. */
 const unverifiedStartTimeReason = "The host process start time could not be verified.";
@@ -505,7 +506,7 @@ export const acquireHostServiceClaim = (port: number) =>
     // The owner's terminal context belongs to the claim holder alone: written after the claim,
     // removed with it. A host that loses the claim never touches the holder's file.
     yield* Effect.acquireRelease(
-      Effect.sync(() => writeTerminalContext(ownership.serviceName)),
+      Effect.sync(() => writeTerminalContext(ownership.rootPath, ownership.serviceName)),
       (terminal) => Effect.sync(() => terminal.retire()),
     );
     yield* Effect.result(
@@ -550,9 +551,9 @@ export const ServiceFileLive = Layer.effectDiscard(
  */
 export const adminShutdownRoute = HttpRouter.add(
   ...requireHostMount("POST", hostProcessIdentity.shutdownPath, "Act").address,
-  () => {
-    const caller = currentCaller();
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
+      const { caller } = yield* RequestIdentity;
       const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
         resolveDesktopHostConfig(),
       );
@@ -567,8 +568,7 @@ export const adminShutdownRoute = HttpRouter.add(
         ),
       );
       return yield* Response.json({ shuttingDown: true, lane: ownership.lane });
-    });
-  },
+    }),
 );
 
 /** The native launcher owns PWA identity, registration and the browser's install flow. */
@@ -609,9 +609,9 @@ export async function openWindow(
 /** Same installed-PWA/install flow as the tray and --open, authorized by the claim token. */
 export const adminWindowRoute = HttpRouter.add(
   ...requireHostMount("POST", "/admin/window", "Act").address,
-  () => {
-    const caller = currentCaller();
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
+      const { caller } = yield* RequestIdentity;
       const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
         resolveDesktopHostConfig(),
       );
@@ -636,6 +636,5 @@ export const adminWindowRoute = HttpRouter.add(
           { status: 502 },
         );
       return yield* Response.json({ opened: true });
-    });
-  },
+    }),
 );

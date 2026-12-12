@@ -21,16 +21,26 @@ import {
 import type { TsOnlyOperationKey, TsOnlyRequest } from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
+  HeavyReadCache,
+  HomeRead,
+  HomesService,
+  PagePreviewCapturer,
   Refused,
   RequestIdentity,
   RevitFleet,
   RevitRead,
+  RhvacRunner,
+  WorkRead,
+  WorkWrite,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { HomeFiles } from "@pe/host-internal/home-files";
+import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { targetHomes } from "@pe/host-internal/target-homes";
 import { commandTool } from "@pe/product-catalog/actions";
 import {
   isAnyOperationKey,
@@ -39,9 +49,23 @@ import {
 } from "@pe/product-catalog/operations";
 import { Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
+import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
-import { hostDoor, nativeDispatchDeclaration, operationDeclaration } from "./command-registry.ts";
+import { PictureCaptureStore } from "./captures-route.ts";
+import {
+  bindCommandRuntime,
+  hostDoor,
+  makeHostOffer,
+  nativeDispatchDeclaration,
+  operationDeclaration,
+  requireHostMount,
+  type CommandRuntime,
+  type Offer,
+} from "./command-registry.ts";
+import { DesktopHostConfig } from "./desktop-config.ts";
+import { HostDocumentMarks } from "./document-marks.ts";
+import { readFamily } from "./family-actions.ts";
 import type { FamiliesReader } from "./families-reader.ts";
 import {
   admitAnonymousCall,
@@ -50,9 +74,12 @@ import {
   refusalHeaders,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
-import { HostInputContext } from "./input-context.ts";
+import { notifyCaptureChanged } from "./feed.ts";
+import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import { getHostStatus, openShellPath, tailLogs } from "./local-ops.ts";
 import { capturePackage } from "./packages.ts";
+import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
+import { readSchedule } from "./schedule-actions.ts";
 import {
   listPods,
   listRuns,
@@ -62,19 +89,13 @@ import {
   writeMember,
 } from "./settings.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
-import { writeSettingTier } from "./tiered-settings.ts";
+import { settingsGatewayLocal, writeSettingTier } from "./tiered-settings.ts";
 
 /*
  * The browser/CLI wire over `@pe/host-core` (ADR 0072): `POST /call { key, request? }`, the
- * `/actions` journal doors and blob staging. Every request runs under the door's
- * `RequestIdentity`; every write mints a `Writer` first, so a read-only identity (a paired client
- * person, a T3 client turn, an anonymous caller) is refused `auth.read-only` before anything runs.
- *
- * Not here any more (their owners were deleted by the K0 keystone; each awaits its slice):
- * retained native readings, recorded replay and `/native-read/resolve` (the retained read cache,
- * D4), product snapshot/local/http bodies and the Families, Family and Schedule reading doors
- * (product `Offer` and `CacheReadings`, D1). A key on one of those paths refuses, named, with
- * `notDispatched`; it never falls through to some other dispatch.
+ * `/actions` journal doors, product HTTP/local bodies, Families/Family/Schedule reading doors,
+ * and blob staging. Every request runs under the door's `RequestIdentity`; every write mints a
+ * `Writer` first, so a read-only identity is refused `auth.read-only` before anything runs.
  */
 
 const HISTORY_POINT_HEADER = "x-pe-history-point";
@@ -118,8 +139,10 @@ const problemResponse = (error: unknown) => {
       : isRecord(error) && typeof error.statusCode === "number"
         ? error.statusCode
         : 500;
+  const kind = status < 500 ? "InvalidRequest" : "HostFailure";
+  const message = said(error);
   return Response.jsonUnsafe(
-    { kind: status < 500 ? "InvalidRequest" : "HostFailure", message: said(error), status },
+    { kind, message, status, error: { kind, message, status } },
     { status, headers: { "content-type": "application/problem+json" } },
   );
 };
@@ -218,21 +241,19 @@ type LocalCall = {
 };
 
 /**
- * The homes a host-local call reads. Only the user and firm tiers are answerable here: a call that
- * names a document needs that document's project home, which no longer comes from a bridge
- * snapshot and is not yet read through `HomeRead` on this door, so it refuses rather than read the
- * wrong tiers.
+ * The homes a host-local call reads, resolving a targeted document's project home from `@pe/host-core`
+ * `RevitFleet`'s roster (`FleetDocument.projectHome`).
  */
 const homesOf = ({ target }: LocalCall) =>
-  target?.kind === "document"
-    ? Effect.fail(
-        refuse(
-          "home.project-unavailable",
-          409,
-          "A document's project home is not readable through /call yet; call without a document for the user and firm tiers.",
-        ),
-      )
-    : Effect.succeed({} as { readonly pointer?: string | null });
+  Effect.gen(function* () {
+    if (target?.kind !== "document") return {} as { readonly pointer?: string | null };
+    const fleet = yield* RevitFleet;
+    return yield* targetHomes(fleet, {
+      documentKey: target.key,
+      bridgeSessionId: target.session,
+      ...("fence" in target && target.fence ? { documentFence: target.fence } : {}),
+    });
+  });
 
 const pointerOwner = (pointers: ThreadPointers | undefined) =>
   pointers
@@ -350,14 +371,16 @@ const localEntries = {
       call,
       Effect.gen(function* () {
         const input = yield* decodeRequest("settings.tiers.write", call.request);
-        if (input.tier === "project")
+        const homes = yield* homesOf(call);
+        if (input.tier === "project" && !homes.pointer)
           return yield* refuse(
             "home.project-unavailable",
             409,
-            "Project settings are written through the project's home, not /call.",
+            "A project setting write requires an open document with a bound project home.",
           );
         const wrote = yield* Effect.tryPromise({
-          try: () => writeSettingTier(input, { pointer: undefined, caller: call.identity.caller }),
+          try: () =>
+            writeSettingTier(input, { pointer: homes.pointer, caller: call.identity.caller }),
           catch: (error) => refuse("settings.write", 500, said(error)),
         });
         if (!wrote.ok) return yield* refuse("settings.write", wrote.status, wrote.message);
@@ -433,9 +456,6 @@ const callBody = (req: HttpServerRequest.HttpServerRequest) =>
       return yield* invalid("host.call", "body must be { key: string, request?: object }");
     const extra = Object.keys(body).find((key) => key !== "key" && key !== "request");
     if (extra) return yield* invalid("host.call", unknownBodyKeyMessage(extra));
-    const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
-    const refusal = inputs?.check({ kind: "native", key: body.key });
-    if (refusal) return yield* refusal;
     return { key: body.key, request: body.request };
   });
 
@@ -508,6 +528,7 @@ const originClass = (caller: Caller) =>
 const callHandler = (
   aps: ReturnType<typeof makeAutodeskSignIn>,
   pointers: ThreadPointers | undefined,
+  offer: Offer,
 ) =>
   Effect.fn("Call.operation")(function* (req: HttpServerRequest.HttpServerRequest) {
     if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
@@ -530,6 +551,25 @@ const callHandler = (
       try: () => headerTarget(req.headers),
       catch: (error) => invalid(key, said(error)),
     });
+
+    if (Object.hasOwn(productLocal, key)) {
+      const localOp = productLocal[key]!;
+      const parsed = localOp.request
+        ? yield* Schema.decodeUnknownEffect(
+            localOp.request as Schema.Codec<unknown, unknown, never, never>,
+            { onExcessProperty: "error" },
+          )(request ?? {}).pipe(Effect.mapError((error) => invalid(key, error.message)))
+        : (request ?? {});
+      if ((localOp.effects?.length ?? 0) > 0) yield* writerOf(identity);
+      const rhvacRunner = yield* RhvacRunner;
+      const value = yield* localOp
+        .run(parsed as never, offer)
+        .pipe(
+          Effect.provideService(RhvacRunner, rhvacRunner),
+          Effect.provideService(RequestIdentity, identity),
+        );
+      return Response.jsonUnsafe(value ?? null);
+    }
 
     if (isTsOnlyOperationKey(key)) {
       if (!hasLocalEntry(key))
@@ -572,6 +612,26 @@ const callHandler = (
             409,
             "Submit the original exact admission to /actions; raw mutation dispatch is retired",
           );
+    if (reads && Object.hasOwn(productEmitters, key)) {
+      const emitter = productEmitters[key]!;
+      yield* Effect.tryPromise({
+        try: () =>
+          Promise.resolve(
+            emitter.run(
+              {
+                request,
+                value: result.value,
+                target: result.target,
+              } as never,
+              offer,
+            ),
+          ),
+        catch: () => undefined,
+      }).pipe(
+        Effect.tap(() => Effect.sync(() => notifyCaptureChanged({ kind: "kept" }))),
+        Effect.ignore,
+      );
+    }
     return Response.jsonUnsafe(result.value ?? null, {
       headers: {
         ...resolvedTargetHeaders(result.target),
@@ -582,21 +642,23 @@ const callHandler = (
 
 /* ── /actions ────────────────────────────────────────────────────────────────────────────── */
 
-const actionsAdmit = Effect.fn("Actions.admit")(function* (
-  req: HttpServerRequest.HttpServerRequest,
-) {
-  if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
-  const identity = yield* RequestIdentity;
-  const body = yield* req.json;
-  const admission = yield* Effect.try({
-    try: () => actionAdmissionSchema.parse(body),
-    catch: (error) => invalid("actions.admit", said(error)),
+const actionsAdmit = (runtime: CommandRuntime) =>
+  Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
+    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    const identity = yield* RequestIdentity;
+    // A read-only identity never reaches the journal; mint Writer BEFORE body decoding so read-only
+    // callers receive `403 auth.read-only` even on an empty body.
+    const by = yield* writerOf(identity);
+    const body = yield* req.json;
+    const admission = yield* Effect.try({
+      try: () => actionAdmissionSchema.parse(body),
+      catch: (error) => invalid("actions.admit", said(error)),
+    });
+    const row = yield* runtime
+      .execute(admission, by, { wait: false })
+      .pipe(Effect.provide(FeedDepsNoopLayer));
+    return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
   });
-  // A read-only identity never reaches the journal; a Writer proves it was not read-only.
-  const by = yield* writerOf(identity);
-  const row = yield* (yield* ActionJournal).admit(admission, by);
-  return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
-});
 
 const WAIT_MAX_MS = 30_000;
 
@@ -687,10 +749,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
   _actionDeps?: undefined,
   composition?: {
     readonly origin?: () => string;
-    /** The Families reader the host's layer built; its reading doors await the D1 cutover. */
     readonly families?: FamiliesReader["Service"];
-    /** Pointer ops use this thread pointer store. */
     readonly pointers?: ThreadPointers;
+    readonly workspace?: import("@pe/runtime").RouteWorkspace;
   },
 ) {
   if (process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, ""))
@@ -699,11 +760,228 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
     );
   const aps = makeAutodeskSignIn();
   yield* Effect.addFinalizer(() => Effect.sync(aps.close));
+  const config = yield* DesktopHostConfig;
+  const fleet = yield* RevitFleet;
+  const revitRead = yield* RevitRead;
+  const journal = yield* ActionJournal;
+  const cache = yield* HeavyReadCache;
+  const homeRead = yield* HomeRead;
+  const homes = yield* HomesService;
+  const workWrite = yield* WorkWrite;
+  const rhvac = yield* RhvacRunner;
+  const pagePreviewCapturer = yield* PagePreviewCapturer;
+  const marks = Option.getOrUndefined(yield* Effect.serviceOption(HostDocumentMarks));
+  const pictures = Option.getOrUndefined(yield* Effect.serviceOption(PictureCaptureStore));
+  const homeFiles =
+    Option.getOrUndefined(yield* Effect.serviceOption(HomeFiles)) ??
+    (yield* HomeFiles.pipe(
+      Effect.provide(HomeFiles.layer(config.stateTree().home, { firm: null, homes: () => [] })),
+    ));
+  const kept = new CaptureKinds(config.stateTree().directory("captures"));
+  const offer = makeHostOffer(cache, homeFiles, { kept }, config);
+  const familiesStore = makeFamiliesHeavyStore(cache);
+  const localHandlers: Readonly<
+    Record<
+      string,
+      (
+        input: unknown,
+        scope: { readonly documentKey?: string } | undefined,
+        ctx: { readonly caller?: Caller } | undefined,
+      ) => Promise<unknown>
+    >
+  > = settingsGatewayLocal(async (scope) => {
+    // effect-edge: island, phase 5
+    return (await Effect.runPromise(targetHomes(fleet, scope as never))).pointer ?? undefined;
+  });
+  const localDispatch: import("./gateway-actions.ts").GatewayLocal = (
+    localKey,
+    localInput,
+    localScope,
+    localCtx,
+  ) =>
+    Effect.tryPromise({
+      try: async () => {
+        const run = Object.hasOwn(localHandlers, localKey) ? localHandlers[localKey] : undefined;
+        if (run) return run(localInput, localScope as never, localCtx);
+        throw refuse(
+          "operation.not-local",
+          409,
+          `${localKey} is not wired for gateway local dispatch`,
+        );
+      },
+      catch: (error) =>
+        error && typeof error === "object" && "problem" in error && "status" in error
+          ? refuse(
+              String((error as { problem: unknown }).problem),
+              Number((error as { status: unknown }).status),
+              said(error),
+            )
+          : error,
+    });
+  const commandRuntime = bindCommandRuntime(
+    journal,
+    fleet,
+    offer,
+    {
+      config,
+      workspace: composition?.workspace,
+      marks,
+      pictures,
+      families: composition?.families,
+      homeRead,
+      homes,
+      workWrite,
+      pagePreviewCapturer,
+      rhvacRunner: rhvac,
+      revitRead,
+    } as Parameters<typeof bindCommandRuntime>[3],
+    localDispatch,
+    composition?.origin,
+  );
+  yield* commandRuntime.subscribeFleetReconcile;
+
+  const familiesDoor = requireHostMount("GET", "/families/readings", "Reading");
+  const familiesReadings = HttpRouter.add(
+    familiesDoor.method,
+    familiesDoor.path,
+    answered((req) =>
+      Effect.tryPromise({
+        try: async () => {
+          const query = new URL(req.url, "http://host").searchParams;
+          const id = query.get("id");
+          const raw = query.get("work");
+          if (id && raw) throw Error("Choose one Families reading lookup");
+          if (id) return Response.jsonUnsafe(await familiesStore.families(id));
+          if (!raw) return Response.jsonUnsafe([]);
+          const work = workKeySchema
+            .and(z.object({ route: z.literal("families") }))
+            .parse(JSON.parse(raw));
+          return Response.jsonUnsafe(await familiesStore.latestFamilies(work));
+        },
+        catch: (error) => refuse("families.read", 409, said(error)),
+      }),
+    ),
+  );
+
+  const familyDoor = requireHostMount("*", "/family/readings", "Reading");
+  const familyReadings = HttpRouter.add(
+    familyDoor.method,
+    familyDoor.path,
+    answered((req) =>
+      Effect.gen(function* () {
+        if (req.method === "POST") {
+          const body = yield* req.json;
+          if (!isRecord(body) || typeof body.key !== "string")
+            return yield* invalid("family.read", "A Family read key is required");
+          const named = headerTarget(req.headers);
+          const roster = yield* fleet.roster;
+          const targetDoc =
+            named?.kind === "document"
+              ? roster.documents.find((d) => d.act.key === named.key)
+              : undefined;
+          const target = targetDoc ? { ...targetDoc.act, session: targetDoc.sessionId } : undefined;
+          const value = yield* Effect.tryPromise({
+            try: () =>
+              readFamily(
+                { key: body.key as string, input: body.input, scope: body.scope, target },
+                cache,
+                fleet,
+                { workspace: composition?.workspace, marks, config },
+              ),
+            catch: (error) => refuse("family.read", 409, said(error)),
+          });
+          return Response.jsonUnsafe(value);
+        }
+        const query = new URL(req.url, "http://host").searchParams;
+        const value = yield* Effect.tryPromise({
+          try: async () => {
+            if (query.has("id")) return familiesStore.family(query.get("id")!);
+            const scope = workKeySchema.parse(JSON.parse(query.get("scope") ?? "{}"));
+            return familiesStore.familyReadings(scope);
+          },
+          catch: (error) => refuse("family.read", 409, said(error)),
+        });
+        return Response.jsonUnsafe(value);
+      }),
+    ),
+  );
+
+  const scheduleDoor = requireHostMount("POST", "/schedules/readings", "Reading");
+  const scheduleReadings = HttpRouter.add(
+    scheduleDoor.method,
+    scheduleDoor.path,
+    answered((req) =>
+      Effect.gen(function* () {
+        const body = yield* req.json;
+        if (!isRecord(body) || typeof body.key !== "string")
+          return yield* invalid("schedule.read", "Schedule read key required");
+        const named = headerTarget(req.headers);
+        const roster = yield* fleet.roster;
+        const targetDoc =
+          named?.kind === "document"
+            ? roster.documents.find((d) => d.act.key === named.key)
+            : undefined;
+        const target = targetDoc ? { ...targetDoc.act, session: targetDoc.sessionId } : undefined;
+        const value = yield* Effect.tryPromise({
+          try: () =>
+            readSchedule({ key: body.key as string, input: body.input, target }, cache, fleet),
+          catch: (error) => refuse("schedule.read", 409, said(error)),
+        });
+        return Response.jsonUnsafe(value);
+      }),
+    ),
+  );
+
+  const declaredHttp = productHttp.map(({ route: r, run }) => {
+    const door = requireHostMount(r.method, r.path, "Reading");
+    return HttpRouter.add(
+      door.method,
+      door.path,
+      answered((req) =>
+        Effect.gen(function* () {
+          const url = new URL(req.url, "http://host");
+          const rawInput =
+            req.method === "GET" || req.method === "HEAD"
+              ? Object.fromEntries(url.searchParams)
+              : yield* req.json.pipe(Effect.orElseSucceed(() => ({})));
+          const parsed = yield* Effect.try({
+            try: () => r.input.parse(rawInput),
+            catch: (error) => invalid(r.path, said(error)),
+          });
+          const value = yield* Effect.tryPromise({
+            try: () =>
+              Promise.resolve(
+                run(
+                  parsed as never,
+                  {
+                    query: url.searchParams,
+                    headers: req.headers,
+                    ...offer,
+                  } as never,
+                ),
+              ),
+            catch: (error) => refuse("product.http", 409, said(error)),
+          });
+          return Response.isHttpServerResponse(value) ? value : Response.jsonUnsafe(value ?? null);
+        }),
+      ),
+    );
+  });
+
+  const declaredHttpLayer = declaredHttp.reduce<Layer.Layer<never, never, HttpRouter.HttpRouter>>(
+    (acc, layer) => Layer.merge(acc, layer),
+    Layer.empty as Layer.Layer<never, never, HttpRouter.HttpRouter>,
+  );
+
   return Layer.mergeAll(
-    route("operation.call", "Command", callHandler(aps, composition?.pointers)),
-    route("actions.admit", "Command", actionsAdmit),
+    route("operation.call", "Command", callHandler(aps, composition?.pointers, offer)),
+    route("actions.admit", "Command", actionsAdmit(commandRuntime)),
     route("actions.read", "Reading", actionsRead),
     route("action.cancel", "Act", actionCancel),
     route("blobs.put", "File", blobUpload),
+    familiesReadings,
+    familyReadings,
+    scheduleReadings,
+    declaredHttpLayer,
   );
 });

@@ -136,6 +136,7 @@ async function deriveFromWork(
   const target = selected.key;
   const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
   const observed = await fleetLifetime(fleet, "fence" in selected ? selected : target, false);
+  // effect-edge: island, phase 5
   const roster = await Effect.runPromise(fleet.roster);
   const act = admitted ?? fleetOpenAct(roster, target, observed.session.sessionId);
   if (!act) throw refused("The document's open lifetime has no fence yet", "missing");

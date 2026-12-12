@@ -22,7 +22,7 @@ export function recordRead(caller: Caller, read: DocumentActTarget): void {
 }
 
 /** The current act on a key: its one roster row's fence. Undefined when no row or several hold it. */
-export function openAct(
+function openAct(
   documents: BridgeStateSnapshot["openDocuments"] | undefined,
   key: string | null | undefined,
 ) {
@@ -47,7 +47,7 @@ function lastReadAct(caller: Caller, key: DocumentActTarget["key"]): DocumentAct
 }
 
 /** Carry the submitted act unchanged. An agent write also requires a matching confirmed read. */
-export function writeAct(
+function writeAct(
   caller: Caller,
   target: Extract<ExecutionTarget, { kind: "document" }>,
   readOnly: boolean,

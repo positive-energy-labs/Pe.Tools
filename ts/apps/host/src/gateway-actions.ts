@@ -7,7 +7,7 @@ import {
 import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
-import type { HomeRead } from "@pe/host-core";
+import { RevitFleet, type Dispatched, type HomeRead, type RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
 import {
@@ -30,11 +30,20 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { directorySnapshot } from "./command-reads.ts";
 import { refreshProjectContent } from "./content-roots.ts";
-import { admitScript, consentedRead } from "./control.ts";
-import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import { checkFailure, fleetResolveSession } from "./fleet-helpers.ts";
-import { preparedGatewaySchema, stepCheck, successorOf } from "./gateway-action-contract.ts";
-import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
+import { preparedGatewaySchema, stepCheck } from "./gateway-action-contract.ts";
+import {
+  admitScript,
+  consentedRead,
+  gatewayTarget,
+  operationDefinition,
+  requireEligibleCaller,
+} from "./gateway-catalog.ts";
 import { scriptCallerEvidence } from "./guards.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
@@ -72,7 +81,7 @@ const gatewayNativeLeaves = (key: string): readonly string[] =>
     : ["host.ops.catalog", ...(key === "scripting.execute" ? ["revit.detail.elements"] : []), key];
 
 /** A host-leaf operation, run on the journal-owned attempt fiber with the journal's services. */
-export type GatewayLocalContext = {
+type GatewayLocalContext = {
   receiptId: string;
   settingPath?: string;
   caller: import("@pe/host-contracts/agent").Caller;
@@ -85,14 +94,48 @@ export type GatewayLocal = (
 ) => Effect.Effect<unknown, unknown, AttemptHost>;
 
 /** Generated native metadata is the fallback contract; public semantic implementations are hidden. */
+function projectRecoveredStep(
+  step: import("@pe/host-contracts/agent").ActionStep,
+  dispatched: Dispatched,
+): import("@pe/host-contracts/agent").ActionStep {
+  const { outcome } = dispatched;
+  const { id, key, kind, input, process: proc } = step;
+  const base = { id, key, kind, input, ...(proc ? { process: proc } : {}) };
+  switch (outcome.kind) {
+    case "succeeded":
+      return { ...base, state: "succeeded", result: (outcome.result ?? null) as {} | null };
+    case "failed":
+      return { ...base, state: "failed", error: outcome.message, status: outcome.status };
+    case "cancelled":
+      return {
+        ...base,
+        state: "cancelled",
+        error: "Cancelled",
+        status: 499,
+        ...(outcome.notDispatched ? { notDispatched: true } : {}),
+      };
+    case "refused":
+      return {
+        ...base,
+        state: "failed",
+        error: outcome.message,
+        status: 409,
+        notDispatched: true,
+      };
+    default:
+      return { ...base, state: "unknown", error: outcome.message, status: 503 };
+  }
+}
+
 export function gatewayExecutor(
   key: string,
   bridge: CommandFleet,
   local: GatewayLocal,
   pictures: import("./captures-route.ts").PictureCaptures,
   options?: {
-    readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
+    readonly config?: DesktopHostConfigValue;
     readonly homeRead?: HomeRead["Service"];
+    readonly revitRead?: RevitRead["Service"];
   },
 ): CommandExecutor {
   const observe = async ({ admission }: CommandContext) => {
@@ -109,7 +152,8 @@ export function gatewayExecutor(
     const session =
       admission.target.kind === "host" || isTsOnlyOperationKey(key)
         ? undefined
-        : await Effect.runPromise(
+        : // effect-edge: island, phase 5
+          await Effect.runPromise(
             fleetResolveSession(
               bridge,
               target.kind === "document"
@@ -121,7 +165,14 @@ export function gatewayExecutor(
                 : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
             ),
           );
-    return { session, metadata: await operationDefinition(key, bridge as never, session as never) };
+    // effect-edge: island, phase 5
+    const roster = await Effect.runPromise(bridge.roster);
+    const revitRead = options?.revitRead;
+    return {
+      roster,
+      session,
+      metadata: await operationDefinition(key, revitRead, session?.sessionId),
+    };
   };
   const validateInput = (
     input: unknown,
@@ -149,7 +200,7 @@ export function gatewayExecutor(
             : !isTsOnlyOperationKey(key) && metadata.needs === "nothing"
               ? "session"
               : metadata.needs,
-        principal: metadata.principal,
+        principal: "principal" in metadata ? metadata.principal : undefined,
         effect: "command",
         dirties: [],
         input: z.record(z.string(), z.unknown()),
@@ -160,7 +211,7 @@ export function gatewayExecutor(
       const { admission, caller } = ctx;
       const target = admission.target.kind === "document" ? admission.target : undefined;
       const readTarget = consentedRead(caller, key, admission.input, target) ? target : undefined;
-      const { session, metadata } = await observe(ctx);
+      const { roster, session, metadata } = await observe(ctx);
       const consumes: Consumed[] = [];
       const effects: Footprint = [];
       let payload: z.infer<typeof preparedGatewaySchema> = { kind: "host-leaf" };
@@ -178,7 +229,7 @@ export function gatewayExecutor(
         (key === "settings.tiers.write" ||
           (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
           ? { kind: "document" as const, key: target.key }
-          : gatewayTarget(key, metadata.needs, session as never, target?.key);
+          : gatewayTarget(key, metadata.needs, roster, session?.sessionId, target?.key);
       const actual = admission.target;
       if (expected.kind === "document" && actual.kind === "document") {
         if (expected.key !== actual.key) throw refused("Target does not match operation needs");
@@ -188,9 +239,12 @@ export function gatewayExecutor(
       validateInput(admission.input, metadata);
       if (session) {
         if (target && !session.document) throw refused("The document has no exact opening fence");
-        process = await readOriginalProcess(
-          session.processId,
-          session.processStartUtcUnixMs ?? NaN,
+        const hostConfig = options?.config ?? resolveDesktopHostConfig();
+        // effect-edge: island, phase 5
+        process = await Effect.runPromise(
+          readOriginalProcess(session.processId, session.processStartUtcUnixMs ?? NaN).pipe(
+            Effect.provideService(DesktopHostConfig, hostConfig),
+          ),
         );
         consumes.push({
           kind: "incarnation",
@@ -244,7 +298,8 @@ export function gatewayExecutor(
             if (authored.tier === "project") ctx.act();
             const home =
               target && options?.homeRead
-                ? await Effect.runPromise(
+                ? // effect-edge: island, phase 5
+                  await Effect.runPromise(
                     options.homeRead.projectHome(target.key).pipe(
                       Effect.provide(FeedDepsNoopLayer),
                       Effect.orElseSucceed(() => Option.none()),
@@ -488,12 +543,12 @@ export function gatewayExecutor(
               const step: Effect.Effect<unknown, unknown, AttemptHost> =
                 target.kind === "document"
                   ? key === "scripting.execute"
-                    ? (runPodScript(
-                        bridge as never,
+                    ? runPodScript(
+                        bridge as RevitFleet["Service"],
                         { act: ctx.act(), session: target.session },
                         input,
                         requestId,
-                      ) as Effect.Effect<unknown, unknown, AttemptHost>)
+                      )
                     : nativeStep(
                         bridge,
                         { key: target.key, act: actFor(ctx, key), session: target.session },
@@ -574,21 +629,31 @@ export function gatewayExecutor(
       const prepared = raw as z.infer<typeof preparedGatewaySchema>;
       if (prepared.kind !== "native-leaf")
         throw Error("This command has no native receipt recovery");
-      const read = await readNativeReceipt(
-        step,
-        prepared.process,
-        await successorOf(bridge, prepared.sdkSession),
+      // effect-edge: island, phase 5
+      const dispatched: Dispatched = await Effect.runPromise(
+        readNativeReceipt(step.id, prepared.process).pipe(
+          Effect.provideService(RevitFleet, bridge as RevitFleet["Service"]),
+        ),
       );
-      if (read.step.state !== "succeeded") return read;
+      const recoveredStep = projectRecoveredStep(step, dispatched);
+      if (recoveredStep.state !== "succeeded") {
+        return {
+          step: recoveredStep,
+          evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
+        };
+      }
       // The live step's own check decides whether the saved response confirms the requested step.
       try {
-        stepCheck(step.key, step.input)(read.step.result);
-        return read;
-      } catch (error) {
-        const { result, state: _state, ...intent } = read.step;
+        stepCheck(step.key, step.input)(recoveredStep.result);
         return {
-          ...read,
+          step: recoveredStep,
+          evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
+        };
+      } catch (error) {
+        const { result, state: _state, ...intent } = recoveredStep;
+        return {
           step: { ...intent, ...checkFailure(error, result) },
+          evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
         };
       }
     },

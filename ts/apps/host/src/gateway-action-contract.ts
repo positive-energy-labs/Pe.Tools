@@ -69,8 +69,9 @@ function temporarySucceeded(value: unknown): boolean {
 }
 
 /** The fleet session now serving the original's SDK session, whatever process it runs in. */
-export async function successorOf(fleet: CommandFleet | undefined, sdkSession: unknown) {
+async function successorOf(fleet: CommandFleet | undefined, sdkSession: unknown) {
   if (!fleet || typeof sdkSession !== "string") return undefined;
+  // effect-edge: island, phase 5
   const view = await Effect.runPromise(
     fleetResolveSession(fleet, { sdkSession }).pipe(Effect.orElseSucceed(() => undefined)),
   );

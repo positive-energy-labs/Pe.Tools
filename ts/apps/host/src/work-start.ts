@@ -4,7 +4,7 @@ import { command, io, refused, StepFailure } from "@pe/host-internal/product";
 import { commands } from "@pe/product-catalog/actions";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Effect } from "effect";
-import { workActorOf } from "./control.ts";
+import { workActorOf } from "./gateway-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 
 export const workStartExecutor = (
@@ -38,7 +38,7 @@ export const workStartExecutor = (
   });
 
 /** Native `@pe/host-core` `Command` for `work.start` writing through `WorkWrite` with a branded `Writer` (P-021). */
-export function makeWorkStartCoreCommand(
+function makeWorkStartCoreCommand(
   workWrite: WorkWrite["Service"],
   workspace?: RouteWorkspace,
 ): CoreCommand<

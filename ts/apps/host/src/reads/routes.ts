@@ -27,8 +27,6 @@ import { z } from "zod";
 import { shellTimelineRead } from "./shell-timeline.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
 
-export { graphRouteIds } from "../command-registry.ts";
-
 /** Portable `@pe/host-core` product read definitions ready for `hostCoreLayer({ reads })`. */
 export const coreProductReads: ReadonlyArray<RegisteredRead<any, any>> = [
   ...Object.values(ductsCoreReads),
@@ -65,7 +63,7 @@ export const registeredReads: HostReadRegistry = readRegistry([
 ]);
 
 /** HTTP adapters select a read; composition and freshness belong to the evaluator. */
-export function graphRoute(
+function graphRoute(
   id: string,
   raw: unknown,
   registry: HostReadRegistry = registeredReads,

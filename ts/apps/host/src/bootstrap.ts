@@ -12,7 +12,7 @@ import {
   type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import { Refused, type ActionJournal, type Command, type Writer } from "@pe/host-core";
-import { requireHuman } from "./control.ts";
+import { requireHuman } from "./gateway-catalog.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { sdkEnvelope } from "./local/sdk-cli-step.ts";
 

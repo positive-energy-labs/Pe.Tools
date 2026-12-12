@@ -1,7 +1,11 @@
 import {
+  addressSchema,
   documentActTargetSchema,
   documentKeySchema,
+  documentLineageEventSchema,
+  type Address,
   type DocumentActTarget,
+  type DocumentLineageEvent,
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import {
@@ -67,6 +71,8 @@ const openFenceWireSchema = Schema.Struct({
   keyEpoch: Schema.Int,
 });
 
+const optionalNullableString = Schema.optional(Schema.NullOr(Schema.String));
+
 const sseDocumentWireSchema = Schema.Struct({
   openId: Schema.String,
   key: Schema.String,
@@ -74,6 +80,21 @@ const sseDocumentWireSchema = Schema.Struct({
   title: Schema.String,
   isActive: Schema.Boolean,
   changeRevision: Schema.Int,
+  isFamily: Schema.optional(Schema.Boolean),
+  isFamilyDocument: Schema.optional(Schema.Boolean),
+  path: optionalNullableString,
+  centralPath: optionalNullableString,
+  persistence: Schema.optional(
+    Schema.NullOr(Schema.Literals(["cloud", "local-workshared", "local", "unsaved"])),
+  ),
+  window: Schema.optional(Schema.NullOr(Schema.Literals(["windowed", "headless"]))),
+  isDetached: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  modelGuid: optionalNullableString,
+  projectGuid: optionalNullableString,
+  address: optionalNullableString,
+  projectHome: optionalNullableString,
+  isModified: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  stamp: Schema.optional(Schema.Struct({ isModified: Schema.Boolean })),
 });
 
 export const sseInventoryFrameSchema = Schema.Struct({
@@ -81,10 +102,29 @@ export const sseInventoryFrameSchema = Schema.Struct({
   incarnationId: Schema.String,
   seq: Schema.Int,
   documents: Schema.Array(sseDocumentWireSchema),
+  lineage: Schema.optional(Schema.Array(Schema.Unknown)),
   removedOpenIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type SseInventoryFrame = typeof sseInventoryFrameSchema.Type;
 export type SseDocumentRow = typeof sseDocumentWireSchema.Type;
+
+export function decodeDocumentAddress(row: SseDocumentRow): Address | null {
+  const candidate = row.address ?? row.modelGuid ?? (row.isDetached ? null : row.path) ?? null;
+  if (!candidate) return null;
+  return addressSchema.safeParse(candidate).data ?? null;
+}
+
+export function decodeLineageEvents(
+  raw: ReadonlyArray<unknown> | undefined,
+): ReadonlyArray<DocumentLineageEvent> {
+  if (!raw?.length) return [];
+  const events: DocumentLineageEvent[] = [];
+  for (const item of raw) {
+    const parsed = documentLineageEventSchema.safeParse(item);
+    if (parsed.success) events.push(parsed.data);
+  }
+  return events;
+}
 
 const decodeOpWireSync = Schema.decodeUnknownSync(opWireFrameSchema);
 const decodeLateWireSync = Schema.decodeUnknownSync(lateWireFrameSchema);

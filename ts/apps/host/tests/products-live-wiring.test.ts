@@ -1,13 +1,13 @@
 /**
- * Zero-mock live wiring witnesses for Wave 3 integrity hold fixes:
- * - P-034: live duct catalogs read real Catalogs/<folder>/catalog.json files through HomeFiles
- * - P-035: live RHVAC ops run the real desktop runner without 501 or infinite recursion
- * - P-036: dead POST /pe/reading route removed & borrowed-mode dev-proxy allows POST /pe/reads/value
- * - P-038(b): host.resource read enforces timeout/abort instead of hanging forever
+ * Zero-mock live wiring witnesses for Wave 3 & Wave 4 integrity hold fixes:
+ * - P-034 + P-044(a): live duct catalogs read real Catalogs/<folder>/catalog.json files through HomeFiles and reject symlink escapes
+ * - P-035 + live /pe/history: live RHVAC ops run the real desktop runner through `makePeAppLayer` + `desktopHostLayer`, and live `GET /pe/history` responds 200 JSON
+ * - P-036 + P-044(c): dead POST /pe/reading route removed & borrowed-mode dev-proxy allows POST /pe/reads/value while refusing writes and `readsOnly` write-kinds (`families-matrix`)
+ * - P-038(b): `host.resource` read on `@pe/host-core` `ReadDoor` enforces timeout/abort instead of hanging forever
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeHttpServer } from "@effect/platform-node";
@@ -15,8 +15,7 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { reveal } from "@pe/host-contracts/credential-read";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { mintContext } from "../src/control.ts";
-import { RhvacRunner } from "@pe/host-core";
+import { ReadDoor, RequestIdentity, RhvacRunner } from "@pe/host-core";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { catalogs, catalogsHome } from "@pe/ducts-host/duct-catalogs";
@@ -26,29 +25,13 @@ import { HttpRouter } from "effect/http";
 import { expect, test } from "vite-plus/test";
 import { checkoutIngress, checkoutServiceName } from "../../web/dev-proxy.ts";
 import { makePeAppLayer } from "../src/app.ts";
-import { makeReadOwner } from "../src/builtin-inputs.ts";
-import { HostInputContext } from "../src/input-context.ts";
-import { openJournal } from "../src/host-program.ts";
-import {
-  hostCapabilities,
-  hostOwnership,
-  hostState,
-  hostWorkStore,
-} from "../src/host-ownership.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import { resolveDesktopHostConfig, toDesktopCapabilities } from "../src/desktop-config.ts";
 import { desktopRhvacRunnerLayer } from "../src/local/contributions.ts";
-import { HostDocumentMarks } from "../src/document-marks.ts";
-import { HostSessionInventory } from "../src/session-inventory.ts";
-import { HostNativeRead } from "@pe/host-internal/native-read";
-import { retainedReadings } from "@pe/host-internal/sqlite";
-import { RevitBridgeDetached } from "../src/bridge.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
-import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import {
-  stateFixture,
-  mkdtempSync as makeIsolatedTempDir,
-} from "../../../tests/isolated-home/storage.ts";
-import { SdkDriverLive, SdkSession } from "../src/sdk-session.ts";
-import { settle, settleExit } from "./effect-test.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { settle, settleExit, selectedAct } from "./effect-test.ts";
 import "../src/product-executors.generated.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
@@ -64,8 +47,16 @@ function withTempDir<T>(prefix: string, run: (dir: string) => Promise<T>): Promi
   });
 }
 
-test("P-034: live catalogsHome and HomeFiles read seeded duct catalog tables and findings", async () => {
-  await withTempDir("pe-p034-catalogs-", async (homeRoot) => {
+test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog tables and refuse symlink escapes outside home root", async () => {
+  const hostOwnership = resolveDesktopHostConfig();
+  const hostState = () => hostOwnership.stateTree();
+  await withTempDir("pe-p034-catalogs-", async (baseDir) => {
+    const homeRoot = join(baseDir, "user-home");
+    const outsideRoot = join(baseDir, "outside-secret");
+    mkdirSync(join(outsideRoot, "escaped-cat"), { recursive: true });
+    writeFileSync(join(outsideRoot, "escaped-cat", "catalog.json"), PRICE_CATALOG_JSON);
+    writeFileSync(join(outsideRoot, "escaped-cat", "lbp.pdf"), "%PDF-1.4\n%outside\n");
+
     const validFolder = join(homeRoot, "Catalogs", "price-lbp");
     mkdirSync(validFolder, { recursive: true });
     writeFileSync(join(validFolder, "catalog.json"), PRICE_CATALOG_JSON);
@@ -75,7 +66,14 @@ test("P-034: live catalogsHome and HomeFiles read seeded duct catalog tables and
     mkdirSync(missingJsonFolder, { recursive: true });
     writeFileSync(join(missingJsonFolder, "readme.txt"), "no catalog.json here");
 
-    // 1. Direct catalogsHome.read invocation
+    // P-044(a) symlink-escape 1: a subfolder symlink inside Catalogs/ pointing outside homeRoot is ignored.
+    symlinkSync(
+      join(outsideRoot, "escaped-cat"),
+      join(homeRoot, "Catalogs", "linked-outside"),
+      "dir",
+    );
+
+    // 1. Direct catalogsHome.read invocation (only price-lbp is read; symlinked outside folder is NOT read)
     const direct = await catalogsHome.read([{ tier: "user", root: homeRoot }], hostState().home);
     expect(Object.keys(direct.tables)).toEqual(["price-lbp-15a"]);
     expect(direct.tables["price-lbp-15a"]?.title).toBe("Price LBP/LBPH Core 15A");
@@ -84,6 +82,18 @@ test("P-034: live catalogsHome and HomeFiles read seeded duct catalog tables and
       file: "Catalogs/price-lbp/catalog.json",
     });
     expect(direct.findings).toContain("incomplete-cat: catalog.json is missing");
+    expect(direct.findings.some((f) => f.includes("linked-outside"))).toBe(false);
+
+    // P-044(a) symlink-escape 2: a home whose entire Catalogs/ dir symlinks outside root is NOT read.
+    const symlinkedHome = join(baseDir, "symlinked-catalogs-home");
+    mkdirSync(symlinkedHome, { recursive: true });
+    symlinkSync(outsideRoot, join(symlinkedHome, "Catalogs"), "dir");
+    const escapedReading = await catalogsHome.read(
+      [{ tier: "user", root: symlinkedHome }],
+      hostState().home,
+    );
+    expect(Object.keys(escapedReading.tables)).toEqual([]);
+    expect(escapedReading.findings).toEqual([]);
 
     // 2. Live HomeFiles layer (`declared("catalogs").read(...)` + `catalogs.from(files, null)`)
     const layer = HomeFiles.layer(hostState().home, {
@@ -101,7 +111,7 @@ test("P-034: live catalogsHome and HomeFiles read seeded duct catalog tables and
     expect(viaHomeFiles.findings).toContain("incomplete-cat: catalog.json is missing");
 
     // 3. Duplicate table id across two homes rejects both and reports a finding
-    const secondHome = join(homeRoot, "firm-home");
+    const secondHome = join(baseDir, "firm-home");
     const dupFolder = join(secondHome, "Catalogs", "dup-price");
     mkdirSync(dupFolder, { recursive: true });
     writeFileSync(join(dupFolder, "catalog.json"), PRICE_CATALOG_JSON);
@@ -120,7 +130,8 @@ test("P-034: live catalogsHome and HomeFiles read seeded duct catalog tables and
   });
 });
 
-test("P-035: live RHVAC ops execute desktop runner directly and through live host HTTP /call (no 501, no recursion)", async () => {
+test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + makePeAppLayer and GET /pe/history returns 200 JSON", async () => {
+  const hostOwnership = resolveDesktopHostConfig();
   await withTempDir("pe-p035-rhvac-", async (dir) => {
     const alphaPath = join(dir, "alpha.r10");
     const betaPath = join(dir, "beta.r10");
@@ -164,26 +175,35 @@ test("P-035: live RHVAC ops execute desktop runner directly and through live hos
       }
     }
 
-    // 2. Live host op runtime (`makePeAppLayer` + `openJournal` + real HTTP `POST /call`)
+    // 2. Live host op runtime (`desktopHostLayer` + `makePeAppLayer` + real HTTP `POST /call` & `GET /pe/history`)
     const scope = Scope.makeUnsafe();
     const server = createServer();
     const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-p035-state-"));
+    const ctxToken = mintContext({ kind: "human", via: "cli" });
     try {
-      const stateDir = stateFixture(isolatedStateDir);
-      const inputs = await settle(
-        HostInputContext.pipe(Effect.provide(HostInputContext.layer({ kind: "live" }))),
-      );
-      const journalCtx = await settle(openJournal(null, stateDir).pipe(Scope.provide(scope)));
-      expect(Option.isSome(Context.getOption(journalCtx, RhvacRunner))).toBe(true);
-
       let port = 0;
       const latch = Deferred.makeUnsafe<void>();
       const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+      const readRuntime: DesktopReadRuntime = {};
+      const coreLayer = desktopHostLayer(hostOwnership, {
+        readRuntime,
+        ports: {
+          authorityDb: { path: join(isolatedStateDir, "pe.db") },
+          cacheDb: { path: join(isolatedStateDir, "cache.db") },
+          blobs: { rootDir: join(isolatedStateDir, "blobs") },
+          principalVerifier: {
+            port: () => port,
+            authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
+          },
+        },
+      });
       const { routes, services } = makePeAppLayer(
         {
-          inputs,
+          config: hostOwnership,
+          coreLayer,
+          readRuntime,
           port: 0,
-          capabilities: { ...hostCapabilities, revit: false },
+          capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
           authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
           lifecycle: { latch, handle },
           webRoot: null,
@@ -191,11 +211,10 @@ test("P-035: live RHVAC ops execute desktop runner directly and through live hos
         () => port,
       );
       const fullServices = services.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(NodeHttpServer.layerHttpServices, Layer.succeedContext(journalCtx)),
-        ),
+        Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
       );
       const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+      expect(Option.isSome(Context.getOption(serviceContext, RhvacRunner))).toBe(true);
       const serviceLayer = Layer.succeedContext(serviceContext);
       const httpEffect = await settle(
         HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(
@@ -215,7 +234,7 @@ test("P-035: live RHVAC ops execute desktop runner directly and through live hos
       const baseUrl = `http://127.0.0.1:${port}`;
       const callHeaders = {
         "content-type": "application/json",
-        [HOST_CONTEXT_HEADER]: reveal(mintContext({ kind: "human", via: "cli" })),
+        [HOST_CONTEXT_HEADER]: reveal(ctxToken),
         [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
       };
 
@@ -254,7 +273,19 @@ test("P-035: live RHVAC ops execute desktop runner directly and through live hos
       const missingOpenBody = await missingOpenRes.text();
       expect(missingOpenBody).toContain(".r10 file not found");
       expect(missingOpenBody).not.toContain("RHVAC runs only on the desktop host");
+
+      // Live `/pe/history` returns HTTP 200 JSON on the cutover host!
+      const historyRes = await fetch(
+        `${baseUrl}/pe/history?document=${encodeURIComponent(selectedAct.key)}`,
+        {
+          headers: { [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName },
+        },
+      );
+      expect(historyRes.status).toBe(200);
+      const historyJson = (await historyRes.json()) as { points?: unknown[] };
+      expect(Array.isArray(historyJson.points)).toBe(true);
     } finally {
+      retireContext(ctxToken);
       server.close();
       await settle(Scope.close(scope, Exit.void));
       rmSync(isolatedStateDir, { recursive: true, force: true });
@@ -262,7 +293,7 @@ test("P-035: live RHVAC ops execute desktop runner directly and through live hos
   });
 });
 
-test("P-036: dead POST /pe/reading is removed and borrowed-mode dev-proxy allows POST /pe/reads/value while refusing writes", async () => {
+test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-proxy allows POST /pe/reads/value while refusing writes and readsOnly write-kinds", async () => {
   expect("reading.get" in httpRoutes).toBe(false);
 
   const upstreamHits: Array<{ method: string; url: string; body: string }> = [];
@@ -354,7 +385,31 @@ test("P-036: dead POST /pe/reading is removed and borrowed-mode dev-proxy allows
     });
     expect(settingsRes.status).toBe(200);
 
-    // 3. Invalid POST /pe/reads/value body is refused with 403
+    // 3. P-044(c): `readsOnly` blocks TransactRead `families-matrix` resource read AND raw `/call` with 403
+    const matrixReadRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: serviceName,
+      },
+      body: JSON.stringify({
+        read: "host.resource",
+        args: { kind: "families-matrix", documentKey: "doc-1" },
+      }),
+    });
+    expect(matrixReadRes.status).toBe(403);
+
+    const matrixCallRes = await fetch(`${proxyOrigin}/call`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: serviceName,
+      },
+      body: JSON.stringify({ key: "revit.matrix.loaded-families", request: {} }),
+    });
+    expect(matrixCallRes.status).toBe(403);
+
+    // 4. Invalid POST /pe/reads/value body is refused with 403
     const badReadRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
       method: "POST",
       headers: {
@@ -365,7 +420,7 @@ test("P-036: dead POST /pe/reading is removed and borrowed-mode dev-proxy allows
     });
     expect(badReadRes.status).toBe(403);
 
-    // 4. Retired POST /pe/reading is refused with 403
+    // 5. Retired POST /pe/reading is refused with 403
     const retiredRes = await fetch(`${proxyOrigin}/pe/reading`, {
       method: "POST",
       headers: {
@@ -376,7 +431,7 @@ test("P-036: dead POST /pe/reading is removed and borrowed-mode dev-proxy allows
     });
     expect(retiredRes.status).toBe(403);
 
-    // 5. Write routes remain blocked with 403
+    // 6. Write routes remain blocked with 403
     const writeWorkRes = await fetch(`${proxyOrigin}/pe/route-state/fans/apply`, {
       method: "POST",
       headers: {
@@ -413,62 +468,53 @@ test("P-036: dead POST /pe/reading is removed and borrowed-mode dev-proxy allows
   }
 });
 
-test("P-038(b): stalled host.resource read aborts on timeout and releases observer", async () => {
-  const scope = Scope.makeUnsafe();
+test("P-038(b): stalled host.resource read on @pe/host-core ReadDoor aborts on timeout and releases observer", async () => {
+  const hostOwnership = resolveDesktopHostConfig();
+  const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-p038b-state-"));
+  let observerStopped = false;
+  const readRuntime: DesktopReadRuntime = {
+    resourceTimeoutMs: 120,
+    observe: () => () => {
+      observerStopped = true;
+    },
+  };
   try {
-    const inputs = await settle(
-      HostInputContext.pipe(Effect.provide(HostInputContext.layer({ kind: "live" }))),
-    );
-    const bridge = await settle(
-      RevitBridge.pipe(Effect.provide(RevitBridgeDetached()), Scope.provide(scope)),
-    );
-    const bridgeLayer = Layer.succeed(RevitBridge, bridge);
-    const sdkLayer = SdkSession.layer.pipe(
-      Layer.provide(Layer.mergeAll(SdkDriverLive, bridgeLayer)),
-    );
-    const owner = await settle(
-      makeReadOwner(inputs, {
-        store: hostWorkStore(),
-        resourceTimeoutMs: 120,
-        live: {
-          owner: retainedReadings(bridge),
-          native: Layer.succeed(HostNativeRead, {
-            resolve: () => Effect.die(new Error("unused")),
-            read: () => Effect.die(new Error("unused")),
+    const exit = await settleExit(
+      Effect.gen(function* () {
+        const door = yield* ReadDoor;
+        return yield* door.value({
+          read: "host.resource",
+          args: { kind: "machine" },
+        });
+      }).pipe(
+        Effect.provideService(RequestIdentity, {
+          requestId: "req-p038b",
+          caller: { kind: "human", via: "local" },
+          readOnly: true,
+        }),
+        Effect.provide(
+          desktopHostLayer(hostOwnership, {
+            readRuntime,
+            ports: {
+              authorityDb: { path: join(isolatedStateDir, "pe.db") },
+              cacheDb: { path: join(isolatedStateDir, "cache.db") },
+              blobs: { rootDir: join(isolatedStateDir, "blobs") },
+            },
           }),
-          files: HomeFiles.layer(hostState().home, { firm: null, homes: () => [] }),
-          marks: HostDocumentMarks.layer.pipe(Layer.provide(bridgeLayer)),
-          inventory: HostSessionInventory.layer.pipe(
-            Layer.provide(Layer.mergeAll(bridgeLayer, sdkLayer)),
-          ),
-        },
-      }).pipe(Effect.provideService(RevitBridge, bridge), Scope.provide(scope)),
+        ),
+        Effect.scoped,
+      ),
     );
-
-    let observerStopped = false;
-    const identity = admittedRequestIdentity({ kind: "human", via: "local" }, {});
-    const reqCtx = Context.make(RequestIdentity, identity);
-    const body = { read: "host.resource", args: { kind: "machine" } };
-    const inv = await owner.invocation(
-      reqCtx,
-      new Request("http://127.0.0.1/pe/reads/value", { method: "POST" }),
-      () => () => {
-        observerStopped = true;
-      },
-      {
-        id: "reads.value",
-        route: httpRoutes["reads.value"],
-        params: {},
-        input: { body, params: {}, query: {} } as never,
-      },
-    );
-
-    await expect(inv.readGraph!(body)).rejects.toMatchObject({
-      status: 504,
-      problem: "read.timeout",
-    });
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const reason = exit.cause.reasons[0];
+      expect(reason?._tag).toBe("Fail");
+      if (reason?._tag === "Fail") {
+        expect(reason.error).toMatchObject({ status: 504, problem: "read.timeout" });
+      }
+    }
     expect(observerStopped).toBe(true);
   } finally {
-    await settle(Scope.close(scope, Exit.void));
+    rmSync(isolatedStateDir, { recursive: true, force: true });
   }
 });

@@ -19,6 +19,7 @@ import { sha256Hex, type HeavyReadCache } from "@pe/host-core";
 import { cacheKey, HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
 import { Effect, Option } from "effect";
 import { z } from "zod";
+import { notifyCaptureChanged } from "./feed.ts";
 
 const familiesObservationCodec = jsonCacheCodec<FamiliesObservation>((raw) =>
   familiesObservationSchema.parse(raw),
@@ -32,7 +33,7 @@ const scheduleHistoryRowSchema = z.object({
   at: z.string(),
   label: z.string(),
 });
-export type ScheduleHistoryRow = z.output<typeof scheduleHistoryRowSchema>;
+type ScheduleHistoryRow = z.output<typeof scheduleHistoryRowSchema>;
 const scheduleHistoryCodec = jsonCacheCodec<ReadonlyArray<ScheduleHistoryRow>>((raw) =>
   z.array(scheduleHistoryRowSchema).parse(raw),
 );
@@ -97,10 +98,12 @@ export function makeFamiliesHeavyStore(
       completedAt,
       result: familiesObservationSchema.shape.result.parse(value.result),
     });
+    // effect-edge: island, phase 5
     await Effect.runPromise(
       cache.put(cacheKey(kind, scope, id), familiesObservationCodec, observation),
     );
     if (indexById) {
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(
           cacheKey(FAMILIES_BY_ID_KIND, observation.id, observation.id),
@@ -113,6 +116,7 @@ export function makeFamiliesHeavyStore(
   };
 
   const families = async (id: string): Promise<FamiliesObservation> => {
+    // effect-edge: island, phase 5
     const found = await Effect.runPromise(
       cache.latest(FAMILIES_BY_ID_KIND, id, familiesObservationCodec),
     );
@@ -120,8 +124,12 @@ export function makeFamiliesHeavyStore(
     return found.value.value;
   };
 
-  const saveFamilies: FamiliesHeavyStore["saveFamilies"] = (value) =>
-    putObservation(HEAVY_READ_KINDS.loadedFamilies, workKey(value.work), value, true);
+  const saveFamilies: FamiliesHeavyStore["saveFamilies"] = async (value) => {
+    const scope = workKey(value.work);
+    const saved = await putObservation(HEAVY_READ_KINDS.loadedFamilies, scope, value, true);
+    notifyCaptureChanged({ kind: "families-reading", id: scope });
+    return saved;
+  };
 
   return {
     saveFamiliesProgress: (value) =>
@@ -133,6 +141,7 @@ export function makeFamiliesHeavyStore(
       ),
 
     clearFamiliesProgress: async (document, filter) => {
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.invalidateScope(progressScope(document, filter), FAMILIES_PROGRESS_KIND),
       );
@@ -141,6 +150,7 @@ export function makeFamiliesHeavyStore(
     saveFamilies,
 
     latestFamilies: async (work) => {
+      // effect-edge: island, phase 5
       const found = await Effect.runPromise(
         cache.latest(HEAVY_READ_KINDS.loadedFamilies, workKey(work), familiesObservationCodec),
       );
@@ -189,6 +199,7 @@ export function makeFamiliesHeavyStore(
     },
 
     family: async (id) => {
+      // effect-edge: island, phase 5
       const found = await Effect.runPromise(
         cache.latest(FAMILY_CAPTURE_BY_ID_KIND, id, familyCaptureCodec),
       );
@@ -197,6 +208,7 @@ export function makeFamiliesHeavyStore(
     },
 
     familyReadings: async (scope) => {
+      // effect-edge: island, phase 5
       const found = await Effect.runPromise(
         cache.latest(FAMILY_CAPTURE_KIND, canonicalRouteInput(scope), familyCaptureCodec),
       );
@@ -207,6 +219,7 @@ export function makeFamiliesHeavyStore(
       const id = sha256Hex(JSON.stringify(value));
       const capture = familyCaptureSchema.parse({ id, ...value });
       await current?.();
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(
           cacheKey(FAMILY_CAPTURE_KIND, canonicalRouteInput(value.key), id),
@@ -214,6 +227,7 @@ export function makeFamiliesHeavyStore(
           capture,
         ),
       );
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(cacheKey(FAMILY_CAPTURE_BY_ID_KIND, id, id), familyCaptureCodec, capture),
       );
@@ -233,6 +247,7 @@ export interface ScheduleHeavyStore {
 export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): ScheduleHeavyStore {
   const schedule = async (id: string): Promise<ScheduleReading> => {
     scheduleReadingSchema.shape.id.parse(id);
+    // effect-edge: island, phase 5
     const found = await Effect.runPromise(
       cache.latest(SCHEDULE_BY_ID_KIND, id, scheduleReadingCodec),
     );
@@ -245,6 +260,7 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
   };
 
   const scheduleHistory = async (workspaceId: string): Promise<ScheduleHistoryRow[]> => {
+    // effect-edge: island, phase 5
     const found = await Effect.runPromise(
       cache.latest(SCHEDULE_HISTORY_KIND, workspaceId, scheduleHistoryCodec),
     );
@@ -254,6 +270,7 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
   return {
     saveSchedule: async (raw) => {
       const reading = scheduleReadingSchema.parse(raw);
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(
           cacheKey(HEAVY_READ_KINDS.schedule, reading.workspaceId, reading.id),
@@ -261,6 +278,7 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
           reading,
         ),
       );
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(
           cacheKey(SCHEDULE_BY_ID_KIND, reading.id, reading.id),
@@ -273,6 +291,7 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
         { id: reading.id, at: reading.capturedAt, label: "grid read" },
         ...prior.filter((row) => row.id !== reading.id),
       ].slice(0, 50);
+      // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(
           cacheKey(SCHEDULE_HISTORY_KIND, reading.workspaceId, `${reading.id}:history`),
@@ -285,6 +304,7 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
     schedule,
     scheduleHistory,
     scheduleWork: async (workspaceId) => {
+      // effect-edge: island, phase 5
       const found = await Effect.runPromise(
         cache.latest(HEAVY_READ_KINDS.schedule, workspaceId, scheduleReadingCodec),
       );

@@ -80,7 +80,7 @@ async function cancelFamiliesRead({ runs }: Reader, id: string, document: Docume
   await run.cancelNative();
 }
 
-export interface ReadFamiliesOptions {
+interface ReadFamiliesOptions {
   readonly fleet?: CommandFleet;
   readonly cache?: HeavyReadCache["Service"];
   readonly readId: string;
@@ -417,6 +417,7 @@ const makeFamiliesReader = Effect.gen(function* () {
   const marks = yield* HostDocumentMarks;
   const clock = yield* Clock.clockWith(Effect.succeed);
   const lock = yield* Semaphore.make(1);
+  // effect-edge: island, phase 5
   const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
   const launch = peRevitLaunchForConfig(config);
   const reader: Reader = {

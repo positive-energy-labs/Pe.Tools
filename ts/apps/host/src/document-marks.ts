@@ -8,20 +8,10 @@
  * marks the closed document: nothing can be known about a model we are not attached to, so every
  * Reading taken before that moment is changed until it is read again.
  */
-import { Clock, Context, Effect, Layer, Schema, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Stream } from "effect";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { Refused, RevitFleet } from "@pe/host-core";
 import type { DoorFailure } from "@pe/host-internal/request-contracts";
-import { canonicalJson } from "@pe/host-internal/native-read";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import {
-  captureSelector,
-  replaySelector,
-  type RecordingReader,
-  type RecordingWriter,
-  type SelectRecorded,
-  type TakingObserver,
-} from "@pe/host-internal/input-recording";
 
 export interface DocumentMarks {
   /** Earliest read this host can judge against its own observed change events. */
@@ -42,12 +32,6 @@ interface MarkSnapshot {
   readonly observedSince?: number;
   readonly changedAt: number | null;
 }
-const markSnapshot = Schema.Struct({
-  generation: Schema.optionalKey(Schema.Number),
-  observedSince: Schema.optionalKey(Schema.Number),
-  changedAt: Schema.NullOr(Schema.Number),
-});
-const markFrame = Schema.Struct({ marks: markSnapshot, servedAt: Schema.Number });
 
 /** The host's marks: the synchronous holder plus the one explicit boundary a recording can keep. */
 export interface HostMarks extends DocumentMarks {
@@ -202,93 +186,9 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
       });
     }),
   );
-  /**
-   * The live holder, each snapshot and frame kept as a taking of exactly the values it answered,
-   * for exactly that ref (and frame), at the moment the reading asked. The synchronous accessors
-   * stay the live holder's.
-   */
-  static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
-    Layer.effect(
-      HostDocumentMarks,
-      Effect.map(
-        Effect.service(HostDocumentMarks),
-        (live): HostMarks => ({
-          ...live,
-          ...markSelectors(captureSelector(writer, observed), live),
-        }),
-      ),
-    );
-  /**
-   * Recorded marks only: `snapshot` and `readFrame` replay the exact recorded values (and frame
-   * time) for that ref, under the root's explicit binding when one is given. No clock, no bridge,
-   * nothing moves. The synchronous accessors have no recorded answer, so they refuse rather than
-   * invent one.
-   */
-  static readonly recorded = (
-    reader: RecordingReader,
-    bindings: ReadonlyMap<string, string> = new Map(),
-  ) => {
-    const unrecorded = () => {
-      throw new InvalidRead({
-        message: "A recording answers document marks only through snapshot(ref) or readFrame",
-        status: 409,
-        problem: "recording.miss",
-      });
-    };
-    const marks = markSelectors(replaySelector(reader, bindings));
-    return Layer.succeed(HostDocumentMarks, {
-      get observedSince(): number {
-        return unrecorded();
-      },
-      changedAt: unrecorded,
-      subscribe: () => () => {},
-      ...marks,
-      readFrame: (ref, frameKey, servedAt) =>
-        Effect.flatMap(marks.readFrame(ref, frameKey), (frame) =>
-          servedAt === undefined || servedAt === frame.servedAt
-            ? Effect.succeed(frame)
-            : Effect.fail(
-                new InvalidRead({
-                  message: `Frame ${frameKey} was served at ${frame.servedAt}, not ${servedAt}`,
-                  status: 409,
-                  problem: "recording.mismatch",
-                }),
-              ),
-        ),
-    } satisfies HostMarks);
-  };
   /** Tests only: a host that observes no Revit, so nothing ever changes. Never a production fallback. */
   static readonly none = Layer.succeed(
     HostDocumentMarks,
     hostMarks({ changedAt: () => null, subscribe: () => () => {} }),
   );
 }
-
-const markSelection = (key: DocumentKey, frame: string | null) => ({
-  input: { kind: "marks", key, frame } as const,
-  scope: canonicalJson(key),
-});
-
-const markSelectors = (
-  select: SelectRecorded,
-  live?: HostMarks,
-): Pick<HostMarks, "snapshot" | "readFrame"> => {
-  const owner = () => {
-    if (!live) throw Error("Recorded marks cannot use the live owner");
-    return live;
-  };
-  return {
-    snapshot: (ref) =>
-      select(
-        () => markSelection(ref, null),
-        markSnapshot,
-        () => owner().snapshot(ref),
-      ),
-    readFrame: (ref, frame, servedAt) =>
-      select(
-        () => markSelection(ref, frame),
-        markFrame,
-        () => owner().readFrame(ref, frame, servedAt),
-      ),
-  };
-};

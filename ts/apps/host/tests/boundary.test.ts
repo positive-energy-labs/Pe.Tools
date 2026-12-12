@@ -9,8 +9,9 @@ import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
 import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
-import { effectTest, testInputContext } from "./effect-test.ts";
-import { ActionJournalService } from "../src/receipt-services.ts";
+import { effectTest } from "./effect-test.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { readFileSync } from "node:fs";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +21,6 @@ import { Cause, Context, Deferred, Effect, Exit, Layer } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
 import { makeHttpLive } from "../src/app.ts";
-import { hostOwnership } from "../src/host-ownership.ts";
 
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
@@ -101,6 +101,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
   process.env.LOCALAPPDATA = localAppData;
   process.env.PE_TOOLS_PRODUCT_HOME = join(localAppData, "content");
   process.env.PE_TOOLS_WEB_DIST = webDir;
+  const hostOwnership = resolveDesktopHostConfig();
   // appBase is resolved the same way the running host resolves it (LOCALAPPDATA now = temp).
   const appBase = hostOwnership.rootPath;
 
@@ -111,12 +112,12 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
   const program = Effect.scoped(
     Effect.gen(function* () {
       const HttpLive = makeHttpLive({
-        inputs: testInputContext(),
+        config: hostOwnership,
         capabilities: { revit: true },
         port: 0,
         lifecycle: { latch, handle },
         webRoot: webDir,
-      }).pipe(Layer.provide(ActionJournalService.live(null)));
+      });
       yield* Effect.raceFirst(Layer.launch(HttpLive), Deferred.await(latch));
     }),
   );
@@ -344,7 +345,7 @@ test("boot refuses an undeclared Pages route", async () => {
     await expectBootRefusal(
       HttpRouter.toWebHandler(
         pagesRoute().pipe(
-          Layer.provide(ActionJournalService.live(null)),
+          Layer.provide(desktopHostLayer(resolveDesktopHostConfig())),
           Layer.provide(
             Layer.succeed(
               HttpServer.HttpServer,

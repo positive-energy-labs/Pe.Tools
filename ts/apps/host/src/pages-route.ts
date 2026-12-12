@@ -71,17 +71,15 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import {
-  currentCaller,
   mintPageDoor,
   mintPageLoad,
   pageLoadOf,
   OPAQUE_ORIGIN,
-  pairedDevice,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
-  refusalHeaders,
   type PageLoad,
-} from "./control.ts";
+} from "./page-identity.ts";
+import { pairedDevice, refusalHeaders } from "./gateway-catalog.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
   listPackages,
@@ -1327,10 +1325,15 @@ export function createPagesHandler(
   return (
     request: Request,
     requestWait?: DiscoveryWait,
-    view = fromRevitView(currentCaller(), request, views),
+    view?: PageLoad["view"],
     identity?: RequestIdentityValue,
   ) =>
-    handle(request, requestWait, view, identity).catch((error: unknown) => {
+    handle(
+      request,
+      requestWait,
+      view ?? fromRevitView(identity?.caller ?? { kind: "anonymous" }, request, views),
+      identity,
+    ).catch((error: unknown) => {
       if (!(error instanceof PackageDiscoveryExceeded)) throw error;
       // A browser opening the Page itself (a tab, or the app's frame) has no pe.js yet to ask again, so
       // the answer is a document that says the host's words and asks again by itself.
@@ -1375,7 +1378,7 @@ export function createPagesHandler(
     view: PageLoad["view"],
     requestIdentity?: RequestIdentityValue,
   ): Promise<Response> {
-    const caller = requestIdentity?.caller ?? currentCaller();
+    const caller = requestIdentity?.caller ?? ({ kind: "anonymous" } as const);
     const effectiveIdentity: RequestIdentityValue = requestIdentity ?? {
       requestId: randomUUID(),
       caller,
@@ -1674,8 +1677,8 @@ export const pagesRoute = (
                   key: doc.act.key,
                   fence: doc.act.fence,
                   title: doc.title,
-                  address: null,
-                  isFamilyDocument: false,
+                  address: doc.address ?? null,
+                  isFamilyDocument: doc.isFamilyDocument ?? false,
                   isActive: doc.isActive,
                 }),
               ),
@@ -1687,7 +1690,7 @@ export const pagesRoute = (
           if (!inProc) return Promise.resolve(problem(503, "this host has no in-process Pe door"));
           const forwardIdentity: RequestIdentityValue = identity ?? {
             requestId: randomUUID(),
-            caller: currentCaller(),
+            caller: { kind: "anonymous" },
             readOnly: true,
           };
           return inProc.fetch(forwardIdentity)(

@@ -1,40 +1,47 @@
+/**
+ * P-024 / P-029 desktop Stop integrity witnesses over real loopback HTTP+SSE Revit bridge,
+ * real `desktopRevitTransportLayer`, and real `@pe/host-core` `RevitFleet` + `ActionJournal` + `RunRegistry`
+ * (ZERO mocks!).
+ */
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import type { Caller } from "@pe/host-contracts/agent";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { BridgeWireCodes, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
-import type { AttemptHost } from "@pe/host-internal/action-execution";
-import { BridgeError } from "@pe/host-internal/bridge";
-import { command, StepFailure } from "@pe/host-internal/command-executor";
-import { makeDispatcher, type Session } from "@pe/host-internal/dispatch";
-import { openPeDb } from "@pe/host-internal/sqlite";
-import { Deferred, Effect, Exit, Fiber, FiberMap, Queue, Ref } from "effect";
-import { FetchHttpClient } from "effect/http";
+import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { describe, expect, test } from "vite-plus/test";
-import { z } from "zod";
-import { bindActionDispatch, dispatchRefusal, markDispatched } from "../src/action-dispatch.ts";
-import { ActionJournal, type FiberOwner } from "../src/action-journal.ts";
-import { bindControl } from "../src/control.ts";
-import { hostOwnership } from "../src/host-ownership.ts";
-import { attachSdkBridge } from "../src/sdk-bridge.ts";
-import { SdkBridgeDiscovery, type SdkBridgeSession } from "../src/sdk-bridge-discovery.ts";
-import { sdkSession } from "../src/sdk-session.ts";
-import { detachedBridge, sessionView, settle, testRegistry } from "./effect-test.ts";
+import type { Caller } from "@pe/host-contracts/agent";
+import { BridgeWireCodes, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import {
+  ActionJournal,
+  HomeRead,
+  RequestIdentity,
+  RevitFleet,
+  RevitRead,
+  RunRegistry,
+  WorkRead,
+  writer,
+  type Command,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { desktopHostLayer } from "../src/compose.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import type { SdkBridgeSession } from "../src/local/revit-discovery.ts";
+import { settle, settleSync } from "./effect-test.ts";
 
 const OP_KEY = "test.stop.integrity";
-const HUMAN_CALLER = { kind: "human", via: "cli" } as const;
+const HUMAN_ID: RequestIdentityValue = {
+  requestId: "req-stop-human",
+  caller: { kind: "human", via: "cli" },
+  readOnly: false,
+};
 
-const makeFiberOwner = Effect.fnUntraced(function* () {
-  const map = yield* FiberMap.make<string, unknown, unknown>();
-  const run = yield* FiberMap.runtime(map)<AttemptHost>();
-  return { map, fork: (id, effect) => run(id, effect) } satisfies FiberOwner;
-});
+const turnOf = (thread: string, turn: string): Caller => {
+  const run = { thread, turn };
+  return { kind: "pea", context: `ctx-${thread}`, thread, run, root: run };
+};
 
 function readRequestBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -75,14 +82,15 @@ async function startLoopbackBridge(
       });
       sseStreams.add(res);
       res.on("close", () => sseStreams.delete(res));
-      const frame = {
-        incarnationId: "inc-stop-test",
-        seq: 0,
-        documents: [],
-        lineage: [],
-        modal: null,
-      };
-      res.write(`event: snapshot\nid: inc-stop-test:0\ndata: ${JSON.stringify(frame)}\n\n`);
+      res.write(
+        `event: snapshot\nid: inc-stop-test:0\ndata: ${JSON.stringify({
+          incarnationId: "inc-stop-test",
+          seq: 0,
+          documents: [],
+          lineage: [],
+          modal: null,
+        })}\n\n`,
+      );
       return;
     }
     void Promise.resolve(handler(req, res)).catch((error) => {
@@ -117,32 +125,64 @@ async function startLoopbackBridge(
   };
 }
 
-function makeTestDispatcher() {
-  return makeDispatcher({
-    nativeDispatchDeclaration: () => undefined,
-    command: () => undefined,
-    commandLeafRefusal: () => null,
-    bridgeValidateDispatch: async () => null,
-    bridgeDispatchRefusal: async () => null,
-    recordBridgeQueue: async () => ({}),
+async function bootCoreWithBridge(
+  root: string,
+  endpoint: SdkBridgeSession,
+  scope: Scope.Closeable,
+) {
+  const config = resolveDesktopHostConfig();
+  const layer = desktopHostLayer(config, {
+    ports: {
+      authorityDb: { path: join(root, "pe.db"), walCheckpointInterval: null },
+      cacheDb: { path: join(root, "cache.db") },
+      blobs: { rootDir: join(root, "blobs") },
+      revitTransport: {
+        discover: Effect.succeed({
+          sessions: [endpoint],
+          unreadable: new Set<string>(),
+          complete: true,
+        }),
+        pollInterval: "50 millis",
+      },
+    },
   });
+  const ctx = await settle(Layer.buildWithScope(layer, scope));
+  const fleet = Context.get(ctx, RevitFleet);
+  const journal = Context.get(ctx, ActionJournal);
+  const runs = Context.get(ctx, RunRegistry);
+  const revitRead = Context.get(ctx, RevitRead);
+  const workRead = Context.get(ctx, WorkRead);
+  const homeRead = Context.get(ctx, HomeRead);
+  for (let i = 0; i < 100; i++) {
+    const roster = await settle(fleet.roster);
+    if (roster.sessions.some((s) => s.sessionId === endpoint.sessionId)) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return { fleet, journal, runs, revitRead, workRead, homeRead };
 }
 
-describe("P-029 desktop Stop integrity witnesses (zero-mock)", () => {
-  test("Witness 1: Stop winning between dispatchRefusal and markDispatched refuses 499 (notDispatched) and never sends POST /op/run", async () => {
+describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-mock)", () => {
+  test("Witness 1 (J-M1): Stop winning before dispatch refuses 499 (notDispatched) and never sends POST /op/run", async () => {
     const root = mkdtempSync(join(tmpdir(), "pe-p029-w1-"));
-    const db = openPeDb(join(root, "pe.db"));
+    const scope = Scope.makeUnsafe();
     let opRunCount = 0;
-    const bridgeServer = await startLoopbackBridge(async (req, res) => {
+    const firstEntered = Deferred.makeUnsafe<void>();
+    const releaseFirst = Deferred.makeUnsafe<void>();
+
+    const bridge = await startLoopbackBridge(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
         opRunCount++;
         const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
+        if (opRunCount === 1) {
+          settleSync(Deferred.succeed(firstEntered, undefined));
+          await settle(Deferred.await(releaseFirst));
+        }
         sendJson(res, 200, {
           requestId: parsed.requestId,
           key: parsed.key,
           verdict: "ok",
-          result: { unexpected: true },
+          result: { count: opRunCount },
         });
         return;
       }
@@ -150,166 +190,67 @@ describe("P-029 desktop Stop integrity witnesses (zero-mock)", () => {
     });
 
     try {
+      const { journal, runs } = await bootCoreWithBridge(root, bridge.endpoint, scope);
+      const by = await settle(writer(HUMAN_ID).pipe(Effect.provideService(RunRegistry, runs)));
+
+      // Hold the session's serial slot with command 1.
+      const act1 = `act-hold-${randomUUID()}`;
       await settle(
-        Effect.gen(function* () {
-          const owners = { attempts: yield* makeFiberOwner(), cancels: yield* makeFiberOwner() };
-          const journal = new ActionJournal(
-            () => db,
-            stateTree(root).directory("stop"),
-            Date.now,
-            undefined,
-            undefined,
-            owners,
-          );
-          const dispatcher = yield* makeTestDispatcher();
-          const connected = yield* Deferred.make<void>();
-          yield* attachSdkBridge(dispatcher, (event) =>
-            event.kind === "connected"
-              ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          ).pipe(
-            Effect.provideService(
-              SdkBridgeDiscovery,
-              Effect.succeed({
-                sessions: [bridgeServer.endpoint],
-                unreadable: new Set<string>(),
-                complete: true,
-              }),
-            ),
-          );
-          yield* Deferred.await(connected);
-
-          const actionId = `act-${randomUUID()}`;
-          const stepStarted = yield* Deferred.make<string>();
-          const releaseStep = yield* Deferred.make<void>();
-
-          const executor = command(
-            {
-              says: "P-029 markDispatched race witness",
-              needs: "nothing",
-              effect: "command",
-              dirties: [],
-              input: z.object({}),
-            } as const,
-            z.null(),
-            {
-              bind: async () => ({ effects: [] }),
-              cancel: () => Effect.succeed({ cancelled: true }),
-              run: (_ctx, execution) =>
-                execution
-                  .step("native", OP_KEY, {}, (stepId) =>
-                    Effect.gen(function* () {
-                      yield* Deferred.succeed(stepStarted, stepId);
-                      yield* Deferred.await(releaseStep);
-                      return { done: true };
-                    }),
-                  )
-                  .pipe(Effect.as(null)),
-            },
-          );
-          journal.bindCommands({
-            probe: async () => null,
-            target: async () => {},
-            resolve: () => executor,
-          });
-
-          yield* Effect.promise(() =>
-            journal.invoke(
-              { id: actionId, key: OP_KEY, target: { kind: "host" }, input: {} },
-              { caller: HUMAN_CALLER, basis: null },
-            ),
-          );
-
-          const stepId = yield* Deferred.await(stepStarted);
-
-          // 1a. Confirm dispatchRefusal passes BEFORE Stop.
-          expect(yield* Effect.promise(() => dispatchRefusal(stepId))).toBeNull();
-
-          // 1b. Now exercise the exact sdk-bridge sendOp race window:
-          // `dispatchRefusal` returns null, then Stop commits `cancellationRequested: true`
-          // right before `sdk-bridge.ts` calls `markDispatched(requestId, "bridge")`.
-          // Bind a second step id that delegates `dispatched` directly to the real `journal.markDispatched(stepId, t)`.
-          const raceWireId = `wire-${randomUUID()}`;
-          const unbindRace = bindActionDispatch(raceWireId, {
-            refusal: async () => {
-              const beforeStop = await journal.dispatchRefusal(stepId);
-              expect(beforeStop).toBeNull();
-              // Stop wins RIGHT AFTER dispatchRefusal returned null and BEFORE markDispatched!
-              await journal.cancel(actionId);
-              return beforeStop;
-            },
-            validate: async () => null,
-            dispatched: (transport) => journal.markDispatched(stepId, transport),
-          });
-
-          try {
-            const wireExit = yield* Effect.exit(
-              dispatcher.invoke(
-                OP_KEY,
-                {},
-                null,
-                bridgeServer.endpoint.sessionId,
-                { kind: "none" },
-                raceWireId,
-              ),
-            );
-            expect(Exit.isFailure(wireExit)).toBe(true);
-            if (Exit.isFailure(wireExit)) {
-              const err = wireExit.cause.reasons[0];
-              expect(err?._tag).toBe("Fail");
-              if (err && err._tag === "Fail") {
-                const failure = err.error;
-                expect(failure).toBeInstanceOf(BridgeError);
-                if (failure instanceof BridgeError) {
-                  expect(failure.statusCode).toBe(499);
-                  expect(failure.evidence.notDispatched).toBe(true);
-                }
-              }
-            }
-          } finally {
-            unbindRace();
-          }
-
-          // 1c. Also assert direct `markDispatched` on the cancelled step throws 499 StepFailure.
-          const directErr = yield* Effect.promise(() =>
-            markDispatched(stepId, "bridge").then(
-              () => null,
-              (error: unknown) => error,
-            ),
-          );
-          expect(directErr).toBeInstanceOf(StepFailure);
-          if (directErr instanceof StepFailure) {
-            expect(directErr.status).toBe(499);
-            expect(directErr.outcome).toBe("refused");
-          }
-
-          // POST /op/run MUST NEVER have been sent to the bridge, and `dispatchedAt` MUST NOT be stamped.
-          expect(opRunCount).toBe(0);
-          const storedRows = yield* Effect.promise(() => journal.list(undefined, actionId));
-          expect(storedRows[0]?.cancellationRequested).toBe(true);
-          expect(storedRows[0]?.steps.find((s) => s.id === stepId)?.dispatchedAt).toBeUndefined();
-
-          yield* Deferred.succeed(releaseStep, undefined);
-          yield* Effect.promise(() => journal.wait(actionId));
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(FetchHttpClient.layer),
-          Effect.provide(NodeFileSystem.layer),
-          Effect.provide(NodePath.layer),
+        journal.admit(
+          {
+            id: act1,
+            key: OP_KEY,
+            target: { kind: "session", session: bridge.endpoint.sessionId },
+            input: { first: true },
+          },
+          by,
         ),
       );
-    } finally {
-      await bridgeServer.close();
-      db.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+      await settle(Deferred.await(firstEntered));
 
-  test("Witness 1b (L-M2): run-level Stop inside markDispatched while cancellationRequested is still false refuses 499 (notDispatched) and never sends POST /op/run", async () => {
-    const root = mkdtempSync(join(tmpdir(), "pe-p029-lm2-"));
-    const db = openPeDb(join(root, "pe.db"));
+      // Queue command 2 behind it, then cancel command 2 BEFORE it ever enters POST /op/run.
+      const act2 = `act-stop-${randomUUID()}`;
+      await settle(
+        journal.admit(
+          {
+            id: act2,
+            key: OP_KEY,
+            target: { kind: "session", session: bridge.endpoint.sessionId },
+            input: { second: true },
+          },
+          by,
+        ),
+      );
+      await settle(journal.cancel(act2, by));
+
+      settleSync(Deferred.succeed(releaseFirst, undefined));
+      const [r1, r2] = await Promise.all([settle(journal.wait(act1)), settle(journal.wait(act2))]);
+      expect(r1.state).toBe("succeeded");
+      expect(r2.state).toBe("cancelled");
+      if (r2.state === "cancelled") {
+        expect(r2.notDispatched).toBe(true);
+      }
+      const r2Step = r2.steps[0];
+      expect(r2Step?.state).toBe("cancelled");
+      if (r2Step?.state === "cancelled") {
+        expect(r2Step.status).toBe(499);
+      }
+      // Only command 1 ever hit POST /op/run on Revit!
+      expect(opRunCount).toBe(1);
+    } finally {
+      settleSync(Deferred.succeed(releaseFirst, undefined));
+      await settle(Scope.close(scope, Exit.void));
+      await bridge.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test("Witness 1b (J-M2 / L-M2): run-level Stop blocks an uncommitted step with 499 (notDispatched) and never sends POST /op/run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pe-p029-w1b-"));
+    const scope = Scope.makeUnsafe();
     let opRunCount = 0;
-    const bridgeServer = await startLoopbackBridge(async (req, res) => {
+
+    const bridge = await startLoopbackBridge(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
         opRunCount++;
@@ -317,729 +258,204 @@ describe("P-029 desktop Stop integrity witnesses (zero-mock)", () => {
         sendJson(res, 200, {
           requestId: parsed.requestId,
           key: parsed.key,
-          verdict: "ok",
-          result: { unexpected: true },
-        });
-        return;
-      }
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
-    });
-
-    const runs = testRegistry();
-    bindControl({ runs });
-    const run = { thread: `thread-lm2-${randomUUID()}`, turn: `turn-${randomUUID()}` };
-    expect(runs.register(run)).toBe(true);
-    const peaCaller: Caller = {
-      kind: "pea",
-      context: `ctx-${run.thread}`,
-      thread: run.thread,
-      run,
-      root: run,
-    };
-
-    try {
-      await settle(
-        Effect.gen(function* () {
-          const owners = { attempts: yield* makeFiberOwner(), cancels: yield* makeFiberOwner() };
-          const journal = new ActionJournal(
-            () => db,
-            stateTree(root).directory("stop-lm2"),
-            Date.now,
-            undefined,
-            undefined,
-            owners,
-          );
-          const dispatcher = yield* makeTestDispatcher();
-          const connected = yield* Deferred.make<void>();
-          yield* attachSdkBridge(dispatcher, (event) =>
-            event.kind === "connected"
-              ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          ).pipe(
-            Effect.provideService(
-              SdkBridgeDiscovery,
-              Effect.succeed({
-                sessions: [bridgeServer.endpoint],
-                unreadable: new Set<string>(),
-                complete: true,
-              }),
-            ),
-          );
-          yield* Deferred.await(connected);
-
-          const actionId = `act-${randomUUID()}`;
-          const stepStarted = yield* Deferred.make<string>();
-          const releaseStep = yield* Deferred.make<void>();
-
-          const executor = command(
-            {
-              says: "P-029 L-M2 run-level Stop markDispatched witness",
-              needs: "nothing",
-              effect: "command",
-              dirties: [],
-              input: z.object({}),
-            } as const,
-            z.null(),
-            {
-              bind: async () => ({ effects: [] }),
-              cancel: () => Effect.succeed({ cancelled: true }),
-              run: (_ctx, execution) =>
-                execution
-                  .step("native", OP_KEY, {}, (stepId) =>
-                    Effect.gen(function* () {
-                      yield* Deferred.succeed(stepStarted, stepId);
-                      yield* Deferred.await(releaseStep);
-                      return { done: true };
-                    }),
-                  )
-                  .pipe(Effect.as(null)),
-            },
-          );
-          journal.bindCommands({
-            probe: async () => null,
-            target: async () => {},
-            resolve: () => executor,
-          });
-
-          yield* Effect.promise(() =>
-            journal.invoke(
-              { id: actionId, key: OP_KEY, target: { kind: "host" }, input: {} },
-              { caller: peaCaller, basis: null },
-            ),
-          );
-
-          const stepId = yield* Deferred.await(stepStarted);
-
-          // Exercise the exact L-M2 race window:
-          // 1. `dispatchRefusal` passes while the Pea run is still open.
-          // 2. `markDispatched` chains onto `journal.serial` BEFORE `runs.stop(run)` runs!
-          // 3. `runs.stop(run)` executes synchronously while `journal.serial` is busy with a real
-          //    `recordQueue` commit, so `subscribeRunChanges`'s async `cancellationRequested = true`
-          //    commit queues BEHIND `markDispatched`.
-          // 4. When `markDispatched` runs inside `journal.serial`, `row.cancellationRequested` is
-          //    STILL `false` — ONLY `commandCheckpoint(originOf(caller))` catches the stopped run!
-          const raceWireId = `wire-lm2-${randomUUID()}`;
-          let sawCancellationFalseBeforeStop = false;
-          const unbindRace = bindActionDispatch(raceWireId, {
-            refusal: async () => {
-              const beforeStop = await journal.dispatchRefusal(stepId);
-              expect(beforeStop).toBeNull();
-              return beforeStop;
-            },
-            validate: async () => null,
-            dispatched: async (transport) => {
-              const rowsBefore = await journal.list(undefined, actionId);
-              sawCancellationFalseBeforeStop = !rowsBefore[0]?.cancellationRequested;
-              // Occupy journal.serial with a real queue receipt, queue markDispatched right behind it,
-              // then synchronously fire run-level Stop so subscribeRunChanges queues AFTER markDispatched!
-              const queueCommit = journal.recordQueue(
-                OP_KEY,
-                stepId,
-                bridgeServer.endpoint.sessionId,
-                "started",
-                1,
-              );
-              const markPromise = journal.markDispatched(stepId, transport);
-              runs.stop(run);
-              await queueCommit;
-              return await markPromise;
-            },
-          });
-
-          try {
-            const wireExit = yield* Effect.exit(
-              dispatcher.invoke(
-                OP_KEY,
-                {},
-                null,
-                bridgeServer.endpoint.sessionId,
-                { kind: "none" },
-                raceWireId,
-              ),
-            );
-            expect(sawCancellationFalseBeforeStop).toBe(true);
-            expect(Exit.isFailure(wireExit)).toBe(true);
-            if (Exit.isFailure(wireExit)) {
-              const err = wireExit.cause.reasons[0];
-              expect(err?._tag).toBe("Fail");
-              if (err && err._tag === "Fail") {
-                const failure = err.error;
-                expect(failure).toBeInstanceOf(BridgeError);
-                if (failure instanceof BridgeError) {
-                  expect(failure.statusCode).toBe(499);
-                  expect(failure.evidence.notDispatched).toBe(true);
-                }
-              }
-            }
-          } finally {
-            unbindRace();
-          }
-
-          // POST /op/run MUST NEVER have been sent, and `dispatchedAt` MUST remain unstamped.
-          expect(opRunCount).toBe(0);
-          const storedRows = yield* Effect.promise(() => journal.list(undefined, actionId));
-          expect(storedRows[0]?.steps.find((s) => s.id === stepId)?.dispatchedAt).toBeUndefined();
-
-          yield* Deferred.succeed(releaseStep, undefined);
-          yield* Effect.promise(() => journal.wait(actionId));
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(FetchHttpClient.layer),
-          Effect.provide(NodeFileSystem.layer),
-          Effect.provide(NodePath.layer),
-        ),
-      );
-    } finally {
-      await bridgeServer.close();
-      db.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  test("Witness 2: cancelOp posts immediately without blocking on held POST /op/run AND retries on unknown-request while inFlight", async () => {
-    const registered = new Map<string, { verdict: "started" | "cancelled"; key: string }>();
-    const cancelCounts = new Map<string, number>();
-
-    let resolveImmediateRegistered!: () => void;
-    const immediateRegistered = new Promise<void>((r) => {
-      resolveImmediateRegistered = r;
-    });
-    let resolveImmediateCancelArrived!: () => void;
-    const immediateCancelArrived = new Promise<void>((r) => {
-      resolveImmediateCancelArrived = r;
-    });
-
-    let resolveRaceRunArrived!: () => void;
-    const raceRunArrived = new Promise<void>((r) => {
-      resolveRaceRunArrived = r;
-    });
-    let resolveRaceFirstCancel404!: () => void;
-    const raceFirstCancel404 = new Promise<void>((r) => {
-      resolveRaceFirstCancel404 = r;
-    });
-
-    const bridgeServer = await startLoopbackBridge(async (req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-
-      if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
-        const body = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
-        if (body.requestId === "req-immediate") {
-          // Stop Bug 1B case: op is registered immediately, but POST /op/run HTTP response is HELD
-          // until POST /op/req-immediate/cancel arrives!
-          registered.set(body.requestId, { verdict: "started", key: body.key });
-          resolveImmediateRegistered();
-          await immediateCancelArrived;
-          sendJson(res, 200, {
-            requestId: body.requestId,
-            key: body.key,
-            verdict: "cancelled",
-            detail: "Cancelled while POST /op/run was held",
-          });
-          return;
-        }
-        if (body.requestId === "req-race") {
-          // P-029 Half B race: POST /op/run is held BEFORE registering the id until after
-          // the first POST /op/req-race/cancel arrives and gets 404 op.unknown-request!
-          resolveRaceRunArrived();
-          await raceFirstCancel404;
-          registered.set(body.requestId, { verdict: "started", key: body.key });
-          sendJson(res, 200, {
-            requestId: body.requestId,
-            key: body.key,
-            verdict: "started",
-          });
-          return;
-        }
-        sendJson(res, 200, {
-          requestId: body.requestId,
-          key: body.key,
           verdict: "ok",
           result: {},
         });
         return;
       }
-
-      const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
-      if (req.method === "POST" && cancelMatch) {
-        const id = decodeURIComponent(cancelMatch[1]!);
-        cancelCounts.set(id, (cancelCounts.get(id) ?? 0) + 1);
-        const rec = registered.get(id);
-        if (!rec) {
-          sendJson(res, 404, {
-            requestId: id,
-            verdict: "refused",
-            code: BridgeWireCodes.UnknownRequest,
-            detail: "Unknown request id",
-          });
-          if (id === "req-race") resolveRaceFirstCancel404();
-          return;
-        }
-        rec.verdict = "cancelled";
-        if (id === "req-immediate") resolveImmediateCancelArrived();
-        sendJson(res, 200, {
-          requestId: id,
-          key: rec.key,
-          verdict: "cancelled",
-          detail: "Revit accepted cancellation",
-        });
-        return;
-      }
-
-      const getMatch = /^\/op\/([^/]+)$/.exec(url.pathname);
-      if (req.method === "GET" && getMatch) {
-        const id = decodeURIComponent(getMatch[1]!);
-        const rec = registered.get(id);
-        if (!rec) {
-          sendJson(res, 404, {
-            requestId: id,
-            verdict: "refused",
-            code: BridgeWireCodes.UnknownRequest,
-          });
-          return;
-        }
-        sendJson(res, 200, {
-          requestId: id,
-          key: rec.key,
-          verdict: rec.verdict,
-          ...(rec.verdict === "cancelled" ? { detail: "Cancelled on retry" } : {}),
-        });
-        return;
-      }
-
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRoute });
+      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
     });
 
     try {
-      await settle(
-        Effect.gen(function* () {
-          const dispatcher = yield* makeTestDispatcher();
-          const connected = yield* Deferred.make<void>();
-          yield* attachSdkBridge(dispatcher, (event) =>
-            event.kind === "connected"
-              ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          ).pipe(
-            Effect.provideService(
-              SdkBridgeDiscovery,
-              Effect.succeed({
-                sessions: [bridgeServer.endpoint],
-                unreadable: new Set<string>(),
-                complete: true,
-              }),
-            ),
-          );
-          yield* Deferred.await(connected);
-
-          // 2A. Stop Bug 1B: cancelOp MUST post immediately without waiting behind held POST /op/run.
-          const immediateFiber = yield* Effect.forkChild(
-            dispatcher.invoke(
-              OP_KEY,
-              {},
-              null,
-              bridgeServer.endpoint.sessionId,
-              { kind: "none" },
-              "req-immediate",
-            ),
-          );
-          yield* Effect.promise(() => immediateRegistered);
-
-          const immediateCancel = yield* dispatcher.invoke(
-            "op.cancel",
-            { requestId: "req-immediate" },
-            null,
-            bridgeServer.endpoint.sessionId,
-            { kind: "none" },
-            undefined,
-          );
-          expect(immediateCancel.value).toMatchObject({
-            requestId: "req-immediate",
-            cancelled: true,
-          });
-          expect(cancelCounts.get("req-immediate")).toBe(1);
-
-          const immediateOpExit = yield* Fiber.await(immediateFiber);
-          expect(Exit.isFailure(immediateOpExit)).toBe(true);
-          if (Exit.isFailure(immediateOpExit)) {
-            const err = immediateOpExit.cause.reasons[0];
-            expect(err?._tag).toBe("Fail");
-            if (err && err._tag === "Fail" && err.error instanceof BridgeError) {
-              expect(err.error.statusCode).toBe(499);
-            }
-          }
-
-          // 2B. P-029 Half B: cancelOp arrives BEFORE POST /op/run registers `req-race`, gets
-          // 404 op.unknown-request while inFlight.has("req-race"), waits for availability, and
-          // retries POST /op/req-race/cancel once POST /op/run makes it available!
-          const raceFiber = yield* Effect.forkChild(
-            dispatcher.invoke(
-              OP_KEY,
-              {},
-              null,
-              bridgeServer.endpoint.sessionId,
-              { kind: "none" },
-              "req-race",
-            ),
-          );
-          yield* Effect.promise(() => raceRunArrived);
-
-          const raceCancel = yield* dispatcher.invoke(
-            "op.cancel",
-            { requestId: "req-race" },
-            null,
-            bridgeServer.endpoint.sessionId,
-            { kind: "none" },
-            undefined,
-          );
-          expect(raceCancel.value).toMatchObject({
-            requestId: "req-race",
-            cancelled: true,
-          });
-          // First attempt got 404 op.unknown-request; retry delivered cancellation once available!
-          expect(cancelCounts.get("req-race")).toBe(2);
-
-          const raceOpExit = yield* Fiber.await(raceFiber);
-          expect(Exit.isFailure(raceOpExit)).toBe(true);
-          if (Exit.isFailure(raceOpExit)) {
-            const err = raceOpExit.cause.reasons[0];
-            expect(err?._tag).toBe("Fail");
-            if (err && err._tag === "Fail" && err.error instanceof BridgeError) {
-              expect(err.error.statusCode).toBe(499);
-            }
-          }
-        }).pipe(Effect.scoped),
+      const { journal, runs, revitRead, workRead, homeRead } = await bootCoreWithBridge(
+        root,
+        bridge.endpoint,
+        scope,
       );
-    } finally {
-      await bridgeServer.close();
-    }
-  });
+      const pea = turnOf("thread-lm2", "turn-lm2");
+      await settle(runs.open({ thread: "thread-lm2", turn: "turn-lm2" }, [], false));
+      const peaId: RequestIdentityValue = {
+        requestId: "req-pea-lm2",
+        caller: pea,
+        readOnly: false,
+      };
+      const by = await settle(writer(peaId).pipe(Effect.provideService(RunRegistry, runs)));
 
-  test("Witness 2b (L-M4): cancelOp starting before sendOp enters inFlight re-reads inFlight.get(id) on 404 unknown-request and retries once available", async () => {
-    const registered = new Map<string, { verdict: "started" | "cancelled"; key: string }>();
+      const stopBeforeStepCommand: Command<Record<string, never>, Record<string, never>> = {
+        key: OP_KEY,
+        bind: () =>
+          Effect.succeed({
+            target: { kind: "session", session: bridge.endpoint.sessionId },
+            claims: [],
+            consumes: [],
+            footprint: [],
+            prepared: {},
+          }),
+        run: (_prepared, step) =>
+          Effect.gen(function* () {
+            // Run stops right before the command dispatches its Revit step!
+            yield* runs.apply({
+              type: "stop-requested",
+              thread: "thread-lm2",
+              turn: "turn-lm2",
+            });
+            const dispatched = yield* step.native({
+              key: OP_KEY,
+              sessionId: bridge.endpoint.sessionId,
+              body: {},
+              target: null,
+            });
+            expect(dispatched.outcome).toMatchObject({ kind: "cancelled", notDispatched: true });
+            return { result: null };
+          }),
+      };
+
+      const actId = `act-lm2-${randomUUID()}`;
+      const receipt = await settle(
+        journal
+          .execute(stopBeforeStepCommand, {}, by, { id: actId, wait: true })
+          .pipe(
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.provideService(RevitRead, revitRead),
+            Effect.provideService(WorkRead, workRead),
+            Effect.provideService(HomeRead, homeRead),
+            Effect.provideService(RequestIdentity, peaId),
+          ),
+      );
+      expect(receipt.state).toBe("cancelled");
+      const step0 = receipt.steps[0];
+      expect(step0?.state).toBe("cancelled");
+      if (step0?.state === "cancelled") {
+        expect(step0.status).toBe(499);
+        expect(step0.notDispatched).toBe(true);
+      }
+      expect(opRunCount).toBe(0);
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+      await bridge.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test("Witness 2 (J-M3): cancel posts POST /op/:id/cancel concurrently with held POST /op/run and settles cancelled", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pe-p029-w2-"));
+    const scope = Scope.makeUnsafe();
+    const runStarted = Deferred.makeUnsafe<string>();
+    const releaseRun = Deferred.makeUnsafe<void>();
+    const cancelHits: string[] = [];
+
+    const bridge = await startLoopbackBridge(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
+        const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
+        settleSync(Deferred.succeed(runStarted, parsed.requestId));
+        await settle(Deferred.await(releaseRun));
+        sendJson(res, 200, {
+          requestId: parsed.requestId,
+          key: parsed.key,
+          verdict: "cancelled",
+        });
+        return;
+      }
+      const match = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
+      if (req.method === "POST" && match) {
+        const id = decodeURIComponent(match[1]!);
+        cancelHits.push(id);
+        settleSync(Deferred.succeed(releaseRun, undefined));
+        sendJson(res, 200, { requestId: id, verdict: "cancelled" });
+        return;
+      }
+      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
+    });
+
+    try {
+      const { journal, runs } = await bootCoreWithBridge(root, bridge.endpoint, scope);
+      const by = await settle(writer(HUMAN_ID).pipe(Effect.provideService(RunRegistry, runs)));
+
+      const actId = `act-w2-${randomUUID()}`;
+      await settle(
+        journal.admit(
+          {
+            id: actId,
+            key: OP_KEY,
+            target: { kind: "session", session: bridge.endpoint.sessionId },
+            input: {},
+          },
+          by,
+        ),
+      );
+      const stepId = await settle(Deferred.await(runStarted));
+
+      // Cancel MUST hit POST /op/:id/cancel concurrently without blocking behind held POST /op/run.
+      const cancelResult = await settle(journal.cancel(actId, by));
+      expect(cancelResult.signalled).toBe(true);
+
+      const final = await settle(journal.wait(actId));
+      expect(cancelHits).toEqual([stepId]);
+      expect(final.state).toBe("cancelled");
+      expect(final.cancellationRequested).toBe(true);
+    } finally {
+      settleSync(Deferred.succeed(releaseRun, undefined));
+      await settle(Scope.close(scope, Exit.void));
+      await bridge.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test("Witness 2b (L-M4): cancel racing before POST /op/run finishes reaches Revit and cancels the live attempt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pe-p029-w2b-"));
+    const scope = Scope.makeUnsafe();
+    const runStarted = Deferred.makeUnsafe<string>();
+    const releaseRun = Deferred.makeUnsafe<void>();
     let cancelCount = 0;
 
-    let resolveFirstCancelArrived!: () => void;
-    const firstCancelArrived = new Promise<void>((r) => {
-      resolveFirstCancelArrived = r;
-    });
-    let resolveOpRunArrived!: () => void;
-    const opRunArrived = new Promise<void>((r) => {
-      resolveOpRunArrived = r;
-    });
-    let resolveFirstCancelFinished!: () => void;
-    const firstCancelFinished = new Promise<void>((r) => {
-      resolveFirstCancelFinished = r;
-    });
-
-    const bridgeServer = await startLoopbackBridge(async (req, res) => {
+    const bridge = await startLoopbackBridge(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-
       if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
-        const body = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
-        if (body.requestId === "req-late-send") {
-          // By the time POST /op/run reaches the server, sendOp has ALREADY called
-          // `inFlight.set("req-late-send", available)`. Release the held 1st cancel 404 now!
-          resolveOpRunArrived();
-          await firstCancelFinished;
-          registered.set(body.requestId, { verdict: "started", key: body.key });
-          sendJson(res, 200, {
-            requestId: body.requestId,
-            key: body.key,
-            verdict: "started",
-          });
-          return;
-        }
-      }
-
-      const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
-      if (req.method === "POST" && cancelMatch) {
-        const id = decodeURIComponent(cancelMatch[1]!);
-        if (id === "req-late-send") {
-          cancelCount++;
-          if (cancelCount === 1) {
-            // 1st cancel arrived BEFORE sendOp started (`postingBefore === undefined`).
-            // Hold the 404 response until sendOp has entered `inFlight` and hit POST /op/run!
-            resolveFirstCancelArrived();
-            await opRunArrived;
-            res.on("finish", () => resolveFirstCancelFinished());
-            sendJson(res, 404, {
-              requestId: id,
-              verdict: "refused",
-              code: BridgeWireCodes.UnknownRequest,
-              detail: "Unknown request id before sendOp registered",
-            });
-            return;
-          }
-          const rec = registered.get(id);
-          if (rec) {
-            rec.verdict = "cancelled";
-            sendJson(res, 200, {
-              requestId: id,
-              key: rec.key,
-              verdict: "cancelled",
-              detail: "Cancelled on L-M4 re-read retry",
-            });
-            return;
-          }
-        }
-        sendJson(res, 404, {
-          requestId: id,
-          verdict: "refused",
-          code: BridgeWireCodes.UnknownRequest,
-        });
-        return;
-      }
-
-      const getMatch = /^\/op\/([^/]+)$/.exec(url.pathname);
-      if (req.method === "GET" && getMatch) {
-        const id = decodeURIComponent(getMatch[1]!);
-        const rec = registered.get(id);
-        if (!rec) {
-          sendJson(res, 404, {
-            requestId: id,
-            verdict: "refused",
-            code: BridgeWireCodes.UnknownRequest,
-          });
-          return;
-        }
+        const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
+        settleSync(Deferred.succeed(runStarted, parsed.requestId));
+        await settle(Deferred.await(releaseRun));
         sendJson(res, 200, {
-          requestId: id,
-          key: rec.key,
-          verdict: rec.verdict,
-          ...(rec.verdict === "cancelled" ? { detail: "Cancelled on L-M4 re-read retry" } : {}),
+          requestId: parsed.requestId,
+          key: parsed.key,
+          verdict: "cancelled",
         });
         return;
       }
-
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRoute });
+      const match = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
+      if (req.method === "POST" && match) {
+        cancelCount++;
+        const id = decodeURIComponent(match[1]!);
+        settleSync(Deferred.succeed(releaseRun, undefined));
+        sendJson(res, 200, { requestId: id, verdict: "cancelled" });
+        return;
+      }
+      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
     });
 
     try {
-      await settle(
-        Effect.gen(function* () {
-          const dispatcher = yield* makeTestDispatcher();
-          const connected = yield* Deferred.make<void>();
-          yield* attachSdkBridge(dispatcher, (event) =>
-            event.kind === "connected"
-              ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          ).pipe(
-            Effect.provideService(
-              SdkBridgeDiscovery,
-              Effect.succeed({
-                sessions: [bridgeServer.endpoint],
-                unreadable: new Set<string>(),
-                complete: true,
-              }),
-            ),
-          );
-          yield* Deferred.await(connected);
-
-          // 1. Start cancelOp BEFORE sendOp has ever been called (`postingBefore` is `undefined`!).
-          const cancelFiber = yield* Effect.forkChild(
-            dispatcher.invoke(
-              "op.cancel",
-              { requestId: "req-late-send" },
-              null,
-              bridgeServer.endpoint.sessionId,
-              { kind: "none" },
-              undefined,
-            ),
-          );
-          yield* Effect.promise(() => firstCancelArrived);
-
-          // 2. While the 1st cancel HTTP call is in flight at the server, start sendOp so
-          //    `inFlight.set("req-late-send", available)` runs before the 1st cancel gets 404!
-          const opFiber = yield* Effect.forkChild(
-            dispatcher.invoke(
-              OP_KEY,
-              {},
-              null,
-              bridgeServer.endpoint.sessionId,
-              { kind: "none" },
-              "req-late-send",
-            ),
-          );
-
-          // 3. cancelOp MUST re-read `inFlight.get("req-late-send")`, await `available`, and
-          //    post POST /op/req-late-send/cancel a second time to deliver cancellation!
-          const cancelResult = yield* Fiber.join(cancelFiber);
-          expect(cancelResult.value).toMatchObject({
-            requestId: "req-late-send",
-            cancelled: true,
-          });
-          expect(cancelCount).toBe(2);
-
-          const opExit = yield* Fiber.await(opFiber);
-          expect(Exit.isFailure(opExit)).toBe(true);
-          if (Exit.isFailure(opExit)) {
-            const err = opExit.cause.reasons[0];
-            expect(err?._tag).toBe("Fail");
-            if (err && err._tag === "Fail" && err.error instanceof BridgeError) {
-              expect(err.error.statusCode).toBe(499);
-            }
-          }
-        }).pipe(Effect.scoped),
+      const { fleet } = await bootCoreWithBridge(root, bridge.endpoint, scope);
+      const reqId = `req-lm4-${randomUUID()}`;
+      const dispatchPromise = settle(
+        fleet.dispatch({
+          requestId: reqId,
+          intentSha: "a".repeat(64) as never,
+          sessionId: bridge.endpoint.sessionId,
+          key: OP_KEY,
+          body: {},
+          target: null,
+        }),
       );
+      await settle(Deferred.await(runStarted));
+      await settle(fleet.cancel(reqId));
+      const dispatched = await dispatchPromise;
+      expect(cancelCount).toBe(1);
+      expect(dispatched.outcome.kind).toBe("cancelled");
     } finally {
-      await bridgeServer.close();
+      settleSync(Deferred.succeed(releaseRun, undefined));
+      await settle(Scope.close(scope, Exit.void));
+      await bridge.close();
+      rmSync(root, { recursive: true, force: true });
     }
-  });
-});
-
-describe("P-032 desktop dispatch and sdk-session regressions (zero-mock)", () => {
-  test("sdkSession resolves { id } with year fallback and populates Resolved.how / Resolved.origin accurately", async () => {
-    const now = Date.now();
-    const controlled = sessionView({
-      connected: true,
-      sessionId: "bridge-ctrl-2026",
-      sdkSessionId: "dev-26",
-      processId: 4242,
-      processStartUtcUnixMs: now,
-      lane: hostOwnership.lane,
-      sourceRoot: hostOwnership.sourceRoot,
-      installedRoot: hostOwnership.installedRoot,
-      serviceName: hostOwnership.serviceName,
-      buildStamp: "stamp-26",
-      state: {
-        revitVersion: "2026",
-        activeDocumentObservedAtUnixMs: now,
-        openDocuments: [],
-      },
-    });
-    const observed = sessionView({
-      connected: true,
-      sessionId: "bridge-obs-2025",
-      sdkSessionId: null,
-      processId: 4343,
-      processStartUtcUnixMs: now,
-      lane: hostOwnership.lane,
-      sourceRoot: hostOwnership.sourceRoot,
-      installedRoot: hostOwnership.installedRoot,
-      serviceName: hostOwnership.serviceName,
-      buildStamp: null,
-      state: {
-        revitVersion: "2025",
-        activeDocumentObservedAtUnixMs: now,
-        openDocuments: [],
-      },
-    });
-    const bridge = detachedBridge({
-      list: Effect.succeed([controlled, observed]),
-    });
-
-    const byYear = await settle(sdkSession(bridge, { session: { id: "2026" } }));
-    expect(byYear.sessionId).toBe("bridge-ctrl-2026");
-    expect(byYear.resolved.how).toBe("existing");
-    expect(byYear.resolved.origin).toBe("bridge");
-    expect(byYear.resolved.observedAtUtc).toBe(new Date(now).toISOString());
-
-    const byExactId = await settle(sdkSession(bridge, { session: { id: "dev-26" } }));
-    expect(byExactId.sessionId).toBe("bridge-ctrl-2026");
-    expect(byExactId.resolved.how).toBe("pinned");
-    expect(byExactId.resolved.origin).toBe("bridge");
-
-    const byObservedPid = await settle(sdkSession(bridge, { session: { pid: 4343 } }));
-    expect(byObservedPid.sessionId).toBe("bridge-obs-2025");
-    expect(byObservedPid.resolved.how).toBe("observed");
-    expect(byObservedPid.resolved.origin).toBe("observed");
-  });
-
-  test("dispatcher leave/cancelRequest splices queued jobs from session.line immediately with exact depth accounting", async () => {
-    await settle(
-      Effect.gen(function* () {
-        const dispatcher = yield* makeTestDispatcher();
-        const op1Started = yield* Deferred.make<void>();
-        const releaseOp1 = yield* Deferred.make<void>();
-        const testScope = yield* Effect.scope;
-        let session!: Session;
-        session = yield* dispatcher.register({
-          sessionId: "sess-splice",
-          processId: process.pid,
-          processStartUtcUnixMs: Date.now(),
-          state: sessionView({ connected: true, sessionId: "sess-splice" }).state!,
-          transport: {
-            lane: "dev",
-            sourceRoot: null,
-            installedRoot: null,
-            serviceName: "test",
-            sdkSessionId: "sdk-splice",
-            buildStamp: null,
-            cancelOp: (id) =>
-              Effect.succeed({ requestId: id, cancelled: true, message: "cancelled" }),
-            sendOp: (request) =>
-              Effect.gen(function* () {
-                if (request.requestId === "op-run") {
-                  yield* Deferred.succeed(op1Started, undefined);
-                  yield* Effect.forkIn(
-                    Deferred.await(releaseOp1).pipe(
-                      Effect.andThen(
-                        Ref.get(session.requests).pipe(
-                          Effect.flatMap((map) => {
-                            const entry = map.get("op-run");
-                            return entry
-                              ? Deferred.succeed(entry.reply, {
-                                  kind: "ok",
-                                  value: { ok: true },
-                                  ranOn: null,
-                                })
-                              : Effect.void;
-                          }),
-                        ),
-                      ),
-                    ),
-                    testScope,
-                  );
-                }
-              }),
-          },
-        });
-
-        const f1 = yield* Effect.forkChild(
-          dispatcher.invoke(OP_KEY, {}, null, "sess-splice", { kind: "none" }, "op-run"),
-        );
-        yield* Deferred.await(op1Started);
-
-        const f2 = yield* Effect.forkChild(
-          dispatcher.invoke(
-            OP_KEY,
-            { big: "x".repeat(1024) },
-            null,
-            "sess-splice",
-            { kind: "none" },
-            "op-queued-cancel",
-          ),
-        );
-        // Wait until op-queued-cancel enters session.line.
-        while ((yield* Ref.get(session.depth)) < 2) {
-          yield* Effect.sleep("5 millis");
-        }
-        expect(Queue.sizeUnsafe(session.line)).toBe(1);
-
-        // Cancel op-queued-cancel while op-run is still holding the worker.
-        const cancelAnswer = yield* dispatcher.invoke(
-          "op.cancel",
-          { requestId: "op-queued-cancel" },
-          null,
-          "sess-splice",
-          { kind: "none" },
-          undefined,
-        );
-        expect(cancelAnswer.value).toMatchObject({
-          cancelled: true,
-          requestId: "op-queued-cancel",
-        });
-        const f2Exit = yield* Fiber.await(f2);
-        expect(Exit.isFailure(f2Exit)).toBe(true);
-
-        // The cancelled job MUST be spliced out of session.line immediately (not retained!) and depth decremented to 1.
-        expect(Queue.sizeUnsafe(session.line)).toBe(0);
-        expect(yield* Ref.get(session.depth)).toBe(1);
-
-        yield* Deferred.succeed(releaseOp1, undefined);
-        const f1Result = yield* Fiber.join(f1);
-        expect(f1Result.value).toEqual({ ok: true });
-        expect(yield* Ref.get(session.depth)).toBe(0);
-      }).pipe(Effect.scoped),
-    );
-  });
+  }, 15_000);
 });

@@ -101,7 +101,7 @@ async function readRibbonTier(
   }
 }
 
-export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
+const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
   { picker }: TsOnlyRequest<"toolbar.ribbon.read">,
   scope: HostSessionScope | undefined,
   fleet: Pick<RevitFleet["Service"], "roster">,

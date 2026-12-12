@@ -676,4 +676,137 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(host.controls.revit.executionCount(SESSION, step)).toBe(1);
       }),
   );
+
+  effectTest(
+    "12. P-054 (G12 + P52c) & P-055 (GM2): finish on terminal row refused, Stop-blocked step has status 499, and contributed recovery cancelled+notDispatched stays unknown",
+    () =>
+      Effect.gen(function* () {
+        // GM2 (P-055): contributed runner recovery returning `{ kind: "cancelled", notDispatched: true }`
+        // must NOT flip a stamped step to unsent on recovery — step stays `unknown`.
+        const gm2Cli: StepContribution = {
+          kind: "cli",
+          dispatch: () => Effect.succeed({ kind: "unknown", dispatched: true, message: "lost" }),
+          opState: () => Effect.succeed({ kind: "cancelled", notDispatched: true }),
+          cancel: () => Effect.void,
+        };
+        const hostGm2 = yield* bootHost("host-gm2", [gm2Cli]);
+        const journalGm2 = Context.get(hostGm2.ctx, ActionJournal);
+        yield* asWrite(
+          hostGm2,
+          human,
+        )((by) => journalGm2.admit(admission("gm2-1", "cli.pack", { n: 1 }), by));
+        expect((yield* journalGm2.wait("gm2-1")).state).toBe("unknown");
+        yield* journalGm2.reconcile();
+        const [afterGm2] = yield* as(hostGm2, human)(journalGm2.read({ id: "gm2-1" }));
+        expect(afterGm2).toMatchObject({ state: "unknown" });
+        expect(afterGm2!.steps[0]).toMatchObject({ state: "unknown" });
+        expect(afterGm2!.steps[0]).not.toHaveProperty("notDispatched");
+
+        // P52c (P-054b) & G12 (P-054a): Stop-blocked step records status 499 (`CANCELLED`),
+        // and `finish` refuses to overwrite a row that was already settled terminal in pe.db.
+        const host = yield* bootHost("host-p054");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const runs = Context.get(host.ctx, RunRegistry);
+        const run = { thread: "t-p054", turn: "turn-p054" };
+        yield* runs.open(run, [], false);
+        const paused = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
+        const cmd = {
+          key: "p054.cmd",
+          bind: () =>
+            Effect.succeed({
+              prepared: {},
+              claims: [],
+              consumes: [],
+              footprint: [],
+              target: { kind: "document" as const, key: DOC, fence: docFence },
+            }),
+          run: (_prepared: {}, step: import("../src/services.ts").StepRunner) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(paused, undefined);
+              yield* Deferred.await(release);
+              // Attempt a step after Stop: must be refused and stamped with status 499.
+              yield* step
+                .native({
+                  key: "duct.size",
+                  sessionId: SESSION,
+                  body: { n: 1 },
+                  target: { key: DOC, fence: docFence },
+                  requestId: "p52c-step",
+                })
+                .pipe(Effect.ignore);
+              return { result: { overwritten: true } };
+            }),
+        };
+        const peaCaller = {
+          kind: "pea" as const,
+          context: "ctx",
+          thread: run.thread,
+          run,
+        };
+        yield* asWrite(
+          host,
+          peaCaller,
+        )((by) => journal.execute(cmd, { id: "p52c-1" }, by, { id: "p52c-1", wait: false }));
+        yield* Deferred.await(paused);
+        yield* runs.apply({ type: "stop-requested", ...run });
+        yield* Deferred.succeed(release, undefined);
+        const settledP52c = yield* journal.wait("p52c-1");
+        expect(settledP52c.steps[0]).toMatchObject({
+          id: "p52c-step",
+          state: "cancelled",
+          status: 499,
+          notDispatched: true,
+        });
+
+        // G12: a running execute row whose DB row is already terminal when `finish` commits stays terminal.
+        const g12Paused = yield* Deferred.make<void>();
+        const g12Release = yield* Deferred.make<void>();
+        const g12Cmd = {
+          key: "g12.cmd",
+          bind: () =>
+            Effect.succeed({
+              prepared: {},
+              claims: [],
+              consumes: [],
+              footprint: [],
+              target: { kind: "document" as const, key: DOC, fence: docFence },
+            }),
+          run: () =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(g12Paused, undefined);
+              yield* Deferred.await(g12Release);
+              return { result: { lateWin: true } };
+            }),
+        };
+        yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(g12Cmd, { id: "g12-1" }, by, { id: "g12-1", wait: false }));
+        yield* Deferred.await(g12Paused);
+        // Simulate external terminal settlement in pe.db before the run's `finish` executes.
+        yield* Context.get(host.ctx, AuthorityDb).tx("g12-terminal", (tx) => {
+          const current = tx
+            .select({ json: peDbSchema.command.receiptJson })
+            .from(peDbSchema.command)
+            .where(eq(peDbSchema.command.id, "g12-1"))
+            .get()!;
+          const draft = JSON.parse(current.json) as Record<string, unknown>;
+          draft.state = "cancelled";
+          draft.error = "Externally cancelled";
+          draft.status = 499;
+          draft.notDispatched = true;
+          tx.update(peDbSchema.command)
+            .set({ state: "cancelled", receiptJson: JSON.stringify(draft) })
+            .where(eq(peDbSchema.command.id, "g12-1"))
+            .returning({ id: peDbSchema.command.id })
+            .all();
+        });
+        yield* Deferred.succeed(g12Release, undefined);
+        const afterG12 = yield* journal.wait("g12-1");
+        expect(afterG12).toMatchObject({ state: "cancelled", error: "Externally cancelled" });
+        expect(afterG12).not.toHaveProperty("result");
+      }),
+  );
 });

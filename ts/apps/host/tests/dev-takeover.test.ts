@@ -6,14 +6,14 @@ import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
 import { sourceHostServiceName } from "@pe/host-contracts/node/service-identity";
-import { hostOwnership } from "../src/host-ownership.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 
 test("dev takeover keeps the incumbent serving until the SDK claim can proceed", async () => {
   const state = mkdtempSync(join(tmpdir(), "pe-host-takeover-"));
   const previousLocalAppData = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = state;
   const name = `${sourceHostServiceName(resolve(import.meta.dirname, "../../../.."))}-no-revit`;
-  const appBase = hostOwnership.rootPath;
+  const appBase = resolveDesktopHostConfig().rootPath;
   const serviceDir = join(appBase, "state", "service");
   const lockPath = join(serviceDir, `${name}.lock`);
   const children: ChildProcess[] = [];

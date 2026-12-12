@@ -50,7 +50,7 @@ export function makeFactClock(maxDeps = DEFAULT_MAX_CLOCK_DEPS): FactClockServic
       }),
     commit: (dep, seq) =>
       Effect.sync(() => {
-        const next = seq !== undefined ? Math.max(currentSeq, seq) : currentSeq + 1;
+        const next = seq !== undefined ? Math.max(currentSeq + 1, seq) : currentSeq + 1;
         currentSeq = next;
         recordDep(dep, next);
         return next;

@@ -32,7 +32,7 @@ import { requireHostMount } from "../command-registry.ts";
 import { httpProblems } from "../http-problems.ts";
 
 /** Synthetic publication read key used to persist Page poses inside `CheckpointHistory`. */
-export const HISTORY_POSE_READ = "__history.pose";
+const HISTORY_POSE_READ = "__history.pose";
 
 const historyUnavailable = (message: string, status = 409, problem = "history.unavailable") =>
   new InvalidRead({ message, status, problem });
@@ -99,7 +99,7 @@ const fallbackPoseFor = (read: string): HistoryPose => {
 };
 
 /** Project a `@pe/host-core` `CheckpointHistory.at()` snapshot into the wire `HistoryPoint` schema. */
-export function projectHistoryPoint(snapshot: {
+function projectHistoryPoint(snapshot: {
   readonly point: CoreHistoryPoint;
   readonly publications: ReadonlyArray<Publication>;
 }): HistoryPoint {
@@ -155,7 +155,7 @@ export function projectHistoryPoint(snapshot: {
 }
 
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
-export function projectHistoryWork(
+function projectHistoryWork(
   work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>,
 ): Array<z.infer<typeof recordedWorkSchema>> {
   return work.map(({ key, doc }) =>

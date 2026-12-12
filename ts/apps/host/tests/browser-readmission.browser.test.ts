@@ -1,14 +1,17 @@
 import { createServer } from "node:http";
-import { Effect, Layer } from "effect";
+import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect } from "vite-plus/test";
 import { openBrowser } from "@pe/browser";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { RequestIdentity, RunRegistry } from "@pe/host-core";
 import { effectTest } from "./effect-test.ts";
-import { requestIdentityLayer } from "../src/request-identity.ts";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { hostOwnership } from "../src/host-ownership.ts";
+import { coreRequestIdentityMiddleware } from "../src/app.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { HostLifecycle } from "../src/host-lifecycle.ts";
+import { desktopPrincipalVerifierLayer } from "../src/local/principal-verifier.ts";
 
 /**
  * The crossing the web's `readmit` (apps/web/src/host/runtime.ts) depends on, on real parts: a real
@@ -20,12 +23,20 @@ effectTest(
   "a tab whose cookie the host forgot is re-admitted by a hidden frame navigation, with no reload",
   () =>
     Effect.gen(function* () {
+      const hostOwnership = resolveDesktopHostConfig();
       const server = createServer();
       yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()));
       const port = () => (server.address() as import("node:net").AddressInfo).port;
-      const identity = requestIdentityLayer({
+      const identity = coreRequestIdentityMiddleware(
         port,
-        frontendOrigin: Effect.succeed(undefined),
+        hostOwnership,
+        false,
+        Effect.succeed(undefined),
+      );
+      const lifecycleLayer = Layer.succeed(HostLifecycle, {
+        latch: yield* Deferred.make<void>(),
+        handle: yield* Deferred.make<ServiceHostHandle>(),
+        requestShutdown: () => {},
       });
       const routes = Layer.mergeAll(
         // The page says when its script ran, so a frame that booted the app would show.
@@ -44,7 +55,21 @@ effectTest(
       );
       yield* Layer.build(
         HttpRouter.serve(routes.pipe(Layer.provide(identity))).pipe(
-          Layer.provide(NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 })),
+          Layer.provide(
+            Layer.mergeAll(
+              NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 }),
+              desktopPrincipalVerifierLayer({ port }),
+              Layer.succeed(
+                RunRegistry,
+                RunRegistry.of({
+                  open: () => Effect.void,
+                  apply: () => Effect.void,
+                  assertRunAdmission: () => Effect.void,
+                }),
+              ),
+              lifecycleLayer,
+            ),
+          ),
         ),
       );
       yield* Effect.promise(async () => {

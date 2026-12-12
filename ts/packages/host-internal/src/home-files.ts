@@ -4,7 +4,7 @@
  * firm file is kept as read (absent, unreadable, or its JSON); `ctx.firm` decodes it against the
  * owner's schema and seed, so the recording holds the input, never a derived fallback.
  */
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer } from "effect";
 import type { z } from "zod";
 import { existsSync, watch } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -13,18 +13,10 @@ import type { DoorFailure } from "./request-contracts.d.ts";
 import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
 import type { Home } from "@pe/host-contracts/homes";
 import type { HomeRoot } from "@pe/host-contracts/storage-types";
-import { firmFileSchema, firmOwner, type FirmFile } from "./reads/evaluator.ts";
+import { firmOwner, type FirmFile } from "./reads/door.ts";
 import { readSettingsFile } from "./settings-files.ts";
 // The desktop home id (one formula for `ContentStore`, migration 0004 and the app's Homes door).
 export { desktopHomeId } from "./sqlite/pe-db.migrations.ts";
-import {
-  captureSelector,
-  replaySelector,
-  type SelectRecorded,
-  type RecordingReader,
-  type RecordingWriter,
-  type TakingObserver,
-} from "./input-recording.ts";
 
 /**
  * A home whose files the kernel cannot read as cells: its product's reader, given every tier's
@@ -50,6 +42,11 @@ export function declareHome(home: string, reader: Declared) {
  * Node filesystem source for reading product-owned home directories (such as `Catalogs/`).
  * Keeps `node:*` FS/path access inside `@pe/host-internal` so product hosts stay zero-Node.
  */
+const isContainedIn = (base: string, candidate: string): boolean => {
+  const rel = relative(base, candidate);
+  return Boolean(rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
+
 export const desktopHomeDirectorySource = {
   async listCatalogFolders(
     home: Home,
@@ -57,10 +54,15 @@ export const desktopHomeDirectorySource = {
   ): Promise<{ readonly folders: readonly string[]; readonly error?: string }> {
     const root = join(home.root, rootName);
     try {
-      const entries = await readdir(root, { withFileTypes: true });
+      const homeBase = await realpath(home.root);
+      const realRoot = await realpath(root);
+      if (!isContainedIn(homeBase, realRoot)) return { folders: [] };
+      const entries = await readdir(realRoot, { withFileTypes: true });
       const folders: string[] = [];
       for (const entry of entries) {
         if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        const realEntry = await realpath(join(realRoot, entry.name)).catch(() => null);
+        if (!realEntry || !isContainedIn(homeBase, realEntry)) continue;
         folders.push(entry.name);
       }
       return { folders: folders.sort((a, b) => a.localeCompare(b)) };
@@ -82,8 +84,11 @@ export const desktopHomeDirectorySource = {
     rootName: string,
     folder: string,
   ): Promise<ReadonlySet<string>> {
+    const homeBase = await realpath(home.root).catch(() => null);
+    if (!homeBase) return new Set();
     const folderPath = join(home.root, rootName, folder);
-    const dir = await realpath(folderPath);
+    const dir = await realpath(folderPath).catch(() => null);
+    if (!dir || !isContainedIn(homeBase, dir)) return new Set();
     const files = new Set<string>();
     const visitedDirs = new Set<string>([dir]);
     const walk = async (current: string) => {
@@ -91,7 +96,7 @@ export const desktopHomeDirectorySource = {
       for (const entry of entries) {
         const full = join(current, entry.name);
         const real = await realpath(full).catch(() => null);
-        if (!real) continue;
+        if (!real || !isContainedIn(homeBase, real)) continue;
         const child = relative(dir, real);
         if (!child || child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child)) {
           continue;
@@ -139,12 +144,7 @@ export const isProductHome = (home: string) => readers.has(home);
 const declared = (home: string) => {
   const reader = readers.get(home);
   if (!reader) throw Error(`Home '${home}' has no reader on this host`);
-  return {
-    ...reader,
-    input: { kind: "files", file: reader.name } as const,
-    // A recorded input decodes only if it is still that input.
-    codec: Schema.declare((u): u is unknown => reader.schema.safeParse(u).success),
-  };
+  return reader;
 };
 
 /**
@@ -169,41 +169,6 @@ const readFirmRoot = async (root: string | null) => {
       .filter((owner) => firmOwner.safeParse(owner).success)
       .map((owner) => readFirmFile(root, owner)),
   );
-};
-
-const firmCodec = Schema.declare((u): u is FirmFile => firmFileSchema.safeParse(u).success);
-const FIRM = { kind: "files", file: "firm" } as const;
-// A home taking names its project pointer; a document-free taking keeps the host-root scope.
-const SCOPE = "{}";
-const homeScope = (pointer?: string | null) => (pointer ? JSON.stringify({ pointer }) : SCOPE);
-const firmScope = (owner: string) => JSON.stringify({ owner });
-
-const homeSelectors = (
-  select: SelectRecorded,
-  live?: HomeFiles["Service"],
-): HomeFiles["Service"] => {
-  const owner = () => {
-    if (!live) throw Error("Recorded home files cannot use the live owner");
-    return live;
-  };
-  return {
-    subscribe: live?.subscribe,
-    home: (name, pointer) =>
-      Effect.suspend(() => {
-        const { input, codec } = declared(name);
-        return select(
-          () => ({ input, scope: homeScope(pointer) }),
-          codec,
-          () => owner().home(name, pointer),
-        );
-      }),
-    firm: (ownerName) =>
-      select(
-        () => ({ input: FIRM, scope: firmScope(ownerName) }),
-        firmCodec,
-        () => owner().firm(ownerName),
-      ),
-  };
 };
 
 export class HomeFiles extends Context.Service<
@@ -346,17 +311,4 @@ export class HomeFiles extends Context.Service<
       },
     });
   };
-  /** The live files, each read kept as a taking: absence, fallback and findings included. */
-  static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
-    Layer.effect(
-      HomeFiles,
-      Effect.map(Effect.service(HomeFiles), (live) =>
-        homeSelectors(captureSelector(writer, observed), live),
-      ),
-    );
-  /** Recorded files only: a miss refuses, and neither the disk nor the firm seed is read. */
-  static readonly recorded = (
-    reader: RecordingReader,
-    bindings: ReadonlyMap<string, string> = new Map(),
-  ) => Layer.succeed(HomeFiles, homeSelectors(replaySelector(reader, bindings)));
 }

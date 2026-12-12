@@ -87,15 +87,20 @@ export const makeInProcDoor = <A, E, R>(
   routes: Layer.Layer<A, E, R>,
 ): Effect.Effect<InProcDoor, E, Scope.Scope | InProcDoorServices<A, R>> =>
   Effect.gen(function* () {
-    const ambient = Context.omit(Scope.Scope)(yield* Effect.context<InProcDoorServices<A, R>>());
+    const ambient = Context.omit(
+      Scope.Scope,
+      HttpRouter.HttpRouter,
+    )(yield* Effect.context<InProcDoorServices<A, R>>());
     const scope = yield* Scope.Scope;
-    // `provideMerge` keeps the caller's services in the built context: handler requirements are
-    // erased in `asHttpEffect`'s type and resolved from the request fiber's context at run time.
+    // `provideMerge` keeps the caller's services in the built context while building against a
+    // fresh `MemoMap` + fresh `HttpRouter.layer`, so in-process routes never collide with or
+    // re-register onto the outer HTTP server's `HttpRouter`.
     const app = routes.pipe(
-      Layer.provideMerge(HttpRouter.layer),
       Layer.provideMerge(Layer.succeedContext(ambient)),
+      Layer.provideMerge(HttpRouter.layer),
     ) as Layer.Layer<A | HttpRouter.HttpRouter, E>;
-    const built = yield* Layer.buildWithScope(app, scope);
+    const freshMemoMap = yield* Layer.makeMemoMap;
+    const built = yield* Layer.buildWithMemoMap(app, freshMemoMap, scope);
     const dispatch = HttpEffect.toWebHandlerWith<
       A | HttpRouter.HttpRouter,
       Scope.Scope | HttpServerRequest.HttpServerRequest

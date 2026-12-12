@@ -670,7 +670,7 @@ const written = (request: PodMember & { content: string }): PodMemberWritten => 
   sha256: sha256(request.content),
 });
 
-export const composeMember = Effect.fnUntraced(function* (
+const composeMember = Effect.fnUntraced(function* (
   request: PodMemberComposeRequest,
   ctx: PodContext = {},
   capturedSource?: PodMemberComposeResponse["source"],

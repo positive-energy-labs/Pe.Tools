@@ -10,9 +10,7 @@ import type { DocumentRow } from "./session-inventory.ts";
 type OpenModels = readonly Pick<DocumentRow, "projectHome">[];
 
 /** The models every connected Revit session has open: what resolves a `project:<id>` home. */
-export const bridgeOpenModels = (
-  fleet: Pick<RevitFleet["Service"], "roster">,
-): Promise<OpenModels> =>
+const bridgeOpenModels = (fleet: Pick<RevitFleet["Service"], "roster">): Promise<OpenModels> =>
   // effect-edge: island, phase 5
   Effect.runPromise(fleet.roster).then((roster) =>
     roster.documents.map((doc) => ({

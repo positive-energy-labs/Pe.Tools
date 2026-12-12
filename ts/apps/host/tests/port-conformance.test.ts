@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -397,14 +397,15 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
           expect(conflictCreate.failure.actualSha256).toBe(created.sha256);
         }
 
-        // CAS overwrite succeeds and (on desktop) rests prior bytes in the ADR 0037 rule-7 blob store (P-016).
+        // CAS overwrite succeeds; prior-byte resting is owned solely by `HomesService` via `BlobStore`
+        // (P-022a), so desktop `ContentStore` writes no duplicate rest-blob in `state/Blobs/sha256`.
         const v2Bytes = encoder.encode('{"v":2}');
         const updated = yield* content.write(addr, v2Bytes, { priorSha256: created.sha256 });
         expect(updated.priorSha256).toBe(created.sha256);
         expect(updated.sha256).toBe(sha256Hex(v2Bytes));
         if (harness.desktopStateBlobsDir) {
-          const restedPath = join(harness.desktopStateBlobsDir, created.sha256);
-          expect(readFileSync(restedPath, "utf8")).toBe('{"v":1}');
+          const duplicateRestedPath = join(harness.desktopStateBlobsDir, created.sha256);
+          expect(existsSync(duplicateRestedPath)).toBe(false);
         }
 
         // Seed both `name.<uuid>.tmp` (writeHome staging) and `.name.<uuid>.tmp` files on desktop; `list` must exclude both (P-016).
@@ -1033,38 +1034,20 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
   );
 
   effectTest(
-    "P-017: makeLocalMcpTools derives writes metadata and runs inside withInvocationContext",
+    "P-017: makeLocalMcpTools derives writes metadata and dispatches in-process with RequestIdentity (P-009)",
     () =>
       Effect.gen(function* () {
-        let observedContextHeader: string | undefined;
-        const loopback = yield* Effect.acquireRelease(
-          Effect.promise(
-            () =>
-              new Promise<{ readonly server: Server; readonly port: number }>((resolve) => {
-                const server = createServer((req, res) => {
-                  const header = req.headers["x-pe-context"];
-                  observedContextHeader = Array.isArray(header) ? header.join(",") : header;
-                  res.writeHead(200, { "content-type": "application/json" });
-                  res.end(JSON.stringify({ ok: true, title: "Snapshot" }));
-                });
-                server.listen(0, "127.0.0.1", () => {
-                  resolve({ server, port: (server.address() as AddressInfo).port });
-                });
-              }),
-          ),
-          ({ server }) =>
-            Effect.promise(
-              () =>
-                new Promise<void>((resolve) => {
-                  server.closeAllConnections();
-                  server.close(() => resolve());
-                }),
-            ),
-        );
-
+        let observedRequestId: string | undefined;
+        let observedCallerKind: string | undefined;
         const tools = makeLocalMcpTools({
-          hostBaseUrl: `http://127.0.0.1:${loopback.port}`,
-          headers: { "x-pe-context": "ctx-local-mcp-1" },
+          handle: (identity) => async () => {
+            observedRequestId = identity.requestId;
+            observedCallerKind = identity.caller.kind;
+            return new Response(JSON.stringify({ ok: true, title: "Snapshot" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          },
         });
         const byName = new Map(tools.map((t) => [t.name, t]));
         expect(byName.get("revit_docs_search")?.writes).toBe(false);
@@ -1082,7 +1065,8 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           }),
         );
         expect(result).toEqual({ ok: true, title: "Snapshot" });
-        expect(observedContextHeader).toBe("ctx-local-mcp-1");
+        expect(observedRequestId).toBe("req-mcp-1");
+        expect(observedCallerKind).toBe("human");
       }),
   );
 

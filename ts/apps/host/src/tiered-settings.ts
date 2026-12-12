@@ -265,6 +265,23 @@ export const onSettingWritten = (listener: (written: SettingWritten) => void) =>
   return () => void listeners.delete(listener);
 };
 
+/** Local gateway dispatcher for host-owned tiered settings writes (keeps `call-route.ts` key-free). */
+export const settingsGatewayLocal = (
+  resolvePointer: (scope: { readonly documentKey?: string }) => Promise<string | undefined>,
+) => ({
+  "settings.tiers.write": async (
+    input: unknown,
+    scope: { readonly documentKey?: string } | undefined,
+    ctx: { readonly caller?: Caller } | undefined,
+  ) => {
+    const pointer = scope ? await resolvePointer(scope) : undefined;
+    const wrote = await writeSettingTier(input as never, { pointer, caller: ctx?.caller });
+    if (!wrote.ok)
+      throw { status: wrote.status, message: wrote.message, problem: "settings.write" };
+    return wrote;
+  },
+});
+
 export type SettingWrite =
   | {
       ok: true;

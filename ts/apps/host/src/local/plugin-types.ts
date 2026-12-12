@@ -1,7 +1,5 @@
 import type { PersonRole } from "@pe/host-core";
 
-export type { PersonRole };
-
 /**
  * T3's verdict on a request's own T3 credential (`T3PluginHost.authenticateRequest`). `rejected`
  * is a credential T3 refused and is never read as `absent`, the local person on the loopback.
@@ -39,16 +37,14 @@ export type T3RunLifecycleEvent =
   | ({ readonly type: "stop-requested" } & T3RunRef)
   | ({ readonly type: "ended"; readonly reason: "completed" | "failed" | "stopped" } & T3RunRef);
 
-export const isLoopbackPeer = (peerAddress: string | undefined): boolean =>
+const isLoopbackPeer = (peerAddress: string | undefined): boolean =>
   peerAddress !== undefined && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
 
 /** Any header a proxy, tunnel or Tailscale Serve adds: such a request is never the local person. */
 const FORWARDING_HEADERS = new Set(["forwarded", "via", "x-real-ip"]);
 const FORWARDING_PREFIXES = ["x-forwarded-", "tailscale-user-"];
 
-export const hasForwardingHeaders = (
-  headers: Readonly<Record<string, string | undefined>>,
-): boolean =>
+const hasForwardingHeaders = (headers: Readonly<Record<string, string | undefined>>): boolean =>
   Object.entries(headers).some(([key, value]) => {
     const name = key.toLowerCase();
     return (

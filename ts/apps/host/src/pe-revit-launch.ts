@@ -5,10 +5,7 @@ import type { PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { peRevitLaunchForConfig } from "./local/sdk-cli-step.ts";
 
-export {
-  validatePeRevitEnvelope,
-  parsePeRevitEnvelope,
-} from "@pe/host-contracts/node/pe-revit-cli";
+export { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 export type { PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
 
 export function peRevitLauncher(

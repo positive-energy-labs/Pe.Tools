@@ -115,6 +115,7 @@ const sdkEnvelope = <T, R = unknown>(
   signal?: AbortSignal,
   limit: "2 minutes" | "15 minutes" = "15 minutes",
 ) =>
+  // effect-edge: island, phase 5
   Effect.runPromise(sdkEnvelopeEffect<T, R>(config, args, limit), signal ? { signal } : undefined);
 
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string() });

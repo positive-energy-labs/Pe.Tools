@@ -129,7 +129,6 @@ const program = hostProgram(
     if (process.connected) process.send?.("retired");
     else console.log("Dev session retiring after host shutdown.");
   },
-  undefined,
   config,
 );
 

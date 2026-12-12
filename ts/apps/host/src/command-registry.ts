@@ -27,7 +27,7 @@ import {
   type Writer,
 } from "@pe/host-core";
 import type { ActionExecution, AttemptServices } from "@pe/host-internal/action-execution";
-import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog-command-context";
+import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import type { CaptureKinds } from "@pe/host-internal/kept-captures";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -44,7 +44,7 @@ import {
   type HostOffers,
   type RecordedOutcome,
 } from "@pe/host-internal/product";
-import { bodyOf } from "@pe/host-internal/reads/evaluator";
+import { bodyOf } from "@pe/host-internal/read-graph";
 import { commands } from "@pe/product-catalog/actions";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
@@ -61,10 +61,11 @@ import {
   type CommandResources,
   type NativeReadTerminals,
 } from "./command-reads.ts";
-import { readsOnly } from "./control.ts";
+import { readsOnly } from "./gateway-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
-import { commandLeafRefusal, fleetLifetime, NativeReadRecorder } from "./fleet-helpers.ts";
+import { commandLeafRefusal, fleetLifetime } from "./fleet-helpers.ts";
+import { NativeReadRecorder } from "./native-reads.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { readNativeReceipt } from "./native-receipts.ts";
@@ -313,7 +314,7 @@ export function makeHostOffer(
 }
 
 /** Composed once for this exact runtime. Invocation-local facts live only in bind/prepare. */
-export function commandRegistry(
+function commandRegistry(
   fleet: CommandFleet,
   offer: Offer,
   deps: CommandDependencies,
@@ -322,7 +323,6 @@ export function commandRegistry(
 ): CommandRegistry {
   const implementations: Record<string, CommandExecutor> = {
     "work.start": workStartExecutor(deps.workspace, deps.config),
-    "machine.bootstrap": bootstrapExecutor() as CommandExecutor,
     "page.publish": pagePublicationExecutor(
       productPagesRoots,
       origin ??
@@ -359,19 +359,49 @@ export function commandRegistry(
   const recover: NonNullable<CommandExecutor["recover"]> = async (step) => {
     if (step.kind !== "native") return { step, evidence: { reason: "No native step" } };
     if (!step.process) throw Error("No exact native process was captured for this step");
-    return readNativeReceipt(step, step.process);
+    // effect-edge: island, phase 5
+    const dispatched = await Effect.runPromise(
+      readNativeReceipt(step.id, step.process).pipe(
+        Effect.provideService(RevitFleet, fleet as RevitFleet["Service"]),
+      ),
+    );
+    const { outcome } = dispatched;
+    const { id, key, kind, input, process: proc } = step;
+    const base = { id, key, kind, input, ...(proc ? { process: proc } : {}) };
+    const next: ActionStep =
+      outcome.kind === "succeeded"
+        ? { ...base, state: "succeeded", result: (outcome.result ?? null) as {} | null }
+        : outcome.kind === "failed"
+          ? { ...base, state: "failed", error: outcome.message, status: outcome.status }
+          : outcome.kind === "cancelled"
+            ? {
+                ...base,
+                state: "cancelled",
+                error: "Cancelled",
+                status: 499,
+                ...(outcome.notDispatched ? { notDispatched: true } : {}),
+              }
+            : outcome.kind === "refused"
+              ? {
+                  ...base,
+                  state: "failed",
+                  error: outcome.message,
+                  status: 409,
+                  notDispatched: true,
+                }
+              : { ...base, state: "unknown", error: outcome.message, status: 503 };
+    return {
+      step: next,
+      evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
+    };
   };
   const cancel = (requestId: string) => fleet.cancel(requestId);
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
     const definition = entry.definition;
     return {
       ...entry,
-      definition:
-        key && typeof definition === "function"
-          ? (context) => catalogCommandContext.run(key, () => definition(context))
-          : definition,
-      bind: (context) =>
-        key ? catalogCommandContext.run(key, () => entry.bind(context)) : entry.bind(context),
+      definition,
+      bind: entry.bind,
       run: (context, execution) => {
         const { target, input } = context.admission;
         const run =
@@ -446,8 +476,7 @@ export function commandRegistry(
     });
     if (!linkedCatalog().entries.get(key)?.internal)
       return (implementations[key] = complete(executor, key));
-    const provenance = catalogCommandContext.getStore();
-    const refusal = commandLeafRefusal(key, provenance);
+    const refusal = commandLeafRefusal(key, undefined);
     return complete(
       refusal
         ? {
@@ -457,7 +486,7 @@ export function commandRegistry(
             },
           }
         : executor,
-      provenance,
+      key,
     );
   };
 }
@@ -501,7 +530,7 @@ const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layer
  * so `ActionJournal.execute(...)` owns claims, single-use receipts, held acts, step settlement, and
  * conditional Work retirement.
  */
-export function toCoreCommand(
+function toCoreCommand(
   executor: CommandExecutor,
   key: string,
   options: {
@@ -523,11 +552,11 @@ export function toCoreCommand(
         const workPort: CommandContext["work"] = {
           read: (workKey, route) => {
             if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
-            return workspace.read(workKey, route);
+            return workspace.readUncaptured(workKey, route);
           },
           view: (workKey, route) => {
             if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
-            return workspace.view(workKey, route);
+            return workspace.viewUncaptured(workKey, route);
           },
           publish: (workKey, route, patches, expectedRevision) => {
             if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
@@ -638,7 +667,7 @@ export function toCoreCommand(
             Effect.gen(function* () {
               if (options.workWrite) {
                 const live = options.workspace
-                  ? yield* Effect.promise(() => options.workspace!.view(workKey, route))
+                  ? yield* Effect.promise(() => options.workspace!.viewUncaptured(workKey, route))
                   : null;
                 const updated = yield* options.workWrite
                   .put(workKey, { patches, expectedRevision: live?.revision ?? 0 }, boundPlan.by)
@@ -655,7 +684,9 @@ export function toCoreCommand(
               }
               if (!options.workspace)
                 return yield* Effect.fail(refused("Work storage is unavailable"));
-              const live = yield* Effect.promise(() => options.workspace!.view(workKey, route));
+              const live = yield* Effect.promise(() =>
+                options.workspace!.viewUncaptured(workKey, route),
+              );
               const res = yield* Effect.promise(() =>
                 options.workspace!.publish(workKey, route, [...patches], live?.revision ?? 0),
               );
@@ -740,6 +771,7 @@ export function bindCommandRuntime(
       caller: { kind: "human" as const, via: "local" as const },
       readOnly: true,
     };
+    // effect-edge: island, phase 5
     const rows = await Effect.runPromise(
       journal.read({ id }).pipe(Effect.provideService(RequestIdentity, systemIdentity)),
     );
@@ -761,6 +793,14 @@ export function bindCommandRuntime(
         ),
       );
   const execute: CommandRuntime["execute"] = (admission, by, options) => {
+    if (admission.key === "machine.bootstrap") {
+      return journal.execute(
+        bootstrapExecutor(deps.config) as unknown as CoreCommand<unknown, unknown>,
+        admission.input,
+        by,
+        { id: admission.id, wait: options?.wait },
+      );
+    }
     const executor = resolve(admission.key);
     const coreCommand = toCoreCommand(executor, admission.key, {
       journal,

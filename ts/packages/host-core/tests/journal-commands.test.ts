@@ -874,7 +874,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
           ["sw-1", "succeeded"],
           ["sw-2", "cancelled"],
         ]);
-        expect(done.steps[1]).toMatchObject({ notDispatched: true });
+        expect(done.steps[1]).toMatchObject({ notDispatched: true, status: 499 });
         expect(host.sent).toEqual(["sw-1"]);
         expect(host.controls.revit.executionCount(SESSION, "sw-2")).toBe(0);
         expect((yield* attempts(host, "sw"))[1]).toMatchObject({

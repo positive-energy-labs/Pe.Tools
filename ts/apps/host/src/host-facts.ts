@@ -19,13 +19,33 @@ const PAGE = 1_000;
 const floorKey = { ns: "meta", key: "host_fact_floor" };
 const factBodyKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
 
+const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknown) => {
+  const legacy = persistedReceiptSchema.safeParse(payload);
+  if (legacy.success) return { kind: "receipt", receipt: projectReceipt(legacy.data) };
+  // Core `@pe/host-core` journal publishes `{ id, deps, receipt: ActionReceipt }` rows directly.
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "receipt" in payload &&
+    typeof (payload as { id?: unknown }).id === "string"
+  ) {
+    const raw = payload as { readonly id: string; readonly receipt: unknown };
+    const wrapped = persistedReceiptSchema.safeParse({
+      id: raw.id,
+      revision: row.seq,
+      timestamp: new Date(row.createdMs).toISOString(),
+      body: { kind: "action", value: raw.receipt },
+    });
+    if (wrapped.success) return { kind: "receipt", receipt: projectReceipt(wrapped.data) };
+  }
+  return null;
+};
+
 const decode = (row: typeof hostFact.$inferSelect): HostFactEntry | null => {
   try {
     const payload: unknown = JSON.parse(row.payloadJson);
-    const event =
-      row.kind === "receipt"
-        ? { kind: "receipt", receipt: projectReceipt(persistedReceiptSchema.parse(payload)) }
-        : payload;
+    const event = row.kind === "receipt" ? decodeReceiptPayload(row, payload) : payload;
+    if (!event) return null;
     return hostFactEntrySchema.parse({
       seq: row.seq,
       at: new Date(row.createdMs).toISOString(),
@@ -37,7 +57,7 @@ const decode = (row: typeof hostFact.$inferSelect): HostFactEntry | null => {
 };
 
 /** Selective pruning can leave an older action below a deleted fact. Move the floor monotonically. */
-export function raiseFactFloor(db: PeDbConnection, deleted: readonly { readonly seq: number }[]) {
+function raiseFactFloor(db: PeDbConnection, deleted: readonly { readonly seq: number }[]) {
   if (!deleted.length) return;
   const next = deleted.reduce((floor, row) => Math.max(floor, row.seq + 1), 0);
   db.insert(kv)
