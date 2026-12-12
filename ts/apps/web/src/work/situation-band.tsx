@@ -28,7 +28,7 @@ export function SituationBand({
 }) {
   const [primary, ...rest] = verbs;
   return (
-    <section aria-label={label} data-slot="situation-band" className="pe-band">
+    <section aria-label={label} className="pe-band">
       <div className="pe-band-row">
         <span className="flex min-w-0 items-center gap-2 overflow-hidden text-ink-2">
           {context}

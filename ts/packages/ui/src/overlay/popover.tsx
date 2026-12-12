@@ -45,11 +45,6 @@ export function Popover(p: {
   );
 }
 
-/** True while a light-dismiss popover or modal is open, so the frame's Escape yields (#18). Hints
- * never count: a stray hint must not cost the frame's Escape a second press. */
-export const overlayOpen = () =>
-  !!document.querySelector(":popover-open:not([popover=manual],[popover=hint]), dialog:modal");
-
 /** `t`, or the trigger of the outermost light-dismiss popover holding it, which showModal closes. */
 const survivor = (t = document.activeElement as HTMLElement | null): HTMLElement | null => {
   const held = t?.closest("[popover]:not([popover=manual])");

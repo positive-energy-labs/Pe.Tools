@@ -12,6 +12,8 @@
  */
 import "@ui-sdk/core/layer.css";
 import "./tactile.css";
+// The one overlay stack counts tactile layers beside the platform's and orders Escape across both.
+import "../overlay/layers.ts";
 
 export * from "./popover.tsx";
 export * from "./dialog.tsx";

@@ -14,6 +14,6 @@ import { faced } from "./face.ts";
 export { Popover, PopoverClose, PopoverTrigger } from "@ui-sdk/react/popover";
 
 /** The floating panel. Placement props (`side`, `align`, `sideOffset`) pass through. */
-export const PopoverContent = faced(SdkContent, "pe-float pe-float-panel");
+export const PopoverContent = faced(SdkContent, "pe-float pe-float-panel", "layer");
 export const PopoverTitle = faced(SdkTitle, "pe-float-title");
 export const PopoverDescription = faced(SdkDescription, "pe-float-desc");

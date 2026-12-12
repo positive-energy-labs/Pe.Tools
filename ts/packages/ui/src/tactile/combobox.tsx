@@ -25,7 +25,7 @@ export function ComboboxField(p: { children: ReactNode; className?: string }) {
 
 export const ComboboxClear = faced(SdkClear, "pe-combo-button");
 export const ComboboxTrigger = faced(SdkTrigger, "pe-combo-button");
-export const ComboboxContent = faced(SdkContent, "pe-float pe-float-list");
+export const ComboboxContent = faced(SdkContent, "pe-float pe-float-list", "layer");
 export const ComboboxList = faced(SdkList, "pe-options");
 export const ComboboxEmpty = faced(SdkEmpty, "pe-options-empty");
 export const ComboboxGroupLabel = faced(SdkGroupLabel, "pe-group-label");

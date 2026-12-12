@@ -169,7 +169,7 @@ function Mark({
   // The frame's one HintHost opens `data-hint`; the label is the accessible name too.
   return (
     <span
-      data-slot="shell-timeline-mark"
+      data-timeline="mark"
       style={{ right: offset }}
       data-event={event.kind}
       data-phase={event.kind === "pea-run" ? event.phase : undefined}
@@ -214,16 +214,16 @@ function TimelineLanes({
   const offsets = timelinePositions(events, now);
   const width = Math.max(360, ...offsets) + timelineHitWidth;
   return (
-    <div data-slot="shell-timeline-tape">
-      <div data-slot="shell-timeline-labels" className="text-small text-ink-2">
+    <div data-timeline="tape">
+      <div data-timeline="labels" className="text-small text-ink-2">
         <span aria-hidden />
         {lanes.map(([lane, name]) => (
           <span key={lane}>{name}</span>
         ))}
       </div>
-      <div data-slot="shell-timeline-scroll">
-        <div data-slot="shell-timeline-track" style={{ minWidth: width }}>
-          <div data-slot="shell-timeline-ticks" className="text-small text-ink-2">
+      <div data-timeline="scroll">
+        <div data-timeline="track" style={{ minWidth: width }}>
+          <div data-timeline="ticks" className="text-small text-ink-2">
             {ticks.map(([age, name]) => (
               <span key={age} style={{ right: timelineOffset(age, 360) }}>
                 {name}
@@ -231,7 +231,7 @@ function TimelineLanes({
             ))}
           </div>
           {lanes.map(([lane, name]) => (
-            <div key={lane} data-slot="shell-timeline-lane" role="group" aria-label={name}>
+            <div key={lane} data-timeline="lane" role="group" aria-label={name}>
               {events.map((event, index) => {
                 if (event.lane !== lane) return null;
                 const scaled = timelineOffset(now - event.at, 360);
@@ -251,7 +251,7 @@ function TimelineLanes({
       </div>
       {/* Over the tape, so its width never moves the row. */}
       {says && (
-        <span role="status" data-slot="shell-timeline-says" className="text-small text-ink-2">
+        <span role="status" data-timeline="says" className="text-small text-ink-2">
           {says}
         </span>
       )}
@@ -288,7 +288,7 @@ export function ShellTimelineBand({
   return (
     <section
       aria-label="Timeline"
-      data-slot="shell-timeline"
+      data-timeline="shell"
       className="flex min-w-0 items-center gap-1"
     >
       <TimelineLanes

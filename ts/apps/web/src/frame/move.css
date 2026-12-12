@@ -17,7 +17,8 @@
 ::view-transition-group(.fade) {
   animation-name: none;
 }
-/* A piece that can leave hides by visibility, keeping its layout (it is out of flow). */
+/* A piece that can leave hides by visibility, keeping its layout (it is out of flow). It takes no
+   press: move.ts makes a hidden piece `inert`, which hit-tests as `pointer-events: none`. */
 [data-piece-hidden] {
   visibility: hidden;
 }

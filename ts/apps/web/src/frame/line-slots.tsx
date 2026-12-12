@@ -167,7 +167,7 @@ function SlotPicker(p: {
         data-derived={slot.state === "derived" ? "" : undefined}
         data-unset={slot.state === "unset" || slot.state === "none" ? "" : undefined}
         data-must={slot.state === "must" ? "" : undefined}
-        data-tone={slot.state === "lost" ? "caution" : undefined}
+        data-lost={slot.state === "lost" ? "" : undefined}
         data-refused={refusal ? "" : undefined}
         className="cursor-pointer"
         onClick={() => (open ? line.close(slot.name) : line.press(slot.name))}

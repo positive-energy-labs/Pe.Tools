@@ -5,8 +5,11 @@
   width: var(--frame-caption-width, env(titlebar-area-width, 100%));
   height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--spacing-row) + 0.5rem)));
 }
+/* Its one child is the line's sentence (or the space it leaves when the sentence overflows). */
 .pe-frame-caption[data-overlay="true"] > * {
   height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--spacing-row) + 0.5rem)));
+  min-height: 0;
+  padding-block: 0;
 }
 
 .pe-frame-caption[data-overlay="true"] {
@@ -15,10 +18,6 @@
   -webkit-app-region: drag;
   app-region: drag;
 }
-.pe-frame-caption[data-overlay="true"] > [data-line] {
-  min-height: 0;
-  padding-block: 0;
-}
 [data-tray-chrome] {
   display: flex;
   align-items: center;
@@ -26,8 +25,7 @@
   -webkit-app-region: drag;
   app-region: drag;
 }
-[data-tray-chrome] button,
-[data-line-shell] :is(button, a, input, [role="button"]) {
+[data-tray-chrome] button {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

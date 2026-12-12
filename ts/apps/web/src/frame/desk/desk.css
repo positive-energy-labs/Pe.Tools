@@ -59,9 +59,6 @@
 [data-desk-layer="whole"] {
   right: 0;
 }
-[data-desk-layer][data-piece-hidden] {
-  pointer-events: none;
-}
 
 /* -- the pair at the top and the plus at the foot, at one inset in every reach ---------------- */
 [data-desk-top],
