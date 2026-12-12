@@ -62,7 +62,11 @@ const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
 };
 const placeOf = (row: HomeWriteRecord, of: HomeWriteOf) =>
   of.kind === "setting" ? `${of.owner} settings at ${row.at.tier}` : `${of.pod} ${of.member}`;
-/** A later write of the same file that is still in effect, or null: the file is as `row` left it. */
+/**
+ * A later write of the same file that is still in effect, or null. Display only: it previews the
+ * Timeline refusal. `HomesService.undo` holds the authoritative moved-since check (the row log and
+ * the file's bytes), so a stale preview still cannot write.
+ */
 const movedBy = (row: HomeWriteRecord, log: readonly HomeWriteRecord[]) =>
   log.find(
     (later) =>

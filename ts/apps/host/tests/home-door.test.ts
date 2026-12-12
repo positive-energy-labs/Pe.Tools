@@ -3,13 +3,15 @@
  * settings save is a `home_write` row by logical address, undo and the Timeline key on `seq`, and
  * an Aperture clear whose T3 apply fails puts the tier file back and says so.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { readTier } from "@pe/host-internal/settings-files";
 import { homes } from "@pe/host-contracts/node/product-paths";
+import { sha256Hex, writeHome } from "@pe/host-contracts/node/kinds";
 import { describe, expect, test } from "vite-plus/test";
 import { bindT3ProviderInstances, saveApertureGateway } from "../src/aperture-gateway.ts";
-import { homeWriteLog } from "../src/home-apply.ts";
+import { homeFileKind, homeWriteLog } from "../src/home-apply.ts";
+import { hostState } from "../src/host-ownership.ts";
 import { homeWriteTimelineSource, writeSettingTier } from "../src/tiered-settings.ts";
 
 const human = { kind: "human", via: "local" } as const;
@@ -127,5 +129,66 @@ describe("desktop Homes door", () => {
     const last = log.at(-1)!;
     expect(last.undoOfSeq).toBe(log.at(-2)!.seq);
     expect(join(...last.at.relPath.split("/"))).toBe(join("Settings", "aperture.json"));
+  });
+
+  test("writeHome first save stages a temp file and publishes it by link, never onto the target", () => {
+    const user = homes().find((home) => home.tier === "user")!;
+    const fileIn = (name: string) =>
+      homeFileKind.in(hostState().home({ root: user.root, tier: "user" }), ["Scratch", name]);
+    const temps = (path: string) =>
+      readdirSync(dirname(path)).filter(
+        (n) => n.startsWith(`${basename(path)}.`) && n.endsWith(".tmp"),
+      );
+
+    // Staged runs while every byte sits in the temp file and the target does not exist yet.
+    const fresh = fileIn("fresh.json");
+    const seen: unknown[] = [];
+    const wrote = writeHome(fresh, '{"a":1}', null, (write) => {
+      const [temp] = temps(fresh.path);
+      seen.push(
+        existsSync(fresh.path),
+        readFileSync(join(dirname(fresh.path), temp!), "utf8"),
+        write,
+      );
+    });
+    expect(seen).toEqual([false, '{"a":1}', { sha256: sha256Hex('{"a":1}'), priorSha256: null }]);
+    expect(wrote).toEqual({
+      ok: true,
+      sha256: sha256Hex('{"a":1}'),
+      priorSha256: null,
+      priorBlob: null,
+    });
+    expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
+
+    // A file already there is a conflict naming its hash; nothing is staged or touched.
+    let stagedTaken = false;
+    expect(writeHome(fresh, '{"a":2}', null, () => void (stagedTaken = true))).toEqual({
+      ok: false,
+      kind: "conflict",
+      actualSha256: sha256Hex('{"a":1}'),
+    });
+    expect([stagedTaken, readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual([
+      false,
+      '{"a":1}',
+      [],
+    ]);
+
+    // A creator landing after staging wins: the link fails EEXIST, its bytes stay, the temp goes.
+    const raced = fileIn("raced.json");
+    expect(writeHome(raced, "mine", null, () => writeFileSync(raced.path, "theirs"))).toEqual({
+      ok: false,
+      kind: "conflict",
+      actualSha256: sha256Hex("theirs"),
+    });
+    expect([readFileSync(raced.path, "utf8"), temps(raced.path)]).toEqual(["theirs", []]);
+
+    // A throw from staged publishes nothing and leaves no temp file.
+    const refused = fileIn("refused.json");
+    expect(() =>
+      writeHome(refused, "x", null, () => {
+        throw new Error("record failed");
+      }),
+    ).toThrow("record failed");
+    expect([existsSync(refused.path), temps(refused.path)]).toEqual([false, []]);
   });
 });

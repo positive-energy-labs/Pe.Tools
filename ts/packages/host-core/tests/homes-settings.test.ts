@@ -4,6 +4,7 @@
  * real `MemContentStore`, real `MemBlobStore`). The `RunRegistry` here is a small real registry
  * (Stop marks a thread; admission refuses its Pea calls), not a double of any call.
  */
+import { eq } from "drizzle-orm";
 import { Context, Effect, Exit, Layer, Option } from "effect";
 import { describe, expect } from "vite-plus/test";
 import type { Caller, FeedDep } from "@pe/host-contracts/agent";
@@ -348,6 +349,61 @@ describe("Gate 3: homes, settings and logical paths", () => {
       yield* h.homes.apply([put(fans, "human", "pea-1")]).pipe(h.as(human));
       expect(yield* h.fileText(fans)).toBe("human");
     }),
+  );
+
+  effectTest(
+    "a crash between recording an undo and moving the file retracts it and frees its target",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* bootHost("homes-settle-retract");
+        const fans = at(h.home("user"), "Settings/fans.json");
+        yield* h.homes.apply([put(fans, "A", null)]).pipe(h.as(human));
+        const [w2] = yield* h.homes.apply([put(fans, "B", "A")]).pipe(h.as(human));
+        // What a crashed undo of write 2 leaves: its row pending, write 2 marked undone by it,
+        // and the file never moved (it still holds the undo's prior bytes, B).
+        yield* h.db
+          .tx("crashed-undo", (t) => {
+            const [undo] = t
+              .insert(homeWrite)
+              .values({
+                tier: fans.tier,
+                homeId: fans.homeId,
+                relPath: fans.relPath,
+                sha256: sha256Hex("A"),
+                priorSha256: sha256Hex("B"),
+                atMs: 0,
+                byJson: JSON.stringify(human),
+                state: "pending",
+                undoOfSeq: w2!.seq,
+              })
+              .returning({ seq: homeWrite.seq })
+              .all();
+            t.update(homeWrite)
+              .set({ undoneBySeq: undo!.seq })
+              .where(eq(homeWrite.seq, w2!.seq))
+              .returning()
+              .all();
+          })
+          .pipe(Effect.orDie);
+        expect((yield* h.rows).map((r) => [r.seq, r.state, r.undoneBySeq])).toEqual([
+          [1, "applied", null],
+          [2, "applied", 3],
+          [3, "pending", null],
+        ]);
+
+        // The next read settles it: the pending row is gone and write 2 is undoable again.
+        expect((yield* h.homes.history(fans)).map((w) => [w.seq, w.undoneBySeq])).toEqual([
+          [1, null],
+          [2, null],
+        ]);
+        expect((yield* h.rows).map((r) => [r.seq, r.state, r.undoneBySeq])).toEqual([
+          [1, "applied", null],
+          [2, "applied", null],
+        ]);
+        const undo = yield* h.homes.undo(w2!.seq).pipe(h.as(human));
+        expect(undo).toMatchObject({ seq: 4, sha256: sha256Hex("A"), priorSha256: sha256Hex("B") });
+        expect(yield* h.fileText(fans)).toBe("A");
+      }),
   );
 
   effectTest("Gate 4: the real pe.db CHECK refuses OS paths in home_write", () =>
