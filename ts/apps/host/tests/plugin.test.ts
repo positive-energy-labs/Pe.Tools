@@ -619,6 +619,7 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
         onListening: (cb) => listeningCbs.push(cb),
         onShutdown: (cb) => shutdownCbs.push(cb),
         requestShutdown: () => { shutdownRequested += 1; },
+        providerInstances: { read: async () => ({}), apply: async () => ({}) },
       });
 
       const server = createServer((req, res) => {
@@ -716,6 +717,7 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
           onListening: () => {},
           onShutdown: () => {},
           requestShutdown: () => {},
+          providerInstances: { read: async () => ({}), apply: async () => ({}) },
         });
       } catch (error) {
         errorMessage = error instanceof Error ? error.message : String(error);
@@ -908,6 +910,7 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     turn: "R1",
     stopRequested: false,
     ancestors: [],
+    initiatingRole: "owner",
   });
   await mod.default(harness.host);
   try {
@@ -966,6 +969,7 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       turn: "R2",
       stopRequested: false,
       ancestors: [],
+      initiatingRole: "owner",
     });
     expect((await post(inSession, list(3))).status).toBe(200);
     // What Pea files is stamped with T3's thread and the turn live when it arrived (R2 now).
@@ -1000,12 +1004,155 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     } finally {
       db.close();
     }
+    // Client-initiated turn on the same thread/session stays read-only: tools/list & pe_find work,
+    // while Pea writes (pe_feedback, POST /actions) are refused 403.
+    harness.mcpSessions.set("thread-bearer", {
+      thread: "T",
+      turn: "R3",
+      stopRequested: false,
+      ancestors: [],
+      initiatingRole: "client",
+    });
+    expect((await post(inSession, list(30))).status).toBe(200);
+    const clientFeedback = await post(
+      inSession,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 31,
+        method: "tools/call",
+        params: {
+          name: "pe_feedback",
+          arguments: { surface: "plugin-test", expected: "refused", observed: "client-turn" },
+        },
+      }),
+    );
+    expect(clientFeedback.status).toBe(200);
+    const clientFeedbackPayload = (await clientFeedback.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> };
+    };
+    expect(clientFeedbackPayload.result?.isError).toBe(true);
+    const clientDirectWrite = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { ...bearer, "content-type": "application/json" },
+      body: JSON.stringify({ id: "client-turn-write", key: "pod.list", target: { kind: "host" } }),
+    });
+    expect(clientDirectWrite.status).toBe(403);
+    await clientDirectWrite.body?.cancel();
+
+    // Guest-initiated turn is refused 403 at /pe/mcp outright.
+    harness.mcpSessions.set("thread-bearer", {
+      thread: "T",
+      turn: "R4",
+      stopRequested: false,
+      ancestors: [],
+      initiatingRole: "guest",
+    });
+    const guestTurn = await post(inSession, list(32));
+    expect(guestTurn.status).toBe(403);
+    expect(guestTurn.headers.get("x-pe-refusal")).toBe("identity.host");
+    await guestTurn.body?.cancel();
+
+    // Concurrent overlapping hops on the same MCP session pin their own turn without drifting
+    // or mutating shared session state: hop A (R5) and hop B (R6) stamp R5 and R6 respectively.
+    harness.mcpSessions.set("thread-bearer", {
+      thread: "T",
+      turn: "R5",
+      stopRequested: false,
+      ancestors: [],
+      initiatingRole: "owner",
+    });
+    let hopAResolved!: () => void;
+    const hopAStarted = new Promise<void>((resolve) => {
+      hopAResolved = resolve;
+    });
+    const origResolve = harness.host.resolveMcpSession;
+    let callsSeen = 0;
+    harness.host.resolveMcpSession = async (b) => {
+      const res = await origResolve(b);
+      if (b === "thread-bearer" && res?.turn === "R5" && callsSeen === 0) {
+        callsSeen++;
+        hopAResolved();
+      }
+      return res;
+    };
+    const hopA = post(
+      inSession,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 41,
+        method: "tools/call",
+        params: {
+          name: "pe_feedback",
+          arguments: { surface: "overlap-test", expected: "R5", observed: "R5" },
+        },
+      }),
+    );
+    await hopAStarted;
+    harness.mcpSessions.set("thread-bearer", {
+      thread: "T",
+      turn: "R6",
+      stopRequested: false,
+      ancestors: [],
+      initiatingRole: "owner",
+    });
+    const hopB = post(
+      inSession,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 42,
+        method: "tools/call",
+        params: {
+          name: "pe_feedback",
+          arguments: { surface: "overlap-test", expected: "R6", observed: "R6" },
+        },
+      }),
+    );
+    const [resA, resB] = await Promise.all([hopA, hopB]);
+    harness.host.resolveMcpSession = origResolve;
+    const idA = (
+      JSON.parse(
+        ((await resA.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!
+          .text,
+      ) as { feedbackId: string }
+    ).feedbackId;
+    const idB = (
+      JSON.parse(
+        ((await resB.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!
+          .text,
+      ) as { feedbackId: string }
+    ).feedbackId;
+    const overlapDb = new DatabaseSync(
+      join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"),
+      { readOnly: true },
+    );
+    try {
+      const rowA = overlapDb
+        .prepare("select value from kv where ns = 'agent-feedback' and key = ?")
+        .get(idA) as { value: string };
+      const rowB = overlapDb
+        .prepare("select value from kv where ns = 'agent-feedback' and key = ?")
+        .get(idB) as { value: string };
+      expect(JSON.parse(rowA.value)).toMatchObject({
+        callerKind: "pea",
+        threadId: "T",
+        turnId: "R5",
+      });
+      expect(JSON.parse(rowB.value)).toMatchObject({
+        callerKind: "pea",
+        threadId: "T",
+        turnId: "R6",
+      });
+    } finally {
+      overlapDb.close();
+    }
+
     // Another thread's bearer cannot ride this thread's session.
     harness.mcpSessions.set("other-bearer", {
       thread: "U",
       turn: "R9",
       stopRequested: false,
       ancestors: [],
+      initiatingRole: "owner",
     });
     const stolen = await post({ ...inSession, authorization: "Bearer other-bearer" }, list(4));
     expect(stolen.status).toBe(403);

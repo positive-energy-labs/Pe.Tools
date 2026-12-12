@@ -65,6 +65,8 @@ export type IdentityResult =
       /** Minted from the transport and `x-pe-context`; never from a body or page header. */
       readonly caller: Caller;
       readonly setCookie?: string;
+      /** Retires a per-hop pinned Pea context token once this request finishes. */
+      readonly retireHop?: () => void;
     }
   | {
       readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string };
@@ -77,10 +79,19 @@ export interface IdentityOptions {
   /** Delegated server authentication from `T3PluginHost.authenticateRequest`, when mounted as a plugin. */
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   /**
-   * A T3 per-thread bearer as the Pea caller of its live turn (`T3PluginHost.resolveMcpSession`),
-   * or undefined when T3 does not know it. Absent when no T3 server is in front of this host.
+   * A T3 per-thread bearer as the caller of its pinned/live turn (`T3PluginHost.resolveMcpSession`),
+   * `"guest"` when the turn was initiated by a Guest Share visitor, or undefined when T3 does not
+   * know it. Absent when no T3 server is in front of this host.
    */
-  readonly resolvePeaBearer?: (bearer: string) => Promise<Caller | undefined>;
+  readonly resolvePeaBearer?: (bearer: string) => Promise<
+    | {
+        readonly caller: Caller;
+        readonly hopContext?: string;
+        readonly retireHop?: () => void;
+      }
+    | "guest"
+    | undefined
+  >;
   /** Where refusals are counted; the host's own receipt export when absent. */
   readonly telemetry?: ReceiptExporter;
   readonly webBuild?: string;
@@ -231,6 +242,7 @@ export async function readRequestIdentity(
   let result: IdentityResult;
   let pea: Caller | undefined;
   let readOnly = false;
+  let retireHop: (() => void) | undefined;
   const bearer = options.resolvePeaBearer ? headers.authorization?.match(BEARER)?.[1] : undefined;
   if (bearer) {
     if (!directLoopback)
@@ -238,22 +250,35 @@ export async function readRequestIdentity(
     if (origin !== undefined || headers["sec-fetch-site"] !== undefined)
       return refuse("context.unknown", "A browser request cannot present a T3 thread bearer.");
     const resolved = await options.resolvePeaBearer!(bearer).catch(() => undefined);
-    if (resolved?.kind !== "pea")
+    if (resolved === "guest")
+      return refuse("identity.host", "Guest Share turns have no Pe access.", 403);
+    if (!resolved)
       return refuse("context.unknown", "T3 does not know this bearer, or its thread ended.", 401);
+    retireHop = resolved.retireHop;
     // T3's bearer proves the run; the engine's call id only names a call inside it.
-    const engineCallId = resolved.run ? headers[HOST_ENGINE_CALL_HEADER] : undefined;
+    const engineCallId =
+      resolved.caller.kind === "pea" && resolved.caller.run
+        ? headers[HOST_ENGINE_CALL_HEADER]
+        : undefined;
     pea =
-      engineCallId && resolved.run
-        ? Object.freeze({ ...resolved, run: Object.freeze({ ...resolved.run, engineCallId }) })
-        : resolved;
+      engineCallId && resolved.caller.kind === "pea" && resolved.caller.run
+        ? Object.freeze({
+            ...resolved.caller,
+            run: Object.freeze({ ...resolved.caller.run, engineCallId }),
+          })
+        : resolved.caller;
     result = {
       principal: { kind: "local" },
-      // Nested hops from Pea's tools carry the same bearer, so each resolves the live turn again.
+      // Nested hops carry this hop's pinned context token instead of the mutable thread bearer so
+      // in-flight tool calls never drift to a newer turn or escalate if the thread changes turns.
       headers: {
-        authorization: headers.authorization!,
+        ...(resolved.hopContext
+          ? { [HOST_CONTEXT_HEADER]: resolved.hopContext }
+          : { authorization: headers.authorization! }),
         ...(engineCallId ? { [HOST_ENGINE_CALL_HEADER]: engineCallId } : {}),
       },
       caller: pea,
+      ...(retireHop ? { retireHop } : {}),
     };
   } else {
     const publicPath = isUnauthenticatedPublicPath(pathname, method, serviceAuthorized);
@@ -334,7 +359,7 @@ export async function readRequestIdentity(
       );
   }
 
-  const minted: ReturnType<typeof callerOf> =
+  const rawMinted: ReturnType<typeof callerOf> =
     serviceAuthorized && directLoopback
       ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
       : pea
@@ -342,12 +367,29 @@ export async function readRequestIdentity(
         : readOnly
           ? { caller: { kind: "anonymous" } }
           : callerOf(result.principal, headers);
+  const nestedEngineCallId = headers[HOST_ENGINE_CALL_HEADER];
+  const minted: ReturnType<typeof callerOf> =
+    !pea &&
+    "caller" in rawMinted &&
+    nestedEngineCallId &&
+    rawMinted.caller.kind === "pea" &&
+    rawMinted.caller.run
+      ? {
+          caller: Object.freeze({
+            ...rawMinted.caller,
+            run: Object.freeze({ ...rawMinted.caller.run, engineCallId: nestedEngineCallId }),
+          }),
+        }
+      : rawMinted;
   const offPage = "caller" in minted ? loadOffItsPage(minted.caller, pathname) : null;
-  if (offPage) return refuse("page.use-page-door", offPage);
+  if (offPage) {
+    retireHop?.();
+    return refuse("page.use-page-door", offPage);
+  }
 
   result =
     "refusal" in minted
-      ? refuse(minted.refusal.code, minted.refusal.detail)
+      ? (retireHop?.(), refuse(minted.refusal.code, minted.refusal.detail))
       : {
           ...result,
           caller: minted.caller,
@@ -363,6 +405,7 @@ export async function readRequestIdentity(
   try {
     admitRequest(result.caller, permission, `${method} ${pathname}`);
   } catch (error) {
+    retireHop?.();
     if (!(error instanceof Refused)) throw error;
     return refuse(error.refusal.code, error.refusal.reason);
   }
@@ -518,8 +561,10 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           try: () => admittedRequestIdentity(identity.caller, readSessionScope(request.headers)),
           catch: () => "Invalid request target headers",
         }).pipe(Effect.result);
-        if (admission._tag === "Failure")
+        if (admission._tag === "Failure") {
+          identity.retireHop?.();
           return HttpServerResponse.jsonUnsafe({ message: admission.failure }, { status: 400 });
+        }
         const admitted = admission.success;
         const normalizedPath =
           normalizePePath(new URL(request.originalUrl, "http://127.0.0.1").pathname) ?? path;
@@ -549,9 +594,9 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
               : null,
           ),
         );
-        const response = fiberOwned
-          ? yield* run
-          : yield* Effect.flatMap(Effect.context<never>(), (services) =>
+        const execute = fiberOwned
+          ? run
+          : Effect.flatMap(Effect.context<never>(), (services) =>
               Effect.promise((signal) =>
                 withInvocationContext(
                   {
@@ -566,6 +611,9 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
                 ),
               ).pipe(Effect.flatMap((exit) => exit)),
             );
+        const response = yield* execute.pipe(
+          Effect.ensuring(Effect.sync(() => identity.retireHop?.())),
+        );
         const refused = response.headers[REFUSAL_HEADER];
         if (response.status === 403 && refused) countRefusal(options.telemetry, refused);
         // No other site frames a host page; a response that names its own policy keeps it.
