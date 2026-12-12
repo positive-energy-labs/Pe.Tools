@@ -87,11 +87,13 @@ export const ductsCoreReads = {
         const revit = yield* RevitRead;
         return request.selector.kind === "roster"
           ? yield* revit.native("ducts.snapshot.roster", {
+              via: null,
               role: "acquire",
               target: { kind: "document", key: target },
               request,
             })
           : yield* revit.native("ducts.snapshot.walk", {
+              via: null,
               role: "acquire",
               target: { kind: "document", key: target },
               request,
@@ -106,6 +108,7 @@ export const ductsCoreReads = {
       Effect.gen(function* () {
         const revit = yield* RevitRead;
         return yield* revit.native("ducts.tables", {
+          via: null,
           role: "acquire",
           target: { kind: "session", session },
           request: { ids },

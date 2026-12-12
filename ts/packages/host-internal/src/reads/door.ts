@@ -31,8 +31,11 @@ export interface ReadContext {
   read<I, O>(read: Read<I, O> | Leaf<I, O>, args: I): Promise<O>;
   /** Work by key, or a target document's Work for `owner` given its document ref (a Pod's door: no module import). */
   work(owner: string, scope: unknown): Promise<unknown>;
-  /** The one native door: any catalog Read, typed and decoded by the host's generated catalog. */
-  native<K extends import("@pe/host-contracts/agent/handle").CatalogReadKey>(
+  /**
+   * The one native door: any public catalog Read, typed and decoded by the host's generated catalog.
+   * A read names no derived command, so an `Internal == true` Read is not reachable here (D-015).
+   */
+  native<K extends import("@pe/host-contracts/agent/handle").PublicReadKey>(
     key: K,
     args: NativeArgs<K>,
   ): Promise<NativeValue<K>>;

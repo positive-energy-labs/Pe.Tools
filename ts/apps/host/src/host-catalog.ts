@@ -110,6 +110,7 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
       const data = await runRouteEffect(
         revitRead
           .native(operation, {
+            via: "route:capabilities.find",
             request: {},
             target: { kind: "document", key: act.key, fence: act.fence, session: sessionId },
           })

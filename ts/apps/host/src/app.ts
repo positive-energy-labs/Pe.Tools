@@ -599,7 +599,7 @@ const settingsSchemaRoute = HttpRouter.add(
           : ({ kind: "host" } as const);
       const result = yield* Effect.result(
         revitRead
-          .native("settings.schema", { request: { schemaUrl }, target })
+          .native("settings.schema", { via: null, request: { schemaUrl }, target })
           .pipe(Effect.provide(FeedDepsNoopLayer)),
       );
       if (result._tag === "Failure")
@@ -879,6 +879,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
             }
             const answer = yield* revitRead
               .native("revit.catalog.loaded-families", {
+                via: null,
                 request: (request ?? {}) as never,
                 target: {
                   kind: "document",

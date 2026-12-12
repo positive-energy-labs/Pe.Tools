@@ -2,6 +2,7 @@
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import type { ActionAdmission, DocumentKey } from "@pe/host-contracts/agent";
+import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
   RequestIdentity,
   type RequestIdentityValue,
@@ -115,6 +116,32 @@ const _r: Effect.Effect<
   Refused,
   RunRegistry | ActionJournal | RevitFleet | ReadDoor | CheckpointHistory | RequestIdentity
 > = command;
+// D-015: `RevitRead.native` forwards a required `via`; Revit's `OpCallGate.Require` refuses an
+// `Internal == true` Read without one, so the catalog's literal `internal: true` makes it a string.
+export const nativeVia = Effect.gen(function* () {
+  const revit = yield* RevitRead;
+  const target = { kind: "document", key: doc } as const;
+  // An internal Read names its owner: the catalog door's route provenance compiles.
+  yield* revit.native("revit.read.commands.list", {
+    request: {},
+    target,
+    via: "route:capabilities.find",
+  });
+  // A public Read may say `null` (a direct `/call`, a route or Pod read).
+  yield* revit.native("rooms.roster", { request: {}, target, via: null });
+  // A dynamic `/call` key may say `null` too: Revit refuses an internal key there by design.
+  yield* revit.native("rooms.roster" as CatalogReadKey, {
+    request: {} as never,
+    target,
+    via: null,
+  });
+  // @ts-expect-error `via: null` on an `Internal == true` Read does not compile (D-015).
+  yield* revit.native("revit.read.commands.list", { request: {}, target, via: null });
+  // @ts-expect-error nor does leaving `via` out on one.
+  yield* revit.native("revit.read.commands.list", { request: {}, target });
+  // @ts-expect-error `via` is required on every native read, public ones included.
+  yield* revit.native("rooms.roster", { request: {}, target });
+});
 export const work = Effect.gen(function* () {
   const w = yield* WorkRead;
   return yield* w.get({} as never);

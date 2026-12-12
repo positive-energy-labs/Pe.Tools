@@ -3,7 +3,6 @@ import {
   sameOpenFence,
   type DocumentActTarget,
   type ExecutionTarget,
-  type NativeArgs,
   type NativeReadOutput,
   type NativeValue,
 } from "@pe/host-contracts/agent";
@@ -18,6 +17,7 @@ import {
   RevitRead,
   type FleetDocument,
   type FleetRoster,
+  type RevitReadArgs,
 } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 
@@ -170,7 +170,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
 
     const native = Effect.fn("RevitRead.native")(function* <K extends CatalogReadKey>(
       key: K,
-      args: NativeArgs<K>,
+      args: RevitReadArgs<K>,
     ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
       const deps = yield* FeedDeps;
       const identity = yield* RequestIdentity;
@@ -197,6 +197,9 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       }
 
       const requestId = crypto.randomUUID();
+      // Revit's `OpCallGate.Require` admits an `Internal == true` Read only with its owner's
+      // provenance; the caller names it (D-015), and it is part of the intent like on `/op`.
+      const via: string | null = args.via;
       const intentSha = sha256Hex(
         JSON.stringify({
           caller: identity.caller.kind,
@@ -204,6 +207,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
           key,
           request: args.request ?? {},
           target: resolved.act,
+          ...(via !== null ? { via } : {}),
         }),
       );
 
@@ -214,7 +218,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
         key,
         body: args.request ?? {},
         target: resolved.act,
-        via: null,
+        via,
       });
 
       switch (dispatched.outcome.kind) {

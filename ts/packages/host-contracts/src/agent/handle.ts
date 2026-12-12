@@ -53,6 +53,24 @@ export type CatalogReadKey = {
     : never;
 }[keyof Safety] &
   HostOperationKey;
+/**
+ * Catalog Reads Revit declares `Internal = true`: its `OpCallGate.Require` refuses them unless the
+ * call carries the derived command (or route) that owns them, so no plain read surface can reach one.
+ */
+export type InternalReadKey = {
+  [K in CatalogReadKey]: Safety[K] extends { internal: true } ? K : never;
+}[CatalogReadKey];
+/** Catalog Reads any read surface may call without derived-command provenance. */
+export type PublicReadKey = Exclude<CatalogReadKey, InternalReadKey>;
+/**
+ * The derived-command provenance a native read must carry: an internal Read names its owner, so
+ * `null` (or nothing) does not compile for one; every other Read may say `null`.
+ */
+export type NativeVia<K extends CatalogReadKey> = NativeViaTable[K];
+// A lookup rather than a bare conditional so a door generic over `PublicReadKey` can still pass `null`.
+type NativeViaTable = {
+  [K in CatalogReadKey]: K extends InternalReadKey ? string : string | null;
+};
 // Only `native()` writes this table, under the handle's own key, so the key says which handle it is.
 const nativeHandles = new Map<string, AnyReadHandle>();
 const mintedFor = <K extends CatalogReadKey>(

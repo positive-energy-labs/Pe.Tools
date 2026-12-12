@@ -38,6 +38,7 @@ export const fansCoreReads = {
           (slots) =>
             revit
               .native("ducts.snapshot.roster", {
+                via: null,
                 role: "acquire",
                 target: { kind: "document", key: target },
                 request: {

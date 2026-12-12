@@ -151,6 +151,7 @@ export async function operationDefinition(
   const answer = await Effect.runPromise(
     revitRead
       .native("host.ops.catalog", {
+        via: null,
         request: {},
         target: { kind: "session", session: sessionId },
       })
