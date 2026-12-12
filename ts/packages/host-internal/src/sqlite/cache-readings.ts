@@ -495,15 +495,6 @@ export class CacheReadings {
     return this.readCasJson(blobSha, familyCaptureSchema, `family/${id}`);
   }
 
-  async savedFamilyText(id: string): Promise<{ path: string; text: string }> {
-    familyCaptureSchema.shape.id.parse(id);
-    const blobSha = this.readingBlob(id, "family");
-    if (!blobSha) throw missingCapture(`family/${id}`);
-    const bytes = this.cas.getBytes(blobSha);
-    if (!bytes) throw missingCapture(`family/${id}`);
-    return { path: this.cas.pathOf(blobSha), text: bytes.toString("utf8") };
-  }
-
   async familyReadings(scope: WorkKey, signal?: AbortSignal): Promise<FamilyCapture[]> {
     signal?.throwIfAborted();
     const scopeKey = canonicalRouteInput(scope);

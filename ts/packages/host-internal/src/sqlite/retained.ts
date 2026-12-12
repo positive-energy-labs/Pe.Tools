@@ -1,11 +1,10 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
-import { Effect, Option, Predicate, Result, Schema } from "effect";
+import { Effect, Predicate } from "effect";
 import { z } from "zod";
 import {
   canonicalRouteInput,
-  documentActTargetSchema,
   documentKeySchema,
   type DocumentActTarget,
   type DocumentKey,
@@ -14,17 +13,8 @@ import {
 import type { ProductDeclaration } from "@pe/host-contracts/agent/product";
 import { BridgeError, staleBy, type HostBridgeEvent, type RevitBridge } from "../bridge.ts";
 import { BridgeError as DispatchBridgeError } from "../dispatch.ts";
-import { attemptFor, CurrentInputAttempt, CurrentInputConsumption } from "../input-occurrence.ts";
-import {
-  captureInput,
-  inputBindingKey,
-  nativeInputIdentity,
-  replayInput,
-  type HostInputLane,
-  type Taking,
-  type TakingObserver,
-} from "../input-recording.ts";
-import { canonicalJson, HostNativeRead, type NativeReadInput } from "../native-read.ts";
+import type { HostInputLane, TakingObserver } from "../input-recording.ts";
+import { HostNativeRead, type NativeReadInput } from "../native-read.ts";
 import { InvalidRead } from "../read-errors.ts";
 import type { DoorFailure } from "../request-contracts.d.ts";
 import { reading, readingElement } from "./cache-db.schema.ts";
@@ -443,27 +433,6 @@ export class RetainedReadings {
       try: () => this.entry(request, options.namedSession),
       catch: retainedFailure,
     });
-    const original = options.source?.revision;
-    if (original !== undefined) {
-      if (options.refresh !== undefined) {
-        return yield* new InvalidRead({
-          message: "A recorded retained body cannot refresh live inputs",
-          status: 409,
-          problem: "recording.historical",
-        });
-      }
-      if (
-        !original ||
-        (entry.envelope.revision !== original && (entry.body || entry.envelope.state !== "idle"))
-      ) {
-        return yield* new InvalidRead({
-          message: "Recorded body version conflicts with the retained acquisition",
-          status: 409,
-          problem: "recording.mismatch",
-        });
-      }
-      entry.envelope = { ...entry.envelope, revision: original };
-    }
     if (options.refresh === entry.envelope.revision) this.invalidate(entry);
     if (options.version) {
       if (entry.body?.version !== options.version) {
@@ -586,27 +555,23 @@ export function retainedReadings(bridge: RevitBridge["Service"]): RetainedReadin
   return owner;
 }
 
-// --- Collapsed Retained Basis Provenance (replaces retained-basis.ts) ---
+// --- Retired ADR 0031 Retained Basis Provenance (types retained for Wave 3/4 callers) ---
 
 type NativeReadAnswer = Effect.Success<ReturnType<HostNativeRead["Service"]["read"]>>;
 
-const targetSchema = z.strictObject({
-  session: z.string(),
-  document: z.string().nullable(),
-  documentKey: documentKeySchema.nullable(),
-  ranOn: documentActTargetSchema.nullable(),
-});
-
-const basisSchema = z.strictObject({
-  subject: z.custom<RetainedRequest>((value) => retainedRequest(value) !== undefined),
-  version: z.string().min(1),
-  nativeRequestId: z.string().min(1),
-  target: targetSchema,
-  nativeTakingId: z.string().min(1),
-  native: z.strictObject({ key: z.string(), args: z.string(), scope: z.string() }),
-});
-
-export type RetainedBodyBasis = z.infer<typeof basisSchema>;
+export interface RetainedBodyBasis {
+  readonly subject: RetainedRequest;
+  readonly version: string;
+  readonly nativeRequestId: string;
+  readonly target: {
+    readonly session: string;
+    readonly document: string | null;
+    readonly documentKey: DocumentKey | null;
+    readonly ranOn: DocumentActTarget | null;
+  };
+  readonly nativeTakingId: string;
+  readonly native: { readonly key: string; readonly args: string; readonly scope: string };
+}
 
 export interface RetainedBasisRead {
   readonly recorded?: RetainedBodyBasis;
@@ -627,259 +592,10 @@ export interface RetainedBodyBasisSource {
   ) => Effect.Effect<RetainedBasisRead, DoorFailure>;
 }
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const sameTarget = (a: unknown, b: unknown) =>
-  a === undefined || b === undefined
-    ? a === b
-    : canonicalJson(JSON.parse(JSON.stringify(a))) === canonicalJson(JSON.parse(JSON.stringify(b)));
-
+/** ADR 0031 recording-basis provenance is retired; returns `undefined` until callers drop it. */
 export function createRetainedBasis(
-  lane: HostInputLane,
-  observed: TakingObserver = () => Effect.void,
+  _lane: HostInputLane,
+  _observed?: TakingObserver,
 ): RetainedBodyBasisSource | undefined {
-  if (lane.kind === "live" && !lane.captureStore) return undefined;
-  const native = new Map<string, { taking: Taking; readSet?: string }[]>();
-  const observer: TakingObserver = (taking) =>
-    observed(taking).pipe(
-      Effect.andThen(
-        Effect.gen(function* () {
-          if (taking.input.kind === "native" && taking.outcome.kind === "answered") {
-            const reader = yield* Effect.serviceOption(CurrentInputConsumption);
-            const ids = native.get(taking.outcome.nativeRequestId) ?? [];
-            if (!ids.some((entry) => entry.taking.id === taking.id)) {
-              ids.push({ taking, readSet: Option.isSome(reader) ? reader.value.id : undefined });
-            }
-            native.set(taking.outcome.nativeRequestId, ids);
-          }
-        }),
-      ),
-    );
-
-  return {
-    replaying: lane.kind === "recording",
-    observed: observer,
-    prepare: (input, subject) =>
-      Effect.gen(function* () {
-        if (lane.kind === "fixture") {
-          return yield* refused("Fixture has no recorded retained basis", "recording.fixture");
-        }
-        const store = lane.kind === "live" ? lane.captureStore! : lane.recordingStore;
-        const stopCapture = (error: DoorFailure) => {
-          if (lane.kind !== "live") return Effect.fail(error);
-          const at = lane.captureStore!.capture.begin();
-          return at === null
-            ? Effect.void
-            : lane.captureStore!.capture.stop(
-                at,
-                error.problem === "recording.full"
-                  ? "full"
-                  : error.problem === "recording.io"
-                    ? "io"
-                    : "observer",
-                { site: "builtin", op: input.key },
-              );
-        };
-        const scope = canonicalJson(JSON.parse(JSON.stringify(input.scope)));
-        const selector = canonicalJson([
-          `${retainedReadingOf(input.key)?.product}-body-basis`,
-          JSON.parse(JSON.stringify(subject)),
-        ]);
-        const scoped = retainedScope(subject);
-        const basisInput = { kind: "document", scope: selector } as const;
-        const matches = (taking: Taking) => {
-          if (
-            taking.input.kind !== "native" ||
-            taking.input.key !== input.key ||
-            taking.scope !== scope
-          ) {
-            return false;
-          }
-          try {
-            return (
-              canonicalRouteInput(
-                retainedCallSubject({
-                  key: taking.input.key,
-                  input: JSON.parse(taking.input.args),
-                  scope: input.scope,
-                }),
-              ) === canonicalRouteInput(subject)
-            );
-          } catch {
-            return false;
-          }
-        };
-        const validate = (value: unknown): value is RetainedBodyBasis => {
-          const parsed = basisSchema.safeParse(value);
-          if (!parsed.success) return false;
-          const basis = parsed.data;
-          const taking = store.taking(basis.nativeTakingId);
-          return (
-            canonicalRouteInput(basis.subject) === canonicalRouteInput(subject) &&
-            !!taking &&
-            matches(taking) &&
-            taking.input.kind === "native" &&
-            taking.outcome.kind === "answered" &&
-            sameJson(basis.native, {
-              key: taking.input.key,
-              args: taking.input.args,
-              scope: taking.scope,
-            }) &&
-            basis.nativeRequestId === taking.outcome.nativeRequestId &&
-            (scoped.kind === "document"
-              ? basis.target.ranOn?.key === scoped.document &&
-                "fence" in taking.outcome.actualTarget.openDocumentLifetime &&
-                sameJson(taking.outcome.actualTarget.openDocumentLifetime, basis.target.ranOn)
-              : basis.target.session === scoped.session &&
-                !basis.target.ranOn &&
-                "kind" in taking.outcome.actualTarget.openDocumentLifetime)
-          );
-        };
-        const codec = Schema.declare(validate);
-        const consumption = yield* Effect.serviceOption(CurrentInputConsumption);
-        const reserved = yield* attemptFor(basisInput, scope);
-        if (reserved && Result.isFailure(reserved)) {
-          if (lane.kind === "recording") return yield* reserved.failure;
-          yield* stopCapture(reserved.failure);
-        }
-        const attempt = reserved && Result.isSuccess(reserved) ? reserved.success : undefined;
-        const under = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          attempt ? Effect.provideService(effect, CurrentInputAttempt, attempt) : effect;
-        const recorded =
-          lane.kind === "recording"
-            ? yield* under(
-                replayInput(
-                  store,
-                  basisInput,
-                  scope,
-                  codec,
-                  lane.bindings?.get(inputBindingKey(basisInput, scope)),
-                ),
-              )
-            : undefined;
-        const nativeLink =
-          recorded && consumption._tag === "Some"
-            ? yield* consumption.value.taking("native")
-            : recorded && lane.kind === "recording"
-              ? lane.bindings?.get(yield* nativeInputIdentity(input))
-              : undefined;
-        if (recorded && nativeLink !== recorded.nativeTakingId) {
-          return yield* refused(
-            "The native read link does not name this retained basis taking",
-            "recording.mismatch",
-          );
-        }
-        const checked = (id: string | undefined) => {
-          const taking = id ? store.taking(id) : undefined;
-          return taking && matches(taking) && taking.outcome.kind === "answered" ? taking : null;
-        };
-
-        return {
-          recorded,
-          refuse: (error: DoorFailure) =>
-            lane.kind === "live"
-              ? under(
-                  captureInput(
-                    lane.captureStore!,
-                    basisInput,
-                    scope,
-                    codec,
-                    Effect.fail(error),
-                    observed,
-                    input.key,
-                  ),
-                ).pipe(
-                  Effect.andThen(Effect.fail(error)),
-                  Effect.catch(() => Effect.fail(error)),
-                )
-              : Effect.fail(error),
-          link: (answer: NativeReadAnswer) =>
-            Effect.gen(function* () {
-              if (lane.kind === "live") {
-                if (lane.captureStore!.capture.truncated()) return undefined;
-                yield* lane.captureStore!.flush;
-                if (lane.captureStore!.capture.truncated()) return undefined;
-              }
-              const own = consumption._tag === "Some" ? consumption.value.id : undefined;
-              const candidates = recorded
-                ? [recorded.nativeTakingId]
-                : (native.get(answer.nativeRequestId) ?? [])
-                    .filter(
-                      (entry) =>
-                        matches(entry.taking) && (own === undefined || entry.readSet === own),
-                    )
-                    .map((entry) => entry.taking.id);
-              if (candidates.length !== 1) {
-                return yield* refused(
-                  "Native taking observer has no unique acquisition for this body",
-                  candidates.length ? "recording.ambiguous" : "recording.miss",
-                );
-              }
-              const taking = checked(candidates[0]);
-              if (
-                !taking ||
-                taking.outcome.kind !== "answered" ||
-                taking.outcome.nativeRequestId !== answer.nativeRequestId ||
-                !sameTarget(taking.outcome.actualTarget, answer.actualTarget) ||
-                taking.outcome.nativeOutcome !== answer.outcome
-              ) {
-                return yield* refused(
-                  "Native answer disagrees with the retained basis dependency",
-                  "recording.mismatch",
-                );
-              }
-              const value = yield* store.observation(taking);
-              if (!sameTarget(value, answer.value)) {
-                return yield* refused(
-                  "Native value disagrees with its exact taking",
-                  "recording.mismatch",
-                );
-              }
-              return taking.id;
-            }).pipe(Effect.catch((error) => stopCapture(error).pipe(Effect.as(undefined)))),
-          consume: (body: RetainedBody, admittedTarget: NativeReadAnswer["actualTarget"]) =>
-            Effect.gen(function* () {
-              if (lane.kind === "live" && lane.captureStore!.capture.truncated()) return;
-              const taking = checked(body.nativeTakingId);
-              if (!taking || taking.input.kind !== "native" || taking.outcome.kind !== "answered") {
-                return yield* refused("Retained body has no exact native taking", "recording.miss");
-              }
-              if (!sameTarget(taking.outcome.actualTarget, admittedTarget)) {
-                return yield* refused(
-                  "Retained acquisition no longer matches the admitted target",
-                  "read.target",
-                );
-              }
-              const basis: RetainedBodyBasis = {
-                subject: JSON.parse(JSON.stringify(subject)),
-                version: body.version,
-                nativeRequestId: body.nativeRequestId,
-                target: body.target,
-                nativeTakingId: taking.id,
-                native: { key: taking.input.key, args: taking.input.args, scope: taking.scope },
-              };
-              if (!validate(basis) || (recorded && !sameTarget(recorded, basis))) {
-                return yield* refused(
-                  "Retained owner evidence disagrees with the original basis",
-                  "recording.mismatch",
-                );
-              }
-              if (lane.kind !== "live") return;
-              yield* under(
-                captureInput(
-                  lane.captureStore!,
-                  basisInput,
-                  scope,
-                  codec,
-                  Effect.succeed(basis),
-                  observed,
-                  input.key,
-                ),
-              );
-              if (consumption._tag === "Some" && !lane.captureStore!.capture.truncated()) {
-                yield* consumption.value.linkTaking("native", taking.id);
-              }
-            }).pipe(Effect.catch(stopCapture)),
-        } satisfies RetainedBasisRead;
-      }),
-  };
+  return undefined;
 }

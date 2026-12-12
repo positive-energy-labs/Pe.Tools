@@ -66,7 +66,7 @@ export function HistoryBoundary({
   if (at && (loaded?.id !== at || !loaded.snapshot))
     return (
       <div role="status" data-tone="caution">
-        {loaded?.id === at ? loaded.error : "Opening recorded point?"}
+        {loaded?.id === at ? loaded.error : "Opening checkpoint…"}
       </div>
     );
   return children(at ? loaded!.snapshot : undefined);
@@ -217,10 +217,10 @@ export function RecordedPoints({
               exit={captureOff ? "Points you already have still open" : "Capture a point"}
             >
               {captureOff
-                ? "History recording is off in this version"
+                ? "History checkpoints are off in this session"
                 : document && !reading
-                  ? "Reading recorded points"
-                  : "No recorded points"}
+                  ? "Reading checkpoints"
+                  : "No checkpoints"}
             </Empty>
           }
           row={(item) => ({

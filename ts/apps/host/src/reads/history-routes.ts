@@ -1,4 +1,5 @@
 import { documentKeySchema, historyPoseKind, historyRecordSchema } from "@pe/host-contracts/agent";
+import { HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { Effect, Layer } from "effect";
@@ -16,9 +17,11 @@ const run = <A>(work: () => Promise<A>) =>
         ? error
         : new InvalidRead({ message: String(error), status: 409, problem: "history.unavailable" }),
   });
+
 const local = Effect.flatMap(RequestIdentity, (identity) =>
   run(async () => localHistory(identity.caller)),
 );
+
 /** Local History has the same request admission as the surrounding Pe doors. No write can name Value bindings. */
 export const historyRoutes = (history?: History) =>
   HttpRouter.use((router) =>
@@ -53,7 +56,7 @@ export const historyRoutes = (history?: History) =>
       yield* router.add(act.method, act.path, (request) =>
         Effect.gen(function* () {
           yield* local;
-          if (request.headers["x-pe-history-point"])
+          if (request.headers[HISTORY_READ_ONLY_HEADER])
             return yield* new InvalidRead({
               message: "needs live Revit",
               status: 409,
