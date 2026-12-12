@@ -22,6 +22,7 @@ import {
   journalRows,
   pea,
   refusal,
+  session,
   SESSION,
 } from "./journal-harness.ts";
 
@@ -614,6 +615,41 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(before).toMatchObject({ command: 0, opAttempt: 0, kv: 0 });
         expect(yield* as(host, human)(journal.read({ id: "absent-1" }))).toEqual([]);
         expect(host.sent).toEqual([]);
+      }),
+  );
+
+  effectTest(
+    "11. P-050: reconcile with the Revit session gone leaves an admitted step open and the action unknown",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        const journal = Context.get(host.ctx, ActionJournal);
+        host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+        const admitted = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.admit(admission("gone-1", "duct.size", { n: 1 }), by));
+        const step = admitted.steps[0]!.id;
+        expect((yield* journal.wait("gone-1")).state).toBe("unknown");
+
+        // The `GET /op/:id` cannot leave the host: that says nothing about the write.
+        yield* host.controls.revit.setRoster({ sessions: [], complete: true });
+        yield* journal.reconcile();
+        const [still] = yield* as(host, human)(journal.read({ id: "gone-1" }));
+        expect(still).toMatchObject({ state: "unknown" });
+        expect(still!.steps[0]).toMatchObject({ state: "unknown" });
+        expect(still!.steps[0]).not.toHaveProperty("notDispatched");
+        expect((yield* attempts(host, "gone-1"))[0]).toMatchObject({
+          state: "open",
+          evidence: null,
+        });
+
+        // Still in reconcile's open set: the reconnect settles it.
+        yield* host.controls.revit.addSession(session(SESSION));
+        yield* journal.reconcile();
+        expect((yield* journal.wait("gone-1")).state).toBe("succeeded");
+        expect(host.reads).toEqual([step, step]);
+        expect(host.controls.revit.executionCount(SESSION, step)).toBe(1);
       }),
   );
 });

@@ -6,7 +6,7 @@
  */
 import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
-import { Context, Effect, Layer, Ref, Semaphore, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Ref, Scope, Semaphore, Stream } from "effect";
 import type { ActionAdmission, Caller, DocumentKey } from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
@@ -156,7 +156,19 @@ const wireFleet = (
             });
           }).pipe(
             Effect.flatMap((reply) => decode(reply.status, reply.body)),
-            Effect.catchTag("TransportLost", (error) => Effect.succeed(lost(error))),
+            // As the production Fleet: a lost read is no answer about the write. `dispatched`
+            // says whether the GET itself left, never whether Revit admitted the op.
+            Effect.catchTag("TransportLost", (error) =>
+              Effect.succeed<Dispatched>({
+                outcome: {
+                  kind: "unknown",
+                  dispatched: error.sent !== "not-sent",
+                  message: "Transport lost while querying Revit opState.",
+                },
+                ranOn: null,
+                evidence: null,
+              }),
+            ),
           ),
         cancel: (requestId) =>
           Effect.gen(function* () {
@@ -181,7 +193,7 @@ const wireFleet = (
 export const SESSION = "sess-1";
 export const DOC = "doc:rvt-1" as DocumentKey;
 export const fence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
-const session = (sessionId: string): RevitSessionRef => ({
+export const session = (sessionId: string): RevitSessionRef => ({
   sessionId,
   process: { id: 4242, startUtcUnixMs: 1_700_000_000_000, instanceId: `inst-${sessionId}` },
   year: 2026,
@@ -215,7 +227,14 @@ export const bootHost = (
     const feed = Layer.succeed(FeedDeps, {
       record: (dep) => Effect.sync(() => void deps.push(dep)),
     });
-    const layer = Layer.mergeAll(
+    // The ports and the Fleet outlive any one journal, as pe.db and Revit outlive a host process.
+    const ports = Context.merge(
+      yield* Layer.build(
+        wireFleet(documents, wire, forged, beforeSend).pipe(Layer.provideMerge(memory.layer)),
+      ),
+      yield* Layer.build(feed),
+    );
+    const services = Layer.mergeAll(
       journalLayer({ commands: options.commands ?? {} }),
       revitReadLayer,
       homeReadLayer(),
@@ -223,13 +242,21 @@ export const bootHost = (
       Layer.provide(
         Layer.succeed(HostContributions, { ...HostContributions.none, steps: options.steps ?? [] }),
       ),
-      Layer.provideMerge(wireFleet(documents, wire, forged, beforeSend)),
-      Layer.provideMerge(memory.layer),
+      Layer.provide(Layer.succeedContext(ports)),
     );
-    const ctx = Context.merge(yield* Layer.build(layer), yield* Layer.build(feed));
+    /** One host process: the journal's services in their own scope, over the shared ports. */
+    const start = Effect.gen(function* () {
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      return {
+        ctx: Context.merge(ports, yield* Layer.buildWithScope(services, scope)),
+        stop: Scope.close(scope, Exit.void),
+      };
+    });
+    const first = yield* start;
     yield* memory.controls.revit.addSession(session(SESSION));
     return {
-      ctx,
+      ...first,
+      start,
       controls: memory.controls,
       cancels: wire.cancels,
       sent: wire.sent,
@@ -240,6 +267,13 @@ export const bootHost = (
     };
   });
 export type Host = Effect.Success<ReturnType<typeof bootHost>>;
+/** A host restart: this journal stops (its runs are interrupted), a fresh one boots on the same
+ *  pe.db and Revit wire, and nothing in memory (runs, parked recoveries, `Command`s) survives. */
+export const restart = (host: Host) =>
+  host.stop.pipe(
+    Effect.andThen(host.start),
+    Effect.map((next): Host => ({ ...host, ...next })),
+  );
 
 /** Everything a harness call may need: the journal's four services, the reads, and the caller. */
 type HostR =

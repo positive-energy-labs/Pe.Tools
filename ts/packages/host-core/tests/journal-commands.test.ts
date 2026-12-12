@@ -17,6 +17,7 @@ import {
   type Command,
   type CommandRetirementPlan,
   type HeldActionKind,
+  type StepRunner,
 } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import {
@@ -30,6 +31,8 @@ import {
   journalRows,
   pea,
   refusal,
+  restart,
+  session,
   SESSION,
   type Host,
 } from "./journal-harness.ts";
@@ -60,6 +63,21 @@ interface Options {
   readonly refuseFirst?: boolean;
   /** Run sends every step whatever the last one answered: only the journal can stop it. */
   readonly pressOn?: boolean;
+  /** Run catches a refused step, notes its problem here, and carries on as if nothing happened. */
+  readonly swallowed?: string[];
+  /** The run's own `confirmedRetirement`, from the bound plan (a buggy run may name anything). */
+  readonly confirm?: (plan: CommandRetirementPlan | null) => CommandRetirementPlan | null;
+  /** After the first step the run says so, then waits for `resume` (never: a run still going). */
+  readonly pause?: {
+    readonly reached: Deferred.Deferred<void>;
+    readonly resume: Deferred.Deferred<void>;
+  };
+  /** Bind waits on this gate, so two executes can both pass the replay pre-check first. */
+  readonly bindGate?: Deferred.Deferred<void>;
+  /** Hands the run's `StepRunner` out, so a test can call it after the action settled. */
+  readonly capture?: (step: StepRunner) => void;
+  /** After its steps the run interrupts itself instead of returning. */
+  readonly interruptAfter?: boolean;
 }
 const refuse = (problem: string, message: string) => new Refused({ problem, message, status: 422 });
 
@@ -80,6 +98,7 @@ const makeCommand = (key: string, options: Options = {}) => {
     bind: (input) =>
       Effect.gen(function* () {
         calls.bind++;
+        if (options.bindGate) yield* Deferred.await(options.bindGate);
         const plan = options.retire
           ? {
               key: familiesWork,
@@ -102,23 +121,43 @@ const makeCommand = (key: string, options: Options = {}) => {
     run: (prepared, step) =>
       Effect.gen(function* () {
         calls.run++;
+        options.capture?.(step);
         if (options.refuseFirst) return yield* refuse("test.refused", "Refused before any step");
         let result: unknown = null;
-        for (const rid of prepared.input.rids) {
-          const sent = yield* step.native({
+        for (const [i, rid] of prepared.input.rids.entries()) {
+          if (i === 1 && options.pause) {
+            yield* Deferred.succeed(options.pause.reached, undefined);
+            yield* Deferred.await(options.pause.resume);
+          }
+          const native = step.native({
             key: `${key}.op`,
             sessionId: SESSION,
             body: { n: prepared.input.n ?? 0 },
             target: { key: DOC, fence },
             requestId: rid,
           });
-          if (options.pressOn) continue;
+          const swallowed = options.swallowed;
+          const sent = swallowed
+            ? yield* native.pipe(
+                Effect.catch((refusal) =>
+                  Effect.sync(() => void swallowed.push(refusal.problem)).pipe(Effect.as(null)),
+                ),
+              )
+            : yield* native;
+          // A one-step run pauses after its step, whatever the step answered.
+          if (options.pause && prepared.input.rids.length === 1) {
+            yield* Deferred.succeed(options.pause.reached, undefined);
+            yield* Deferred.await(options.pause.resume);
+          }
+          if (!sent || options.pressOn) continue;
           // An uncertain answer is the journal's to settle: the run reports what it knows.
           if (sent.outcome.kind === "unknown") return {};
           if (sent.outcome.kind !== "succeeded")
             return yield* refuse(`test.${sent.outcome.kind}`, "The op did not succeed");
           result = sent.outcome.result;
         }
+        if (options.interruptAfter) return yield* Effect.interrupt;
+        if (options.confirm) return { result, confirmedRetirement: options.confirm(prepared.plan) };
         return { result, ...confirmed(prepared.plan, result) };
       }),
     ...(options.recover && {
@@ -580,7 +619,12 @@ describe("ActionJournal.execute on in-process hosts", () => {
         yield* held.release();
         const done = yield* Fiber.join(waiting);
         expect(done).toMatchObject({ state: "cancelled", cancellationRequested: true });
-        expect(done.steps.map((step) => [step.id, step.state])).toEqual([["cx-1", "cancelled"]]);
+        // The refused step stays on the receipt, never sent: blocked, not erased.
+        expect(done.steps.map((step) => [step.id, step.state])).toEqual([
+          ["cx-1", "cancelled"],
+          ["cx-2", "cancelled"],
+        ]);
+        expect(done.steps[1]).toMatchObject({ notDispatched: true, status: 499 });
         expect(host.sent).not.toContain("cx-2");
         expect(host.controls.revit.executionCount(SESSION, "cx-2")).toBe(0);
         const [row] = yield* attempts(host, "cx");
@@ -655,7 +699,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
   );
 
   effectTest(
-    "12. A contributed step with no registered runner is refused 422 and writes no attempt row",
+    "12. A contributed step with no registered runner is refused 422 and recorded as never sent",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("host-a");
@@ -677,11 +721,267 @@ describe("ActionJournal.execute on in-process hosts", () => {
           state: "failed",
           status: 422,
           notDispatched: true,
-          steps: [],
           error: expect.stringContaining("<absent>"),
+          steps: [{ id: "abs-1", via: "<absent>", state: "failed", notDispatched: true }],
         });
-        expect(yield* attempts(host, "abs")).toEqual([]);
-        expect((yield* journalRows(host)).opAttempt).toBe(0);
+        expect(yield* attempts(host, "abs")).toEqual([
+          { id: "abs-1", kind: "native", state: "refused", evidence: null, dispatched: null },
+        ]);
+      }),
+  );
+
+  effectTest(
+    "13. P-050: a recovery read that cannot reach Revit leaves the step and action open, never unsent",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        const journal = Context.get(host.ctx, ActionJournal);
+        yield* seedWork(host);
+        const { command } = makeCommand("gone", { retire: true });
+        host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+        expect((yield* execute(host, command, { rids: ["gone-1"] }, { id: "gone-1" })).state).toBe(
+          "unknown",
+        );
+
+        // The session is gone: the `GET /op/:id` never leaves the host.
+        yield* host.controls.revit.setRoster({ sessions: [], complete: true });
+        yield* journal.reconcile();
+        const still = (yield* as(host, human)(journal.read({ id: "gone-1" })))[0]!;
+        expect(still).toMatchObject({ state: "unknown" });
+        expect(still.steps[0]).toMatchObject({ state: "unknown" });
+        expect(still.steps[0]).not.toHaveProperty("notDispatched");
+        expect((yield* attempts(host, "gone-1"))[0]).toMatchObject({ state: "open" });
+        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
+
+        // Still in the open set: a reconnect settles it from the one recovery read.
+        yield* host.controls.revit.addSession(session(SESSION));
+        yield* journal.reconcile();
+        expect(yield* journal.wait("gone-1")).toMatchObject({ state: "succeeded" });
+        expect(host.reads).toEqual(["gone-1", "gone-1"]);
+        expect(host.controls.revit.executionCount(SESSION, "gone-1")).toBe(1);
+      }),
+  );
+
+  effectTest(
+    "14. P-051: confirmedRetirement only narrows the bound plan: never another Work, a newer revision, or outside paths",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        const work = Context.get(host.ctx, WorkWrite);
+        const otherWork: WorkKey = { binding: "document", route: "rooms", target: DOC };
+        const seed = { cells: { a: 1, b: 2, c: 3 }, notes: "keep" };
+        const reseed = Effect.gen(function* () {
+          const { revision } = yield* as(
+            host,
+            human,
+          )(Context.get(host.ctx, WorkRead).get(familiesWork));
+          yield* asWrite(
+            host,
+            human,
+          )((by) => work.put(familiesWork, { doc: seed, expectedRevision: revision }, by));
+        });
+        yield* reseed;
+        yield* asWrite(
+          host,
+          human,
+        )((by) => work.put(otherWork, { doc: { cells: { a: 9 } }, expectedRevision: 0 }, by));
+        const attempt = (
+          id: string,
+          retire: boolean,
+          confirm: (plan: CommandRetirementPlan | null) => CommandRetirementPlan | null,
+        ) =>
+          reseed.pipe(
+            Effect.andThen(
+              execute(
+                host,
+                makeCommand("families.apply", { retire, confirm }).command,
+                { rids: [id] },
+                { id },
+              ),
+            ),
+          );
+
+        // Another Work key: nothing retires, in either Work.
+        const foreign = yield* attempt("nar-1", true, (plan) => ({ ...plan!, key: otherWork }));
+        expect(foreign).toMatchObject({ state: "succeeded", retirements: [] });
+        expect(yield* workDoc(host)).toEqual(seed);
+        expect(
+          (yield* as(host, human)(Context.get(host.ctx, WorkRead).get(otherWork))).doc,
+        ).toEqual({ cells: { a: 9 } });
+
+        // A newer consumedAt (which would retire edits made after bind): nothing retires.
+        yield* attempt("nar-2", true, (plan) => ({ ...plan!, consumedAt: plan!.consumedAt + 5 }));
+        expect(yield* workDoc(host)).toEqual(seed);
+
+        // Paths outside the bound plan are dropped; the in-plan one retires.
+        const outside = yield* attempt("nar-3", true, (plan) => ({
+          ...plan!,
+          paths: [["cells", "a"], ["cells", "z"], ["notes"]],
+        }));
+        expect(outside.retirements).toEqual([
+          { work: familiesWork, route: "families", paths: [["cells", "a"]] },
+        ]);
+        expect(yield* workDoc(host)).toEqual({ cells: { b: 2, c: 3 }, notes: "keep" });
+
+        // A strict subset with the same Work and consumedAt retires exactly that subset.
+        yield* attempt("nar-4", true, (plan) => ({ ...plan!, paths: cells("b", "c") }));
+        expect(yield* workDoc(host)).toEqual({ cells: { a: 1 }, notes: "keep" });
+
+        // No bound plan: a run's confirmedRetirement retires nothing at all.
+        const unbound = yield* attempt("nar-5", false, () => ({
+          key: familiesWork,
+          consumedAt: 0,
+          paths: cells("a", "b", "c"),
+        }));
+        expect(unbound).toMatchObject({ state: "succeeded", retirements: "none" });
+        expect(yield* workDoc(host)).toEqual(seed);
+      }),
+  );
+
+  effectTest(
+    "15. P-052 + G8: Stop between steps; the run swallows the refusal; the action is incomplete and retires nothing",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const runs = Context.get(host.ctx, RunRegistry);
+        yield* seedWork(host);
+        const run = { thread: "t-1", turn: "turn-1" };
+        yield* runs.open(run, [], false);
+        const pause = {
+          reached: yield* Deferred.make<void>(),
+          resume: yield* Deferred.make<void>(),
+        };
+        const swallowed: string[] = [];
+        const { command } = makeCommand("families.apply", { retire: true, pause, swallowed });
+        yield* execute(
+          host,
+          command,
+          { rids: ["sw-1", "sw-2"] },
+          { id: "sw", wait: false },
+          pea(run.thread, run.turn),
+        );
+        yield* Deferred.await(pause.reached);
+        // Step 1 landed. A run-level Stop arrives before step 2.
+        yield* runs.apply({ type: "stop-requested", ...run });
+        yield* Deferred.succeed(pause.resume, undefined);
+        const done = yield* journal.wait("sw");
+
+        // The run book named the Stop itself, and the run swallowed it and returned success.
+        expect(swallowed).toEqual(["run.stopped"]);
+        expect(done).toMatchObject({ state: "incomplete", retirements: [], result: null });
+        expect(done.steps.map((step) => [step.id, step.state])).toEqual([
+          ["sw-1", "succeeded"],
+          ["sw-2", "cancelled"],
+        ]);
+        expect(done.steps[1]).toMatchObject({ notDispatched: true });
+        expect(host.sent).toEqual(["sw-1"]);
+        expect(host.controls.revit.executionCount(SESSION, "sw-2")).toBe(0);
+        expect((yield* attempts(host, "sw"))[1]).toMatchObject({
+          state: "cancelled",
+          dispatched: null,
+        });
+        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
+      }),
+  );
+
+  effectTest(
+    "16. G3: two executes of one id racing past the replay pre-check run once; the second replays",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        const bindGate = yield* Deferred.make<void>();
+        const { command, calls } = makeCommand("race", { bindGate });
+        const a = yield* Effect.forkChild(
+          execute(host, command, { rids: ["race-1"] }, { id: "race" }),
+        );
+        const b = yield* Effect.forkChild(
+          execute(host, command, { rids: ["race-1"] }, { id: "race" }),
+        );
+        for (let i = 0; i < 50 && calls.bind < 2; i++) yield* Effect.yieldNow;
+        expect(calls.bind).toBe(2);
+        yield* Deferred.succeed(bindGate, undefined);
+        const first = yield* Fiber.join(a);
+        const second = yield* Fiber.join(b);
+        expect(first).toMatchObject({ id: "race", state: "succeeded" });
+        expect(second).toEqual(first);
+        expect(calls.run).toBe(1);
+        expect(host.sent).toEqual(["race-1"]);
+        expect(host.controls.revit.executionCount(SESSION, "race-1")).toBe(1);
+      }),
+  );
+
+  effectTest("17. G6: a step asked of a settled action is refused and never sent", () =>
+    Effect.gen(function* () {
+      const host = yield* bootHost("host-a");
+      let captured: StepRunner | undefined;
+      const { command } = makeCommand("late", { capture: (step) => void (captured = step) });
+      expect((yield* execute(host, command, { rids: ["late-1"] }, { id: "late" })).state).toBe(
+        "succeeded",
+      );
+      const rows = yield* journalRows(host);
+      const late = yield* refused(
+        captured!.native({
+          key: "late.op",
+          sessionId: SESSION,
+          body: {},
+          target: { key: DOC, fence },
+          requestId: "late-2",
+        }),
+      );
+      expect(late).toMatchObject({ problem: "action.settled", status: 409 });
+      expect(host.sent).toEqual(["late-1"]);
+      expect(yield* journalRows(host)).toEqual(rows);
+    }),
+  );
+
+  effectTest(
+    "18. F6: a run that interrupts itself after a step landed settles incomplete, never stuck running",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        yield* seedWork(host);
+        const { command } = makeCommand("cut", { retire: true, interruptAfter: true });
+        const done = yield* execute(host, command, { rids: ["cut-1"] }, { id: "cut" });
+        expect(done).toMatchObject({
+          state: "incomplete",
+          status: 503,
+          retirements: [],
+          error: expect.stringContaining("interrupted"),
+        });
+        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
+      }),
+  );
+
+  effectTest(
+    "19. G13: after a restart, a run that never returned cannot conclude success from its settled steps",
+    () =>
+      Effect.gen(function* () {
+        const booted = yield* bootHost("host-a");
+        yield* seedWork(booted);
+        const pause = {
+          reached: yield* Deferred.make<void>(),
+          resume: yield* Deferred.make<void>(),
+        };
+        const { command } = makeCommand("long", { retire: true, pause });
+        // Revit runs the op but its reply is lost; the run then keeps going (it never returns).
+        booted.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+        yield* execute(booted, command, { rids: ["long-1"] }, { id: "long", wait: false });
+        yield* Deferred.await(pause.reached);
+
+        const host = yield* restart(booted);
+        const journal = Context.get(host.ctx, ActionJournal);
+        yield* journal.reconcile();
+        const after = (yield* as(host, human)(journal.read({ id: "long" })))[0]!;
+        expect(after.steps[0]).toMatchObject({ state: "succeeded" });
+        expect(after).toMatchObject({
+          state: "unknown",
+          retirements: "unrecorded",
+          error: expect.stringContaining("stopped before this command finished"),
+        });
+        expect((yield* attempts(host, "long"))[0]).toMatchObject({ state: "succeeded" });
+        expect(yield* workDoc(host)).toEqual({ cells: { a: 1, b: 2, c: 3 } });
+        expect(host.controls.revit.executionCount(SESSION, "long-1")).toBe(1);
       }),
   );
 });
