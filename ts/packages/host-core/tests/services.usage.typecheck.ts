@@ -159,7 +159,9 @@ export const rawIdentityCannotMutate = Effect.gen(function* () {
 });
 
 export const mintedWriterCompiles = Effect.gen(function* () {
-  const id = yield* identify({ kind: "person", role: "owner" }, "req-2");
+  const id = yield* identify({ kind: "person", role: "owner" }, "req-2", "local");
+  // @ts-expect-error `via` is required: a shell that forgets it must not compile (P-048).
+  yield* identify({ kind: "person", role: "owner" }, "req-x");
   const by = yield* writer(id);
   const journal = yield* ActionJournal;
   const work = yield* WorkWrite;

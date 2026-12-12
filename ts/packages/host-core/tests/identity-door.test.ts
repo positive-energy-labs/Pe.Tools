@@ -8,6 +8,7 @@
 import {
   callerSchema,
   documentKeySchema,
+  type HumanVia,
   type ActionAdmission,
   type Caller,
   type WorkKey,
@@ -138,7 +139,7 @@ const problemOf = <A, R>(effect: Effect.Effect<A, Refused, R>) =>
     }),
   );
 
-const identified = (host: Host, verified: Verified, via?: Parameters<typeof identify>[2]) =>
+const identified = (host: Host, verified: Verified, via: HumanVia = "local") =>
   identify(verified, crypto.randomUUID(), via).pipe(Effect.provide(host.ctx));
 const minted = (host: Host, id: RequestIdentityValue) => writer(id).pipe(Effect.provide(host.ctx));
 
@@ -291,6 +292,34 @@ describe("identify + writer: every principal, fail-closed", () => {
       expect(yield* everyWrite(host, remote, "owner-1")).toEqual(["ok", "ok", "ok"]);
       const written = yield* nothingWritten(host, "owner-1");
       expect(written).toEqual({ receipts: 1, revision: 1, homeWrites: 1 });
+    }),
+  );
+
+  effectTest("via is the measured transport: only a literal local is ever labelled local", () =>
+    Effect.gen(function* () {
+      const host = yield* bootCore("id-via");
+      const run = (...args: ReadonlyArray<unknown>) =>
+        (identify as (...a: ReadonlyArray<unknown>) => ReturnType<typeof identify>)(...args).pipe(
+          Effect.provide(host.ctx),
+        );
+      expect(yield* run({ kind: "person", role: "owner" }, "req", "tailnet")).toMatchObject({
+        caller: { kind: "human", via: "tailnet" },
+        readOnly: false,
+      });
+      expect(yield* run({ kind: "person", role: "client" }, "req", "tailnet")).toMatchObject({
+        caller: { kind: "human", via: "tailnet" },
+        readOnly: true,
+      });
+      // An untyped shell that omits `via`, or passes one this build does not know, fails closed.
+      for (const args of [[], [undefined], ["remote"], ["LOCAL"], [{ via: "local" }]]) {
+        const id = yield* run({ kind: "person", role: "owner" }, "req", ...args);
+        expect(id.caller, JSON.stringify(args)).toEqual({ kind: "human", via: "tailnet" });
+      }
+      for (const via of ["local", "lan", "ssh", "cli"] as const)
+        expect((yield* run({ kind: "person", role: "owner" }, "req", via)).caller).toEqual({
+          kind: "human",
+          via,
+        });
     }),
   );
 

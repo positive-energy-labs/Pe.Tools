@@ -11,7 +11,7 @@
  * MCP client that never registers a Pea run.
  */
 import { Effect } from "effect";
-import type { Caller, HumanVia } from "@pe/host-contracts/agent";
+import { humanViaSchema, type Caller, type HumanVia } from "@pe/host-contracts/agent";
 import {
   RequestIdentity,
   type AgentRunRef,
@@ -39,16 +39,19 @@ const identity = (requestId: string, caller: Caller, readOnly: boolean): Request
  * A live owner-initiated Pea turn is registered with `RunRegistry.open` before this returns, so
  * the identity it hands back is already subject to Stop.
  *
- * `via` is how a person reached the host. The shell passes what it measured from the socket for
- * `PrincipalVerifier.verify`; omitted means the loopback (an in-process caller has no other
- * transport). It labels the human caller and never decides authority: `role` alone does that.
+ * `via` is how a person reached the host: the shell passes what it measured from the socket for
+ * `PrincipalVerifier.verify`. It is required because it carries privilege (`local` sees every
+ * device's receipts and may capture Revit windows); write access still follows `role` alone.
+ * An untyped caller that omits it, or passes a value this build does not know, gets `tailnet`:
+ * only a literal `"local"` is ever labelled local.
  */
 export const identify: (
   verified: Verified,
   requestId: string,
-  via?: HumanVia,
+  via: HumanVia,
 ) => Effect.Effect<RequestIdentityValue, Refused, RunRegistry> = Effect.fn("identity.identify")(
-  function* (verified: Verified, requestId: string, via: HumanVia = "local") {
+  function* (verified: Verified, requestId: string, measured: HumanVia) {
+    const via = humanViaSchema.safeParse(measured).data ?? "tailnet";
     switch (verified.kind) {
       case "absent":
         return identity(requestId, { kind: "anonymous" }, true);
