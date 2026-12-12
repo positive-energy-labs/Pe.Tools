@@ -17,7 +17,15 @@ const root = resolve(import.meta.dirname, "..");
  */
 const productHosts = true;
 function neutralTargets(): string[] {
-  const targets = ["packages/host-core/src/index.ts"];
+  const targets = [
+    "packages/host-core/src/index.ts",
+    "packages/host-core/src/fleet/index.ts",
+    "packages/host-core/src/journal/index.ts",
+    "packages/host-core/src/cache/index.ts",
+    "packages/host-core/src/history/index.ts",
+    "packages/host-core/src/reads/index.ts",
+    "packages/host-core/src/homes/index.ts",
+  ];
   if (productHosts)
     for (const product of ["duct-systems", "ducts", "fans", "rooms"])
       targets.push(`products/${product}/host/src/index.ts`);
