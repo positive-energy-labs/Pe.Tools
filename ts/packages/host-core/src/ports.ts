@@ -285,7 +285,7 @@ export type AttemptOutcome =
       readonly payload?: unknown;
     }
   | { readonly kind: "refused"; readonly message: string } // provably not dispatched
-  | { readonly kind: "cancelled" }
+  | { readonly kind: "cancelled"; readonly notDispatched?: true }
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 interface StandardSchema {
   readonly "~standard": {

@@ -111,7 +111,7 @@ interface SessionEntry {
 }
 
 const cancelledDispatched: Dispatched = {
-  outcome: { kind: "cancelled" },
+  outcome: { kind: "cancelled", notDispatched: true },
   ranOn: null,
   evidence: null,
 };

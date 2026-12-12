@@ -609,7 +609,14 @@ export const makeJournal = (options: JournalOptions = {}) =>
             : outcome.kind === "cancelled"
               ? trusted
                 ? { state: "cancelled", error: "Cancelled in Revit", status: CANCELLED }
-                : unproven
+                : via === "live" && outcome.notDispatched
+                  ? {
+                      state: "cancelled",
+                      error: "Cancelled before it was sent.",
+                      status: CANCELLED,
+                      notDispatched: true,
+                    }
+                  : unproven
               : // A recovery read's `dispatched` describes the `GET /op/:id`, never the write: only
                 // Revit's explicit not-admitted answer (`refused`) settles a stamped step unsent.
                 outcome.kind === "refused" || (via === "live" && !outcome.dispatched)

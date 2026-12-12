@@ -9,23 +9,40 @@ import {
   Layer,
   Option,
   Queue,
+  Scope,
   Stream,
 } from "effect";
+import { HttpRouter, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
 import {
+  ActionJournal,
   AuthorityDb,
   BlobStore,
   CacheDb,
+  CheckpointHistory,
   ContentStore,
   Credentials,
+  HeavyReadCache,
+  HomeRead,
+  HomesService,
   HostConfig,
   HostContributions,
+  hostCoreLayer,
+  identify,
+  makeInProcDoor,
   PagePreviewCapturer,
   PrincipalVerifier,
+  ReadDoor,
+  RequestIdentity,
+  RevitFleet,
+  RevitRead,
   RevitTransport,
   RhvacRunner,
+  RunRegistry,
   sha256Hex,
+  WorkRead,
+  WorkWrite,
   type ContentAddress,
   type RevitSessionRef,
   type RunLifecycle,
@@ -664,6 +681,91 @@ describe("Gate 3: two-instance portability harness", () => {
         expect(
           yield* content2.list({ tier: "user", homeId: user2.homeId, relPath: "" }),
         ).toHaveLength(0);
+      }),
+  );
+
+  effectTest(
+    "8. Composed hostCoreLayer + makeInProcDoor boots two isolated hosts through ONE shared MemoMap",
+    () =>
+      Effect.gen(function* () {
+        const memo = yield* Layer.makeMemoMap;
+        const scope = yield* Scope.Scope;
+
+        const buildComposed = (serviceName: string) =>
+          Effect.gen(function* () {
+            const memory = createInMemoryTestLayer({ serviceName });
+            const ctx = yield* Layer.buildWithMemoMap(
+              hostCoreLayer().pipe(Layer.provideMerge(memory.layer)),
+              memo,
+              scope,
+            );
+            const routes = HttpRouter.add(
+              "GET",
+              "/pe/homes",
+              Effect.gen(function* () {
+                const id = yield* RequestIdentity;
+                const config = yield* HostConfig;
+                const homes = yield* (yield* ContentStore).homes.pipe(Effect.orDie);
+                return HttpServerResponse.jsonUnsafe({
+                  serviceName: config.serviceName,
+                  requestId: id.requestId,
+                  userHomeId: homes.find((h) => h.tier === "user")?.homeId ?? null,
+                });
+              }),
+            );
+            const door = yield* makeInProcDoor(routes).pipe(Effect.provide(ctx));
+            return { ctx, door, controls: memory.controls };
+          });
+
+        const [hostA, hostB] = yield* Effect.all(
+          [buildComposed("composed-a"), buildComposed("composed-b")],
+          { concurrency: "unbounded" },
+        );
+
+        // Every composed CoreService is strictly distinct across Host A and Host B despite one shared MemoMap.
+        const coreTags = [
+          RevitFleet,
+          RevitRead,
+          ActionJournal,
+          RunRegistry,
+          WorkRead,
+          WorkWrite,
+          HeavyReadCache,
+          CheckpointHistory,
+          ReadDoor,
+          HomesService,
+          HomeRead,
+        ] as const;
+        for (const tag of coreTags) {
+          const svcA = Context.get(hostA.ctx, tag as never);
+          const svcB = Context.get(hostB.ctx, tag as never);
+          expect(svcA === svcB, `${tag.key} must not be shared across hosts`).toBe(false);
+        }
+
+        const idA = yield* identify({ kind: "person", role: "owner" }, "req-a", "local").pipe(
+          Effect.provide(hostA.ctx),
+        );
+        const idB = yield* identify({ kind: "person", role: "owner" }, "req-b", "local").pipe(
+          Effect.provide(hostB.ctx),
+        );
+
+        const [resA, resB] = yield* Effect.all(
+          [
+            Effect.promise(() =>
+              hostA.door.client(idA).response("homes.get", { params: undefined, query: {} }),
+            ).pipe(Effect.flatMap((r) => Effect.promise(() => r.json()))),
+            Effect.promise(() =>
+              hostB.door.client(idB).response("homes.get", { params: undefined, query: {} }),
+            ).pipe(Effect.flatMap((r) => Effect.promise(() => r.json()))),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        expect(resA).toMatchObject({ serviceName: "composed-a", requestId: "req-a" });
+        expect(resB).toMatchObject({ serviceName: "composed-b", requestId: "req-b" });
+        expect((resA as { userHomeId: string }).userHomeId).not.toBe(
+          (resB as { userHomeId: string }).userHomeId,
+        );
       }),
   );
 });

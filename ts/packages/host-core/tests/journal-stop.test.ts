@@ -357,6 +357,30 @@ describe("journal + Stop on two in-process hosts", () => {
         expect((yield* journal.wait("forged-1")).state).toBe("succeeded");
         expect(host.controls.revit.executionCount(SESSION, second.steps[0]!.id)).toBe(1);
 
+        // An in-Revit `cancelled` without verified BlobStore evidence (and NO `notDispatched` flag)
+        // is NOT trusted either: it stays `unknown` (503, `op_attempt.state = "open"`) until `reconcile` reads verified evidence.
+        host.forged.add("sheet.forged-cancel");
+        const third = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.admit(admission("forged-cancel-1", "sheet.forged-cancel", { n: 10 }), by),
+        );
+        const thirdHold = yield* host.controls.revit.holdOp(third.steps[0]!.id);
+        yield* Deferred.await(thirdHold.started);
+        yield* asWrite(host, human)((by) => journal.cancel("forged-cancel-1", by));
+        yield* thirdHold.release();
+        const doubtedCancel = yield* journal.wait("forged-cancel-1");
+        expect(doubtedCancel).toMatchObject({ state: "unknown", status: 503 });
+        expect((yield* attempts(host, "forged-cancel-1"))[0]).toMatchObject({
+          state: "open",
+          evidence: null,
+        });
+        yield* journal.reconcile();
+        const settledCancel = yield* journal.wait("forged-cancel-1");
+        expect(settledCancel.state).toBe("cancelled");
+        expect((yield* attempts(host, "forged-cancel-1"))[0]!.evidence).toMatch(/^[0-9a-f]{64}$/);
+
         // Replaying the same id + intent returns the stored row; a different intent is refused.
         const replay = yield* asWrite(
           host,
