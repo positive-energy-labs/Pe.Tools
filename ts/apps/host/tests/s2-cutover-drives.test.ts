@@ -1153,6 +1153,89 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(remoteHistoryRes.status).toBe(403);
 
+      // H3 (I-005): tailnet owner attempting History Restore (`work.get` / `work.apply` with matching
+      // `point`, `target`, `route`, `x-pe-history-restore`) is REFUSED 403 `history.local-only`!
+      const localCliToken = mintContext({ kind: "human", via: "cli" });
+      const localCliHeaders = {
+        "content-type": "application/json",
+        [HOST_CONTEXT_HEADER]: reveal(localCliToken),
+      };
+      const seedRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/takeoffs/apply?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: localCliHeaders,
+          body: JSON.stringify({
+            patches: [{ path: ["edits", "room-1:name", "edit"], value: { value: "h3-v1" } }],
+            expectedRevision: 0,
+            press: "00000000-0000-4000-8000-000000000301",
+          }),
+        },
+      );
+      expect(seedRes.status).toBe(200);
+      const capRes = await fetch(`${booted.baseUrl}/pe/history`, {
+        method: "POST",
+        headers: localCliHeaders,
+        body: JSON.stringify({ kind: "captured", document: DOC_KEY }),
+      });
+      expect(capRes.status).toBe(200);
+      const pointId = ((await capRes.json()) as { id: string }).id;
+      const advanceRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/takeoffs/apply?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: localCliHeaders,
+          body: JSON.stringify({
+            patches: [{ path: ["edits", "room-1:name", "edit"], value: { value: "h3-v2" } }],
+            expectedRevision: 1,
+            press: "00000000-0000-4000-8000-000000000302",
+          }),
+        },
+      );
+      expect(advanceRes.status).toBe(200);
+
+      const tailnetRestoreHeaders = {
+        "content-type": "application/json",
+        "x-forwarded-for": "100.64.0.10",
+        "x-pe-history-point": pointId,
+        "x-pe-history-restore": pointId,
+        [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+      };
+      const tailnetGetRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
+        { headers: tailnetRestoreHeaders },
+      );
+      expect(tailnetGetRes.status).toBe(403);
+      expect(await tailnetGetRes.text()).toMatch(/history\.local-only/);
+
+      const tailnetApplyRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/takeoffs/apply?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: tailnetRestoreHeaders,
+          body: JSON.stringify({
+            patches: [{ path: ["edits", "room-1:name", "edit"], value: { value: "h3-v1" } }],
+            expectedRevision: 2,
+            press: "00000000-0000-4000-8000-000000000303",
+          }),
+        },
+      );
+      expect(tailnetApplyRes.status).toBe(403);
+      expect(await tailnetApplyRes.text()).toMatch(/history\.local-only/);
+
+      // Verify live Work stayed at rev 2 ("h3-v2") untouched.
+      const readbackRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/takeoffs?target=${encodeURIComponent(DOC_KEY)}`,
+        { headers: localCliHeaders },
+      );
+      expect(readbackRes.status).toBe(200);
+      const readback = (await readbackRes.json()) as {
+        revision: number;
+        doc?: { edits?: Record<string, { edit?: { value?: unknown } }> };
+      };
+      expect(readback.revision).toBe(2);
+      expect(readback.doc?.edits?.["room-1:name"]?.edit?.value).toBe("h3-v2");
+
       // H7: `HeavyReadCache` / `makeFamiliesHeavyStore` refuses cross-document readback merge (`source.document !== document`)!
       const cache = Context.get(booted.serviceContext, HeavyReadCache);
       const store = makeFamiliesHeavyStore(cache);

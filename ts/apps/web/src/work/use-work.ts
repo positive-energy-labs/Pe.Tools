@@ -56,7 +56,7 @@ export interface WorkDoor {
   readonly apply: (patches: readonly RouteStatePatch[], edit?: WorkEdit) => Promise<WorkOutcome>;
   readonly restore: (
     patches: readonly RouteStatePatch[],
-    edit?: Omit<WorkEdit, "kind">,
+    edit: Omit<WorkEdit, "kind"> & { readonly pointId: string },
   ) => Promise<WorkOutcome>;
   readonly undo: () => Promise<WorkOutcome>;
   readonly redo: () => Promise<WorkOutcome>;
@@ -253,20 +253,52 @@ function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
-    restore: (patches: readonly RouteStatePatch[], edit: Omit<WorkEdit, "kind"> = {}) =>
+    restore: (
+      patches: readonly RouteStatePatch[],
+      { pointId, ...edit }: Omit<WorkEdit, "kind"> & { readonly pointId: string },
+    ) =>
       write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
-        const response = await client.response("work.apply", {
-          ...input,
-          body: {
-            ...edit,
-            kind: "restore",
-            patches: [...patches],
-            expectedRevision: held.revision,
-            press: crypto.randomUUID(),
+        // History checkpoint Restore writes recorded Work back onto live Work as a forward
+        // `"apply"` edit (undoable on the live Timeline, unlike `kind: "restore"` inverse replay).
+        // While viewing `?at=`, `held` contains the checkpoint's recorded Work/revision, never live
+        // Work. `hostFetch` always keeps `x-pe-history-point` intact; `x-pe-history-restore` proves
+        // Restore intent so the host verifies document+route match before exposing live revision
+        // on `work.get` and admitting `work.apply`.
+        const restoreHeaders = { headers: { "x-pe-history-restore": pointId } };
+        const liveRes = await client.response("work.get", input, restoreHeaders);
+        if (!liveRes.ok) {
+          const refused = await writeResult(liveRes);
+          return {
+            result: {
+              ok: false,
+              stale: false,
+              error: refused.ok ? `Work read refused (${liveRes.status})` : refusalText(refused),
+            },
+          };
+        }
+        const live = viewSchema.parse(await liveRes.json());
+        const response = await client.response(
+          "work.apply",
+          {
+            ...input,
+            body: {
+              ...edit,
+              kind: "apply",
+              patches: [...patches],
+              expectedRevision: live.revision,
+              press: crypto.randomUUID(),
+            },
           },
-        });
-        return adopt(held, await writeResult(response));
+          restoreHeaders,
+        );
+        const result = await writeResult(response);
+        if (!result.ok) {
+          const stale = "code" in result && result.code === "stale_revision";
+          return { result: { ok: false, stale, error: refusalText(result) } };
+        }
+        // Keep `held` showing the checkpoint snapshot while still viewing `?at=`.
+        return { result: { ok: true, revision: result.revision } };
       }),
     undo: () => step("undo"),
     redo: () => step("redo"),

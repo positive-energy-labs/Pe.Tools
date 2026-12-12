@@ -154,17 +154,44 @@ function projectHistoryPoint(snapshot: {
   });
 }
 
+const storedWorkEnvelopeSchema = z
+  .object({
+    version: z.literal(1),
+    schemaVersion: z.number().int().positive().optional(),
+    revision: z.number().int().nonnegative(),
+    doc: z.unknown(),
+  })
+  .strict();
+
+/** Unwrap a `RouteWorkspace` `{ version, schemaVersion?, revision, doc }` envelope stored in `subject.doc_json`. */
+export function unwrapStoredWork(raw: unknown): {
+  readonly revision: number;
+  readonly schemaVersion: number | null;
+  readonly doc: unknown;
+} {
+  const envelope = storedWorkEnvelopeSchema.safeParse(raw);
+  if (envelope.success) {
+    return {
+      revision: envelope.data.revision,
+      schemaVersion: envelope.data.schemaVersion ?? null,
+      doc: envelope.data.doc,
+    };
+  }
+  return { revision: 0, schemaVersion: null, doc: raw };
+}
+
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 function projectHistoryWork(
   work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>,
 ): Array<z.infer<typeof recordedWorkSchema>> {
-  return work.map(({ key, doc }) =>
-    recordedWorkSchema.parse({
-      handle: workHandle(key, 0),
-      revision: 0,
-      doc,
-    }),
-  );
+  return work.map(({ key, doc }) => {
+    const unwrapped = unwrapStoredWork(doc);
+    return recordedWorkSchema.parse({
+      handle: workHandle(key, unwrapped.revision),
+      revision: unwrapped.revision,
+      doc: unwrapped.doc,
+    });
+  });
 }
 
 const requireLocalAccess = Effect.flatMap(RequestIdentity, (identity) =>

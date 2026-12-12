@@ -161,6 +161,28 @@ export function picturePose(
   };
 }
 
+const OBSERVED_WORK_KEYS = new Set([
+  "basis",
+  "reading",
+  "snapshot",
+  "takenAt",
+  "readback",
+  "consent",
+]);
+
+/** Strip host-stamped cell fields (`edit.by`/`at`/`base`, `invalid`) before re-applying recorded Work. */
+function stripWorkStamps(value: unknown, parentKey?: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => stripWorkStamps(item));
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "invalid") continue;
+    if (parentKey === "edit" && (key === "by" || key === "at" || key === "base")) continue;
+    out[key] = stripWorkStamps(child, key);
+  }
+  return out;
+}
+
 const noWork = z.record(z.string(), z.unknown());
 
 /**
@@ -176,7 +198,9 @@ export function WorkRoute<R extends RouteKey, S extends Doc = Doc>(props: {
   const place = usePlace(props.route);
   return (
     <HistoryBoundary address={place.historyAddress}>
-      {(recorded) => <Owner {...props} place={place} recorded={recorded} />}
+      {(recorded) => (
+        <Owner key={recorded?.point.id ?? "live"} {...props} place={place} recorded={recorded} />
+      )}
     </HistoryBoundary>
   );
 }
@@ -276,15 +300,59 @@ function Owner<R extends RouteKey, S extends Doc>({
     { enabled: visible && steps },
   );
 
+  const matchesRecordedWork = (snapshot: HistorySnapshot) =>
+    Boolean(
+      document &&
+      snapshot.point.document === document &&
+      work.key?.binding === "document" &&
+      work.key.route === route &&
+      work.key.target === document &&
+      snapshot.work.some(
+        (entry) =>
+          entry.handle.key.binding === "document" &&
+          entry.handle.key.route === route &&
+          entry.handle.key.target === document,
+      ),
+    );
+
   const restore = async (snapshot: HistorySnapshot) => {
-    const saved = snapshot.work.find((entry) => entry.handle.key.route === route);
-    const parsed = saved && tool?.schema.safeParse(saved.doc);
-    if (!parsed?.success) return;
+    if (!document || snapshot.point.document !== document) {
+      say("Cannot restore: checkpoint belongs to a different document");
+      return;
+    }
+    if (
+      !work.key ||
+      work.key.binding !== "document" ||
+      work.key.route !== route ||
+      work.key.target !== document
+    ) {
+      say("Cannot restore: live Work binding does not match this checkpoint");
+      return;
+    }
+    const saved = snapshot.work.find(
+      (entry) =>
+        entry.handle.key.binding === "document" &&
+        entry.handle.key.route === route &&
+        entry.handle.key.target === document,
+    );
+    if (!saved) {
+      say("Cannot restore: checkpoint holds no Work for this route and document");
+      return;
+    }
+    const parsed = tool?.schema.safeParse(saved.doc);
+    if (!parsed?.success) {
+      say("Cannot restore: recorded Work does not match the current schema");
+      return;
+    }
     const patches = Object.entries(parsed.data).flatMap(([key, value]): RouteStatePatch[] => {
-      const json = z.json().safeParse(value);
+      if (OBSERVED_WORK_KEYS.has(key)) return [];
+      const json = z.json().safeParse(stripWorkStamps(value, key));
       return json.success ? [{ path: [key], value: json.data satisfies JsonValue }] : [];
     });
-    const outcome = await work.restore(patches, { label: tool?.restoreLabel });
+    const outcome = await work.restore(patches, {
+      pointId: snapshot.point.id,
+      label: tool?.restoreLabel,
+    });
     if (!outcome.ok) say(outcome.error);
   };
   // Recorded points are a document Work's history; a file's Work has none.
@@ -295,7 +363,7 @@ function Owner<R extends RouteKey, S extends Doc>({
       address={place.historyAddress}
       snapshot={recorded}
       compare={place.compare}
-      onRestore={recorded ? restore : undefined}
+      onRestore={recorded && matchesRecordedWork(recorded) ? restore : undefined}
     />
   );
   const band =
