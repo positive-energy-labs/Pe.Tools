@@ -37,7 +37,7 @@ const emptyPlaces = (): z.infer<typeof storedSchema> => ({
   lineageThrough: {},
   saveAs: [],
 });
-export const placesKind = stateKind({
+const placesKind = stateKind({
   place: () => "Places",
   schema: storedSchema,
   segments: () => ["places.json"],

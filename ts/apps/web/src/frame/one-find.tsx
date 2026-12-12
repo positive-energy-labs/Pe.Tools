@@ -255,11 +255,6 @@ type SnapshotRows = {
 const snapshotCache = new Map<string, SnapshotRows>();
 const snapshotFlight = new Map<string, Promise<SnapshotRows>>();
 
-export function clearFindSnapshotCache() {
-  snapshotCache.clear();
-  snapshotFlight.clear();
-}
-
 function cachedSnapshot(scope: string, target: FindTarget): Promise<SnapshotRows> {
   const hit = snapshotCache.get(scope);
   if (hit) return Promise.resolve(hit);

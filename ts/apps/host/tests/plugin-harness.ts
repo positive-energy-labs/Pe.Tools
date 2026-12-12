@@ -143,7 +143,7 @@ export function createMockPluginServer(
 }
 
 /** T3's provider-instance seam in memory: upsert and remove by id, like `updateProviderInstance`. */
-export function fakeProviderInstances(initial: Record<string, unknown> = {}) {
+function fakeProviderInstances(initial: Record<string, unknown> = {}) {
   const instances = structuredClone(initial);
   return {
     instances,

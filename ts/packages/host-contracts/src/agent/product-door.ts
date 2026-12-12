@@ -15,7 +15,7 @@ type Declared = Pick<ProductDeclaration, "homes" | "commands" | "sheetWrites">;
  * A sealed preview can inherit its apply's native operation list, but it commits no writes.
  * The sheet pair is one command: its plan and apply operations together.
  */
-export function doorRefusals(
+function doorRefusals(
   product: Declared,
   declared: Readonly<Record<string, readonly string[]>> = operationWrites,
 ): string[] {

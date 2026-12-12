@@ -59,7 +59,7 @@ const snapshotKey = (snapshot: TurnElementNamesSnapshot) =>
   ]);
 
 /** Resolve new IDs within the exact lifetimes evidenced for this turn. */
-export async function readTurnElementNames(
+async function readTurnElementNames(
   evidence: TurnElementNamesSnapshot,
   input: TurnElementNamesRequest,
   readNative: TurnElementNamesNativeRead,

@@ -55,7 +55,7 @@ function seedAttemptState(step: ActionStep): OpAttemptState {
 
 /** The state directory whose `pe.db` holds a test's action journal (`path` names a file in it). */
 export const journalFixture = (path: string) => stateFixture(dirname(path));
-export const updateFixture = (path: string) =>
+const updateFixture = (path: string) =>
   updateAdmissionKind.in(stateFixture(dirname(path)), basename(path));
 export const ledgerFixture = (path: string) =>
   ledgerKind.in(stateFixture(dirname(path)), basename(path));
@@ -63,12 +63,12 @@ export const ledgerFixture = (path: string) =>
 export const workStoreFixture = (directory: string) =>
   peDbRouteDocumentStore(() => sharedPeDb(join(directory, "pe.db")));
 /** The `pe.db` a test state directory holds (the same handle the journal and Work store use). */
-export const peDbFixture = (directory: string) => sharedPeDb(join(directory, "pe.db"));
+const peDbFixture = (directory: string) => sharedPeDb(join(directory, "pe.db"));
 /** A read-side journal over a test directory's `pe.db`, as a restarted host would load it. */
-export const journalReader = (directory: string) =>
+const journalReader = (directory: string) =>
   new ActionJournal(() => peDbFixture(directory), stateFixture(directory), Date.now);
 /** The publication order a test directory's `pe.db` holds. */
-export const hostFactsFixture = (directory: string) =>
+const hostFactsFixture = (directory: string) =>
   new HostFacts(() => peDbFixture(directory), Date.now);
 /**
  * Seed a test directory's `pe.db` directly with stored historical rows and opaque-id mappings, as a
@@ -76,7 +76,7 @@ export const hostFactsFixture = (directory: string) =>
  * uncorroborated native terminals without a wire-minted token, so historical test DBs are seeded
  * directly as stored rows rather than routed through live `writeJournal`.
  */
-export async function seedJournal(
+async function seedJournal(
   directory: string,
   stored: readonly unknown[],
   mappings: readonly (readonly [string, string])[] = [],
@@ -179,7 +179,7 @@ export async function seedJournal(
   return db;
 }
 /** Everything the journal committed, as text: equal digests mean no write happened between them. */
-export const journalDigest = (directory: string) => {
+const journalDigest = (directory: string) => {
   const raw = peDbFixture(directory).raw;
   return JSON.stringify({
     commands: raw.prepare("SELECT id, revision, receipt_json FROM command ORDER BY id").all(),
@@ -189,7 +189,7 @@ export const journalDigest = (directory: string) => {
   });
 };
 /** The newest stored receipt of one action, as the journal wrote it. */
-export const storedAction = (directory: string, id: string) => {
+const storedAction = (directory: string, id: string) => {
   const row = peDbFixture(directory)
     .raw.prepare("SELECT receipt_json FROM command WHERE id = ?")
     .get(id) as { receipt_json: string } | undefined;
@@ -199,7 +199,7 @@ export const storedAction = (directory: string, id: string) => {
   );
 };
 /** Seed from journal-shaped entries (`{ mapping }` / `{ receipt }`, objects or JSON text); a `{ version }` header is ignored. */
-export const seedJournalEntries = (directory: string, entries: readonly unknown[]) => {
+const seedJournalEntries = (directory: string, entries: readonly unknown[]) => {
   const parsed = entries.map((entry) =>
     typeof entry === "string"
       ? (JSON.parse(entry) as Record<string, unknown>)
@@ -212,17 +212,17 @@ export const seedJournalEntries = (directory: string, entries: readonly unknown[
   );
 };
 /** Copy a test directory's `pe.db` as it stands (a consistent snapshot, as a crash would leave it). */
-export const snapshotPeDb = (directory: string, to: string) =>
+const snapshotPeDb = (directory: string, to: string) =>
   peDbFixture(directory).raw.prepare("VACUUM INTO ?").run(to);
 /** Crash a test directory's `pe.db` back to a snapshot: the live handle is dropped, the next open reads it. */
-export const restorePeDb = (directory: string, from: string) => {
+const restorePeDb = (directory: string, from: string) => {
   const path = join(directory, "pe.db");
   closeSharedPeDb(path);
   for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
   copyFileSync(from, path);
 };
 /** Close every shared `pe.db` handle, then remove a test's temp root (Windows refuses `EBUSY` otherwise). */
-export async function removeTestRoot(directory: string) {
+async function removeTestRoot(directory: string) {
   closeAllSharedPeDbs();
   await rm(directory, { recursive: true, force: true });
 }

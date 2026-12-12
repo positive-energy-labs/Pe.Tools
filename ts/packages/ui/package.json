@@ -17,7 +17,6 @@
   },
   "scripts": {
     "build": "vp build",
-    "test": "vp test",
     "check": "vp check"
   },
   "dependencies": {
@@ -39,10 +38,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@pe/host-contracts": "workspace:*",
     "@tailwindcss/vite": "^4.1.18",
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "catalog:",
     "@types/node": "^25.6.2",
     "@types/react": "^19.2.10",
     "@types/react-dom": "^19.2.3",

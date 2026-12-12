@@ -65,7 +65,7 @@ import {
 import { runSdkBoundary, sdkSession } from "./sdk-session.ts";
 
 /** The gateway observes availability before invoking a public native action. */
-export const gatewayNativeLeaves = (key: string): readonly string[] =>
+const gatewayNativeLeaves = (key: string): readonly string[] =>
   isTsOnlyOperationKey(key)
     ? []
     : ["host.ops.catalog", ...(key === "scripting.execute" ? ["revit.detail.elements"] : []), key];

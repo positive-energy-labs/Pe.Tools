@@ -13,7 +13,7 @@ const contracts = new Map<string, string | null | undefined>(
 );
 
 /** Project admission context away once; native validation still rejects every other unknown key. */
-export const nativeRequestInput = (input: Record<string, unknown>): Record<string, unknown> =>
+const nativeRequestInput = (input: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(input).filter(([key]) => !Object.hasOwn(workAdmissionSchema.shape, key)),
   );

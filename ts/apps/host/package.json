@@ -28,7 +28,6 @@
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/duct-systems-host": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
-    "@pe/ducts-domain": "workspace:*",
     "@pe/ducts-host": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-host": "workspace:*",
@@ -51,7 +50,6 @@
     "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.242.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
-    "jsdom": "^28.1.0",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:",
     "ws": "catalog:"

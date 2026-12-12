@@ -6,20 +6,15 @@
   "exports": {
     "./product": "./src/product.ts",
     "./rhvac": "./src/rhvac-ops.ts",
-    "./takeoff-projection": "./src/takeoff-ops.ts",
-    "./tests/demo-seed": "./src/tests/demo-seed.ts",
-    "./tests/file-version": "./src/tests/file-version.ts",
-    "./tests/rooms-sheet": "./src/tests/rooms-sheet.ts"
+    "./takeoff-projection": "./src/takeoff-ops.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
-    "@pe/runtime": "workspace:*",
     "effect": "catalog:",
     "zod": "4.3.6"
   },

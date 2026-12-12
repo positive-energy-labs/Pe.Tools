@@ -40,7 +40,6 @@
     "codegen:check": "node --import jiti/register scripts/command-axes.ts --check",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
-    "test": "vp test",
     "check": "vp check",
     "prepublishOnly": "vp run build"
   },

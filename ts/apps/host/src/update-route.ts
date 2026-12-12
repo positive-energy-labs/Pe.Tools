@@ -24,7 +24,7 @@ import {
  * (libuv uv_spawn) never sets CREATE_BREAKAWAY_FROM_JOB, so detached update handoff routes
  * through Pe.Host.exe --breakaway to escape the host's kill-on-close Job Object.
  */
-export function resolveUpdateSpawn(
+function resolveUpdateSpawn(
   launch: { readonly cmd: string; readonly args: readonly string[] },
   verbArgs: readonly string[],
   detached: boolean,
@@ -53,7 +53,7 @@ export function resolveUpdateSpawn(
 }
 
 /** Detached apply must outlive this host's kill-on-close job. */
-export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
+const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   return new Promise((resolve, reject) => {
     let launch: ReturnType<typeof peRevitLauncher>;
     let child: ReturnType<typeof spawnHostChild>;

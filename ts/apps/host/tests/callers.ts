@@ -12,7 +12,7 @@ import type { Crossing } from "../src/action-journal.ts";
 
 /** Host-minted callers for fixtures that mount routes without the identity middleware. */
 export const human: Caller = { kind: "human", via: "local" };
-export const pea = (thread = "thread-1"): Caller => ({
+const pea = (thread = "thread-1"): Caller => ({
   kind: "pea",
   context: `ctx-${thread}`,
   thread,
@@ -21,7 +21,7 @@ export const pea = (thread = "thread-1"): Caller => ({
 /** A Pea caller inside an open run. Boundary tests keep using unscoped pea(), which has none. */
 const fixtureRuns = testRegistry();
 const fixtures = new Map<string, Caller>();
-export const approvedPea = (thread = "thread-1"): Caller => {
+const approvedPea = (thread = "thread-1"): Caller => {
   bindControl({ runs: fixtureRuns });
   let caller = fixtures.get(thread);
   if (!caller) {
@@ -34,13 +34,13 @@ export const approvedPea = (thread = "thread-1"): Caller => {
 };
 
 /** The crossing a direct admit call carries; `agent` is a Pea context outside any grant check. */
-export const crossingOf = (actor: "human" | "agent" = "human"): Crossing =>
+const crossingOf = (actor: "human" | "agent" = "human"): Crossing =>
   actor === "human"
     ? { caller: human, basis: { kind: "human" } }
     : { caller: approvedPea(), basis: null };
 
 /** Run as `caller`, as the identity middleware would after admission. */
-export const actAs = <T>(caller: Caller, run: () => T): T => withInvocationContext({ caller }, run);
+const actAs = <T>(caller: Caller, run: () => T): T => withInvocationContext({ caller }, run);
 
 /** Run a web handler as `caller`, as the identity middleware would. */
 export const asCaller =
@@ -52,12 +52,12 @@ export const asCaller =
 export const serviceHeaders = () => ({ [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName });
 
 /** A minted bearer context as request headers; the terminal human by default. */
-export const contextHeaders = (
+const contextHeaders = (
   spec: Parameters<typeof mintContext>[0] = { kind: "human", via: "cli" },
 ) => ({ [HOST_CONTEXT_HEADER]: mintContext(spec) });
 
 /** What a Revit registration or session row must carry to be this host's own. */
-export const ownedSession = {
+const ownedSession = {
   lane: hostOwnership.lane,
   sourceRoot: hostOwnership.sourceRoot,
   serviceName: hostOwnership.serviceName,

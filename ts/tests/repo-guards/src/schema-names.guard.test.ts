@@ -37,7 +37,7 @@ test("every checked-in JSON file stores a library $schema as its path", () => {
   expect(census.filter(({ value }) => !isStored(value))).toEqual([]);
   // A known fixture, so an empty or narrowed scan fails.
   expect(census.map(({ file }) => file)).toContain(
-    "ts/apps/host/tests/fixtures/families-live-preview-20261102.json",
+    "dotnet/Pe.Revit.Tests/Fixtures/FamilyModel/a-box.json",
   );
 });
 

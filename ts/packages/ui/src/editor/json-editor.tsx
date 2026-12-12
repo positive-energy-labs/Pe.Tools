@@ -77,7 +77,7 @@ const controlledUpdate = Annotation.define<boolean>();
 const LEAF = /^(String|Number|True|False|Null|Array)$/;
 
 /** The schema completes keys an object declares and has not written, and the values a field takes (B9–B11). */
-export function complete(ctx: CompletionContext, p: Props) {
+function complete(ctx: CompletionContext, p: Props) {
   const read = p.schema ? schemaOf(p.schema) : undefined;
   if (!read || read instanceof Error) return null;
   const s = (a: number, b: number) => ctx.state.sliceDoc(a, b);

@@ -54,7 +54,7 @@ const shellDocument = z.object({
 const lineageWire = documentLineageEventSchema.array();
 
 /** Translate the SDK roster and lineage from the same bridge snapshot read. */
-export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly BridgeSessionView[]) {
+const shellRoster = Effect.fnUntraced(function* (snapshot: readonly BridgeSessionView[]) {
   const active = snapshot.filter((session) => session.connected);
   const sessions = yield* listBridgeSessions(Effect.succeed(active));
   const documents = active.flatMap(({ state }) =>

@@ -25,7 +25,7 @@ const clientNames = new Set([
 ]);
 
 /** SDK payloads never leave this hook. Only rebuilt, schema-valid facts enter the receipt owner. */
-export function mcpBeforeSend(
+function mcpBeforeSend(
   exporter: ReceiptExporter,
   currentJoin: () => ReceiptJoin | undefined,
   sessionId = randomUUID(),

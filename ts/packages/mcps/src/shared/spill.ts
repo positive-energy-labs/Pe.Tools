@@ -9,7 +9,7 @@ import { runtimeRoot } from "@pe/runtime/runtime-owner";
  * scratch folder as pretty JSON so Read and Grep work on it by line. Claude Code's own fallback is one
  * unreadable line (Grep prints "[Omitted long matching line]"); the cap keeps us under it.
  */
-export const RESULT_CAP_CHARS = 20_000;
+const RESULT_CAP_CHARS = 20_000;
 const HEAD_CHARS = 1_500;
 const KEEP_MS = 3 * 24 * 3_600_000;
 

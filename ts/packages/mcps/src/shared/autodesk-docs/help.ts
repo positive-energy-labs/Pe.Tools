@@ -26,7 +26,7 @@ const contentGroup: Record<Exclude<HelpSection, "all">, string> = {
 };
 
 /** Newest published help year: the first year (counting down from current + 2) whose toctree exists. */
-export async function latestHelpYear(
+async function latestHelpYear(
   head: (url: string) => Promise<boolean> = headOk,
   now: Date = new Date(),
 ): Promise<number> {
@@ -41,7 +41,7 @@ async function headOk(url: string): Promise<boolean> {
   return response.ok;
 }
 
-export function parseHelpSearch(json: unknown, max: number): DocsHit[] {
+function parseHelpSearch(json: unknown, max: number): DocsHit[] {
   const parsed = helpResponseSchema.parse(json);
   return (parsed.entries?.item ?? []).slice(0, max).map((entry) => ({
     source: "help",

@@ -222,11 +222,7 @@ export async function readOriginalProcess(
   return process;
 }
 /** The SDK owns exact receipt selection and path resolution. No latest-lookup fallback. */
-export const nativeReceiptArgs = (
-  requestId: string,
-  original: NativeProcess,
-  key: string,
-): string[] => {
+const nativeReceiptArgs = (requestId: string, original: NativeProcess, key: string): string[] => {
   return opResultArgv({
     requestId,
     pid: original.pid,

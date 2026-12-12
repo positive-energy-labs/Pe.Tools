@@ -97,7 +97,7 @@ function isWindowFrame(result: VerbResults["session see"] | null): result is Ses
   return result !== null && "observationId" in result;
 }
 
-export const RevitWindowSdk = Context.Reference<WindowSdk>("pe/RevitWindowSdk", {
+const RevitWindowSdk = Context.Reference<WindowSdk>("pe/RevitWindowSdk", {
   defaultValue: () => ({ list: listControlledSessions, see: seeWindow }),
 });
 

@@ -165,7 +165,7 @@ export const retireContext = (token: Secret) => {
  * bearer is the credential and T3 owns its lifetime (SEAMS P3). `run` is `thread:turn` of the live
  * turn; `root` is the subagent root's run, whose Stop stops this one.
  */
-export function mintT3RunContext(spec: {
+function mintT3RunContext(spec: {
   kind: "pea";
   run: { thread: string; turn: string };
   root: { thread: string; turn: string };

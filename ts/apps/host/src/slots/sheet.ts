@@ -37,7 +37,7 @@ const APPLY_LEAF = "revit.apply.parameter-values";
 
 type Edit = RevitDetailParameterValues.Req.ParameterValueEdit;
 type PlanData = RevitDetailParameterValues.Res.Response;
-export interface SheetWrite {
+interface SheetWrite {
   readonly binding: string;
   readonly subject: SubjectRefCode;
   readonly uniqueId: string;
@@ -60,7 +60,7 @@ const uniqueIdOf = (subject: string) => {
 };
 
 /** Pure: the staged parameter writes a route's Work holds for its sheet, binding by binding then row by row. */
-export function sheetWrites(sheet: SheetSlotData, doc: unknown): readonly SheetWrite[] {
+function sheetWrites(sheet: SheetSlotData, doc: unknown): readonly SheetWrite[] {
   validateSheetValues(sheet, doc);
   return Object.entries(sheet.bindings).flatMap(([binding, declared]) => {
     const home = declared.home;

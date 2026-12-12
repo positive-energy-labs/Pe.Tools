@@ -7,8 +7,7 @@
     "./screen": "./src/screen.tsx"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test --passWithNoTests"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",

@@ -45,7 +45,7 @@ export interface Documents {
 
 type Open = NonNullable<BridgeSessionListEntry["openDocuments"]>[number];
 /** What the binding reads of one Revit session: who it is and what it has open. */
-export type SessionDocuments = Pick<
+type SessionDocuments = Pick<
   BridgeSessionListEntry,
   "connected" | "sessionId" | "revitVersion" | "sdkSessionId" | "processId"
 > & {
@@ -55,10 +55,7 @@ export type SessionDocuments = Pick<
 };
 
 /** The open documents of every connected Revit, from one inventory value. */
-export function documentsOf(
-  sessions: readonly SessionDocuments[] | undefined,
-  ready: boolean,
-): Documents {
+function documentsOf(sessions: readonly SessionDocuments[] | undefined, ready: boolean): Documents {
   const connected = (sessions ?? []).filter((session) => session.connected);
   const all = connected.flatMap((session) =>
     (session.openDocuments ?? []).flatMap((doc): OpenDocument[] => {

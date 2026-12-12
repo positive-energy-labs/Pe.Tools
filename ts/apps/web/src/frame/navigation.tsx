@@ -77,7 +77,7 @@ export interface ClosedWorkNotice {
 type Source = NavigationReceipt["source"];
 type Destination = OpenPlaceAct["destination"];
 /** What a caller names to open a Place: its document, its Work and its fields as values. */
-export interface Opener {
+interface Opener {
   readonly document?: DocumentKey | null;
   readonly work?: string | null;
   readonly fields?: Readonly<Record<string, JsonValue>>;
@@ -124,7 +124,7 @@ export interface PlacePorts {
 const refused = (reason: string, message: string): Acted => ({ kind: "refused", reason, message });
 
 /** The window's five verbs over the host's Places. The host record is the only store they write. */
-export function placeActs(ports: PlacePorts) {
+function placeActs(ports: PlacePorts) {
   const now = ports.now ?? (() => new Date().toISOString());
   let tail: Promise<unknown> = Promise.resolve();
   /** Field moves land in the order they were made. */

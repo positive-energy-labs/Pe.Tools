@@ -32,7 +32,7 @@ const samePage = (a: OrbitViewport | null, b: OrbitViewport | null) =>
   equal(a, b) || (!!a && !!b && viewportCodec.encode(a) === viewportCodec.encode(b));
 
 /** Publish only released poses: per-frame Page writes rerendered the route in 918 ms gaps. */
-export function createLiveOrbit(
+function createLiveOrbit(
   initial: OrbitViewport | null,
   commit: (v: OrbitViewport, how: Move) => void,
 ) {

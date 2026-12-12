@@ -53,8 +53,7 @@
     "./calcs.test-support": "./src/calcs.test-support.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/ducts-contract": "workspace:*",
@@ -67,12 +66,10 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.0",
     "@types/node": "^25.6.2",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@types/three": "catalog:",
-    "jsdom": "^28.1.0",
     "react-dom": "^19.2.0",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:"

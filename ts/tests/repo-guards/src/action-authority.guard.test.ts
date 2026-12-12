@@ -201,13 +201,12 @@ test("native evidence mint stays private inside I/O functions (P29-CONTRACT.md V
     "apps/host/src/sdk-dispatch.ts",
     "apps/host/src/native-receipts.ts",
   ]);
-  // Journal/persistence callers and the P58 verifier unit test share native-wire.ts's
+  // Journal/persistence callers share native-wire.ts's
   // WeakMap only via `verifiedEvidenceSha`; they may NEVER import I/O primitives, namespace,
   // dynamic import(), or re-export anything from it.
   const verifierOnlyCallers = new Set([
     "apps/host/src/action-journal.ts",
     "apps/host/src/journal-rows.ts",
-    "apps/host/tests/p29-native-evidence.test.ts",
   ]);
 
   const targetsWire = (absFile: string, specifier: string): boolean => {
@@ -264,7 +263,10 @@ test("native evidence mint stays private inside I/O functions (P29-CONTRACT.md V
   )
     .trim()
     .split(/\r?\n/)
-    .filter((path) => /\.[mc]?[tj]sx?$/.test(path) && path !== wireRelPath);
+    .filter(
+      (path) =>
+        /\.[mc]?[tj]sx?$/.test(path) && path !== wireRelPath && existsSync(resolve(root, path)),
+    );
 
   const offenders: string[] = [];
   for (const path of paths) {

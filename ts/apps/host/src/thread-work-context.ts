@@ -66,7 +66,7 @@ function rememberDocument(
 }
 
 /** A visited Place links existing Work; closing the tab never deletes that relationship. */
-export function rememberPlace(
+function rememberPlace(
   context: ThreadWorkContext,
   route: string,
   place: Pick<Place, "document" | "work" | "fields">,
@@ -100,7 +100,7 @@ const threadWork = stateKind({
   maxBytes: MAX_SAVED_BYTES,
 });
 
-export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
+function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
   const file = threadWork.in(root);
   const listeners = new Set<() => void>();
   return {

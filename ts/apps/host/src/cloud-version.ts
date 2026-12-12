@@ -52,7 +52,7 @@ export const cloudVersionDownloader =
     });
 
 /** No connected Revit open, cache path or latest-version alias participates in acquisition. */
-export async function downloadCloudVersion(
+async function downloadCloudVersion(
   source: string,
   version: CloudVersion,
   to: string,

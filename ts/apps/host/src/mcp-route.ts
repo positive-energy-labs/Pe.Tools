@@ -30,7 +30,7 @@ const principalKey = (context: InvocationContext) =>
 const error = (status: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message } }, { status });
 
-export function createMcpDoor(
+function createMcpDoor(
   hostBaseUrl: () => string,
   makeServer = createPeaMcpServer,
   telemetry?: ReceiptExporter,

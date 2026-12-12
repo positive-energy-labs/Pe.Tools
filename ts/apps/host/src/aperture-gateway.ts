@@ -88,7 +88,7 @@ async function readTextBounded(
 
 export type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
 
-export async function readGatewayModels(
+async function readGatewayModels(
   gateway: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GatewayReading> {
@@ -150,7 +150,7 @@ const lanes = {
  * instance carries none), and in the engine's own family (a namespaced id has no native driver
  * capabilities to borrow).
  */
-export function laneModels(models: readonly GatewayModel[], family: ApertureFamily): string[] {
+function laneModels(models: readonly GatewayModel[], family: ApertureFamily): string[] {
   const { endpoint, prefix } = lanes[family];
   return [
     ...new Set(
@@ -168,7 +168,7 @@ export function laneModels(models: readonly GatewayModel[], family: ApertureFami
 }
 
 const ownedId = /^aperture-(messages|responses)-[0-9a-f]{10}$/;
-export const apertureInstanceId = (gateway: string, family: ApertureFamily) =>
+const apertureInstanceId = (gateway: string, family: ApertureFamily) =>
   `aperture-${family}-${createHash("sha256").update(gateway).digest("hex").slice(0, 10)}`;
 
 const mcpUrl = (gateway: string) => `${gateway}/v1/mcp`;
@@ -234,7 +234,7 @@ const canonical = (value: unknown): string =>
  * wipes lanes without a person in the loop; explicit saves remove stale lanes. Instances Pe does
  * not own are never named.
  */
-export function planAperture(
+function planAperture(
   gateway: string,
   models: readonly GatewayModel[],
   current: Readonly<Record<string, unknown>>,

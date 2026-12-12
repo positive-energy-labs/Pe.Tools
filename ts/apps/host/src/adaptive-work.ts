@@ -2,7 +2,7 @@
 const MAX_AUXILIARY = 2;
 
 /** Predict a pull queue's tail, including work each existing executor still holds. */
-export function workerBenefit(
+function workerBenefit(
   costs: readonly number[],
   availableIn: readonly number[],
   startupMs: number,

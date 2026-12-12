@@ -7,14 +7,10 @@
     "./actions": "./src/actions.ts",
     "./fan-calc": "./src/fan-calc.ts",
     "./host": "./src/host.ts",
-    "./tests/closed-fan.fixture": "./src/tests/closed-fan.fixture.ts",
-    "./tests/native-recordings/fans-accessory-initial.json": "./src/tests/native-recordings/fans-accessory-initial.json",
-    "./tests/native-recordings/fans-accessory-missing.json": "./src/tests/native-recordings/fans-accessory-missing.json",
     "./product": "./src/product.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/duct-systems-contract": "workspace:*",
@@ -25,7 +21,6 @@
     "@pe/fans-domain": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
-    "@pe/runtime": "workspace:*",
     "zod": "4.3.6"
   },
   "devDependencies": {

@@ -21,8 +21,6 @@ import { attachSdkBridge } from "./sdk-bridge.ts";
 import { SdkBridgeDiscovery } from "./sdk-bridge-discovery.ts";
 import { SDK_OP_BODY_LIMIT } from "./sdk-bridge-transport.ts";
 
-export { RevitProcessAlive } from "@pe/host-internal/dispatch";
-
 /** Provenance grants only the Internal leaves its owner declares in the catalog. */
 export function commandLeafRefusal(
   operationKey: string,

@@ -89,7 +89,7 @@ const STATUS_TIMEOUT_MS = 60_000;
  * envelope-shaped: no envelope exists to relay, and inventing one would put a fake `state` and a
  * fake diagnostic code into a surface whose entire value is that its words are the SDK's.
  */
-export function executeSessionCli<R>(
+function executeSessionCli<R>(
   args: readonly string[],
   runCli: SessionCliRunner<R>,
   timeoutMs: number,

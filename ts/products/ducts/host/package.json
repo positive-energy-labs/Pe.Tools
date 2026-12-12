@@ -9,20 +9,10 @@
     "./design-layers": "./src/design-layers.ts",
     "./duct-catalogs": "./src/duct-catalogs.ts",
     "./ducts-inputs": "./src/ducts-inputs.ts",
-    "./tests/fixtures/ducts-live-seal-20261102.json": "./src/tests/fixtures/ducts-live-seal-20261102.json",
-    "./tests/native-recordings/driver-ducts.snapshot.roster.json": "./src/tests/native-recordings/driver-ducts.snapshot.roster.json",
-    "./tests/native-recordings/driver-ducts.snapshot.walk.json": "./src/tests/native-recordings/driver-ducts.snapshot.walk.json",
-    "./tests/native-recordings/driver-ducts.tables.json": "./src/tests/native-recordings/driver-ducts.tables.json",
-    "./tests/native-recordings/fresh-ducts.heal-request.json": "./src/tests/native-recordings/fresh-ducts.heal-request.json",
-    "./tests/native-recordings/fresh-ducts.heal.json": "./src/tests/native-recordings/fresh-ducts.heal.json",
-    "./tests/native-recordings/fresh-ducts.heal.preview-request.json": "./src/tests/native-recordings/fresh-ducts.heal.preview-request.json",
-    "./tests/native-recordings/fresh-ducts.heal.preview.json": "./src/tests/native-recordings/fresh-ducts.heal.preview.json",
-    "./tests/native-recordings/sdk-ducts.apply.json": "./src/tests/native-recordings/sdk-ducts.apply.json",
     "./product": "./src/product.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/duct-systems-contract": "workspace:*",

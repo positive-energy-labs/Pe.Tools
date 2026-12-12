@@ -130,7 +130,7 @@ type ExportEvent = {
   uuid?: string;
 };
 // Compiled Pe.App command types, never ribbon labels or authored task/Pod ids. C# emits the list.
-export const commandCodes: ReadonlySet<string> = new Set(nativeCommandCodes);
+const commandCodes: ReadonlySet<string> = new Set(nativeCommandCodes);
 const readings = new Set(
   readingRequestSchema.options.flatMap((s) => {
     const shape = "shape" in s ? s.shape : null;
@@ -169,10 +169,7 @@ const exception = (code: string, component: string, handled: boolean) => ({
 });
 
 /** Construct, rather than redact, the only remote event shape. Unknown identity stays local. */
-export function projectReceipt(
-  receipt: Receipt,
-  feedback?: Record<string, unknown>,
-): ExportEvent | null {
+function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): ExportEvent | null {
   const parsed = receiptSchema.safeParse(receipt);
   if (!parsed.success || !parsed.data.stamp) return null;
   const r = parsed.data;
@@ -353,7 +350,7 @@ function stamped(
 }
 
 /** The running turn and harness behind a thread, as the host knows them when a report arrives. */
-export type AgentReportContext = {
+type AgentReportContext = {
   turnId: string | null;
   provider: string | null;
   model: string | null;
@@ -398,7 +395,7 @@ async function bounded<T>(work: Promise<T>, ms = DEADLINE_MS): Promise<T> {
 const wire = new AsyncLocalStorage<AbortSignal>();
 type PostHogFetch = NonNullable<NonNullable<ConstructorParameters<typeof PostHog>[1]>["fetch"]>;
 /** The fetch for a PostHog client that exports receipts: a send's deadline aborts its HTTP request. */
-export const abortableFetch =
+const abortableFetch =
   (base: PostHogFetch = fetch as never): PostHogFetch =>
   (url, init) => {
     const send = wire.getStore();
@@ -412,7 +409,7 @@ type FeedbackDelivery =
   | { feedbackId: string; delivery: "accepted" }
   | { feedbackId: string; delivery: "failed" | "uncertain"; error: string };
 
-export function createReceiptExport(options: {
+function createReceiptExport(options: {
   journal: ActionJournal;
   root: StateDirectory;
   stamps: ProducerStamps;
@@ -770,7 +767,7 @@ declare const __PE_HOST_RECEIPT_BUILD__:
 declare const __PE_WEB_RECEIPT_BUILD__:
   | { version: string; build: string; commit: string }
   | undefined;
-export function admitBuild(
+function admitBuild(
   component: "host" | "web",
   metadata: unknown,
   installId: string | null,
