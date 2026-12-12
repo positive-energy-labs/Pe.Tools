@@ -1,4 +1,8 @@
-import type { ActionJournal } from "./action-journal.ts";
+import { ActionJournal, AuthorityDb, Refused, RequestIdentity } from "@pe/host-core";
+import { receiptSchema } from "@pe/host-contracts/agent";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { and, eq, sql } from "drizzle-orm";
+import { Clock, Effect } from "effect";
 import type { RevitDetailElements } from "@pe/host-contracts/generated";
 import { z } from "zod";
 import {
@@ -11,7 +15,6 @@ import {
   turnElementNamesRequestSchema,
   turnElementNamesSnapshotSchema,
   type TurnElementName,
-  type TurnElementNamesObservation,
   type TurnElementNamesRequest,
   type TurnElementNamesSnapshot,
 } from "@pe/host-contracts/agent";
@@ -19,11 +22,11 @@ import {
 const TURN_ELEMENT_NAMES_OPERATION = "revit.detail.elements";
 
 /** Dispatch this read to the exact evidenced lifetime. Fail closed on closure or replacement. */
-export type TurnElementNamesNativeRead = (
+export type TurnElementNamesNativeRead<E, R> = (
   operation: typeof TURN_ELEMENT_NAMES_OPERATION,
   request: RevitDetailElements.Req.Request,
   target: Readonly<DocumentActTarget>,
-) => Promise<{ value: unknown; target?: { ranOn?: DocumentActTarget | null } }>;
+) => Effect.Effect<{ value: unknown; target?: { ranOn?: DocumentActTarget | null } }, E, R>;
 
 const nativeNamesSchema = z.object({
   queryKind: z.literal("ElementReferences"),
@@ -50,42 +53,14 @@ const targetKey = (target: DocumentActTarget) =>
     target.fence.openId,
     target.fence.keyEpoch,
   ]);
-const snapshotKey = (snapshot: TurnElementNamesSnapshot) =>
-  JSON.stringify([
-    snapshot.thread,
-    snapshot.turnId,
-    snapshot.complete,
-    [...new Set(snapshot.targets.map(targetKey))].sort(),
-  ]);
-
-/** Resolve new IDs within the exact lifetimes evidenced for this turn. */
-async function readTurnElementNames(
-  evidence: TurnElementNamesSnapshot,
-  input: TurnElementNamesRequest,
-  readNative: TurnElementNamesNativeRead,
-  previous?: TurnElementNamesObservation,
-): Promise<TurnElementNamesObservation> {
-  // Parsing copies caller-owned objects before the first await, including the document evidence.
-  const snapshot = turnElementNamesSnapshotSchema.parse(evidence);
-  const request = turnElementNamesRequestSchema.parse(input);
-  if (request.thread !== snapshot.thread || request.turnId !== snapshot.turnId)
-    throw new Error("Element names must use this turn's document evidence");
-  const prior = previous ? turnElementNamesObservationSchema.parse(previous) : undefined;
-  if (prior && snapshotKey(prior.snapshot) !== snapshotKey(snapshot))
-    throw new Error("Element name observations cannot be rebound to another turn or document");
+/** Resolve each ID only within the exact lifetimes evidenced for this turn. */
+const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E, R>(
+  snapshot: TurnElementNamesSnapshot,
+  request: TurnElementNamesRequest,
+  readNative: TurnElementNamesNativeRead<E, R>,
+) {
   const entries = new Map<number, TurnElementName>();
-  for (const entry of prior?.entries ?? []) {
-    if (entries.has(entry.elementId)) throw new Error("Duplicate retained element name");
-    if (
-      entry.state === "resolved" &&
-      !snapshot.targets.some((target) => targetKey(target) === targetKey(entry.target))
-    )
-      throw new Error("Retained element name is outside the turn's targets");
-    entries.set(entry.elementId, entry);
-  }
-  const ids = [...new Set(request.ids)].filter((id) => !entries.has(id));
-  if (entries.size + ids.length > TURN_ELEMENT_NAMES_LIMIT)
-    throw new Error(`A turn can resolve at most ${TURN_ELEMENT_NAMES_LIMIT} unique element ids`);
+  const ids = [...new Set(request.ids)];
   const targets = [
     ...new Map(snapshot.targets.map((target) => [targetKey(target), target])).values(),
   ];
@@ -95,36 +70,36 @@ async function readTurnElementNames(
   if (!snapshot.complete) unresolved("evidence-incomplete");
   else if (!targets.length) unresolved("no-targets");
   else if (ids.length) {
-    const batches = await Promise.all(
-      targets.map(async (target) => {
-        try {
-          const answer = await readNative(
-            TURN_ELEMENT_NAMES_OPERATION,
-            { query: { kind: "ElementReferences", elementIds: [...ids] } },
-            Object.freeze({ key: target.key, fence: target.fence }),
-          );
-          const ranOn = answer.target?.ranOn;
-          if (!ranOn || ranOn.key !== target.key || !sameOpenFence(ranOn.fence, target.fence))
-            throw new Error("Native element read did not confirm the exact document lifetime");
-          const value = nativeNamesSchema.parse(answer.value);
-          if (
-            value.requestedElementCount !== ids.length ||
-            value.resolvedElementCount !== value.entries.length ||
-            value.issues.some((issue) => issue.code !== "ElementContextElementIdNotFound")
-          )
-            throw new Error("Native element read could not establish a complete census");
-          const seen = new Set<number>();
-          for (const entry of value.entries) {
-            if (!ids.includes(entry.elementId) || seen.has(entry.elementId))
-              throw new Error("Native element read returned an unexpected or duplicate id");
-            seen.add(entry.elementId);
-          }
-          return { target, entries: value.entries };
-        } catch (error) {
-          console.warn("ts/apps/host/src/turn-element-names.ts: fallback after failure", error);
-          return null;
-        }
-      }),
+    const batches = yield* Effect.forEach(
+      targets,
+      (target) =>
+        readNative(
+          TURN_ELEMENT_NAMES_OPERATION,
+          { query: { kind: "ElementReferences", elementIds: [...ids] } },
+          Object.freeze({ key: target.key, fence: target.fence }),
+        ).pipe(
+          Effect.map((answer) => {
+            const ranOn = answer.target?.ranOn;
+            if (!ranOn || ranOn.key !== target.key || !sameOpenFence(ranOn.fence, target.fence))
+              return null;
+            const value = nativeNamesSchema.safeParse(answer.value).data;
+            if (
+              !value ||
+              value.requestedElementCount !== ids.length ||
+              value.resolvedElementCount !== value.entries.length ||
+              value.issues.some((issue) => issue.code !== "ElementContextElementIdNotFound")
+            )
+              return null;
+            const seen = new Set<number>();
+            for (const entry of value.entries) {
+              if (!ids.includes(entry.elementId) || seen.has(entry.elementId)) return null;
+              seen.add(entry.elementId);
+            }
+            return { target, entries: value.entries };
+          }),
+          Effect.catch(() => Effect.succeed(null)),
+        ),
+      { concurrency: 8 },
     );
     // A failed document cannot prove absence. Do not turn a partial census into a unique hit.
     if (batches.some((batch) => batch === null)) unresolved("read-unavailable");
@@ -152,37 +127,92 @@ async function readTurnElementNames(
         );
       }
   }
-  return { snapshot, observedAt: new Date().toISOString(), entries: [...entries.values()] };
-}
+  return turnElementNamesObservationSchema.parse({
+    snapshot,
+    observedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+    entries: [...entries.values()],
+  });
+});
 
-/** Only the turn's confirmed native reads and dispatched document actions can name a lifetime. */
-export async function readJournalTurnElementNames(
-  journal: Pick<ActionJournal, "turnReceipts">,
-  request: TurnElementNamesRequest,
-  readNative: TurnElementNamesNativeRead,
-): Promise<TurnElementNamesObservation> {
-  const receipts = await journal.turnReceipts(request.thread, request.turnId);
-  const targets = new Map<string, DocumentActTarget>();
-  for (const { body } of receipts) {
-    const target =
-      body.kind === "document-read"
-        ? body.target
-        : body.kind === "action" &&
-            body.value.target.kind === "document" &&
-            "fence" in body.value.target &&
-            body.value.steps.some((step) => step.kind === "native" && step.state === "succeeded")
-          ? { key: body.value.target.key, fence: body.value.target.fence }
-          : null;
-    if (target) targets.set(targetKey(target), target);
+/** Only this caller's admitted turn and confirmed document actions/reads can name a lifetime. */
+export const readJournalTurnElementNames = Effect.fn("TurnElementNames.read")(function* <E, R>(
+  input: TurnElementNamesRequest,
+  readNative: TurnElementNamesNativeRead<E, R>,
+) {
+  const request = turnElementNamesRequestSchema.parse(input);
+  const identity = yield* RequestIdentity;
+  const { caller } = identity;
+  if (
+    caller.kind !== "human" &&
+    (caller.kind !== "pea" ||
+      caller.run?.thread !== request.thread ||
+      caller.run.turn !== request.turnId)
+  ) {
+    return yield* new Refused({
+      problem: "turn.element-names-forbidden",
+      message: "Only the person or this turn can read its document evidence.",
+      status: 403,
+    });
   }
-  return readTurnElementNames(
-    {
+  const journal = yield* ActionJournal;
+  const db = yield* AuthorityDb;
+  const { command, hostFact } = peDbSchema;
+  const run = `${request.thread}:${request.turnId}`;
+  const { actionIds, reads } = yield* db.read((tx) => ({
+    actionIds: tx
+      .select({ id: command.id })
+      .from(command)
+      .where(eq(command.runRef, run))
+      .orderBy(command.firstSeq)
+      .all(),
+    reads: tx
+      .select({ json: hostFact.payloadJson })
+      .from(hostFact)
+      .where(
+        and(
+          eq(hostFact.kind, "receipt"),
+          eq(hostFact.runRef, run),
+          eq(sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`, "document-read"),
+        ),
+      )
+      .orderBy(hostFact.seq)
+      .all(),
+  }));
+  const targets = new Map<string, DocumentActTarget>();
+  for (const { json } of reads) {
+    const body = receiptSchema.safeParse(JSON.parse(json)).data?.body;
+    if (
+      body?.kind === "document-read" &&
+      body.run.thread === request.thread &&
+      body.run.turn === request.turnId
+    ) {
+      targets.set(targetKey(body.target), body.target);
+    }
+    if (targets.size > 32) break;
+  }
+  for (const { id } of actionIds) {
+    if (targets.size > 32) break;
+    const [action] = yield* journal.read({ id });
+    if (
+      action?.caller?.kind !== "pea" ||
+      action.caller.run?.thread !== request.thread ||
+      action.caller.run.turn !== request.turnId ||
+      action.target.kind !== "document" ||
+      !("fence" in action.target) ||
+      !action.steps.some((step) => step.kind === "native" && step.state === "succeeded")
+    )
+      continue;
+    const target = { key: action.target.key, fence: action.target.fence };
+    targets.set(targetKey(target), target);
+  }
+  return yield* readTurnElementNames(
+    turnElementNamesSnapshotSchema.parse({
       thread: request.thread,
       turnId: request.turnId,
       targets: [...targets.values()].slice(0, 32),
       complete: targets.size <= 32,
-    },
+    }),
     request,
     readNative,
   );
-}
+});

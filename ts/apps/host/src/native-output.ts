@@ -1,20 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { Effect, Layer } from "effect";
-import { HostNativeRead } from "@pe/host-internal/native-read";
+import { Refused, RevitRead, RequestIdentity } from "@pe/host-core";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   captureReceiptSchema,
   documentKeySchema,
   nativeOutputSchema,
+  nativeReadValue,
   type Caller,
 } from "@pe/host-contracts/agent";
 import { type PictureCaptures, PictureStoreFull } from "./captures-route.ts";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { callPolicies } from "../../../packages/host-contracts/src/agent/call-policy.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
-/** One operation-owned asset projection, before native recording and public response delivery. */
+/** One operation-owned asset projection, before public response delivery. */
 export const projectNativeOutput = (
   pictures: PictureCaptures,
   key: string,
@@ -71,7 +70,7 @@ export const projectNativeOutput = (
       });
     },
     catch: (error) =>
-      new InvalidRead({
+      new Refused({
         message: String(error),
         status: error instanceof PictureStoreFull ? 409 : 502,
         problem: "native.asset",
@@ -79,25 +78,26 @@ export const projectNativeOutput = (
   });
 export const nativeOutputLayer = (pictures: PictureCaptures) =>
   Layer.effect(
-    HostNativeRead,
+    RevitRead,
     Effect.gen(function* () {
-      const raw = yield* HostNativeRead;
-      return {
-        resolve: raw.resolve,
-        read: (request) =>
+      const raw = yield* RevitRead;
+      return RevitRead.of({
+        documents: raw.documents,
+        native: (key, args) =>
           Effect.gen(function* () {
+            const answer = yield* raw.native(key, args);
+            if (callPolicies[key]?.capture !== true) return answer;
             const identity = yield* RequestIdentity;
-            const answer = yield* raw.read(request);
             const value = yield* projectNativeOutput(
               pictures,
-              request.key,
-              answer.value,
-              request.input,
-              request.scope,
+              key,
+              answer.body,
+              args.request,
+              args.target.kind === "document" ? { documentKey: args.target.key } : {},
               identity.caller,
             );
-            return { ...answer, value: JSON.parse(JSON.stringify(value)) };
+            return nativeReadValue(key).parse({ ...answer, body: value });
           }),
-      };
+      });
     }),
   );
