@@ -154,25 +154,42 @@ function projectHistoryPoint(snapshot: {
   });
 }
 
-const storedWorkEnvelopeSchema = z.object({
-  version: z.number().int().positive(),
-  revision: z.number().int().nonnegative(),
-  doc: z.unknown(),
-});
+const storedWorkEnvelopeSchema = z
+  .object({
+    version: z.literal(1),
+    schemaVersion: z.number().int().positive().optional(),
+    revision: z.number().int().nonnegative(),
+    doc: z.unknown(),
+  })
+  .strict();
+
+/** Unwrap a `RouteWorkspace` `{ version, schemaVersion?, revision, doc }` envelope stored in `subject.doc_json`. */
+export function unwrapStoredWork(raw: unknown): {
+  readonly revision: number;
+  readonly schemaVersion: number | null;
+  readonly doc: unknown;
+} {
+  const envelope = storedWorkEnvelopeSchema.safeParse(raw);
+  if (envelope.success) {
+    return {
+      revision: envelope.data.revision,
+      schemaVersion: envelope.data.schemaVersion ?? null,
+      doc: envelope.data.doc,
+    };
+  }
+  return { revision: 0, schemaVersion: null, doc: raw };
+}
 
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 function projectHistoryWork(
   work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>,
 ): Array<z.infer<typeof recordedWorkSchema>> {
   return work.map(({ key, doc }) => {
-    // RouteWorkspace persists `{ version, revision, doc }` envelopes in `subject.doc_json`.
-    const envelope = storedWorkEnvelopeSchema.safeParse(doc);
-    const revision = envelope.success ? envelope.data.revision : 0;
-    const payload = envelope.success ? envelope.data.doc : doc;
+    const unwrapped = unwrapStoredWork(doc);
     return recordedWorkSchema.parse({
-      handle: workHandle(key, revision),
-      revision,
-      doc: payload,
+      handle: workHandle(key, unwrapped.revision),
+      revision: unwrapped.revision,
+      doc: unwrapped.doc,
     });
   });
 }

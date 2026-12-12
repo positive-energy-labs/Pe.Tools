@@ -261,8 +261,23 @@ function openWork<TSchema extends z.ZodType>(
         if (!held) return unloaded;
         // History checkpoint Restore writes recorded Work back onto live Work as a forward
         // `"apply"` edit (undoable on the live Timeline, unlike `kind: "restore"` inverse replay).
-        // `hostFetch` always keeps `x-pe-history-point` intact; `x-pe-history-restore` proves
-        // Restore intent so the host verifies `point.document === target` before admitting.
+        // While viewing `?at=`, `held` contains the checkpoint's recorded Work/revision, never live
+        // Work. `hostFetch` always keeps `x-pe-history-point` intact; `x-pe-history-restore` proves
+        // Restore intent so the host verifies document+route match before exposing live revision
+        // on `work.get` and admitting `work.apply`.
+        const restoreHeaders = { headers: { "x-pe-history-restore": pointId } };
+        const liveRes = await client.response("work.get", input, restoreHeaders);
+        if (!liveRes.ok) {
+          const refused = await writeResult(liveRes);
+          return {
+            result: {
+              ok: false,
+              stale: false,
+              error: refused.ok ? `Work read refused (${liveRes.status})` : refusalText(refused),
+            },
+          };
+        }
+        const live = viewSchema.parse(await liveRes.json());
         const response = await client.response(
           "work.apply",
           {
@@ -271,13 +286,19 @@ function openWork<TSchema extends z.ZodType>(
               ...edit,
               kind: "apply",
               patches: [...patches],
-              expectedRevision: held.revision,
+              expectedRevision: live.revision,
               press: crypto.randomUUID(),
             },
           },
-          { headers: { "x-pe-history-restore": pointId } },
+          restoreHeaders,
         );
-        return adopt(held, await writeResult(response));
+        const result = await writeResult(response);
+        if (!result.ok) {
+          const stale = "code" in result && result.code === "stale_revision";
+          return { result: { ok: false, stale, error: refusalText(result) } };
+        }
+        // Keep `held` showing the checkpoint snapshot while still viewing `?at=`.
+        return { result: { ok: true, revision: result.revision } };
       }),
     undo: () => step("undo"),
     redo: () => step("redo"),

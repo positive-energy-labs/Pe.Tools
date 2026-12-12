@@ -707,8 +707,8 @@ export function usePlace<R extends RouteKey>(route: R) {
   const fields = row?.fields;
   const page = useMemo(() => address.pageOf(fields ?? {}), [address, fields]);
   const historicalDocument = at ? (documentKeySchema.safeParse(queryTarget).data ?? null) : null;
-  const document = at ? historicalDocument : (row?.document ?? null);
-  const work = at ? null : (row?.work ?? null);
+  const document = row?.document ?? historicalDocument;
+  const work = row?.work ?? null;
   const target = useMemo<ExecutionTarget | null>(
     () => (document ? { kind: "document", key: document } : null),
     [document],

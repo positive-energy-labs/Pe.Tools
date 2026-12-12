@@ -26,6 +26,7 @@ import {
   shellRefusalText,
   viewOpenFields,
   viewRoute,
+  workHandle,
   type Caller,
   type DocumentKey,
   type JsonValue,
@@ -101,7 +102,7 @@ import {
   resourceSnapshot,
   type ResourceObserver,
 } from "./reads/desktop-reads.ts";
-import { localHistory } from "./reads/history-routes.ts";
+import { localHistory, unwrapStoredWork } from "./reads/history-routes.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
@@ -253,12 +254,7 @@ export type PeOwnerRouteHandler = (
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const HISTORICAL_PE_ROUTES = new Set([
-  ...graphRouteIds,
-  "features.get",
-  "capabilities.list",
-  "work.get",
-]);
+const HISTORICAL_PE_ROUTES = new Set([...graphRouteIds, "features.get", "capabilities.list"]);
 
 /** A Place act's refusal, in words Pea and a person can act on. */
 const placeRefusal = (result: ShellActResult) =>
@@ -1133,34 +1129,72 @@ export const addPeHttpRoutes = (
           const historyPoint = request.headers["x-pe-history-point"];
           if (historyPoint && !HISTORICAL_PE_ROUTES.has(id)) {
             const restorePoint = request.headers["x-pe-history-restore"];
-            if (id === "work.apply" && restorePoint === historyPoint && history) {
-              const identity = Context.get(context, RequestIdentity);
-              yield* localHistory(identity.caller);
-              const query = new URL(request.originalUrl, "http://host").searchParams;
-              const requestedTarget =
-                !query.has("file") && !query.has("open") && !query.has("work")
-                  ? documentKeySchema.safeParse(query.get("target")).data
+            const resolveHistoricalWork = () =>
+              Effect.gen(function* () {
+                if (!history) {
+                  return yield* new InvalidRead({
+                    message: "needs live Revit",
+                    status: 409,
+                    problem: "history.read-only",
+                  });
+                }
+                const identity = Context.get(context, RequestIdentity);
+                yield* localHistory(identity.caller);
+                const query = new URL(request.originalUrl, "http://host").searchParams;
+                const requestedTarget =
+                  !query.has("file") && !query.has("open") && !query.has("work")
+                    ? documentKeySchema.safeParse(query.get("target")).data
+                    : undefined;
+                const requestedRoute = rawParams.route;
+                const snapshot = yield* history.at(historyPoint);
+                // H1: checkpoint document must match the requested document target.
+                if (
+                  !requestedTarget ||
+                  Option.isNone(snapshot) ||
+                  snapshot.value.point.document !== requestedTarget
+                ) {
+                  return yield* new InvalidRead({
+                    message: "History checkpoint does not match the target document",
+                    status: 409,
+                    problem: "history.document-mismatch",
+                  });
+                }
+                // H2: checkpoint must hold a document-bound Work entry for the requested route.
+                const saved = requestedRoute
+                  ? snapshot.value.work.find(
+                      (entry) =>
+                        entry.key.binding === "document" &&
+                        entry.key.route === requestedRoute &&
+                        entry.key.target === snapshot.value.point.document,
+                    )
                   : undefined;
-              const requestedRoute = rawParams.route;
-              const snapshot = yield* history.at(historyPoint);
-              if (
-                !requestedTarget ||
-                !requestedRoute ||
-                Option.isNone(snapshot) ||
-                snapshot.value.point.document !== requestedTarget ||
-                !snapshot.value.work.some(
-                  (entry) =>
-                    entry.key.binding === "document" &&
-                    entry.key.route === requestedRoute &&
-                    entry.key.target === requestedTarget,
-                )
-              ) {
-                return yield* new InvalidRead({
-                  message: "History checkpoint does not match the target document",
-                  status: 409,
-                  problem: "history.document-mismatch",
+                if (!saved) {
+                  return yield* new InvalidRead({
+                    message: "History checkpoint holds no Work for this route",
+                    status: 409,
+                    problem: "history.document-mismatch",
+                  });
+                }
+                return { requestedRoute: requestedRoute!, saved };
+              });
+
+            if (id === "work.get") {
+              const { requestedRoute, saved } = yield* resolveHistoricalWork();
+              // Viewing ?at= serves the checkpoint's recorded Work, NEVER live Work; only explicit
+              // Restore opt-in (`x-pe-history-restore === x-pe-history-point`) reads live revision.
+              if (restorePoint !== historyPoint) {
+                const unwrapped = unwrapStoredWork(saved.doc);
+                return HttpServerResponse.jsonUnsafe({
+                  route: requestedRoute,
+                  doc: unwrapped.doc,
+                  revision: unwrapped.revision,
+                  handle: workHandle(saved.key, unwrapped.revision),
+                  schemaVersion: unwrapped.schemaVersion,
+                  seq: 0,
                 });
               }
+            } else if (id === "work.apply" && restorePoint === historyPoint) {
+              yield* resolveHistoricalWork();
             } else {
               return yield* new InvalidRead({
                 message: "needs live Revit",

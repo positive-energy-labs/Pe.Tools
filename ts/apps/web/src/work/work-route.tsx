@@ -198,7 +198,9 @@ export function WorkRoute<R extends RouteKey, S extends Doc = Doc>(props: {
   const place = usePlace(props.route);
   return (
     <HistoryBoundary address={place.historyAddress}>
-      {(recorded) => <Owner {...props} place={place} recorded={recorded} />}
+      {(recorded) => (
+        <Owner key={recorded?.point.id ?? "live"} {...props} place={place} recorded={recorded} />
+      )}
     </HistoryBoundary>
   );
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,11 +39,57 @@ for (const key of [
 try {
   await mkdir(join(root, "home"), { recursive: true });
   await mkdir(join(root, "firm"), { recursive: true });
+  // Seed a saved `/takeoffs` Place bound to Doc A in `pe.db` (simulating a reopened Place from a
+  // prior Revit session) so Invariant 6 can prove SPA retained-Place isolation under `?at=` (N1).
+  const docAPlaceId = randomUUID();
+  const hostDir = new URL("../../apps/host/", import.meta.url);
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { createJiti } from "jiti";
+import { z } from "zod";
+const jiti = createJiti(process.cwd() + "/package.json");
+const { resolveDesktopHostConfig } = await jiti.import("./src/desktop-config.ts");
+const { writeKvJson } = await jiti.import("./src/pe-db-kv.ts");
+const cfg = resolveDesktopHostConfig();
+writeKvJson(
+  cfg.stateTree(),
+  "shell",
+  "places",
+  {
+    format: 2,
+    places: [
+      {
+        id: process.env.PE_E2E_DOC_A_PLACE_ID,
+        route: "takeoffs",
+        document: "doc:e2e-history-doc-a",
+        work: null,
+        fields: {},
+        at: new Date().toISOString(),
+      },
+    ],
+    lineage: {},
+    lineageThrough: {},
+    saveAs: [],
+  },
+  z.unknown(),
+);`,
+      "--",
+      "--no-revit",
+    ],
+    {
+      cwd: hostDir,
+      env: { ...env, PE_E2E_DOC_A_PLACE_ID: docAPlaceId },
+      stdio: "inherit",
+    },
+  );
   const host = spawn(
     process.execPath,
     ["--import", "jiti/register", "src/dev.ts", "--no-revit", "--no-tray"],
     {
-      cwd: new URL("../../apps/host/", import.meta.url),
+      cwd: hostDir,
       env,
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       windowsHide: true,
@@ -268,6 +315,7 @@ try {
           page,
           exceptions,
           runtimeService,
+          docAPlaceId,
         });
       } finally {
         await page.release();
