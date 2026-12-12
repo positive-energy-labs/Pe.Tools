@@ -28,8 +28,11 @@ function Show-InstalledTray($name) {
     $handle = $process.Handle
     if (!$process.WaitForExit(65000)) { throw 'Installed --show-tray did not exit' }
     Check 'Installed --show-tray exits successfully' ($process.ExitCode -eq 0) $process.ExitCode
+    $windows = @([PeConsoleObserver]::ReadDisplayedWindows('Pe.Tools'))
     $observed = Observe $name
-    Check 'Installed Tray shows its Pe.Tools window' (@($observed.windows | Where-Object { $_.Id -eq $observed.tray[0].Pid -and $_.MainWindowTitle -eq 'Pe.Tools' }).Count -eq 1) $observed.windows
+    $matching = @($windows | Where-Object Pid -eq $observed.tray[0].Pid)
+    if (!$matching.Count) { $matching = @([PeConsoleObserver]::ReadDisplayedWindows('Pe.Tools') | Where-Object Pid -eq $observed.tray[0].Pid) }
+    Check 'Installed Tray shows its Pe.Tools window' ($matching.Count -eq 1) $matching
     return $observed
 }
 function Install($file,$arguments,$name) {
