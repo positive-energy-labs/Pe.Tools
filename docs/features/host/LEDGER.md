@@ -6,6 +6,32 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-12, `portable-host-core-20261212` ([ADR 0072](../../adr/0072-portable-effect-host-core.md)) closed at final proven code SHA `65e11201c7945b90a74fe6b22e8ae40f8e4f3a2b`. Zero-Node portable `@pe/host-core` now sits behind 5 narrow Effect v4 ports (`AuthorityDb`/`CacheDb`, `BlobStore`, `ContentStore`, `RevitTransport`, `PrincipalVerifier`/`Credentials`) plus Effect built-ins (`Clock`/`Tracer`) and the `HostContributions` desktop extension seam, keeping 100% of MEP products, `@pe/browser`, Revit web scrapers, Timeline/History `?at=`, and `@pe/ui`. The effort map was deleted at close; git history keeps it (`git log -- docs/features/host/MAP.md`).
+- 2026-12-12, all 4 portability gates run in `pnpm --dir ts verify`: Gate 1 zero-Node `tsc` over core; Gate 2 12/12 Rolldown `platform: neutral` `workerd` bundles (core, its subpaths, and all 5 product host packages including Families); Gate 3 a two-instance concurrent in-process harness on `InMemoryTestLayer` with poisoned loopback `fetch`; Gate 4 Drizzle-only access, the zero-OS-paths `home_write` `CHECK`, and a DO-SQLite typecheck. Guards `test-doubles.guard.test.ts` (zero mocked unit tests), `work-rows-owner.guard.test.ts`, and `native-via.guard.test.ts` hold the seams below.
+- 2026-12-12, pinned p3 runtime `t3-runtime-5f09155ea1` (SHA-256 `13e39630489b1672b824ef24dde5b299963052aefda09fea4f329fd563e865f2`) with durable per-turn `PersonRole` propagation (`p3:5f09155ea1`/`6ec51ba288`).
+- 2026-12-12, Work storage has one owner, `work-rows.ts` (monotonic per-key revisions with tombstones, atomic journal retirement, Pea caller attribution kept); `RevitRead.native` and the `One Find` Commands lane require a compile-time `NativeVia<K>` read from the `capabilities` resource (D-015).
+- 2026-12-12, production LOC census (`node ts/scripts/prod-loc-census.ts fc18defb3 65e11201c`) closed at `185,579 → 183,585`, net `−1,994`. The kickoff census showed the original −40K target double-counted several clusters; keeping every data-integrity invariant and zero-mock witness took priority over line-cutting:
+
+  | package | `fc18defb3` | `65e11201c` | delta |
+  |---|---|---|---|
+  | `apps/host/src` | 51,566 | 43,255 | −8,311 |
+  | `packages/host-core/src` | 0 | 9,191 | +9,191 |
+  | `packages/host-internal/src` | 10,162 | 5,613 | −4,549 |
+  | `packages/mcps/src` | 9,521 | 5,700 | −3,821 |
+  | `packages/runtime/src` | 3,542 | 3,133 | −409 |
+  | `packages/host-contracts/src` | 25,503 | 24,640 | −863 |
+  | `packages/product-catalog/src` | 0 | 3,867 | +3,867 |
+  | `packages/ui/src` | 4,654 | 4,712 | +58 |
+  | `apps/web/src` | 33,460 | 33,676 | +216 |
+  | `packages/browser/src` | 5,324 | 5,319 | −5 |
+  | `products` | 41,847 | 44,479 | +2,632 |
+  | total | 185,579 | 183,585 | −1,994 |
+
+- 2026-12-12, PROVEN at `65e11201c`:
+  - Full Linux `verify`: 199 guards, 12 neutral bundles, `host-core` 128/128, `host-internal` 40/40, `host` 112/112, SDK wire, 7/7 real Chromium, Revit 2024 compile, real SQLite crash loop `false_answers=0`.
+  - `J1-linux-chromium-smoke`.
+  - `J2-windows-revit-live` on Revit 2026 `SnowdonHVAC.rvt`, 6/6 scenarios: a live Pea MCP write; live Stop aborting a 15 s script in 2.7 s; Fans stage → `sheet.plan` → `sheet.apply` → readback → Work retire; explicit session targeting; History `?at=` plus compare-now; `One Find` listing 471 live Revit ribbon commands with 0 internal-op notices. `P-034` (duct catalog) and `P-035` (SysWOW64 RHVAC) also passed.
+  - `J3-windows-sandbox-msi` from Blacksmith CI run `49025063976`, `Pe.Tools-0.7.42.msi` (`3A6EDA24...24EF8FA4`). Pass A fresh install 7,110/7,110. Pass B `0.7.41 → 0.7.42` MajorUpgrade 15,586/15,586: `0.7.41` had no `pe.db`, and `0.7.42` booted cleanly over untouched `0.7.41` state with zero `SQLITE_SCHEMA_MISMATCH`, 0 consoles, 0 local `/_t3/pair`, and 0/12 stragglers. `InstalledClosure` 7,078/7,078; `CompareSdkClosure` 343/343.
 - 2026-12-11, owner ([ADR 0071](../../adr/0071-stateless-reads-real-scope-work-and-active-work-route.md)): `/settings` moves onto unified file-scoped Work (`WorkScope.file`) with `expectedSha256` file-SHA drift check on Apply and Timeline undo, superseding the 2026-12-09 ADR 0068 direct-settings ruling below.
 - 2026-12-09, History (`?at=`) ships dormant at `558a61ad6` (`wb-history-dormant`): capture is off by default, existing History opens read-only, and the rail says capture is off. Supersedes the off-path re-enable below until the capture redesign (Owed) holds. Two holds (HOLD #4, H1-cold) were patches on a writer whose byte and WAL invariant has three owners.
 - 2026-12-09, History (`?at=`) capture hardened with bounded off-thread WAL checkpointing, torn-blob healing, and atomic cap truncation (`wb-history-h1`, `BACKLOG H1`/`P43`/`P44`/`driver-history-truncation-integrity`; `sqlite/service.ts`, `cas/store.ts`, `native-recording.ts`, `history-bench.ts`): `openRecordingWriter` keeps `PRAGMA wal_autocheckpoint = 0` off live commits, sets `PRAGMA journal_size_limit = 2 MiB`, and schedules `PRAGMA wal_checkpoint(PASSIVE)` on a lazy off-thread `node:worker_threads` worker (`createAsyncWalCheckpointer`) every 64 write transactions, at a 4 MiB WAL high-water mark, or after 250 ms idle (stated upper bound: ≤ 16 MiB WAL throughout sustained 10k-taking runs; actual peak 3.68–4.32 MiB vs 114.3–424.6 MiB before, and `close()` dropped from 70.1–151.4 ms to 2.4–25.6 ms). `CasStore.putBytes` / `putBytesAsync` now verify size and SHA-256 on dedup (healing 0-byte/truncated/corrupt blobs atomically on recapture) and `native-recording.ts` verifies observation blobs once per writer session so recapture heals pre-crash torn blobs. `persistJobBatch` and `insertTakingTx` enforce atomic byte/taking-count caps so capture stops `full` before committing any ready taking without its observation + blob (`2,988` kept with `2,988/2,988` readback intact; preserved failing bundle at `41aabfb24` refuses bad cursor `2988` cleanly as `recording.tamper`). Real child-process SIGKILL loop (`history-wal-crash.test.ts`): 10 kills, 2,135 entries checked, 0 corrupt served. Measured on Linux ext4 (Node 26.14) with `node scripts/history-bench.ts --takings 10000 --stream <s> [--max-bytes 4294967296]`:
@@ -332,6 +358,10 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 
 ## Tried & rejected
 
+- 2026-12-12, two owners for Work storage (the `RouteWorkspace` envelope beside `host-core/work-rows.ts`): staging Work made `fans.roster` return HTTP 500 (`D-013`), and retirement threw a `TypeError` after landed Revit writes (`P-111`). Replaced by `work-rows.ts` as sole owner, held by `work-rows-owner.guard.test.ts`.
+- 2026-12-12, `stepRunner.local` beside `stepRunner.native` in `ActionJournal` (`P-104`): it broke `plugin.test.ts` and left crash recovery stranded. Deleted, so every journal step stays `op_attempt.kind = "native"`.
+- 2026-12-12, re-reading the Revit session roster after dispatch to stamp `RevitRead.native` freshness (`P-109`): a concurrent `DocumentChanged` could label revision-N data as revision N+1. Replaced by reading `documentFreshnessVersion(resolved.doc)` before dispatch.
+- 2026-12-12, carrying the one-time pre-cutover `pe.db`/`cache.db` upgrade chains and `.epoch` porting (`O-001`, owner ruling): deleted for single-baseline greenfield schemas. `pe.db` fails fast on a `_pe_schema` SHA-256 fingerprint mismatch; `cache.db` recreates itself.
 - 2026-12-09, patching the History capture writer in place (`wb-history-h1`): the pre-write loop, the transaction guard and the `full` marker each own part of the cap invariant, and two holds found new gaps. Redesign owed; capture ships dormant.
 - 2026-12-09, P46 reconcile of Aperture provider instances on every Settings write path with a dedicated firm watcher and a signature cache (branch `crusade/foundation-closeout-20261209-p46`, `4f8c1b134`, unmerged): the second hold found five defects, including an ordinary-Settings watch regression and a firm read error treated as "cleared". Generic Undo refuses the managed gateway setting instead.
 - 2026-12-09, healing shared CAS by check-then-replace (`18cda109c`): a shared directory cannot make that atomic without a lock, and process-local pending-sync maps break durable put across processes. Replaced by the immutable-blob v3 redraw (Owed); `f188424d6` ships.
@@ -356,6 +386,12 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 
 ## Owed
 
+- `P-095` — Replace the `pe.db` exact `_pe_schema` fingerprint refusal with real forward migrations before external users exist.
+- `P-060` — Decide whether an idle delegated-completion wake run in `p3` inherits `delegatedCompletion.parentRunId`, capped by its children's roles, instead of failing closed to `client`.
+- `P-086` — Reconcile the dev `-no-revit` `pe.db` state-folder split, and guard the late `pe-db-kv` `resolveDb` fallback after `closeSharedPeDb`.
+- `P-100` / `P-101` — History Restore: make it undoable from the live Timeline, and keep nested-key staleness.
+- `P-117` / `P-118` — Work/Find polish: handle a `retireWork` throw on the reconcile subscription; take a `Writer` token on `move`/`settleMove`; brand `NativeVia` as a non-empty `${string}:${string}`; include `via` in the `revit-read` intent-hash witness.
+- `D-014` — Retire or update the stale `GET /pe/providers` check in `tools/crossing-kit.ps1` (stale since `15471823c`).
 - `FFP-1` — Delete the unused `requestId?` on `readBridge` in `bridge.ts:56`.
 - `FFP-2` — Settle any unrecognized `refused` frame for the matching request ID and add a loop deadline in `followSdkOp`.
 - `J-E1-APS` — Verify interactive Autodesk OAuth browser sign-in through `Pe.Aps` and `Pe.Host.Tray` with a human login.

@@ -45,7 +45,7 @@ A local Windows `Pe.Host` is already isomorphic to a single-instance Cloudflare 
 
 ## Consequences
 
-- Targets **−38K to −41K net prod LOC** while preserving 100% of MEP products, `@pe/browser`, Revit web scrapers, Timeline/History (`?at=`), and `@pe/ui` tactile components (tracked in [docs/features/host/MAP.md](../features/host/MAP.md)).
+- Targets **−38K to −41K net prod LOC** while preserving 100% of MEP products, `@pe/browser`, Revit web scrapers, Timeline/History (`?at=`), and `@pe/ui` tactile components (tracked in [docs/features/host/LEDGER.md](../features/host/LEDGER.md)).
 - A future cloud backend (`ProjectDO` + `FirmDO` + R2 + Remote Revit Relay + Credential Proxy, deployed with Alchemy IaC) lands as ~2K–3.5K LOC of bottom-layer adapters with zero `@pe/host-core` rewrites, and cuts host/MCP wiring for Products #6–#50 by ~70%.
 - Intentionally breaks compile across deleted `hostPeDb()`, `hostState()`, `builtin-inputs.ts`, `reads/evaluator.ts`, `action-dispatch.ts`, and loopback `packages/mcps` fetchers so no dual paths survive.
 
