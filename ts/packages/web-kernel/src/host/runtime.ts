@@ -104,7 +104,9 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
     const search = browserAddress().searchParams;
     const point = search.get("at");
     if (point) {
-      headers.set("x-pe-history-point", headers.get("x-pe-history-point") ?? point);
+      const explicit = headers.get("x-pe-history-point");
+      if (explicit === "") headers.delete("x-pe-history-point");
+      else headers.set("x-pe-history-point", explicit ?? point);
       if (search.get("compare") === "now") headers.set("x-pe-history-compare", "now");
     }
   }

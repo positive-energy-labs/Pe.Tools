@@ -256,16 +256,21 @@ function openWork<TSchema extends z.ZodType>(
     restore: (patches: readonly RouteStatePatch[], edit: Omit<WorkEdit, "kind"> = {}) =>
       write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
-        const response = await client.response("work.apply", {
-          ...input,
-          body: {
-            ...edit,
-            kind: "restore",
-            patches: [...patches],
-            expectedRevision: held.revision,
-            press: crypto.randomUUID(),
+        const response = await client.response(
+          "work.apply",
+          {
+            ...input,
+            body: {
+              ...edit,
+              kind: "apply",
+              patches: [...patches],
+              expectedRevision: held.revision,
+              press: crypto.randomUUID(),
+            },
           },
-        });
+          // Explicit Restore writes recorded Work back onto live Work while viewing ?at=.
+          { headers: { "x-pe-history-point": "" } },
+        );
         return adopt(held, await writeResult(response));
       }),
     undo: () => step("undo"),

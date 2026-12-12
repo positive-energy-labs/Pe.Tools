@@ -251,7 +251,12 @@ export type PeOwnerRouteHandler = (
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const HISTORICAL_PE_ROUTES = new Set([...graphRouteIds, "features.get", "capabilities.list"]);
+const HISTORICAL_PE_ROUTES = new Set([
+  ...graphRouteIds,
+  "features.get",
+  "capabilities.list",
+  "work.get",
+]);
 
 /** A Place act's refusal, in words Pea and a person can act on. */
 const placeRefusal = (result: ShellActResult) =>

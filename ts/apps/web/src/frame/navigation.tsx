@@ -12,6 +12,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import {
   applyPlaceIntent,
+  documentKeySchema,
   focusSelectionSchema,
   jsonValue,
   openerOf,
@@ -320,6 +321,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const search = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
   const fixture = fixtureName(Object.fromEntries(search));
   const placeParam = search.get("place");
+  const historyPoint = search.get("at");
 
   const frame = cut?.Places;
   const stream = useMemo(
@@ -447,7 +449,14 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const followed = useRef<string | undefined>(undefined);
   const reading = fixture === null && stream === null;
   useEffect(() => {
-    if (!route || !hasPlace(route) || shown || reading || followed.current === location.entry)
+    if (
+      !route ||
+      !hasPlace(route) ||
+      shown ||
+      reading ||
+      historyPoint !== null ||
+      followed.current === location.entry
+    )
       return;
     followed.current = location.entry;
     if (placeParam !== null && lastShown.current?.id === placeParam) {
@@ -463,6 +472,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     route,
     shown,
     reading,
+    historyPoint,
     location,
     manifestEntry,
     search,
@@ -678,10 +688,12 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
 export function usePlace<R extends RouteKey>(route: R) {
   const nav = useShellNavigation();
   const router = useRouter();
-  const keys = useRouterState({
+  const { fixture, compare, at, queryTarget } = useRouterState({
     select: ({ location: { search } }) => ({
       fixture: fixtureName(search),
       compare: search.compare === "now",
+      at: typeof search.at === "string" ? search.at : null,
+      queryTarget: typeof search.target === "string" ? search.target : null,
     }),
   });
   // A retained route keeps the Place it last showed while another route is on top.
@@ -692,7 +704,8 @@ export function usePlace<R extends RouteKey>(route: R) {
   const path = address.path;
   const fields = row?.fields;
   const page = useMemo(() => address.pageOf(fields ?? {}), [address, fields]);
-  const document = row?.document ?? null;
+  const historicalDocument = at ? (documentKeySchema.safeParse(queryTarget).data ?? null) : null;
+  const document = row?.document ?? historicalDocument;
   const work = row?.work ?? null;
   const target = useMemo<ExecutionTarget | null>(
     () => (document ? { kind: "document", key: document } : null),
@@ -740,7 +753,8 @@ export function usePlace<R extends RouteKey>(route: R) {
     [send],
   );
   return {
-    ...keys,
+    fixture,
+    compare,
     page,
     patch,
     selected,

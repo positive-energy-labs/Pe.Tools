@@ -154,17 +154,27 @@ function projectHistoryPoint(snapshot: {
   });
 }
 
+const storedWorkEnvelopeSchema = z.object({
+  version: z.number().int().positive(),
+  revision: z.number().int().nonnegative(),
+  doc: z.unknown(),
+});
+
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 function projectHistoryWork(
   work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>,
 ): Array<z.infer<typeof recordedWorkSchema>> {
-  return work.map(({ key, doc }) =>
-    recordedWorkSchema.parse({
-      handle: workHandle(key, 0),
-      revision: 0,
-      doc,
-    }),
-  );
+  return work.map(({ key, doc }) => {
+    // RouteWorkspace persists `{ version, revision, doc }` envelopes in `subject.doc_json`.
+    const envelope = storedWorkEnvelopeSchema.safeParse(doc);
+    const revision = envelope.success ? envelope.data.revision : 0;
+    const payload = envelope.success ? envelope.data.doc : doc;
+    return recordedWorkSchema.parse({
+      handle: workHandle(key, revision),
+      revision,
+      doc: payload,
+    });
+  });
 }
 
 const requireLocalAccess = Effect.flatMap(RequestIdentity, (identity) =>

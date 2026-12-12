@@ -161,6 +161,28 @@ export function picturePose(
   };
 }
 
+const OBSERVED_WORK_KEYS = new Set([
+  "basis",
+  "reading",
+  "snapshot",
+  "takenAt",
+  "readback",
+  "consent",
+]);
+
+/** Strip host-stamped cell fields (`edit.by`/`at`/`base`, `invalid`) before re-applying recorded Work. */
+function stripWorkStamps(value: unknown, parentKey?: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => stripWorkStamps(item));
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "invalid") continue;
+    if (parentKey === "edit" && (key === "by" || key === "at" || key === "base")) continue;
+    out[key] = stripWorkStamps(child, key);
+  }
+  return out;
+}
+
 const noWork = z.record(z.string(), z.unknown());
 
 /**
@@ -281,7 +303,8 @@ function Owner<R extends RouteKey, S extends Doc>({
     const parsed = saved && tool?.schema.safeParse(saved.doc);
     if (!parsed?.success) return;
     const patches = Object.entries(parsed.data).flatMap(([key, value]): RouteStatePatch[] => {
-      const json = z.json().safeParse(value);
+      if (OBSERVED_WORK_KEYS.has(key)) return [];
+      const json = z.json().safeParse(stripWorkStamps(value, key));
       return json.success ? [{ path: [key], value: json.data satisfies JsonValue }] : [];
     });
     const outcome = await work.restore(patches, { label: tool?.restoreLabel });
