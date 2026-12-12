@@ -1,6 +1,7 @@
 import {
   FEED_PATH,
   feedDep,
+  parseWorkKey,
   type FeedDep,
   type FeedEvent,
   type FeedFact,
@@ -108,7 +109,7 @@ export function notifyCaptureChanged(event: CaptureChanged): void {
 export function publishFeedSources(
   facts: HostFacts,
   sources: {
-    readonly workspace: Pick<RouteWorkspace, "subscribeUncaptured">;
+    readonly workspace: Pick<RouteWorkspace, "subscribeUncaptured" | "changed">;
     readonly marks: Pick<DocumentMarks, "subscribe">;
   },
 ): () => void {
@@ -132,6 +133,14 @@ export function publishFeedSources(
   captureListeners.add(onCapture);
   const releases = [
     sources.workspace.subscribeUncaptured(() => facts.publish()),
+    // Every core Work commit (the journal's retirement included) reaches the door's readers.
+    facts.subscribe(({ event }) => {
+      const key = event.kind === "work" ? parseWorkKey(event.key) : null;
+      if (key && event.kind === "work")
+        void sources.workspace
+          .changed(key, event.revision)
+          .catch((error) => console.error("Work announcement failed", error));
+    }),
     sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
     () => {
       captureListeners.delete(onCapture);

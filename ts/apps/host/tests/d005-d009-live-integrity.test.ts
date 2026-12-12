@@ -74,6 +74,7 @@ import { openPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
+import { SaveAsOccupied } from "@pe/runtime";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -86,6 +87,13 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { T3McpSession } from "../src/local/plugin-types.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
+
+/** A local person's admitted identity, as the door mints it per request. */
+const localWriter = () => ({
+  requestId: randomUUID(),
+  caller: { kind: "human" as const, via: "local" as const },
+  readOnly: false,
+});
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-w5-live-integrity");
 const DOC_FENCE = { incarnationId: "inc-w5-live", openId: "open-w5-1", keyEpoch: 1 };
@@ -1004,7 +1012,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       nativeReadsSeen.length = 0;
       const ws = host.readRuntime.workspace!;
       const workKey = bindWork("fans", DOC_KEY);
-      const started = await ws.start(workKey, {}, { kind: "human", via: "local" }, randomUUID());
+      const started = await ws.start(workKey, {}, localWriter(), randomUUID());
       expect(started.ok).toBe(true);
       const viewed = await ws.viewUncaptured(workKey, "fans");
       expect(viewed).not.toBeNull();
@@ -1450,31 +1458,22 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const ws = host.readRuntime.workspace!;
       const fansWorkKey = bindWork("fans", DOC_KEY);
       const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
-      expect(
-        (await ws.start(fansWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
-      ).toBe(true);
-      expect(
-        (await ws.start(ductsWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
-      ).toBe(true);
+      expect((await ws.start(fansWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
+      expect((await ws.start(ductsWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
       const ductsInitial = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
       expect(ductsInitial).not.toBeNull();
-      const stagedRule = await ws.write(
-        ductsWorkKey,
-        "duct-systems",
-        { kind: "human", via: "local" },
-        {
-          kind: "apply",
-          expectedRevision: ductsInitial!.revision,
-          press: "press-d011-plan",
-          label: "Stage round elbow rule table for D-011 witness",
-          patches: [
-            {
-              path: ["rules", "elbow-round-smooth", "edit"],
-              value: { value: { table: "CD3-21" } },
-            },
-          ],
-        },
-      );
+      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", localWriter(), {
+        kind: "apply",
+        expectedRevision: ductsInitial!.revision,
+        press: "press-d011-plan",
+        label: "Stage round elbow rule table for D-011 witness",
+        patches: [
+          {
+            path: ["rules", "elbow-round-smooth", "edit"],
+            value: { value: { table: "CD3-21" } },
+          },
+        ],
+      });
       expect(stagedRule.ok).toBe(true);
       const ductsViewed = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
       expect(ductsViewed).not.toBeNull();
@@ -1613,31 +1612,22 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const ws = host.readRuntime.workspace!;
       const fansWorkKey = bindWork("fans", DOC_KEY);
       const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
-      expect(
-        (await ws.start(fansWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
-      ).toBe(true);
-      expect(
-        (await ws.start(ductsWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
-      ).toBe(true);
+      expect((await ws.start(fansWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
+      expect((await ws.start(ductsWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
       const ductsInitial = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
       expect(ductsInitial).not.toBeNull();
-      const stagedRule = await ws.write(
-        ductsWorkKey,
-        "duct-systems",
-        { kind: "human", via: "local" },
-        {
-          kind: "apply",
-          expectedRevision: ductsInitial!.revision,
-          press: "press-d012-apply",
-          label: "Stage round elbow rule table for D-012 witness",
-          patches: [
-            {
-              path: ["rules", "elbow-round-smooth", "edit"],
-              value: { value: { table: "CD3-21" } },
-            },
-          ],
-        },
-      );
+      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", localWriter(), {
+        kind: "apply",
+        expectedRevision: ductsInitial!.revision,
+        press: "press-d012-apply",
+        label: "Stage round elbow rule table for D-012 witness",
+        patches: [
+          {
+            path: ["rules", "elbow-round-smooth", "edit"],
+            value: { value: { table: "CD3-21" } },
+          },
+        ],
+      });
       expect(stagedRule.ok).toBe(true);
       const ductsViewed = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
       expect(ductsViewed).not.toBeNull();
@@ -1785,8 +1775,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const initialFans = JSON.parse(getFans0.text) as { revision: number };
 
       // 2. Stage real Work via `POST /pe/route-state/duct-systems/apply?target=<DOC_KEY>` and
-      //    `POST /pe/route-state/fans/apply?target=<DOC_KEY>`
-      //    (writes real RouteWorkspace `{ version: 1, schemaVersion, revision, doc }` envelopes into pe.db).
+      //    `POST /pe/route-state/fans/apply?target=<DOC_KEY>` (writes the bare docs into pe.db).
       const applyDuctsRes = await rawHttp(
         `${host.baseUrl}/pe/route-state/duct-systems/apply?target=${encodeURIComponent(DOC_KEY)}`,
         {
@@ -1841,7 +1830,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(stagedFans.ok).toBe(true);
       expect(stagedFans.revision).toBe(initialFans.revision + 1);
 
-      // Prove pe.db actually stores the RouteWorkspace envelope (`version`, `schemaVersion`, `revision`, `doc`).
+      // Prove pe.db stores the bare route doc, with the route's schema stamp in its own column.
       const inspectDb = new DatabaseSync(host.dbPath, { readOnly: true });
       try {
         for (const [kind, expectedRev] of [
@@ -1849,15 +1838,16 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           ["fans", stagedFans.revision],
         ] as const) {
           const row = inspectDb
-            .prepare("SELECT revision, doc_json FROM subject WHERE kind = ?")
-            .get(kind) as { revision: number; doc_json: string } | undefined;
+            .prepare("SELECT revision, schema_version, doc_json FROM subject WHERE kind = ?")
+            .get(kind) as
+            | { revision: number; schema_version: number; doc_json: string }
+            | undefined;
           expect(row).toBeDefined();
           expect(row!.revision).toBe(expectedRev);
-          const rawEnvelope = JSON.parse(row!.doc_json) as Record<string, unknown>;
-          expect(rawEnvelope.version).toBe(1);
-          expect(rawEnvelope.revision).toBe(expectedRev);
-          expect(typeof rawEnvelope.schemaVersion).toBe("number");
-          expect(rawEnvelope.doc).toBeDefined();
+          expect(row!.schema_version).toBeGreaterThanOrEqual(1);
+          const stored = JSON.parse(row!.doc_json) as Record<string, unknown>;
+          for (const envelopeKey of ["version", "schemaVersion", "revision", "doc"])
+            expect(stored).not.toHaveProperty(envelopeKey);
         }
       } finally {
         inspectDb.close();
@@ -1899,6 +1889,391 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(seenRosterLabelParams).toContain("PE_Equipment_Mark");
     } finally {
       retireContext(humanContext);
+      await host.close();
+    }
+  });
+  test("W5 Work unification: sheet.apply retires consumed duct-systems cells in its settle transaction, keeps a later edit, stamps the receipt, and rolls back whole", async () => {
+    const ductsSnapshot = {
+      ...structuredClone(ductSliceSnapshot),
+      nodes: ductSliceSnapshot.nodes.map((node) =>
+        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+      ),
+    };
+    // `ducts.apply` waits on this gate when one is set, so a write can land mid-run.
+    let applyGate: Promise<void> | null = null;
+    let applyReached = () => {};
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster")
+          return jsonReply({ requestId, key: opKey, verdict: "ok", result: ductsSnapshot });
+        if (opKey === "ducts.tables")
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
+          });
+        if (opKey === "ducts.apply.plan")
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            ranOn: body.target,
+            result: {
+              previewOnly: true,
+              writes: [{ kind: "store", id: 0, outcome: "planned" }],
+              counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
+              storeRevision: 1,
+            },
+          });
+        if (opKey === "ducts.apply") {
+          const reply = jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            ranOn: body.target,
+            touched: { kind: "wrote", created: [], modified: [0], deleted: [] },
+            result: {
+              previewOnly: false,
+              writes: [{ kind: "store", id: 0, outcome: "written" }],
+              counts: { planned: 0, written: 1, refused: 0, unchanged: 0 },
+              storeRevision: 2,
+            },
+          });
+          applyReached();
+          const gate = applyGate;
+          return gate ? Effect.promise(() => gate.then(() => reply)) : reply;
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const human = { kind: "human", via: "local" } as const;
+    const peaRun = { thread: "thr-w5-unify", turn: "turn-w5-unify-1" };
+    const pea = {
+      kind: "pea",
+      context: `t3:${peaRun.thread}:${peaRun.turn}`,
+      thread: peaRun.thread,
+      run: peaRun,
+    } as const;
+    // The host holds one live context credential at a time: each request mints its caller's own.
+    const send = async (
+      caller: typeof human | typeof pea,
+      url: string,
+      init: { method: string; body?: string },
+    ) => {
+      const token = mintContext(caller);
+      try {
+        return await rawHttp(url, {
+          ...init,
+          headers: {
+            "content-type": "application/json",
+            [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+            [HOST_CONTEXT_HEADER]: reveal(token),
+          },
+        });
+      } finally {
+        retireContext(token);
+      }
+    };
+    const ductsKey = bindWork("duct-systems", DOC_KEY);
+    const ductsUrl = `${host.baseUrl}/pe/route-state/duct-systems?target=${encodeURIComponent(DOC_KEY)}`;
+    const applyUrl = `${host.baseUrl}/pe/route-state/duct-systems/apply?target=${encodeURIComponent(DOC_KEY)}`;
+    const A = ["rules", "elbow-round-smooth", "edit"];
+    const B = ["rules", "elbow-rect-smooth", "edit"];
+    const current = async () => {
+      const res = await send(human, ductsUrl, { method: "GET" });
+      expect(res.status).toBe(200);
+      return JSON.parse(res.text) as {
+        revision: number;
+        doc: { rules?: Record<string, { edit?: { value?: unknown } | null } | undefined> };
+      };
+    };
+    const stage = async (
+      caller: typeof human | typeof pea,
+      press: string,
+      patches: ReadonlyArray<{ path: string[]; value: unknown }>,
+    ) => {
+      const expectedRevision = (await current()).revision;
+      const res = await send(caller, applyUrl, {
+        method: "POST",
+        body: JSON.stringify({
+          expectedRevision,
+          press,
+          label: press,
+          patches,
+        }),
+      });
+      expect(res.status, res.text).toBe(200);
+      const written = JSON.parse(res.text) as { ok: boolean; revision: number };
+      expect(written.ok, res.text).toBe(true);
+      return written.revision;
+    };
+    const sheetAction = async (key: "sheet.plan" | "sheet.apply", revision: number) => {
+      const id = randomUUID();
+      const res = await send(human, `${host.baseUrl}/actions`, {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          key,
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: { work: { key: ductsKey, revision } },
+        }),
+      });
+      expect(res.status, `${key}: ${res.text}`).toBe(202);
+      return id;
+    };
+    const db = new DatabaseSync(host.dbPath);
+    const edits = () =>
+      (
+        db
+          .prepare(
+            `SELECT e.revision, e.record_json FROM work_edit e JOIN subject s ON s.id = e.subject_id
+             WHERE s.kind = 'duct-systems' ORDER BY e.ord`,
+          )
+          .all() as { revision: number; record_json: string }[]
+      ).map((row) => ({
+        revision: row.revision,
+        record: JSON.parse(row.record_json) as {
+          kind: string;
+          actor: { kind: string; thread?: string };
+          press?: string;
+          receipt?: string;
+          consumedBy?: string;
+          changes: { path: string[] }[];
+        },
+      }));
+    const workDigest = () =>
+      JSON.stringify([
+        db.prepare("SELECT revision, doc_json FROM subject WHERE kind = 'duct-systems'").all(),
+        edits(),
+      ]);
+    const storedReceipt = (id: string) => {
+      const row = db.prepare("SELECT revision, receipt_json FROM command WHERE id = ?").get(id) as
+        | { revision: number; receipt_json: string }
+        | undefined;
+      return (
+        row && {
+          revision: row.revision,
+          receipt: JSON.parse(row.receipt_json) as {
+            state: string;
+            retirements: unknown;
+            steps: { key: string; state: string }[];
+          },
+        }
+      );
+    };
+    try {
+      await settle(host.runs.open(peaRun, [], false));
+      const ws = host.readRuntime.workspace!;
+      expect((await ws.start(bindWork("fans", DOC_KEY), {}, localWriter(), randomUUID())).ok).toBe(
+        true,
+      );
+      expect((await ws.start(ductsKey, {}, localWriter(), randomUUID())).ok).toBe(true);
+
+      // 1. The person stages two rule tables in one edit, and the Sheet plans them.
+      const staged = await stage(human, "press-w5-stage", [
+        { path: A, value: { value: { table: "CD3-21" } } },
+        { path: B, value: { value: { table: "CD3-9" } } },
+      ]);
+      const planId = await sheetAction("sheet.plan", staged);
+      expect((await settle(host.journal.wait(planId))).state).toBe("succeeded");
+
+      // 2. sheet.apply binds at `staged`; while Revit holds the write, Pea edits B past `consumedAt`.
+      let release = () => {};
+      applyGate = new Promise<void>((resolve) => (release = resolve));
+      const reached = new Promise<void>((resolve) => (applyReached = resolve));
+      const applyId = await sheetAction("sheet.apply", staged);
+      await reached;
+      const later = await stage(pea, "press-w5-later", [
+        { path: B, value: { value: { table: "CD3-12" } } },
+      ]);
+      expect(later).toBeGreaterThan(staged);
+      release();
+      const settled = await settle(host.journal.wait(applyId));
+      expect(settled.state, JSON.stringify(settled)).toBe("succeeded");
+
+      // (a) The receipt names what the run confirmed it consumed: never "none".
+      expect(settled.retirements).toEqual([
+        { work: ductsKey, route: "duct-systems", paths: [A, B] },
+      ]);
+
+      // (b) The consumed rung is gone; the edit made after consumption survives.
+      const after = await current();
+      expect(after.doc.rules?.["elbow-round-smooth"]?.edit ?? null).toBeNull();
+      expect(after.doc.rules?.["elbow-rect-smooth"]?.edit?.value).toEqual({ table: "CD3-12" });
+      const rows = edits();
+      const retire = rows.findLast((row) => row.record.kind === "retire")!;
+      expect(retire.record.receipt).toBe(applyId);
+      expect(retire.record.changes.map((change) => change.path)).toEqual([A]);
+
+      // (c) The consumed edit carries the receipt, and the person's undo of it is refused.
+      const stagedEdit = rows.find((row) => row.record.press === "press-w5-stage")!;
+      expect(stagedEdit.revision).toBe(staged);
+      expect(stagedEdit.record.consumedBy).toBe(applyId);
+      expect(stagedEdit.record.actor.kind).toBe("human");
+      // (e) Pea's own write is stamped with Pea as the actor, its thread included.
+      const laterEdit = rows.find((row) => row.record.press === "press-w5-later")!;
+      expect(laterEdit.record.actor).toMatchObject({ kind: "pea", thread: peaRun.thread });
+      expect(laterEdit.record.consumedBy).toBeUndefined();
+      const ack = (await ws.viewUncaptured(ductsKey, "duct-systems"))!.history!.acks.find(
+        (entry) => entry.revision === staged,
+      )!;
+      expect(ack.receiptId ?? stagedEdit.record.consumedBy).toBe(applyId);
+      const undo = await send(human, applyUrl, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "restore",
+          restoreOf: staged,
+          press: "press-w5-undo",
+          expectedRevision: after.revision,
+          patches: ack.inverse,
+        }),
+      });
+      const undone = JSON.parse(undo.text) as { ok?: boolean; error?: string };
+      expect(undone.ok, undo.text).not.toBe(true);
+      expect(undo.text).toMatch(/applied|consumed/i);
+      expect((await current()).revision).toBe(after.revision);
+
+      // (d) A settle transaction that fails retires nothing and records nothing: the receipt stays
+      //     as its last step left it, and Work keeps every cell and every edit.
+      const restaged = await stage(human, "press-w5-restage", [
+        { path: A, value: { value: { table: "CD3-21" } } },
+      ]);
+      const replanId = await sheetAction("sheet.plan", restaged);
+      expect((await settle(host.journal.wait(replanId))).state).toBe("succeeded");
+      const before = workDigest();
+      let resume = () => {};
+      applyGate = new Promise<void>((resolve) => (resume = resolve));
+      const arrived = new Promise<void>((resolve) => (applyReached = resolve));
+      const abortedId = await sheetAction("sheet.apply", restaged);
+      await arrived;
+      // Armed only once Revit holds the write: the next retire insert, in the settle, fails.
+      db.exec(`CREATE TRIGGER w5_abort_retire BEFORE INSERT ON work_edit
+        WHEN json_extract(NEW.record_json, '$.kind') = 'retire'
+        BEGIN SELECT RAISE(ABORT, 'w5: injected settle failure'); END`);
+      let armed = true;
+      try {
+        resume();
+        // The step settles in its own transaction; the settle that follows it fails whole.
+        const landed = (row: ReturnType<typeof storedReceipt>) =>
+          row?.receipt.steps.some(
+            (step) => step.key === "ducts.apply" && step.state === "succeeded",
+          );
+        let last = storedReceipt(abortedId);
+        for (let i = 0; i < 200 && !landed(last); i++) {
+          await new Promise((r) => setTimeout(r, 10));
+          last = storedReceipt(abortedId);
+        }
+        expect(landed(last), "the Revit step settled before the window").toBe(true);
+        await new Promise((r) => setTimeout(r, 500));
+        const held = storedReceipt(abortedId)!;
+        expect(held).toEqual(last);
+        expect(held.receipt).toMatchObject({ state: "running", retirements: "undecided" });
+        expect(workDigest()).toBe(before);
+        expect((await current()).doc.rules?.["elbow-round-smooth"]?.edit?.value).toEqual({
+          table: "CD3-21",
+        });
+        // The settle already ran and failed, rather than not having run yet: with the fault gone,
+        // nothing retries it in this process, so the row and Work stay exactly as they were.
+        db.exec("DROP TRIGGER w5_abort_retire");
+        armed = false;
+        await new Promise((r) => setTimeout(r, 500));
+        expect(storedReceipt(abortedId)).toEqual(held);
+        expect(workDigest()).toBe(before);
+      } finally {
+        if (armed) db.exec("DROP TRIGGER w5_abort_retire");
+      }
+    } finally {
+      db.close();
+      await host.close();
+    }
+  });
+  test("W5 Save As (P-115): applyDocumentLineage rekeys every route's Work, or refuses an occupied destination and moves nothing", async () => {
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
+        return jsonReply({ requestId: body.requestId, key: body.key, verdict: "ok", result: {} });
+      },
+    });
+    const db = new DatabaseSync(host.dbPath, { readOnly: true });
+    const rows = () =>
+      JSON.stringify([
+        db.prepare("SELECT kind, scope_key, revision, doc_json FROM subject ORDER BY id").all(),
+        db.prepare("SELECT subject_id, revision, record_json FROM work_edit ORDER BY id").all(),
+        db.prepare("SELECT lineage_id FROM document_lineage ORDER BY lineage_id").all(),
+      ]);
+    const vacant = (route: string, document: DocumentKey) =>
+      db
+        .prepare("SELECT revision, doc_json FROM subject WHERE kind = ? AND scope_key = ?")
+        .get(route, `${route}/document:${document}`) as
+        | { revision: number; doc_json: string }
+        | undefined;
+    try {
+      const ws = host.readRuntime.workspace!;
+      const OTHER = documentKeySchema.parse("doc-w5-save-as-other");
+      const THIRD = documentKeySchema.parse("doc-w5-save-as-third");
+      for (const route of ["fans", "duct-systems"])
+        expect((await ws.start(bindWork(route, DOC_KEY), {}, localWriter(), randomUUID())).ok).toBe(
+          true,
+        );
+      const ducts = bindWork("duct-systems", DOC_KEY);
+      const staged = await ws.write(ducts, "duct-systems", localWriter(), {
+        kind: "apply",
+        expectedRevision: (await ws.viewUncaptured(ducts, "duct-systems"))!.revision,
+        press: "press-w5-save-as",
+        label: "Stage a rule table before Save As",
+        patches: [
+          { path: ["rules", "elbow-round-smooth", "edit"], value: { value: { table: "CD3-21" } } },
+        ],
+      });
+      if (!staged.ok) throw Error(`staging refused: ${JSON.stringify(staged)}`);
+
+      // 1. Another Work already holds the destination for one route: nothing moves, for any route.
+      expect(
+        (await ws.start(bindWork("duct-systems", OTHER), {}, localWriter(), randomUUID())).ok,
+      ).toBe(true);
+      const before = rows();
+      let published = 0;
+      const occupied = await ws
+        .applyDocumentLineage(
+          [{ id: "lin-occupied#1", from: DOC_KEY, to: OTHER }],
+          () => published++,
+        )
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
+      expect(occupied).toBeInstanceOf(SaveAsOccupied);
+      expect((occupied as SaveAsOccupied).routes).toEqual(["duct-systems"]);
+      expect(rows()).toBe(before);
+      expect(published).toBe(0);
+
+      // 2. A free destination: every route's Work moves with its edits; each source is left vacant.
+      const history = (await ws.viewUncaptured(ducts, "duct-systems"))!.history!.acks;
+      await ws.applyDocumentLineage(
+        [{ id: "lin-free#1", from: DOC_KEY, to: THIRD }],
+        () => published++,
+      );
+      expect(published).toBe(1);
+      const moved = (await ws.viewUncaptured(bindWork("duct-systems", THIRD), "duct-systems"))!;
+      expect(moved.doc).toMatchObject({
+        rules: { "elbow-round-smooth": { edit: { value: { table: "CD3-21" } } } },
+      });
+      expect(moved.history!.acks.map((ack) => [ack.revision, ack.press])).toEqual(
+        history.map((ack) => [ack.revision, ack.press]),
+      );
+      expect((await ws.viewUncaptured(bindWork("fans", THIRD), "fans"))!.revision).toBe(1);
+      for (const route of ["fans", "duct-systems"]) {
+        const left = vacant(route, DOC_KEY)!;
+        expect(left.doc_json).toBe("null");
+        expect(left.revision).toBeGreaterThan(route === "fans" ? 1 : staged.revision);
+      }
+    } finally {
+      db.close();
       await host.close();
     }
   });

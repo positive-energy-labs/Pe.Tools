@@ -14,6 +14,7 @@ import {
   RevitRead,
   RunRegistry,
   WorkRead,
+  WorkRoutes,
   WorkWrite,
 } from "@pe/host-core";
 import { execHostFile } from "@pe/host-internal/host-child";
@@ -298,6 +299,7 @@ export const peRoutesLayer = (
       const homeRead = yield* HomeRead;
       const workRead = yield* WorkRead;
       const workWrite = yield* WorkWrite;
+      const workRoutes = yield* WorkRoutes;
       const update = yield* UpdateReader;
       const telemetry = yield* ReceiptExport;
       const homesServices = Context.make(HomesService, homes).pipe(
@@ -321,6 +323,7 @@ export const peRoutesLayer = (
         homesServices,
         workRead,
         workWrite,
+        workRoutes,
       };
       const { routes, machineSpec, register, plugins, shell, inventoryInput } =
         yield* makeHostPeRoutes(

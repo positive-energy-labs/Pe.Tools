@@ -25,6 +25,8 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   RevitFleet,
   RevitTransport,
+  RunRegistry,
+  WorkRead,
   sha256Hex,
   type RevitSessionRef,
   type WireRequest,
@@ -37,6 +39,7 @@ import {
   settingsFile,
   type Read,
 } from "@pe/host-internal/read-graph";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { workBinding } from "@pe/host-internal/reads/work";
 import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { bindHostOrigin } from "@pe/runtime/context";
@@ -55,6 +58,13 @@ import {
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
+
+/** A local person's admitted identity, as the door mints it per request. */
+const localWriter = () => ({
+  requestId: randomUUID(),
+  caller: { kind: "human" as const, via: "local" as const },
+  readOnly: false,
+});
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-d003-project");
 const DOC_FENCE = { incarnationId: "inc-d003", openId: "open-1", keyEpoch: 1 };
@@ -538,32 +548,22 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
 
       // 3. Before post-run retirement runs, enqueue a real Work write of edit B on the exact same
       //    cell as soon as `settings.apply` publishes the updated basis (strictly after `consumedAt`
-      //    and strictly before `viewUncaptured` in `command-registry.ts` retirement via RouteWorkspace's
-      //    FIFO `#serialized` queue).
+      //    and strictly before the journal's settle transaction retires the cells it consumed).
       const workspace = host.readRuntime.workspace!;
       let editBWrite: Promise<unknown> | undefined;
       unsubscribe = workspace.subscribeUncaptured((event) => {
-        if (
-          editBWrite ||
-          event.route !== "settings" ||
-          !event.ok ||
-          event.action !== "publish" ||
-          event.revision !== stagedA.revision + 1
-        ) {
+        // The basis publication is the one change past edit A; the door announces it on its
+        // write tail, so edit B queues there ahead of the run's own readback and its settle.
+        if (editBWrite || event.route !== "settings" || event.revision !== stagedA.revision + 1) {
           return;
         }
-        editBWrite = workspace.write(
-          fileWork,
-          "settings",
-          { kind: "human", via: "local" },
-          {
-            kind: "apply",
-            expectedRevision: event.revision,
-            press: "press-da4-b",
-            label: "Stage concurrent edit B",
-            patches: [{ path: ["fields", "", "edit"], value: { value: editB } }],
-          },
-        );
+        editBWrite = workspace.write(fileWork, "settings", localWriter(), {
+          kind: "apply",
+          expectedRevision: event.revision,
+          press: "press-da4-b",
+          label: "Stage concurrent edit B",
+          patches: [{ path: ["fields", "", "edit"], value: { value: editB } }],
+        });
       });
 
       // 4. Run settings.apply consuming edit A at `stagedA.revision`.
@@ -593,6 +593,89 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       expect(afterApply.doc.fields?.[""]?.edit?.value).toBe(editB);
     } finally {
       unsubscribe();
+      origin.release();
+      retireContext(cliToken);
+      await host.close();
+    }
+  });
+
+  test("W5 (P-103): a Pea-authored settings write is stamped with Pea as its Work actor", async () => {
+    const host = await bootLiveHost();
+    const cliToken = mintContext({ kind: "human", via: "cli" });
+    const origin = bindHostOrigin(async (req) => {
+      const parsed = new URL(req.url);
+      const headers = new Headers(req.headers);
+      headers.set(HOST_CONTEXT_HEADER, reveal(cliToken));
+      const body =
+        req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      return fetch(`${host.baseUrl}${parsed.pathname}${parsed.search}`, {
+        method: req.method,
+        headers,
+        body,
+      });
+    });
+    const peaRun = { thread: "thr-w5-settings", turn: "turn-w5-settings-1" };
+    try {
+      const fileWork = bindFile({ home: "firm", path: "Settings/ducts.json" });
+      const workUrl = `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
+      const applyUrl = `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
+      const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
+      const adopted = await runSemanticAction(
+        "settings.adopt",
+        { sha256: null, work: { key: fileWork, revision: work0.revision } },
+        { kind: "host" },
+        undefined,
+        origin.baseUrl,
+        () => randomUUID(),
+        10_000,
+      );
+      expect(adopted.state).toBe("succeeded");
+
+      // Pea stages a settings edit from its own open turn (the host holds one live context at a time).
+      await settle(Context.get(host.serviceContext, RunRegistry).open(peaRun, [], false));
+      const afterAdopt = (await (await fetch(workUrl)).json()) as { revision: number };
+      const peaToken = mintContext({
+        kind: "pea",
+        context: `t3:${peaRun.thread}:${peaRun.turn}`,
+        thread: peaRun.thread,
+        run: peaRun,
+      });
+      const staged = await fetch(applyUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(peaToken) },
+        body: JSON.stringify({
+          expectedRevision: afterAdopt.revision,
+          press: "press-w5-pea-settings",
+          label: "Pea stages design friction",
+          patches: [
+            {
+              path: ["fields", "", "edit"],
+              value: { value: JSON.stringify({ designFriction: 0.11 }, null, 2) },
+            },
+          ],
+        }),
+      });
+      retireContext(peaToken);
+      expect(staged.status, await staged.clone().text()).toBe(200);
+      const written = (await staged.json()) as { ok: boolean; revision: number };
+      expect(written.ok).toBe(true);
+
+      // The stored edit names Pea (with its thread) as the actor; the adopt before it names no Pea.
+      const edits = await settle(
+        Context.get(host.serviceContext, WorkRead)
+          .history(fileWork)
+          .pipe(Effect.provide(FeedDepsNoopLayer)),
+      );
+      const peaEdit = edits.find((edit) => edit.revision === written.revision)!;
+      expect(peaEdit.record).toMatchObject({
+        kind: "apply",
+        press: "press-w5-pea-settings",
+        actor: { kind: "pea", thread: peaRun.thread },
+      });
+      expect(
+        edits.filter((edit) => edit.revision < written.revision).map((e) => e.record.actor.kind),
+      ).not.toContain("pea");
+    } finally {
       origin.release();
       retireContext(cliToken);
       await host.close();

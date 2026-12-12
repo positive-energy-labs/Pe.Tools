@@ -4,6 +4,7 @@ import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
   catalogWorkSpecs,
   FEED_PATH,
+  workKey as workKeyOf,
   type ActionAdmission,
   type ActionReceipt,
   type ActionStep,
@@ -24,7 +25,6 @@ import {
   RevitFleet,
   RevitRead,
   WorkRead,
-  WorkWrite,
   type Command as CoreCommand,
   type CommandRetirementPlan,
   type HeldActionKind,
@@ -317,7 +317,6 @@ type CommandDependencies = CommandResourceDependencies &
     homes?: HomesService["Service"];
     pagePreviewCapturer?: PagePreviewCapturer["Service"];
     pictures?: PictureCaptureStore["Service"];
-    workWrite?: WorkWrite["Service"];
     nativeRead?: HostNativeRead["Service"];
     homesServices?: Context.Context<HomesServices>;
   };
@@ -569,7 +568,8 @@ interface BoundExecutorPlan {
   readonly context: CommandContext;
   readonly prepared: unknown;
   readonly by: Writer;
-  readonly workConsumedAt: number | null;
+  /** Each Work the command selected, at the revision it consumed: the most it may retire. */
+  readonly retire: ReadonlyArray<CommandRetirementPlan>;
 }
 
 const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici);
@@ -630,7 +630,6 @@ function toCoreCommand(
   meta: Pick<ActionAdmission, "id" | "key" | "target">,
   options: {
     readonly journal: ActionJournal["Service"];
-    readonly workWrite?: WorkWrite["Service"];
     readonly workspace?: CommandResourceDependencies["workspace"];
     readonly homesServices?: Context.Context<HomesServices>;
   },
@@ -645,25 +644,23 @@ function toCoreCommand(
           target: meta.target,
           input,
         };
-        const receipts = yield* options.journal
+        // The journal lists newest first; a command reads its receipts oldest first, so the latest
+        // plan is `findLast`/`at(-1)` (a second plan on one document otherwise reads the first).
+        const receipts = (yield* options.journal
           .read({})
-          .pipe(Effect.provideService(RequestIdentity, by));
+          .pipe(Effect.provideService(RequestIdentity, by))).toReversed();
         const consumed: CommandContext["consumed"] = [];
-        let workConsumedAt: number | null = null;
+        const retire: CommandRetirementPlan[] = [];
         const workspace = options.workspace;
+        const door = () => workspace ?? Promise.reject(refused("Work storage is unavailable"));
+        // Every Work write the command makes is authored by its own admitted `Writer` (P-088).
         const workPort: CommandContext["work"] = {
-          read: (workKey, route) => {
-            if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
-            return workspace.readUncaptured(workKey, route);
-          },
-          view: (workKey, route) => {
-            if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
-            return workspace.viewUncaptured(workKey, route);
-          },
-          publish: (workKey, route, patches, expectedRevision) => {
-            if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
-            return workspace.publish(workKey, route, patches, expectedRevision);
-          },
+          read: async (workKey, route) => (await door()).readUncaptured(workKey, route),
+          view: async (workKey, route) => (await door()).viewUncaptured(workKey, route),
+          publish: async (workKey, route, patches, expectedRevision) =>
+            (await door()).publish(workKey, route, by, patches, expectedRevision, meta.id),
+          write: async (workKey, route, write) => (await door()).write(workKey, route, by, write),
+          start: async (workKey, seed) => (await door()).start(workKey, seed, by, meta.id),
         };
         const context: CommandContext = {
           admission,
@@ -687,7 +684,13 @@ function toCoreCommand(
                 409,
               );
             }
-            workConsumedAt = viewed.revision;
+            // The whole Work at this revision bounds what a confirmed success may retire; only a
+            // command that declares retirement binds a plan, and its run always narrows it.
+            if (
+              executor.retire &&
+              !retire.some((plan) => workKeyOf(plan.key) === workKeyOf(handle.key))
+            )
+              retire.push({ key: handle.key, consumedAt: viewed.revision, paths: [[]] });
             const parsed = spec.schema.parse(viewed.doc);
             const selected = select ? select(parsed, []) : {};
             consumed.push({
@@ -722,13 +725,13 @@ function toCoreCommand(
               message: err.refusal.message,
             };
             return {
-              prepared: { context, prepared: undefined, by, workConsumedAt },
+              prepared: { context, prepared: undefined, by, retire },
               claims: [],
               consumes: [],
               footprint: [],
               target: admission.target,
               held,
-              retire: null,
+              retire: [],
             };
           }
           return yield* toRefused(err);
@@ -747,13 +750,13 @@ function toCoreCommand(
         });
 
         return {
-          prepared: { context, prepared, by, workConsumedAt },
+          prepared: { context, prepared, by, retire },
           claims: bound.claims ?? [],
           consumes: [...consumed, ...(bound.consumes ?? [])],
           footprint: bound.effects,
           target: admission.target,
           held: null,
-          retire: null,
+          retire,
         };
       }),
 
@@ -767,40 +770,12 @@ function toCoreCommand(
           effect: () => Effect.void,
           publishWork: (workKey, route, patches) =>
             Effect.gen(function* () {
-              // When the desktop `RouteWorkspace` is mounted, publish through it so the stored
-              // envelope shape, in-memory view, FactClock, and `/feed` stay in sync with
-              // `/pe/route-state/:route` (otherwise `settings.adopt` writes an invisible basis).
-              if (options.workspace) {
-                const live = yield* Effect.promise(() =>
-                  options.workspace!.viewUncaptured(workKey, route),
-                );
-                const res = yield* Effect.promise(() =>
-                  options.workspace!.publish(
-                    workKey,
-                    route,
-                    [...patches],
-                    live?.revision ?? 0,
-                    boundPlan.context.admission.id,
-                  ),
-                );
-                if (!res.ok) return yield* Effect.fail(refused("Work publish refused"));
-                return res;
-              }
-              if (options.workWrite) {
-                const updated = yield* options.workWrite
-                  .put(workKey, { patches, expectedRevision: 0 }, boundPlan.by)
-                  .pipe(Effect.mapError(toRefused));
-                return {
-                  ok: true as const,
-                  revision: updated.revision,
-                  doc: updated.doc,
-                  envelope: { revision: updated.revision, doc: updated.doc },
-                } as unknown as Extract<
-                  import("@pe/host-contracts/agent").RouteStateWriteResult,
-                  { ok: true }
-                >;
-              }
-              return yield* Effect.fail(refused("Work storage is unavailable"));
+              const live = yield* Effect.promise(() => boundPlan.context.work.view(workKey, route));
+              const res = yield* Effect.promise(() =>
+                boundPlan.context.work.publish(workKey, route, [...patches], live?.revision ?? 0),
+              );
+              if (!res.ok) return yield* Effect.fail(refused("Work publish refused"));
+              return res;
             }),
           step: (kind, stepKey, input, execute, stepOptions) =>
             Effect.gen(function* () {
@@ -846,82 +821,27 @@ function toCoreCommand(
             )
           : baseRun;
 
-        let confirmedRetirement: CommandRetirementPlan | null = null;
-        if (executor.retire && boundPlan.workConsumedAt !== null) {
-          const declared = executor.retire(
-            boundPlan.prepared,
-            outcomes,
-            boundPlan.context.admission.input,
-          );
-          if (options.workspace) {
-            const consumedAt = boundPlan.workConsumedAt;
-            const overlapsPath = (
-              a: readonly (string | number)[],
-              b: readonly (string | number)[],
-            ) => {
-              const len = Math.min(a.length, b.length);
-              for (let i = 0; i < len; i++) if (String(a[i]) !== String(b[i])) return false;
-              return true;
-            };
-            const readPath = (root: unknown, path: readonly (string | number)[]): unknown => {
-              let cur: unknown = root;
-              for (const seg of path) {
-                if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-                cur = (cur as Record<string, unknown>)[String(seg)];
-              }
-              return cur;
-            };
-            for (const entry of declared) {
-              if (!entry.paths.length) continue;
-              const current = yield* Effect.promise(() =>
-                options.workspace!.viewUncaptured(entry.work, entry.route),
-              );
-              if (!current) continue;
-              const history = current.history;
-              const writtenAt = (path: readonly (string | number)[]) => {
-                if (history) {
-                  for (let i = history.acks.length - 1; i >= 0; i--) {
-                    const ack = history.acks[i]!;
-                    if (ack.patches.some((patch) => overlapsPath(patch.path, path))) {
-                      return ack.revision;
-                    }
-                  }
-                  if (history.from <= consumedAt + 1) return consumedAt;
-                }
-                return null;
-              };
-              const patches: Array<{ path: string[]; value: unknown }> = [];
-              for (const path of entry.paths) {
-                const cell = readPath(current.doc, path) as { edit?: unknown } | undefined;
-                if (!cell?.edit) continue;
-                const editPath = [...path, "edit"];
-                const lastWrite = writtenAt(editPath);
-                if (lastWrite === null || lastWrite > consumedAt) continue;
-                patches.push({ path: editPath.map(String), value: null });
-              }
-              if (patches.length) {
-                yield* Effect.promise(() =>
-                  options.workspace!.publish(
-                    entry.work,
-                    entry.route,
-                    patches,
-                    current.revision,
-                    boundPlan.context.admission.id,
-                  ),
+        // What the run confirmed it wrote, cell by cell: each staged `edit` rung it consumed. The
+        // journal retires these in its settle transaction, atomically with the receipt, and only
+        // where untouched since the bound plan's `consumedAt` (P-089).
+        const confirmedRetirement = executor.retire
+          ? executor
+              .retire(boundPlan.prepared, outcomes, boundPlan.context.admission.input)
+              .flatMap((entry) => {
+                const bound = boundPlan.retire.find(
+                  (plan) => workKeyOf(plan.key) === workKeyOf(entry.work),
                 );
-              }
-            }
-          } else {
-            const first = declared.find((entry) => entry.paths.length > 0);
-            if (first) {
-              confirmedRetirement = {
-                key: first.work,
-                consumedAt: boundPlan.workConsumedAt,
-                paths: first.paths,
-              };
-            }
-          }
-        }
+                return bound && entry.paths.length
+                  ? [
+                      {
+                        key: entry.work,
+                        consumedAt: bound.consumedAt,
+                        paths: entry.paths.map((path) => [...path, "edit"]),
+                      },
+                    ]
+                  : [];
+              })
+          : [];
         return { result, confirmedRetirement };
       }),
   };
@@ -999,7 +919,6 @@ export function bindCommandRuntime(
       { id: admission.id, key: admission.key, target: admission.target },
       {
         journal,
-        workWrite: deps.workWrite,
         workspace: deps.workspace,
         homesServices: deps.homesServices,
       },

@@ -79,7 +79,11 @@ function makeTestReadHost(options: {
     {
       readonly point: HistoryPoint;
       readonly publications: ReadonlyArray<Publication>;
-      readonly work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
+      readonly work: ReadonlyArray<{
+        readonly key: WorkKey;
+        readonly revision: number;
+        readonly doc: unknown;
+      }>;
     }
   >();
   let pointSeq = 0;
@@ -117,6 +121,9 @@ function makeTestReadHost(options: {
           yield* deps.record(feedDep.work(id));
           return workMap.get(id) ?? { doc: {}, revision: 0 };
         }),
+      history: () => Effect.succeed([]),
+      list: Effect.succeed({ records: [], truncated: false }),
+      landedMoves: Effect.succeed([]),
     }),
   );
 

@@ -80,7 +80,7 @@ export const workWritingRead: ReadDefinition<void, number> = {
     // @ts-expect-error nor one that reaches Work writes
     Effect.gen(function* () {
       const w = yield* WorkWrite;
-      yield* w.remove({} as never, {} as Writer);
+      yield* w.put({} as never, { doc: {}, expectedRevision: 0 }, {} as Writer);
       return 1;
     }),
 };
@@ -133,17 +133,7 @@ export const workWrite = Effect.gen(function* () {
     by,
   );
   const undone = yield* w.undo({} as never, by, { expectedRevision: patched.revision });
-  const retired = yield* w.retire(
-    {} as never,
-    {
-      consumedAt: undone.revision,
-      paths: [["cells", "a"]],
-      receiptId: "rcpt-1",
-    },
-    by,
-  );
-  yield* w.remove({} as never, by, retired.revision);
-  return retired;
+  return undone;
 });
 const _w: Effect.Effect<unknown, Refused, WorkWrite | RunRegistry | RequestIdentity> = workWrite;
 export const requestIdentity = Layer.succeed(RequestIdentity, {
@@ -190,7 +180,6 @@ export const sampleCommand: Command<{ readonly n: number }, { readonly doubled: 
       consumes: [],
       footprint: [],
       held: null,
-      retire: null,
     }),
   run: (prepared) => Effect.succeed({ result: prepared.doubled }),
 };

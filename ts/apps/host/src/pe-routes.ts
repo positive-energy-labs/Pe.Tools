@@ -50,9 +50,9 @@ import {
   Refused,
   RequestIdentity,
   RunRegistry,
-  unwrapStoredWork,
   writer,
   type RequestIdentityValue,
+  type Writer,
 } from "@pe/host-core";
 import {
   normalizePeError,
@@ -68,8 +68,7 @@ import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilit
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import {
   Demand,
-  RouteWorkspace,
-  type RouteDocumentStore,
+  type RouteWorkspace,
   type RouteWorkspaceRegistration,
   type TimelineReceipts,
 } from "@pe/runtime";
@@ -159,20 +158,16 @@ export interface PeRoutesOptions {
   /** Runs a scoped route Effect (used for journal reads). */
   runRouteEffect?: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   /** Aligns machine bootstrap through the core journal + read services. */
-  alignBootstrap?: (
-    raw: unknown,
-    by: import("@pe/host-core").Writer,
-    identity: RequestIdentityValue,
-  ) => Promise<unknown>;
+  alignBootstrap?: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
   /** The host's state root; scene artifacts are read from `<root>/cache/space-scenes`. */
   stateRoot?: string;
   /** The native session a Page's catalog reads are pinned to; the page door owns it. */
   pageCatalogSession?: (caller: Caller) => string | undefined;
   /** The Timeline's receipts, when they do not come from `journal` (a host whose journal is reopened). */
   timelineReceipts?: TimelineReceipts;
-  workspace?: RouteWorkspace;
+  /** The one Work door, over the core Work owner. */
+  workspace: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
-  store?: RouteDocumentStore;
   /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
   seq?: () => number;
   navigation?: NavigationSources;
@@ -292,16 +287,7 @@ type RouteHandlers = { [K in PeRouteId]?: RouteHandler<DeclaredBody<K>> };
 /** The host doors for typed route Work, readings, and discovery. */
 export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
-  if (!options.workspace && !options.store)
-    throw Error("Pe routes require their canonical workspace or live store");
-  const work =
-    options.workspace ??
-    new RouteWorkspace({
-      registrations: options.registrations,
-      // No `publicationActor`: trusted publication needs an admitted caller, which only the
-      // host's composed workspace has; this standalone one refuses publish (fails closed).
-      store: options.store!,
-    });
+  const work = options.workspace;
 
   async function openPlace(
     identity: PlaceOpenIdentity,
@@ -405,7 +391,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const runWorkWrite =
     <T>(
       run: (
-        input: { scope: WorkKey; route: string; by: "pea" | "human"; caller: Caller },
+        input: {
+          scope: WorkKey;
+          route: string;
+          by: "pea" | "human";
+          caller: Caller;
+          writer: Writer;
+        },
         write: T,
       ) => Promise<unknown>,
     ): RouteHandler<T> =>
@@ -420,20 +412,23 @@ export function createPeRoutes(options: PeRoutesOptions) {
         throw error;
       }
       // A read-only identity, or a stopped or ended Pea run, writes no Work: no Writer, no write.
-      const writeRefusal = invocation.admitWrite
-        ? await invocation.admitWrite()
-        : refusalResponse(
-            new Refused({
-              problem: "context.missing",
-              status: 403,
-              message: "No write admission.",
-            }),
-          );
-      if (writeRefusal) return writeRefusal;
+      const minted = invocation.mintWriter
+        ? await invocation.mintWriter()
+        : {
+            ok: false as const,
+            response: refusalResponse(
+              new Refused({
+                problem: "context.missing",
+                status: 403,
+                message: "No write admission.",
+              }),
+            ),
+          };
+      if (!minted.ok) return minted.response;
       const scope = await workKey(url, route, "write", homes);
       if (scope instanceof Response) return scope;
       try {
-        return json(await run({ scope, route, by, caller }, body));
+        return json(await run({ scope, route, by, caller, writer: minted.writer }, body));
       } catch (error) {
         return json(
           {
@@ -983,20 +978,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "work.apply": runWorkWrite(({ scope, route, caller }, write) => {
+    "work.apply": runWorkWrite(({ scope, route, writer }, write) => {
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
       return work.write(
         scope,
         route,
-        workActorOf(caller),
+        writer,
         write,
         write.kind === "restore" ? receiptsNow : undefined,
       );
     }),
 
-    "work.history": runWorkWrite(({ by, caller }, write) =>
-      hostTimeline(work, receiptsNow, openDocuments).step(write, caller, by),
+    "work.history": runWorkWrite(({ by, caller, writer }, write) =>
+      hostTimeline(work, receiptsNow, openDocuments).step(write, caller, by, writer),
     ),
   };
 
@@ -1183,24 +1178,16 @@ export const addPeHttpRoutes = (
               const { requestedRoute, saved } = yield* resolveHistoricalWork();
               // Viewing ?at= serves the checkpoint's recorded Work, NEVER live Work; only explicit
               // Restore opt-in (`x-pe-history-restore === x-pe-history-point`) reads live revision.
-              if (restorePoint !== historyPoint) {
-                const unwrapped = unwrapStoredWork(saved.doc);
-                if (unwrapped instanceof Refused) {
-                  return yield* new InvalidRead({
-                    message: unwrapped.message,
-                    status: unwrapped.status,
-                    problem: unwrapped.problem,
-                  });
-                }
+              if (restorePoint !== historyPoint)
                 return HttpServerResponse.jsonUnsafe({
                   route: requestedRoute,
-                  doc: unwrapped.doc,
-                  revision: unwrapped.revision,
-                  handle: workHandle(saved.key, unwrapped.revision),
-                  schemaVersion: unwrapped.schemaVersion,
+                  doc: saved.doc,
+                  revision: saved.revision,
+                  handle: workHandle(saved.key, saved.revision),
+                  // A checkpoint keeps the bare document and its revision, not the schema stamp.
+                  schemaVersion: null,
                   seq: 0,
                 });
-              }
             } else if (id === "work.apply" && restorePoint === historyPoint) {
               yield* resolveHistoricalWork();
             } else {

@@ -1168,7 +1168,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                 consumes: [],
                 footprint: [],
                 target: { kind: "document", key: DOC, fence: FENCE },
-                retire: plan,
+                ...(plan && { retire: [plan] }),
               };
             }),
           run: (prepared, step) =>
@@ -1834,7 +1834,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                 consumes: [],
                 footprint: [],
                 target: { kind: "document", key: DOC, fence: FENCE },
-                retire: plan,
+                retire: [plan],
               };
             }),
           run: (prepared, step) =>
@@ -2241,7 +2241,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(Option.isSome(sealedA)).toBe(true);
         if (Option.isSome(sealedA)) {
           expect(sealedA.value.work).toEqual([
-            { key: ROOMS_WORK, doc: { rooms: [{ id: "r1", cfm: 400 }] } },
+            { key: ROOMS_WORK, revision: 1, doc: { rooms: [{ id: "r1", cfm: 400 }] } },
           ]);
         }
 

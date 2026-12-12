@@ -37,6 +37,7 @@ import {
   sha256Hex,
   type CacheCodec,
 } from "../src/index.ts";
+import { workRoutesLayer } from "../src/journal/index.ts";
 import { effectTest } from "./effect-test.ts";
 import { cacheDbSchema, createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
@@ -53,7 +54,9 @@ const makeAnswer = (value: unknown, seq: number, evaluation: string): StatelessR
 const bootTwoInstances = Effect.gen(function* () {
   const a = createInMemoryTestLayer({ serviceName: "host-a" });
   const b = createInMemoryTestLayer({ serviceName: "host-b" });
-  const servicesLayer = Layer.mergeAll(heavyReadCacheLayer, checkpointHistoryLayer);
+  const servicesLayer = Layer.mergeAll(heavyReadCacheLayer, checkpointHistoryLayer).pipe(
+    Layer.provide(workRoutesLayer),
+  );
   const fullA = servicesLayer.pipe(Layer.provideMerge(a.layer));
   const fullB = servicesLayer.pipe(Layer.provideMerge(b.layer));
   const [ctxA, ctxB] = yield* Effect.all([Layer.build(fullA), Layer.build(fullB)], {
@@ -415,7 +418,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
                 kind: "rooms",
                 scopeKey: workKey(roomsWorkKey),
                 revision: 1,
-                history: 0,
+                schemaVersion: 1,
                 sink: "work",
                 docJson: JSON.stringify({ rooms: [{ id: "r1", cfm: 400 }] }),
                 updatedMs: 1000,
@@ -424,7 +427,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
                 kind: "fans",
                 scopeKey: workKey(fansWorkKey),
                 revision: 2,
-                history: 0,
+                schemaVersion: 1,
                 sink: "work",
                 docJson: JSON.stringify({ fans: ["EF-1"] }),
                 updatedMs: 1000,
@@ -433,7 +436,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
                 kind: "rooms",
                 scopeKey: workKey(otherDocWorkKey),
                 revision: 1,
-                history: 0,
+                schemaVersion: 1,
                 sink: "work",
                 docJson: JSON.stringify({ rooms: [{ id: "other" }] }),
                 updatedMs: 1000,
@@ -585,6 +588,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             Layer.mergeAll(
               Layer.succeed(AuthorityDb, Context.get(baseCtx, AuthorityDb)),
               flakyBlobsLayer,
+              workRoutesLayer,
             ),
           ),
         );
@@ -623,6 +627,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         // 1. Per-document retention cap prunes oldest points atomically while keeping newest intact.
         const pruneBase = createInMemoryTestLayer({ serviceName: "prune-cap" });
         const pruneLayer = checkpointHistoryLayerWith({ maxPointsPerDocument: 3 }).pipe(
+          Layer.provide(workRoutesLayer),
           Layer.provideMerge(pruneBase.layer),
         );
         const pruneCtx = yield* Layer.build(pruneLayer);
@@ -653,7 +658,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const byteLayer = checkpointHistoryLayerWith({
           maxBytes: 4_000,
           maxPointsPerDocument: 100,
-        }).pipe(Layer.provideMerge(byteBase.layer));
+        }).pipe(Layer.provide(workRoutesLayer), Layer.provideMerge(byteBase.layer));
         const byteCtx = yield* Layer.build(byteLayer);
         const byteHistory = Context.get(byteCtx, CheckpointHistory);
         const byteAuthority = Context.get(byteCtx, AuthorityDb);

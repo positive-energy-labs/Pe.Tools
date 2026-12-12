@@ -24,12 +24,13 @@ import {
   RevitRead,
   RunRegistry,
   WorkRead,
+  WorkRoutes,
   WorkWrite,
   writer,
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
+import { RouteWorkspace } from "@pe/runtime";
 import { homeLogLines } from "@pe/host-contracts/node/product-paths";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import { bindHostOrigin } from "@pe/runtime/context";
@@ -52,7 +53,8 @@ import { unwatchFile, watchFile } from "node:fs";
 import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
-import { desktopPeDbPath, type DesktopHostConfigValue } from "./desktop-config.ts";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import { coreWorkStore } from "./work-store.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./pod-command-helpers.ts";
 import { importShippedPods } from "./installed-pods.ts";
@@ -109,6 +111,7 @@ export interface HostPeCore {
   readonly homesServices: Context.Context<HomesServices>;
   readonly workRead: WorkRead["Service"];
   readonly workWrite: WorkWrite["Service"];
+  readonly workRoutes: WorkRoutes["Service"];
 }
 
 function* hostPeRoutes(
@@ -504,23 +507,10 @@ function* hostPeRoutes(
           Effect.provideService(RequestIdentity, identity),
         ),
       ),
-    workspace: hostWork?.workspace,
+    workspace:
+      hostWork?.workspace ??
+      new RouteWorkspace({ registrations, store: coreWorkStore(core, runRouteEffect) }),
     registrations,
-    ...(hostWork
-      ? {}
-      : {
-          store: peDbRouteDocumentStore(
-            () => sharedPeDb(desktopPeDbPath(config)),
-            Date.now,
-            (targetKey, seq) => {
-              try {
-                core.factClock.commitSync(feedDep.work(targetKey), seq);
-              } catch {
-                // Ignore unspellable route keys.
-              }
-            },
-          ),
-        }),
     stateRoot: config.rootPath,
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>

@@ -33,6 +33,7 @@ import {
   historyKv,
   type CheckpointHistoryLimitsConfig,
 } from "@pe/host-core/history";
+import { workRoutesLayer } from "@pe/host-core/journal";
 import { createCasStore } from "@pe/host-internal/cas";
 import { openPeDb } from "@pe/host-internal/sqlite";
 import { and, eq, gte, lt } from "drizzle-orm";
@@ -75,6 +76,7 @@ const desktopServicesLayer = (
     }),
     desktopCacheDbLayer(cachePath),
     desktopBlobStoreLayer(dir),
+    workRoutesLayer,
   );
   const history = historyLimits
     ? checkpointHistoryLayerWith(historyLimits)
@@ -398,6 +400,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       import { documentKeySchema } from "@pe/host-contracts/agent";
       import { CheckpointHistory } from "@pe/host-core";
       import { checkpointHistoryLayer } from "@pe/host-core/history";
+      import { workRoutesLayer } from "@pe/host-core/journal";
       import { desktopAuthorityDbLayer } from "./src/local/authority-db.ts";
       import { desktopBlobStoreLayer } from "./src/local/blob-store.ts";
 
@@ -411,6 +414,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           Layer.mergeAll(
             desktopAuthorityDbLayer(join(dir, "pe.db"), { walCheckpointInterval: "50 millis" }),
             desktopBlobStoreLayer(dir),
+            workRoutesLayer,
           ),
         ),
       );

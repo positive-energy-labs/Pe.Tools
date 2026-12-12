@@ -34,7 +34,8 @@ export const historySubject = sqliteTable(
     kind: text("kind").notNull(),
     scopeKey: text("scope_key").notNull(),
     revision: integer("revision").notNull(),
-    history: integer("history").notNull(),
+    /** The route schema stamp the bare `doc_json` was written under; another stamp reads as absent. */
+    schemaVersion: integer("schema_version").notNull(),
     sink: text("sink", { enum: ["work", "home-file"] }).notNull(),
     docJson: text("doc_json").notNull(),
     updatedMs: integer("updated_ms").notNull(),
@@ -44,7 +45,7 @@ export const historySubject = sqliteTable(
     check("subject_kind", sql`length(${t.kind}) > 0`),
     check("subject_scope", sql`length(${t.scopeKey}) > 0`),
     check("subject_revision", sql`${t.revision} >= 0`),
-    check("subject_history", sql`${t.history} IN (0, 1)`),
+    check("subject_schema_version", sql`${t.schemaVersion} >= 1`),
     check("subject_sink", sql`${t.sink} IN ('work', 'home-file')`),
     check("subject_json", sql`json_valid(${t.docJson})`),
   ],

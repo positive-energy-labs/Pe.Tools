@@ -25,7 +25,7 @@ import {
   type StepContribution,
 } from "../src/index.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
-import { ActionJournal, RunRegistry, WorkRead, WorkWrite } from "../src/services.ts";
+import { ActionJournal, RunRegistry, WorkRead, WorkRoutes, WorkWrite } from "../src/services.ts";
 import type { JournalCommand } from "../src/journal/index.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
@@ -170,14 +170,6 @@ describe("journal + Stop on two in-process hosts", () => {
               host,
               turn,
             )((by) => work.put(familiesWork, { doc: { x: 1 }, expectedRevision: 0 }, by)),
-          ),
-        ).toBe("run.stopped");
-        expect(
-          yield* refusal(
-            asWrite(
-              host,
-              turn,
-            )((by) => work.retire(familiesWork, { consumedAt: 0, paths: [], receiptId: "r" }, by)),
           ),
         ).toBe("run.stopped");
         // A person is never gated by a Pea run.
@@ -879,13 +871,18 @@ describe("journal + Stop on two in-process hosts", () => {
             }),
         });
 
-        const { journalLayer } = yield* Effect.promise(() => import("../src/journal/index.ts"));
+        const { journalLayer, workRoutesLayer } = yield* Effect.promise(
+          () => import("../src/journal/index.ts"),
+        );
         const ports = Context.merge(
           dbCtx,
           Context.make(AuthorityDb, wrappedDb).pipe(Context.add(RevitFleet, wrappedFleet)),
         );
         const journalCtx = yield* Layer.build(
-          journalLayer().pipe(Layer.provide(Layer.succeedContext(ports))),
+          journalLayer().pipe(
+            Layer.provide(workRoutesLayer),
+            Layer.provide(Layer.succeedContext(ports)),
+          ),
         );
         const journal = Context.get(journalCtx, ActionJournal);
         const runs = Context.get(journalCtx, RunRegistry);
@@ -1260,101 +1257,83 @@ describe("journal + Stop on two in-process hosts", () => {
   );
 
   effectTest(
-    "13. D-013: WorkRead.get unwraps RouteWorkspace envelopes, preserves plain non-envelope docs, and refuses malformed envelopes",
+    "13. Work rows store the bare doc under its route's schema stamp: another stamp reads absent, and every put runs the route's check",
     () =>
       Effect.gen(function* () {
-        const host = yield* bootHost("d013-work-unwrap");
+        const host = yield* bootHost("work-stamp");
         const db = Context.get(host.ctx, AuthorityDb);
         const workRead = Context.get(host.ctx, WorkRead);
+        const routes = Context.get(host.ctx, WorkRoutes);
+        const read = (key: WorkKey) => workRead.get(key).pipe(Effect.provide(FeedDepsNoopLayer));
 
         const ductsKey = bindWork("duct-systems", DOC);
         const plainKey = bindWork("fans", DOC);
-        const badVersionKey = bindWork("families", DOC);
-        const badExtraKey = bindWork("takeoffs", DOC);
-
-        const stagedDuctsDoc = {
-          rules: { "elbow-round-smooth": { edit: { value: { table: "CD3-21" } } } },
-        };
+        const staleKey = bindWork("families", DOC);
+        routes.register("duct-systems", {
+          schemaVersion: 4,
+          check: (doc) =>
+            doc && typeof doc === "object" && "rules" in doc ? null : "rules missing",
+        });
+        const ductsDoc = { rules: { "elbow-round-smooth": { table: "CD3-21" } } };
         const plainDoc = { cells: { fanA: { cfm: 1200 } } };
-
-        yield* db.tx("seed-d013", (tx) => {
+        const row = (key: WorkKey, revision: number, schemaVersion: number, doc: unknown) => ({
+          kind: key.route,
+          scopeKey: workKey(key),
+          revision,
+          schemaVersion,
+          sink: "work" as const,
+          docJson: JSON.stringify(doc),
+          updatedMs: 1_700_000_000_000,
+        });
+        yield* db.tx("seed-work-stamps", (tx) => {
           tx.insert(peDbSchema.subject)
             .values([
-              {
-                kind: ductsKey.route,
-                scopeKey: workKey(ductsKey),
-                revision: 3,
-                history: 1,
-                sink: "work",
-                docJson: JSON.stringify({
-                  version: 1,
-                  schemaVersion: 4,
-                  revision: 3,
-                  doc: stagedDuctsDoc,
-                }),
-                updatedMs: 1_700_000_000_000,
-              },
-              {
-                kind: plainKey.route,
-                scopeKey: workKey(plainKey),
-                revision: 2,
-                history: 1,
-                sink: "work",
-                docJson: JSON.stringify(plainDoc),
-                updatedMs: 1_700_000_000_000,
-              },
-              {
-                kind: badVersionKey.route,
-                scopeKey: workKey(badVersionKey),
-                revision: 1,
-                history: 1,
-                sink: "work",
-                docJson: JSON.stringify({
-                  version: 99,
-                  revision: 1,
-                  doc: { stale: true },
-                }),
-                updatedMs: 1_700_000_000_000,
-              },
-              {
-                kind: badExtraKey.route,
-                scopeKey: workKey(badExtraKey),
-                revision: 1,
-                history: 1,
-                sink: "work",
-                docJson: JSON.stringify({
-                  version: 1,
-                  revision: 1,
-                  doc: {},
-                  unexpected: true,
-                }),
-                updatedMs: 1_700_000_000_000,
-              },
+              row(ductsKey, 3, 4, ductsDoc),
+              row(plainKey, 2, 1, plainDoc),
+              // Written under a stamp the running build no longer declares.
+              row(staleKey, 5, 2, { stale: true }),
             ])
             .returning({ id: peDbSchema.subject.id })
             .all();
         });
 
-        // 1. Valid RouteWorkspace envelope unwraps `.doc` and `.revision`.
-        const unwrapped = yield* workRead.get(ductsKey).pipe(Effect.provide(FeedDepsNoopLayer));
-        expect(unwrapped).toEqual({ doc: stagedDuctsDoc, revision: 3 });
+        // 1. A doc stored under the route's current stamp reads back bare, at its revision.
+        expect(yield* read(ductsKey)).toEqual({ doc: ductsDoc, revision: 3 });
+        expect(yield* read(plainKey)).toEqual({ doc: plainDoc, revision: 2 });
 
-        // 2. Plain non-envelope Work doc passes through untouched with its subject.revision.
-        const plain = yield* workRead.get(plainKey).pipe(Effect.provide(FeedDepsNoopLayer));
-        expect(plain).toEqual({ doc: plainDoc, revision: 2 });
-
-        // 3. Malformed envelopes refuse with `work.corrupt` (zero silent fallback).
-        const badVer = yield* Effect.flip(
-          workRead.get(badVersionKey).pipe(Effect.provide(FeedDepsNoopLayer)),
+        // 2. Another stamp reads as absent: no upgrade, no corrupt refusal, and it can start over.
+        expect(yield* read(staleKey)).toEqual({ doc: null, revision: 0 });
+        yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, WorkWrite).put(
+            staleKey,
+            { doc: { fresh: 1 }, expectedRevision: 0 },
+            by,
+          ),
         );
-        expect(badVer.problem).toBe("work.corrupt");
-        expect(badVer.status).toBe(500);
+        expect((yield* read(staleKey)).doc).toEqual({ fresh: 1 });
 
-        const badExtra = yield* Effect.flip(
-          workRead.get(badExtraKey).pipe(Effect.provide(FeedDepsNoopLayer)),
+        // 3. Every put runs the route's check: a doc it refuses never lands.
+        const refused = yield* Effect.flip(
+          asWrite(
+            host,
+            human,
+          )((by) =>
+            Context.get(host.ctx, WorkWrite).put(
+              ductsKey,
+              { doc: { cells: {} }, expectedRevision: 3 },
+              by,
+            ),
+          ),
         );
-        expect(badExtra.problem).toBe("work.corrupt");
-        expect(badExtra.status).toBe(500);
+        expect(refused).toMatchObject({
+          problem: "work.invalid",
+          status: 422,
+          message: "rules missing",
+        });
+        expect(yield* read(ductsKey)).toEqual({ doc: ductsDoc, revision: 3 });
       }),
   );
 });

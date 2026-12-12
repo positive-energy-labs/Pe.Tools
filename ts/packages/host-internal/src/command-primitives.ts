@@ -414,12 +414,33 @@ export interface CommandWorkReads {
     route: string,
   ): ReturnType<RouteWorkspace["view"]>;
 }
+/** Work writes a command makes, each authored by the command's own admitted `Writer`. */
+interface CommandWorkWrites {
+  /** A trusted host publication (readback, adoption), compare-and-set on `expectedRevision`. */
+  publish(
+    key: Parameters<RouteWorkspace["publish"]>[0],
+    route: string,
+    patches: Parameters<RouteWorkspace["publish"]>[3],
+    expectedRevision: number,
+  ): ReturnType<RouteWorkspace["publish"]>;
+  /** An ordinary undoable edit, a Timeline member like any person's or Pea's. */
+  write(
+    key: Parameters<RouteWorkspace["write"]>[0],
+    route: string,
+    input: Parameters<RouteWorkspace["write"]>[3],
+  ): ReturnType<RouteWorkspace["write"]>;
+  /** Seeds absent Work (revision 0 compare-and-set). */
+  start(
+    key: Parameters<RouteWorkspace["start"]>[0],
+    seed: unknown,
+  ): ReturnType<RouteWorkspace["start"]>;
+}
 export interface CommandContext {
   admission: ActionAdmission;
   caller: Caller;
   act(): DocumentActTarget;
   basis: Basis | null;
-  readonly work: CommandWorkReads & Pick<RouteWorkspace, "publish">;
+  readonly work: CommandWorkReads & CommandWorkWrites;
   consumed: Consumed[];
   selectWork<S extends z.ZodType>(
     spec: WorkSpec<S>,

@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import { documentKeySchema, type StatelessRead } from "@pe/host-contracts/agent";
 import { CheckpointHistory } from "@pe/host-core";
 import { checkpointHistoryLayer } from "@pe/host-core/history";
+import { workRoutesLayer } from "@pe/host-core/journal";
 import { Context, Effect, Layer } from "effect";
 import { desktopAuthorityDbLayer, desktopBlobStoreLayer } from "../src/local/index.ts";
 
@@ -59,6 +60,7 @@ const bench = Effect.scoped(
         Layer.mergeAll(
           desktopAuthorityDbLayer(join(bundle, "pe.db"), { walCheckpointInterval: "250 millis" }),
           desktopBlobStoreLayer(bundle),
+          workRoutesLayer,
         ),
       ),
     );

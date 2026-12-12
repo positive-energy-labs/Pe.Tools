@@ -5,7 +5,7 @@ import {
   NodeHttpServerRequest,
   NodeServices,
 } from "@effect/platform-node";
-import { catalogWorkSpecs, feedDep } from "@pe/host-contracts/agent";
+import { catalogWorkSpecs } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -21,7 +21,6 @@ import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import {
   CacheDb,
   CheckpointHistory,
-  FactClock,
   identify,
   makeSharedInProcDoor,
   PrincipalVerifier,
@@ -29,6 +28,9 @@ import {
   RevitFleet,
   RevitRead,
   RunRegistry,
+  WorkRead,
+  WorkRoutes,
+  WorkWrite,
   type CoreDb,
   type InProcDoor,
   type RequestIdentityValue,
@@ -37,7 +39,6 @@ import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
 import { fleetRosterRow } from "@pe/host-internal/product";
-import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
@@ -60,11 +61,7 @@ import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer, type DesktopHostOptions, type DesktopHostServices } from "./compose.ts";
 import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
-import {
-  DesktopHostConfig,
-  desktopPeDbPath,
-  type DesktopHostConfigValue,
-} from "./desktop-config.ts";
+import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
 import { feedRoute } from "./feed.ts";
@@ -105,6 +102,7 @@ import {
 } from "./page-identity.ts";
 import { nativeViews } from "./page-native-view.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
+import { coreWorkStore } from "./work-store.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -862,7 +860,6 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
       const history = yield* CheckpointHistory;
       const fleet = yield* RevitFleet;
       const revitRead = yield* RevitRead;
-      const factClock = yield* FactClock;
       const callbacks = yield* FiberSet.make();
       const runCallback = yield* FiberSet.runtimePromise(callbacks)();
       const inProcHostCall: HostCall = (key, request, at) =>
@@ -908,21 +905,17 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
         // Route-free catalog owners: Work with no Page (ADR 0030 rule 2). Pea's doors list them like any Work.
         ...Object.values(catalogWorkSpecs).map((spec) => ({ spec })),
       ];
-      const workStore = peDbRouteDocumentStore(
-        () => sharedPeDb(desktopPeDbPath(options.config)),
-        Date.now,
-        (targetKey, seq) => {
-          try {
-            factClock.commitSync(feedDep.work(targetKey), seq);
-          } catch {
-            // Ignore unspellable route keys.
-          }
-        },
-      );
       const workspace = new RouteWorkspace({
         registrations,
-        store: workStore,
-        publicationActor: () => ({ kind: "human", via: "local" }),
+        store: coreWorkStore(
+          {
+            workRead: yield* WorkRead,
+            workWrite: yield* WorkWrite,
+            workRoutes: yield* WorkRoutes,
+            runs: yield* RunRegistry,
+          },
+          runCallback,
+        ),
       });
       yield* Effect.promise(() => workspace.ready);
       const pointers = threadPointerPort();

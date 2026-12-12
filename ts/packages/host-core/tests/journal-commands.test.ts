@@ -87,10 +87,9 @@ const makeCommand = (key: string, options: Options = {}) => {
   const confirmed = (plan: CommandRetirementPlan | null, result: unknown) =>
     options.perFamily && plan
       ? {
-          confirmedRetirement: {
-            ...plan,
-            paths: cells(...((result as { families?: string[] }).families ?? [])),
-          },
+          confirmedRetirement: [
+            { ...plan, paths: cells(...((result as { families?: string[] }).families ?? [])) },
+          ],
         }
       : {};
   const command: Command<Input, Prepared> = {
@@ -115,7 +114,7 @@ const makeCommand = (key: string, options: Options = {}) => {
           ...(options.held && {
             held: { kind: options.held, message: "This act is the person's to release." },
           }),
-          retire: plan,
+          ...(plan && { retire: [plan] }),
         };
       }),
     run: (prepared, step) =>
@@ -157,7 +156,10 @@ const makeCommand = (key: string, options: Options = {}) => {
           result = sent.outcome.result;
         }
         if (options.interruptAfter) return yield* Effect.interrupt;
-        if (options.confirm) return { result, confirmedRetirement: options.confirm(prepared.plan) };
+        if (options.confirm) {
+          const confirmed = options.confirm(prepared.plan);
+          return { result, ...(confirmed && { confirmedRetirement: [confirmed] }) };
+        }
         return { result, ...confirmed(prepared.plan, result) };
       }),
     ...(options.recover && {

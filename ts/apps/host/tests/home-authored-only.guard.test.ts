@@ -1,4 +1,4 @@
-import { workStoreFixture } from "./storage.ts";
+import { seedWorkFixture } from "./storage.ts";
 import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
 import { ledgerFixture } from "./storage.ts";
@@ -129,10 +129,10 @@ async function bootstrap(machine: Machine, home: string) {
   await content.read();
   await content.close();
   await imported;
-  await workStoreFixture(join(machine.state, "Work")).setState({
-    targetKey: "document:one",
+  await seedWorkFixture(join(machine.state, "Work"), {
     route: "pipe-systems",
-    value: { rows: [machine.name] },
+    address: "document:one",
+    doc: { rows: [machine.name] },
   });
   const pages = asCaller(
     human,

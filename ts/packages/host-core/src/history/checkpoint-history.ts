@@ -23,8 +23,15 @@ import {
 import { z } from "zod";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
-import { CheckpointHistory, Refused, type HistoryPoint, type Publication } from "../services.ts";
-import { historyKv, historySubject } from "./schema.ts";
+import {
+  CheckpointHistory,
+  Refused,
+  WorkRoutes,
+  type HistoryPoint,
+  type Publication,
+} from "../services.ts";
+import { documentWorks } from "../journal/work-rows.ts";
+import { historyKv } from "./schema.ts";
 
 /** Header carrying a viewed checkpoint id; any write carrying it fails closed (`409 history.read-only`). */
 export const HISTORY_READ_ONLY_HEADER = "x-pe-history-point";
@@ -101,6 +108,7 @@ const storedPublicationRefSchema = z.object({
 
 const storedWorkRefSchema = z.object({
   key: workKeySchema,
+  revision: z.number().int().nonnegative(),
   blobSha: sha256Schema,
   sizeBytes: z.number().int().nonnegative(),
 });
@@ -219,9 +227,10 @@ type WorkerCommand =
 export const makeCheckpointHistory: Effect.Effect<
   CheckpointHistory["Service"],
   never,
-  AuthorityDb | BlobStore | Scope.Scope
+  AuthorityDb | BlobStore | WorkRoutes | Scope.Scope
 > = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
+  const workRoutes = yield* WorkRoutes;
   const blobs = yield* BlobStore;
   const rawLimits = yield* CheckpointHistoryLimits;
   const maxBytes = Math.max(0, Math.trunc(rawLimits.maxBytes));
@@ -292,16 +301,9 @@ export const makeCheckpointHistory: Effect.Effect<
       sizeBytes: entry.bytes.byteLength,
     }));
 
-    // Read current document Work directly from AuthorityDb (zero Revit/home re-reads).
-    const rawWorkRows = yield* authority
-      .read((db) =>
-        db
-          .select({ scopeKey: historySubject.scopeKey, docJson: historySubject.docJson })
-          .from(historySubject)
-          .where(eq(historySubject.sink, "work"))
-          .orderBy(asc(historySubject.scopeKey))
-          .all(),
-      )
+    // Read current document Work from AuthorityDb (zero Revit/home re-reads), through its owner.
+    const currentWork = yield* authority
+      .read((db) => documentWorks(db, document, workRoutes, parseWorkKey))
       .pipe(
         Effect.mapError(
           () =>
@@ -312,31 +314,11 @@ export const makeCheckpointHistory: Effect.Effect<
             }),
         ),
       );
-
-    const workEntries: Array<{
-      readonly key: WorkKey;
-      readonly bytes: Uint8Array;
-      readonly blobSha: Sha256;
-      readonly sizeBytes: number;
-    }> = [];
-    for (const row of rawWorkRows) {
-      const parsedKey = parseWorkKey(row.scopeKey);
-      if (!parsedKey || parsedKey.binding !== "document" || parsedKey.target !== document) {
-        continue;
-      }
-      const parsedDoc = yield* Effect.try({
-        try: () => JSON.parse(row.docJson) as unknown,
-        catch: () => undefined,
-      }).pipe(Effect.option);
-      if (Option.isNone(parsedDoc)) continue;
-      const bytes = encodeJsonBytes(parsedDoc.value);
-      workEntries.push({
-        key: parsedKey,
-        bytes,
-        blobSha: sha256Hex(bytes),
-        sizeBytes: bytes.byteLength,
-      });
-    }
+    // The blob is the bare document; its revision rides in the ref beside it.
+    const workEntries = currentWork.map(({ key, revision, doc }) => {
+      const bytes = encodeJsonBytes(doc);
+      return { key, revision, bytes, blobSha: sha256Hex(bytes), sizeBytes: bytes.byteLength };
+    });
 
     const atMs = yield* Clock.currentTimeMillis;
     const id = crypto.randomUUID();
@@ -351,6 +333,7 @@ export const makeCheckpointHistory: Effect.Effect<
     const workRefJsons = workEntries.map((entry) =>
       JSON.stringify({
         key: entry.key,
+        revision: entry.revision,
         blobSha: entry.blobSha,
         sizeBytes: entry.sizeBytes,
       }),
@@ -842,7 +825,11 @@ export const makeCheckpointHistory: Effect.Effect<
     Option.Option<{
       readonly point: HistoryPoint;
       readonly publications: ReadonlyArray<Publication>;
-      readonly work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
+      readonly work: ReadonlyArray<{
+        readonly key: WorkKey;
+        readonly revision: number;
+        readonly doc: unknown;
+      }>;
     }>
   > {
     const prefixStart = `${pointId}:`;
@@ -927,7 +914,8 @@ export const makeCheckpointHistory: Effect.Effect<
       });
     }
 
-    const work: Array<{ readonly key: WorkKey; readonly doc: unknown }> = [];
+    const work: Array<{ readonly key: WorkKey; readonly revision: number; readonly doc: unknown }> =
+      [];
     for (const row of snapshot.workRows) {
       let rawRef: unknown;
       try {
@@ -949,7 +937,7 @@ export const makeCheckpointHistory: Effect.Effect<
       } catch {
         return Option.none();
       }
-      work.push({ key: parsedRef.data.key, doc });
+      work.push({ key: parsedRef.data.key, revision: parsedRef.data.revision, doc });
     }
 
     return Option.some({
@@ -967,17 +955,17 @@ export const makeCheckpointHistory: Effect.Effect<
   });
 });
 
-/** Scoped `CheckpointHistory` Layer over `AuthorityDb` and `BlobStore`. */
+/** Scoped `CheckpointHistory` Layer over `AuthorityDb`, `BlobStore` and the host's `WorkRoutes`. */
 export const checkpointHistoryLayer: Layer.Layer<
   CheckpointHistory,
   never,
-  AuthorityDb | BlobStore
+  AuthorityDb | BlobStore | WorkRoutes
 > = Layer.effect(CheckpointHistory, makeCheckpointHistory);
 
 /** Build a `CheckpointHistory` Layer with explicit retention / byte-cap overrides. */
 export const checkpointHistoryLayerWith = (
   options: Partial<CheckpointHistoryLimitsConfig>,
-): Layer.Layer<CheckpointHistory, never, AuthorityDb | BlobStore> =>
+): Layer.Layer<CheckpointHistory, never, AuthorityDb | BlobStore | WorkRoutes> =>
   checkpointHistoryLayer.pipe(
     Layer.provide(
       Layer.succeed(CheckpointHistoryLimits, {

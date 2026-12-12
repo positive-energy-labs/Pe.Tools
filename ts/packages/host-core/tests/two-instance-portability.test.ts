@@ -138,7 +138,7 @@ describe("Gate 3: two-instance portability harness", () => {
               kind: "rooms",
               scopeKey: "rooms/doc-1",
               revision: 1,
-              history: 1,
+              schemaVersion: 1,
               sink: "work",
               docJson: JSON.stringify({ rooms: [] }),
               updatedMs: 1000,
