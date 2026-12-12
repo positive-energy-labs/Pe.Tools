@@ -147,7 +147,7 @@ const appliedReceipts = z.object({
     z.object({ familyName: z.string(), success: z.boolean(), converged: z.boolean() }),
   ),
 });
-export const confirmedRetirement = (
+const confirmedRetirement = (
   consumed: Retirement,
   patchNames: readonly string[] | null | undefined,
   receipts: readonly { familyName: string; success: boolean; converged: boolean }[],
@@ -1330,10 +1330,7 @@ export const projectReader = Effect.fn("Families.projectReader")(function* (
 });
 
 /** What a families.read receipt carries for the observation it bound at a Work revision. */
-export const familiesReadResult = (
-  saved: z.input<typeof familiesObservationSchema>,
-  revision: number,
-) =>
+const familiesReadResult = (saved: z.input<typeof familiesObservationSchema>, revision: number) =>
   summarizeFamiliesObservation(
     familiesObservationSchema.parse({ ...saved, envelope: { revision } }),
   );

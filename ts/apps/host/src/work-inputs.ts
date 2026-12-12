@@ -42,10 +42,10 @@ import {
 /** The exact feed admission, from the public Reading contract that carries it. */
 type WorkAdmission = NonNullable<Extract<ReadingRequest, { kind: "work" }>["admission"]>;
 
-export type WorkView = "read" | "raw" | "view" | "feed";
+type WorkView = "read" | "raw" | "view" | "feed";
 /** The Work member of RecordedInput: the canonical Work key and the read shape it names. */
-export type WorkInput = { readonly kind: "work"; readonly key: string; readonly view: WorkView };
-export const workInput = (key: WorkKey, view: WorkView): WorkInput => ({
+type WorkInput = { readonly kind: "work"; readonly key: string; readonly view: WorkView };
+const workInput = (key: WorkKey, view: WorkView): WorkInput => ({
   kind: "work",
   key: workKey(key),
   view,
@@ -57,7 +57,7 @@ type Reads = {
   view: Awaited<ReturnType<RouteWorkspace["view"]>>;
 };
 type ReadView = keyof Reads;
-export type WorkValue<V extends ReadView> = Reads[V];
+type WorkValue<V extends ReadView> = Reads[V];
 
 const revision = z.number().int().nonnegative();
 const raw = z
@@ -105,14 +105,16 @@ const codec = <A>(contract: keyof typeof contracts) =>
         `Recorded Work ${contract} violates its contract`,
     ),
   ) as unknown as Schema.Codec<A, Schema.Json>;
-export const workInputCodecs: {
+const workInputCodecs: {
   readonly [V in ReadView]: Schema.Codec<WorkValue<V>, Schema.Json>;
 } = { read: codec("read"), raw: codec("raw"), view: codec("view") };
-export const workFeedCodecs: { readonly [S in WorkFeedShape]: Schema.Codec<unknown, Schema.Json> } =
-  { work: codec("work"), "work-acks": codec("work-acks") };
+const workFeedCodecs: { readonly [S in WorkFeedShape]: Schema.Codec<unknown, Schema.Json> } = {
+  work: codec("work"),
+  "work-acks": codec("work-acks"),
+};
 
 /** The fence a Work taking is kept under: its canonical key, plus the feed's exact admission and shape. */
-export const workInputScope = (
+const workInputScope = (
   key: WorkKey,
   feed?: { readonly admission: WorkAdmission; readonly shape: WorkFeedShape },
 ) => canonicalJson(feed ? [workKey(key), feed.shape, feed.admission] : [workKey(key)]);

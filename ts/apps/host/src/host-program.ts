@@ -211,7 +211,7 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
  */
 export const openJournal = (stamp: ReceiptStamp | null, dir?: StateDirectory) =>
   Layer.build(ActionJournalService.live(stamp, dir));
-export const launchOverJournal = <J, ROut, E, R>(
+const launchOverJournal = <J, ROut, E, R>(
   journal: Context.Context<J>,
   launched: Layer.Layer<ROut, E, R>,
 ) => Layer.launch(launched).pipe(Effect.provideContext(journal));

@@ -17,8 +17,7 @@
     "./product": "./src/product.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",

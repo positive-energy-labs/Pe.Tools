@@ -225,7 +225,7 @@ export function manyField<
   };
 }
 /** Structured Page values have one JSON spelling. */
-export const jsonCodec = <S extends z.ZodType>(schema: S): Codec<z.output<S>> => ({
+const jsonCodec = <S extends z.ZodType>(schema: S): Codec<z.output<S>> => ({
   encode: JSON.stringify,
   decode: (text) => {
     try {

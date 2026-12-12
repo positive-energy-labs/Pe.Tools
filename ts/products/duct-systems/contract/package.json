@@ -12,8 +12,7 @@
     "./slots": "./src/slots.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test --passWithNoTests"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/ducts-contract": "workspace:*",

@@ -161,7 +161,7 @@ export interface PeRouteInvocation {
   readonly finish?: (result: { response: Response } | { error: unknown }) => Promise<void>;
 }
 
-export type PeMatchedRoute = {
+type PeMatchedRoute = {
   readonly id: string;
   readonly route: DeclaredPeRoute;
   readonly params: Record<string, string>;

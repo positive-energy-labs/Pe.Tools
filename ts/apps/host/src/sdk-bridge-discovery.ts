@@ -81,7 +81,7 @@ const sessionRoots = (value: string | readonly string[]): readonly string[] =>
     .filter(Boolean);
 
 /** The SDK census proves the process. The pid-named SDK port file supplies its private token. */
-export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
+const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
   rootsInput: string | readonly string[],
 ) {
   const roots = sessionRoots(rootsInput);

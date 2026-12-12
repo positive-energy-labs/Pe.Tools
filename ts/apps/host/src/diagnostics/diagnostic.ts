@@ -31,7 +31,7 @@ const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
 type KeyFingerprint = string & Brand.Brand<"KeyFingerprint">;
 type CatalogModel = string & Brand.Brand<"AuditedModel">;
 const catalogModel = Brand.nominal<CatalogModel>();
-export type AuditedModel = CatalogModel | "other";
+type AuditedModel = CatalogModel | "other";
 type DiagnosticReason =
   | LaneNeed
   | "active-work"
@@ -169,7 +169,7 @@ type DiagnosticEvent =
   | "setup-operation"
   | "sidecar"
   | "page";
-export const unknownEvidence = { source: "unknown" } as const;
+const unknownEvidence = { source: "unknown" } as const;
 type SavedSetupEvidence =
   | typeof unknownEvidence
   | {
@@ -256,18 +256,18 @@ const typedEventFields = new Set([
   "fingerprint",
 ]);
 
-export type ProjectedDiagnostic<Kind extends "event" | "frame"> = string &
+type ProjectedDiagnostic<Kind extends "event" | "frame"> = string &
   Brand.Brand<`ProjectedDiagnostic:${Kind}`>;
 const projectedEvent = Brand.nominal<ProjectedDiagnostic<"event">>();
 const projectedFrame = Brand.nominal<ProjectedDiagnostic<"frame">>();
 export type SendSink = (line: ProjectedDiagnostic<"event">, at: number) => void;
-export type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
+type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
 let sendSink: SendSink | undefined;
-export const setSendAuditSink = (sink: SendSink | undefined) => {
+const setSendAuditSink = (sink: SendSink | undefined) => {
   sendSink = sink;
 };
 
-export const catalogModelForAudit = (
+const catalogModelForAudit = (
   requested: string,
   models: readonly { model: string }[],
   secrets?: Iterable<string>,
@@ -305,7 +305,7 @@ const validateId = (shape: RegExp, value: unknown, secrets: readonly string[]) =
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const logDiagnostic = (line: ProjectedDiagnostic<"event">) => Effect.logInfo(line);
 
-export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => [], sink?: SendSink) {
+function makeEngineDiagnostics(secrets: () => Iterable<string> = () => [], sink?: SendSink) {
   const knownSecrets = () =>
     Array.from(new Set([...currentDiagnosticSecrets(), ...secrets()]))
       .filter((value) => value.length >= minimumKnownCredentialLength)

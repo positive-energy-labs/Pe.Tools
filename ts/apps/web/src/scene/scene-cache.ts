@@ -11,7 +11,7 @@ const MAX_DECODED_BYTES = 512 * 1024 * 1024;
 const MAX_DECODED_SCENES = 32;
 const MAX_PREPARED_BYTES = 32 * 1024 * 1024;
 
-export type CachedSceneData = { metadata: Psc1Metadata; positions: Float32Array };
+type CachedSceneData = { metadata: Psc1Metadata; positions: Float32Array };
 type Entry<T> = { value: T; bytes: number; optional: boolean };
 
 const sumBytes = <T>(map: Map<string, Entry<T>>) => {
@@ -67,7 +67,7 @@ function evictOne<T>(map: Map<string, Entry<T>>): boolean {
   return true;
 }
 
-export class SceneResourceCache {
+class SceneResourceCache {
   readonly maxDecodedBytes: number;
   readonly maxDecodedScenes: number;
   readonly maxPreparedBytes: number;

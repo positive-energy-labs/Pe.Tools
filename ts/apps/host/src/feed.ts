@@ -175,7 +175,7 @@ export function publishDepFacts(
 }
 
 /** One `/feed` stream: the facts after the reader's cursor, then every fact as it is published. */
-export function feedResponse(facts: HostFacts, request: Request): Response {
+function feedResponse(facts: HostFacts, request: Request): Response {
   const asked =
     new URL(request.url).searchParams.get("after") ?? request.headers.get("last-event-id");
   const last = facts.last;

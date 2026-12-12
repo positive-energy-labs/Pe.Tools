@@ -28,13 +28,6 @@ export async function mkdtemp(prefix: string): Promise<string> {
   await mkdir(directory.path, { recursive: true });
   return directory.path;
 }
-export async function mkdtempWork(prefix: string): Promise<string> {
-  const root = await mkdtemp(prefix);
-  const directory = stateFixture(root);
-  const work = stateTree(dirname(directory.machine.state)).directory("Work");
-  await mkdir(work.path, { recursive: true });
-  return work.path;
-}
 export function stateFixture(path: string): StateDirectory {
   const target = resolve(path);
   for (let ancestor = target; ; ancestor = dirname(ancestor)) {

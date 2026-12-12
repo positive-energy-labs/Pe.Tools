@@ -298,7 +298,7 @@ function classifySdkReply(
 }
 
 /** Only parsed SDK outcomes attest dispatch. CLI entry alone proves no native effect. */
-export async function dispatchSdk(
+async function dispatchSdk(
   input: SdkStepInput,
   requestId: string,
   keepEnvelope = false,

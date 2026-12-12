@@ -1435,7 +1435,7 @@ const readCoreRoutes = (
     }),
   );
 
-export const readInputRoutes = (
+const readInputRoutes = (
   inputs: HostInputContext["Service"],
   options: Parameters<typeof makeReadOwner>[1] = {},
 ) =>

@@ -157,7 +157,6 @@
   "scripts": {
     "build": "node scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
-    "test": "vp test",
     "check": "vp check",
     "prepublishOnly": "vp run build",
     "codegen:sdk-wire": "node scripts/sdk-wire.ts",

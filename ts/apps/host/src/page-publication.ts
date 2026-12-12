@@ -417,7 +417,7 @@ export async function preparePagePublication(
 }
 
 /** The frozen version is checked at the actual file effect, after admission and capture. */
-export async function pageVersion(source: PagesSource, slug: string): Promise<string | null> {
+async function pageVersion(source: PagesSource, slug: string): Promise<string | null> {
   const index = join(await pageHomeRoot(source, slug), slug, "index.html");
   await ordinaryPath(index);
   const bytes = await readFile(index).catch((error: NodeJS.ErrnoException) => {
@@ -427,7 +427,7 @@ export async function pageVersion(source: PagesSource, slug: string): Promise<st
   return bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
 }
 
-export async function commitPagePublication(
+async function commitPagePublication(
   source: PagesSource,
   prepared: Awaited<ReturnType<typeof preparePagePublication>>,
   expectedVersion: string | null,

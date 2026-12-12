@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
@@ -11,7 +11,7 @@ const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], {
 }).trim();
 const sources = execFileSync("git", ["ls-files", "*.cs"], { cwd: repo, encoding: "utf8" })
   .split("\n")
-  .filter(Boolean);
+  .filter((path) => Boolean(path) && existsSync(resolve(repo, path)));
 
 describe("one text→value parse for a measurable spec", () => {
   it("calls Revit's unit parser only inside UnitValueResolver", () => {

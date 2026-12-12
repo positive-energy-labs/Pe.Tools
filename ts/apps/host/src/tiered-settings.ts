@@ -41,7 +41,7 @@ const tierFileKind = homeKind({
   place: (owner) => `${owner} settings`,
 });
 
-export interface HomeWriteSource {
+interface HomeWriteSource {
   rows(filter: { owner: string; homes: readonly string[] }): HomeWriteRow[];
   step(ref: { home: string; sha256: string }, by: Caller): Promise<HomeWrite>;
 }
@@ -120,7 +120,7 @@ const undoRefusal = (row: HomeWriteRow): string | null => {
     return `${row.path} cannot be read. The file is kept.`;
   }
 };
-export const homeWriteSource: HomeWriteSource = {
+const homeWriteSource: HomeWriteSource = {
   rows: ({ owner, homes }) =>
     events()
       .map(({ row }) => row)

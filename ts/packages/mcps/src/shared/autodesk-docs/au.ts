@@ -35,7 +35,7 @@ const itemSchema = z.object({
   }),
 });
 
-export type AuClass = {
+type AuClass = {
   title: string;
   slug: string;
   url: string;
@@ -48,7 +48,7 @@ export type AuClass = {
 };
 
 /** Trims one raw Contentful item (~20 KB each with link metadata) to what an agent needs. */
-export function trimAuItem(raw: unknown): AuClass {
+function trimAuItem(raw: unknown): AuClass {
   const { fields } = itemSchema.parse(raw);
   const unit = fields.units?.[0]?.fields;
   const attachments = (unit?.attachments ?? []).flatMap((a) => {
@@ -71,7 +71,7 @@ export function trimAuItem(raw: unknown): AuClass {
   };
 }
 
-export function parseAuHits(items: unknown[], max: number): DocsHit[] {
+function parseAuHits(items: unknown[], max: number): DocsHit[] {
   return items.slice(0, max).map((raw) => {
     const hit = trimAuItem(raw);
     return {
@@ -84,7 +84,7 @@ export function parseAuHits(items: unknown[], max: number): DocsHit[] {
   });
 }
 
-export function formatAuClass(item: AuClass): string {
+function formatAuClass(item: AuClass): string {
   const lines = [
     `# ${item.title}`,
     `${item.url}${item.year ? ` (AU ${item.year}${item.eventId ? `, ${item.eventId}` : ""})` : ""}`,

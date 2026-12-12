@@ -33,11 +33,9 @@ catalog:
   typescript: ^6.0.3
   # Exact: a beta compiler. The editor and vite still use typescript above.
   tsrs: 7.1.0-beta.tsrs8
-  "@testing-library/user-event": 14.6.1
   "@llamaindex/liteparse": 2.18.0
   pngjs: 7.0.0
   "@types/pngjs": 6.0.5
-  fast-check: 4.11.0
   "@lucide/icons": 1.21.0
   # CodeMirror 6: the one code/JSON editor (`@pe/ui/editor`).
   "@codemirror/view": ^6.44.2

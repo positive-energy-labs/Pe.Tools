@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import { Cause, Context, Effect, Layer, Option, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { address, type HistoryPose } from "@pe/host-contracts/agent";
 import { createCasStore } from "@pe/host-internal/cas";
@@ -48,6 +48,22 @@ const WAL_BOUND_BYTES = 16 * 1024 * 1024;
 const fileSize = (filePath: string): number => (existsSync(filePath) ? statSync(filePath).size : 0);
 
 const makeTempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+
+const withReader = async <T>(
+  dir: string,
+  bounds: { readonly maxBytes: number; readonly maxTakings: number },
+  use: (reader: Effect.Success<ReturnType<typeof openRecordingReader>>) => Promise<T>,
+): Promise<T> => {
+  const scope = await settle(Scope.make());
+  try {
+    const reader = await settle(
+      openRecordingReader(dir, identity, bounds).pipe(Effect.provideService(Scope.Scope, scope)),
+    );
+    return await use(reader);
+  } finally {
+    await settle(Scope.close(scope, Exit.void));
+  }
+};
 
 const blobShaForTaking = (bundleDir: string, taking: Taking): string => {
   if (taking.outcome.kind !== "answered" && taking.outcome.kind !== "observed") {
@@ -273,48 +289,49 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
       writeFileSync(garbagePath, corrupted);
 
       // Reopen read-only: intact entry serves exact data; every torn entry refuses cleanly.
-      const reader = await settle(openRecordingReader(dir, identity, bounds));
-      const cold = new History(reader, settle);
+      await withReader(dir, bounds, async (reader) => {
+        const cold = new History(reader, settle);
 
-      const intact = cases.get("intact")!;
-      const servedIntact = await cold.publication(
-        intact.point.id,
-        pose.instance,
-        "main",
-        intact.pub.key,
-      );
-      expect(servedIntact).toMatchObject({ evaluation: intact.pub.answer.evaluation });
-
-      for (const label of ["missing", "zero", "truncated", "garbage"] as const) {
-        const target = cases.get(label)!;
-        const obsExit = await settleExit(reader.observation(target.taking));
-        expect(obsExit._tag, `${label}: observation refused`).toBe("Failure");
-        if (obsExit._tag === "Failure") {
-          const failure = Option.getOrUndefined(Cause.findErrorOption(obsExit.cause));
-          expect(failure, `${label}: typed InvalidRead failure`).toBeInstanceOf(InvalidRead);
-          expect(failure?.problem).toMatch(/^recording\.(tamper|miss)$/);
-        }
-        await expect(
-          cold.publication(target.point.id, pose.instance, "main", target.pub.key),
-          `${label}: History.publication refuses with InvalidRead`,
-        ).rejects.toSatisfy(
-          (error: unknown) =>
-            error instanceof InvalidRead &&
-            (error.problem === "recording.tamper" || error.problem === "recording.miss"),
+        const intact = cases.get("intact")!;
+        const servedIntact = await cold.publication(
+          intact.point.id,
+          pose.instance,
+          "main",
+          intact.pub.key,
         );
-      }
+        expect(servedIntact).toMatchObject({ evaluation: intact.pub.answer.evaluation });
 
-      // History.list never crashes on torn entries; marks them unavailable while keeping intact points.
-      const listed = await cold.list(docKey);
-      expect(listed.points.length).toBeGreaterThanOrEqual(faultKinds.length);
-      const unavailablePoints = new Set(listed.unavailable.map((u) => u.point));
-      expect(unavailablePoints.has(intact.point.id)).toBe(false);
-      for (const label of ["missing", "zero", "truncated", "garbage"] as const) {
-        expect(
-          unavailablePoints.has(cases.get(label)!.point.id),
-          `${label} marked unavailable in History.list`,
-        ).toBe(true);
-      }
+        for (const label of ["missing", "zero", "truncated", "garbage"] as const) {
+          const target = cases.get(label)!;
+          const obsExit = await settleExit(reader.observation(target.taking));
+          expect(obsExit._tag, `${label}: observation refused`).toBe("Failure");
+          if (obsExit._tag === "Failure") {
+            const failure = Option.getOrUndefined(Cause.findErrorOption(obsExit.cause));
+            expect(failure, `${label}: typed InvalidRead failure`).toBeInstanceOf(InvalidRead);
+            expect(failure?.problem).toMatch(/^recording\.(tamper|miss)$/);
+          }
+          await expect(
+            cold.publication(target.point.id, pose.instance, "main", target.pub.key),
+            `${label}: History.publication refuses with InvalidRead`,
+          ).rejects.toSatisfy(
+            (error: unknown) =>
+              error instanceof InvalidRead &&
+              (error.problem === "recording.tamper" || error.problem === "recording.miss"),
+          );
+        }
+
+        // History.list never crashes on torn entries; marks them unavailable while keeping intact points.
+        const listed = await cold.list(docKey);
+        expect(listed.points.length).toBeGreaterThanOrEqual(faultKinds.length);
+        const unavailablePoints = new Set(listed.unavailable.map((u) => u.point));
+        expect(unavailablePoints.has(intact.point.id)).toBe(false);
+        for (const label of ["missing", "zero", "truncated", "garbage"] as const) {
+          expect(
+            unavailablePoints.has(cases.get(label)!.point.id),
+            `${label} marked unavailable in History.list`,
+          ).toBe(true);
+        }
+      });
 
       // P43: Reopen writer and recapture the same bytes for zero + truncated blobs -> heals on disk!
       const writer2 = await settle(openRecordingWriter(stateFixture(dir), identity, bounds));
@@ -340,20 +357,21 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
         await settle(writer2.close);
       }
 
-      const readerAfterHeal = await settle(openRecordingReader(dir, identity, bounds));
-      const coldAfterHeal = new History(readerAfterHeal, settle);
-      for (const label of ["zero", "truncated"] as const) {
-        const target = cases.get(label)!;
-        const healed = await coldAfterHeal.publication(
-          target.point.id,
-          pose.instance,
-          "main",
-          target.pub.key,
-        );
-        expect(healed, `${label}: healed after recapture`).toMatchObject({
-          evaluation: target.pub.answer.evaluation,
-        });
-      }
+      await withReader(dir, bounds, async (readerAfterHeal) => {
+        const coldAfterHeal = new History(readerAfterHeal, settle);
+        for (const label of ["zero", "truncated"] as const) {
+          const target = cases.get(label)!;
+          const healed = await coldAfterHeal.publication(
+            target.point.id,
+            pose.instance,
+            "main",
+            target.pub.key,
+          );
+          expect(healed, `${label}: healed after recapture`).toMatchObject({
+            evaluation: target.pub.answer.evaluation,
+          });
+        }
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -460,40 +478,41 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
           db.close();
         }
 
-        const reader = await settle(openRecordingReader(bundleDir, identity, bounds));
-        const count = reader.takingCursor();
-        for (let cursor = 0; cursor < count; cursor++) {
-          const taking = reader.takingAt(cursor);
-          if (!taking) continue;
-          totalEntriesChecked++;
-          const obsExit = await settleExit(reader.observation(taking));
-          if (obsExit._tag === "Success") {
-            const val = obsExit.value as {
-              readonly runId?: unknown;
-              readonly seq?: unknown;
-              readonly tag?: unknown;
-              readonly body?: unknown;
-            };
-            const valid =
-              typeof val?.runId === "number" &&
-              typeof val?.seq === "number" &&
-              val.tag === `r${val.runId}-s${val.seq}` &&
-              typeof val.body === "string" &&
-              val.body.length === 4096;
-            if (valid) totalIntactServed++;
-            else totalCorruptServed++;
-          } else {
-            const failure = Option.getOrUndefined(Cause.findErrorOption(obsExit.cause));
-            if (
-              failure instanceof InvalidRead &&
-              (failure.problem === "recording.tamper" || failure.problem === "recording.miss")
-            ) {
-              totalCleanRefusals++;
+        await withReader(bundleDir, bounds, async (reader) => {
+          const count = reader.takingCursor();
+          for (let cursor = 0; cursor < count; cursor++) {
+            const taking = reader.takingAt(cursor);
+            if (!taking) continue;
+            totalEntriesChecked++;
+            const obsExit = await settleExit(reader.observation(taking));
+            if (obsExit._tag === "Success") {
+              const val = obsExit.value as {
+                readonly runId?: unknown;
+                readonly seq?: unknown;
+                readonly tag?: unknown;
+                readonly body?: unknown;
+              };
+              const valid =
+                typeof val?.runId === "number" &&
+                typeof val?.seq === "number" &&
+                val.tag === `r${val.runId}-s${val.seq}` &&
+                typeof val.body === "string" &&
+                val.body.length === 4096;
+              if (valid) totalIntactServed++;
+              else totalCorruptServed++;
             } else {
-              totalCorruptServed++;
+              const failure = Option.getOrUndefined(Cause.findErrorOption(obsExit.cause));
+              if (
+                failure instanceof InvalidRead &&
+                (failure.problem === "recording.tamper" || failure.problem === "recording.miss")
+              ) {
+                totalCleanRefusals++;
+              } else {
+                totalCorruptServed++;
+              }
             }
           }
-        }
+        });
       }
 
       console.log(
@@ -539,18 +558,19 @@ describe("History WAL bound and torn-blob crash safety (BACKLOG H1)", () => {
       await settle(writer.close);
     }
 
-    const reader = await settle(openRecordingReader(dir, identity, bounds));
-    const kept = reader.takingCursor();
-    expect(kept).toBeGreaterThan(0);
-    expect(kept).toBeLessThan(8);
-    for (let cursor = 0; cursor < kept; cursor++) {
-      const taking = reader.takingAt(cursor);
-      expect(taking, `taking at cursor ${cursor} exists`).toBeDefined();
-      const obs = await settle(reader.observation(taking!));
-      expect(obs, `taking at cursor ${cursor} has intact observation`).toMatchObject({
-        seq: cursor,
-      });
-    }
+    await withReader(dir, bounds, async (reader) => {
+      const kept = reader.takingCursor();
+      expect(kept).toBeGreaterThan(0);
+      expect(kept).toBeLessThan(8);
+      for (let cursor = 0; cursor < kept; cursor++) {
+        const taking = reader.takingAt(cursor);
+        expect(taking, `taking at cursor ${cursor} exists`).toBeDefined();
+        const obs = await settle(reader.observation(taking!));
+        expect(obs, `taking at cursor ${cursor} has intact observation`).toMatchObject({
+          seq: cursor,
+        });
+      }
+    });
     rmSync(dir, { recursive: true, force: true });
   });
 });

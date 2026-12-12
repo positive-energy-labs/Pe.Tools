@@ -19,7 +19,7 @@ import { patchState } from "@pe/host-contracts/kinds";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 
 export const contentRootsRefreshMs = 30_000;
-export const contentRootsResolveTimeoutMs = 5_000;
+const contentRootsResolveTimeoutMs = 5_000;
 export class ContentHomeUnavailable extends Error {
   readonly code = "pod.home-unavailable";
   readonly status = 503;

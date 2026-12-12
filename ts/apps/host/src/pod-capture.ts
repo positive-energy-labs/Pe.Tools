@@ -150,7 +150,7 @@ const censuses = new Map<
     }
   >
 >();
-export function rememberPackageCensus(roots: PodsRoots, listing: PackageListing) {
+function rememberPackageCensus(roots: PodsRoots, listing: PackageListing) {
   censuses.set(
     rootsKey(roots),
     new Map(
@@ -178,7 +178,7 @@ export const packageDiscoveryTimeoutMs = 5_000;
 // Parallel metadata and capture each get one third; root discovery and publication keep the rest.
 export const packagePodWorkTimeoutMs = Math.floor(packageDiscoveryTimeoutMs / 3);
 export const backgroundPodWorkTimeoutMs = 45_000;
-export const backgroundHomeTimeoutMs = 60_000;
+const backgroundHomeTimeoutMs = 60_000;
 const packageScanMaxAgeMs = 60_000;
 
 export class PackageDiscoveryExceeded extends Error {

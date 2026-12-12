@@ -44,7 +44,7 @@ const captureView = createCaptureViewTool(async (documentKey, session) => {
  * with a host homes read (`targetHomes` behind a local op) when a second caller needs a document's
  * homes, or when those probes show up on a slow shared drive.
  */
-export async function documentProjectHome(
+async function documentProjectHome(
   documentKey: string,
   hostBaseUrl = peaHostBaseUrl(),
 ): Promise<string | null> {

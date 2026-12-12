@@ -68,7 +68,7 @@ export interface MarkFrame {
   readonly servedAt: number;
 }
 /** A synchronous holder with its snapshot read straight from it, at the moment of the call. */
-export const hostMarks = (marks: DocumentMarks): HostMarks => {
+const hostMarks = (marks: DocumentMarks): HostMarks => {
   const snapshot = (ref: DocumentKey) =>
     Effect.sync(
       (): MarkSnapshot => ({
@@ -89,7 +89,7 @@ export const hostMarks = (marks: DocumentMarks): HostMarks => {
 };
 
 /** The one refusal an apply over a newer change mark gets. */
-export const STALE_READ = "This read is no longer verified against Revit; read again, then apply.";
+const STALE_READ = "This read is no longer verified against Revit; read again, then apply.";
 
 /** An apply rests on the read taken at `takenAt`; a later mark on its document refuses it undispatched. */
 export function assertFresh(marks: DocumentMarks, ref: DocumentKey, takenAt: string | null): void {

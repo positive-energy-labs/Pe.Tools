@@ -926,7 +926,7 @@ async function dispatch(
  * Schema (74557 bytes against a 180-byte Work doc, Driver C13) stays out unless the read asks
  * `{schema: true}`; the host still validates every write against it.
  */
-export function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
+function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
   if (withSchema || "isError" in result || !("schema" in result)) return result;
   const { schema: _schema, ...work } = result;
   return {

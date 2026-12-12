@@ -97,8 +97,8 @@ const machineActionKey = ({ revit, legs }: Machine) =>
     legs.sessions?.error ?? null,
   ]);
 /** The Machine's InputClock; the owner stamps every publication with it. */
-export const machineClock = () => inputClock(machineActionKey);
-export type MachineListener = (value: Machine, clock: ClockStamp) => void;
+const machineClock = () => inputClock(machineActionKey);
+type MachineListener = (value: Machine, clock: ClockStamp) => void;
 
 /** What the bridge socket says; Machine adds `access`. */
 export type AttachmentRead = Omit<MachineAttachment, "documents"> & {

@@ -56,7 +56,7 @@ import {
   readPackageWork,
 } from "./pod-capture.ts";
 
-export type PackageEntrypoint = {
+type PackageEntrypoint = {
   sourcePath: string;
   name: string | null;
   description: string | null;
@@ -170,7 +170,7 @@ export function podIconResponse(pathname: string, packages: readonly AdmittedPac
   return new Response(null, { status: 404 });
 }
 /** Kind follows the admitted path; declaration exposes a script but does not authorize it. */
-export function kindOfMember(
+function kindOfMember(
   path: string,
   entrypoints: readonly Pick<PackageEntrypoint, "sourcePath">[] = [],
 ): PackageContribution["kind"] | undefined {

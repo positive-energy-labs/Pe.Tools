@@ -99,7 +99,7 @@ const replaceAsync = async (
 
 /** Pin the source graph and a host-stamped event log into one network-independent presentation. */
 /** Offline-only Page runtime embedded solely into standalone HTML exports. */
-export const OFFLINE_PAGE_RUNTIME = `function offlinePage(exported) {
+const OFFLINE_PAGE_RUNTIME = `function offlinePage(exported) {
   let mounted = false;
   const pe = {
     exported,

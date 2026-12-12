@@ -268,7 +268,7 @@ type CommandDependencies = FamilyActionDependencies &
 /** The offer as this host's own executors take it: the capture store whole. */
 export type Offer = ReturnType<typeof hostOffer<CacheReadings>>;
 /** Composed once for this exact runtime. Invocation-local facts live only in bind/prepare. */
-export function commandRegistry(
+function commandRegistry(
   bridge: RevitBridge["Service"],
   offer: Offer,
   deps: CommandDependencies,

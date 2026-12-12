@@ -30,7 +30,7 @@ type Contribution =
   | { kind: "package"; package: AdmittedPackage }
   | { kind: "skill"; skill: SkillSnapshot };
 const decisionsSchema = z.record(z.string(), z.boolean());
-export const decisionsKind = stateKind({
+const decisionsKind = stateKind({
   schema: decisionsSchema,
   place: () => "Pod on and off choices",
   segments: () => stateSegments("pluginDecisions"),

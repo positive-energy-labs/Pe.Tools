@@ -168,7 +168,7 @@ export function requireScriptSuccess(value: unknown): void {
  * nothing here. The bundle still carries every script: native preparation refuses a Pod whose
  * declared entrypoint has no file. The entrypoint matches as native matches it.
  */
-export const scriptRunInputs = <F extends { path: string }>(
+const scriptRunInputs = <F extends { path: string }>(
   files: readonly F[],
   sourcePath: unknown,
 ): F[] => {

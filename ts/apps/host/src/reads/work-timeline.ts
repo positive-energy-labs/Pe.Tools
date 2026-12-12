@@ -152,7 +152,7 @@ const timelineInput = workTimelineArgsSchema.extend({ by: authorSchema });
  * document's receipts; each file Work's file; every declared setting owner's tier files, which the
  * home-write source reads (`tiered-settings.ts` `undoRefusal`); and `shell` (every action receipt).
  */
-export const workTimelineDeps = (
+const workTimelineDeps = (
   { works, document }: Pick<z.output<typeof timelineInput>, "works" | "document">,
   routes: Iterable<string> = documentRoutes,
 ) => {

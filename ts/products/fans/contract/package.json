@@ -18,8 +18,7 @@
     "./slots": "./src/slots.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit",
-    "test": "vp test"
+    "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
     "@pe/ducts-contract": "workspace:*",

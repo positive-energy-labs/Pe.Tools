@@ -37,7 +37,7 @@ export function readHostCheckout(): string | undefined {
   return root;
 }
 
-export function readHostRequest(method: string, url: string, body?: unknown): boolean {
+function readHostRequest(method: string, url: string, body?: unknown): boolean {
   const path = new URL(url, "http://127.0.0.1").pathname;
   if (method === "POST" && path === "/call") {
     const call = body as { key?: unknown } | null;
@@ -165,7 +165,7 @@ function hasValidCheckoutMarker(
   );
 }
 
-export function isCheckoutRequest(
+function isCheckoutRequest(
   req: Pick<IncomingMessage, "headers" | "url"> & {
     socket: Pick<IncomingMessage["socket"], "localPort">;
   },
@@ -218,7 +218,7 @@ export function checkoutIngress(): Plugin {
 }
 
 /** API and document paths overlap; only real document requests enter the app shell. */
-export function isAppNavigation(req: Pick<IncomingMessage, "method" | "headers" | "url">) {
+function isAppNavigation(req: Pick<IncomingMessage, "method" | "headers" | "url">) {
   return (
     req.method === "GET" &&
     (req.headers["sec-fetch-mode"] === "navigate" || req.headers.accept?.includes("text/html")) &&

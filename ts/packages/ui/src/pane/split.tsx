@@ -11,7 +11,7 @@ export type Ground = "page" | "artifact" | "recess" | "desk";
 const GUTTER = 8; // ground's --spacing-gutter
 
 /** The sized side's px: at least its floor, at most `max` and the box less the other floor. */
-export const clampSize = (px: number, box: number, a: number, b: number, max = Infinity) =>
+const clampSize = (px: number, box: number, a: number, b: number, max = Infinity) =>
   Math.round(Math.max(a, Math.min(px, max, box - b - GUTTER)));
 
 /** Reads the saved pose, or saves one; prerender and a refusing store both land in the catch. */

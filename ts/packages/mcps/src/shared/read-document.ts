@@ -133,7 +133,7 @@ async function inside(file: string, folder: string): Promise<boolean> {
 const noHost: ProjectHomeOf = () =>
   Promise.reject(Error("read_document: no host is bound to resolve the document's project home."));
 
-export async function runReadDocument(
+async function runReadDocument(
   raw: ReadDocumentInput,
   projectHomeOf: ProjectHomeOf = noHost,
 ): Promise<ReadDocumentResult> {

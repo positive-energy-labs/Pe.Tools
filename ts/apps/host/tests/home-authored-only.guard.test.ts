@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
+import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
@@ -34,7 +35,9 @@ const SENTINEL_BYTES = "---\nname: office\ndescription: Office rules.\n---\n\nAu
 
 const cleanup: string[] = [];
 afterEach(async () => {
-  for (const dir of cleanup.splice(0)) await rm(dir, { recursive: true, force: true });
+  closeAllSharedPeDbs();
+  for (const dir of cleanup.splice(0))
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");

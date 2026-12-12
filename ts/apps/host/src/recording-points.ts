@@ -25,7 +25,7 @@ const refuse = (problem: string, message: string) =>
   new InvalidRead({ message, status: 409, problem: `recording.${problem}` });
 const bindingKey = (binding: RecordingConsumer) =>
   canonicalJson([binding.instance, binding.reading, binding.argsHash]);
-export interface RecordingPoints {
+interface RecordingPoints {
   readonly list: (document: Document) => Effect.Effect<readonly RecordingPoint[], InvalidRead>;
   readonly get: (
     document: Document,
@@ -152,7 +152,7 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
 });
 
 /** Read-only port. No caller can turn a read-set name into a point. */
-export function recordingPoints(reader: RecordingReader, readSets: ReadSets): RecordingPoints {
+function recordingPoints(reader: RecordingReader, readSets: ReadSets): RecordingPoints {
   const get = Effect.fn("RecordingPoints.get")(function* (
     document: Document,
     id: RecordingPointId,
