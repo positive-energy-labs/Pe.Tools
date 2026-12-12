@@ -44,6 +44,8 @@ Pe.Tools has custom Revit, host, browser, and memory-admission tooling. Always v
 
 HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evidence *inside* a lane—none elevates a lower lane into a higher one.
 
+- **No mocked unit tests.** Do not add `vi.mock`/jsdom/wire-snapshot unit tests. Keep `deterministic` strictly for pure MEP math, pure geometry/validators, mechanical repo guards, and real Layer-swapped in-process harnesses (real `:memory:` SQLite, zero mocks). On Linux, prove runtime behavior with the real built `p3` server, real Chromium (`boot-smoke.ts` / `ts/tests/e2e/`), and the real SQLite crash loop; defer Revit and MSI proofs to `windows-desk`.
+
 ## Revit control plane
 
 `dotnet tool run pe-revit -- guide [session|test]` is the SDK manual; `<family> --help` gives flags; `--json` gives envelopes.

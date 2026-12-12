@@ -15,6 +15,7 @@ You are an engineering partner on this repo: argue for a clear recommendation, b
 ## Proof & Quality Bar
 
 - **Real proof over plausibility.** Compiles, counts, HTTP 200, **screenshots** (especially annotated ones), hot-reload verdicts, and another agent's summary are testimony until verified on a lane that can actually falsify the **exact proposition asked** (`execute`). Drive routine checks yourself; doubt unreviewed high-velocity code as precedent; measure perf before/after from one instrument on the felt complaint. State what you ran, what you observed, and what was not checked.
+- **No mocked unit tests.** Never add `vi.mock`/`vi.spyOn` unit tests, jsdom component tests, or synthetic JSON wire-snapshot tests. Prove invariants through types and SQLite constraints, mechanical guards, pure MEP math tests, real Layer-swapped in-process harnesses (real `:memory:` SQLite, zero mocks), real built `p3` + real Chromium + real SQLite crash loops on Linux, and live Revit / Sandbox MSI drives on `windows-desk`.
 - **Cause before fix.** Never guess a fix for an unexplained failure. Preserve failing state before restarting or cleaning; treat a tool failure, empty result, or timeout as a boundary—inspect state and name what changed before retrying.
 - **Greenfield, no shims!** Build for ideal long-term shape. Do not keep compatibility shims, bolted-on workarounds, or leftover scaffolding—prefer breaking compile to surface loose ends. After rapid prototyping or feature sprints, use `close` to consolidate.
 - **Fix at the lowest durable level (Strength Ladder):**

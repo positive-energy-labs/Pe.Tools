@@ -25,7 +25,7 @@
 ## Ordered deletable slices
 
 Wave: 0 w0-land-prereqs
-Wave-Status: 0 PENDING
+Wave-Status: 0 CLOSED
 Estimate: w0-land-prereqs 2h 0L 0
 
 Wave: 1 w1-revit-fleet w1-action-journal-pe-db w1-history-cache-split w1-security-durability-fixes w1-http-and-products-trim
@@ -52,7 +52,7 @@ Estimate: w3-windows-live-proof 3h 0L 0
 
 | Slice | Status | Disjoint File Set | Falsifier | Observed Paths |
 |---|---|---|---|---|
-| `w0-land-prereqs` | `pending` | Merge `fix/pinned-t3-runtime` (`6efb58240`), `proof/windows-msi-sandbox-0742` (`ff418c3cd`, `ac2210402` minus deleted unit-test hunks), and `cleanup/opinionated-test-purge` (`f814c4596`) into crusade base; `AGENTS.md`, `.agents/skills/execute/SKILL.md`, `.agents/skills/crusade/SKILL.md`, `docs/ARCHITECTURE.md`, stale finished `docs/features/{substrate,ducts,pages,param-tables,spatial,takeoffs}/MAP.md` | (1) Single clean base commit passes `pnpm --dir ts verify` and portable `.NET` build/tests with zero merge regressions (`InstalledTray` `--show-tray` fix, recovered Revit PID adoption fix, pinned `p3` runtime cache, and −99.7K test purge all intact). (2) `AGENTS.md`, `execute`, and `crusade` explicitly ban mocked unit tests (`vi.mock`/jsdom/snapshot theater) and codify real-harness proof on Linux (`p3` + Chromium + SQLite crash loop + Gate 3 in-memory host) with Revit/MSI deferred to `windows-desk`. (3) Stale finished `MAP.md` files swept (promoting only durable rejected paths) and broken links in `docs/ARCHITECTURE.md` fixed. | `AGENTS.md`, `.agents/skills/execute/SKILL.md`, `.agents/skills/crusade/SKILL.md`, `docs/ARCHITECTURE.md`, `ts/apps/host/src/sdk-dispatch.ts`, `dotnet/Pe.Host.Tray/InstalledTray.cs` |
+| `w0-land-prereqs` | `landed` | Merge `fix/pinned-t3-runtime` (`6efb58240`), `proof/windows-msi-sandbox-0742` (`ff418c3cd`, `ac2210402` minus deleted unit-test hunks), and `cleanup/opinionated-test-purge` (`f814c4596`) into crusade base; `AGENTS.md`, `.agents/skills/execute/SKILL.md`, `.agents/skills/crusade/SKILL.md`, `docs/ARCHITECTURE.md`, stale finished `docs/features/{substrate,ducts,pages,param-tables,spatial,takeoffs}/MAP.md` | (1) Single clean base commit passes `pnpm --dir ts verify` and portable `.NET` build/tests with zero merge regressions (`InstalledTray` `--show-tray` fix, recovered Revit PID adoption fix, pinned `p3` runtime cache, and −99.7K test purge all intact). (2) `AGENTS.md`, `execute`, and `crusade` explicitly ban mocked unit tests (`vi.mock`/jsdom/snapshot theater) and codify real-harness proof on Linux (`p3` + Chromium + SQLite crash loop + Gate 3 in-memory host) with Revit/MSI deferred to `windows-desk`. (3) Stale finished `MAP.md` files swept (promoting only durable rejected paths) and broken links in `docs/ARCHITECTURE.md` fixed. | `AGENTS.md`, `.agents/skills/execute/SKILL.md`, `.agents/skills/crusade/SKILL.md`, `docs/ARCHITECTURE.md`, `ts/apps/host/src/sdk-dispatch.ts`, `dotnet/Pe.Host.Tray/InstalledTray.cs` |
 
 ### Wave 1 — Collapse Host Bloat & Close Wave A/B Truth Defects (Shrink Before Wrap)
 

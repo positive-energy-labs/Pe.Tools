@@ -42,7 +42,6 @@ The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles t
 - Decide whether agent settings (Claude, Codex, editor configs, user skills) travel between machines. `kaitpw/config` tracks none of them today.
 - swell has not changed since 2026-10-16 (`8543304`). Owed before a loop can run: a `swell.config.ts`, an always-on machine to host it, pinned sensor tools, and the UI.
 - fallow as a first sensor: `github:fallow-rs/fallow` 3.31.0 installed in 2.9 s and `fallow health --format json` over `ts/` took 2.4 s (2026-10-05). It writes a cache at `ts/.fallow`, which must be gitignored before it lands. No sensor tool is pinned yet.
-- `docs/features/substrate/MAP.md` is the map of crusade `arch-floor-20261206` (ADR 0066), not of this ledger's subject. Move it to its owning feature, or delete it when that effort closes.
 
 - Decide whether the atom inspector needs transient value capture that preserves idle-node disposal. [owed-20261119 tooling-3-015, 1 item]
 - Decide whether the atom inspector needs a recomputation count that includes equal-value results. [owed-20261119 tooling-3-016, 1 item]
