@@ -6,6 +6,7 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-12, `P-080` receipt visibility (root ruling): keep the stricter fail-closed `visible` rule in `ts/packages/host-core/src/journal/journal.ts`. Remote callers and agents see only their own receipts; local humans and the CLI see all. Do not widen remote visibility to Pea's receipts.
 - 2026-12-12, `portable-host-core-20261212` ([ADR 0072](../../adr/0072-portable-effect-host-core.md)) closed at final proven code SHA `65e11201c7945b90a74fe6b22e8ae40f8e4f3a2b`. Zero-Node portable `@pe/host-core` now sits behind 5 narrow Effect v4 ports (`AuthorityDb`/`CacheDb`, `BlobStore`, `ContentStore`, `RevitTransport`, `PrincipalVerifier`/`Credentials`) plus Effect built-ins (`Clock`/`Tracer`) and the `HostContributions` desktop extension seam, keeping 100% of MEP products, `@pe/browser`, Revit web scrapers, Timeline/History `?at=`, and `@pe/ui`. The effort map was deleted at close; git history keeps it (`git log -- docs/features/host/MAP.md`).
 - 2026-12-12, all 4 portability gates run in `pnpm --dir ts verify`: Gate 1 zero-Node `tsc` over core; Gate 2 12/12 Rolldown `platform: neutral` `workerd` bundles (core, its subpaths, and all 5 product host packages including Families); Gate 3 a two-instance concurrent in-process harness on `InMemoryTestLayer` with poisoned loopback `fetch`; Gate 4 Drizzle-only access, the zero-OS-paths `home_write` `CHECK`, and a DO-SQLite typecheck. Guards `test-doubles.guard.test.ts` (zero mocked unit tests), `work-rows-owner.guard.test.ts`, and `native-via.guard.test.ts` hold the seams below.
 - 2026-12-12, pinned p3 runtime `t3-runtime-5f09155ea1` (SHA-256 `13e39630489b1672b824ef24dde5b299963052aefda09fea4f329fd563e865f2`) with durable per-turn `PersonRole` propagation (`p3:5f09155ea1`/`6ec51ba288`).
@@ -386,6 +387,16 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 
 ## Owed
 
+- `W1-001` — Retire the internal native `Popover`/`Dialog` split in `@pe/ui` (coordinated today through `layers.ts`). This means migrating the `Menu`/`Palette` controlled APIs across 4 call sites while keeping CSS anchor positioning.
+- `P-090` — In `desktop-reads.ts`, `home:*` resolves `projectHome` from the Revit session roster without recording a dependency. `document-mark` fabricates `observedSince: 0` when the marks service is unmounted. Also: the test-only `extraReads` parameter, and a redundant roster lookup in `work-scope`.
+- `P-094` — The `op_attempt.kind` enum and `CHECK` in `schema-journal.ts` still allow the retired `'file'`/`'publication'` values. Dead legacy seed helpers remain in `ts/apps/host/tests/storage.ts`, and an orphaned `families/read-costs` row remains in the `pe.db` `kv` table.
+- `P-102` — `work-route.tsx` has unreachable `restore()` re-checks. The `hostFetch` `??` empty-header branch is unwitnessed. A Restore queued before returning to Live becomes a live write on the same document.
+- `P-103` — Minor `I-005` survivors: `resolveHistoricalWork` repeats document/binding checks that capture already enforces. `work-route.tsx` `key={recorded?.point.id ?? "live"}` is unwitnessed on a point-to-point switch. The browser Restore witness lacks a DOM value assertion.
+- `P-106` — `withJournaledDispatch` (`command-registry.ts`) raw-sends silently when no runner is active, and collapses non-stop refusals into `refused` with null evidence.
+- `P-107` — `pe-services.ts` re-decides `t3-client` read-only by label, a second owner beside `identify`. The `toInProc` and session-process helpers are duplicated. `CapabilityActPorts.hostBaseUrl` is a raw-URL test shim.
+- `P-108` — `call-route.ts` hard-codes `freshnessGeneration: "live"` beside the hash. The `D-008` producer decode is unwitnessed with live non-empty `openDocuments` on Linux. `local-ops.ts` has a double cast.
+- `P-110` — Unwitnessed: the `call-route.ts` `freshnessGeneration` (`E`), and `command-primitives.ts` `intentSha` hashing `target.act` instead of `dispatchTarget` (`G`). The `session:<id>` fallback in `revit-read.ts` is unreachable.
+- `P-119` — Repoint the comment at `ts/scripts/prod-loc-census.ts:2` from the deleted `MAP.md` to this ledger. Add a bare drive-letter case (`C:foo`, no backslash) to `pe-db.test.ts` so the drive-letter clause of the `home_write_rel_path` `CHECK` (`homes/schema.ts`) has a witness.
 - `P-095` — Replace the `pe.db` exact `_pe_schema` fingerprint refusal with real forward migrations before external users exist.
 - `P-060` — Decide whether an idle delegated-completion wake run in `p3` inherits `delegatedCompletion.parentRunId`, capped by its children's roles, instead of failing closed to `client`.
 - `P-086` — Reconcile the dev `-no-revit` `pe.db` state-folder split, and guard the late `pe-db-kv` `resolveDb` fallback after `closeSharedPeDb`.
