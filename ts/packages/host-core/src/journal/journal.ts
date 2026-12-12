@@ -67,6 +67,7 @@ import {
   RevitFleet,
   RunRegistry,
   WorkRead,
+  WorkRoutes,
   WorkWrite,
   type CommandRetirementPlan,
   type CommandRunResult,
@@ -78,7 +79,20 @@ import { FactClock } from "../reads/fact-clock.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
-import { authorOf, putWork, readWork, removeWork, retireWork, undoWork } from "./work-rows.ts";
+import {
+  authorOf,
+  landedMoves,
+  listWorks,
+  moveWorks,
+  putWork,
+  readWork,
+  removeWork,
+  restoreWork,
+  retireRoutes,
+  retireWork,
+  settleMove,
+  workHistory,
+} from "./work-rows.ts";
 
 /* ── Command declarations a shell registers ───────────────────────────────────────────────── */
 
@@ -571,59 +585,66 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
   return null;
 }
 
-/** Retires a confirmed plan's cells (only those untouched since `consumedAt`) and publishes it. */
+/**
+ * Retires each confirmed plan's cells (only those untouched since `consumedAt`) in the settling
+ * transaction, stamps the consumed edits with the receipt, and publishes each Work that moved.
+ */
 function retireCells(
   db: CoreDb,
-  receiptId: string,
-  plan: {
-    readonly key: WorkKey;
-    readonly consumedAt: number;
-    readonly paths: ReadonlyArray<WorkPath>;
-  },
+  draft: Pick<Draft, "id" | "caller">,
+  plans: ReadonlyArray<CommandRetirementPlan>,
+  routes: WorkRoutes["Service"],
   at: number,
   onFact?: FactCollector,
 ): ActionReceipt["retirements"] {
-  const { fulfilled, revision } = retireWork(
-    db,
-    plan.key,
-    { consumedAt: plan.consumedAt, paths: plan.paths, receiptId },
-    at,
-  );
-  const address = workAddress(plan.key);
-  const deps: ReadonlyArray<FeedDep> = [feedDep.work(address)];
-  fact(
-    db,
-    "work",
-    null,
-    { kind: "work", key: address, revision, deps, receipt: receiptId },
-    at,
-    onFact,
-  );
-  return [{ work: plan.key, route: plan.key.route, paths: fulfilled.map((path) => [...path]) }];
+  return plans.map((plan) => {
+    const { fulfilled, retired, revision } = retireWork(
+      db,
+      plan.key,
+      { consumedAt: plan.consumedAt, paths: plan.paths, receiptId: draft.id },
+      draft.caller,
+      routes,
+      at,
+    );
+    if (retired.length) {
+      const address = workAddress(plan.key);
+      const deps: ReadonlyArray<FeedDep> = [feedDep.work(address)];
+      fact(
+        db,
+        "work",
+        null,
+        { kind: "work", key: address, revision, deps, receipt: draft.id },
+        at,
+        onFact,
+      );
+    }
+    return { work: plan.key, route: plan.key.route, paths: fulfilled.map((path) => [...path]) };
+  });
 }
 
 /**
- * The plan a confirmed success may retire. A run's `confirmedRetirement` only narrows the bound
- * plan (desktop `family-actions.ts` confirms cells of the consumed set only): same Work, same
- * `consumedAt`, paths within the bound ones. Anything else retires nothing; with no bound plan a
- * run can retire nothing at all.
+ * The plans a confirmed success may retire. A run's `confirmedRetirement` only narrows the bound
+ * plans: same Work, same `consumedAt`, paths within the bound ones. Anything else retires nothing;
+ * with no bound plan a run can retire nothing at all.
  */
 function narrowed(
-  bound: CommandRetirementPlan | null,
-  confirmed: CommandRetirementPlan | null | undefined,
-): CommandRetirementPlan | null {
-  if (confirmed === undefined || !bound) return bound;
-  if (
-    !confirmed ||
-    !sameJson(confirmed.key, bound.key) ||
-    confirmed.consumedAt !== bound.consumedAt
-  )
-    return null;
-  const within = (path: WorkPath) =>
-    bound.paths.some(
-      (outer) => outer.length <= path.length && outer.every((segment, i) => segment === path[i]),
+  bound: ReadonlyArray<CommandRetirementPlan>,
+  confirmed: ReadonlyArray<CommandRetirementPlan> | undefined,
+): ReadonlyArray<CommandRetirementPlan> {
+  if (confirmed === undefined) return bound;
+  return confirmed.flatMap((plan) => {
+    const outer = bound.find(
+      (held) => sameJson(held.key, plan.key) && held.consumedAt === plan.consumedAt,
     );
-  return { ...bound, paths: confirmed.paths.filter(within) };
+    if (!outer) return [];
+    const within = (path: WorkPath) =>
+      outer.paths.some(
+        (prefix) =>
+          prefix.length <= path.length && prefix.every((segment, i) => segment === path[i]),
+      );
+    const paths = plan.paths.filter(within);
+    return paths.length ? [{ ...plan, paths }] : [];
+  });
 }
 
 const executeMark = (db: CoreDb, id: string) => {
@@ -669,6 +690,29 @@ function strand(db: CoreDb, draft: Draft) {
 
 /* ── The service ──────────────────────────────────────────────────────────────────────────── */
 
+/** The route registry's Work rules, as each route's owner registers them (latest wins). */
+export function makeWorkRoutes(): WorkRoutes["Service"] {
+  const rules = new Map<
+    string,
+    { readonly check: (doc: unknown) => string | null; readonly schemaVersion: number }
+  >();
+  return WorkRoutes.of({
+    check: (route, doc) => {
+      const problem = rules.get(route)?.check(doc);
+      return problem
+        ? new Refused({ problem: "work.invalid", message: problem, status: 422 })
+        : null;
+    },
+    schemaVersion: (route) => rules.get(route)?.schemaVersion ?? 1,
+    register: (route, entry) => {
+      rules.set(route, entry);
+      return () => {
+        if (rules.get(route) === entry) rules.delete(route);
+      };
+    },
+  });
+}
+
 export const makeJournal = (options: JournalOptions = {}) =>
   Effect.gen(function* () {
     const rawDb = yield* AuthorityDb;
@@ -678,6 +722,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const fleet = yield* RevitFleet;
     const blobs = yield* BlobStore;
     const contributions = yield* HostContributions;
+    const workRoutes = yield* WorkRoutes;
     const verifier = yield* PrincipalVerifier;
     const book = makeRunBook();
     const changes = yield* PubSub.unbounded<string>();
@@ -889,8 +934,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
       }
       draft.retirements = retireCells(
         tx,
-        draft.id,
-        { key: declared.work, consumedAt: declared.consumedAt, paths },
+        draft,
+        [{ key: declared.work, consumedAt: declared.consumedAt, paths }],
+        workRoutes,
         at,
         onFact,
       );
@@ -1290,7 +1336,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       readonly exit: Exit.Exit<CommandRunResult, Refused>;
       readonly ran: boolean;
       readonly recover: Effect.Effect<CommandRunResult, Refused> | null;
-      readonly plan: CommandRetirementPlan | null;
+      readonly plan: ReadonlyArray<CommandRetirementPlan>;
     }
     /**
      * Concludes an `execute` row from its steps (the truth) and its run's answer, in one
@@ -1333,9 +1379,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
               const answer = Exit.isSuccess(exit) ? exit.value : {};
               if (answer.result !== undefined) draft.result = answer.result;
               const confirmed = narrowed(plan, answer.confirmedRetirement);
-              draft.retirements = confirmed?.paths.length
-                ? retireCells(tx, id, confirmed, at, onFact)
-                : plan
+              draft.retirements = confirmed.length
+                ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
+                : plan.length
                   ? []
                   : "none";
             }
@@ -1403,7 +1449,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       id: string,
       run: Effect.Effect<CommandRunResult, Refused>,
       recover: Effect.Effect<CommandRunResult, Refused> | null,
-      plan: CommandRetirementPlan | null,
+      plan: ReadonlyArray<CommandRetirementPlan>,
     ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -1473,7 +1519,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const at = yield* Clock.currentTimeMillis;
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
-        const plan = bound.retire ?? null;
+        const plan = bound.retire ?? [];
         const draft: Draft = {
           id,
           key: cmd.key,
@@ -1491,7 +1537,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
-          retirements: plan ? "undecided" : "none",
+          retirements: plan.length ? "undecided" : "none",
           state: "running",
           steps: [],
         };
@@ -1920,10 +1966,20 @@ export const makeJournal = (options: JournalOptions = {}) =>
         Effect.gen(function* () {
           // The dep is recorded before the read, so a write racing it moves the reader's seq.
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
-          const stored = yield* db.read((tx) => readWork(tx, key)).pipe(Effect.mapError(storage));
-          if (stored instanceof Refused) return yield* stored;
+          const stored = yield* db
+            .read((tx) => readWork(tx, key, workRoutes))
+            .pipe(Effect.mapError(storage));
           return { doc: stored.doc, revision: stored.revision };
         }),
+      history: (key) =>
+        Effect.gen(function* () {
+          yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
+          return yield* db
+            .read((tx) => workHistory(tx, key, workRoutes))
+            .pipe(Effect.mapError(storage));
+        }),
+      list: db.read((tx) => listWorks(tx, workRoutes)).pipe(Effect.mapError(storage)),
+      landedMoves: db.read((tx) => landedMoves(tx)).pipe(Effect.mapError(storage)),
     });
 
     /** Every Work write checks its caller's run inside its own transaction (ADR 0038). */
@@ -1958,30 +2014,43 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const workWrite = WorkWrite.of({
       put: (key, update, by) =>
         guarded("work.put", by, (tx, caller, at) => {
-          const stored = putWork(tx, key, update, caller, at);
+          const before = readWork(tx, key, workRoutes).revision;
+          const stored = putWork(tx, key, update, caller, workRoutes, at);
           if (stored instanceof Refused) return stored;
-          published(tx, key, stored.revision, at);
+          if (stored.revision !== before) published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
       remove: (key, by, expectedRevision) =>
         guarded("work.remove", by, (tx, _caller, at) => {
-          const refusal = removeWork(tx, key, expectedRevision);
+          const refusal = removeWork(tx, key, expectedRevision, workRoutes);
           if (!refusal) published(tx, key, 0, at);
           return refusal ?? undefined;
         }),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
-          const stored = undoWork(tx, key, options ?? {}, caller, at);
+          const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);
           if (stored instanceof Refused) return stored;
           published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
-      retire: (key, retirement, by) =>
-        guarded("work.retire", by, (tx, _caller, at) => {
-          const result = retireWork(tx, key, retirement, at);
-          if (result.retired.length) published(tx, key, result.revision, at);
-          return result;
+      move: (input) =>
+        Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis;
+          return yield* db
+            .tx("work.save-as", (tx) => moveWorks(tx, input, at))
+            .pipe(Effect.mapError(storage));
         }),
+      settleMove: (lineage) =>
+        Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis;
+          yield* db
+            .tx("work.settle-lineage", (tx) => settleMove(tx, lineage, at))
+            .pipe(Effect.mapError(storage));
+        }),
+      retireRoutes: (routes) =>
+        db
+          .tx("work.retire-routes", (tx) => retireRoutes(tx, routes))
+          .pipe(Effect.mapError(storage)),
     });
 
     // Stop reaches the journal from the verifier's lifecycle stream as well as from the doors.
@@ -1998,3 +2067,5 @@ export const makeJournal = (options: JournalOptions = {}) =>
 
 /** The journal slice: `ActionJournal`, `RunRegistry`, `WorkRead` and `WorkWrite` from one build. */
 export const journalLayer = (options?: JournalOptions) => Layer.effectContext(makeJournal(options));
+/** One host's Work route registry, shared by the journal and checkpoint history. */
+export const workRoutesLayer = Layer.sync(WorkRoutes, makeWorkRoutes);

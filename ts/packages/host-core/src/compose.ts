@@ -23,7 +23,7 @@ import {
   type CheckpointHistoryLimitsConfig,
 } from "./history/index.ts";
 import { homeReadLayer, homesServiceLayer, type HomeReadOptions } from "./homes/index.ts";
-import { journalLayer, type JournalOptions } from "./journal/index.ts";
+import { journalLayer, workRoutesLayer, type JournalOptions } from "./journal/index.ts";
 import {
   AuthorityDb,
   ContentStore,
@@ -56,6 +56,7 @@ import {
   type RevitRead,
   type RunRegistry,
   type WorkRead,
+  type WorkRoutes,
   type WorkWrite,
 } from "./services.ts";
 
@@ -79,6 +80,7 @@ export type CoreServices =
   | RunRegistry
   | WorkRead
   | WorkWrite
+  | WorkRoutes
   | HeavyReadCache
   | CheckpointHistory
   | ReadDoor
@@ -251,10 +253,11 @@ export function hostCoreLayer(
   // after-write History checkpoints), HomesService, RevitFleet, ContentStore, and ReadDoor all
   // share the single monotonic clock and history store (P-025, P-049, P-064).
   const clock = FactClock.layerWithDb(options.factClockMaxDeps);
+  // One Work route registry: the journal checks puts against it and history reads stamps with it.
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
-  );
+  ).pipe(Layer.provideMerge(workRoutesLayer));
   const journal = journalLayer(options.journal).pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );

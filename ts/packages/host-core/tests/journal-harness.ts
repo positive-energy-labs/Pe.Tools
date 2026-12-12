@@ -30,13 +30,14 @@ import {
   RevitRead,
   RunRegistry,
   WorkRead,
+  WorkRoutes,
   WorkWrite,
   type Dispatched,
   type FleetDocument,
 } from "../src/services.ts";
 import { revitReadLayer } from "../src/fleet/index.ts";
 import { homeReadLayer } from "../src/homes/index.ts";
-import { journalLayer, type JournalCommand } from "../src/journal/index.ts";
+import { journalLayer, workRoutesLayer, type JournalCommand } from "../src/journal/index.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
 const decoder = new TextDecoder();
@@ -242,6 +243,8 @@ export const bootHost = (
       Layer.provide(
         Layer.succeed(HostContributions, { ...HostContributions.none, steps: options.steps ?? [] }),
       ),
+      // One route registry per host process, as `hostCoreLayer` builds it.
+      Layer.provideMerge(workRoutesLayer),
       Layer.provide(Layer.succeedContext(ports)),
     );
     /** One host process: the journal's services in their own scope, over the shared ports. */
@@ -282,6 +285,7 @@ type HostR =
   | RunRegistry
   | WorkRead
   | WorkWrite
+  | WorkRoutes
   | FeedDeps
   | RevitRead
   | HomeRead;

@@ -1,14 +1,26 @@
 /**
- * Work over `subject` + `work_edit` rows. Every function runs inside the caller's sync
- * `AuthorityDb` transaction; a domain refusal is a returned `Refused`, never a throw.
+ * The one owner of `subject` + `work_edit` rows (a repo guard holds every other module to it).
+ * `subject.doc_json` is the bare Work document; each `work_edit` row is one `WorkEditRecord`.
+ * Every function runs inside the caller's sync `AuthorityDb` transaction; a domain refusal is a
+ * returned `Refused`, never a throw.
  */
-import { and, eq, lt, max } from "drizzle-orm";
-import type { Caller, WorkKey, WorkPath } from "@pe/host-contracts/agent";
-import { z } from "zod";
+import { and, asc, eq, inArray, isNull, lt, max } from "drizzle-orm";
+import {
+  shellTimelineActor,
+  workEditRecordSchema,
+  type Caller,
+  type DocumentKey,
+  type ShellTimelineActor,
+  type WorkEdit,
+  type WorkEditRecord,
+  type WorkKey,
+  type WorkPath,
+} from "@pe/host-contracts/agent";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
+import { documentLineage } from "../../../host-internal/src/sqlite/schema-revit.ts";
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
 import type { CoreDb } from "../ports.ts";
-import { Refused, type WorkPut, type WorkRetirement } from "../services.ts";
+import { Refused, type WorkPut, type WorkRetirement, type WorkRoutes } from "../services.ts";
 import {
   canonicalJson,
   changedPaths,
@@ -19,92 +31,29 @@ import {
   workAddress,
 } from "./json.ts";
 
-/** Retained undo suffix per Work; older edits fall off (their revisions then retire nothing). */
+/** Retained edits per Work; older edits fall off (their revisions then retire nothing). */
 const RETAINED_EDITS = 256;
 
-interface Change {
-  readonly path: WorkPath;
-  readonly before: unknown;
-  readonly after: unknown;
-}
-interface EditRecord {
-  readonly kind: "put" | "undo" | "retire";
-  /** Stable author identity (`authorOf`), never a turn credential. */
-  readonly author: string;
-  readonly changes: ReadonlyArray<Change>;
-  readonly press?: string | null;
-  readonly label?: string;
-  readonly meta?: unknown;
-  /** Set when a confirmed Revit write retired a cell this edit staged: undo refuses it. */
-  readonly consumedBy?: string;
-  readonly undone?: true;
-  readonly restores?: number;
-  readonly receipt?: string;
-}
-type Edit = {
-  readonly id: number;
-  readonly revision: number;
-  readonly base: number;
-  readonly record: EditRecord;
-};
+type Routes = Pick<WorkRoutes["Service"], "check" | "schemaVersion">;
+type Change = WorkEditRecord["changes"][number];
+/** A stored edit with its row id and its author (`work_edit.by`, for own-step undo). */
+type Row = WorkEdit & { readonly id: number; readonly author: string | null };
 export interface Stored {
   readonly id: number | null;
   readonly doc: unknown;
   readonly revision: number;
 }
-export interface UnwrappedWork {
-  readonly revision: number;
-  readonly schemaVersion: number | null;
-  readonly doc: unknown;
-}
-
-const storedWorkEnvelopeSchema = z
-  .object({
-    version: z.literal(1),
-    schemaVersion: z.number().int().positive().optional(),
-    revision: z.number().int().nonnegative(),
-    doc: z.unknown(),
-  })
-  .strict();
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const looksLikeWorkEnvelope = (raw: unknown): boolean =>
-  isRecord(raw) &&
-  "version" in raw &&
-  ("doc" in raw || "revision" in raw || "schemaVersion" in raw);
-
-/**
- * Unwrap a `RouteWorkspace` `{ version: 1, schemaVersion?, revision, doc }` envelope stored in
- * `subject.doc_json`. Plain non-envelope Work docs pass through with `fallbackRevision`; malformed
- * envelopes refuse (`work.corrupt`) with zero silent fallback.
- */
-export function unwrapStoredWork(raw: unknown, fallbackRevision = 0): UnwrappedWork | Refused {
-  if (!looksLikeWorkEnvelope(raw)) {
-    return { revision: fallbackRevision, schemaVersion: null, doc: raw };
-  }
-  const parsed = storedWorkEnvelopeSchema.safeParse(raw);
-  if (!parsed.success) {
-    return new Refused({
-      problem: "work.corrupt",
-      message: `Malformed stored Work envelope: ${z.prettifyError(parsed.error)}`,
-      status: 500,
-    });
-  }
-  return {
-    revision: parsed.data.revision,
-    schemaVersion: parsed.data.schemaVersion ?? null,
-    doc: parsed.data.doc,
-  };
-}
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
+/** The person or Pea a caller writes for: a Page writes for its initiator. */
+const actingFor = (caller: Caller): Caller =>
+  caller.kind === "page" && caller.initiator ? caller.initiator : caller;
+
 /** Who wrote an edit, for "undo your own step": a Pea thread, a person, or the caller itself. */
 export const authorOf = (caller: Caller): string => {
-  const actor = caller.kind === "page" && caller.initiator ? caller.initiator : caller;
+  const actor = actingFor(caller);
   return actor.kind === "pea"
     ? `pea:${actor.thread}`
     : actor.kind === "human"
@@ -112,34 +61,63 @@ export const authorOf = (caller: Caller): string => {
       : `${actor.kind}:${canonicalJson(actor)}`;
 };
 
+/** The actor a Work edit records (P-088): a Pea-authored write is Pea's. */
+const workActor = (caller: Caller): ShellTimelineActor => shellTimelineActor(actingFor(caller));
+
 const where = (key: WorkKey) =>
   and(eq(subject.kind, key.route), eq(subject.scopeKey, workAddress(key)));
 
-export function readWork(db: CoreDb, key: WorkKey): Stored | Refused {
-  const row = db
-    .select({ id: subject.id, revision: subject.revision, docJson: subject.docJson })
+const subjectRow = (db: CoreDb, key: WorkKey) =>
+  db
+    .select({
+      id: subject.id,
+      revision: subject.revision,
+      schemaVersion: subject.schemaVersion,
+      docJson: subject.docJson,
+    })
     .from(subject)
     .where(where(key))
     .get();
-  if (!row) return { id: null, doc: null, revision: 0 };
-  const unwrapped = unwrapStoredWork(JSON.parse(row.docJson) as unknown, row.revision);
-  if (unwrapped instanceof Refused) return unwrapped;
-  return { id: row.id, doc: unwrapped.doc, revision: unwrapped.revision };
+
+/**
+ * The Work as stored, or absent. A row written under another schema stamp than the route's current
+ * one reads as absent (no migration): the next put replaces it and its edits.
+ */
+export function readWork(db: CoreDb, key: WorkKey, routes: Routes): Stored {
+  const row = subjectRow(db, key);
+  if (!row || row.schemaVersion !== routes.schemaVersion(key.route))
+    return { id: null, doc: null, revision: 0 };
+  return { id: row.id, doc: JSON.parse(row.docJson) as unknown, revision: row.revision };
 }
 
-const edits = (db: CoreDb, subjectId: number): Edit[] =>
+const rows = (db: CoreDb, subjectId: number): Row[] =>
   db
     .select({
       id: workEdit.id,
       revision: workEdit.revision,
       base: workEdit.base,
+      author: workEdit.by,
       json: workEdit.recordJson,
     })
     .from(workEdit)
     .where(eq(workEdit.subjectId, subjectId))
     .orderBy(workEdit.ord)
     .all()
-    .map((row) => ({ ...row, record: JSON.parse(row.json) as EditRecord }));
+    .map(({ id, revision, base, author, json }) => ({
+      id,
+      revision,
+      base,
+      author,
+      record: workEditRecordSchema.parse(JSON.parse(json)),
+    }));
+
+/** The Work's retained edits, oldest first; none when the Work reads as absent. */
+export function workHistory(db: CoreDb, key: WorkKey, routes: Routes): WorkEdit[] {
+  const stored = readWork(db, key, routes);
+  return stored.id === null
+    ? []
+    : rows(db, stored.id).map(({ revision, base, record }) => ({ revision, base, record }));
+}
 
 /** Writes the next revision of a Work and appends its edit, in the caller's transaction. */
 function commit(
@@ -147,18 +125,19 @@ function commit(
   key: WorkKey,
   stored: Stored,
   doc: unknown,
-  record: EditRecord,
-  now: number,
+  record: WorkEditRecord,
+  author: string,
+  routes: Routes,
 ): Stored {
   const docJson = JSON.stringify(doc ?? null);
   const revision = stored.revision + 1;
   const address = workAddress(key);
   const set = {
     revision,
-    history: 1,
+    schemaVersion: routes.schemaVersion(key.route),
     sink: address.startsWith("file:") ? ("home-file" as const) : ("work" as const),
     docJson,
-    updatedMs: now,
+    updatedMs: record.at,
   };
   const { id } = db
     .insert(subject)
@@ -166,6 +145,9 @@ function commit(
     .onConflictDoUpdate({ target: [subject.kind, subject.scopeKey], set })
     .returning({ id: subject.id })
     .get()!;
+  // A Work that read as absent (another schema stamp) starts its history over.
+  if (stored.id === null)
+    db.delete(workEdit).where(eq(workEdit.subjectId, id)).returning({ id: workEdit.id }).all();
   const last = db
     .select({ ord: max(workEdit.ord) })
     .from(workEdit)
@@ -178,8 +160,8 @@ function commit(
       ord,
       revision,
       base: stored.revision,
-      by: record.author,
-      recordJson: JSON.stringify(record),
+      by: author,
+      recordJson: JSON.stringify(workEditRecordSchema.parse(record)),
     })
     .returning({ id: workEdit.id })
     .all();
@@ -198,15 +180,22 @@ const fence = (stored: Stored, expected: number | undefined) =>
         `Work is at revision ${stored.revision}, not ${expected}; re-read it first`,
       );
 
+const changesBetween = (before: unknown, after: unknown): Change[] =>
+  changedPaths(before, after).map((path) => ({
+    path: [...path],
+    before: valueAt(before, path),
+    after: valueAt(after, path),
+  }));
+
 export function putWork(
   db: CoreDb,
   key: WorkKey,
   update: WorkPut,
   caller: Caller,
+  routes: Routes,
   now: number,
 ): Stored | Refused {
-  const stored = readWork(db, key);
-  if (stored instanceof Refused) return stored;
+  const stored = readWork(db, key, routes);
   const stale = fence(stored, update.expectedRevision);
   if (stale) return stale;
   const doc =
@@ -217,11 +206,9 @@ export function putWork(
         )
       : update.doc;
   if (doc === undefined) return refuse("work.invalid", "A Work document must be JSON", 422);
-  const changes = changedPaths(stored.doc, doc).map((path) => ({
-    path,
-    before: valueAt(stored.doc, path),
-    after: valueAt(doc, path),
-  }));
+  const invalid = routes.check(key.route, doc);
+  if (invalid) return invalid;
+  const changes = changesBetween(stored.doc, doc);
   if (!changes.length && stored.id !== null) return stored;
   return commit(
     db,
@@ -229,14 +216,17 @@ export function putWork(
     stored,
     doc,
     {
-      kind: "put",
-      author: authorOf(caller),
+      kind: update.kind ?? "apply",
+      actor: workActor(caller),
+      at: now,
       changes,
       ...(update.press !== undefined && { press: update.press }),
       ...(update.label !== undefined && { label: update.label }),
-      ...(update.meta !== undefined && { meta: update.meta }),
+      ...(update.meta !== undefined && { meta: update.meta as WorkEditRecord["meta"] }),
+      ...(update.receipt !== undefined && { receipt: update.receipt }),
     },
-    now,
+    authorOf(caller),
+    routes,
   );
 }
 
@@ -244,9 +234,9 @@ export function removeWork(
   db: CoreDb,
   key: WorkKey,
   expectedRevision: number | undefined,
+  routes: Routes,
 ): Refused | null {
-  const stored = readWork(db, key);
-  if (stored instanceof Refused) return stored;
+  const stored = readWork(db, key, routes);
   if (stored.id === null) return null;
   const stale = fence(stored, expectedRevision);
   if (stale) return stale;
@@ -255,7 +245,7 @@ export function removeWork(
   return null;
 }
 
-const rewrite = (db: CoreDb, edit: Edit, record: EditRecord) =>
+const rewrite = (db: CoreDb, edit: Row, record: WorkEditRecord) =>
   db
     .update(workEdit)
     .set({ recordJson: JSON.stringify(record) })
@@ -263,29 +253,46 @@ const rewrite = (db: CoreDb, edit: Edit, record: EditRecord) =>
     .returning({ id: workEdit.id })
     .all();
 
-export function undoWork(
+/**
+ * Steps one edit back (an undo, or a redo of a restore): writes each change's `before` over its
+ * `after`. `restoreOf` names the edit; omitted, the caller's own latest live `apply`. The Timeline
+ * chooses which step; this enforces the fence, that no confirmed Revit write consumed it, that no
+ * later publication touched its paths, and that its values have not moved since.
+ */
+export function restoreWork(
   db: CoreDb,
   key: WorkKey,
   options: { readonly expectedRevision?: number; readonly restoreOf?: number },
   caller: Caller,
+  routes: Routes,
   now: number,
 ): Stored | Refused {
-  const stored = readWork(db, key);
-  if (stored instanceof Refused) return stored;
+  const stored = readWork(db, key, routes);
   if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
   const stale = fence(stored, options.expectedRevision);
   if (stale) return stale;
   const author = authorOf(caller);
-  const step = edits(db, stored.id)
-    .filter(({ record }) => record.kind === "put" && record.author === author && !record.undone)
-    .findLast((edit) => options.restoreOf === undefined || edit.revision === options.restoreOf);
+  const history = rows(db, stored.id);
+  const step =
+    options.restoreOf !== undefined
+      ? history.find((edit) => edit.revision === options.restoreOf)
+      : history.findLast(
+          (edit) => edit.record.kind === "apply" && !edit.record.undone && edit.author === author,
+        );
   if (!step) return refuse("work.undo-none", "You have no step to undo in this Work");
   if (step.record.consumedBy)
     return refuse(
       "work.undo-consumed",
       `Revit already applied this step (action ${step.record.consumedBy}); it cannot be undone here`,
     );
+  const published = history.some(
+    (edit) =>
+      edit.revision > step.revision &&
+      (edit.record.kind === "publish" || edit.record.kind === "retire") &&
+      edit.record.changes.some((c) => step.record.changes.some((s) => overlaps(c.path, s.path))),
+  );
   if (
+    published ||
     step.record.changes.some((change) => !sameJson(valueAt(stored.doc, change.path), change.after))
   )
     return refuse(
@@ -296,6 +303,8 @@ export function undoWork(
     (at, change) => setAt(at, change.path, change.before),
     stored.doc,
   );
+  const invalid = routes.check(key.route, doc);
+  if (invalid) return invalid;
   rewrite(db, step, { ...step.record, undone: true });
   return commit(
     db,
@@ -303,8 +312,9 @@ export function undoWork(
     stored,
     doc,
     {
-      kind: "undo",
-      author,
+      kind: "restore",
+      actor: workActor(caller),
+      at: now,
       restores: step.revision,
       changes: step.record.changes.map(({ path, before, after }) => ({
         path,
@@ -312,27 +322,30 @@ export function undoWork(
         after: before,
       })),
     },
-    now,
+    author,
+    routes,
   );
 }
 
 /**
- * Retires the staged cells a confirmed Revit write consumed (WorkCommit.tla Retire). A path
- * written after `consumedAt` survives untouched, and so does any path whose history no longer
- * reaches back to `consumedAt`: unknown is never retired. `fulfilled` names every confirmed
- * path, so a replay retires nothing twice.
+ * Retires the staged cells a confirmed Revit write consumed (WorkCommit.tla Retire), in the
+ * journal's settle transaction only. A path written after `consumedAt` survives untouched, and so
+ * does any path whose history no longer reaches back to `consumedAt`: unknown is never retired.
+ * Every consumed edit is stamped with the receipt, so no restore can undo it. `fulfilled` names
+ * every confirmed path, so a replay retires nothing twice.
  */
 export function retireWork(
   db: CoreDb,
   key: WorkKey,
   retirement: WorkRetirement,
+  caller: Caller,
+  routes: Routes,
   now: number,
 ): { readonly revision: number; readonly retired: WorkPath[]; readonly fulfilled: WorkPath[] } {
-  const stored = readWork(db, key);
+  const stored = readWork(db, key, routes);
   const fulfilled = retirement.paths.map((path) => [...path]);
-  if (stored instanceof Refused || stored.id === null)
-    return { revision: 0, retired: [], fulfilled };
-  const history = edits(db, stored.id);
+  if (stored.id === null) return { revision: 0, retired: [], fulfilled };
+  const history = rows(db, stored.id);
   const covered = (history[0]?.base ?? stored.revision) <= retirement.consumedAt;
   const movedSince = (path: WorkPath) =>
     !covered ||
@@ -359,15 +372,162 @@ export function retireWork(
     doc,
     {
       kind: "retire",
-      author: "journal",
+      actor: workActor(caller),
+      at: now,
       receipt: retirement.receiptId,
-      changes: retired.map((path) => ({
-        path,
-        before: valueAt(stored.doc, path),
-        after: undefined,
-      })),
+      changes: retired.map((path) => ({ path, before: valueAt(stored.doc, path) })),
     },
-    now,
+    authorOf(caller),
+    routes,
   );
   return { revision: next.revision, retired, fulfilled };
 }
+
+/** The current Work of one document, for a checkpoint: bare document and revision per route. */
+export function documentWorks(
+  db: CoreDb,
+  document: DocumentKey,
+  routes: Routes,
+  parse: (address: string) => WorkKey | null,
+): { readonly key: WorkKey; readonly revision: number; readonly doc: unknown }[] {
+  return db
+    .select({
+      scopeKey: subject.scopeKey,
+      revision: subject.revision,
+      schemaVersion: subject.schemaVersion,
+      docJson: subject.docJson,
+    })
+    .from(subject)
+    .where(eq(subject.sink, "work"))
+    .orderBy(asc(subject.scopeKey))
+    .all()
+    .flatMap((row) => {
+      const key = parse(row.scopeKey);
+      return key?.binding === "document" &&
+        key.target === document &&
+        row.schemaVersion === routes.schemaVersion(key.route)
+        ? [{ key, revision: row.revision, doc: JSON.parse(row.docJson) as unknown }]
+        : [];
+    });
+}
+
+/** A listing reads at most this many Works and this many document bytes in total. */
+const LIST_ROWS = 2000;
+const LIST_BYTES = 32 * 1024 * 1024;
+
+/** Every stored Work, for the census; stale-stamped rows are listed so the census can say so. */
+export function listWorks(
+  db: CoreDb,
+  routes: Routes,
+): {
+  readonly records: {
+    readonly route: string;
+    readonly address: string;
+    readonly revision: number;
+    readonly doc: unknown;
+    readonly current: boolean;
+  }[];
+  readonly truncated: boolean;
+} {
+  const found = db
+    .select({
+      kind: subject.kind,
+      scopeKey: subject.scopeKey,
+      revision: subject.revision,
+      schemaVersion: subject.schemaVersion,
+      docJson: subject.docJson,
+    })
+    .from(subject)
+    .orderBy(subject.id)
+    .limit(LIST_ROWS + 1)
+    .all();
+  let truncated = found.length > LIST_ROWS;
+  let bytes = 0;
+  const records = [];
+  for (const row of found.slice(0, LIST_ROWS)) {
+    bytes += row.docJson.length;
+    if (bytes > LIST_BYTES) {
+      truncated = true;
+      break;
+    }
+    records.push({
+      route: row.kind,
+      address: row.scopeKey,
+      revision: row.revision,
+      doc: JSON.parse(row.docJson) as unknown,
+      current: row.schemaVersion === routes.schemaVersion(row.kind),
+    });
+  }
+  return { records, truncated };
+}
+
+/** Deletes every Work of retired routes, unread (their schema is gone). */
+export function retireRoutes(db: CoreDb, routes: ReadonlyArray<string>): void {
+  if (routes.length)
+    db.delete(subject)
+      .where(inArray(subject.kind, [...routes]))
+      .returning({ id: subject.id })
+      .all();
+}
+
+export interface WorkMove {
+  readonly route: string;
+  readonly fromAddress: string;
+  readonly toAddress: string;
+  /** The source revision the caller compared against; a moved source refuses the whole Save As. */
+  readonly expectedRevision: number;
+}
+
+/**
+ * One Save As: compare every source and vacant destination, then rekey every route's Work and
+ * record each lineage event, in the caller's one transaction. A refused compare moves nothing
+ * (WorkCommit.tla NoSplit).
+ */
+export function moveWorks(
+  db: CoreDb,
+  input: { readonly lineages: readonly string[]; readonly moves: readonly WorkMove[] },
+  now: number,
+): boolean {
+  if (!input.moves.length || !input.lineages.length) return false;
+  const at = (route: string, address: string) =>
+    db
+      .select({ revision: subject.revision })
+      .from(subject)
+      .where(and(eq(subject.kind, route), eq(subject.scopeKey, address)))
+      .get();
+  for (const { route, fromAddress, toAddress, expectedRevision } of input.moves) {
+    if (fromAddress === toAddress || at(route, toAddress)) return false;
+    if (at(route, fromAddress)?.revision !== expectedRevision) return false;
+  }
+  for (const { route, fromAddress, toAddress } of input.moves)
+    db.update(subject)
+      .set({ scopeKey: toAddress, updatedMs: now })
+      .where(and(eq(subject.kind, route), eq(subject.scopeKey, fromAddress)))
+      .returning({ id: subject.id })
+      .all();
+  for (const lineageId of input.lineages)
+    db.insert(documentLineage)
+      .values({ lineageId, landedMs: now })
+      .onConflictDoNothing({ target: documentLineage.lineageId })
+      .returning({ id: documentLineage.lineageId })
+      .all();
+  return true;
+}
+
+/** Lineage events whose move landed but whose shell install has not settled them. */
+export const landedMoves = (db: CoreDb): string[] =>
+  db
+    .select({ lineageId: documentLineage.lineageId })
+    .from(documentLineage)
+    .where(isNull(documentLineage.settledMs))
+    .orderBy(documentLineage.landedMs)
+    .all()
+    .map((row) => row.lineageId);
+
+export const settleMove = (db: CoreDb, lineage: string, now: number): void =>
+  void db
+    .update(documentLineage)
+    .set({ settledMs: now })
+    .where(and(eq(documentLineage.lineageId, lineage), isNull(documentLineage.settledMs)))
+    .returning({ id: documentLineage.lineageId })
+    .all();

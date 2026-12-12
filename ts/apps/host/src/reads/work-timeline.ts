@@ -1,5 +1,4 @@
 import { authorSchema } from "@pe/host-contracts/agent";
-import { workActorOf } from "../gateway-catalog.ts";
 import { z } from "zod";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import {
@@ -26,6 +25,7 @@ import {
   type RouteWorkspace,
   type TimelinePart,
   type TimelineReceipts,
+  type WorkWriter,
 } from "@pe/runtime";
 import type { ActionJournal, RequestIdentity } from "@pe/host-core";
 import { Effect } from "effect";
@@ -115,7 +115,12 @@ export function hostTimeline(
       return mergeTimeline(await parts(members, by, await receiptsNow())).timeline;
     },
     /** The same door for a person and Pea: the caller sends back the step it was shown. */
-    async step(request: WorkStepRequest, caller: Caller, by: WorkAuthor): Promise<unknown> {
+    async step(
+      request: WorkStepRequest,
+      caller: Caller,
+      by: WorkAuthor,
+      writer: WorkWriter,
+    ): Promise<unknown> {
       const members = membersOf(request.works, request.document);
       const receipts = await receiptsNow();
       const next = mergeTimeline(await parts(members, by, receipts))[request.direction];
@@ -131,13 +136,7 @@ export function hostTimeline(
       if (next.candidate.refusal)
         return refuse("refused", next.candidate.refusal, "Re-read the Timeline.");
       return next.source === 0
-        ? workspace.step(
-            members,
-            workActorOf(caller),
-            request.direction,
-            request.expected,
-            receiptsNow,
-          )
+        ? workspace.step(members, writer, request.direction, request.expected, receiptsNow)
         : [...sources][next.source - 1]!.step(request.direction, request.expected, caller);
     },
   };

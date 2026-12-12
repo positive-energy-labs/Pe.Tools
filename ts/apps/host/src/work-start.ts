@@ -1,12 +1,10 @@
-import { hostAuthoredRefusal, refusalText, type WorkKey } from "@pe/host-contracts/agent";
-import { Refused, WorkWrite, type Command as CoreCommand, type Writer } from "@pe/host-core";
+import { hostAuthoredRefusal, refusalText } from "@pe/host-contracts/agent";
 import { command, io, refused, StepFailure } from "@pe/host-internal/product";
 import { commands } from "@pe/product-catalog/actions";
 import type { RouteWorkspace } from "@pe/runtime";
-import { Effect } from "effect";
-import { workActorOf } from "./gateway-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 
+/** `work.start`: seeds absent Work through the door, authored by the command's admitted `Writer`. */
 export const workStartExecutor = (
   workspace: RouteWorkspace | undefined,
   config?: Pick<DesktopHostConfigValue, "stateTree">,
@@ -24,65 +22,14 @@ export const workStartExecutor = (
         prepare: async () => input,
       };
     },
-    run({ caller, admission }, execution) {
-      if (!workspace) return Effect.fail(refused("Work storage is unavailable"));
+    run({ work }, execution) {
       const { key, seed } = execution.prepared;
       return execution.step("publication", "work.start", { key }, () =>
         io(async () => {
-          const result = await workspace.start(key, seed, workActorOf(caller), admission.id);
+          const result = await work.start(key, seed);
           if (!result.ok) throw new StepFailure(refusalText(result), 409, "refused", result);
           return result;
         }),
       );
     },
   });
-
-/** Native `@pe/host-core` `Command` for `work.start` writing through `WorkWrite` with a branded `Writer` (P-021). */
-function makeWorkStartCoreCommand(
-  workWrite: WorkWrite["Service"],
-  workspace?: RouteWorkspace,
-): CoreCommand<
-  { readonly key: WorkKey; readonly seed: unknown },
-  { readonly key: WorkKey; readonly seed: unknown; readonly by: Writer }
-> {
-  return {
-    key: "work.start",
-    bind: (input, { by }) =>
-      Effect.gen(function* () {
-        if (workspace) {
-          const hostAuthored = hostAuthoredRefusal(workspace.spec(input.key.route));
-          if (hostAuthored) {
-            return yield* new Refused({
-              problem: "work.host-authored",
-              message: hostAuthored,
-              status: 409,
-            });
-          }
-          yield* Effect.try({
-            try: () => workspace.validateSeed(input.key, input.seed),
-            catch: (error) =>
-              new Refused({
-                problem: "work.invalid-seed",
-                message: error instanceof Error ? error.message : String(error),
-                status: 422,
-              }),
-          });
-        }
-        return {
-          prepared: { key: input.key, seed: input.seed, by },
-          claims: [],
-          consumes: [],
-          footprint: [],
-          target: { kind: "host" },
-        };
-      }),
-    run: (prepared) =>
-      workWrite
-        .put(
-          prepared.key,
-          { doc: prepared.seed, expectedRevision: 0, label: "work.start" },
-          prepared.by,
-        )
-        .pipe(Effect.map((result) => ({ result }))),
-  };
-}

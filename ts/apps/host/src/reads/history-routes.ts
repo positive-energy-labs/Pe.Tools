@@ -20,7 +20,6 @@ import {
   Refused,
   RequestIdentity,
   sha256Hex,
-  unwrapStoredWork,
   type HistoryPoint as CoreHistoryPoint,
   type Publication,
 } from "@pe/host-core";
@@ -156,25 +155,12 @@ function projectHistoryPoint(snapshot: {
 }
 
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
-function projectHistoryWork(
-  work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>,
-): Effect.Effect<Array<z.infer<typeof recordedWorkSchema>>, InvalidRead> {
-  return Effect.gen(function* () {
-    const projected: Array<z.infer<typeof recordedWorkSchema>> = [];
-    for (const { key, doc } of work) {
-      const unwrapped = unwrapStoredWork(doc);
-      if (unwrapped instanceof Refused) return yield* mapRefused(unwrapped);
-      projected.push(
-        recordedWorkSchema.parse({
-          handle: workHandle(key, unwrapped.revision),
-          revision: unwrapped.revision,
-          doc: unwrapped.doc,
-        }),
-      );
-    }
-    return projected;
-  });
-}
+const projectHistoryWork = (
+  work: ReadonlyArray<{ readonly key: WorkKey; readonly revision: number; readonly doc: unknown }>,
+): Array<z.infer<typeof recordedWorkSchema>> =>
+  work.map(({ key, revision, doc }) =>
+    recordedWorkSchema.parse({ handle: workHandle(key, revision), revision, doc }),
+  );
 
 const requireLocalAccess = Effect.flatMap(RequestIdentity, (identity) =>
   localHistory(identity.caller).pipe(Effect.as(identity)),
@@ -225,7 +211,7 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
             }
             return HttpServerResponse.jsonUnsafe({
               point: projectHistoryPoint(found.value),
-              work: yield* projectHistoryWork(found.value.work),
+              work: projectHistoryWork(found.value.work),
             });
           }
 

@@ -35,13 +35,12 @@ import {
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { fleetCurrentDocument } from "../fleet-helpers.ts";
-import { workActorOf } from "../gateway-catalog.ts";
 
 /*
  * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per
  * document under owner key `findings`. `say` mints the id and stamps `said`; `rule` reaches only
  * `verdict`; `retract` removes the record; `list` is a Read. None is a ModelWrite. Every write is one
- * `workspace.write` apply with a press of its own, so the findings Work is an ordinary Timeline member.
+ * `work.write` apply with a press of its own, so the findings Work is an ordinary Timeline member.
  */
 
 /** Only a person or Pea writes a finding. Exhaustive: a new caller kind must be ruled on here. */
@@ -86,15 +85,14 @@ async function one(
   return finding;
 }
 
-/** The one write path: an apply on the findings Work, at the bound revision, by the journal's author. */
+/** The one write path: an apply on the findings Work, at the bound revision, by the command's writer. */
 async function write(
-  workspace: RouteWorkspace,
   handle: z.output<typeof workHandleSchema>,
-  { ids, caller }: Pick<CommandContext, "ids" | "caller">,
+  { ids, work }: Pick<CommandContext, "ids" | "work">,
   label: string,
   patch: RouteStatePatch,
 ): Promise<{ readonly revision: number }> {
-  const result = await workspace.write(handle.key, FINDINGS_OWNER, workActorOf(caller), {
+  const result = await work.write(handle.key, FINDINGS_OWNER, {
     kind: "apply",
     press: `finding:${ids.mint()}`,
     label,
@@ -151,11 +149,11 @@ export const findingsExecutors = (
     key: string,
     ctx: Pick<CommandContext, "caller">,
     execution: ActionExecution,
-    run: (workspace: RouteWorkspace, by: Stamp["by"]) => Promise<unknown>,
+    run: (by: Stamp["by"]) => Promise<unknown>,
   ) =>
     workspace
       ? execution.step("publication", key, execution.prepared, () =>
-          io(() => run(workspace, author(ctx.caller))),
+          io(() => run(author(ctx.caller))),
         )
       : Effect.fail(refused("Work storage is unavailable"));
   const { list, say, rule, retract } = FINDINGS_DOORS;
@@ -180,7 +178,7 @@ export const findingsExecutors = (
     [say]: command(commands[say], commands[say].input.required({ work: true }), {
       bind: (ctx) => binding(ctx, ctx.admission),
       run: (ctx, execution) =>
-        step(say, ctx, execution, async (workspace, by) => {
+        step(say, ctx, execution, async (by) => {
           const { work, verdict, ...said } = execution.prepared;
           const stamp = { by, at: ctx.clock.now() };
           // The door's input already refused a verdict its kind does not admit; the record has no shape for one.
@@ -193,7 +191,6 @@ export const findingsExecutors = (
           if (!parsed.success) throw stepRefused(z.prettifyError(parsed.error));
           const finding = parsed.data;
           const { revision } = await write(
-            workspace,
             work,
             ctx,
             `${finding.kind} on ${subjectName(finding.subject)}`,
@@ -205,7 +202,7 @@ export const findingsExecutors = (
     [rule]: command(commands[rule], commands[rule].input.required({ work: true }), {
       bind: (ctx) => binding(ctx, ctx.admission),
       run: (ctx, execution) =>
-        step(rule, ctx, execution, async (workspace, by) => {
+        step(rule, ctx, execution, async (by) => {
           const { work, id, value } = execution.prepared;
           const finding = await one(ctx.work, work.key, id);
           if (value !== null && !admitsVerdict(finding.kind, value))
@@ -215,7 +212,7 @@ export const findingsExecutors = (
                 : `A ${finding.kind} is ruled ${FINDING_KINDS[finding.kind].join(", ")}, not ${value}`,
             );
           // The patch names `verdict` alone: `said` is out of a ruling's reach.
-          return write(workspace, work, ctx, `${value ?? "no ruling"} on ${finding.kind} ${id}`, {
+          return write(work, ctx, `${value ?? "no ruling"} on ${finding.kind} ${id}`, {
             path: ["findings", id, "verdict"],
             ...(value === null ? {} : { value: { by, at: ctx.clock.now(), value } }),
           });
@@ -224,10 +221,10 @@ export const findingsExecutors = (
     [retract]: command(commands[retract], commands[retract].input.required({ work: true }), {
       bind: (ctx) => binding(ctx, ctx.admission),
       run: (ctx, execution) =>
-        step(retract, ctx, execution, async (workspace) => {
+        step(retract, ctx, execution, async () => {
           const { work, id } = execution.prepared;
           const finding = await one(ctx.work, work.key, id);
-          return write(workspace, work, ctx, `retract ${finding.kind} ${id}`, {
+          return write(work, ctx, `retract ${finding.kind} ${id}`, {
             path: ["findings", id],
           });
         }),

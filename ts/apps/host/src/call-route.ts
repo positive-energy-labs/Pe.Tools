@@ -36,7 +36,6 @@ import {
   RevitRead,
   RhvacRunner,
   RunRegistry,
-  WorkWrite,
   documentFreshnessVersion,
   sessionFreshnessVersion,
   writer,
@@ -720,7 +719,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
   const content = yield* ContentStore;
   const authorityDb = yield* AuthorityDb;
   const runs = yield* RunRegistry;
-  const workWrite = yield* WorkWrite;
   const pagePreviewCapturer = yield* PagePreviewCapturer;
   const homesServices = Context.make(HomesService, homes).pipe(
     Context.add(ContentStore, content),
@@ -958,7 +956,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
       homeRead,
       homes,
       homesServices,
-      workWrite,
       pagePreviewCapturer,
       nativeRead: hostNativeRead,
       nativeReads: { kind: "recorded" },

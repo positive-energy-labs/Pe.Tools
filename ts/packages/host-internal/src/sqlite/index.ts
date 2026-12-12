@@ -51,13 +51,5 @@ export {
 export { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
 export * as peDbSchema from "./pe-db.schema.ts";
 export type { OpAttemptState } from "./pe-db.schema.ts";
-export {
-  MAX_SAVED_BYTES,
-  moveSubjects,
-  peDbRouteDocumentStore,
-  readSubject,
-  writeSubject,
-  type WorkMove,
-} from "./pe-db-work.ts";
 export { blob, reading, readingElement } from "./cache-db.schema.ts";
 export { openCacheDbSync, recordBlobRow } from "./cache-db.ts";

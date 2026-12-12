@@ -17,7 +17,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { scheduleGridDocumentSchema } from "@pe/host-contracts/agent";
 import {
   PeSqliteError,
   toPeSqliteError,
@@ -25,12 +24,8 @@ import {
   PE_DB_TRIGGERS,
   applyEmbeddedMigrations,
   decodeSafeInteger,
-  moveSubjects,
-  MAX_SAVED_BYTES,
   openPeDb,
   peDbFencePath,
-  peDbRouteDocumentStore,
-  readSubject,
   resetPeDbDiscardFenceOffline,
   peDbSchema,
   type FenceFs,
@@ -651,233 +646,62 @@ describe("pe.db discard-epoch fence", () => {
   });
 });
 
-describe("pe.db Work and Save As", () => {
-  const envelope = (revision: number, value: unknown) => ({
-    revision,
-    value,
-    history: [
-      {
-        write: { revision, base: revision - 1, by: { kind: "human" }, patches: [{ path: ["a"] }] },
-        after: value,
-      },
-    ],
-  });
+describe("pe.db Work rows (Gate 4)", () => {
+  const seedSubject = (db: PeDb, schemaVersion = 1) =>
+    db.db
+      .insert(subject)
+      .values({
+        kind: "fans",
+        scopeKey: "fans/document:A",
+        revision: 1,
+        schemaVersion,
+        sink: "work",
+        docJson: JSON.stringify({ ratedEsp: {} }),
+        updatedMs: 1,
+      })
+      .returning({ id: subject.id })
+      .get().id;
+  const insertEdit = (db: PeDb, subjectId: number, ord: number, record: unknown) =>
+    db.db
+      .insert(workEdit)
+      .values({
+        subjectId,
+        ord,
+        revision: 1,
+        base: 0,
+        by: "human",
+        recordJson: JSON.stringify(record),
+      })
+      .run();
+  const edit = { kind: "apply", actor: { kind: "human", via: "local" }, at: 1, changes: [] };
 
-  test("a document Work holding every schedule's staged cells fits MAX_SAVED_BYTES with headroom", async () => {
-    // Schedules fold into their document's Work, keyed by schedule UniqueId (ADR 0071 Seam 3). A
-    // heavy model: 40 schedules, 300 staged cells each, every cell edited and full undo history.
-    // This proves the size budget only: no `schedules` route is registered yet, so nothing here
-    // drives a Schedules edit through a Work door.
-    const schedule = (s: number) =>
-      scheduleGridDocumentSchema.parse({
-        basis: { captureId: "c".repeat(64) },
-        takenAt: "2026-12-11T12:00:00.000Z",
-        cells: Object.fromEntries(
-          Array.from({ length: 300 }, (_, c) => [
-            `row-${String(c).padStart(4, "0")}:${s}-col-${c % 12}`,
-            {
-              edit: {
-                value: `Supply Air Terminal ${s}-${c} (Level 0${c % 9})`,
-                by: "human",
-                at: "2026-12-11T12:00:00.000Z",
-                base: 1,
-              },
-            },
-          ]),
-        ),
-      });
-    const value = {
-      revision: 12_000,
-      value: {
-        schedules: Object.fromEntries(
-          Array.from({ length: 40 }, (_, s) => [`0f3c9a7e-${s}-0004d2b1-00${s}`, schedule(s)]),
-        ),
-      },
-      // The retained undo suffix is bounded by DEFAULT_WORK_HISTORY_LIMITS (512 KiB).
-      history: Array.from({ length: 256 }, (_, i) => ({
-        write: { revision: i + 1, base: i, by: { kind: "human" }, patches: [{ path: ["x"] }] },
-        after: "y".repeat(2000),
-      })),
-    };
-    const bytes = Buffer.byteLength(JSON.stringify(value));
-    expect(bytes).toBeLessThan(MAX_SAVED_BYTES / 2);
+  test("CHECK: a work_edit record must carry a changes array and an integer at (P-111)", () => {
     const db = open(tempDb());
-    const store = peDbRouteDocumentStore(() => db);
-    await store.setState({
-      targetKey: "schedules/document:C:/Models/A.rvt",
-      route: "schedules",
-      value,
-    });
-    expect(
-      await store.getState({ targetKey: "schedules/document:C:/Models/A.rvt", route: "schedules" }),
-    ).toEqual(value);
+    const id = seedSubject(db);
+    insertEdit(db, id, 0, edit);
+    const { changes: _, ...missingChanges } = edit;
+    for (const [ord, record] of [
+      missingChanges,
+      { ...edit, changes: { path: ["a"] } },
+      { ...edit, changes: "[]" },
+      { ...edit, at: 1.5 },
+      { ...edit, at: "2026-12-12T00:00:00.000Z" },
+      (({ at: _at, ...rest }) => rest)(edit),
+      // The retired whole-document envelope shape cannot land.
+      { write: { revision: 1, base: 0, by: { kind: "human" }, patches: [] }, after: {} },
+    ].entries())
+      expect(check(() => insertEdit(db, id, ord + 1, record))).toThrow(/CHECK constraint failed/);
+    expect(db.db.select({ n: count() }).from(workEdit).get()).toEqual({ n: 1 });
   });
 
-  test("a Work envelope round-trips with its history held as work_edit rows", async () => {
+  test("CHECK: a subject carries its schema stamp, never the retired history flag", () => {
     const db = open(tempDb());
-    const store = peDbRouteDocumentStore(() => db);
-    await store.setState({ targetKey: "k1", route: "fans", value: envelope(3, { a: 1 }) });
-    expect(await store.getState({ targetKey: "k1", route: "fans" })).toEqual(envelope(3, { a: 1 }));
-    expect(
-      db.db.select({ revision: subject.revision, history: subject.history }).from(subject).get(),
-    ).toEqual({
-      revision: 3,
-      history: 1,
-    });
-    await store.setState({ targetKey: "k1", route: "fans", value: null });
-    expect(await store.getState({ targetKey: "k1", route: "fans" })).toBeNull();
-    expect(db.db.select({ n: count() }).from(workEdit).get()).toEqual({ n: 0 });
-  });
-
-  test("Save As rekeys subjects and records document_lineage in one transaction; an abort moves nothing", async () => {
-    const db = open(tempDb());
-    const store = peDbRouteDocumentStore(() => db);
-    const at = (route: string, document: string) => `${route}/document:${document}`;
-    for (const route of ["fans", "ducts"])
-      await store.setState({ targetKey: at(route, "A"), route, value: envelope(1, { route }) });
-    const moves = ["fans", "ducts"].map((route) => ({
-      route,
-      fromTargetKey: at(route, "A"),
-      toTargetKey: at(route, "B"),
-      expectedSource: envelope(1, { route }),
-    }));
-
-    // A crash between the rekeys and COMMIT: SQLite rolls back the whole Save As.
-    expect(() =>
-      moveSubjects(db, { lineages: ["L#1"], moves }, 2, () => {
-        throw Error("simulated crash before commit");
-      }),
-    ).toThrow(/simulated crash/);
-    expect(
-      db.db
-        .select({ kind: subject.kind, scopeKey: subject.scopeKey })
-        .from(subject)
-        .orderBy(subject.kind)
-        .all(),
-    ).toEqual([
-      { kind: "ducts", scopeKey: at("ducts", "A") },
-      { kind: "fans", scopeKey: at("fans", "A") },
-    ]);
-    expect(await store.landedMoves()).toEqual([]);
-
-    // An occupied destination refuses the whole move, nothing half-moved.
-    await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: envelope(1, "x") });
-    expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(false);
-    expect(readSubject(db.db, "fans", at("fans", "A"))).toEqual(envelope(1, { route: "fans" }));
-    await store.setState({ targetKey: at("ducts", "B"), route: "ducts", value: null });
-
-    expect(await store.moveState({ lineages: ["L#1"], moves })).toBe(true);
-    expect(
-      db.db
-        .select({ kind: subject.kind, scopeKey: subject.scopeKey })
-        .from(subject)
-        .orderBy(subject.kind)
-        .all(),
-    ).toEqual([
-      { kind: "ducts", scopeKey: at("ducts", "B") },
-      { kind: "fans", scopeKey: at("fans", "B") },
-    ]);
-    expect(await store.landedMoves()).toEqual(["L#1"]);
-    await store.settleMove("L#1");
-    expect(await store.landedMoves()).toEqual([]);
-  });
-
-  test("Work writes leave no flat files beside pe.db", async () => {
-    const path = tempDb();
-    const db = open(path);
-    const store = peDbRouteDocumentStore(() => db);
-    await store.setState({ targetKey: "from", route: "fans", value: envelope(1, 1) });
-    await store.moveState({
-      lineages: ["L#1"],
-      moves: [
-        { route: "fans", fromTargetKey: "from", toTargetKey: "to", expectedSource: envelope(1, 1) },
-      ],
-    });
-    const files = readdirSync(join(path, ".."));
-    expect(files.filter((name) => !/^pe\.db(-wal|-shm)?$/.test(name))).toEqual([]);
-  });
-
-  test("listState returns persisted Work rows with history", async () => {
-    const db = open(tempDb());
-    const store = peDbRouteDocumentStore(() => db);
-    const first = envelope(1, { a: 1 });
-    const second = envelope(2, { b: 2 });
-    await store.setState({ targetKey: "k1", route: "fans", value: first });
-    await store.setState({ targetKey: "k2", route: "ducts", value: second });
-
-    const listed = await store.listState!();
-    expect(listed.truncated).toBe(false);
-    expect(listed.records).toEqual([
-      { targetKey: "k1", route: "fans", value: first },
-      { targetKey: "k2", route: "ducts", value: second },
-    ]);
-  });
-
-  test("listState truncates when cumulative persisted bytes exceed LIST_BYTES", async () => {
-    const db = open(tempDb());
-    const store = peDbRouteDocumentStore(() => db);
-    const payload = "x".repeat(12 * 1024 * 1024);
-    await store.setState({ targetKey: "k1", route: "fans", value: { payload } });
-    await store.setState({ targetKey: "k2", route: "fans", value: { payload } });
-    await store.setState({ targetKey: "k3", route: "fans", value: { payload } });
-
-    const listed = await store.listState!();
-    expect(listed.truncated).toBe(true);
-    expect(listed.records.map((record) => record.targetKey)).toEqual(["k1", "k2"]);
-  });
-
-  test("listState keeps rows totaling LIST_BYTES exactly and truncates at LIST_BYTES + 1", async () => {
-    const LIST_BYTES = 32 * 1024 * 1024;
-    const db = open(tempDb());
-    const store = peDbRouteDocumentStore(() => db);
-    const totalStoredBytes = () =>
-      decodeSafeInteger(
-        (
-          db.raw
-            .prepare(
-              `SELECT coalesce(sum(
-                length(cast(doc_json as blob)) +
-                coalesce((SELECT sum(length(cast(record_json as blob))) FROM work_edit WHERE subject_id = subject.id), 0)
-              ), 0) AS total FROM subject`,
-            )
-            .get() as { total: unknown }
-        ).total,
-      );
-
-    await store.setState({
-      targetKey: "k1",
-      route: "fans",
-      value: envelope(1, { payload: "a".repeat(6 * 1024 * 1024) }),
-    });
-    await store.setState({
-      targetKey: "k2",
-      route: "fans",
-      value: { payload: "b".repeat(12 * 1024 * 1024) },
-    });
-
-    const overhead = Buffer.byteLength(JSON.stringify({ payload: "" }));
-    const remaining = LIST_BYTES - totalStoredBytes();
-    await store.setState({
-      targetKey: "k3",
-      route: "fans",
-      value: { payload: "c".repeat(remaining - overhead) },
-    });
-    expect(totalStoredBytes()).toBe(LIST_BYTES);
-
-    const exact = await store.listState!();
-    expect(exact.truncated).toBe(false);
-    expect(exact.records.map((record) => record.targetKey)).toEqual(["k1", "k2", "k3"]);
-
-    await store.setState({
-      targetKey: "k3",
-      route: "fans",
-      value: { payload: "c".repeat(remaining - overhead + 1) },
-    });
-    expect(totalStoredBytes()).toBe(LIST_BYTES + 1);
-
-    const over = await store.listState!();
-    expect(over.truncated).toBe(true);
-    expect(over.records.map((record) => record.targetKey)).toEqual(["k1", "k2"]);
+    expect(check(() => seedSubject(db, 0))).toThrow(/CHECK constraint failed/);
+    const columns = (db.raw.prepare("PRAGMA table_info(subject)").all() as { name: string }[]).map(
+      (column) => column.name,
+    );
+    expect(columns).toContain("schema_version");
+    expect(columns).not.toContain("history");
   });
 
   test("decodeSafeInteger converts safe bigint/number and rejects unsafe values loudly", () => {

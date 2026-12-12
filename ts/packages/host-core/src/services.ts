@@ -19,6 +19,7 @@ import type {
   NativeValue,
   RouteStatePatch,
   StatelessRead,
+  WorkEdit,
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
@@ -137,8 +138,11 @@ export interface Bound<P> {
   readonly target?: ExecutionTarget;
   /** Held project-document acts (synchronize / discard — ADR 0038/0052) are refused unless explicitly released. */
   readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
-  /** Optional declarative retirement plan applied against WorkWrite when the action confirms success. */
-  readonly retire?: CommandRetirementPlan | null;
+  /**
+   * The Work this command consumed, each at its revision: the most a confirmed success may retire,
+   * atomically with its receipt in the journal's settle transaction.
+   */
+  readonly retire?: ReadonlyArray<CommandRetirementPlan>;
 }
 export interface StepRunner {
   readonly native: (step: {
@@ -166,8 +170,8 @@ export interface StepRecovery {
 }
 export interface CommandRunResult {
   readonly result?: unknown;
-  /** Optional per-family confirmed retirement override (falls back to `Bound.retire` when omitted). */
-  readonly confirmedRetirement?: CommandRetirementPlan | null;
+  /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
+  readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;
@@ -321,7 +325,11 @@ export class CheckpointHistory extends Context.Service<
       Option.Option<{
         readonly point: HistoryPoint;
         readonly publications: ReadonlyArray<Publication>;
-        readonly work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
+        readonly work: ReadonlyArray<{
+          readonly key: WorkKey;
+          readonly revision: number;
+          readonly doc: unknown;
+        }>;
       }>
     >;
   }
@@ -339,17 +347,37 @@ export class WorkRead extends Context.Service<
     readonly get: (
       key: WorkKey,
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused, FeedDeps>;
+    /** The Work's retained edits, oldest first (the Timeline's acks derive from these). */
+    readonly history: (key: WorkKey) => Effect.Effect<ReadonlyArray<WorkEdit>, Refused, FeedDeps>;
+    /** Every stored Work, unvalidated: the census. `current` is false for another schema stamp. */
+    readonly list: Effect.Effect<WorkCensus, Refused>;
+    /** Save As lineage events whose move landed but whose shell install has not settled. */
+    readonly landedMoves: Effect.Effect<ReadonlyArray<string>, Refused>;
   }
 >()("pe/WorkRead") {}
+export interface WorkCensus {
+  readonly records: ReadonlyArray<{
+    readonly route: string;
+    readonly address: string;
+    readonly revision: number;
+    readonly doc: unknown;
+    readonly current: boolean;
+  }>;
+  readonly truncated: boolean;
+}
 export type WorkPut = (
   | { readonly doc: unknown; readonly patches?: never }
   | { readonly patches: ReadonlyArray<RouteStatePatch>; readonly doc?: never }
 ) & {
   /** Optimistic concurrency fence against stored `revision` (0 when seeding absent Work). */
   readonly expectedRevision: number;
+  /** `publish`: a host publication (a seed, a readback), not an undoable step. */
+  readonly kind?: "apply" | "publish";
   readonly press?: string | null;
   readonly label?: string;
   readonly meta?: unknown;
+  /** The receipt a publication belongs to. */
+  readonly receipt?: string;
 };
 export interface WorkRetirement {
   /** Work revision the action consumed; cells edited after this revision survive untouched. */
@@ -359,13 +387,18 @@ export interface WorkRetirement {
   /** Action receipt id whose confirmed outcome retired these cells. */
   readonly receiptId: string;
 }
-export interface WorkRetirementResult {
-  readonly revision: number;
-  readonly retired: ReadonlyArray<WorkPath>;
-  readonly fulfilled: ReadonlyArray<WorkPath>;
+/** One Save As rekey of one route's Work, compared against the source revision the caller read. */
+export interface WorkMove {
+  readonly route: string;
+  readonly fromAddress: string;
+  readonly toAddress: string;
+  readonly expectedRevision: number;
 }
-/** Implemented by w2-journal-and-stop; the write face of Work, never in `ReadR`. Calls
- *  `RunRegistry.assertRunAdmission` itself for shared Human+Pea writes and undo. */
+/**
+ * The write face of Work, never in `ReadR`. Every write takes the admitted `Writer` and checks its
+ * run inside its own transaction (ADR 0038). Retirement is not here: only `ActionJournal`'s settle
+ * transaction retires cells, atomically with the receipt.
+ */
 export class WorkWrite extends Context.Service<
   WorkWrite,
   {
@@ -379,21 +412,39 @@ export class WorkWrite extends Context.Service<
       by: Writer,
       expectedRevision?: number,
     ) => Effect.Effect<void, Refused>;
-    /** Restores the caller's own step (latest when `restoreOf` is omitted); refuses if a Revit write
-     *  consumed the step or its paths moved since. */
+    /** Steps an edit back (`restoreOf`; the caller's own latest step when omitted); refuses if a
+     *  Revit write consumed it, a publication touched it, or its values moved since. */
     readonly undo: (
       key: WorkKey,
       by: Writer,
       options?: { readonly expectedRevision?: number; readonly restoreOf?: number },
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
-    /** Conditionally retires consumed cell edits that have not moved since `consumedAt`. */
-    readonly retire: (
-      key: WorkKey,
-      retirement: WorkRetirement,
-      by: Writer,
-    ) => Effect.Effect<WorkRetirementResult, Refused>;
+    /** One Save As: every route's Work rekeys with its lineage events, or none does. */
+    readonly move: (input: {
+      readonly lineages: ReadonlyArray<string>;
+      readonly moves: ReadonlyArray<WorkMove>;
+    }) => Effect.Effect<boolean, Refused>;
+    readonly settleMove: (lineage: string) => Effect.Effect<void, Refused>;
+    /** Deletes every Work of retired routes, unread. */
+    readonly retireRoutes: (routes: ReadonlyArray<string>) => Effect.Effect<void, Refused>;
   }
 >()("pe/WorkWrite") {}
+/**
+ * What the route registry says about a Work route: its document check (run inside every put) and
+ * its schema stamp (a row under another stamp reads as absent). An unregistered route has no check
+ * and stamp 1. The shell registers routes as their owners load.
+ */
+export class WorkRoutes extends Context.Service<
+  WorkRoutes,
+  {
+    readonly check: (route: string, doc: unknown) => Refused | null;
+    readonly schemaVersion: (route: string) => number;
+    readonly register: (
+      route: string,
+      rules: { readonly check: (doc: unknown) => string | null; readonly schemaVersion: number },
+    ) => () => void;
+  }
+>()("pe/WorkRoutes") {}
 export interface SettingTier {
   readonly home: HomeRef;
   readonly at: ContentAddress;

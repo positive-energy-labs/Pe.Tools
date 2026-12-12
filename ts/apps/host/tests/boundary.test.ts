@@ -2,7 +2,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "../src/command-registry.ts";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import { memoryLanding } from "@pe/runtime";
+import { RouteWorkspace } from "@pe/runtime";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
@@ -255,12 +255,15 @@ function peMounts() {
   return peCoreRoutes(
     createPeRoutes({
       registrations: [],
-      store: {
-        ...memoryLanding(),
-        getState: async () => null,
-        moveState: async () => false,
-        setState: async () => {},
-      },
+      // Boot refusals fire before any Work is touched: a recorded source that refuses every read.
+      workspace: new RouteWorkspace({
+        registrations: [],
+        recorded: {
+          begin: () => ({ ok: false, error: Error("no Work in this test") }),
+          read: () => Promise.reject(Error("no Work in this test")),
+          feed: () => Promise.reject(Error("no Work in this test")),
+        },
+      }),
     }),
     async () => ({}),
   );

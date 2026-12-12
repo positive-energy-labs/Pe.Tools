@@ -3,7 +3,6 @@ import { basename, dirname, join } from "node:path";
 import {
   closeAllSharedPeDbs,
   closeSharedPeDb,
-  peDbRouteDocumentStore,
   peDbSchema,
   sharedPeDb,
   type OpAttemptState,
@@ -58,9 +57,25 @@ const updateFixture = (path: string) =>
   updateAdmissionKind.in(stateFixture(dirname(path)), basename(path));
 export const ledgerFixture = (path: string) =>
   ledgerKind.in(stateFixture(dirname(path)), basename(path));
-/** Work over a `pe.db` in `directory` (one shared handle per path, as the host holds). */
-export const workStoreFixture = (directory: string) =>
-  peDbRouteDocumentStore(() => sharedPeDb(join(directory, "pe.db")));
+/** Seed one stored Work row in the `pe.db` of `directory`, as a past host left it (test setup). */
+export const seedWorkFixture = (
+  directory: string,
+  work: { route: string; address: string; doc: unknown },
+) =>
+  sharedPeDb(join(directory, "pe.db")).write("test.seed-work", (tx) =>
+    tx
+      .insert(peDbSchema.subject)
+      .values({
+        kind: work.route,
+        scopeKey: work.address,
+        revision: 1,
+        schemaVersion: 1,
+        sink: "work",
+        docJson: JSON.stringify(work.doc),
+        updatedMs: Date.now(),
+      })
+      .run(),
+  );
 /** The `pe.db` a test state directory holds (the same handle the journal and Work store use). */
 const peDbFixture = (directory: string) => sharedPeDb(join(directory, "pe.db"));
 /** The publication order a test directory's `pe.db` holds. */

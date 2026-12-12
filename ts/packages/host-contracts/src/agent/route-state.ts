@@ -310,6 +310,91 @@ export const workWriteAckSchema: z.ZodType<WorkWriteAck> = z.object({
   replay: z.literal(true).optional(),
 });
 
+/**
+ * The one stored Work edit (`work_edit.record_json`): what changed, leaf by leaf, and who changed it.
+ * `before`/`after` are absent when the leaf did not exist on that side. `pe.db` CHECKs `changes` is
+ * an array and `at` an integer, so a record of any other shape cannot land.
+ */
+export const workEditRecordSchema = z.object({
+  kind: z.enum(["apply", "restore", "publish", "retire"]),
+  actor: z.lazy(() => shellTimelineActorSchema),
+  at: z.number().int(),
+  changes: z.array(
+    z.object({
+      path: z.array(z.union([z.string(), z.number()])),
+      before: z.unknown().optional(),
+      after: z.unknown().optional(),
+    }),
+  ),
+  press: z.string().min(1).nullable().optional(),
+  label: z.string().trim().min(1).optional(),
+  meta: historyMetaSchema.optional(),
+  /** The receipt whose confirmed Revit write this `retire` records. */
+  receipt: z.string().min(1).optional(),
+  /** The revision a `restore` stepped back (or forward) over. */
+  restores: z.number().int().positive().optional(),
+  /** Set on an edit a later restore stepped over. */
+  undone: z.literal(true).optional(),
+  /** Set when a confirmed Revit write retired a cell this edit staged: no restore may undo it. */
+  consumedBy: z.string().min(1).optional(),
+});
+export type WorkEditRecord = z.infer<typeof workEditRecordSchema>;
+/** One retained edit with the revision it produced and the revision it was written over. */
+export interface WorkEdit {
+  readonly revision: number;
+  readonly base: number;
+  readonly record: WorkEditRecord;
+}
+
+/** Who a Work edit counts as on the Timeline: Pea for a Pea actor, the person otherwise. */
+export const workAuthorOf = (actor: ShellTimelineActor): import("./route-doc.ts").WorkAuthor =>
+  actor.kind === "pea" ? "pea" : "human";
+
+/** The step an `apply` is undone and redone as (ADR 0042): its press, or its revision. */
+const stepOf = (edit: WorkEdit) =>
+  `${workAuthorOf(edit.record.actor)}:${edit.record.press ?? `r${edit.revision}`}`;
+
+/**
+ * The Timeline's ack of one stored edit, derived (never stored): forward patches from each change's
+ * `after`, inverse from its `before`. A `retire` is a host publication carrying its receipt.
+ */
+export function workEditAck(
+  key: WorkKey,
+  edit: WorkEdit,
+  history: readonly WorkEdit[],
+): WorkWriteAck {
+  const { record } = edit;
+  // A redo restores an undo: the step is the apply at the root of the restore chain.
+  let restored: WorkEdit | undefined = edit;
+  while (restored?.record.kind === "restore") {
+    const target: number | undefined = restored.record.restores;
+    restored = history.find((other) => other.revision === target);
+  }
+  const patch = (path: RouteStatePatch["path"], value: unknown): RouteStatePatch =>
+    value === undefined ? { path: [...path] } : { path: [...path], value: structuredClone(value) };
+  return {
+    key,
+    kind: record.kind === "retire" ? "publish" : record.kind,
+    by: workAuthorOf(record.actor),
+    actor: record.actor,
+    eventScope: key.binding === "document" ? { document: key.target } : null,
+    press: record.kind === "apply" ? (record.press ?? null) : null,
+    ...(record.kind === "apply" && record.label !== undefined && { label: record.label }),
+    ...(record.kind === "apply" && record.meta !== undefined && { meta: record.meta }),
+    ...(record.kind === "apply" && { step: stepOf(edit) }),
+    ...(record.kind === "restore" && { restoreOf: record.restores }),
+    ...(record.kind === "restore" &&
+      restored?.record.kind === "apply" && { step: stepOf(restored) }),
+    ...(record.receipt !== undefined && { receiptId: record.receipt }),
+    base: edit.base,
+    revision: edit.revision,
+    patches: record.changes.map(({ path, after }) => patch(path, after)),
+    inverse: record.changes.map(({ path, before }) => patch(path, before)),
+    undoable: record.kind === "apply",
+    at: record.at,
+  };
+}
+
 export type RouteWriteKind = "error" | "refused" | "advisory" | "partial";
 
 export type RouteStateWriteResult =
