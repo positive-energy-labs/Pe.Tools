@@ -2182,11 +2182,16 @@ export class ActionJournal implements ReceiptReader {
           }),
       };
       let validated = false;
-      // A Stop (or any close but a completed turn) of the command's run cancels it at its next step.
+      // A Stop (or any close but a completed turn) of the command's run cancels it: the in-flight
+      // native step is signalled now, never behind the journal's write lock (Stop bug 1A), and the
+      // dispatch gate (`dispatchRefusal` -> `commandCheckpoint`) refuses every queued step.
       const releaseRun = subscribeRunChanges(() => {
         try {
           commandCheckpoint(originOf(row.caller));
         } catch {
+          this.signalNative(row.id).catch((error) =>
+            console.error("Stop could not signal the running native step", error),
+          );
           void this.serial(async () => {
             const current = this.rows.get(row.id);
             if (current?.state !== "running") return;
@@ -2408,30 +2413,38 @@ export class ActionJournal implements ReceiptReader {
     await this.load();
     requireRunning();
     await this.readOwners.get(id)?.requestStop();
-    const { row, step } = await this.serial(async () => {
+    const row = await this.serial(async () => {
       const row = { ...requireRunning(), cancellationRequested: true };
-      const step = row.steps.find((step) => step.state === "running" && step.kind === "native");
       await this.commit([row]);
       this.notify();
-      return { row, step };
+      return row;
     });
-    let signalled = false;
-    if (step) {
-      const cancel = this.environment?.resolve(row.key).cancel;
-      if (!cancel || !this.owners) throw Error("Native cancellation is unavailable");
-      // op.cancel to Revit, owned by the journal like the attempt (rule 11: never an interrupt). A
-      // concurrent Stop on this step joins the send already running and sends nothing new.
-      const exit = await joined(this.owners.cancels.fork(step.id, cancel(step.id)));
-      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
-      const answer: unknown = exit.value;
-      signalled = !(
-        typeof answer === "object" &&
-        answer !== null &&
-        "cancelled" in answer &&
-        answer.cancelled === false
-      );
-    }
+    const signalled = await this.signalNative(id);
     return { receipt: (await this.list(undefined, id))[0] ?? row, signalled };
+  }
+  /**
+   * op.cancel to Revit for the action's running native step, owned by the journal like the attempt
+   * (rule 11: never an interrupt). It takes no journal lock, so Stop reaches Revit at once. A
+   * concurrent cancel of the same step joins the send already running and sends nothing new.
+   */
+  private async signalNative(id: string): Promise<boolean> {
+    const row = this.rows.get(id);
+    const step =
+      row?.state === "running"
+        ? row.steps.find((step) => step.state === "running" && step.kind === "native")
+        : undefined;
+    if (!row || !step) return false;
+    const cancel = this.environment?.resolve(row.key).cancel;
+    if (!cancel || !this.owners) throw Error("Native cancellation is unavailable");
+    const exit = await joined(this.owners.cancels.fork(step.id, cancel(step.id)));
+    if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+    const answer: unknown = exit.value;
+    return !(
+      typeof answer === "object" &&
+      answer !== null &&
+      "cancelled" in answer &&
+      answer.cancelled === false
+    );
   }
 
   /**

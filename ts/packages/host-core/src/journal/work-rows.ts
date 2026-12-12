@@ -2,7 +2,7 @@
  * Work over `subject` + `work_edit` rows. Every function runs inside the caller's sync
  * `AuthorityDb` transaction; a domain refusal is a returned `Refused`, never a throw.
  */
-import { and, desc, eq, lt, max } from "drizzle-orm";
+import { and, eq, lt, max } from "drizzle-orm";
 import type { Caller, WorkKey, WorkPath } from "@pe/host-contracts/agent";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
@@ -319,12 +319,3 @@ export function retireWork(
   );
   return { revision: next.revision, retired, fulfilled };
 }
-
-/** Newest first: the journal's read of one Work's current revision for a retirement declaration. */
-export const workRevision = (db: CoreDb, key: WorkKey) =>
-  db
-    .select({ revision: subject.revision })
-    .from(subject)
-    .where(where(key))
-    .orderBy(desc(subject.revision))
-    .get()?.revision ?? 0;

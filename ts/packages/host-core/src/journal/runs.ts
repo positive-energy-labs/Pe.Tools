@@ -86,4 +86,3 @@ export function makeRunBook() {
     },
   };
 }
-export type RunBook = ReturnType<typeof makeRunBook>;

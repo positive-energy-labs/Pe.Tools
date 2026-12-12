@@ -85,6 +85,8 @@ import {
   readsOnly,
   refusalHeaders,
   admitAnonymousCall,
+  assertRunAdmission,
+  originOf,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { HostDocumentMarks } from "./document-marks.ts";
@@ -748,6 +750,13 @@ function callRoutes(
           { error: "Upload requires a human or Pea caller" },
           { status: 403 },
         );
+      // A stopped or ended Pea turn stages nothing (ADR 0038).
+      try {
+        assertRunAdmission(originOf(caller), uploadDoor.path);
+      } catch (error) {
+        if (error instanceof Refused) return refusedResponse(error);
+        throw error;
+      }
       if (req.headers["x-pe-history-point"])
         return Response.jsonUnsafe({ error: "History is read-only" }, { status: 409 });
       const body = yield* req.json;
