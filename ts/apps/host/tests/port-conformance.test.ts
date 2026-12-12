@@ -24,16 +24,20 @@ import {
   type Sha256,
 } from "@pe/host-core";
 import { createCasStore } from "@pe/host-internal/cas";
-import { blob as cacheBlob, closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import {
+  blob as cacheBlob,
+  classifySqliteErrorCode,
+  closeSharedPeDb,
+  peDbSchema,
+} from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import type { T3McpSession, T3RunLifecycleEvent } from "../src/control.ts";
+import { classifyRevitCliOpState, classifyRevitCliReply } from "../src/local/contributions.ts";
 import {
-  classifyRevitCliOpState,
-  classifyRevitCliReply,
   desktopAuthorityDbLayer,
   desktopBlobStoreLayer,
   desktopCacheDbLayer,
@@ -608,6 +612,28 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           kind: "rejected",
         });
 
+        // Missing or unknown `initiatingRole` at runtime MUST fail closed to `{ kind: "rejected" }` (kills P013-M3).
+        const badRoleCtx = yield* Layer.build(
+          desktopPrincipalVerifierLayer({
+            port: 4123,
+            resolveMcpSession: async (bearer) =>
+              ({
+                thread: "th-bad",
+                turn: "tu-bad",
+                stopRequested: false,
+                ancestors: [],
+                initiatingRole: bearer === "tok-missing-role" ? undefined : "admin",
+              }) as unknown as T3McpSession,
+          }),
+        );
+        const badRoleVerifier = Context.get(badRoleCtx, PrincipalVerifier);
+        expect(yield* badRoleVerifier.verify(loopbackReq("tok-missing-role"), "local")).toEqual({
+          kind: "rejected",
+        });
+        expect(yield* badRoleVerifier.verify(loopbackReq("tok-unknown-role"), "local")).toEqual({
+          kind: "rejected",
+        });
+
         // Missing `port` option fails closed on bearer admission.
         const noPortCtx = yield* Layer.build(
           desktopPrincipalVerifierLayer({
@@ -627,22 +653,31 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
     const rawArgv = ["session", "start", "--request-id", SDK_REQUEST_ID];
     const args = ["session", "start", "--request-id", "req-1"];
 
-    // 1. Mismatched or missing requestId on terminal states MUST map to `unknown`.
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 0,
-        diagnostics: [],
-        result: { state: "ok", requestId: "req-OTHER" },
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: true });
+    // 1. Mismatched or missing requestId on every terminal state MUST map to `unknown` (kills P014-M1).
+    for (const terminalResult of [
+      { state: "ok", requestId: "req-OTHER" },
+      { state: "failed", requestId: "req-OTHER" },
+      { state: "cancelled", requestId: "req-OTHER" },
+      { state: "refused", requestId: "req-OTHER", legs: [{ step: "launch" }] },
+      { state: "ok" },
+    ]) {
+      expect(
+        classifyRevitCliReply(rawArgv, args, "req-1", {
+          exitCode: terminalResult.state === "ok" ? 0 : 1,
+          diagnostics: [],
+          result: terminalResult,
+        }),
+      ).toMatchObject({ kind: "unknown", dispatched: true });
+    }
 
+    // Matching requestId on terminal `ok` settles as `succeeded`.
     expect(
       classifyRevitCliReply(rawArgv, args, "req-1", {
         exitCode: 0,
         diagnostics: [],
-        result: { state: "ok" },
+        result: { state: "ok", requestId: "req-1", value: 42 },
       }),
-    ).toMatchObject({ kind: "unknown", dispatched: true });
+    ).toEqual({ kind: "succeeded", result: { state: "ok", requestId: "req-1", value: 42 } });
 
     // 2. Legless `refused`/`bad-invocation` without `doc` or explicit `NOT_DISPATCHED` MUST map to `unknown`.
     expect(
@@ -1046,6 +1081,30 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         expect(observedContextHeader).toBe("ctx-local-mcp-1");
       }),
   );
+
+  test("SQLite error classifier does not misclassify table names mentioning op_attempt_ as constraint", () => {
+    expect(
+      classifySqliteErrorCode({
+        code: "ERR_SQLITE_ERROR",
+        errcode: 1,
+        message: "no such table: op_attempt_x",
+      }),
+    ).toBe("unknown");
+    expect(
+      classifySqliteErrorCode({
+        code: "ERR_SQLITE_ERROR",
+        errcode: 1,
+        message: "no such column: command_dispatch_sticky",
+      }),
+    ).toBe("unknown");
+    expect(
+      classifySqliteErrorCode({
+        code: "ERR_SQLITE_ERROR",
+        errcode: 1811,
+        message: "op_attempt_outcome_immutable: a settled native outcome is final",
+      }),
+    ).toBe("constraint");
+  });
 
   effectTest("P-018: InMemoryTestLayer built twice yields two completely isolated instances", () =>
     Effect.gen(function* () {

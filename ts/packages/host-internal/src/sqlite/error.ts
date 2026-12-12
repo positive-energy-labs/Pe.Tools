@@ -119,7 +119,7 @@ export const classifySqliteErrorCode = (error: unknown): SqliteErrorCategory | n
     (errcode !== null && (errcode & 0xff) === 19) ||
     sqlite.code.startsWith("SQLITE_CONSTRAINT") ||
     sqlite.constraint !== null ||
-    /constraint failed|op_attempt_|command_dispatch_sticky/i.test(sqlite.message)
+    /constraint failed/i.test(sqlite.message)
   ) {
     return "constraint";
   }

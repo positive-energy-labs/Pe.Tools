@@ -1,11 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
-import {
-  opResultArgv,
-  type OpReceiptResponseResult,
-  type OpReceiptResult,
-  type OpStateResult,
-} from "@pe/host-contracts/pe-revit-contract";
+import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   HostContributions,
   PagePreviewCapturer,
@@ -43,7 +38,15 @@ import { Effect, Layer } from "effect";
 import { z } from "zod";
 import { hostOwnership } from "../host-ownership.ts";
 import { capturePage } from "../page-publication.ts";
-import { cancelSdkStep, SDK_REQUEST_ID, sdkEnvelope } from "../sdk-dispatch.ts";
+import {
+  cancelSdkStep,
+  classifySdkEnvelope,
+  classifySdkOpState,
+  SDK_REQUEST_ID,
+  sdkEnvelope,
+  type SdkEnvelopeShape,
+  type SdkOpRead,
+} from "../sdk-dispatch.ts";
 
 /* ── 1. PagePreviewCapturer (Edge / @pe/browser) ─────────────────────────────────────────── */
 
@@ -245,259 +248,43 @@ const revitCliStepInput = z.object({
   limit: z.enum(["2 minutes", "15 minutes"]).optional(),
 });
 
-/** Explicit pre-dispatch refusal codes matching production `sdk-dispatch.ts`. */
-const NOT_DISPATCHED = new Set([
-  "op.stale-expectation",
-  "op.intent-conflict",
-  "op.admission-unavailable",
-  "op.request-id-unusable",
-  "session.dialog-identity-required",
-  "session.dialog-identity-stale",
-  "session.dialog-receiver-unavailable",
-  "session.bad-invocation",
-  "session.year-mismatch",
-  "session.no-sessions-for-year",
-]);
-
-export interface RevitCliDiagnostic {
-  readonly code: string;
-  readonly detail: string;
-}
-
-export interface RevitCliEnvelope<T = unknown> {
-  readonly exitCode: number;
-  readonly diagnostics: ReadonlyArray<RevitCliDiagnostic>;
-  readonly result: T;
-}
-
-type OpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
-
-interface SupervisorResponse {
-  readonly verdict?: string;
-  readonly code?: string | null;
-  readonly result?: {
-    readonly state?: string;
-    readonly legs?: readonly unknown[];
-  } | null;
-}
-
-/**
- * Pure classifier for `pe-revit` CLI dispatch envelopes, enforcing 100% of `sdk-dispatch.ts`
- * requestId identity and pre-dispatch refusal invariants.
- */
+/** Map the canonical `sdk-dispatch.ts` envelope classification into a portable `AttemptOutcome`. */
 export function classifyRevitCliReply(
   rawArgv: readonly string[],
   args: readonly string[],
   requestId: string,
-  envelope: RevitCliEnvelope,
+  envelope: SdkEnvelopeShape,
 ): AttemptOutcome {
-  const result = (
-    envelope.result && typeof envelope.result === "object" ? envelope.result : null
-  ) as {
-    readonly state?: string;
-    readonly requestId?: string | null;
-    readonly legs?: readonly unknown[];
-    readonly ok?: boolean;
-    readonly verb?: string;
-  } | null;
-  const state = result?.state;
-  const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
-  const reportedId =
-    typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
-  const isBootstrap = args[0] === "bootstrap";
-  const isSessionList = args[0] === "session" && args[1] === "list";
-
-  const identityMatches = expectsRequestId
-    ? reportedId === requestId
-    : (isBootstrap || isSessionList) &&
-      (reportedId === null || reportedId === requestId) &&
-      (!isBootstrap || !result?.verb || result.verb === args[1]);
-
-  const detail =
-    envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
-    `pe-revit ${state ?? "answered no state"}`;
-
-  if (isBootstrap) {
-    if (!identityMatches) {
+  const classified = classifySdkEnvelope({ argv: rawArgv }, args, requestId, envelope);
+  switch (classified.kind) {
+    case "ok":
+      return { kind: "succeeded", result: classified.value };
+    case "terminal-error":
+      return classified.outcome === "cancelled"
+        ? { kind: "cancelled" }
+        : {
+            kind: "failed",
+            status: classified.status,
+            message: classified.message,
+            payload: classified.payload,
+          };
+    case "refused":
+      return { kind: "refused", message: classified.message };
+    case "unknown":
       return {
         kind: "unknown",
-        dispatched: true,
-        message: "Bootstrap SDK reply did not match the invoked verb.",
+        dispatched: classified.dispatched,
+        message: classified.message,
       };
-    }
-    if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
-      return {
-        kind: "failed",
-        status: 502,
-        message: "Bootstrap operation failed; inspect the SDK envelope.",
-        payload: envelope,
-      };
-    }
-    return { kind: "succeeded", result: envelope };
   }
-
-  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
-    if (!identityMatches) {
-      return { kind: "unknown", dispatched: true, message: detail };
-    }
-    return { kind: "failed", status: 409, message: detail, payload: envelope };
-  }
-
-  if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
-    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
-      return { kind: "unknown", dispatched: false, message: detail };
-    }
-    return { kind: "refused", message: detail };
-  }
-
-  const hasLegs = Boolean(result?.legs?.length);
-  const preDispatchRefusal =
-    (state === "refused" || state === "bad-invocation") &&
-    !hasLegs &&
-    (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code)));
-
-  if (preDispatchRefusal) {
-    // A mismatched non-null requestId belongs to another command, never a refusal of this one.
-    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
-      return { kind: "unknown", dispatched: false, message: detail };
-    }
-    return { kind: "refused", message: detail };
-  }
-
-  const isTerminalState =
-    state === "ok" ||
-    state === "failed" ||
-    state === "cancelled" ||
-    (state === "refused" && hasLegs);
-
-  if (!identityMatches) {
-    return {
-      kind: "unknown",
-      dispatched: isTerminalState || hasLegs,
-      message: detail,
-    };
-  }
-
-  if (state === "ok") return { kind: "succeeded", result: envelope.result };
-  if (state === "failed") {
-    return { kind: "failed", status: 502, message: detail, payload: result };
-  }
-  if (state === "cancelled") return { kind: "cancelled" };
-  if (state === "refused" && hasLegs) {
-    return { kind: "failed", status: 409, message: detail, payload: result };
-  }
-  return { kind: "unknown", dispatched: hasLegs, message: detail };
 }
 
-/**
- * Pure classifier for `pe-revit op result` recovery envelopes, enforcing `sdk-dispatch.ts`
- * `recoverSdkStep` invariants: terminal `failed`/`refused` require `response != null` (or
- * `op.unknown-request` for pre-dispatch refusal, or `abandoned` + `op.process-dead`).
- */
+/** Delegate `pe-revit op result` recovery classification to the canonical `sdk-dispatch.ts` owner. */
 export function classifyRevitCliOpState(
   requestId: string,
-  envelope: RevitCliEnvelope<OpRead>,
+  envelope: SdkEnvelopeShape<SdkOpRead>,
 ): AttemptOutcome {
-  const result = envelope.result;
-  if (!result || result.requestId !== requestId) {
-    return {
-      kind: "unknown",
-      dispatched: true,
-      message: "SDK opState reply did not match the requested id.",
-    };
-  }
-  const unknownRequest = envelope.diagnostics.some((d) => d.code === "op.unknown-request");
-  const processDead = envelope.diagnostics.some((d) => d.code === "op.process-dead");
-  const answered = "response" in result && result.response != null;
-  const receipt =
-    "receipt" in result && result.receipt && typeof result.receipt === "object"
-      ? (result.receipt as {
-          readonly requestId?: string;
-          readonly key?: string;
-          readonly verdict?: string;
-        })
-      : null;
-  const isSupervisor = typeof receipt?.key === "string" && receipt.key.startsWith("session.");
-
-  if (result.state === "abandoned" && processDead) {
-    if (isSupervisor) {
-      return {
-        kind: "unknown",
-        dispatched: true,
-        message:
-          "The pe-revit supervisor exited; session liveness must be checked before settling.",
-      };
-    }
-    return {
-      kind: "failed",
-      status: 410,
-      message: "The Revit running it is gone; what it did in that Revit ended with it.",
-    };
-  }
-
-  if (isSupervisor && !unknownRequest) {
-    if (!answered || receipt?.requestId !== requestId || receipt.verdict !== result.state) {
-      return {
-        kind: "unknown",
-        dispatched: true,
-        message: "SDK supervisor receipt did not attest a matching settled outcome.",
-      };
-    }
-    const answer = result.response as SupervisorResponse;
-    if (
-      answer.verdict !== result.state ||
-      (answer.result && answer.result.state !== result.state)
-    ) {
-      return {
-        kind: "unknown",
-        dispatched: true,
-        message: "SDK supervisor response disagreed with receipt state.",
-      };
-    }
-  }
-
-  if (result.state === "ok" && answered) {
-    return { kind: "succeeded", result: result.response };
-  }
-  if (result.state === "cancelled" && answered) {
-    return { kind: "cancelled" };
-  }
-  if (result.state === "refused" && unknownRequest) {
-    return {
-      kind: "refused",
-      message: "The SDK never admitted this action; nothing was dispatched.",
-    };
-  }
-  if (result.state === "refused" && answered) {
-    if (isSupervisor) {
-      const answer = result.response as SupervisorResponse;
-      if (!answer.result?.legs?.length && NOT_DISPATCHED.has(answer.code ?? "")) {
-        return {
-          kind: "refused",
-          message: "The SDK refused this supervisor action before dispatch.",
-        };
-      }
-    }
-    return {
-      kind: "failed",
-      status: 409,
-      message: "The SDK refused this admitted action.",
-      payload: result.response,
-    };
-  }
-  if (result.state === "failed" && answered) {
-    return {
-      kind: "failed",
-      status: 502,
-      message: "The SDK recorded this action failed.",
-      payload: result.response,
-    };
-  }
-  return {
-    kind: "unknown",
-    dispatched: true,
-    message: `The SDK reports state '${result.state}'.`,
-  };
+  return classifySdkOpState(requestId, envelope);
 }
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
@@ -528,7 +315,7 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
     requestId: string,
   ): Effect.fn.Return<AttemptOutcome> {
     const spawned = yield* Effect.tryPromise({
-      try: () => sdkEnvelope<OpRead>(opResultArgv({ requestId })),
+      try: () => sdkEnvelope<SdkOpRead>(opResultArgv({ requestId })),
       catch: (error) => (error instanceof Error ? error.message : String(error)),
     }).pipe(Effect.result);
 

@@ -273,7 +273,7 @@ export function desktopContentStoreLayer(
                 const full = join(dir, entry.name);
                 if (entry.isDirectory()) {
                   await walk(full, nextSegments);
-                } else if (entry.isFile() && !isStateTemporary(entry.name.toLowerCase())) {
+                } else if (entry.isFile() && !isStateTemporary(entry.name)) {
                   const bytes = await readBytesOrNull(full);
                   if (bytes === null) continue;
                   entries.push({

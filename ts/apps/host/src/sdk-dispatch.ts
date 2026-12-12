@@ -129,6 +129,35 @@ export async function namedSdkSession(id: string) {
   return (await readNamedSdkSession(id)).session;
 }
 
+export interface SdkEnvelopeShape<T = unknown> {
+  readonly exitCode: number;
+  readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly detail: string }>;
+  readonly result: T;
+}
+
+export type SdkClassifiedEnvelope =
+  | { readonly kind: "ok"; readonly value: unknown }
+  | {
+      readonly kind: "terminal-error";
+      readonly outcome: "failed" | "cancelled";
+      readonly status: number;
+      readonly message: string;
+      readonly payload: unknown;
+    }
+  | {
+      readonly kind: "refused";
+      readonly status: number;
+      readonly message: string;
+      readonly payload: unknown;
+    }
+  | {
+      readonly kind: "unknown";
+      readonly status: number;
+      readonly message: string;
+      readonly payload: unknown;
+      readonly dispatched: boolean;
+    };
+
 type SdkClassifiedReply =
   | { readonly kind: "ok"; readonly value: unknown; readonly wireEvidence: VerifiedNativeEvidence }
   | {
@@ -154,18 +183,19 @@ type SdkClassifiedReply =
     };
 
 /**
- * Unified SDK reply classifier for every verb (bootstrap, doc, session).
- * Seals `VerifiedNativeEvidence` strictly through the spawned child process's stdout closure.
+ * Pure SDK reply classifier for every verb (bootstrap, doc, session).
+ * Single canonical owner shared by `dispatchSdk` and `local/contributions.ts`.
  */
-function classifySdkReply(
+export function classifySdkEnvelope(
   input: SdkStepInput,
   args: readonly string[],
   requestId: string,
-  spawned: SpawnedPeRevitReply<unknown>,
-  keepEnvelope: boolean,
-): SdkClassifiedReply {
-  const { envelope, sealForStep } = spawned;
-  const result = envelope.result as {
+  envelope: SdkEnvelopeShape,
+  keepEnvelope = false,
+): SdkClassifiedEnvelope {
+  const result = (
+    envelope.result && typeof envelope.result === "object" ? envelope.result : null
+  ) as {
     state?: string;
     requestId?: string | null;
     legs?: readonly unknown[];
@@ -206,7 +236,6 @@ function classifySdkReply(
         dispatched: true,
       };
     }
-    const wireEvidence = sealForStep(requestId, "sdk");
     if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
       return {
         kind: "terminal-error",
@@ -214,10 +243,9 @@ function classifySdkReply(
         status: 502,
         message: "Bootstrap operation failed; inspect the SDK envelope.",
         payload: envelope,
-        wireEvidence,
       };
     }
-    return { kind: "ok", value: envelope, wireEvidence };
+    return { kind: "ok", value: envelope };
   }
 
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
@@ -236,11 +264,13 @@ function classifySdkReply(
       status: 409,
       message: said,
       payload: envelope,
-      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
   if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
+    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
+      return { kind: "unknown", status: 504, message: said, payload: result, dispatched: false };
+    }
     return { kind: "refused", status: 409, message: said, payload: result };
   }
 
@@ -289,7 +319,6 @@ function classifySdkReply(
     return {
       kind: "ok",
       value: keepEnvelope ? envelope : envelope.result,
-      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -300,7 +329,6 @@ function classifySdkReply(
       status: 502,
       message: said,
       payload: result,
-      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -311,7 +339,6 @@ function classifySdkReply(
       status: 499,
       message: said,
       payload: result,
-      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -322,7 +349,6 @@ function classifySdkReply(
       status: 409,
       message: said,
       payload: result,
-      wireEvidence: sealForStep(requestId, "sdk"),
     };
   }
 
@@ -333,6 +359,24 @@ function classifySdkReply(
     payload: result,
     dispatched: hasLegs,
   };
+}
+
+/**
+ * Unified SDK reply classifier for every verb (bootstrap, doc, session).
+ * Seals `VerifiedNativeEvidence` strictly through the spawned child process's stdout closure.
+ */
+function classifySdkReply(
+  input: SdkStepInput,
+  args: readonly string[],
+  requestId: string,
+  spawned: SpawnedPeRevitReply<unknown>,
+  keepEnvelope: boolean,
+): SdkClassifiedReply {
+  const classified = classifySdkEnvelope(input, args, requestId, spawned.envelope, keepEnvelope);
+  if (classified.kind === "ok" || classified.kind === "terminal-error") {
+    return { ...classified, wireEvidence: spawned.sealForStep(requestId, "sdk") };
+  }
+  return classified;
 }
 
 /** Only parsed SDK outcomes attest dispatch. CLI entry alone proves no native effect. */
@@ -395,13 +439,137 @@ export const runSdk = <A = unknown>(
     options,
   );
 
-type OpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
+export type SdkOpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
+type OpRead = SdkOpRead;
 type SupervisorResponse = {
   verdict?: string;
-  code?: string;
+  code?: string | null;
   resolved?: unknown;
   result?: { state?: string; legs?: readonly unknown[] } | null;
 };
+
+export type SdkClassifiedOpState =
+  | { readonly kind: "succeeded"; readonly result: unknown }
+  | {
+      readonly kind: "failed";
+      readonly status: number;
+      readonly message: string;
+      readonly payload?: unknown;
+    }
+  | { readonly kind: "refused"; readonly message: string }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
+
+/**
+ * Pure classifier for `pe-revit op result` recovery envelopes.
+ * Enforces `recoverSdkStep` invariants: terminal `failed`/`refused` require `response != null`
+ * (or `op.unknown-request` for pre-dispatch refusal, or `abandoned` + `op.process-dead` for doc ops).
+ */
+export function classifySdkOpState(
+  requestId: string,
+  envelope: SdkEnvelopeShape<SdkOpRead>,
+): SdkClassifiedOpState {
+  const result = envelope.result;
+  if (!result || result.requestId !== requestId) {
+    return {
+      kind: "unknown",
+      dispatched: true,
+      message: "SDK opState reply did not match the requested id.",
+    };
+  }
+  const unknownRequest = envelope.diagnostics.some((d) => d.code === "op.unknown-request");
+  const processDead = envelope.diagnostics.some((d) => d.code === "op.process-dead");
+  const answered = "response" in result && result.response != null;
+  const receipt =
+    "receipt" in result && result.receipt && typeof result.receipt === "object"
+      ? (result.receipt as {
+          readonly requestId?: string;
+          readonly key?: string;
+          readonly verdict?: string;
+        })
+      : null;
+  const isSupervisor = typeof receipt?.key === "string" && receipt.key.startsWith("session.");
+
+  if (result.state === "abandoned" && processDead) {
+    if (isSupervisor) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message:
+          "The pe-revit supervisor exited; session liveness must be checked before settling.",
+      };
+    }
+    return {
+      kind: "failed",
+      status: 410,
+      message: "The Revit running it is gone; what it did in that Revit ended with it.",
+    };
+  }
+
+  if (isSupervisor && !unknownRequest) {
+    if (!answered || receipt?.requestId !== requestId || receipt.verdict !== result.state) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message: "SDK supervisor receipt did not attest a matching settled outcome.",
+      };
+    }
+    const answer = result.response as SupervisorResponse;
+    if (
+      answer.verdict !== result.state ||
+      (answer.result && answer.result.state !== result.state)
+    ) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message: "SDK supervisor response disagreed with receipt state.",
+      };
+    }
+  }
+
+  if (result.state === "ok" && answered) {
+    return { kind: "succeeded", result: result.response };
+  }
+  if (result.state === "cancelled" && answered) {
+    return { kind: "cancelled" };
+  }
+  if (result.state === "refused" && unknownRequest) {
+    return {
+      kind: "refused",
+      message: "The SDK never admitted this action; nothing was dispatched.",
+    };
+  }
+  if (result.state === "refused" && answered) {
+    if (isSupervisor) {
+      const answer = result.response as SupervisorResponse;
+      if (!answer.result?.legs?.length && NOT_DISPATCHED.has(answer.code ?? "")) {
+        return {
+          kind: "refused",
+          message: "The SDK refused this supervisor action before dispatch.",
+        };
+      }
+    }
+    return {
+      kind: "failed",
+      status: 409,
+      message: "The SDK refused this admitted action.",
+      payload: result.response,
+    };
+  }
+  if (result.state === "failed" && answered) {
+    return {
+      kind: "failed",
+      status: 502,
+      message: "The SDK recorded this action failed.",
+      payload: result.response,
+    };
+  }
+  return {
+    kind: "unknown",
+    dispatched: true,
+    message: `The SDK reports state '${result.state}'.`,
+  };
+}
 
 /**
  * Settle lost document and supervisor invocations from their durable SDK op receipts.
