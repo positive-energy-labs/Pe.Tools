@@ -51,7 +51,8 @@ import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostResourceObserver, markReadings, resourceSnapshot } from "./resource-adapters.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import { onSettingWritten } from "./tiered-settings.ts";
+import { homeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
+import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
@@ -468,11 +469,14 @@ function* hostPeRoutes(
     // A home write is a Timeline step: `shell` moves every Timeline that holds it.
     facts.append({ kind: "reading", key: WORK_TIMELINE_READ, dep: feedDep.shell });
   });
+  // Home writes are a Timeline source of this host, registered here and released with it.
+  const stopHomeWriteTimeline = registerTimelineSource(homeWriteTimelineSource);
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
       stopSettingsFeed();
+      stopHomeWriteTimeline();
     }),
   );
   const plugins = {

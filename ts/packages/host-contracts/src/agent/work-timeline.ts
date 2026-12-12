@@ -15,32 +15,37 @@ export const stepRefSchema = z.union([
     revision: z.number().int().nonnegative(),
     label: z.string(),
   }),
-  z.strictObject({ home: z.string().min(1), sha256: z.string().min(1), label: z.string() }),
+  // A home write is named by its `home_write.seq`, never by path and content hash (ADR 0072 seam 5).
+  z.strictObject({ homeWrite: z.number().int().positive(), label: z.string() }),
 ]);
 export type StepRef = z.infer<typeof stepRefSchema>;
 
 const by = authorSchema;
 
-/** One successful `writeHome` by a command, as this machine recorded it (storage C3). */
+/** One applied home write (`pe.db` `home_write`), by logical address and `seq`. */
 export const homeWriteRowSchema = z.strictObject({
   kind: z.literal("home-write"),
-  /** Words a person reads: "design friction at project (Chadds Ford Residence)". */
+  /** The identity undo keys on. */
+  seq: z.number().int().positive(),
+  /** Words a person reads: "fans settings at user". */
   place: z.string(),
-  path: z.string(),
-  sha256: z.string(),
-  /** null: the file was new; the source must restore absence safely or state why undo is refused. */
+  tier: z.enum(["user", "project", "firm"]),
+  /** POSIX path under its home; never an OS path. */
+  relPath: z.string(),
+  /** null: this write removed the file. */
+  sha256: z.string().nullable(),
+  /** null: the file was new. */
   priorSha256: z.string().nullable(),
   by: callerSchema,
   at: z.string(),
   /** The settings owner or pod id the file belongs to. */
   owner: z.string(),
-  tier: z.enum(["user", "project", "firm"]),
-  /** The home root the file sits in. */
-  home: z.string(),
+  /** The later write that restored this one's prior bytes. */
+  undoneBySeq: z.number().int().positive().nullable(),
 });
 export type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
 
-/** Row identity: `work` plus `revision` for edit and restore, `id` for receipt and point, `path` plus `sha256` for a home write. */
+/** Row identity: `work` plus `revision` for edit and restore, `id` for receipt and point, `seq` for a home write. */
 export const timelineRowSchema = z.union([
   z.strictObject({
     kind: z.enum(["edit", "restore"]),

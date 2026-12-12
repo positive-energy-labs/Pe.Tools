@@ -87,11 +87,10 @@ const bootHost = (
       record: (dep) => Effect.sync(() => void deps.push(dep)),
     });
     const fileText = (at: ContentAddress) =>
-      content
-        .read(at)
-        .pipe(
-          Effect.map((found) => (Option.isSome(found) ? decoder.decode(found.value.bytes) : null)),
-        );
+      content.read(at).pipe(
+        Effect.map((found) => (Option.isSome(found) ? decoder.decode(found.value.bytes) : null)),
+        Effect.orDie,
+      );
     const rows = db.read((d) => d.select().from(homeWrite).orderBy(homeWrite.seq).all());
     return {
       homes,
@@ -294,9 +293,11 @@ describe("Gate 3: homes, settings and logical paths", () => {
         // Partial rollback: someone else moves one file before `then` fails. That file is never
         // overwritten back, and the refusal never claims nothing changed.
         const racing = Effect.gen(function* () {
-          yield* h.content.write(firm, encoder.encode("someone else"), {
-            priorSha256: sha256Hex("new-firm"),
-          });
+          yield* h.content
+            .write(firm, encoder.encode("someone else"), {
+              priorSha256: sha256Hex("new-firm"),
+            })
+            .pipe(Effect.orDie);
           return yield* t3Failed;
         });
         const partial = yield* refusal(
@@ -330,14 +331,15 @@ describe("Gate 3: homes, settings and logical paths", () => {
       const [peaWrite] = yield* h.homes.apply([put(fans, "pea-1", null)]).pipe(h.as(pea));
       h.runs.stopped.add("thread-1");
       let thenRan = false;
-      for (const attempt of [
+      const attempts: ReadonlyArray<Effect.Effect<unknown, Refused, RequestIdentity>> = [
         h.homes.apply([put(fans, "pea-2", "pea-1")]),
         h.homes.applyThen(
           [put(fans, "pea-2", "pea-1")],
           Effect.sync(() => void (thenRan = true)),
         ),
         h.homes.undo(peaWrite!.seq),
-      ] as const)
+      ];
+      for (const attempt of attempts)
         expect(yield* refusal(attempt.pipe(h.as(pea)))).toMatchObject({ problem: "run.stopped" });
       expect(thenRan).toBe(false);
       expect(yield* h.fileText(fans)).toBe("pea-1");
