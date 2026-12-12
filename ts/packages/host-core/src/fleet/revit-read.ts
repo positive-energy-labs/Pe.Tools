@@ -176,11 +176,27 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       });
 
       switch (dispatched.outcome.kind) {
-        case "succeeded":
+        case "succeeded": {
+          const body = dispatched.outcome.result as NativeReadOutput<K>;
+          // Deterministic observation version over the observed content (key, session, target/fence,
+          // and decoded body — NEVER the per-call wire `requestId`), so sibling reads within one
+          // calculation (e.g. `fanOverview` -> `fanInputs`/`fanElements`/`fanBreakdown`) agree on
+          // `basis` when the model has not changed and invalidate immediately when it does (D-007).
+          const version =
+            args.version ??
+            sha256Hex(
+              JSON.stringify({
+                key,
+                sessionId: resolved.sessionId,
+                target: resolved.act,
+                body,
+              }),
+            );
           return {
-            body: dispatched.outcome.result as NativeReadOutput<K>,
-            version: args.version ?? null,
+            body,
+            version,
           };
+        }
         case "failed":
           return yield* new Refused({
             problem: "native.failed",

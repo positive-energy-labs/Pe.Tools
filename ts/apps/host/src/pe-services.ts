@@ -16,7 +16,9 @@ import {
   HeavyReadCache,
   HomeRead,
   HomesService,
+  IN_PROC_BASE_URL,
   ReadDoor,
+  Refused,
   RequestIdentity,
   RevitFleet,
   RevitRead,
@@ -24,11 +26,13 @@ import {
   WorkRead,
   WorkWrite,
   writer,
+  type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import { homeLogLines } from "@pe/host-contracts/node/product-paths";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
+import { bindHostOrigin } from "@pe/runtime/context";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { ShellBasis } from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import {
@@ -564,8 +568,41 @@ function* hostPeRoutes(
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
     capabilityAct: {
-      get hostBaseUrl() {
-        return resolveHostBaseUrl();
+      // Every internal capabilityAct hop (`resolveDocumentScope`, `runCapability`, `/call`,
+      // `/actions`, `/ops`) binds a private `*.pe.invalid` origin backed by the host's in-process
+      // door under the caller's own `RequestIdentity` — zero unauthenticated loopback HTTP (D-005).
+      hostBaseUrl: (caller) => {
+        const inProc = readRuntime?.inProc;
+        if (!inProc) {
+          throw new Refused({
+            problem: "host.inproc-unavailable",
+            status: 503,
+            message: "The in-process Pe door is unavailable for capability execution.",
+          });
+        }
+        const readOnly =
+          caller.kind === "anonymous" ||
+          (caller.kind === "external-mcp" && caller.label === "t3-client");
+        const id: RequestIdentityValue = Object.freeze({
+          requestId: randomUUID(),
+          caller,
+          readOnly,
+        });
+        return bindHostOrigin(async (req) => {
+          const url = new URL(req.url);
+          const body =
+            req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+          return inProc.handle(
+            new Request(new URL(`${url.pathname}${url.search}`, IN_PROC_BASE_URL), {
+              method: req.method,
+              headers: req.headers,
+              body,
+              signal: req.signal,
+              redirect: req.redirect,
+            }),
+            id,
+          );
+        });
       },
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;

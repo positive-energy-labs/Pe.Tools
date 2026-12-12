@@ -44,6 +44,13 @@ import {
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
+import {
+  canonicalJson,
+  type HostNativeRead,
+  type NativeReadInput,
+} from "@pe/host-internal/native-read";
+import { InvalidRead } from "@pe/host-internal/read-errors";
+import { RequestIdentity as InternalRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { commandTool } from "@pe/product-catalog/actions";
@@ -71,7 +78,7 @@ import {
 } from "./command-registry.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
-import { projectReader } from "./fleet-helpers.ts";
+import { fleetResolveSession, projectReader } from "./fleet-helpers.ts";
 import { runPods } from "./pod-command-helpers.ts";
 import {
   admitAnonymousCall,
@@ -712,7 +719,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
   const authorityDb = yield* AuthorityDb;
   const runs = yield* RunRegistry;
   const workWrite = yield* WorkWrite;
-  const rhvac = yield* RhvacRunner;
   const pagePreviewCapturer = yield* PagePreviewCapturer;
   const homesServices = Context.make(HomesService, homes).pipe(
     Context.add(ContentStore, content),
@@ -834,6 +840,101 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
         `${localKey} is not wired for gateway local dispatch`,
       );
     });
+  const hostNativeRead: HostNativeRead["Service"] = {
+    resolve: (request: NativeReadInput) =>
+      Effect.gen(function* () {
+        const scope = request.admittedFence
+          ? { ...request.scope, documentFence: request.admittedFence }
+          : request.scope;
+        const resolved = yield* fleetResolveSession(fleet, scope).pipe(
+          Effect.mapError(
+            (error) =>
+              new InvalidRead({
+                message: said(error),
+                status: 409,
+                problem: "read.target",
+              }),
+          ),
+        );
+        const representation =
+          isRecord(request.input) &&
+          request.input.contextRepresentation !== undefined &&
+          request.input.contextRepresentation !== "overview"
+            ? ("detail" as const)
+            : ("overview" as const);
+        return {
+          operationKey: request.key,
+          processIncarnation: {
+            pid: resolved.processId,
+            startedAt: resolved.processStartUtcUnixMs,
+          },
+          openDocumentLifetime: resolved.document ?? { kind: "session-only" as const },
+          normalizedInput: canonicalJson(
+            Schema.decodeUnknownSync(Schema.Json)(request.input ?? {}),
+          ),
+          freshnessGeneration: "live",
+          representation,
+        };
+      }),
+    read: (request: NativeReadInput) =>
+      Effect.gen(function* () {
+        const started = Date.now();
+        const internalIdentity = yield* InternalRequestIdentity;
+        const scope = request.admittedFence
+          ? { ...request.scope, documentFence: request.admittedFence }
+          : request.scope;
+        const resolved = yield* fleetResolveSession(fleet, scope).pipe(
+          Effect.mapError(
+            (error) =>
+              new InvalidRead({
+                message: said(error),
+                status: 409,
+                problem: "read.target",
+              }),
+          ),
+        );
+        const target: ExecutionTarget = resolved.document
+          ? { kind: "document", ...resolved.document, session: resolved.sessionId }
+          : { kind: "session", session: resolved.sessionId };
+        const coreIdentity: RequestIdentityValue = {
+          requestId: internalIdentity.requestId,
+          caller: internalIdentity.caller as Caller,
+          readOnly: true,
+        };
+        const answer = yield* revitRead
+          .native(request.key as CatalogReadKey, {
+            request: (request.input ?? {}) as never,
+            target,
+          })
+          .pipe(
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.provideService(RequestIdentity, coreIdentity),
+            Effect.mapError(
+              (error) =>
+                new InvalidRead({
+                  message: error.message,
+                  status: error.status,
+                  problem: error.problem,
+                }),
+            ),
+          );
+        return {
+          value: answer.body as Schema.Json,
+          nativeRequestId: internalIdentity.requestId,
+          actualTarget: {
+            processIncarnation: {
+              pid: resolved.processId,
+              startedAt: resolved.processStartUtcUnixMs,
+            },
+            openDocumentLifetime: resolved.document ?? { kind: "session-only" as const },
+          },
+          freshness: { freshnessGeneration: answer.version ?? "live" },
+          cost: { elapsed: Date.now() - started },
+          outcome: "native-acknowledged" as const,
+        };
+      }),
+  };
+
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -849,9 +950,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
       homesServices,
       workWrite,
       pagePreviewCapturer,
-      rhvacRunner: rhvac,
-      revitRead,
-    } as Parameters<typeof bindCommandRuntime>[3],
+      nativeRead: hostNativeRead,
+      nativeReads: { kind: "recorded" },
+    },
     localDispatch,
     composition?.origin,
   );

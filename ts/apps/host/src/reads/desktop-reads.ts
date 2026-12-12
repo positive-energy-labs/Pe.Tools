@@ -36,6 +36,7 @@ import {
   RevitRead,
   sha256Hex,
   WorkRead,
+  type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { productFiles } from "../product-executors.generated.ts";
@@ -65,7 +66,7 @@ import type { PictureCaptures } from "../captures-route.ts";
 import { contentHomesFound, contentRootsReady } from "../content-roots.ts";
 import type { HostDocumentMarks, MarkFrame } from "../document-marks.ts";
 import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
-import { getHostStatus } from "../local-ops.ts";
+import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
 import type { hostMachineFace } from "../machine.ts";
 import { projectNativeOutput } from "../native-output.ts";
 import { readWorkCensus } from "../navigation.ts";
@@ -362,25 +363,7 @@ export function hostResourceObserver(ports: {
         return () => {};
       }
       case "inventory": {
-        void ports
-          .runRouteEffect(ports.fleet.roster)
-          .then((roster) =>
-            emit({
-              complete: roster.complete,
-              sessions: roster.sessions,
-              documents: roster.documents.map((d) => ({
-                session: d.sessionId,
-                key: d.act.key,
-                fence: d.act.fence,
-                title: d.title,
-                isActive: d.isActive,
-                isFamilyDocument: d.isFamilyDocument ?? false,
-                address: d.address ?? null,
-                projectHome: d.projectHome ?? null,
-              })),
-            }),
-          )
-          .catch(fail);
+        void ports.runRouteEffect(listBridgeSessions(ports.fleet.roster)).then(emit).catch(fail);
         return () => {};
       }
       case "sdk": {
@@ -546,6 +529,7 @@ export interface DesktopReadRuntime {
   marks?: HostDocumentMarks["Service"];
   homeFiles?: HomeFiles["Service"];
   pictures?: PictureCaptures;
+  inProc?: InProcDoor;
   offer?: unknown;
   readSettingTiers?: typeof readSettingTiers;
   openDocuments?: () => Promise<readonly DocumentRow[]>;
