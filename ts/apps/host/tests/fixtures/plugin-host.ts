@@ -1,0 +1,18 @@
+import type { T3PluginHost } from "../../src/plugin.ts";
+
+export function testPluginHost(overrides: Partial<T3PluginHost> = {}): T3PluginHost {
+  return {
+    registerHttpHandler: () => {},
+    registerWsUpgrade: () => {},
+    authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
+    registerMcpServer: () => {},
+    resolveMcpSession: async () => undefined,
+    onRunLifecycle: () => {},
+    issueDesktopSession: async () => undefined,
+    onListening: () => {},
+    onShutdown: () => {},
+    requestShutdown: () => {},
+    providerInstances: { read: async () => ({}), apply: async () => ({}) },
+    ...overrides,
+  } satisfies T3PluginHost;
+}

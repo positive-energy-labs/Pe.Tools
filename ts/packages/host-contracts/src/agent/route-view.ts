@@ -8,7 +8,7 @@ import {
   type RouteViewRoute,
 } from "./route-address.ts";
 
-export type AdmittedFields = Readonly<
+type AdmittedFields = Readonly<
   Record<
     string,
     { readonly role: string; readonly agent?: "read" | "set" | "none" } & Record<string, unknown>
@@ -87,30 +87,6 @@ export function viewOpenFields(
     : { ok: false, error: `${view.key} subject: ${checked.error.message}` };
 }
 
-/**
- * Browser-owned Page state of one mounted, visible view. `page` holds exactly the agent keys.
- * `route` is a registered key, so its shape is checked here and its identity by `viewRoute` at the
- * one store that leases it; a builtin-only enum would refuse every registered Pod.
- */
-export const routeViewMountSchema = z.strictObject({
-  route: z.string().min(1).max(128),
-  thread: z.string().min(1),
-  instance: z.uuid(),
-  surface: z.enum(["chat", "route"]),
-  page: z.record(z.string(), jsonValue),
-  /** Identity of what is shown (reading, document, Work). */
-  context: z.record(z.string(), z.unknown()),
-  /** What the shown page derives (counts, rule help, group ids). Read-only for Pea. */
-  facts: z.record(z.string(), z.unknown()),
-});
-export type RouteViewMount = z.infer<typeof routeViewMountSchema>;
-const mountEpoch = z.uuid();
-export const routeViewSchema = routeViewMountSchema.extend({ mountEpoch });
-export type RouteView = z.infer<typeof routeViewSchema>;
-export const routeViewSnapshotSchema = routeViewSchema.extend({
-  revision: z.number().int().positive(),
-});
-
 /** A tool's face other than the tool: its Tutorial or its own settings. In the browser it is the
  *  window key `?facing=` (`windowKeys`), so it is never part of a Place's link. */
 export const routeFacingSchema = z.enum(["tutorial", "settings"]);
@@ -128,25 +104,13 @@ export const routeViewOpenSchema = placeOpenIdentitySchema.extend({
   subject: z.record(z.string().max(128), jsonValue).optional(),
   facing: routeFacingSchema.optional(),
 });
-export type RouteViewOpen = z.infer<typeof routeViewOpenSchema>;
-/** What the host tells a window showing this conversation: the Place it opened. Never persisted. */
-export const routeViewOpenedSchema = z.strictObject({
-  thread: z.string().min(1).max(256),
-  place: z.uuid(),
-  facing: routeFacingSchema.optional(),
-});
-export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
-  type: "route-view-open";
-  route: RouteView["route"];
-};
-
 /** Pea's field change on Place `place`, each key its value: the host saves it (`patch-place`) and answers. */
 export const routeViewSetSchema = z.strictObject({
   thread: z.string().min(1),
   place: z.uuid(),
   patch: z.record(z.string().max(128), jsonValue),
 });
-export type RouteViewSet = z.infer<typeof routeViewSetSchema>;
+
 /** Why a Page refused a move: the one list a Page owner's refusals use. */
 export const routeViewRefusalCodes = [
   "not-ready",

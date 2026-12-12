@@ -77,7 +77,6 @@
     "./agent/pea-session": "./src/agent/pea-session.ts",
     "./agent/route": "./src/agent/route.ts",
     "./agent/route-manifest": "./src/agent/route-manifest.ts",
-    "./agent/route-types": "./src/agent/route-types.ts",
     "./agent/subject-ref": {
       "types": "./src/agent/subject-ref.ts",
       "import": "./src/agent/subject-ref.ts",
