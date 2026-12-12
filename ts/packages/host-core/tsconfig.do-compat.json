@@ -1,0 +1,7 @@
+{
+  // Gate 4 (ADR 0072): compile-only structural check of the core's Db ports against both Drizzle
+  // SQLite drivers (desktop node-sqlite, Cloudflare durable-sqlite) and the core's own tests.
+  // Separate from tsconfig.json so the core keeps `types: []`; nothing here is bundled or run.
+  "extends": "./tsconfig.json",
+  "include": ["src", "tests"]
+}

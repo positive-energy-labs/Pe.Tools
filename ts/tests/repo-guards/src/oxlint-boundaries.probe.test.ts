@@ -228,6 +228,51 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     `export const k = "ducts.snapshot.walk";\n`,
     "domain-invariants",
   ],
+  "host-core-node-builtin": [
+    "packages/host-core/src/bad-fs.ts",
+    `import { readFileSync } from "node:fs";\nexport { readFileSync };\n`,
+    "host-core",
+  ],
+  "host-core-bare-builtin": [
+    "packages/host-core/src/bad-path.ts",
+    `import { join } from "path";\nexport { join };\n`,
+    "host-core",
+  ],
+  "host-core-platform-node": [
+    "packages/host-core/src/bad-platform.ts",
+    `import { NodeRuntime } from "@effect/platform-node";\nexport { NodeRuntime };\n`,
+    "host-core",
+  ],
+  "host-core-node-contract": [
+    "packages/host-core/src/bad-contract.ts",
+    `import { x } from "@pe/host-contracts/node/service-identity";\nexport { x };\n`,
+    "host-core",
+  ],
+  "host-core-browser": [
+    "packages/host-core/src/bad-browser.ts",
+    `import { openBrowser } from "@pe/browser";\nexport { openBrowser };\n`,
+    "host-core",
+  ],
+  "host-core-apps-relative": [
+    "packages/host-core/src/bad-apps.ts",
+    `import { x } from "../../../apps/host/src/x.ts";\nexport { x };\n`,
+    "host-core",
+  ],
+  "host-core-prepare": [
+    "packages/host-core/src/bad-prepare.ts",
+    `declare const db: { prepare(sql: string): unknown };\nexport const s = db.prepare("SELECT 1");\n`,
+    "host-core",
+  ],
+  "host-core-raw-run": [
+    "packages/host-core/src/bad-run.ts",
+    `declare const q: { run(): unknown };\nexport const r = q.run();\n`,
+    "host-core",
+  ],
+  "host-core-process-global": [
+    "packages/host-core/src/bad-global.ts",
+    `declare function hostPeDb(): unknown;\nexport const d = hostPeDb();\n`,
+    "host-core",
+  ],
 };
 
 const allowed: Record<string, [relPath: string, source: string]> = {
@@ -259,6 +304,18 @@ const allowed: Record<string, [relPath: string, source: string]> = {
     "products/fans/web/src/ok-layer.ts",
     `import { x } from "@pe/fans-contract/product";\nexport { x };\n`,
   ],
+  "host-core-effect-stream-run": [
+    "packages/host-core/src/ok-stream.ts",
+    `import { Sink, Stream } from "effect";\nexport const n = Stream.run(Stream.make(1), Sink.count);\n`,
+  ],
+  "host-core-portable-contract": [
+    "packages/host-core/src/ok-contract.ts",
+    `import { x } from "@pe/host-contracts/homes";\nexport { x };\n`,
+  ],
+  "host-core-tests-may-use-node": [
+    "packages/host-core/tests/ok-node.ts",
+    `import { readFileSync } from "node:fs";\nexport { readFileSync };\n`,
+  ],
 };
 
 let dir: string;
@@ -282,6 +339,7 @@ beforeAll(() => {
     "pe-boundaries/product-layers",
     "pe-boundaries/route-boundaries",
     "pe-boundaries/domain-invariants",
+    "pe-boundaries/host-core",
   ];
   writeFileSync(
     join(dir, "config.json"),

@@ -59,6 +59,7 @@ const config = {
       "pe-boundaries/product-layers": "error",
       "pe-boundaries/route-boundaries": "error",
       "pe-boundaries/domain-invariants": "error",
+      "pe-boundaries/host-core": "error",
     },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [

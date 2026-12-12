@@ -1,0 +1,20 @@
+{
+  // Gate 1 (ADR 0072): the core sees no Node and no DOM. `types: []` keeps @types/node out even
+  // when a hoisted copy exists; WebWorker gives the Web-standard globals a Worker/DO also has.
+  "compilerOptions": {
+    "target": "esnext",
+    "lib": ["ES2023", "WebWorker"],
+    "types": [],
+    "moduleDetection": "force",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

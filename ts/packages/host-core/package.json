@@ -1,0 +1,24 @@
+{
+  "name": "@pe/host-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Portable Pe host core: the frozen bottom ports, the shell contribution seam, and sync SHA-256. Zero Node.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ports": "./src/ports.ts",
+    "./sha256": "./src/sha256.ts",
+    "./contributions": "./src/contributions.ts"
+  },
+  "scripts": {
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "vite-plus": "catalog:"
+  }
+}
