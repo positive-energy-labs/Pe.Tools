@@ -120,6 +120,5 @@ test("no vitest config selects a DOM environment", () => {
     visit(source);
     return hit;
   });
-  // packages/ui selects jsdom with zero tests behind it (BACKLOG P-002); delete it to clear this.
-  expect(dom).toEqual(["ts/packages/ui/vite.config.ts"]);
+  expect(dom).toEqual([]);
 });
