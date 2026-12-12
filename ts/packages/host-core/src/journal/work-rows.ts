@@ -4,6 +4,7 @@
  */
 import { and, eq, lt, max } from "drizzle-orm";
 import type { Caller, WorkKey, WorkPath } from "@pe/host-contracts/agent";
+import { z } from "zod";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
 import type { CoreDb } from "../ports.ts";
@@ -51,6 +52,52 @@ export interface Stored {
   readonly doc: unknown;
   readonly revision: number;
 }
+export interface UnwrappedWork {
+  readonly revision: number;
+  readonly schemaVersion: number | null;
+  readonly doc: unknown;
+}
+
+const storedWorkEnvelopeSchema = z
+  .object({
+    version: z.literal(1),
+    schemaVersion: z.number().int().positive().optional(),
+    revision: z.number().int().nonnegative(),
+    doc: z.unknown(),
+  })
+  .strict();
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const looksLikeWorkEnvelope = (raw: unknown): boolean =>
+  isRecord(raw) &&
+  "version" in raw &&
+  ("doc" in raw || "revision" in raw || "schemaVersion" in raw);
+
+/**
+ * Unwrap a `RouteWorkspace` `{ version: 1, schemaVersion?, revision, doc }` envelope stored in
+ * `subject.doc_json`. Plain non-envelope Work docs pass through with `fallbackRevision`; malformed
+ * envelopes refuse (`work.corrupt`) with zero silent fallback.
+ */
+export function unwrapStoredWork(raw: unknown, fallbackRevision = 0): UnwrappedWork | Refused {
+  if (!looksLikeWorkEnvelope(raw)) {
+    return { revision: fallbackRevision, schemaVersion: null, doc: raw };
+  }
+  const parsed = storedWorkEnvelopeSchema.safeParse(raw);
+  if (!parsed.success) {
+    return new Refused({
+      problem: "work.corrupt",
+      message: `Malformed stored Work envelope: ${z.prettifyError(parsed.error)}`,
+      status: 500,
+    });
+  }
+  return {
+    revision: parsed.data.revision,
+    schemaVersion: parsed.data.schemaVersion ?? null,
+    doc: parsed.data.doc,
+  };
+}
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
@@ -68,15 +115,16 @@ export const authorOf = (caller: Caller): string => {
 const where = (key: WorkKey) =>
   and(eq(subject.kind, key.route), eq(subject.scopeKey, workAddress(key)));
 
-export function readWork(db: CoreDb, key: WorkKey): Stored {
+export function readWork(db: CoreDb, key: WorkKey): Stored | Refused {
   const row = db
     .select({ id: subject.id, revision: subject.revision, docJson: subject.docJson })
     .from(subject)
     .where(where(key))
     .get();
-  return row
-    ? { id: row.id, doc: JSON.parse(row.docJson) as unknown, revision: row.revision }
-    : { id: null, doc: null, revision: 0 };
+  if (!row) return { id: null, doc: null, revision: 0 };
+  const unwrapped = unwrapStoredWork(JSON.parse(row.docJson) as unknown, row.revision);
+  if (unwrapped instanceof Refused) return unwrapped;
+  return { id: row.id, doc: unwrapped.doc, revision: unwrapped.revision };
 }
 
 const edits = (db: CoreDb, subjectId: number): Edit[] =>
@@ -158,6 +206,7 @@ export function putWork(
   now: number,
 ): Stored | Refused {
   const stored = readWork(db, key);
+  if (stored instanceof Refused) return stored;
   const stale = fence(stored, update.expectedRevision);
   if (stale) return stale;
   const doc =
@@ -197,6 +246,7 @@ export function removeWork(
   expectedRevision: number | undefined,
 ): Refused | null {
   const stored = readWork(db, key);
+  if (stored instanceof Refused) return stored;
   if (stored.id === null) return null;
   const stale = fence(stored, expectedRevision);
   if (stale) return stale;
@@ -221,6 +271,7 @@ export function undoWork(
   now: number,
 ): Stored | Refused {
   const stored = readWork(db, key);
+  if (stored instanceof Refused) return stored;
   if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
   const stale = fence(stored, options.expectedRevision);
   if (stale) return stale;
@@ -279,7 +330,8 @@ export function retireWork(
 ): { readonly revision: number; readonly retired: WorkPath[]; readonly fulfilled: WorkPath[] } {
   const stored = readWork(db, key);
   const fulfilled = retirement.paths.map((path) => [...path]);
-  if (stored.id === null) return { revision: 0, retired: [], fulfilled };
+  if (stored instanceof Refused || stored.id === null)
+    return { revision: 0, retired: [], fulfilled };
   const history = edits(db, stored.id);
   const covered = (history[0]?.base ?? stored.revision) <= retirement.consumedAt;
   const movedSince = (path: WorkPath) =>

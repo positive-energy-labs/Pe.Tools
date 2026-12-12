@@ -7,4 +7,5 @@ export {
   type JournalStep,
   type RetirementDeclaration,
 } from "./journal.ts";
+export { unwrapStoredWork, type UnwrappedWork } from "./work-rows.ts";
 export { ActionJournal, RunRegistry, WorkRead, WorkWrite } from "../services.ts";

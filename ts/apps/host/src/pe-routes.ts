@@ -50,6 +50,7 @@ import {
   Refused,
   RequestIdentity,
   RunRegistry,
+  unwrapStoredWork,
   writer,
   type RequestIdentityValue,
 } from "@pe/host-core";
@@ -102,7 +103,7 @@ import {
   resourceSnapshot,
   type ResourceObserver,
 } from "./reads/desktop-reads.ts";
-import { localHistory, unwrapStoredWork } from "./reads/history-routes.ts";
+import { localHistory } from "./reads/history-routes.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
@@ -1184,6 +1185,13 @@ export const addPeHttpRoutes = (
               // Restore opt-in (`x-pe-history-restore === x-pe-history-point`) reads live revision.
               if (restorePoint !== historyPoint) {
                 const unwrapped = unwrapStoredWork(saved.doc);
+                if (unwrapped instanceof Refused) {
+                  return yield* new InvalidRead({
+                    message: unwrapped.message,
+                    status: unwrapped.status,
+                    problem: unwrapped.problem,
+                  });
+                }
                 return HttpServerResponse.jsonUnsafe({
                   route: requestedRoute,
                   doc: unwrapped.doc,

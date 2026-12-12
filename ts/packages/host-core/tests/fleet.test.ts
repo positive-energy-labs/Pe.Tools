@@ -143,6 +143,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "work.apply",
             body: { step: 1 },
             target: null,
+            via: null,
           }),
         );
 
@@ -158,6 +159,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "work.apply",
             body: { step: 2 },
             target: null,
+            via: null,
           }),
         );
         yield* Effect.yieldNow;
@@ -215,6 +217,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               key: "op.a",
               body: {},
               target: null,
+              via: null,
             })
             .pipe(Effect.tap(() => Effect.sync(() => order.push("s1-a")))),
         );
@@ -229,6 +232,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               key: "op.b",
               body: {},
               target: null,
+              via: null,
             })
             .pipe(Effect.tap(() => Effect.sync(() => order.push("s1-b")))),
         );
@@ -245,6 +249,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "op.s2",
           body: {},
           target: null,
+          via: null,
         });
         expect(resS2.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.s2" } });
         expect(controls.revit.executionCount("s1", "s1-b")).toBe(0);
@@ -276,6 +281,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "fans.apply",
           body: { x: 1 },
           target: null,
+          via: null,
         } as const;
         const f1 = yield* Effect.forkChild(fleet.dispatch(attempt));
         yield* Deferred.await(hold.started);
@@ -309,6 +315,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "fans.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(notSent.outcome.kind).toBe("refused");
         expect(notSent.evidence).toBeNull();
@@ -323,6 +330,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "ducts.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(autoRecovered.outcome).toEqual({
           kind: "succeeded",
@@ -662,6 +670,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         key: "op.a",
         body: {},
         target: null,
+        via: null,
       });
       const resB = yield* b.fleet.dispatch({
         requestId: "same-req-id",
@@ -670,6 +679,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         key: "op.b",
         body: {},
         target: null,
+        via: null,
       });
 
       expect(resA.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.a" } });
@@ -752,6 +762,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "op.big",
           body: { blob: "x".repeat(16 * 1024 * 1024 + 64) },
           target: null,
+          via: null,
         });
         expect(oversized.outcome.kind).toBe("refused");
         expect(controls.revit.executionCount("s1", "too-big")).toBe(0);
@@ -766,6 +777,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.run",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Deferred.await(hold.started);
@@ -778,6 +790,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.queued",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Effect.yieldNow;
@@ -812,6 +825,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: { step: "never" },
           target: null,
+          via: null,
         });
         expect(preCancelled.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(preCancelled.ranOn).toBeNull();
@@ -834,6 +848,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "ducts.apply",
           body: { once: true },
           target: null,
+          via: null,
         } as const;
         const firstUnknown = yield* unkFleet.dispatch(unknownAttempt);
         expect(firstUnknown.outcome.kind).toBe("unknown");
@@ -861,6 +876,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.run",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Deferred.await(hold.started);
@@ -873,6 +889,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "op.q1",
           body: {},
           target: null,
+          via: null,
         } as const;
         const q1Fiber = yield* Effect.forkChild(fleet.dispatch(q1Attempt));
         const q2Fiber = yield* Effect.forkChild(
@@ -883,6 +900,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.q2",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Effect.yieldNow;
@@ -895,6 +913,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "op.q3",
           body: {},
           target: null,
+          via: null,
         });
         expect(q3Full.outcome.kind).toBe("refused");
 
@@ -918,6 +937,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.q4",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Effect.yieldNow;
@@ -1027,6 +1047,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.race",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Deferred.await(runArrived);
@@ -1185,6 +1206,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               key: "work.apply",
               body: {},
               target: null,
+              via: null,
             })
             .pipe(Effect.tap(() => Effect.sync(() => finishOrder.push("r1-attempt-1")))),
         );
@@ -1199,6 +1221,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               key: "work.apply",
               body: {},
               target: null,
+              via: null,
             })
             .pipe(Effect.tap(() => Effect.sync(() => finishOrder.push("r1-attempt-2")))),
         );
@@ -1236,6 +1259,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "work.slow",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* TestClock.adjust("250 millis");
@@ -1334,6 +1358,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: { v: 1 },
           target: null,
+          via: null,
         });
         expect(resA.outcome).toEqual({ kind: "succeeded", result: { repostedOnce: true } });
         expect(caseAPosts).toBe(2);
@@ -1373,6 +1398,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(resA2.outcome.kind).toBe("unknown");
         if (resA2.outcome.kind === "unknown") expect(resA2.outcome.dispatched).toBe(true);
@@ -1425,6 +1451,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(resB1.outcome.kind).toBe("unknown");
         if (resB1.outcome.kind === "unknown") expect(resB1.outcome.dispatched).toBe(true);
@@ -1470,6 +1497,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(resB2.outcome.kind).toBe("unknown");
         if (resB2.outcome.kind === "unknown") expect(resB2.outcome.dispatched).toBe(true);
@@ -1512,6 +1540,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(resB3.outcome.kind).toBe("unknown");
         if (resB3.outcome.kind === "unknown") expect(resB3.outcome.dispatched).toBe(true);
@@ -1560,6 +1589,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "work.apply",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* TestClock.adjust("250 millis");
@@ -1619,6 +1649,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "work.apply",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Deferred.await(caseB5GetStarted);
@@ -1699,6 +1730,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.block",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Deferred.await(holdBlocker.started);
@@ -1712,6 +1744,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "op.queued",
             body: {},
             target: null,
+            via: null,
           }),
         );
         yield* Effect.yieldNow;
@@ -1743,6 +1776,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "work.apply",
           body: {},
           target: null,
+          via: null,
         });
         expect(lateUnknown.outcome.kind).toBe("unknown");
 
@@ -1871,6 +1905,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             key: "work.apply",
             body: { ready: true },
             target: null,
+            via: null,
           });
           expect(nativeRes.outcome).toEqual({
             kind: "succeeded",
@@ -1933,6 +1968,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "duct.size",
           body: { n: 1 },
           target: null,
+          via: null,
         };
         const hold = yield* controls.revit.holdOp(attempt.requestId);
 
@@ -1967,6 +2003,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           key: "duct.size",
           body: { n: 1 },
           target: null,
+          via: null,
         };
 
         // Add session to transport roster without yielding so `dispatch` parks on `sessionWaiters`
@@ -2277,6 +2314,98 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           .pipe(Effect.provide(readEnv));
         expect(postChangeAnswer.version).toBe("doc:inc-p109:open-p109:1:2");
         expect(postChangeAnswer.version).not.toBe(inFlightAnswer.version);
+      }),
+  );
+
+  effectTest(
+    "17. D-012: RevitFleet.dispatch serializes via onto /op/run wire body when set and omits via when null or whitespace",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d012" });
+        const encoder = new TextEncoder();
+        const capturedWireBodies: Array<Record<string, unknown>> = [];
+        const s1 = makeSession("s-d012", 1501);
+
+        const capturingTransport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [s1], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.never,
+            exchange: (_sessionId, request) => {
+              const parsed = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
+              capturedWireBodies.push(parsed);
+              return Effect.succeed({
+                status: 200,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: parsed.requestId,
+                    key: parsed.key,
+                    verdict: "ok",
+                    result: { seenVia: parsed.via ?? null },
+                  }),
+                ),
+              });
+            },
+          }),
+        );
+
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, capturingTransport))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+
+        // 1. Non-empty derived command `via` is serialized onto the `/op/run` wire body.
+        const derivedRes = yield* fleet.dispatch({
+          requestId: "d012-derived",
+          intentSha: sha256Hex("d012-derived"),
+          sessionId: s1.sessionId,
+          key: "ducts.apply",
+          body: { store: { version: 1 } },
+          target: null,
+          via: "sheet.apply",
+        });
+        expect(derivedRes.outcome).toEqual({
+          kind: "succeeded",
+          result: { seenVia: "sheet.apply" },
+        });
+
+        // 2. Direct dispatch (`via: null`) MUST omit `"via"` completely from wire JSON.
+        const directRes = yield* fleet.dispatch({
+          requestId: "d012-direct",
+          intentSha: sha256Hex("d012-direct"),
+          sessionId: s1.sessionId,
+          key: "ducts.apply",
+          body: { store: { version: 1 } },
+          target: null,
+          via: null,
+        });
+        expect(directRes.outcome).toEqual({
+          kind: "succeeded",
+          result: { seenVia: null },
+        });
+
+        // 3. Whitespace-only `via` MUST also omit `"via"` so empty strings never cross the bridge.
+        const blankRes = yield* fleet.dispatch({
+          requestId: "d012-blank",
+          intentSha: sha256Hex("d012-blank"),
+          sessionId: s1.sessionId,
+          key: "ducts.apply",
+          body: {},
+          target: null,
+          via: "   ",
+        });
+        expect(blankRes.outcome).toEqual({
+          kind: "succeeded",
+          result: { seenVia: null },
+        });
+
+        expect(capturedWireBodies).toHaveLength(3);
+        expect(Object.hasOwn(capturedWireBodies[0]!, "via")).toBe(true);
+        expect(capturedWireBodies[0]!.via).toBe("sheet.apply");
+        expect(Object.hasOwn(capturedWireBodies[1]!, "via")).toBe(false);
+        expect(Object.hasOwn(capturedWireBodies[2]!, "via")).toBe(false);
       }),
   );
 });

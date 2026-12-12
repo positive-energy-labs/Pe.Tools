@@ -174,6 +174,7 @@ export interface CommandFleet {
     readonly key: string;
     readonly body: unknown;
     readonly target: DocumentActTarget | null;
+    readonly via: string | null;
   }) => Effect.Effect<CommandDispatched>;
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<CommandDispatched>;
   readonly cancel: (requestId: string) => Effect.Effect<void>;
@@ -296,6 +297,7 @@ export const nativeStep = <A = unknown>(
   key: string,
   input: unknown,
   requestId?: string,
+  via: string | null = null,
 ): Effect.Effect<A, StepFailure> =>
   Effect.gen(function* () {
     const failStep = (
@@ -357,7 +359,13 @@ export const nativeStep = <A = unknown>(
     const dispatchTarget = target.act ?? matched?.act ?? null;
     const id = requestId ?? crypto.randomUUID();
     const intentSha = commandSha256Hex(
-      JSON.stringify({ sessionId, key, body: input ?? {}, target: dispatchTarget }),
+      JSON.stringify({
+        sessionId,
+        key,
+        body: input ?? {},
+        target: dispatchTarget,
+        ...(via !== null ? { via } : {}),
+      }),
     );
     const dispatched = yield* fleet.dispatch({
       requestId: id,
@@ -366,6 +374,7 @@ export const nativeStep = <A = unknown>(
       key,
       body: input ?? {},
       target: dispatchTarget,
+      via,
     });
 
     switch (dispatched.outcome.kind) {

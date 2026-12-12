@@ -20,6 +20,7 @@ import {
   Refused,
   RequestIdentity,
   sha256Hex,
+  unwrapStoredWork,
   type HistoryPoint as CoreHistoryPoint,
   type Publication,
 } from "@pe/host-core";
@@ -154,43 +155,24 @@ function projectHistoryPoint(snapshot: {
   });
 }
 
-const storedWorkEnvelopeSchema = z
-  .object({
-    version: z.literal(1),
-    schemaVersion: z.number().int().positive().optional(),
-    revision: z.number().int().nonnegative(),
-    doc: z.unknown(),
-  })
-  .strict();
-
-/** Unwrap a `RouteWorkspace` `{ version, schemaVersion?, revision, doc }` envelope stored in `subject.doc_json`. */
-export function unwrapStoredWork(raw: unknown): {
-  readonly revision: number;
-  readonly schemaVersion: number | null;
-  readonly doc: unknown;
-} {
-  const envelope = storedWorkEnvelopeSchema.safeParse(raw);
-  if (envelope.success) {
-    return {
-      revision: envelope.data.revision,
-      schemaVersion: envelope.data.schemaVersion ?? null,
-      doc: envelope.data.doc,
-    };
-  }
-  return { revision: 0, schemaVersion: null, doc: raw };
-}
-
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 function projectHistoryWork(
   work: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>,
-): Array<z.infer<typeof recordedWorkSchema>> {
-  return work.map(({ key, doc }) => {
-    const unwrapped = unwrapStoredWork(doc);
-    return recordedWorkSchema.parse({
-      handle: workHandle(key, unwrapped.revision),
-      revision: unwrapped.revision,
-      doc: unwrapped.doc,
-    });
+): Effect.Effect<Array<z.infer<typeof recordedWorkSchema>>, InvalidRead> {
+  return Effect.gen(function* () {
+    const projected: Array<z.infer<typeof recordedWorkSchema>> = [];
+    for (const { key, doc } of work) {
+      const unwrapped = unwrapStoredWork(doc);
+      if (unwrapped instanceof Refused) return yield* mapRefused(unwrapped);
+      projected.push(
+        recordedWorkSchema.parse({
+          handle: workHandle(key, unwrapped.revision),
+          revision: unwrapped.revision,
+          doc: unwrapped.doc,
+        }),
+      );
+    }
+    return projected;
   });
 }
 
@@ -243,7 +225,7 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
             }
             return HttpServerResponse.jsonUnsafe({
               point: projectHistoryPoint(found.value),
-              work: projectHistoryWork(found.value.work),
+              work: yield* projectHistoryWork(found.value.work),
             });
           }
 

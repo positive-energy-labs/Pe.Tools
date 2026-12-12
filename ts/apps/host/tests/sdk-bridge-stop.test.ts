@@ -444,6 +444,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
           key: OP_KEY,
           body: {},
           target: null,
+          via: null,
         }),
       );
       await settle(Deferred.await(runStarted));
