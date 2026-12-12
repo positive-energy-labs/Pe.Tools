@@ -19,7 +19,7 @@ import {
   RefusedPartition,
 } from "@pe/host-internal/reads/evaluator";
 import { workBinding } from "@pe/host-internal/reads/work";
-import type { RouteWorkspace, WorkReadContext } from "@pe/runtime";
+import type { RouteWorkspace } from "@pe/runtime";
 import {
   projectShellTimeline,
   shellTimelineInput,
@@ -29,14 +29,11 @@ import {
 import type { HostFacts } from "../host-facts.ts";
 import { workTimelineInput } from "./work-timeline.ts";
 import type { HostMarks } from "../document-marks.ts";
-import type { WorkInputRunner } from "../work-inputs.ts";
-import type { InputConsumption } from "@pe/host-internal/input-occurrence";
 import { BridgeError } from "@pe/host-internal/bridge";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import type { LanePort } from "./door.ts";
 
 export interface ReadSources {
-  inputs?: { consumption: InputConsumption; run: WorkInputRunner; work: WorkReadContext };
   /** The Work of `route` for an open document: the asker names its own route. */
   workKey: (target: DocumentKey, route: string) => Promise<z.output<typeof workKeySchema>>;
   resource: (request: unknown) => Promise<unknown>;
@@ -59,7 +56,7 @@ export function inputPort(options: {
   source: ReadSources;
   workspace: RouteWorkspace;
   marks: HostMarks;
-  run: WorkInputRunner;
+  run: <A, E>(effect: import("effect").Effect.Effect<A, E, any>) => Promise<A>;
   evaluation: string;
   origin: () => RanOn;
   revision: InputPort["revision"];
@@ -146,10 +143,7 @@ export function inputPort(options: {
       }
       if (name === "work") {
         const { owner, scope } = z.object({ owner: z.string(), scope: workKeySchema }).parse(raw);
-        // Pure evaluator compositions inspect Work without a recording owner.
-        return source.inputs
-          ? options.workspace.view(scope, owner, source.inputs.work)
-          : options.workspace.viewUncaptured(scope, owner);
+        return options.workspace.viewUncaptured(scope, owner);
       }
       if (name === "native") {
         const args = nativeArgs.parse(raw);

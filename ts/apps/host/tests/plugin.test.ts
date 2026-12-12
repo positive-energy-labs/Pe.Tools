@@ -73,7 +73,7 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/schedules/readings",
     "/feed",
     "/feed?after=12",
-    "/pe/reading",
+    "/pe/reads/value",
     "/fans",
     "/duct-systems",
     "/duct-loss",
@@ -223,7 +223,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     });
 
     // The one change door (ADR 0067, Contract 3) rides the plugin: the `/feed?after=<seq>` SSE
-    // stream answers with its first frame, and `POST /pe/reading` answers a snapshot.
+    // stream answers with its first frame, and `POST /pe/reads/value` answers a snapshot with host deps.
     const feed = await fetch(`${base}/feed?after=0`);
     expect(feed.status).toBe(200);
     expect(feed.headers.get("content-type")).toContain("text/event-stream");
@@ -233,14 +233,14 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     // The machine publishes shortly after boot; until then the door answers a named refusal.
     await expect
       .poll(async () => {
-        const reading = await fetch(`${base}/pe/reading`, {
+        const reading = await fetch(`${base}/pe/reads/value`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ kind: "machine" }),
+          body: JSON.stringify({ read: "host.resource", args: { kind: "machine" } }),
         });
         return { status: reading.status, ...((await reading.json()) as object) };
       })
-      .toMatchObject({ status: 200, ok: true });
+      .toMatchObject({ status: 200, deps: expect.arrayContaining(["machine"]) });
 
     // 3. Verify T3 paths fall through untouched (explicit prefix ownership).
     for (const t3Path of ["/_t3/health", "/api/threads", "/pair", "/.well-known/t3/info"]) {

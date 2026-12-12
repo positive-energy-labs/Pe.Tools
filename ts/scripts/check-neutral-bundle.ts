@@ -15,9 +15,17 @@ const root = resolve(import.meta.dirname, "..");
  * The entries that must stay Worker-portable. Wave 3 adds all 4 ts/products/*\/host/src/index.ts
  * once ported: flip `productHosts` to true and every product host joins the gate.
  */
-const productHosts = false;
+const productHosts = true;
 function neutralTargets(): string[] {
-  const targets = ["packages/host-core/src/index.ts"];
+  const targets = [
+    "packages/host-core/src/index.ts",
+    "packages/host-core/src/fleet/index.ts",
+    "packages/host-core/src/journal/index.ts",
+    "packages/host-core/src/cache/index.ts",
+    "packages/host-core/src/history/index.ts",
+    "packages/host-core/src/reads/index.ts",
+    "packages/host-core/src/homes/index.ts",
+  ];
   if (productHosts)
     for (const product of ["duct-systems", "ducts", "fans", "rooms"])
       targets.push(`products/${product}/host/src/index.ts`);

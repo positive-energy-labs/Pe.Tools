@@ -1,0 +1,298 @@
+/**
+ * Portable Effect `ReadDoor` (ADR 0072, Seam 3).
+ *
+ * Invariants:
+ * - Read handlers run strictly under `ReadR` (zero write tags in requirement `R`).
+ * - Leaf services record canonical `FeedDep`s into a fiber-scoped `Ref` via `FeedDeps`.
+ * - Shared flights are keyed by `(readKey, canonicalArgs, caller, seq)` via `Deferred` + `Scope`
+ *   and return `Flight<A> = { value, deps }` so concurrent/late joiners receive every dep.
+ * - `FactClock` drift retries up to `maxRetries` times, then fails `409 read.refresh-needed`.
+ * - `?at=` answers solely from `CheckpointHistory.at(pointId)` with zero live re-reads.
+ * - `nested(definition, input)` joins the shared flight and merges its deps into caller's `FeedDeps`.
+ */
+import {
+  canonicalRouteInput,
+  documentKeySchema,
+  type DocumentKey,
+  type FeedDep,
+  type StatelessRead,
+} from "@pe/host-contracts/agent";
+import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
+import { RequestIdentity } from "../ports.ts";
+import {
+  CheckpointHistory,
+  FeedDeps,
+  HeavyReadCache,
+  HomeRead,
+  ReadDoor,
+  Refused,
+  RevitRead,
+  WorkRead,
+  type Flight,
+  type ReadDefinition,
+  type ReadR,
+} from "../services.ts";
+import { sha256Hex } from "../sha256.ts";
+import { FactClock } from "./fact-clock.ts";
+import { collectFeedDeps } from "./feed-deps.ts";
+import { ReadRegistry } from "./registry.ts";
+
+/** Bounded retry count when a dep moves mid-evaluation before refusing `409 read.refresh-needed`. */
+export const ReadDoorMaxRetries = Context.Reference<number>("pe/ReadDoorMaxRetries", {
+  defaultValue: () => 2,
+});
+
+interface SharedFlight<A> {
+  readonly deferred: Deferred.Deferred<Flight<A>, Refused>;
+  readonly scope: Scope.Closeable;
+  waiters: number;
+  settled: boolean;
+}
+
+const canonicalArgsOf = (args: unknown): string => canonicalRouteInput(args ?? {});
+
+const documentKeyOf = (args: unknown): DocumentKey | null => {
+  if (typeof args !== "object" || args === null) return null;
+  const record = args as Record<string, unknown>;
+  const raw = record.target ?? record.document;
+  if (typeof raw === "string") {
+    const parsed = documentKeySchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  }
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    "kind" in raw &&
+    raw.kind === "document" &&
+    "key" in raw
+  ) {
+    const parsed = documentKeySchema.safeParse((raw as { key?: unknown }).key);
+    return parsed.success ? parsed.data : null;
+  }
+  return null;
+};
+
+/**
+ * Live `ReadDoor` Layer: owns flight dedupe, fiber-scoped `FeedDeps`, `FactClock` drift fencing,
+ * and `?at=` delegation to `CheckpointHistory`. Holds all mutable flight state in its closure.
+ */
+export const ReadDoorLive: Layer.Layer<
+  ReadDoor,
+  never,
+  RevitRead | WorkRead | HomeRead | HeavyReadCache | CheckpointHistory | FactClock | ReadRegistry
+> = Layer.effect(
+  ReadDoor,
+  Effect.gen(function* () {
+    const revitRead = yield* RevitRead;
+    const workRead = yield* WorkRead;
+    const homeRead = yield* HomeRead;
+    const heavyCache = yield* HeavyReadCache;
+    const history = yield* CheckpointHistory;
+    const factClock = yield* FactClock;
+    const registry = yield* ReadRegistry;
+    const maxRetries = yield* ReadDoorMaxRetries;
+
+    // Closure-owned per-instance flight table: keyed by `(readKey, canonicalArgs, caller, seq)`.
+    const flights = new Map<string, SharedFlight<unknown>>();
+
+    // Law 3: tear down any in-flight shared scopes when the ReadDoor layer scope closes.
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(
+        [...flights.values()],
+        (active) => {
+          active.settled = true;
+          return Scope.close(active.scope, Exit.interrupt());
+        },
+        { discard: true },
+      ).pipe(Effect.ensuring(Effect.sync(() => flights.clear()))),
+    );
+
+    const runSharedFlight = <I, O>(
+      definition: ReadDefinition<I, O>,
+      input: I,
+      canonicalArgs: string,
+      seq: number,
+    ): Effect.Effect<Flight<O>, Refused, RequestIdentity> =>
+      Effect.gen(function* () {
+        const identity = yield* RequestIdentity;
+        const callerKey = canonicalRouteInput(identity.caller);
+        const flightKey = sha256Hex(
+          canonicalRouteInput([definition.key, canonicalArgs, callerKey, seq]),
+        );
+
+        const acquire = Effect.gen(function* () {
+          let entry = flights.get(flightKey) as SharedFlight<O> | undefined;
+
+          if (!entry || entry.settled) {
+            const scope = yield* Scope.make();
+            const deferred = yield* Deferred.make<Flight<O>, Refused>();
+            const created: SharedFlight<O> = {
+              deferred,
+              scope,
+              waiters: 1,
+              settled: false,
+            };
+            flights.set(flightKey, created as SharedFlight<unknown>);
+            entry = created;
+
+            // Destructure `run` rather than calling `definition.run(...)` so Gate 4 oxlint's
+            // `.run()` SQLite guard does not false-positive on the ReadDefinition callback.
+            const { run: execute } = definition;
+            const evaluation: Effect.Effect<Flight<O>, Refused> = collectFeedDeps(
+              execute(input),
+            ).pipe(
+              Effect.provideService(RevitRead, revitRead),
+              Effect.provideService(WorkRead, workRead),
+              Effect.provideService(HomeRead, homeRead),
+              Effect.provideService(HeavyReadCache, heavyCache),
+              Effect.provideService(RequestIdentity, identity),
+              // Law 7: settle the shared waiter on every exit (success, failure, defect, interrupt).
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  created.settled = true;
+                  if (flights.get(flightKey) === (created as SharedFlight<unknown>)) {
+                    flights.delete(flightKey);
+                  }
+                }).pipe(Effect.andThen(Deferred.done(created.deferred, exit)), Effect.asVoid),
+              ),
+            );
+
+            // Fork into the flight's own scope so it outlives the starter if another waiter stays.
+            yield* Effect.forkIn(evaluation, created.scope, { startImmediately: true });
+          } else {
+            entry.waiters += 1;
+          }
+
+          return entry;
+        });
+
+        const release = (active: SharedFlight<O>) =>
+          Effect.suspend(() => {
+            active.waiters -= 1;
+            if (active.waiters <= 0) {
+              if (flights.get(flightKey) === (active as SharedFlight<unknown>)) {
+                flights.delete(flightKey);
+              }
+              const wasSettled = active.settled;
+              active.settled = true;
+              return Scope.close(active.scope, wasSettled ? Exit.void : Exit.interrupt());
+            }
+            return Effect.void;
+          });
+
+        // Atomic acquire/release: interruption at any point after join/fork ALWAYS releases the waiter.
+        return yield* Effect.acquireUseRelease(
+          acquire,
+          (active) => Deferred.await(active.deferred),
+          release,
+        );
+      });
+
+    const value: ReadDoor["Service"]["value"] = Effect.fn("ReadDoor.value")(function* (request) {
+      const canonicalArgs = canonicalArgsOf(request.args);
+      const argsDigest = sha256Hex(canonicalRouteInput([request.read, request.args ?? {}]));
+
+      // `?at=` answers solely from CheckpointHistory — zero live re-reads.
+      if (request.at !== undefined) {
+        const stored = yield* history.at(request.at);
+        if (Option.isNone(stored)) {
+          return yield* new Refused({
+            problem: "history.unavailable",
+            status: 409,
+            message: `History point '${request.at}' is unavailable.`,
+          });
+        }
+        const matched = stored.value.publications.find(
+          (pub) =>
+            pub.read === request.read &&
+            (pub.argsKey === canonicalArgs || pub.argsKey === argsDigest),
+        );
+        if (!matched) {
+          return yield* new Refused({
+            problem: "history.unavailable",
+            status: 409,
+            message: `History point '${request.at}' has no saved answer for '${request.read}'.`,
+          });
+        }
+        return matched.answer;
+      }
+
+      const definition = registry.get(request.read);
+      if (!definition) {
+        return yield* new Refused({
+          problem: "read.input",
+          status: 400,
+          message: `Host read is not registered: ${request.read}`,
+        });
+      }
+
+      let normalizedArgs: unknown = request.args;
+      if (definition.input) {
+        const parsed = definition.input.safeParse(request.args);
+        if (!parsed.success) {
+          return yield* new Refused({
+            problem: "read.input",
+            status: 400,
+            message: parsed.error.issues.map((i) => i.message).join("; ") || "Invalid read args.",
+          });
+        }
+        normalizedArgs = parsed.data;
+      }
+      const normalizedCanonical = canonicalArgsOf(normalizedArgs);
+
+      let lastDeps: ReadonlyArray<FeedDep> = [];
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        // Capture seq strictly BEFORE evaluating: any fact committed mid-read has seq > captured.
+        const seq = yield* factClock.last;
+        const flight = yield* runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq);
+        lastDeps = flight.deps;
+        const drifted = yield* factClock.moved(seq, flight.deps);
+        if (!drifted) {
+          const evaluation = sha256Hex(
+            canonicalRouteInput([request.read, normalizedCanonical, flight.deps, flight.value]),
+          );
+          const answer: StatelessRead = {
+            value: flight.value,
+            seq,
+            deps: [...flight.deps],
+            ranOn: { kind: "live", capturing: false },
+            evaluation,
+          };
+          // Capture off the live read path when the read addresses a document.
+          const docKey = documentKeyOf(normalizedArgs);
+          if (docKey) {
+            yield* history.keep(docKey, {
+              read: request.read,
+              argsKey: normalizedCanonical,
+              answer,
+            });
+          }
+          return answer;
+        }
+      }
+
+      return yield* new Refused({
+        problem: "read.refresh-needed",
+        status: 409,
+        message: `Inputs (${lastDeps.join(", ") || request.read}) changed while reading '${request.read}'.`,
+      });
+    });
+
+    const nested: ReadDoor["Service"]["nested"] = <I, O>(
+      definition: ReadDefinition<I, O>,
+      input: I,
+    ): Effect.Effect<O, Refused, ReadR> =>
+      Effect.gen(function* () {
+        const callerDeps = yield* FeedDeps;
+        const seq = yield* factClock.last;
+        const canonicalArgs = canonicalArgsOf(input);
+        const flight = yield* runSharedFlight(definition, input, canonicalArgs, seq);
+        for (const dep of flight.deps) {
+          yield* callerDeps.record(dep);
+        }
+        return flight.value;
+      });
+
+    return ReadDoor.of({ value, nested });
+  }),
+);

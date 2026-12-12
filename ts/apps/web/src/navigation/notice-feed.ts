@@ -52,10 +52,10 @@ export async function markSeen(row: Row) {
   if (next && isUnseen(next, row)) await send(next);
 }
 
+// Module-level stable callbacks for useSyncExternalStore (fixes D-001 per-render re-subscribe storm).
+const subscribeShellCutStable = (listener: () => void) => subscribeShellCut(() => listener());
+const emptyShellCut = (): ShellCut | null => null;
+
 export function useShellCut() {
-  return useSyncExternalStore(
-    (listener) => subscribeShellCut(listener),
-    readShellCut,
-    () => null,
-  );
+  return useSyncExternalStore(subscribeShellCutStable, readShellCut, emptyShellCut);
 }

@@ -1,0 +1,59 @@
+/**
+ * Per-instance monotonic fact clock for read fencing (ADR 0072, Seam 3).
+ * Tracks the last committed `seq` globally and per `FeedDep` inside a bounded LRU map;
+ * zero module-level state so concurrent Host A / Host B instances stay completely isolated.
+ */
+import type { FeedDep } from "@pe/host-contracts/agent";
+import { Context, Effect, Layer } from "effect";
+
+const DEFAULT_MAX_CLOCK_DEPS = 4096;
+
+export interface FactClockService {
+  /** The last committed fact sequence number (0 before any fact has landed). */
+  readonly last: Effect.Effect<number>;
+  /** True if any dep in `deps` moved after `sinceSeq` (or `sinceSeq` is below the evicted floor). */
+  readonly moved: (sinceSeq: number, deps: ReadonlyArray<FeedDep>) => Effect.Effect<boolean>;
+  /** Commit a fact touching `dep` at an optional explicit `seq` (default: monotonic `++seq`). */
+  readonly commit: (dep: FeedDep, seq?: number) => Effect.Effect<number>;
+}
+
+export class FactClock extends Context.Service<FactClock, FactClockService>()("pe/FactClock") {
+  static readonly layer = (maxDeps = DEFAULT_MAX_CLOCK_DEPS): Layer.Layer<FactClock> =>
+    Layer.sync(FactClock, () => makeFactClock(maxDeps));
+}
+
+export function makeFactClock(maxDeps = DEFAULT_MAX_CLOCK_DEPS): FactClockService {
+  let currentSeq = 0;
+  let evictedFloor = 0;
+  const movedAt = new Map<FeedDep, number>();
+
+  const recordDep = (dep: FeedDep, seq: number): void => {
+    movedAt.delete(dep);
+    movedAt.set(dep, seq);
+    while (movedAt.size > maxDeps) {
+      const oldest = movedAt.entries().next().value as [FeedDep, number] | undefined;
+      if (!oldest) break;
+      movedAt.delete(oldest[0]);
+      if (oldest[1] > evictedFloor) evictedFloor = oldest[1];
+    }
+  };
+
+  return FactClock.of({
+    last: Effect.sync(() => currentSeq),
+    moved: (sinceSeq, deps) =>
+      Effect.sync(() => {
+        if (sinceSeq < evictedFloor) return true;
+        for (const dep of deps) {
+          if ((movedAt.get(dep) ?? 0) > sinceSeq) return true;
+        }
+        return false;
+      }),
+    commit: (dep, seq) =>
+      Effect.sync(() => {
+        const next = seq !== undefined ? Math.max(currentSeq, seq) : currentSeq + 1;
+        currentSeq = next;
+        recordDep(dep, next);
+        return next;
+      }),
+  });
+}

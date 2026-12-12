@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
     "./actions": "./src/actions.ts",
     "./fan-calc": "./src/fan-calc.ts",
     "./host": "./src/host.ts",
@@ -20,7 +21,9 @@
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-domain": "workspace:*",
     "@pe/host-contracts": "workspace:*",
+    "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
+    "effect": "catalog:",
     "zod": "4.3.6"
   },
   "devDependencies": {

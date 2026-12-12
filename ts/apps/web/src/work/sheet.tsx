@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import {
   schemaOf,
   servedCells,
-  stateCells,
   type EnumChoice,
   type SheetSlot,
   type StateCellData,
@@ -24,10 +23,9 @@ import type { WorkOutcome } from "./use-work";
 
 /**
  * Plain `<Sheet>` over `useWork()` (ADR 0067, Contract 3) on `@pe/ui/grid` (ADR 0070 decision 2).
- * Its cells are the ones the Host computed and Pea reads too (Seam 4): a read that carries `cells`
- * is drawn as served, and only a read that carries none is projected here with `stateCells`. This
- * file adds only what the slot's callbacks say beside a cell (label, unit, choices, the layer's ref
- * and refusal) and stages through the Work cell handle. A setting cell reads here and is changed at
+ * Its cells are strictly the ones the Host computed and Pea reads too (Seam 4). This file adds
+ * only what the slot's callbacks say beside a cell (label, unit, choices, the layer's ref and
+ * refusal) and stages through the Work cell handle. A setting cell reads here and is changed at
  * its home.
  */
 export interface SheetProps {
@@ -149,7 +147,6 @@ export function Sheet({
   slot,
   work,
   read,
-  rows = [],
   search = {},
   readOnly,
   settingLock = "Saved at its home. Change it in Settings",
@@ -159,9 +156,9 @@ export function Sheet({
   const [typedOnly, setTypedOnly] = useState(false);
   const [refusal, setRefusal] = useState<GridRefusal | null>(null);
 
-  // The Host's cells are the answer; a served cell this slot does not declare has nothing to draw.
-  const served = useMemo(() => servedCells(read), [read]);
-  const all = (served ?? stateCells(slot, { rows, work: work?.doc ?? null, read }))
+  // The Host's cells are the sole answer; a served cell this slot does not declare has nothing to draw.
+  const served = useMemo(() => servedCells(read) ?? [], [read]);
+  const all = served
     .filter((cell) => cell.binding in slot.bindings)
     .map((cell) => drawRow(slot, cell, read));
   const typed = all.filter((row) => row.cell.pending);

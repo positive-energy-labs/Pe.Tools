@@ -21,10 +21,18 @@ export const snapshotInputs = (settings: readonly SettingTierRead[], snapshot: D
   // A derived input view; the retained native body and its parameter facts stay unchanged.
   return { snapshot: { ...snapshot, slots: { ...snapshot.slots, ...flow.slots } }, flow };
 };
+import { Effect } from "effect";
+
 export const acquireSnapshotInputs = async (
   settings: readonly SettingTierRead[],
   read: (slots: ReturnType<typeof ductSlotRequest>) => Promise<DuctSnapshot>,
 ) => snapshotInputs(settings, await read(ductSlotRequest(settings)));
+
+/** Effect variant of `acquireSnapshotInputs` for portable `ReadR` handlers (preserves terminal-flow selection). */
+export const acquireSnapshotInputsEffect = <E, R>(
+  settings: readonly SettingTierRead[],
+  read: (slots: ReturnType<typeof ductSlotRequest>) => Effect.Effect<DuctSnapshot, E, R>,
+) => Effect.map(read(ductSlotRequest(settings)), (snapshot) => snapshotInputs(settings, snapshot));
 
 /** One project choice, measured before the fan walk when no setting serves a name. */
 export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot: DuctSnapshot) {

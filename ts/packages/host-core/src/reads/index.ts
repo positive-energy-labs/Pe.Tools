@@ -1,2 +1,17 @@
-// Owned by Wave 3 slice `w2-read-door-and-products`.
-export {};
+export { FactClock, makeFactClock, type FactClockService } from "./fact-clock.ts";
+export {
+  collectFeedDeps,
+  FeedDepsNoopLayer,
+  makeFeedDepsCollector,
+  recordFeedDep,
+  recordFeedDeps,
+} from "./feed-deps.ts";
+export {
+  defineRead,
+  makeReadRegistry,
+  ReadRegistry,
+  type ReadRegistryService,
+  type RegisteredRead,
+} from "./registry.ts";
+export { ReadDoorLive, ReadDoorMaxRetries } from "./door.ts";
+export { FeedDeps, ReadDoor, type Flight, type ReadDefinition, type ReadR } from "../services.ts";

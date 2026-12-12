@@ -9,7 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { feedDep, type FeedDep } from "@pe/host-contracts/agent/feed";
 import { z } from "zod";
-import { leaf, read } from "./reads/evaluator.ts";
+import { leaf, read } from "./reads/door.ts";
 import {
   readingRequestSchema,
   capabilityCatalogSchema,
@@ -84,6 +84,15 @@ export const resources = {
   statuses: resource(opsData.shape.receipts),
   receipt: resource(opsData.shape.receipt),
 };
+
+const anyResource = resource(z.unknown());
+
+/** Sole stateless read for host/shell/environment resources over `POST /pe/reads/value` (retires `POST /pe/reading`). */
+export const hostResource = read("host.resource", {
+  input: readingRequestSchema,
+  output: z.unknown(),
+  run: (ctx, request) => ctx.read(anyResource, request),
+});
 
 export const familyObservation = leaf(
   "resource",

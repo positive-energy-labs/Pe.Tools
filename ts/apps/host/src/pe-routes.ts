@@ -54,7 +54,6 @@ import type {
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
 import { matchPeRoute } from "@pe/product-catalog/catalog";
-import { resourceReadingSchema } from "@pe/product-catalog/contracts";
 import {
   Demand,
   RouteWorkspace,
@@ -100,12 +99,7 @@ import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
-import {
-  observeResources,
-  readOneShotResource,
-  resourceSnapshot,
-  type ResourceObserver,
-} from "./resource-adapters.ts";
+import { observeResources, resourceSnapshot, type ResourceObserver } from "./resource-adapters.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
 import type { ShellState } from "./shell-state.ts";
@@ -184,13 +178,7 @@ export type PeOwnerRouteHandler = (
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const RECORDED_PE_ROUTES = new Set([
-  ...graphRouteIds,
-  "work.get",
-  "work.list",
-  "reading.get",
-  "features.get",
-]);
+const RECORDED_PE_ROUTES = new Set([...graphRouteIds, "work.get", "work.list", "features.get"]);
 const HISTORICAL_PE_ROUTES = new Set([...graphRouteIds, "features.get", "capabilities.list"]);
 
 const historicalPeRefusal = (
@@ -700,18 +688,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       } catch (error) {
         return json({ error: message(error) }, 502);
       }
-    },
-
-    "reading.get": async ({ body, request, invocation }) => {
-      // The declared body is any object; the reading shape is narrower and checked here.
-      const parsed = resourceReadingSchema.safeParse(body);
-      if (!parsed.success) return json({ ok: false, error: "Invalid reading request" }, 400);
-      const outcome = await readOneShotResource(
-        invocation.observe ?? observe,
-        parsed.data,
-        request.signal,
-      );
-      return json(outcome, outcome.ok ? 200 : 502);
     },
 
     // Agent feedback (owner ruling 2026-10-14): any admitted caller may file; the host stamps it.

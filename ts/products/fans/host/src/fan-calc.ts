@@ -4,7 +4,8 @@ import {
   CALC_DETAIL_READ,
   CALC_BREAKDOWN_READ,
 } from "@pe/fans-contract/fan-calc";
-import { body, type ReadContext } from "@pe/host-internal/read-graph";
+import { body, nativeRead, read, type ReadContext } from "@pe/host-internal/read-graph";
+import { sha256Hex } from "@pe/host-core";
 import * as contracts from "@pe/fans-contract/contract";
 import { networkCalcs } from "@pe/fans-domain/calc/network-calcs";
 import { native } from "@pe/host-contracts/agent/handle";
@@ -45,7 +46,7 @@ import { ductsInputs } from "@pe/ducts-host/ducts-input-acquisition";
 import { followAcceptedJoins, mergeFar } from "@pe/ducts-domain/calc/joins";
 import { designLayers } from "@pe/ducts-host/design-layers";
 import { catalogs } from "@pe/ducts-host/duct-catalogs";
-import { fingerprint, nativeRead, read } from "@pe/host-internal/reads/evaluator";
+const fingerprint = (data: unknown) => sha256Hex(canonicalRouteInput([data]));
 // Wire reads carry FanClaim, never the domain write capability (contract 3a).
 type Calc = Omit<DomainCalc, "claim"> & { claim: import("@pe/fans-contract/fans-inputs").FanClaim };
 const snapshotSchema = nativeResponseSchema("ducts.snapshot.walk");
