@@ -172,7 +172,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         // Cancel queued op-2 BEFORE dispatch — settles immediately as cancelled without touching Revit.
         yield* fleet.cancel("op-2");
         const op2Result = yield* Fiber.join(op2Fiber);
-        expect(op2Result.outcome).toEqual({ kind: "cancelled" });
+        expect(op2Result.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s1", "op-2")).toBe(0);
 
         // Unknown / already-cancelled cancel calls are idempotent no-ops.
@@ -811,7 +811,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           body: { step: "never" },
           target: null,
         });
-        expect(preCancelled.outcome).toEqual({ kind: "cancelled" });
+        expect(preCancelled.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(preCancelled.ranOn).toBeNull();
         expect(preCancelled.evidence).toBeNull();
         expect(controls.revit.executionCount("s1", "pre-cancelled-id")).toBe(0);
@@ -899,12 +899,12 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         // Cancel slot-q1: settles as cancelled AND frees its queue slot immediately.
         yield* fleet.cancel("slot-q1");
         const q1Res = yield* Fiber.join(q1Fiber);
-        expect(q1Res.outcome).toEqual({ kind: "cancelled" });
+        expect(q1Res.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
         // Re-dispatching slot-q1 returns cancelled without executing.
         const q1Replay = yield* fleet.dispatch(q1Attempt);
-        expect(q1Replay.outcome).toEqual({ kind: "cancelled" });
+        expect(q1Replay.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
         // Now slot-q4 MUST be accepted into the freed queue slot (not refused)!
@@ -1625,7 +1625,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* Deferred.succeed(caseB5ReleaseGet, undefined);
         yield* Fiber.join(b5CancelFiber);
         const resB5 = yield* Fiber.join(b5Fiber);
-        expect(resB5.outcome).toEqual({ kind: "cancelled" });
+        expect(resB5.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(caseB5Posts).toBe(1);
         expect(caseB5Gets).toBe(1);
       }),
@@ -1723,7 +1723,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         // 11b. Queued pre-dispatch op settles immediately as cancelled without ever hitting POST /op/run.
         yield* fleet.cancel("queued-behind-blocker");
         const queuedRes = yield* Fiber.join(queuedFiber);
-        expect(queuedRes.outcome).toEqual({ kind: "cancelled" });
+        expect(queuedRes.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(mem.controls.revit.executionCount("s1", "queued-behind-blocker")).toBe(0);
 
         // Release blocker-op -> succeeds cleanly.
