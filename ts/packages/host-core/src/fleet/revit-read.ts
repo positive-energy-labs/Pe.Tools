@@ -10,15 +10,39 @@ import {
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { Effect, Layer } from "effect";
-import { RequestIdentity } from "../ports.ts";
-import { FeedDeps, Refused, RevitFleet, RevitRead, type FleetRoster } from "../services.ts";
+import { RequestIdentity, type RevitSessionRef } from "../ports.ts";
+import {
+  FeedDeps,
+  Refused,
+  RevitFleet,
+  RevitRead,
+  type FleetDocument,
+  type FleetRoster,
+} from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+
+/** Authoritative document freshness token from Revit's open fence + `DocumentChanged` revision. */
+export function documentFreshnessVersion(doc: FleetDocument): string {
+  const { incarnationId, openId, keyEpoch } = doc.act.fence;
+  return `doc:${incarnationId}:${openId}:${keyEpoch}:${doc.changeRevision}`;
+}
+
+/** Authoritative session freshness token for session-only reads with no document target. */
+export function sessionFreshnessVersion(session: RevitSessionRef): string {
+  return `session:${session.sessionId}:${session.process.instanceId}:${session.process.id}:${session.process.startUtcUnixMs}`;
+}
 
 function resolveTarget(
   target: ExecutionTarget,
   roster: FleetRoster,
 ):
-  | { readonly ok: true; readonly sessionId: string; readonly act: DocumentActTarget | null }
+  | {
+      readonly ok: true;
+      readonly sessionId: string;
+      readonly act: DocumentActTarget | null;
+      readonly doc: FleetDocument | null;
+      readonly session: RevitSessionRef | null;
+    }
   | { readonly ok: false; readonly refusal: Refused } {
   if (target.kind === "host") {
     return {
@@ -33,9 +57,17 @@ function resolveTarget(
 
   if (target.kind === "session") {
     const byId = roster.sessions.find((s) => s.sessionId === target.session);
-    if (byId) return { ok: true, sessionId: byId.sessionId, act: null };
+    if (byId) return { ok: true, sessionId: byId.sessionId, act: null, doc: null, session: byId };
     const bySdk = roster.sessions.filter((s) => s.sdkSessionId === target.session);
-    if (bySdk.length === 1) return { ok: true, sessionId: bySdk[0]!.sessionId, act: null };
+    if (bySdk.length === 1) {
+      return {
+        ok: true,
+        sessionId: bySdk[0]!.sessionId,
+        act: null,
+        doc: null,
+        session: bySdk[0]!,
+      };
+    }
     return {
       ok: false,
       refusal: new Refused({
@@ -57,7 +89,15 @@ function resolveTarget(
       if ("year" in sel && sel.year !== undefined) return String(s.year) === String(sel.year);
       return false;
     });
-    if (matches.length === 1) return { ok: true, sessionId: matches[0]!.sessionId, act: null };
+    if (matches.length === 1) {
+      return {
+        ok: true,
+        sessionId: matches[0]!.sessionId,
+        act: null,
+        doc: null,
+        session: matches[0]!,
+      };
+    }
     return {
       ok: false,
       refusal: new Refused({
@@ -108,7 +148,8 @@ function resolveTarget(
       }),
     };
   }
-  return { ok: true, sessionId: matched.sessionId, act: matched.act };
+  const session = roster.sessions.find((s) => s.sessionId === matched.sessionId) ?? null;
+  return { ok: true, sessionId: matched.sessionId, act: matched.act, doc: matched, session };
 }
 
 /**
@@ -178,20 +219,18 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       switch (dispatched.outcome.kind) {
         case "succeeded": {
           const body = dispatched.outcome.result as NativeReadOutput<K>;
-          // Deterministic observation version over the observed content (key, session, target/fence,
-          // and decoded body — NEVER the per-call wire `requestId`), so sibling reads within one
-          // calculation (e.g. `fanOverview` -> `fanInputs`/`fanElements`/`fanBreakdown`) agree on
-          // `basis` when the model has not changed and invalidate immediately when it does (D-007).
+          // Authoritative observation version from pre-dispatch Revit document freshness (open fence
+          // + monotonic `DocumentChanged` changeRevision) — NEVER hashing volatile per-call response
+          // fields (`document.readAt`, `elapsedMs`, unstable array order) (D-010), and NEVER
+          // re-reading post-dispatch roster so a racing `DocumentChanged` cannot mislabel an
+          // N-observed read as N+1 (P-109).
           const version =
             args.version ??
-            sha256Hex(
-              JSON.stringify({
-                key,
-                sessionId: resolved.sessionId,
-                target: resolved.act,
-                body,
-              }),
-            );
+            (resolved.doc
+              ? documentFreshnessVersion(resolved.doc)
+              : resolved.session
+                ? sessionFreshnessVersion(resolved.session)
+                : `session:${resolved.sessionId}`);
           return {
             body,
             version,

@@ -12,7 +12,7 @@ export {
   type FleetRoster,
 } from "../services.ts";
 export { RevitFleetLimits, revitFleetLayer, type RevitFleetLimitsConfig } from "./revit-fleet.ts";
-export { revitReadLayer } from "./revit-read.ts";
+export { documentFreshnessVersion, revitReadLayer, sessionFreshnessVersion } from "./revit-read.ts";
 export {
   makeContributedSteps,
   type ContributedStepDispatchInput,

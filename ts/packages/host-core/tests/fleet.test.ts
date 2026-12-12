@@ -9,12 +9,14 @@ import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } f
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
+  documentFreshnessVersion,
   fleetLayer,
   makeContributedSteps,
   makeRevitOps,
   RevitFleet,
   RevitFleetLimits,
   RevitRead,
+  sessionFreshnessVersion,
   type ContributedStepDispatchInput,
   type ContributedStepsClient,
   type FleetEvent,
@@ -1981,6 +1983,300 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const result = yield* Fiber.join(dispatchFiber);
         expect(result.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s-pending-c8", attempt.requestId)).toBe(0);
+      }),
+  );
+
+  effectTest(
+    "15. D-010: RevitRead.native derives version from Revit document freshness (fence + changeRevision), ignoring volatile body fields and invalidating on DocumentChanged",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d010" });
+        const encoder = new TextEncoder();
+        let walkCall = 0;
+        const sseQueue = yield* Queue.unbounded<string>();
+        const s1 = makeSession("s-d010", 1401);
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot("inc-d010", 0, [
+            {
+              openId: "open-d010",
+              key: DOC_KEY_1,
+              title: "SnowdonHVAC.rvt",
+              isActive: true,
+              changeRevision: 7,
+              keyEpoch: 1,
+            },
+          ]),
+        );
+
+        const customTransport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [s1], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.fromQueue(sseQueue),
+            exchange: (_sessionId, request) => {
+              const payload = request.body ? JSON.parse(request.body) : {};
+              walkCall += 1;
+              const body =
+                payload.key === "ducts.snapshot.walk"
+                  ? {
+                      document: {
+                        title: "SnowdonHVAC.rvt",
+                        readAt: `2026-12-12T10:00:0${walkCall}.000Z`,
+                        elapsedMs: walkCall * 17,
+                      },
+                      walk: { elapsedMs: walkCall * 9 },
+                      segments:
+                        walkCall % 2 === 0 ? [{ id: 2 }, { id: 1 }] : [{ id: 1 }, { id: 2 }],
+                      nodes:
+                        walkCall % 2 === 0 ? [{ id: 20 }, { id: 10 }] : [{ id: 10 }, { id: 20 }],
+                      issues:
+                        walkCall % 2 === 0
+                          ? [{ id: "b" }, { id: "a" }]
+                          : [{ id: "a" }, { id: "b" }],
+                    }
+                  : { echoedKey: payload.key, call: walkCall };
+              return Effect.succeed({
+                status: 200,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: payload.requestId,
+                    key: payload.key,
+                    verdict: "ok",
+                    result: body,
+                  }),
+                ),
+              });
+            },
+          }),
+        );
+
+        const fullLayer = fleetLayer.pipe(
+          Layer.provideMerge(Layer.mergeAll(mem.layer, customTransport)),
+        );
+        const ctx = yield* Layer.build(fullLayer);
+        const fleet = Context.get(ctx, RevitFleet);
+        const read = Context.get(ctx, RevitRead);
+
+        const eventQueue = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
+        );
+
+        const depsLayer = Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void }));
+        const identityLayer = Layer.succeed(RequestIdentity, {
+          requestId: "req-d010",
+          caller: { kind: "human", via: "local" },
+          readOnly: true,
+        });
+        const readEnv = Layer.mergeAll(depsLayer, identityLayer);
+
+        const r1 = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+        const r2 = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+
+        // Consecutive calls return different volatile timing/order bodies yet IDENTICAL version!
+        expect(r1.body).not.toEqual(r2.body);
+        expect(r1.version).toBe("doc:inc-d010:open-d010:1:7");
+        expect(r2.version).toBe(r1.version);
+
+        // Emit a real DocumentChanged event bumping changeRevision 7 -> 8.
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot(
+            "inc-d010",
+            1,
+            [
+              {
+                openId: "open-d010",
+                key: DOC_KEY_1,
+                title: "SnowdonHVAC.rvt",
+                isActive: true,
+                changeRevision: 8,
+                keyEpoch: 1,
+              },
+            ],
+            { event: "DocumentChanged" },
+          ),
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "document-changed" && e.document.changeRevision === 8,
+        );
+
+        const r3 = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+        expect(r3.version).toBe("doc:inc-d010:open-d010:1:8");
+        expect(r3.version).not.toBe(r1.version);
+
+        // Re-check helper parity with FleetDocument & RevitSessionRef.
+        const roster = yield* fleet.roster;
+        expect(r3.version).toBe(documentFreshnessVersion(roster.documents[0]!));
+
+        const sessionRead = yield* read
+          .native("revit.read.commands.list", {
+            request: {},
+            target: { kind: "session", session: s1.sessionId },
+          })
+          .pipe(Effect.provide(readEnv));
+        expect(sessionRead.version).toBe(sessionFreshnessVersion(s1));
+      }),
+  );
+
+  effectTest(
+    "16. P-109: RevitRead.native stamps pre-dispatch document revision so an in-flight DocumentChanged never mislabels revision 1 data as revision 2",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-p109" });
+        const encoder = new TextEncoder();
+        const sseQueue = yield* Queue.unbounded<string>();
+        const s1 = makeSession("s-p109", 1402);
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot("inc-p109", 0, [
+            {
+              openId: "open-p109",
+              key: DOC_KEY_1,
+              title: "SnowdonHVAC.rvt",
+              isActive: true,
+              changeRevision: 1,
+              keyEpoch: 1,
+            },
+          ]),
+        );
+
+        const firstReadStarted = yield* Deferred.make<void>();
+        const releaseFirstRead = yield* Deferred.make<void>();
+        let callIndex = 0;
+
+        const customTransport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [s1], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.fromQueue(sseQueue),
+            exchange: (_sessionId, request) =>
+              Effect.gen(function* () {
+                const payload = request.body ? JSON.parse(request.body) : {};
+                callIndex += 1;
+                const currentCall = callIndex;
+                if (currentCall === 1) {
+                  yield* Deferred.succeed(firstReadStarted, undefined);
+                  yield* Deferred.await(releaseFirstRead);
+                }
+                return {
+                  status: 200,
+                  body: encoder.encode(
+                    JSON.stringify({
+                      requestId: payload.requestId,
+                      key: payload.key,
+                      verdict: "ok",
+                      result: { observedCall: currentCall },
+                    }),
+                  ),
+                };
+              }),
+          }),
+        );
+
+        const fullLayer = fleetLayer.pipe(
+          Layer.provideMerge(Layer.mergeAll(mem.layer, customTransport)),
+        );
+        const ctx = yield* Layer.build(fullLayer);
+        const fleet = Context.get(ctx, RevitFleet);
+        const read = Context.get(ctx, RevitRead);
+
+        const eventQueue = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
+        );
+
+        const readEnv = Layer.mergeAll(
+          Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void })),
+          Layer.succeed(RequestIdentity, {
+            requestId: "req-p109",
+            caller: { kind: "human", via: "local" },
+            readOnly: true,
+          }),
+        );
+
+        // Start native read at changeRevision 1 and wait until it is in-flight on transport.
+        const inFlightFiber = yield* Effect.forkChild(
+          read
+            .native("ducts.snapshot.walk", {
+              request: {} as never,
+              target: { kind: "document", key: DOC_KEY_1 },
+            })
+            .pipe(Effect.provide(readEnv)),
+          { startImmediately: true },
+        );
+        yield* Deferred.await(firstReadStarted);
+
+        // Emit DocumentChanged bumping changeRevision 1 -> 2 WHILE the first read is still in-flight!
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot(
+            "inc-p109",
+            1,
+            [
+              {
+                openId: "open-p109",
+                key: DOC_KEY_1,
+                title: "SnowdonHVAC.rvt",
+                isActive: true,
+                changeRevision: 2,
+                keyEpoch: 1,
+              },
+            ],
+            { event: "DocumentChanged" },
+          ),
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "document-changed" && e.document.changeRevision === 2,
+        );
+        expect((yield* fleet.roster).documents[0]!.changeRevision).toBe(2);
+
+        // Release the in-flight read -> MUST still carry pre-dispatch revision `:1`, NEVER `:2`!
+        yield* Deferred.succeed(releaseFirstRead, undefined);
+        const inFlightAnswer = yield* Fiber.join(inFlightFiber);
+        expect(inFlightAnswer.version).toBe("doc:inc-p109:open-p109:1:1");
+
+        // A subsequent read admitted after DocumentChanged carries `:2`, distinct from the in-flight read.
+        const postChangeAnswer = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+        expect(postChangeAnswer.version).toBe("doc:inc-p109:open-p109:1:2");
+        expect(postChangeAnswer.version).not.toBe(inFlightAnswer.version);
       }),
   );
 });

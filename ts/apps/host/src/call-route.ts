@@ -37,6 +37,8 @@ import {
   RhvacRunner,
   RunRegistry,
   WorkWrite,
+  documentFreshnessVersion,
+  sessionFreshnessVersion,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
@@ -872,7 +874,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
           normalizedInput: canonicalJson(
             Schema.decodeUnknownSync(Schema.Json)(request.input ?? {}),
           ),
-          freshnessGeneration: "live",
+          freshnessGeneration: resolved.fleetDocument
+            ? documentFreshnessVersion(resolved.fleetDocument)
+            : sessionFreshnessVersion(resolved.session),
           representation,
         };
       }),
@@ -928,7 +932,13 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
             },
             openDocumentLifetime: resolved.document ?? { kind: "session-only" as const },
           },
-          freshness: { freshnessGeneration: answer.version ?? "live" },
+          freshness: {
+            freshnessGeneration:
+              answer.version ??
+              (resolved.fleetDocument
+                ? documentFreshnessVersion(resolved.fleetDocument)
+                : sessionFreshnessVersion(resolved.session)),
+          },
           cost: { elapsed: Date.now() - started },
           outcome: "native-acknowledged" as const,
         };

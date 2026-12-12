@@ -273,13 +273,16 @@ const calcModel = read("fans.calculation", {
           ports.find((port) => port.unitId === unitId)?.tag || elementLabeler(snapshot)(unitId),
       );
     }
+    // Basis derives from Revit's authoritative document freshness versions + Work/firm/catalog/subject
+    // (NEVER the domain calc's wall-clock `snapshot.document.readAt`), so consecutive reads on an
+    // unchanged document agree on `basis` and invalidate immediately on `DocumentChanged` (D-010).
     value.basis = fingerprint([
+      CALC_ENGINE_VERSION,
       request.target,
       ...versions,
       subject(request),
       saved,
       catalog,
-      value.basis,
     ]);
     return {
       target: request.target,
