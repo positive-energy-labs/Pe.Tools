@@ -4,11 +4,11 @@ import {
   revitWindowObservationSchema,
   type RevitWindowCaptureRequest,
 } from "@pe/host-contracts/agent";
-import { contextFetch, invocationContext } from "@pe/runtime/context";
+import { contextFetch } from "@pe/runtime/context";
 import { z } from "zod";
 import { deliverCapturePng } from "./capture-png.ts";
-import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import type { ReadImageResult } from "./read-image.ts";
+import type { PeaToolHost } from "./tool.ts";
 
 const answerSchema = z.object({
   capture: captureReceiptSchema.extend({ window: revitWindowObservationSchema }),
@@ -16,14 +16,11 @@ const answerSchema = z.object({
 const failureSchema = z.object({ problem: z.string(), message: z.string() });
 
 export async function captureRevitWindow(
+  host: PeaToolHost,
   input: RevitWindowCaptureRequest,
 ): Promise<ReadImageResult> {
   try {
-    const hostBaseUrl = (invocationContext()?.hostBaseUrl ?? resolveHostBaseUrl()).replace(
-      /\/$/,
-      "",
-    );
-    const response = await contextFetch(`${hostBaseUrl}${revitWindowCapturePath}`, {
+    const response = await contextFetch(`${host.baseUrl}${revitWindowCapturePath}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
@@ -38,9 +35,9 @@ export async function captureRevitWindow(
     }
     const { capture } = answerSchema.parse(await response.json());
     const { window } = capture;
-    const text = `Revit UI, ${window.evidenceKind} window pixels, ${window.width}x${window.height}px. Kept capture ${capture.id}: ${hostBaseUrl}${capture.url}\nWindow observation: ${JSON.stringify(window)}`;
+    const text = `Revit UI, ${window.evidenceKind} window pixels, ${window.width}x${window.height}px. Kept capture ${capture.id}: ${host.publicBaseUrl}${capture.url}\nWindow observation: ${JSON.stringify(window)}`;
     return deliverCapturePng(
-      hostBaseUrl,
+      host.baseUrl,
       capture,
       text,
       "Untouched PNG exceeds the 5MB delivery limit",

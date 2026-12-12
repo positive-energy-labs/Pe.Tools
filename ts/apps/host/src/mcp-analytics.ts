@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { instrument, getToolInputProperties, type BeforeSendFn } from "@posthog/mcp";
 import { peaProductTools } from "@pe/mcps";
@@ -8,13 +7,15 @@ import {
   type ReceiptJoin,
   type ReceiptFact,
 } from "@pe/host-contracts/agent";
-import type { InvocationContext } from "@pe/runtime/context";
+import type { Caller } from "@pe/host-contracts/agent";
 import type { ReceiptExporter } from "./receipt-export.ts";
 
 const token = (value: unknown) =>
   typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/.test(value)
     ? value
     : undefined;
+/** Event property that carries one call's receipt join from `eventProperties` to `beforeSend`. */
+const JOIN_PROPERTY = "pe_receipt_join";
 const clientNames = new Set([
   "claude-code",
   "claude-desktop",
@@ -25,11 +26,7 @@ const clientNames = new Set([
 ]);
 
 /** SDK payloads never leave this hook. Only rebuilt, schema-valid facts enter the receipt owner. */
-function mcpBeforeSend(
-  exporter: ReceiptExporter,
-  currentJoin: () => ReceiptJoin | undefined,
-  sessionId = randomUUID(),
-): BeforeSendFn {
+function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): BeforeSendFn {
   const queue: Array<{ body: ReceiptFact; join: ReceiptJoin; at: string }> = [];
   let draining = false;
   let dropped = 0;
@@ -62,6 +59,9 @@ function mcpBeforeSend(
   return (event) => {
     if (!["$mcp_initialize", "$mcp_tool_call", "$exception"].includes(event.event)) return null;
     const p = event.properties;
+    // The join rode in on `eventProperties` from the call it belongs to; it never leaves this hook.
+    const carried = p[JOIN_PROPERTY];
+    delete p[JOIN_PROPERTY];
     delete p.$mcp_parameters;
     delete p.$mcp_response;
     delete p.$mcp_intent;
@@ -69,7 +69,7 @@ function mcpBeforeSend(
     delete p.$exception_stack_trace_raw;
     // The SDK adds prefixed session ids. Keep a separate opaque transport mapping, never export it.
     const stamp = exporter.stamps.host;
-    const joined = receiptJoinSchema.safeParse(currentJoin());
+    const joined = receiptJoinSchema.safeParse(carried);
     if (!stamp || !joined.success) return null;
     const name = token(p.$mcp_client_name)?.toLowerCase();
     const tool = Object.values(peaProductTools).find((t) => t.id === p.$mcp_tool_name);
@@ -124,12 +124,15 @@ function mcpBeforeSend(
   };
 }
 
-export function instrumentHostMcp(
-  server: unknown,
-  exporter: ReceiptExporter,
-  context: InvocationContext,
-) {
-  const joins = new AsyncLocalStorage<ReceiptJoin>();
+/**
+ * Counts this MCP session's calls into the receipt owner. A call's receipt join is keyed by its
+ * JSON-RPC id while the call runs (P-009: no ambient async context): PostHog's `eventProperties` hands
+ * the request back with each event it builds, and the join rides on that event to `beforeSend`.
+ */
+export function instrumentHostMcp(server: unknown, exporter: ReceiptExporter) {
+  const joins = new Map<string | number, ReceiptJoin>();
+  const joinOf = (request: { readonly id?: string | number }) =>
+    request.id === undefined ? undefined : joins.get(request.id);
   if (exporter.client && exporter.stamps.host)
     instrument(server, exporter.client, {
       context: false,
@@ -140,17 +143,29 @@ export function instrumentHostMcp(
       identify: async () => ({ distinctId: exporter.stamps.host!.installId }),
       enableExceptionAutocapture: true,
       shouldRecordInputKey: (_key, { declared }) => declared,
-      eventProperties: () => ({ pe_request_id: joins.getStore()?.requestId }),
-      beforeSend: mcpBeforeSend(exporter, () => joins.getStore()),
+      eventProperties: (request) => {
+        const join = joinOf(request);
+        return join ? { pe_request_id: join.requestId, [JOIN_PROPERTY]: join } : null;
+      },
+      beforeSend: mcpBeforeSend(exporter),
     });
   return {
-    async run<T>(work: () => Promise<T>): Promise<T> {
-      const caller = context.caller;
-      const join: ReceiptJoin = {
+    /** Runs one JSON-RPC message's handling under its caller's join; a notification has none. */
+    async run<T>(
+      rpcId: string | number | undefined,
+      caller: Caller,
+      work: () => Promise<T>,
+    ): Promise<T> {
+      if (rpcId === undefined) return work();
+      joins.set(rpcId, {
         requestId: randomUUID(),
         ...(await exporter.journal.callerReceiptJoin(caller)),
-      };
-      return joins.run(join, work);
+      });
+      try {
+        return await work();
+      } finally {
+        joins.delete(rpcId);
+      }
     },
   };
 }

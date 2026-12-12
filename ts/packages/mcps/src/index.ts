@@ -21,3 +21,9 @@ export {
   scriptPodImportInputSchema,
 } from "./shared/scripting.ts";
 export { peaAgentInstructions } from "./pea/instructions.ts";
+export {
+  inProcessToolHost,
+  processToolHost,
+  type McpToolContext,
+  type PeaToolHost,
+} from "./shared/tool.ts";

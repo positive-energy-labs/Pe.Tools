@@ -8,14 +8,14 @@ import {
   type HostFactEntry,
   type SettingTier,
 } from "@pe/host-contracts/agent";
-import type { CacheReadings } from "@pe/host-internal/sqlite";
+import { sharedPeDb } from "@pe/host-internal/sqlite";
 import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { requireHostMount } from "./command-registry.ts";
+import { DesktopHostConfig, desktopPeDbPath } from "./desktop-config.ts";
 import type { DocumentMarks } from "./document-marks.ts";
-import type { HostFacts } from "./host-facts.ts";
-import { HostFactsService } from "./receipt-services.ts";
+import { HostFacts } from "./host-facts.ts";
 import { shellTimelineLogFact } from "./reads/shell-timeline.ts";
 
 /** A reader further behind than this re-reads its snapshots; the host does not replay that far. */
@@ -25,6 +25,34 @@ const HEARTBEAT_MS = 15_000;
 const BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
 /** Revit reports one edit as a burst of change events; a reading goes out of date once per burst. */
 const READING_QUIET_MS = 50;
+/**
+ * How often an open `HostFacts` reads `host_fact` past what it delivered. `@pe/host-core`'s journal
+ * commits receipt rows into the same `pe.db` without announcing them (P-049: no commit stream
+ * leaves the core yet), so the tail is how they reach the feed. Delete it when the core publishes.
+ */
+const TAIL_MS = 200;
+
+/**
+ * The desktop host's publication order (`host_fact` in the desktop `pe.db`), for this scope: read
+ * with the runtime Clock, tailed for rows the core commits, flushed when the scope closes.
+ */
+export const openHostFacts = Effect.fn("HostFacts.open")(function* () {
+  const path = desktopPeDbPath(yield* DesktopHostConfig);
+  const clock = yield* Clock.clockWith(Effect.succeed);
+  const facts = new HostFacts(
+    () => sharedPeDb(path),
+    () => clock.currentTimeMillisUnsafe(),
+  );
+  const tail = setInterval(() => facts.publish(), TAIL_MS);
+  tail.unref();
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => {
+      clearInterval(tail);
+      return facts.flush();
+    }),
+  );
+  return facts;
+});
 
 /**
  * What a browser needs of one host fact, with the dep it moves (Seam 2). A receipt is its command's
@@ -66,14 +94,12 @@ export function publishFeedSources(
   sources: {
     readonly workspace: Pick<RouteWorkspace, "subscribeUncaptured">;
     readonly marks: Pick<DocumentMarks, "subscribe">;
-    readonly readings?: Pick<CacheReadings, "watch">;
   },
 ): () => void {
   const quiet = quietReadings(facts);
   const releases = [
     sources.workspace.subscribeUncaptured(() => facts.publish()),
     sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
-    sources.readings?.watch(quiet.invalidate),
   ];
   return () => {
     for (const release of releases) release?.();
@@ -244,7 +270,7 @@ function feedResponse(facts: HostFacts, request: Request): Response {
 
 export const feedRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
-    const facts = yield* HostFactsService;
+    const facts = yield* openHostFacts();
     yield* router.add(
       ...requireHostMount("GET", FEED_PATH, "Reading").address,
       HttpEffect.fromWebHandler(async (request) => feedResponse(facts, request)),

@@ -1,15 +1,12 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { readCredential } from "@pe/host-contracts/credential-read";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createPeaMcpServer } from "./server.ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Server } from "@modelcontextprotocol/server";
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_CONTEXT_VARIABLE,
-  PE_MCP_PATH,
-} from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_VARIABLE, PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import { PE_AGENT_SHELL_VARIABLE, contextFetch } from "@pe/runtime/context";
+import { processToolHost } from "./shared/tool.ts";
 
 /**
  * `pea mcp` over stdio. T3 reaches Pea over HTTP at `/pe/mcp` with its own per-thread bearer, so a
@@ -24,11 +21,11 @@ export async function startPeaMcp(hostBaseUrl?: string) {
     () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
   );
   if (!context) return startExternalMcp(hostBaseUrl);
+  // `contextFetch` carries this terminal's context on every host call; nothing is bound per call.
+  const base = hostBaseUrl ?? resolveHostBaseUrl();
   const server = await createPeaMcpServer({
-    hostBaseUrl: hostBaseUrl ?? resolveHostBaseUrl(),
-    headers: { [HOST_CONTEXT_HEADER]: reveal(context) },
-    admissions: new Map(),
-    running: new Map(),
+    t3: false,
+    open: ({ signal }) => ({ host: processToolHost(base, signal) }),
   });
   await server.connect(new StdioServerTransport());
   return server;

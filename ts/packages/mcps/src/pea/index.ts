@@ -4,21 +4,14 @@ import { createReadDocumentTool } from "../shared/read-document.ts";
 import { createCaptureViewTool } from "../shared/capture-view.ts";
 import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
-import {
-  peDo,
-  peFeedback,
-  peFind,
-  pePageAppend,
-  peRead,
-  peaHostBaseUrl,
-} from "./capability-tools.ts";
+import { peDo, peFeedback, peFind, pePageAppend, peRead } from "./capability-tools.ts";
 import { resolveDocumentScope } from "@pe/product-catalog/node/admission";
 import { browserTools } from "./browser-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
 export { PeaCliCommands } from "./PeaCliCommands.ts";
 
-const captureView = createCaptureViewTool(async (documentKey, session) => {
-  const hostBaseUrl = peaHostBaseUrl();
+const captureView = createCaptureViewTool(async (host, documentKey, session) => {
+  const hostBaseUrl = host.baseUrl;
   const scope = await resolveDocumentScope(documentKey, { hostBaseUrl, bridgeSessionId: session });
   return new HostRpcCaller({ hostBaseUrl, ...scope });
 });
@@ -33,8 +26,8 @@ const captureView = createCaptureViewTool(async (documentKey, session) => {
  * homes, or when those probes show up on a slow shared drive.
  */
 async function documentProjectHome(
+  hostBaseUrl: string,
   documentKey: string,
-  hostBaseUrl = peaHostBaseUrl(),
 ): Promise<string | null> {
   const scope = await resolveDocumentScope(documentKey, { hostBaseUrl });
   const { tiers } = await new HostRpcCaller({ hostBaseUrl, ...scope }).call("settings.tiers.read", {
@@ -43,7 +36,9 @@ async function documentProjectHome(
   return tiers.find((tier) => tier.tier === "project")?.home ?? null;
 }
 
-const readDocument = createReadDocumentTool((documentKey) => documentProjectHome(documentKey));
+const readDocument = createReadDocumentTool(
+  (host) => (documentKey) => documentProjectHome(host.baseUrl, documentKey),
+);
 
 /**
  * Pea's product surface: three capability doors over ONE catalog (`pe_find` ranks it, `pe_read`
