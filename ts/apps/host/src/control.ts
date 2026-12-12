@@ -24,6 +24,7 @@ import {
   type Secret,
 } from "@pe/host-contracts/credential-read";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
+import type { PersonRole } from "@pe/host-core/ports";
 import { Refused } from "@pe/host-internal/refused";
 import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -193,11 +194,8 @@ export interface T3McpSession {
   readonly stopRequested: boolean;
   /** Live turns of the subagent ancestors, nearest first; the last is the root run. */
   readonly ancestors: ReadonlyArray<T3RunRef>;
-  /**
-   * Who initiated this turn (`owner` | `client` | `guest`).
-   * Only `owner` retains Pea write authority; `client` stays read-only; `guest` is refused.
-   */
-  readonly initiatingRole: "owner" | "client" | "guest";
+  /** Who initiated this turn. Only `owner` retains Pea write authority; `client` stays read-only; `guest` is refused. */
+  readonly initiatingRole: PersonRole;
 }
 export type T3RunLifecycleEvent =
   | ({ readonly type: "stop-requested" } & T3RunRef)
@@ -575,19 +573,19 @@ const sources: Sources = {
 export const bindControl = (bound: Partial<Sources>) => void Object.assign(sources, bound);
 export const subscribeRunChanges = (listener: () => void) =>
   sources.runs?.subscribe(listener) ?? (() => {});
-export const assertRunAdmission = (origin: Origin) => {
+export const assertRunAdmission = (origin: Origin, door = "/actions") => {
   if (origin.caller.kind !== "pea") return;
-  if (!sources.runs) throw refuse("run.none", "/actions", "No Pea run owns this write.");
+  if (!sources.runs) throw refuse("run.none", door, "No Pea run owns this write.");
   if (!origin.run || !origin.root)
     throw refuse(
       "run.none",
-      "/actions",
+      door,
       "This Pea process is not inside a running turn, so it has no run. Send the command from a tool call or shell of the current turn.",
     );
   try {
     sources.runs.assertOpen(origin);
   } catch (error) {
-    throw refuse("run.closed", "/actions", String(error));
+    throw refuse("run.closed", door, String(error));
   }
 };
 /** Page/device trust is a separate adapter; a bound document never grants host-resource writes. */
@@ -811,18 +809,12 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
           `Refused at ${door}: acquisition '${basis.id}' no longer holds ${refText(basis.scope.lifetime)} (closed, released, or no longer certified independent).`,
           { lifetime: basis.scope.lifetime },
         );
-  if (basis?.kind === "full-access")
-    return refuse(
-      "grant.revoked",
-      door,
-      "Legacy Full-access approval is historical evidence only; submit a new explicit command under the current run",
-      { lifetime: basis.lifetime },
-    );
-  if (basis?.kind !== "grant") return null;
+  // Retained receipts still carry retired bases: they are evidence, never authority to continue.
+  if (basis?.kind !== "grant" && basis?.kind !== "full-access") return null;
   return refuse(
     "grant.revoked",
     door,
-    "Thread grants have been retired. Submit a new explicit command.",
+    "Thread grants and Full-access approvals are retired; submit a new explicit command under the current run.",
     { lifetime: basis.lifetime },
   );
 }
@@ -831,9 +823,13 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
 
 export const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
 
-/** Only the window and its Pea turn can change shared Work through the Work door. */
+/**
+ * Only the window and its Pea turn can change shared Work through the Work door. A Pea write needs
+ * its own open, unstopped run (ADR 0038): a stopped or ended turn never mutates Work (Stop bug 2).
+ */
 export function workCallerRefusal(caller: Caller, door: string): Response | undefined {
-  if (caller.kind === "human" || caller.kind === "pea") return;
+  if (caller.kind === "pea") return runRefusal(caller, door);
+  if (caller.kind === "human") return;
   return Response.json(
     {
       ok: false,
@@ -865,4 +861,18 @@ export function workCallerRefusal(caller: Caller, door: string): Response | unde
       headers: refusalHeaders(caller.kind === "page" ? "page.use-page-door" : "context.missing"),
     },
   );
+}
+
+/** A Pea write door's run check as its 403: the same admission `/actions` applies. */
+function runRefusal(caller: Caller, door: string): Response | undefined {
+  try {
+    assertRunAdmission(originOf(caller), door);
+    return;
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return Response.json(
+      { ok: false, kind: "error", error: error.message, refusal: error.refusal },
+      { status: 403, headers: refusalHeaders(error.refusal.code) },
+    );
+  }
 }
