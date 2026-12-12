@@ -112,13 +112,12 @@ export const ReadDoorLive: Layer.Layer<
       input: I,
       canonicalArgs: string,
       seq: number,
-      feedSeq: number,
     ): Effect.Effect<Flight<O>, Refused, RequestIdentity> =>
       Effect.gen(function* () {
         const identity = yield* RequestIdentity;
         const callerKey = canonicalRouteInput(identity.caller);
         const flightKey = sha256Hex(
-          canonicalRouteInput([definition.key, canonicalArgs, callerKey, seq, feedSeq]),
+          canonicalRouteInput([definition.key, canonicalArgs, callerKey, seq]),
         );
 
         const acquire = Effect.gen(function* () {
@@ -253,13 +252,7 @@ export const ReadDoorLive: Layer.Layer<
         //   carries `fact.seq > held.seq` (P-064).
         const seq = yield* factClock.last;
         const feedSeq = yield* factClock.externalSeq;
-        const flight = yield* runSharedFlight(
-          definition,
-          normalizedArgs,
-          normalizedCanonical,
-          seq,
-          feedSeq,
-        );
+        const flight = yield* runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq);
         lastDeps = flight.deps;
         const drifted = yield* factClock.moved(seq, flight.deps);
         if (!drifted) {
@@ -300,9 +293,8 @@ export const ReadDoorLive: Layer.Layer<
       Effect.gen(function* () {
         const callerDeps = yield* FeedDeps;
         const seq = yield* factClock.last;
-        const feedSeq = yield* factClock.externalSeq;
         const canonicalArgs = canonicalArgsOf(input);
-        const flight = yield* runSharedFlight(definition, input, canonicalArgs, seq, feedSeq);
+        const flight = yield* runSharedFlight(definition, input, canonicalArgs, seq);
         for (const dep of flight.deps) {
           yield* callerDeps.record(dep);
         }

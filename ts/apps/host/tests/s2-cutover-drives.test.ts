@@ -51,6 +51,7 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   FactClock,
   HeavyReadCache,
+  makeFactClock,
   RevitFleet,
   RevitTransport,
   RunRegistry,
@@ -80,6 +81,7 @@ import { listBridgeSessions } from "../src/local-ops.ts";
 import type { T3PluginAuthResult } from "../src/local/plugin-types.ts";
 import {
   mintContext,
+  mintPageDoor,
   mintPageLoad,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
@@ -1388,6 +1390,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const f1cReadRaw = await f1cReadRes.text();
       expect(f1cReadRes.status, `f1cRead=${f1cReadRaw}`).toBe(200);
       const f1cRead = JSON.parse(f1cReadRaw) as {
+        deps: string[];
         value: {
           settings: {
             ducts: Array<{
@@ -1401,6 +1404,63 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(machineAttempts).toBe(2);
       const f1cFirmTier = f1cRead.value.settings.ducts.find((t) => t.tier === "firm");
       expect(f1cFirmTier?.value?.designFriction ?? f1cFirmTier?.json?.designFriction).toBe(0.12);
+
+      // --- P-082 (ST1): settings.machine records all three canonical settings-tier deps
+      // (`user`, `firm`, `project`) so any tier write invalidates the read! ---
+      expect(f1cRead.deps).toContain(feedDep.settings("user", "ducts"));
+      expect(f1cRead.deps).toContain(feedDep.settings("firm", "ducts"));
+      expect(f1cRead.deps).toContain(feedDep.settings("project", "ducts"));
+
+      // --- P-082 (F1d): `HostFacts.appendAll` commits FactClock SYNCHRONOUSLY inside the
+      // transaction microtask BEFORE `await yieldEventLoop()` and BEFORE `publish()`. ---
+      const f1dDir = mkdtempSync(join(tmpdir(), "pe-f1d-check-"));
+      try {
+        const f1dDb = openPeDb(join(f1dDir, "pe.db"));
+        try {
+          const f1dClock = makeFactClock();
+          const f1dDep = feedDep.settings("firm", "ducts");
+          const order: string[] = [];
+          let committedSyncCount = 0;
+          let committedWhenPublished = false;
+          const f1dFacts = new HostFacts(
+            () => f1dDb,
+            Date.now,
+            (entries) => {
+              for (const entry of entries) f1dClock.commitSync(entry.dep, entry.seq);
+              committedSyncCount += entries.length;
+              order.push("onCommitted");
+            },
+          );
+          const unsubscribe = f1dFacts.subscribe(() => {
+            committedWhenPublished = committedSyncCount > 0;
+            order.push("published");
+          });
+          try {
+            const t0 = performance.now();
+            const appendPromise = f1dFacts.appendAll([
+              { kind: "reading", key: "settings.machine", dep: f1dDep },
+            ]);
+            // Flush microtasks ONLY (zero timers / zero yieldEventLoop): `onCommitted` MUST
+            // already have run synchronously right after the SQLite transaction, before yielding!
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(committedSyncCount).toBe(1);
+            expect(await settle(f1dClock.moved(0, [f1dDep]))).toBe(true);
+            await appendPromise;
+            const elapsedMs = performance.now() - t0;
+            expect(elapsedMs).toBeLessThan(150);
+            await f1dFacts.flush();
+            expect(order).toEqual(["onCommitted", "published"]);
+            expect(committedWhenPublished).toBe(true);
+          } finally {
+            unsubscribe();
+          }
+        } finally {
+          f1dDb.close();
+        }
+      } finally {
+        rmSync(f1dDir, { recursive: true, force: true });
+      }
 
       // --- P-074 (F2c): Holding a real Work read while `pe-db-work.ts` commits a Work change
       // MUST trigger FactClock drift retry and return the updated Work revision! ---
@@ -1524,6 +1584,83 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         noRunPeaPageAct.status,
       );
       expect(noRunText.toLowerCase()).toMatch(/run|turn/);
+
+      // --- P-081 (PI2): Pea initiates a Page door (minting the Page's own `x-pe-context`
+      // credential without a panePress), Stop fires on Pea's run, then the Page writes using its
+      // own `x-pe-context` -> MUST BE REFUSED (kills `effectiveInitiator = panePress?.initiator`)! ---
+      const pi2Run = { thread: "t-pi2", turn: "u-pi2" } as const;
+      await settle(runs.open(pi2Run, [], false));
+      const pi2PeaCaller = {
+        kind: "pea" as const,
+        context: "t3:t-pi2:u-pi2",
+        thread: pi2Run.thread,
+        run: pi2Run,
+        root: pi2Run,
+      };
+      const pi2PageDoor = mintPageDoor(
+        "page:@pages/p079-page",
+        "/pages/p079-page/act",
+        undefined,
+        undefined,
+        pi2PeaCaller,
+      );
+      try {
+        const pi2Headers = {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(pi2PageDoor.token),
+          [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+        };
+        const pi2WorkKey = bindWork("families", DOC_KEY);
+        // Control: while Pea's run is active, the Page's own `x-pe-context` write is admitted (200/202).
+        const beforeStopRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
+          method: "POST",
+          headers: {
+            ...pi2Headers,
+            [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(DOC_KEY),
+          },
+          body: JSON.stringify({
+            id: "00000000-0000-4000-8000-000000000811",
+            key: "families.read",
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
+            input: {
+              work: { key: pi2WorkKey, revision: f2cApplied.revision },
+              readId: "00000000-0000-4000-8000-000000000813",
+            },
+          }),
+        });
+        const beforeStopText = await beforeStopRes.text();
+        expect(
+          [200, 202],
+          `PI2 beforeStop status=${beforeStopRes.status} body=${beforeStopText}`,
+        ).toContain(beforeStopRes.status);
+
+        // Stop fires on Pea's run; subsequent writes under the Page's own `x-pe-context` MUST fail!
+        await settle(runs.apply({ type: "stop-requested", ...pi2Run }));
+        const afterStopRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
+          method: "POST",
+          headers: {
+            ...pi2Headers,
+            [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(DOC_KEY),
+          },
+          body: JSON.stringify({
+            id: "00000000-0000-4000-8000-000000000812",
+            key: "families.read",
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
+            input: {
+              work: { key: pi2WorkKey, revision: f2cApplied.revision },
+              readId: "00000000-0000-4000-8000-000000000814",
+            },
+          }),
+        });
+        const afterStopText = await afterStopRes.text();
+        expect(
+          afterStopRes.status,
+          `PI2 afterStop status=${afterStopRes.status} body=${afterStopText}`,
+        ).toBe(409);
+        expect(afterStopText.toLowerCase()).toMatch(/stop|run\.stopped/);
+      } finally {
+        pi2PageDoor.retire();
+      }
     } finally {
       retireContext(cliToken);
       if (peaToken) retireContext(peaToken);

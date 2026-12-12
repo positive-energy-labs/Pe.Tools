@@ -7,9 +7,23 @@ import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { connectCdp } from "@pe/browser";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import WebSocket, { WebSocketServer } from "ws";
 import { settle } from "./effect-test.ts";
+
+function captureConsoleWarn() {
+  const calls: unknown[][] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => {
+    calls.push(args);
+  };
+  return {
+    calls,
+    restore: () => {
+      console.warn = original;
+    },
+  };
+}
 
 async function holdHandshake() {
   const server = createServer((_request, response) => response.end("still serving"));
@@ -43,7 +57,7 @@ test.each(
   ["browser", "page"].flatMap((role) => attempts.map((attempt) => [role, attempt] as const)),
 )("%s CDP pre-handshake cancellation %i survives and logs", async (target) => {
   const fixture = await holdHandshake();
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warn = captureConsoleWarn();
   const cancel = new AbortController();
   try {
     const connected = connectCdp(`${fixture.peer}/devtools/${target}/fixture`, {
@@ -54,15 +68,18 @@ test.each(
     cancel.abort();
     await rejected;
     await setImmediate();
-    expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
-      socket: target === "page" ? "Page CDP" : "Browser CDP",
-      peer: fixture.peer,
-      error: "WebSocket was closed before the connection was established",
-    });
+    expect(warn.calls).toContainEqual([
+      "WebSocket connection failed",
+      {
+        socket: target === "page" ? "Page CDP" : "Browser CDP",
+        peer: fixture.peer,
+        error: "WebSocket was closed before the connection was established",
+      },
+    ]);
     expect(await (await fetch(fixture.origin)).text()).toBe("still serving");
   } finally {
     cancel.abort();
-    warn.mockRestore();
+    warn.restore();
     await fixture.close();
   }
 });
@@ -136,7 +153,7 @@ test("an accepted bridge transport can report an error without a protocol reader
     WebSocket: observedNodeWebSocket("Revit bridge", "127.0.0.1"),
   });
   let client: WebSocket | undefined;
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warn = captureConsoleWarn();
   try {
     await once(server, "listening");
     const address = server.address();
@@ -148,13 +165,16 @@ test("an accepted bridge transport can report an error without a protocol reader
     const accepted = server.clients.values().next().value;
     if (!accepted) throw Error("The fixture peer did not connect");
     accepted.emit("error", Error("fixture read failed"));
-    expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
-      socket: "Revit bridge",
-      peer: "127.0.0.1",
-      error: "fixture read failed",
-    });
+    expect(warn.calls).toContainEqual([
+      "WebSocket connection failed",
+      {
+        socket: "Revit bridge",
+        peer: "127.0.0.1",
+        error: "fixture read failed",
+      },
+    ]);
   } finally {
-    warn.mockRestore();
+    warn.restore();
     client?.terminate();
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>((resolve) => server.close(() => resolve()));

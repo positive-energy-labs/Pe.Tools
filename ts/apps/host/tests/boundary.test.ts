@@ -18,17 +18,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Cause, Context, Deferred, Effect, Exit, Layer } from "effect";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
 import { makeHttpLive } from "../src/app.ts";
 
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
-
-vi.mock("../src/pe-revit-launch.ts", async (original) => ({
-  ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
-  peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
-}));
 
 /**
  * The one vertical boundary test (owner's philosophy: one seam test, no unit sprawl). It boots the
@@ -308,15 +303,14 @@ test("boot refuses an undeclared Pe route", async () => {
 });
 
 test("boot refuses a declared Pe route without a linked policy", async () => {
-  const entries = linkedCatalog().entries;
-  const has = entries.has.bind(entries);
-  const policy = vi
-    .spyOn(entries, "has")
-    .mockImplementation((key) => (key === "route:work.list" ? false : has(key)));
+  const entries = linkedCatalog().entries as Map<string, unknown>;
+  const saved = entries.get("route:work.list");
+  expect(saved).toBeDefined();
+  entries.delete("route:work.list");
   try {
     await expectBootRefusal(HttpRouter.toWebHandler(peMounts()), "Unsealed host route: work.list");
   } finally {
-    policy.mockRestore();
+    if (saved !== undefined) entries.set("route:work.list", saved);
   }
 });
 

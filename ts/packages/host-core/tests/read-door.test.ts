@@ -35,11 +35,13 @@ import {
   ReadDoor,
   Refused,
   hostCoreLayer,
+  RevitFleet,
   RevitRead,
   WorkRead,
   WorkWrite,
   writer,
   type ReadDefinition,
+  type RevitSessionRef,
 } from "../src/index.ts";
 import {
   defineRead,
@@ -974,6 +976,185 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
                 .get()!.seq,
           );
           expect(nextFactSeq).toBeGreaterThan(held.seq);
+        }).pipe(Effect.provide(fullLayer));
+      }),
+  );
+
+  effectTest(
+    "P-082 (FL2/FL4/FL5): metadata-only roster changes (title/isActive/projectHome), document-changed, and session-set changes each invalidate inventory",
+    () =>
+      Effect.gen(function* () {
+        const makeSession = (sessionId: string): RevitSessionRef => ({
+          sessionId,
+          process: {
+            id: 1001,
+            startUtcUnixMs: 1_700_000_000_000,
+            instanceId: `inst-${sessionId}`,
+          },
+          year: 2026,
+          sdkSessionId: `sdk-${sessionId}`,
+          buildStamp: "test",
+          selector: { lane: "dev", serviceName: "test", sourceRoot: null, installedRoot: null },
+        });
+        const fence = { incarnationId: "inc-fl", openId: "open-fl-1", keyEpoch: 1 };
+        const frame = (
+          seq: number,
+          doc: {
+            readonly title: string;
+            readonly isActive: boolean;
+            readonly projectHome: string | null;
+            readonly changeRevision: number;
+          },
+          event = "snapshot",
+        ) =>
+          JSON.stringify({
+            event,
+            incarnationId: fence.incarnationId,
+            seq,
+            documents: [
+              {
+                openId: fence.openId,
+                key: DOC_A,
+                fence,
+                title: doc.title,
+                isActive: doc.isActive,
+                isFamilyDocument: false,
+                projectHome: doc.projectHome,
+                changeRevision: doc.changeRevision,
+              },
+            ],
+          });
+
+        const inventoryReadDef = defineRead({
+          key: "test.fl.inventory",
+          input: z.object({}),
+          run: () =>
+            Effect.gen(function* () {
+              const revit = yield* RevitRead;
+              const docs = yield* revit.documents;
+              return {
+                count: docs.length,
+                titles: docs.map((d) => d.title),
+                active: docs.map((d) => d.isActive),
+                homes: docs.map((d) => d.projectHome ?? null),
+                revisions: docs.map((d) => d.changeRevision),
+              };
+            }),
+        });
+
+        const waitUntilMoved = (
+          clock: FactClock["Service"],
+          sinceSeq: number,
+          dep: ReturnType<typeof feedDep.document> | typeof feedDep.inventory,
+        ) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < 80; i++) {
+              if (yield* clock.moved(sinceSeq, [dep])) return true;
+              yield* Effect.yieldNow;
+            }
+            return yield* clock.moved(sinceSeq, [dep]);
+          });
+
+        const mem = createInMemoryTestLayer();
+        const fullLayer = hostCoreLayer({ reads: [inventoryReadDef] }).pipe(
+          Layer.provideMerge(mem.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const clock = yield* FactClock;
+          const fleet = yield* RevitFleet;
+          const door = yield* ReadDoor;
+
+          const s1 = makeSession("session-fl-1");
+          yield* mem.controls.revit.setRoster({ sessions: [s1], complete: true });
+          // Wait for RevitFleet to adopt s1 and subscribe to its event stream before pushing frames.
+          for (let i = 0; i < 40; i++) {
+            if ((yield* fleet.roster).sessions.length === 1) break;
+            yield* Effect.yieldNow;
+          }
+          for (let i = 0; i < 8; i++) yield* Effect.yieldNow;
+
+          const baseDoc = {
+            title: "Hospital.rvt",
+            isActive: true,
+            projectHome: "/projects/a",
+            changeRevision: 1,
+          };
+          yield* mem.controls.revit.pushEvent(s1.sessionId, frame(0, baseDoc));
+
+          // Wait for initial roster with DOC_A to settle on fleet + FactClock.
+          for (let i = 0; i < 80; i++) {
+            const roster = yield* fleet.roster;
+            if (roster.documents.length === 1 && (yield* clock.last) > 0) break;
+            yield* Effect.yieldNow;
+          }
+          expect((yield* fleet.roster).documents).toHaveLength(1);
+
+          // FL2(a): Duplicate identical snapshot MUST NOT spuriously move inventory.
+          const beforeDup = yield* clock.last;
+          yield* mem.controls.revit.pushEvent(s1.sessionId, frame(1, baseDoc));
+          for (let i = 0; i < 16; i++) yield* Effect.yieldNow;
+          expect(yield* clock.moved(beforeDup, [feedDep.inventory])).toBe(false);
+
+          // FL2(b): Metadata-only `title` change invalidates `inventory` (same fence & changeRevision).
+          const beforeTitle = yield* clock.last;
+          const afterTitleDoc = { ...baseDoc, title: "Hospital-Renamed.rvt" };
+          yield* mem.controls.revit.pushEvent(s1.sessionId, frame(2, afterTitleDoc));
+          expect(yield* waitUntilMoved(clock, beforeTitle, feedDep.inventory)).toBe(true);
+          expect(yield* clock.moved(beforeTitle, [feedDep.document(DOC_A)])).toBe(false);
+          const ansTitle = yield* withCaller(
+            HUMAN_LOCAL,
+            "fl2-title",
+            door.value({ read: "test.fl.inventory", args: {} }),
+          );
+          expect(ansTitle.value).toMatchObject({ titles: ["Hospital-Renamed.rvt"] });
+
+          // FL2(c): Metadata-only `isActive` change invalidates `inventory`.
+          const beforeActive = yield* clock.last;
+          const afterActiveDoc = { ...afterTitleDoc, isActive: false };
+          yield* mem.controls.revit.pushEvent(s1.sessionId, frame(3, afterActiveDoc));
+          expect(yield* waitUntilMoved(clock, beforeActive, feedDep.inventory)).toBe(true);
+          expect(yield* clock.moved(beforeActive, [feedDep.document(DOC_A)])).toBe(false);
+
+          // FL2(d): Metadata-only `projectHome` change invalidates `inventory`.
+          const beforeHome = yield* clock.last;
+          const afterHomeDoc = { ...afterActiveDoc, projectHome: "/projects/b" };
+          yield* mem.controls.revit.pushEvent(s1.sessionId, frame(4, afterHomeDoc));
+          expect(yield* waitUntilMoved(clock, beforeHome, feedDep.inventory)).toBe(true);
+          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(false);
+
+          // FL4: `document-changed` (same opening, incremented changeRevision) invalidates BOTH
+          // `inventory` AND `document(DOC_A)`!
+          const beforeChange = yield* clock.last;
+          const afterChangeDoc = { ...afterHomeDoc, changeRevision: 2 };
+          yield* mem.controls.revit.pushEvent(
+            s1.sessionId,
+            frame(5, afterChangeDoc, "DocumentChanged"),
+          );
+          expect(yield* waitUntilMoved(clock, beforeChange, feedDep.inventory)).toBe(true);
+          expect(yield* waitUntilMoved(clock, beforeChange, feedDep.document(DOC_A))).toBe(true);
+          const ansChange = yield* withCaller(
+            HUMAN_LOCAL,
+            "fl4-change",
+            door.value({ read: "test.fl.inventory", args: {} }),
+          );
+          expect(ansChange.value).toMatchObject({ revisions: [2] });
+
+          // FL5(a): Session-set addition (with 0 documents) invalidates `inventory`.
+          const beforeAddSession = yield* clock.last;
+          const s2 = makeSession("session-fl-2");
+          yield* mem.controls.revit.addSession(s2);
+          expect(yield* waitUntilMoved(clock, beforeAddSession, feedDep.inventory)).toBe(true);
+
+          // FL5(b): Roster `complete` transition (`true` -> `false`) invalidates `inventory`.
+          const beforeIncomplete = yield* clock.last;
+          yield* mem.controls.revit.setRoster({ sessions: [s1, s2], complete: false });
+          expect(yield* waitUntilMoved(clock, beforeIncomplete, feedDep.inventory)).toBe(true);
+
+          // FL5(c): Session removal invalidates `inventory`.
+          const beforeRemoveSession = yield* clock.last;
+          yield* mem.controls.revit.setRoster({ sessions: [s1], complete: true });
+          expect(yield* waitUntilMoved(clock, beforeRemoveSession, feedDep.inventory)).toBe(true);
         }).pipe(Effect.provide(fullLayer));
       }),
   );
