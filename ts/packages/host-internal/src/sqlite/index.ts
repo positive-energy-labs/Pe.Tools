@@ -1,4 +1,13 @@
-export { PeSqliteError, toPeSqliteError } from "./error.ts";
+export {
+  classifySqliteErrorCode,
+  isSqliteError,
+  PeSqliteError,
+  syncSqliteTransaction,
+  toPeSqliteError,
+  unwrapSqliteCause,
+  type SqliteErrorCategory,
+  type SyncTransactionDb,
+} from "./error.ts";
 export {
   applyEmbeddedMigrations,
   type ApplyMigrationsOptions,

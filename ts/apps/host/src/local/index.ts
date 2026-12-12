@@ -7,21 +7,21 @@ export { desktopBlobStoreLayer, makeDesktopBlobStore } from "./blob-store.ts";
 export { desktopCacheDbLayer, makeDesktopCacheDb } from "./cache-db.ts";
 export { desktopContentStoreLayer, type DesktopContentStoreOptions } from "./content-store.ts";
 export {
+  classifyRevitCliOpState,
+  classifyRevitCliReply,
   desktopContributionsLayer,
   desktopPagePreviewCapturerLayer,
   desktopRhvacRunnerLayer,
   makeLocalMcpTools,
   makeRevitLaunchStep,
+  type LocalMcpToolsOptions,
+  type RevitCliDiagnostic,
+  type RevitCliEnvelope,
 } from "./contributions.ts";
-export {
-  desktopCredentialsLayer,
-  type CredentialSlotEntry,
-  type DesktopCredentialsOptions,
-} from "./credentials.ts";
+export { desktopCredentialsLayer, type DesktopCredentialsOptions } from "./credentials.ts";
 export {
   desktopPrincipalVerifierLayer,
   type DesktopPrincipalVerifierOptions,
-  type DesktopT3McpSession,
 } from "./principal-verifier.ts";
 export {
   desktopRevitTransportLayer,

@@ -1,7 +1,7 @@
 import { CacheDb, DbError, type CoreDb, type Sync } from "@pe/host-core";
 import { openCacheDbSync, type OpenedSqliteDatabase } from "@pe/host-internal/sqlite";
 import { Effect, Layer } from "effect";
-import { runSyncDb } from "./sqlite-error.ts";
+import { runSyncDb, runSyncTx } from "./sqlite-error.ts";
 
 /** Wrap an already-opened `cache.db` handle as `CacheDb`. */
 export function makeDesktopCacheDb(opened: OpenedSqliteDatabase): CacheDb["Service"] {
@@ -16,21 +16,7 @@ export function makeDesktopCacheDb(opened: OpenedSqliteDatabase): CacheDb["Servi
 
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
     Effect.suspend(() =>
-      opened.isClosed
-        ? Effect.fail(closedError(label))
-        : runSyncDb("cache", label, () => {
-            let result!: A;
-            opened.db.transaction(
-              (txDb) => {
-                result = f(txDb);
-                if (result instanceof Promise) {
-                  throw new TypeError(`cache.db tx "${label}" must finish synchronously`);
-                }
-              },
-              { behavior: "immediate" },
-            );
-            return result;
-          }),
+      opened.isClosed ? Effect.fail(closedError(label)) : runSyncTx("cache", label, opened.db, f),
     );
 
   return CacheDb.of({ read, tx });

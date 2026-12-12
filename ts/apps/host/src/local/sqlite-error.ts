@@ -1,73 +1,12 @@
 import { DbError } from "@pe/host-core";
-import { PeSqliteError, toPeSqliteError } from "@pe/host-internal/sqlite";
+import {
+  classifySqliteErrorCode,
+  syncSqliteTransaction,
+  type SyncTransactionDb,
+} from "@pe/host-internal/sqlite";
 import { Effect } from "effect";
 
 type DbKind = "authority" | "cache";
-type DbErrorCode = "busy" | "constraint" | "corrupt" | "closed" | "unknown";
-
-interface CauseRecord {
-  readonly code?: unknown;
-  readonly errcode?: unknown;
-  readonly message?: unknown;
-  readonly cause?: unknown;
-}
-
-const asRecord = (value: unknown): CauseRecord | null =>
-  typeof value === "object" && value !== null ? (value as CauseRecord) : null;
-
-/** True when `error` (or a wrapped `.cause`, e.g. `DrizzleQueryError`) originated in SQLite. */
-function isSqliteError(error: unknown): boolean {
-  if (error instanceof PeSqliteError) return true;
-  const visited = new Set<unknown>();
-  let current: unknown = error;
-  for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth++) {
-    if (visited.has(current)) break;
-    visited.add(current);
-    const rec = asRecord(current);
-    if (!rec) break;
-    if (typeof rec.errcode === "number") return true;
-    if (rec.code === "ERR_SQLITE_ERROR") return true;
-    if (typeof rec.code === "string" && rec.code.startsWith("SQLITE_")) return true;
-    if (
-      rec.code === "ERR_INVALID_STATE" &&
-      typeof rec.message === "string" &&
-      /database is not open|closed/i.test(rec.message)
-    ) {
-      return true;
-    }
-    current = rec.cause;
-  }
-  return false;
-}
-
-function classifyCode(sqlite: PeSqliteError): DbErrorCode {
-  if (sqlite.code === "SQLITE_BUSY" || sqlite.code === "SQLITE_LOCKED") return "busy";
-  if (
-    sqlite.code === "SQLITE_CLOSED" ||
-    (sqlite.code === "ERR_INVALID_STATE" && /database is not open|closed/i.test(sqlite.message))
-  ) {
-    return "closed";
-  }
-  if (sqlite.code === "SQLITE_CORRUPT" || sqlite.code === "SQLITE_NOTADB") return "corrupt";
-  if (
-    sqlite.code.startsWith("SQLITE_CONSTRAINT") ||
-    sqlite.constraint !== null ||
-    /constraint failed/i.test(sqlite.message)
-  ) {
-    return "constraint";
-  }
-  return "unknown";
-}
-
-function toDbError(db: DbKind, label: string, error: unknown): DbError {
-  const sqlite = toPeSqliteError(label, error);
-  return new DbError({
-    db,
-    label,
-    code: classifyCode(sqlite),
-    cause: error,
-  });
-}
 
 /**
  * Execute a synchronous SQLite callback on the calling fiber.
@@ -82,8 +21,18 @@ export function runSyncDb<A>(db: DbKind, label: string, run: () => A): Effect.Ef
       }
       return Effect.succeed(value);
     } catch (error) {
-      if (isSqliteError(error)) return Effect.fail(toDbError(db, label, error));
-      return Effect.die(error);
+      const code = classifySqliteErrorCode(error);
+      return code ? Effect.fail(new DbError({ db, label, code, cause: error })) : Effect.die(error);
     }
   });
+}
+
+/** Run one synchronous `BEGIN IMMEDIATE` transaction via the canonical `@pe/host-internal/sqlite` helper. */
+export function runSyncTx<TTx, A>(
+  dbKind: DbKind,
+  label: string,
+  db: SyncTransactionDb<TTx>,
+  fn: (tx: TTx) => A,
+): Effect.Effect<A, DbError> {
+  return runSyncDb(dbKind, label, () => syncSqliteTransaction(db, `${dbKind}.db:${label}`, fn));
 }

@@ -54,10 +54,6 @@ function toSessionRef(endpoint: SdkBridgeSession): RevitSessionRef {
   };
 }
 
-function rosterSignature(roster: RevitRoster): string {
-  return JSON.stringify(roster);
-}
-
 /**
  * Scoped desktop `RevitTransport` Layer wrapping `SdkBridgeDiscovery` and the loopback HTTP/SSE wire.
  * Endpoint ports and private tokens remain strictly inside the adapter closure.
@@ -79,7 +75,7 @@ export function desktopRevitTransportLayer(
       const endpoints = new Map<string, SdkBridgeSession>();
       const currentRoster = yield* Ref.make<RevitRoster>({ sessions: [], complete: false });
       const rosterPubSub = yield* PubSub.sliding<RevitRoster>(16);
-      let lastSignature = rosterSignature({ sessions: [], complete: false });
+      let lastSignature = JSON.stringify({ sessions: [], complete: false });
 
       const pollOnce = Effect.gen(function* () {
         const result = yield* Effect.result(discover);
@@ -87,15 +83,13 @@ export function desktopRevitTransportLayer(
         const { sessions, unreadable, complete } = result.success;
         const found = new Map(sessions.map((ep) => [ep.sessionId, ep]));
 
-        for (const id of [...endpoints.keys()]) {
+        for (const id of endpoints.keys()) {
           const next = found.get(id);
           if (!next && (!complete || unreadable.has(id))) continue;
           if (!next) endpoints.delete(id);
           else endpoints.set(id, next);
         }
-        for (const [id, ep] of found) {
-          endpoints.set(id, ep);
-        }
+        for (const [id, ep] of found) endpoints.set(id, ep);
 
         const nextRoster: RevitRoster = {
           sessions: [...endpoints.values()]
@@ -103,7 +97,7 @@ export function desktopRevitTransportLayer(
             .sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
           complete: complete && unreadable.size === 0,
         };
-        const sig = rosterSignature(nextRoster);
+        const sig = JSON.stringify(nextRoster);
         if (sig !== lastSignature) {
           lastSignature = sig;
           yield* Ref.set(currentRoster, nextRoster);
@@ -120,10 +114,23 @@ export function desktopRevitTransportLayer(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(rosterPubSub);
           const initial = yield* Ref.get(currentRoster);
-          const updates = Stream.fromSubscription(subscription);
-          return Stream.concat(Stream.make(initial), updates);
+          return Stream.concat(Stream.make(initial), Stream.fromSubscription(subscription));
         }),
       );
+
+      const fetchEndpoint = (
+        endpoint: SdkBridgeSession,
+        path: string,
+        init: RequestInit,
+      ): Promise<Response> => {
+        const headers = new Headers(init.headers);
+        headers.set(BridgeWireRoutes.TokenHeader, endpoint.token);
+        return fetchImpl(`http://127.0.0.1:${endpoint.port}${path}`, {
+          ...init,
+          redirect: "error",
+          headers,
+        });
+      };
 
       const exchange = Effect.fn("DesktopRevitTransport.exchange")(function* (
         sessionId: string,
@@ -135,25 +142,15 @@ export function desktopRevitTransportLayer(
         }
         return yield* Effect.tryPromise({
           try: async (signal) => {
-            const response = await fetchImpl(`http://127.0.0.1:${endpoint.port}${request.path}`, {
+            const response = await fetchEndpoint(endpoint, request.path, {
               method: request.method,
               body: request.body,
-              redirect: "error",
-              headers: {
-                [BridgeWireRoutes.TokenHeader]: endpoint.token,
-                ...(request.body !== undefined ? { "Content-Type": "application/json" } : {}),
-              },
+              headers: request.body !== undefined ? { "Content-Type": "application/json" } : {},
               signal,
             });
-            const body = new Uint8Array(await response.arrayBuffer());
-            return { status: response.status, body };
+            return { status: response.status, body: new Uint8Array(await response.arrayBuffer()) };
           },
-          catch: (cause) =>
-            new TransportLost({
-              sessionId,
-              sent: classifySent(cause),
-              cause,
-            }),
+          catch: (cause) => new TransportLost({ sessionId, sent: classifySent(cause), cause }),
         }).pipe(
           Effect.timeout(exchangeTimeout),
           Effect.catchTag("TimeoutError", (cause) =>
@@ -175,20 +172,13 @@ export function desktopRevitTransportLayer(
             );
             const response = yield* Effect.tryPromise({
               try: (signal) =>
-                fetchImpl(`http://127.0.0.1:${endpoint.port}${path}`, {
+                fetchEndpoint(endpoint, path, {
                   method: "GET",
-                  redirect: "error",
-                  headers: { [BridgeWireRoutes.TokenHeader]: endpoint.token },
                   signal: AbortSignal.any([signal, controller.signal]),
                 }),
-              catch: (cause) =>
-                new TransportLost({
-                  sessionId,
-                  sent: classifySent(cause),
-                  cause,
-                }),
+              catch: (cause) => new TransportLost({ sessionId, sent: classifySent(cause), cause }),
             }).pipe(
-              Effect.timeout("7 seconds"),
+              Effect.timeout(eventsSilenceTimeout),
               Effect.catchTag("TimeoutError", (cause) =>
                 Effect.fail(new TransportLost({ sessionId, sent: "uncertain", cause })),
               ),
@@ -199,6 +189,7 @@ export function desktopRevitTransportLayer(
               !body ||
               !response.headers.get("content-type")?.startsWith("text/event-stream")
             ) {
+              void body?.cancel().catch(() => {});
               return yield* new TransportLost({
                 sessionId,
                 sent: "uncertain",

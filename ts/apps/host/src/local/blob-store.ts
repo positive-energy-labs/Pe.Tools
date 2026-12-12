@@ -1,4 +1,3 @@
-import { createReadStream } from "node:fs";
 import { open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { BlobError, BlobStore, type BlobRef, type Sha256 } from "@pe/host-core";
@@ -62,12 +61,17 @@ export function makeDesktopBlobStore(cas: CasStore): BlobStore["Service"] {
           try: () => cas.pathOf(sha256),
           catch: (error) => toBlobError("stream", sha256, error),
         });
-        // Open before producing chunks so a missing blob fails `unavailable` before the first chunk.
-        const handle = yield* Effect.tryPromise({
-          try: () => open(target, "r"),
-          catch: (error) => toBlobError("stream", sha256, error),
-        });
-        const nodeStream = createReadStream(target, { fd: handle.fd, autoClose: true });
+        // Open inside acquireRelease so missing blobs fail `unavailable` before the first chunk
+        // and the FileHandle is deterministically closed on completion, error, or early interruption.
+        const handle = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () => open(target, "r"),
+            catch: (error) => toBlobError("stream", sha256, error),
+          }),
+          (fh) => Effect.promise(() => fh.close().catch(() => {})),
+        );
+        const nodeStream = handle.createReadStream({ autoClose: true });
+        yield* Effect.addFinalizer(() => Effect.sync(() => nodeStream.destroy()));
         const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
         return Stream.fromReadableStream({
           evaluate: () => webStream,

@@ -628,4 +628,40 @@ describe("Gate 3: two-instance portability harness", () => {
       );
     }),
   );
+
+  effectTest(
+    "7. Building one InMemoryTestLayer twice yields two completely isolated instances",
+    () =>
+      Effect.gen(function* () {
+        const { layer } = createInMemoryTestLayer();
+        const [ctx1, ctx2] = yield* Effect.all([Layer.build(layer), Layer.build(layer)], {
+          concurrency: "unbounded",
+        });
+
+        const auth1 = Context.get(ctx1, AuthorityDb);
+        const auth2 = Context.get(ctx2, AuthorityDb);
+        expect(auth1.incarnation).not.toBe(auth2.incarnation);
+
+        const blobs1 = Context.get(ctx1, BlobStore);
+        const blobs2 = Context.get(ctx2, BlobStore);
+        const ref = yield* blobs1.put(encoder.encode("instance-1-only"));
+        expect(Option.isSome(yield* blobs1.get(ref.sha256))).toBe(true);
+        expect(Option.isNone(yield* blobs2.get(ref.sha256))).toBe(true);
+
+        const content1 = Context.get(ctx1, ContentStore);
+        const content2 = Context.get(ctx2, ContentStore);
+        const user1 = (yield* content1.homes).find((h) => h.tier === "user")!;
+        const user2 = (yield* content2.homes).find((h) => h.tier === "user")!;
+        expect(user1.homeId).not.toBe(user2.homeId);
+
+        yield* content1.write(
+          { tier: "user", homeId: user1.homeId, relPath: "Settings/solo.json" },
+          encoder.encode('{"solo":true}'),
+          { priorSha256: null },
+        );
+        expect(
+          yield* content2.list({ tier: "user", homeId: user2.homeId, relPath: "" }),
+        ).toHaveLength(0);
+      }),
+  );
 });

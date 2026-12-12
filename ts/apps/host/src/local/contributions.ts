@@ -38,6 +38,7 @@ import {
   rhvacTakeoff,
   type RhvacRoots,
 } from "@pe/rooms-host/rhvac";
+import { withInvocationContext } from "@pe/runtime/context";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
 import { hostOwnership } from "../host-ownership.ts";
@@ -52,9 +53,7 @@ function classifyPagePreviewError(error: unknown): PagePreviewError {
   if (/requires an installed Microsoft Edge/i.test(message)) {
     return new PagePreviewError({ code: "unavailable", message });
   }
-  if (/blocked/i.test(message)) {
-    return new PagePreviewError({ code: "blocked", message });
-  }
+  if (/blocked/i.test(message)) return new PagePreviewError({ code: "blocked", message });
   if (/exceeds the (?:10000px|10 MiB)/i.test(message)) {
     return new PagePreviewError({ code: "too-large", message });
   }
@@ -64,12 +63,6 @@ function classifyPagePreviewError(error: unknown): PagePreviewError {
   return new PagePreviewError({ code: "failed", message });
 }
 
-function resolvePageSlug(pageKey: string): string | null {
-  const fromCanonical = pageSlugOf(pageKey);
-  if (fromCanonical) return fromCanonical;
-  return pageKeyOf(pageKey) ? pageKey : null;
-}
-
 /** Desktop `PagePreviewCapturer` Layer wrapping `page-publication.ts` / `@pe/browser`. */
 export const desktopPagePreviewCapturerLayer: Layer.Layer<PagePreviewCapturer> = Layer.succeed(
   PagePreviewCapturer,
@@ -77,7 +70,8 @@ export const desktopPagePreviewCapturerLayer: Layer.Layer<PagePreviewCapturer> =
     capture: Effect.fn("DesktopPagePreviewCapturer.capture")(function* (
       request: PagePreviewRequest,
     ): Effect.fn.Return<PagePreview, PagePreviewError> {
-      const slug = resolvePageSlug(request.pageKey);
+      const slug =
+        pageSlugOf(request.pageKey) ?? (pageKeyOf(request.pageKey) ? request.pageKey : null);
       if (!slug) {
         return yield* new PagePreviewError({
           code: "failed",
@@ -87,13 +81,7 @@ export const desktopPagePreviewCapturerLayer: Layer.Layer<PagePreviewCapturer> =
       const captured = yield* Effect.tryPromise({
         try: () =>
           capturePage(
-            {
-              kind: "page",
-              slug,
-              title: slug,
-              html: request.html,
-              width: request.width,
-            },
+            { kind: "page", slug, title: slug, html: request.html, width: request.width },
             request.origin,
             request.library,
           ),
@@ -119,15 +107,11 @@ function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (status === 501 || /unavailable|32-bit PowerShell not found/i.test(message)) {
     return new RhvacError({ op, code: "unavailable", message });
   }
-  if (status === 400) {
-    return new RhvacError({ op, code: "invalid", message });
-  }
+  if (status === 400) return new RhvacError({ op, code: "invalid", message });
   if (status === 404 || /not found/i.test(message)) {
     return new RhvacError({ op, code: "not-found", message });
   }
-  if (/timed out/i.test(message)) {
-    return new RhvacError({ op, code: "timeout", message });
-  }
+  if (/timed out/i.test(message)) return new RhvacError({ op, code: "timeout", message });
   return new RhvacError({ op, code: "failed", message });
 }
 
@@ -168,34 +152,62 @@ export function desktopRhvacRunnerLayer(
 
 /* ── 3. LocalMcpTools (Revit web scrapers, read_document, read_image, browser_*) ─────────── */
 
-const LOCAL_TOOL_SPECS = [
-  { key: "revit_docs_search", writes: false },
-  { key: "revit_docs_fetch", writes: false },
-  { key: "read_document", writes: false },
-  { key: "read_image", writes: false },
-  { key: "browser_open", writes: true },
-  { key: "browser_snapshot", writes: false },
-  { key: "browser_act", writes: true },
-  { key: "browser_takeover", writes: true },
-  { key: "browser_resume", writes: true },
-  { key: "browser_close", writes: true },
-] as const satisfies ReadonlyArray<{
-  readonly key: keyof typeof peaProductTools;
-  readonly writes: boolean;
-}>;
+const LOCAL_TOOL_KEYS = [
+  "revit_docs_search",
+  "revit_docs_fetch",
+  "read_document",
+  "read_image",
+  "browser_open",
+  "browser_snapshot",
+  "browser_act",
+  "browser_takeover",
+  "browser_resume",
+  "browser_close",
+] as const satisfies ReadonlyArray<keyof typeof peaProductTools>;
 
-/** Build desktop-only MCP `ToolContribution`s (Revit docs scrapers, document/image readers, browser tools). */
-export function makeLocalMcpTools(): ReadonlyArray<ToolContribution> {
-  return LOCAL_TOOL_SPECS.map(({ key, writes }) => {
+type LocalToolKey = (typeof LOCAL_TOOL_KEYS)[number];
+
+const BROWSER_WRITE_TOOLS = new Set<LocalToolKey>([
+  "browser_open",
+  "browser_act",
+  "browser_takeover",
+  "browser_resume",
+  "browser_close",
+]);
+
+function toolWrites(key: LocalToolKey, tool: unknown): boolean {
+  if (
+    typeof tool === "object" &&
+    tool !== null &&
+    "writes" in tool &&
+    typeof (tool as { readonly writes?: unknown }).writes === "boolean"
+  ) {
+    return (tool as { readonly writes: boolean }).writes;
+  }
+  return BROWSER_WRITE_TOOLS.has(key);
+}
+
+export interface LocalMcpToolsOptions {
+  /** Bound host base URL forwarded into `withInvocationContext` for `contextFetch`. */
+  readonly hostBaseUrl?: string;
+  /** Additional transport headers forwarded into `withInvocationContext`. */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/** Build desktop-only MCP `ToolContribution`s wrapped in `withInvocationContext` so `contextFetch` preserves caller/signal. */
+export function makeLocalMcpTools(
+  options: LocalMcpToolsOptions = {},
+): ReadonlyArray<ToolContribution> {
+  return LOCAL_TOOL_KEYS.map((key) => {
     const tool = peaProductTools[key];
     return {
       name: tool.id,
       description: tool.description,
       input: tool.inputSchema,
-      writes,
+      writes: toolWrites(key, tool),
       run: (input: unknown) =>
         Effect.gen(function* () {
-          const { requestId } = yield* RequestIdentity;
+          const { requestId, caller } = yield* RequestIdentity;
           const parsed = yield* Effect.try({
             try: () => tool.inputSchema.parse(input),
             catch: (error) => ({
@@ -203,11 +215,20 @@ export function makeLocalMcpTools(): ReadonlyArray<ToolContribution> {
             }),
           });
           return yield* Effect.tryPromise({
-            try: () =>
-              tool.execute(parsed as never, {
-                agent: { toolCallId: requestId },
-                mcp: { extra: { requestId } },
-              }),
+            try: (signal) =>
+              withInvocationContext(
+                {
+                  caller,
+                  signal,
+                  ...(options.hostBaseUrl ? { hostBaseUrl: options.hostBaseUrl } : {}),
+                  ...(options.headers ? { headers: options.headers } : {}),
+                },
+                () =>
+                  tool.execute(parsed as never, {
+                    agent: { toolCallId: requestId },
+                    mcp: { extra: { requestId } },
+                  }),
+              ),
             catch: (error) => ({
               message: error instanceof Error ? error.message : String(error),
             }),
@@ -224,7 +245,260 @@ const revitCliStepInput = z.object({
   limit: z.enum(["2 minutes", "15 minutes"]).optional(),
 });
 
+/** Explicit pre-dispatch refusal codes matching production `sdk-dispatch.ts`. */
+const NOT_DISPATCHED = new Set([
+  "op.stale-expectation",
+  "op.intent-conflict",
+  "op.admission-unavailable",
+  "op.request-id-unusable",
+  "session.dialog-identity-required",
+  "session.dialog-identity-stale",
+  "session.dialog-receiver-unavailable",
+  "session.bad-invocation",
+  "session.year-mismatch",
+  "session.no-sessions-for-year",
+]);
+
+export interface RevitCliDiagnostic {
+  readonly code: string;
+  readonly detail: string;
+}
+
+export interface RevitCliEnvelope<T = unknown> {
+  readonly exitCode: number;
+  readonly diagnostics: ReadonlyArray<RevitCliDiagnostic>;
+  readonly result: T;
+}
+
 type OpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResult;
+
+interface SupervisorResponse {
+  readonly verdict?: string;
+  readonly code?: string | null;
+  readonly result?: {
+    readonly state?: string;
+    readonly legs?: readonly unknown[];
+  } | null;
+}
+
+/**
+ * Pure classifier for `pe-revit` CLI dispatch envelopes, enforcing 100% of `sdk-dispatch.ts`
+ * requestId identity and pre-dispatch refusal invariants.
+ */
+export function classifyRevitCliReply(
+  rawArgv: readonly string[],
+  args: readonly string[],
+  requestId: string,
+  envelope: RevitCliEnvelope,
+): AttemptOutcome {
+  const result = (
+    envelope.result && typeof envelope.result === "object" ? envelope.result : null
+  ) as {
+    readonly state?: string;
+    readonly requestId?: string | null;
+    readonly legs?: readonly unknown[];
+    readonly ok?: boolean;
+    readonly verb?: string;
+  } | null;
+  const state = result?.state;
+  const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
+  const reportedId =
+    typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
+  const isBootstrap = args[0] === "bootstrap";
+  const isSessionList = args[0] === "session" && args[1] === "list";
+
+  const identityMatches = expectsRequestId
+    ? reportedId === requestId
+    : (isBootstrap || isSessionList) &&
+      (reportedId === null || reportedId === requestId) &&
+      (!isBootstrap || !result?.verb || result.verb === args[1]);
+
+  const detail =
+    envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
+    `pe-revit ${state ?? "answered no state"}`;
+
+  if (isBootstrap) {
+    if (!identityMatches) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message: "Bootstrap SDK reply did not match the invoked verb.",
+      };
+    }
+    if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
+      return {
+        kind: "failed",
+        status: 502,
+        message: "Bootstrap operation failed; inspect the SDK envelope.",
+        payload: envelope,
+      };
+    }
+    return { kind: "succeeded", result: envelope };
+  }
+
+  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
+    if (!identityMatches) {
+      return { kind: "unknown", dispatched: true, message: detail };
+    }
+    return { kind: "failed", status: 409, message: detail, payload: envelope };
+  }
+
+  if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
+    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
+      return { kind: "unknown", dispatched: false, message: detail };
+    }
+    return { kind: "refused", message: detail };
+  }
+
+  const hasLegs = Boolean(result?.legs?.length);
+  const preDispatchRefusal =
+    (state === "refused" || state === "bad-invocation") &&
+    !hasLegs &&
+    (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code)));
+
+  if (preDispatchRefusal) {
+    // A mismatched non-null requestId belongs to another command, never a refusal of this one.
+    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
+      return { kind: "unknown", dispatched: false, message: detail };
+    }
+    return { kind: "refused", message: detail };
+  }
+
+  const isTerminalState =
+    state === "ok" ||
+    state === "failed" ||
+    state === "cancelled" ||
+    (state === "refused" && hasLegs);
+
+  if (!identityMatches) {
+    return {
+      kind: "unknown",
+      dispatched: isTerminalState || hasLegs,
+      message: detail,
+    };
+  }
+
+  if (state === "ok") return { kind: "succeeded", result: envelope.result };
+  if (state === "failed") {
+    return { kind: "failed", status: 502, message: detail, payload: result };
+  }
+  if (state === "cancelled") return { kind: "cancelled" };
+  if (state === "refused" && hasLegs) {
+    return { kind: "failed", status: 409, message: detail, payload: result };
+  }
+  return { kind: "unknown", dispatched: hasLegs, message: detail };
+}
+
+/**
+ * Pure classifier for `pe-revit op result` recovery envelopes, enforcing `sdk-dispatch.ts`
+ * `recoverSdkStep` invariants: terminal `failed`/`refused` require `response != null` (or
+ * `op.unknown-request` for pre-dispatch refusal, or `abandoned` + `op.process-dead`).
+ */
+export function classifyRevitCliOpState(
+  requestId: string,
+  envelope: RevitCliEnvelope<OpRead>,
+): AttemptOutcome {
+  const result = envelope.result;
+  if (!result || result.requestId !== requestId) {
+    return {
+      kind: "unknown",
+      dispatched: true,
+      message: "SDK opState reply did not match the requested id.",
+    };
+  }
+  const unknownRequest = envelope.diagnostics.some((d) => d.code === "op.unknown-request");
+  const processDead = envelope.diagnostics.some((d) => d.code === "op.process-dead");
+  const answered = "response" in result && result.response != null;
+  const receipt =
+    "receipt" in result && result.receipt && typeof result.receipt === "object"
+      ? (result.receipt as {
+          readonly requestId?: string;
+          readonly key?: string;
+          readonly verdict?: string;
+        })
+      : null;
+  const isSupervisor = typeof receipt?.key === "string" && receipt.key.startsWith("session.");
+
+  if (result.state === "abandoned" && processDead) {
+    if (isSupervisor) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message:
+          "The pe-revit supervisor exited; session liveness must be checked before settling.",
+      };
+    }
+    return {
+      kind: "failed",
+      status: 410,
+      message: "The Revit running it is gone; what it did in that Revit ended with it.",
+    };
+  }
+
+  if (isSupervisor && !unknownRequest) {
+    if (!answered || receipt?.requestId !== requestId || receipt.verdict !== result.state) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message: "SDK supervisor receipt did not attest a matching settled outcome.",
+      };
+    }
+    const answer = result.response as SupervisorResponse;
+    if (
+      answer.verdict !== result.state ||
+      (answer.result && answer.result.state !== result.state)
+    ) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message: "SDK supervisor response disagreed with receipt state.",
+      };
+    }
+  }
+
+  if (result.state === "ok" && answered) {
+    return { kind: "succeeded", result: result.response };
+  }
+  if (result.state === "cancelled" && answered) {
+    return { kind: "cancelled" };
+  }
+  if (result.state === "refused" && unknownRequest) {
+    return {
+      kind: "refused",
+      message: "The SDK never admitted this action; nothing was dispatched.",
+    };
+  }
+  if (result.state === "refused" && answered) {
+    if (isSupervisor) {
+      const answer = result.response as SupervisorResponse;
+      if (!answer.result?.legs?.length && NOT_DISPATCHED.has(answer.code ?? "")) {
+        return {
+          kind: "refused",
+          message: "The SDK refused this supervisor action before dispatch.",
+        };
+      }
+    }
+    return {
+      kind: "failed",
+      status: 409,
+      message: "The SDK refused this admitted action.",
+      payload: result.response,
+    };
+  }
+  if (result.state === "failed" && answered) {
+    return {
+      kind: "failed",
+      status: 502,
+      message: "The SDK recorded this action failed.",
+      payload: result.response,
+    };
+  }
+  return {
+    kind: "unknown",
+    dispatched: true,
+    message: `The SDK reports state '${result.state}'.`,
+  };
+}
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
 export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
@@ -237,7 +511,8 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
     if (!parsed.success) {
       return { kind: "refused", message: "Invalid pe-revit step input." };
     }
-    const args = parsed.data.argv.map((arg) => (arg === SDK_REQUEST_ID ? step.requestId : arg));
+    const rawArgv = parsed.data.argv;
+    const args = rawArgv.map((arg) => (arg === SDK_REQUEST_ID ? step.requestId : arg));
     const spawned = yield* Effect.tryPromise({
       try: () => sdkEnvelope<unknown>(args, parsed.data.limit ?? "15 minutes"),
       catch: (error) => (error instanceof Error ? error.message : String(error)),
@@ -246,42 +521,7 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
     if (spawned._tag === "Failure") {
       return { kind: "unknown", dispatched: true, message: spawned.failure };
     }
-    const envelope = spawned.success;
-    const result = envelope.result as {
-      readonly state?: string;
-      readonly requestId?: string | null;
-      readonly legs?: readonly unknown[];
-    } | null;
-    const state = result?.state;
-    const detail =
-      envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
-      `pe-revit ${state ?? "answered no state"}`;
-
-    if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
-      return { kind: "refused", message: detail };
-    }
-    if ((state === "refused" || state === "bad-invocation") && !result?.legs?.length) {
-      return { kind: "refused", message: detail };
-    }
-    if (state === "ok") {
-      return { kind: "succeeded", result: envelope.result };
-    }
-    if (state === "cancelled") {
-      return { kind: "cancelled" };
-    }
-    if (state === "failed" || state === "refused") {
-      return {
-        kind: "failed",
-        status: state === "refused" ? 409 : 502,
-        message: detail,
-        payload: envelope.result,
-      };
-    }
-    return {
-      kind: "unknown",
-      dispatched: Boolean(result?.legs?.length),
-      message: detail,
-    };
+    return classifyRevitCliReply(rawArgv, args, step.requestId, spawned.success);
   });
 
   const opState = Effect.fn("DesktopRevitLaunchStep.opState")(function* (
@@ -295,42 +535,7 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
     if (spawned._tag === "Failure") {
       return { kind: "unknown", dispatched: true, message: spawned.failure };
     }
-    const envelope = spawned.success;
-    const result = envelope.result;
-    if (result.requestId !== requestId) {
-      return {
-        kind: "unknown",
-        dispatched: true,
-        message: "SDK opState reply did not match the requested id.",
-      };
-    }
-    const unknownRequest = envelope.diagnostics.some((d) => d.code === "op.unknown-request");
-    const answered = "response" in result && result.response != null;
-    if (result.state === "ok" && answered) {
-      return { kind: "succeeded", result: result.response };
-    }
-    if (result.state === "cancelled" && answered) {
-      return { kind: "cancelled" };
-    }
-    if (result.state === "refused" && unknownRequest) {
-      return {
-        kind: "refused",
-        message: "The SDK never admitted this action; nothing was dispatched.",
-      };
-    }
-    if (result.state === "failed" || result.state === "refused") {
-      return {
-        kind: "failed",
-        status: result.state === "refused" ? 409 : 502,
-        message: `The SDK recorded state '${result.state}'.`,
-        payload: answered ? result.response : undefined,
-      };
-    }
-    return {
-      kind: "unknown",
-      dispatched: true,
-      message: `The SDK reports state '${result.state}'.`,
-    };
+    return classifyRevitCliOpState(requestId, spawned.success);
   });
 
   const cancel = Effect.fn("DesktopRevitLaunchStep.cancel")(function* (requestId: string) {
