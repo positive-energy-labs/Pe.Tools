@@ -93,6 +93,7 @@ import {
   sdkEnvelope,
   runSdk,
   namedSdkSession,
+  checkSdkAdoption,
   recoverSdkStep,
   cancelSdkStep,
   SDK_REQUEST_ID as REQUEST_ID,
@@ -539,22 +540,7 @@ function controlledRequest(ctx: CommandContext, execution: ActionExecution, targ
         input,
         {
           process: target.process,
-          check: (envelope) => {
-            const adopted = envelope.result.session;
-            if (
-              envelope.resolved?.pid !== target.process.pid ||
-              envelope.resolved.processStartUtc !== target.process.processStartUtc ||
-              adopted?.case !== "controlled-active" ||
-              adopted.process.pid !== target.process.pid ||
-              adopted.process.processStartUtc !== target.process.processStartUtc ||
-              adopted.id !== envelope.resolved.id ||
-              envelope.result.id !== adopted.id
-            )
-              throw refused(
-                "SDK adoption did not return the original process and a controlled receipt",
-              );
-            sessionReceiptPath(adopted);
-          },
+          check: (envelope) => checkSdkAdoption(target.process, envelope),
         },
         true,
       );

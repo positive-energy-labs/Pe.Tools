@@ -25,6 +25,9 @@ public static class PeConsoleObserver {
   [DllImport("kernel32.dll")] static extern uint GetTickCount();
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32First(IntPtr snapshot, ref ProcessEntry entry);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry entry);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr handle, uint flags, StringBuilder text, ref uint length);
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr handle, int kind, ref BasicInfo info, int size, out int returned);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcess(string app, StringBuilder command, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string cwd, ref Startup startup, out ProcessInfo process);
@@ -32,6 +35,14 @@ public static class PeConsoleObserver {
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
   [StructLayout(LayoutKind.Sequential)] struct Message { public IntPtr Hwnd; public uint Msg; public IntPtr Wparam, Lparam; public uint Time; public int X,Y; public uint Private; }
   [StructLayout(LayoutKind.Sequential)] struct BasicInfo { public IntPtr ExitStatus, Peb, Affinity, Priority, Pid, ParentPid; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct ProcessEntry {
+    public uint Size, Usage, Pid;
+    public UIntPtr DefaultHeap;
+    public uint ModuleId, Threads, ParentPid;
+    public int Priority;
+    public uint Flags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string Name;
+  }
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Startup { public uint Size; public string Reserved,Desktop,Title; public uint X,Y,Width,Height,CharsX,CharsY,Fill,Flags; public ushort Show,ReservedSize; public IntPtr ReservedPointer,Input,Output,Error; }
   [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr Process,Thread; public uint Pid,ThreadId; }
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
@@ -43,7 +54,7 @@ public static class PeConsoleObserver {
     public Rect Bounds;
     public bool ControlSentinel;
   }
-  public sealed class ProcessEvidence { public uint Pid, ParentPid; public string Executable, StartUtc, Error; }
+  public sealed class ProcessEvidence { public uint Pid, ParentPid; public string Executable, StartUtc, Error, Name; }
   public sealed class EventEvidence { public string AtUtc, Kind; public uint OsEventTimeMs, CallbackDelayMs; public Window Window; public ProcessEvidence[] Ancestry; }
   static readonly ConcurrentQueue<EventEvidence> events = new ConcurrentQueue<EventEvidence>();
   static EventCallback callback;
@@ -52,10 +63,10 @@ public static class PeConsoleObserver {
   static IntPtr eventHook;
   static int dropped;
   static Exception startError;
-  static Window ReadWindow(IntPtr hwnd) {
+  static Window ReadWindow(IntPtr hwnd, bool consoleOnly=true) {
     var cls = new StringBuilder(256); GetClassName(hwnd, cls, cls.Capacity);
     var name = cls.ToString();
-    if (name != "ConsoleWindowClass" && name != "CASCADIA_HOSTING_WINDOW_CLASS" && name != "PseudoConsoleWindow") return null;
+    if (consoleOnly && name != "ConsoleWindowClass" && name != "CASCADIA_HOSTING_WINDOW_CLASS" && name != "PseudoConsoleWindow") return null;
     uint pid; GetWindowThreadProcessId(hwnd, out pid);
     Rect rect; GetWindowRect(hwnd, out rect);
     int cloaked; if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) != 0) cloaked = -1;
@@ -77,6 +88,25 @@ public static class PeConsoleObserver {
       if(NtQueryInformationProcess(handle,0,ref info,Marshal.SizeOf(typeof(BasicInfo)),out returned)==0) result.ParentPid=(uint)info.ParentPid.ToInt64();
     } finally { CloseHandle(handle); }
     return result;
+  }
+  // Sandbox can deny both CIM and WMI even to SYSTEM. The native snapshot still reports parent IDs.
+  public static ProcessEvidence[] ReadProcesses() {
+    var snapshot=CreateToolhelp32Snapshot(0x00000002,0);
+    if(snapshot==new IntPtr(-1)) throw new System.ComponentModel.Win32Exception();
+    try {
+      var entry=new ProcessEntry { Size=(uint)Marshal.SizeOf(typeof(ProcessEntry)) };
+      if(!Process32First(snapshot,ref entry)) throw new System.ComponentModel.Win32Exception();
+      var found=new List<ProcessEvidence>();
+      do {
+        var process=ProcessAt(entry.Pid);
+        process.ParentPid=entry.ParentPid;
+        process.Name=entry.Name;
+        found.Add(process);
+      } while(Process32Next(snapshot,ref entry));
+      var error=Marshal.GetLastWin32Error();
+      if(error!=18) throw new System.ComponentModel.Win32Exception(error);
+      return found.ToArray();
+    } finally { CloseHandle(snapshot); }
   }
   static ProcessEvidence[] Chain(uint pid) {
     var chain=new List<ProcessEvidence>(); var seen=new HashSet<uint>();
@@ -163,6 +193,16 @@ public static class PeConsoleObserver {
     var found = new List<Window>();
     EnumWindows((hwnd, unused) => {
       var window=ReadWindow(hwnd); if(window!=null) found.Add(window);
+      return true;
+    }, IntPtr.Zero);
+    return found.ToArray();
+  }
+  // Tray forms are tool windows, which Process.MainWindowHandle can omit.
+  public static Window[] ReadDisplayedWindows(string title) {
+    var found = new List<Window>();
+    EnumWindows((hwnd, unused) => {
+      var window=ReadWindow(hwnd,false);
+      if(window.Displayed && window.Title==title) found.Add(window);
       return true;
     }, IntPtr.Zero);
     return found.ToArray();

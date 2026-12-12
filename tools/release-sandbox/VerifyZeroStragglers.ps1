@@ -15,11 +15,11 @@ if (!(Test-Path -LiteralPath $claimPath)) { throw "Service receipt not found: $c
 
 $claim = Get-Content -LiteralPath $claimPath -Raw | ConvertFrom-Json
 $serverPid = [int]$claim.pid
+if (!('PeConsoleObserver' -as [type])) { Add-Type -Path "$PSScriptRoot\Windows.cs" }
 
 function Get-ProcessTable {
-    $rows = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CreationDate
     $byPid = @{}
-    foreach ($row in $rows) { $byPid[[int]$row.ProcessId] = $row }
+    foreach ($row in [PeConsoleObserver]::ReadProcesses()) { $byPid[[int]$row.Pid] = $row }
     return $byPid
 }
 
@@ -31,8 +31,8 @@ function Get-Descendants([hashtable]$ByPid, [int]$RootPid) {
     while ($queue.Count -gt 0) {
         $current = $queue.Dequeue()
         foreach ($entry in $ByPid.Values) {
-            $childPid = [int]$entry.ProcessId
-            if ([int]$entry.ParentProcessId -eq $current -and $visited.Add($childPid)) {
+            $childPid = [int]$entry.Pid
+            if ([int]$entry.ParentPid -eq $current -and $visited.Add($childPid)) {
                 $result.Add($entry)
                 $queue.Enqueue($childPid)
             }
@@ -44,17 +44,19 @@ function Get-Descendants([hashtable]$ByPid, [int]$RootPid) {
 $before = Get-ProcessTable
 if (!$before.ContainsKey($serverPid)) { throw "Claimed Node server PID $serverPid is not running." }
 $server = $before[$serverPid]
-if ($server.ExecutablePath -ne $nodeExe) {
-    throw "Claimed server PID $serverPid executable '$($server.ExecutablePath)' != '$nodeExe'."
+if ($server.Executable -ne $nodeExe -or !$server.StartUtc -or
+    [math]::Abs(([datetimeoffset]::Parse($server.StartUtc) - [datetimeoffset]::Parse($claim.processStartUtc)).TotalSeconds) -gt 2) {
+    throw "Claimed server PID $serverPid does not match the installed Node path and process start."
 }
-$shimPid = [int]$server.ParentProcessId
-if (!$before.ContainsKey($shimPid) -or $before[$shimPid].ExecutablePath -ne $hostExe) {
-    throw "Expected Pe.Host.exe parent for Node PID $serverPid; found parent PID $shimPid ($($before[$shimPid].ExecutablePath))."
+$shimPid = [int]$server.ParentPid
+if (!$before.ContainsKey($shimPid) -or $before[$shimPid].Executable -ne $hostExe) {
+    throw "Expected Pe.Host.exe parent for Node PID $serverPid; found parent PID $shimPid ($($before[$shimPid].Executable))."
 }
 
 $tracked = @(Get-Descendants $before $shimPid)
-$trackedIds = @($tracked | ForEach-Object { [int]$_.ProcessId })
+$trackedIds = @($tracked | ForEach-Object { [int]$_.Pid })
 if ($trackedIds -notcontains $serverPid) { throw "Node server PID $serverPid missing from Pe.Host.exe descendant set." }
+if (@($tracked | Where-Object { !$_.StartUtc }).Count) { throw 'A tracked descendant has no process start to verify.' }
 
 # Hard-kill the launcher shim (simulates crash / TerminateProcess, bypassing graceful /admin/shutdown).
 Stop-Process -Id $shimPid -Force -ErrorAction Stop
@@ -65,13 +67,13 @@ do {
     $after = Get-ProcessTable
     $stragglers = @()
     foreach ($item in $tracked) {
-        $pidToCheck = [int]$item.ProcessId
-        if ($after.ContainsKey($pidToCheck) -and $after[$pidToCheck].CreationDate -eq $item.CreationDate) {
+        $pidToCheck = [int]$item.Pid
+        if ($after.ContainsKey($pidToCheck) -and (!$after[$pidToCheck].StartUtc -or $after[$pidToCheck].StartUtc -eq $item.StartUtc)) {
             $stragglers += @{
                 pid = $pidToCheck
-                parentPid = [int]$after[$pidToCheck].ParentProcessId
+                parentPid = [int]$after[$pidToCheck].ParentPid
                 name = $after[$pidToCheck].Name
-                executable = $after[$pidToCheck].ExecutablePath
+                executable = $after[$pidToCheck].Executable
             }
         }
     }
@@ -86,10 +88,10 @@ $report = @{
     serverPid = $serverPid
     trackedBeforeKill = @($tracked | ForEach-Object {
         @{
-            pid = [int]$_.ProcessId
-            parentPid = [int]$_.ParentProcessId
+            pid = [int]$_.Pid
+            parentPid = [int]$_.ParentPid
             name = $_.Name
-            executable = $_.ExecutablePath
+            executable = $_.Executable
         }
     })
     stragglers = $stragglers
