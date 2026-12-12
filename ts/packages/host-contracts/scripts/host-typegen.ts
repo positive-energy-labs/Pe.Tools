@@ -181,6 +181,15 @@ chunks.push(
   ...operations.map((op) => `  "${op.key}",`),
   "] as const satisfies readonly (keyof HostOps)[];",
   "",
+  "/** Runtime read-only key list (Read and TransactRead). */",
+  "export const hostReadOpKeys = [",
+  ...operations
+    .filter((op) => op.effect === "Read" || op.effect === "TransactRead")
+    .map((op) => `  "${op.key}",`),
+  "] as const satisfies readonly (keyof HostOps)[];",
+  "export type HostReadOpKey = (typeof hostReadOpKeys)[number];",
+  "export type HostWriteOpKey = Exclude<keyof HostOps, HostReadOpKey>;",
+  "",
   "/** C# operation safety metadata. Unknown operations never inherit read permission. */",
   "export const hostOpSafety = {",
   ...operations.map(

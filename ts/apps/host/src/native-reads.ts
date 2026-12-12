@@ -65,7 +65,6 @@ export class NativeReads extends Context.Service<
     ) => Effect.Effect<NativeAnswer<A>, DoorFailure>;
     readonly state: (owner: RequestIdentityData) => CausalTerminalState;
     readonly settle: (owner: RequestIdentityData) => Effect.Effect<CausalTerminalState>;
-    readonly retained: Effect.Effect<{ entries: number; joiners: number }>;
   }
 >()("NativeReads") {
   static readonly layer = Layer.effect(
@@ -341,10 +340,6 @@ export class NativeReads extends Context.Service<
             for (const flight of owned.get(owner) ?? []) yield* Deferred.await(flight.settled);
             return state(owner);
           }),
-        retained: Effect.sync(() => ({
-          entries: flights.size,
-          joiners: [...flights.values()].reduce((n, f) => n + f.callers, 0),
-        })),
       };
     }),
   );

@@ -1,0 +1,315 @@
+import {
+  documentActTargetSchema,
+  documentKeySchema,
+  type DocumentActTarget,
+  type OpenFence,
+} from "@pe/host-contracts/agent";
+import {
+  BridgeWireCodes,
+  BridgeWireRoutes,
+  BridgeWireVerdictsAll,
+} from "@pe/host-contracts/pe-revit-contract";
+import { Schema } from "effect";
+import type { AttemptOutcome } from "../ports.ts";
+
+export const SDK_OP_BODY_LIMIT = 16 * 1024 * 1024;
+
+const utf8Decoder = new TextDecoder("utf-8");
+const utf8Encoder = new TextEncoder();
+
+export const utf8ByteLength = (text: string): number => utf8Encoder.encode(text).byteLength;
+
+export const sdkOpPath = (requestId: string): string =>
+  BridgeWireRoutes.OpPrefix + encodeURIComponent(requestId);
+
+export const sdkOpCancelPath = (requestId: string): string =>
+  sdkOpPath(requestId) + BridgeWireRoutes.OpCancelSuffix;
+
+export const sdkEventsPath = (
+  cursor?: { readonly incarnationId: string; readonly seq: number } | null,
+): string =>
+  cursor
+    ? `${BridgeWireRoutes.Events}?${new URLSearchParams({
+        [BridgeWireRoutes.IncarnationQuery]: cursor.incarnationId,
+        [BridgeWireRoutes.AfterSeqQuery]: String(cursor.seq),
+      })}`
+    : BridgeWireRoutes.Events;
+
+/** All verdicts the SDK bridge HTTP wire and fake transport can emit. */
+const WIRE_VERDICTS = [...BridgeWireVerdictsAll, "running"] as const;
+
+const opWireBaseFields = {
+  verdict: Schema.Literals(WIRE_VERDICTS),
+  requestId: Schema.optional(Schema.String),
+  key: Schema.optional(Schema.String),
+  code: Schema.optional(Schema.String),
+  detail: Schema.optional(Schema.String),
+  result: Schema.optional(Schema.Unknown),
+  touched: Schema.optional(Schema.Unknown),
+  evidence: Schema.optional(Schema.Unknown),
+  ranOn: Schema.optional(Schema.Unknown),
+} as const;
+
+const lateWireFrameSchema = Schema.Struct({
+  ...opWireBaseFields,
+  settledUtc: Schema.String,
+});
+
+export const opWireFrameSchema = Schema.Struct({
+  ...opWireBaseFields,
+  late: Schema.optional(Schema.Unknown),
+});
+export type OpWireFrame = typeof opWireFrameSchema.Type;
+
+const openFenceWireSchema = Schema.Struct({
+  incarnationId: Schema.String,
+  openId: Schema.String,
+  keyEpoch: Schema.Int,
+});
+
+const sseDocumentWireSchema = Schema.Struct({
+  openId: Schema.String,
+  key: Schema.String,
+  fence: openFenceWireSchema,
+  title: Schema.String,
+  isActive: Schema.Boolean,
+  changeRevision: Schema.Int,
+});
+
+export const sseInventoryFrameSchema = Schema.Struct({
+  event: Schema.optional(Schema.String),
+  incarnationId: Schema.String,
+  seq: Schema.Int,
+  documents: Schema.Array(sseDocumentWireSchema),
+  removedOpenIds: Schema.optional(Schema.Array(Schema.String)),
+});
+export type SseInventoryFrame = typeof sseInventoryFrameSchema.Type;
+export type SseDocumentRow = typeof sseDocumentWireSchema.Type;
+
+const decodeOpWireSync = Schema.decodeUnknownSync(opWireFrameSchema);
+const decodeLateWireSync = Schema.decodeUnknownSync(lateWireFrameSchema);
+const decodeSseFrameSync = Schema.decodeUnknownSync(sseInventoryFrameSchema);
+
+export function decodeOpFrame(bytes: Uint8Array): OpWireFrame | null {
+  try {
+    const parsed: unknown = JSON.parse(utf8Decoder.decode(bytes));
+    return decodeOpWireSync(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function decodeSseFrame(jsonText: string): SseInventoryFrame | null {
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+    return decodeSseFrameSync(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function decodeDocumentActTarget(key: string, fence: OpenFence): DocumentActTarget | null {
+  const parsedKey = documentKeySchema.safeParse(key);
+  if (!parsedKey.success) return null;
+  const parsed = documentActTargetSchema.safeParse({ key: parsedKey.data, fence });
+  return parsed.success ? parsed.data : null;
+}
+
+const timedOutBeforeDispatch = (frame: Pick<OpWireFrame, "verdict" | "code">): boolean =>
+  frame.verdict === "timed-out" && frame.code === BridgeWireCodes.TimedOutBeforeDispatch;
+
+const awaitsSettlement = (frame: Pick<OpWireFrame, "verdict" | "code">): boolean =>
+  frame.verdict === "started" ||
+  frame.verdict === "running" ||
+  frame.verdict === "abandoned" ||
+  (frame.verdict === "timed-out" && !timedOutBeforeDispatch(frame));
+
+const UNRESOLVED_CODES = new Set<string>([
+  BridgeWireCodes.AttemptOutcomeUnknown,
+  BridgeWireCodes.AttemptConflict,
+  BridgeWireCodes.AttemptUnreceipted,
+  BridgeWireCodes.AttemptResponseUnavailable,
+  BridgeWireCodes.AttemptAnsweredElsewhere,
+  BridgeWireCodes.AttemptEnded,
+]);
+
+const isUnresolvedFrame = (frame: Pick<OpWireFrame, "verdict" | "code">): boolean =>
+  awaitsSettlement(frame) || (frame.code !== undefined && UNRESOLVED_CODES.has(frame.code));
+
+const isNotDispatched = (frame: Pick<OpWireFrame, "verdict" | "code">): boolean =>
+  (frame.verdict === "refused" && !isUnresolvedFrame(frame)) ||
+  timedOutBeforeDispatch(frame) ||
+  (frame.verdict === "cancelled" && frame.code === BridgeWireCodes.CancelledBeforeDispatch);
+
+const failureStatus = (
+  httpStatus: number,
+  frame: Pick<OpWireFrame, "verdict" | "code">,
+): number => {
+  if (frame.verdict === "cancelled") return 499;
+  if (frame.verdict === "refused") {
+    return frame.code === BridgeWireCodes.QueueUnresponsive ? 423 : 409;
+  }
+  if (frame.verdict === "timed-out") return 504;
+  return httpStatus >= 400 ? httpStatus : 502;
+};
+
+function promoteLateFrame(
+  frame: OpWireFrame,
+  expectedRequestId: string,
+  expectedKey?: string,
+): OpWireFrame {
+  if (!awaitsSettlement(frame) || frame.late === undefined) return frame;
+  try {
+    const late = decodeLateWireSync(frame.late);
+    if (
+      late.requestId === expectedRequestId &&
+      (expectedKey === undefined || late.key === undefined || late.key === expectedKey) &&
+      !isUnresolvedFrame(late)
+    ) {
+      return late;
+    }
+  } catch {
+    // Ignore malformed late payload and keep outer frame.
+  }
+  return frame;
+}
+
+export interface ClassifiedWireReply {
+  readonly outcome: AttemptOutcome;
+  readonly ranOn: DocumentActTarget | null;
+  /** True when the outcome is terminal and MUST have persisted wire evidence in BlobStore. */
+  readonly requiresEvidence: boolean;
+  /** True when the wire reply is matched and its raw bytes are worth storing in BlobStore. */
+  readonly storeEvidence: boolean;
+}
+
+export function classifyWireReply(
+  frame: OpWireFrame,
+  httpStatus: number,
+  expected: {
+    readonly requestId: string;
+    readonly key?: string;
+    readonly fallbackTarget: DocumentActTarget | null;
+    readonly isRecoveryRead: boolean;
+  },
+): ClassifiedWireReply {
+  // Bridge-level pre-admission guard refusals (e.g. RequestTooLarge) carry no requestId on POST /op/run.
+  if (
+    !expected.isRecoveryRead &&
+    frame.verdict === "refused" &&
+    frame.requestId === undefined &&
+    frame.code?.startsWith("bridge.")
+  ) {
+    return {
+      outcome: {
+        kind: "refused",
+        message: frame.detail ?? `Revit bridge refused request (${frame.code}).`,
+      },
+      ranOn: null,
+      requiresEvidence: false,
+      storeEvidence: true,
+    };
+  }
+
+  // RequestIdUnusable is refused before reading the key; no receipt can exist under that id.
+  if (
+    frame.requestId === expected.requestId &&
+    frame.verdict === "refused" &&
+    frame.code === BridgeWireCodes.RequestIdUnusable
+  ) {
+    return {
+      outcome: {
+        kind: "refused",
+        message: frame.detail ?? "Revit refused an unusable requestId before dispatch.",
+      },
+      ranOn: null,
+      requiresEvidence: false,
+      storeEvidence: true,
+    };
+  }
+
+  // Strict identity check: mismatched requestId or key can never settle this attempt.
+  const idMatches = frame.requestId === expected.requestId;
+  const keyMatches =
+    expected.key === undefined || frame.key === undefined || frame.key === expected.key;
+  if (!idMatches || !keyMatches) {
+    return {
+      outcome: {
+        kind: "unknown",
+        dispatched: true,
+        message: "Revit reply identity did not match the requested attempt.",
+      },
+      ranOn: null,
+      requiresEvidence: false,
+      storeEvidence: false,
+    };
+  }
+
+  const effective = promoteLateFrame(frame, expected.requestId, expected.key);
+  const parsedRanOn =
+    effective.ranOn !== undefined
+      ? documentActTargetSchema.safeParse(effective.ranOn).data
+      : undefined;
+
+  if (isUnresolvedFrame(effective)) {
+    return {
+      outcome: {
+        kind: "unknown",
+        dispatched: true,
+        message: effective.detail ?? `Revit has not settled this attempt (${effective.verdict}).`,
+      },
+      ranOn: parsedRanOn ?? null,
+      requiresEvidence: false,
+      storeEvidence: false,
+    };
+  }
+
+  if (isNotDispatched(effective)) {
+    return {
+      outcome: {
+        kind: "refused",
+        message:
+          effective.detail ??
+          (effective.code === BridgeWireCodes.UnknownRequest
+            ? "Revit has no record of this request."
+            : `Revit refused this request before dispatch (${effective.code ?? effective.verdict}).`),
+      },
+      ranOn: null,
+      requiresEvidence: false,
+      storeEvidence: true,
+    };
+  }
+
+  if (effective.verdict === "ok") {
+    return {
+      outcome: {
+        kind: "succeeded",
+        result: effective.result ?? null,
+      },
+      ranOn: parsedRanOn ?? expected.fallbackTarget,
+      requiresEvidence: true,
+      storeEvidence: true,
+    };
+  }
+
+  if (effective.verdict === "cancelled") {
+    return {
+      outcome: { kind: "cancelled" },
+      ranOn: parsedRanOn ?? null,
+      requiresEvidence: true,
+      storeEvidence: true,
+    };
+  }
+
+  return {
+    outcome: {
+      kind: "failed",
+      status: failureStatus(httpStatus, effective),
+      message: effective.detail ?? `Revit answered ${effective.verdict}.`,
+      ...(effective.result !== undefined ? { payload: effective.result } : {}),
+    },
+    ranOn: parsedRanOn ?? null,
+    requiresEvidence: true,
+    storeEvidence: true,
+  };
+}

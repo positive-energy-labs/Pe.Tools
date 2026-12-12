@@ -1,9 +1,3 @@
-/**
- * The session inventory a reading consumes (ADR 0031 rule 1): the canonical attachment behind an id,
- * the exact attachment a reading scope names, and the open-document row a Work key binds. Live,
- * it is the SDK session service and the bridge list under the caller's own policy. Recorded, it is
- * historical identity only: nothing here mints a current session, a bridge or an attachment.
- */
 import { z } from "zod";
 import { Context, Effect, Layer, PubSub, Schema } from "effect";
 import {
@@ -33,19 +27,13 @@ import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   captureSelector,
   replaySelector,
-  type SelectRecorded,
-  type Selection,
   type RecordingReader,
   type RecordingWriter,
+  type SelectRecorded,
+  type Selection,
   type TakingObserver,
 } from "@pe/host-internal/input-recording";
 import { SdkSession } from "./sdk-session.ts";
-
-export {
-  captureSelector,
-  replaySelector,
-  type SelectRecorded,
-} from "@pe/host-internal/input-recording";
 
 const shellDocument = z.object({
   key: documentKeySchema,
@@ -84,34 +72,18 @@ export function lineageWorkMoves(
       event.fromFence.keyEpoch >= event.toFence.keyEpoch
     )
       throw Error("Save As lineage lacks an attested destination lifetime");
-    // The event's own identity, so a later event naming the same pair is never mistaken for it.
     return { id: `${event.lineageId}#${event.seq}`, from: event.fromKey, to: event.toKey };
   });
 }
 
 export interface DocumentRow {
   readonly key: DocumentKey;
-  /** The session whose roster row holds the key now. Evidence of where, never an address. */
   readonly session: string;
-  /** The open lifetime the row was read at; null while the roster row has no fence yet. */
   readonly fence: OpenFence | null;
   readonly address: Address | null;
-  /** `data.path` of the document's project-home blob (homes freeze shape 4); absent or null names no project home. */
   readonly projectHome?: string | null;
 }
-type Read<A> = Effect.Effect<A, DoorFailure, RequestIdentity>;
-interface Inventory {
-  readonly list: () => Read<BridgeSessionsListData>;
-  readonly subscribe: (notify: () => void) => () => void;
-  /** The canonical bridge session behind an SDK alias or bridge id (`SdkSession.resolveAttachment`). */
-  readonly attachment: (id: string) => Read<{ readonly sessionId: string }>;
-  /** The exact attachment a reading scope names (`SdkSession.resolve`). */
-  readonly session: (scope: HostSessionScope) => Read<{ readonly sessionId: string }>;
-  /** The open-document row a sheet's Work key binds. */
-  readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
-}
 
-const sessionCodec = Schema.Struct({ sessionId: Schema.String });
 export const documentRowSchema = z.object({
   key: documentKeySchema,
   session: z.string(),
@@ -119,7 +91,22 @@ export const documentRowSchema = z.object({
   address: addressSchema.nullable(),
   projectHome: z.string().nullable().optional(),
 });
+
+type Read<A> = Effect.Effect<A, DoorFailure, RequestIdentity>;
+interface Inventory {
+  readonly list: () => Read<BridgeSessionsListData>;
+  readonly subscribe: (notify: () => void) => () => void;
+  readonly attachment: (id: string) => Read<{ readonly sessionId: string }>;
+  readonly session: (scope: HostSessionScope) => Read<{ readonly sessionId: string }>;
+  readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
+}
+
+const sessionCodec = Schema.Struct({ sessionId: Schema.String });
 const rowCodec = Schema.declare((u): u is DocumentRow => documentRowSchema.safeParse(u).success);
+const selector = (name: Exclude<keyof Inventory, "subscribe">, args: Schema.Json): Selection => {
+  const scope = canonicalJson([name, args]);
+  return { input: { kind: "document", scope }, scope, op: `inventory.${name}` };
+};
 const inventorySelectors = (
   select: SelectRecorded<RequestIdentity>,
   live?: Inventory,
@@ -157,11 +144,6 @@ const inventorySelectors = (
   };
 };
 
-const selector = (name: Exclude<keyof Inventory, "subscribe">, args: Schema.Json): Selection => {
-  const scope = canonicalJson([name, args]);
-  return { input: { kind: "document", scope }, scope, op: `inventory.${name}` };
-};
-
 export class HostSessionInventory extends Context.Service<HostSessionInventory, Inventory>()(
   "pe/HostSessionInventory",
 ) {
@@ -182,7 +164,6 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
               (error) => new BridgeError(String(error), 503, { notDispatched: true }),
             ),
             Effect.flatMap((sessions) => {
-              // The one roster row that holds the key; none or several refuses (ADR 0060).
               const open = rosterRow(
                 named === undefined
                   ? sessions
@@ -209,22 +190,20 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
       } satisfies Inventory;
     }),
   );
-  /** The live inventory, each answer or refusal kept as a taking of that selector. */
   static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
     Layer.effect(
       HostSessionInventory,
       Effect.map(Effect.service(HostSessionInventory), (live) => {
         const capture = captureSelector(writer, observed);
         return inventorySelectors(
-          (selection, codec, read) =>
+          (sel, codec, read) =>
             Effect.flatMap(Effect.context<RequestIdentity>(), (context) =>
-              capture(selection, codec, () => Effect.provide(read(), context)),
+              capture(sel, codec, () => Effect.provide(read(), context)),
             ),
           live,
         );
       }),
     );
-  /** Recorded inventory only: a miss refuses, and no SDK or bridge is built or read. */
   static readonly recorded = (
     reader: RecordingReader,
     bindings: ReadonlyMap<string, string> = new Map(),
@@ -251,7 +230,6 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
   });
   yield* Effect.addFinalizer(() => Effect.sync(release));
   let rollover = false;
-  // Diff committed, fenced census observations at their owner. A failed read never closes a document.
   let observed = new Map<string, DocumentKey>();
   const recordDocuments = async ({ documents }: ShellRoster) => {
     const events: Parameters<HostFacts["appendAll"]>[0][number][] = [];
@@ -315,7 +293,6 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
               }
               await recordDocuments(snapshot);
             },
-            // A Save As refusal stays typed data, so Inventory names the occupied routes.
             catch: (error) =>
               error instanceof SaveAsOccupied
                 ? error

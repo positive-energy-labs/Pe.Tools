@@ -15,12 +15,13 @@ import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
+  captureSelector,
+  replaySelector,
   type RecordingReader,
   type RecordingWriter,
+  type SelectRecorded,
   type TakingObserver,
 } from "@pe/host-internal/input-recording";
-
-import { captureSelector, replaySelector, type SelectRecorded } from "./session-inventory.ts";
 
 export interface DocumentMarks {
   /** Earliest read this host can judge against its own observed change events. */
