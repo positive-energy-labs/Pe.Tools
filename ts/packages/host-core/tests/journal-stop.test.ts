@@ -11,12 +11,14 @@ import type { ActionAdmission, Caller, DocumentKey, WorkKey } from "@pe/host-con
 import {
   AuthorityDb,
   BlobStore,
+  HostContributions,
   RequestIdentity,
   RevitTransport,
   sha256Hex,
   TransportLost,
   type AttemptOutcome,
   type RevitSessionRef,
+  type StepContribution,
 } from "../src/index.ts";
 import {
   ActionJournal,
@@ -36,11 +38,17 @@ const decoder = new TextDecoder();
 
 /* ── A wire Fleet over the in-memory transport ─────────────────────────────────────────────── */
 
-/** `forged`: op keys whose live reply names a hash the BlobStore never received (a lying Fleet). */
+/**
+ * `forged`: op keys whose live reply names a hash the BlobStore never received (a lying Fleet).
+ * `beforeSend`: a one-shot effect per op key, run as the send starts and before its id is
+ * registered, i.e. inside the window between the journal's dispatch stamp and the wire.
+ * `cancels` records only cancels that reached a known id: by contract an unknown id is a no-op.
+ */
 const wireFleet = (
   documents: Ref.Ref<ReadonlyArray<FleetDocument>>,
   cancels: string[],
   forged: Set<string>,
+  beforeSend: Map<string, Effect.Effect<void>>,
 ) =>
   Layer.effect(
     RevitFleet,
@@ -99,6 +107,9 @@ const wireFleet = (
         events: Stream.empty,
         dispatch: (attempt) =>
           Effect.gen(function* () {
+            const hook = beforeSend.get(attempt.key);
+            beforeSend.delete(attempt.key);
+            if (hook) yield* hook;
             sessionOf.set(attempt.requestId, attempt.sessionId);
             return yield* slot(attempt.sessionId).withPermit(
               Effect.gen(function* () {
@@ -133,10 +144,10 @@ const wireFleet = (
             ),
         cancel: (requestId) =>
           Effect.gen(function* () {
-            cancels.push(requestId);
-            cancelledBeforeSend.add(requestId);
             const session = sessionOf.get(requestId);
             if (!session) return;
+            cancels.push(requestId);
+            cancelledBeforeSend.add(requestId);
             // No slot: cancel never waits behind the in-flight `POST /op/run`.
             yield* transport
               .exchange(session, {
@@ -171,6 +182,7 @@ const commands: Record<string, JournalCommand> = {
       { key: "duct.route", body: { n: input.n } },
     ],
   },
+  "cli.pack": { steps: (input) => [{ key: "cli.pack", kind: "cli", body: input }] },
   "families.apply": {
     retirement: {
       declare: (input) => ({
@@ -189,7 +201,31 @@ const commands: Record<string, JournalCommand> = {
   },
 };
 
-const bootHost = (name: string) =>
+/**
+ * The `pe-revit` CLI child as a step runner: the child runs once per id and remembers its
+ * outcome, but this first reply is lost on the way back, so only `opState` can say what happened.
+ */
+const lossyCli = () => {
+  const outcomes = new Map<string, AttemptOutcome>();
+  const dispatched: string[] = [];
+  const runner: StepContribution = {
+    kind: "cli",
+    dispatch: ({ requestId, input }) =>
+      Effect.sync(() => {
+        dispatched.push(requestId);
+        outcomes.set(requestId, { kind: "succeeded", result: { packed: input } });
+        return { kind: "unknown", dispatched: true, message: "the CLI child's reply was lost" };
+      }),
+    opState: (requestId) =>
+      Effect.sync(
+        () => outcomes.get(requestId) ?? { kind: "refused", message: "the CLI never ran this id" },
+      ),
+    cancel: () => Effect.void,
+  };
+  return { runner, dispatched };
+};
+
+const bootHost = (name: string, steps: ReadonlyArray<StepContribution> = []) =>
   Effect.gen(function* () {
     const memory = createInMemoryTestLayer({ serviceName: name });
     const documents = yield* Ref.make<ReadonlyArray<FleetDocument>>([
@@ -203,17 +239,19 @@ const bootHost = (name: string) =>
     ]);
     const cancels: string[] = [];
     const forged = new Set<string>();
+    const beforeSend = new Map<string, Effect.Effect<void>>();
     const deps: string[] = [];
     const feed = Layer.succeed(FeedDeps, {
       record: (dep) => Effect.sync(() => void deps.push(dep)),
     });
     const layer = journalLayer({ commands }).pipe(
-      Layer.provideMerge(wireFleet(documents, cancels, forged)),
+      Layer.provide(Layer.succeed(HostContributions, { ...HostContributions.none, steps })),
+      Layer.provideMerge(wireFleet(documents, cancels, forged, beforeSend)),
       Layer.provideMerge(memory.layer),
     );
     const ctx = Context.merge(yield* Layer.build(layer), yield* Layer.build(feed));
     yield* memory.controls.revit.addSession(session(SESSION));
-    return { ctx, controls: memory.controls, cancels, deps, forged };
+    return { ctx, controls: memory.controls, cancels, deps, forged, beforeSend };
   });
 type Host = Effect.Success<ReturnType<typeof bootHost>>;
 
@@ -250,6 +288,7 @@ const attempts = (host: Host, commandId: string) =>
       db
         .select({
           id: peDbSchema.opAttempt.id,
+          kind: peDbSchema.opAttempt.kind,
           state: peDbSchema.opAttempt.state,
           evidence: peDbSchema.opAttempt.evidenceSha,
           dispatched: peDbSchema.opAttempt.dispatchedMs,
@@ -292,6 +331,8 @@ describe("journal + Stop on two in-process hosts", () => {
         )(journal.admit(admission("act-b", "duct.size", { n: 2 })));
         const waitA = yield* Effect.forkChild(journal.wait("act-a"));
         const waitB = yield* Effect.forkChild(journal.wait("act-b"));
+        // Let B's runner stamp its step and reach the Fleet's slot (where it waits behind A).
+        for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
 
         // Stop: returns only after every step of the run was signalled through `RevitFleet.cancel`.
         yield* runs.apply({ type: "stop-requested", thread: "t-1", turn: "turn-1" });
@@ -585,6 +626,139 @@ describe("journal + Stop on two in-process hosts", () => {
       expect(
         yield* as(b, human)(Context.get(b.ctx, ActionJournal).read({ document: DOC })),
       ).toHaveLength(1);
+    }),
+  );
+  effectTest(
+    "6. A cancel that commits between the dispatch stamp and the send is re-signalled once the send exists",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-a");
+        const journal = Context.get(host.ctx, ActionJournal);
+        // The cancel lands after `begin` stamped the step but before the Fleet knows the id, so
+        // the cancel's own `RevitFleet.cancel` is a no-op: only the runner's re-read can reach Revit.
+        host.beforeSend.set(
+          "duct.race",
+          as(host, human)(journal.cancel("race-1")).pipe(Effect.asVoid, Effect.orDie),
+        );
+        const admitted = yield* as(
+          host,
+          human,
+        )(journal.admit(admission("race-1", "duct.race", {})));
+        const step = admitted.steps[0]!.id;
+        const held = yield* host.controls.revit.holdOp(step);
+        yield* Deferred.await(held.started);
+        for (let i = 0; i < 50 && !host.cancels.length; i++) yield* Effect.yieldNow;
+        expect(host.cancels).toEqual([step]);
+        yield* held.release();
+        const done = yield* journal.wait("race-1");
+        expect(done.state).toBe("cancelled");
+        expect(done.cancellationRequested).toBe(true);
+        expect((yield* attempts(host, "race-1"))[0]!.evidence).toMatch(/^[0-9a-f]{64}$/);
+      }),
+  );
+
+  effectTest("7. Opening a run already stopped cancels the commands it is running", () =>
+    Effect.gen(function* () {
+      const host = yield* bootHost("host-a");
+      const runs = Context.get(host.ctx, RunRegistry);
+      const journal = Context.get(host.ctx, ActionJournal);
+      const run = { thread: "t-late", turn: "turn-1" };
+      const turn = pea(run.thread, run.turn);
+      yield* runs.open(run, [], false);
+      const admitted = yield* as(
+        host,
+        turn,
+      )(journal.admit(admission("late-1", "duct.size", { n: 1 })));
+      const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
+      yield* Deferred.await(held.started);
+      const waiting = yield* Effect.forkChild(journal.wait("late-1"));
+
+      // A later door crossing verifies the same turn with Stop already asked.
+      yield* runs.open(run, [], true);
+      expect(host.cancels).toEqual([admitted.steps[0]!.id]);
+      yield* held.release();
+      expect((yield* Fiber.join(waiting)).state).toBe("cancelled");
+      expect(
+        yield* refusal(as(host, turn)(journal.admit(admission("late-2", "duct.size", { n: 2 })))),
+      ).toBe("run.stopped");
+    }),
+  );
+  effectTest(
+    "8. A contributed CLI step is a native attempt: evidenced, final in its rows, recovered by opState",
+    () =>
+      Effect.gen(function* () {
+        const cli = lossyCli();
+        const host = yield* bootHost("host-a", [cli.runner]);
+        const journal = Context.get(host.ctx, ActionJournal);
+        const admitted = yield* as(
+          host,
+          human,
+        )(journal.admit(admission("cli-1", "cli.pack", { n: 3 })));
+        const step = admitted.steps[0]!.id;
+
+        // The child's reply was lost: the step stays open on a native row, with no evidence.
+        expect((yield* journal.wait("cli-1")).state).toBe("unknown");
+        expect((yield* attempts(host, "cli-1"))[0]).toMatchObject({
+          kind: "native",
+          state: "open",
+          evidence: null,
+        });
+
+        // Recovery asks the CLI about the id; it never runs the child again.
+        yield* journal.reconcile();
+        const settled = yield* journal.wait("cli-1");
+        expect(settled.steps[0]).toMatchObject({
+          state: "succeeded",
+          result: { packed: { n: 3 } },
+        });
+        const [row] = yield* attempts(host, "cli-1");
+        expect(row).toMatchObject({ kind: "native", state: "succeeded" });
+        expect(row!.evidence).toMatch(/^[0-9a-f]{64}$/);
+        expect(cli.dispatched).toEqual([step]);
+
+        // The ADR 0050 outcome trigger guards the CLI row exactly as it guards a Revit one.
+        const rewrite = yield* Effect.result(
+          Context.get(host.ctx, AuthorityDb).tx("tamper", (tx) =>
+            tx
+              .update(peDbSchema.opAttempt)
+              .set({ state: "failed" })
+              .where(
+                and(eq(peDbSchema.opAttempt.commandId, "cli-1"), eq(peDbSchema.opAttempt.id, step)),
+              )
+              .returning({ id: peDbSchema.opAttempt.id })
+              .all(),
+          ),
+        );
+        expect(rewrite._tag).toBe("Failure");
+      }),
+  );
+
+  effectTest("9. A Revit step with no session id is refused and never reaches the Fleet", () =>
+    Effect.gen(function* () {
+      const host = yield* bootHost("host-a");
+      const journal = Context.get(host.ctx, ActionJournal);
+      let sent = false;
+      host.beforeSend.set(
+        "duct.size",
+        Effect.sync(() => void (sent = true)),
+      );
+      expect(
+        yield* refusal(
+          as(
+            host,
+            human,
+          )(
+            journal.admit({
+              id: "nosession-1",
+              key: "duct.size",
+              target: { kind: "session", session: "" },
+              input: { n: 1 },
+            }),
+          ),
+        ),
+      ).toBe("target.no-session");
+      expect(sent).toBe(false);
+      expect(yield* as(host, human)(journal.read({ id: "nosession-1" }))).toEqual([]);
     }),
   );
 });

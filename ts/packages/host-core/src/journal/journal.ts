@@ -92,7 +92,10 @@ type StepState = "running" | "succeeded" | "failed" | "unknown" | "cancelled";
 interface Step {
   readonly id: string;
   readonly key: string;
-  readonly kind: "native" | "file";
+  /** Every step is an ADR 0050 `native` attempt, so the pe.db outcome triggers guard all of them. */
+  readonly kind: "native";
+  /** The `HostContributions.steps` kind that runs it (the CLI); absent: Revit, via the Fleet. */
+  readonly via?: string;
   readonly input: unknown;
   state: StepState;
   dispatchedAt?: string;
@@ -127,6 +130,7 @@ interface Draft {
 const asReceipt = (draft: Draft) => draft as unknown as ActionReceipt;
 
 const CANCELLED = 499;
+const encoder = new TextEncoder();
 const RETIRE_NS = "journal.retire";
 const blocked = {
   failed: "An earlier step did not succeed, so this step was never sent.",
@@ -134,7 +138,10 @@ const blocked = {
     "The host restarted before this step was sent; a recovered action only settles what was sent.",
   unproven:
     "Revit's answer carried no verified evidence; the step stays open until its op state is read.",
+  unrouted: "This step has no Revit session or runner on this host, so it was never sent.",
 };
+/** Who runs a step: a `HostContributions.steps` runner, or the Fleet on one Revit session. */
+type StepRoute = { readonly runner: StepContribution } | { readonly session: string };
 
 const storage = (error: DbError) =>
   new Refused({
@@ -145,12 +152,9 @@ const storage = (error: DbError) =>
 const notFound = (id: string) =>
   new Refused({ problem: "action.not-found", message: `No action ${id} you can see`, status: 404 });
 const iso = (ms: number) => new Date(ms).toISOString();
+/** The target's Revit session, or null: an empty id names no session. */
 const sessionOf = (target: ExecutionTarget) =>
-  target.kind === "session"
-    ? target.session
-    : target.kind === "document"
-      ? (target.session ?? null)
-      : null;
+  ((target.kind === "session" || target.kind === "document") && target.session) || null;
 const actOf = (target: ExecutionTarget): DocumentActTarget | null =>
   target.kind === "document" && "fence" in target ? { key: target.key, fence: target.fence } : null;
 const visible = (caller: Caller, owner: Caller) =>
@@ -322,8 +326,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const live = yield* FiberMap.make<string>();
     const commands = options.commands ?? {};
 
-    const contribution = (key: string): StepContribution | undefined =>
-      contributions.steps.find((step) => key === step.kind || key.startsWith(`${step.kind}.`));
+    const runners = new Map<string, StepContribution>(
+      contributions.steps.map((step) => [step.kind, step]),
+    );
     const announce = (ids: ReadonlyArray<string>) =>
       Effect.forEach(ids, (id) => PubSub.publish(changes, id), { discard: true });
 
@@ -336,10 +341,19 @@ export const makeJournal = (options: JournalOptions = {}) =>
             Effect.orElseSucceed(() => null),
           );
 
-    const signal = (step: Pick<Step, "id" | "kind" | "key">) =>
-      step.kind === "native"
-        ? fleet.cancel(step.id)
-        : (contribution(step.key)?.cancel(step.id) ?? Effect.void);
+    /**
+     * A contributed runner has no wire reply to keep, so its settled outcome itself becomes the
+     * evidence blob: the same `BlobStore` proof the evidence triggers demand of a Revit step.
+     */
+    const witness = (requestId: string, outcome: AttemptOutcome) =>
+      outcome.kind === "succeeded" || outcome.kind === "failed" || outcome.kind === "cancelled"
+        ? blobs
+            .put(encoder.encode(canonicalJson({ requestId, outcome })), true)
+            .pipe(Effect.orElseSucceed(() => null))
+        : Effect.succeed(null);
+
+    const signal = (step: Pick<Step, "id" | "via">) =>
+      step.via ? (runners.get(step.via)?.cancel(step.id) ?? Effect.void) : fleet.cancel(step.id);
 
     /** Settles one step from an outcome; returns whether the command has more steps to run. */
     function settle(
@@ -354,7 +368,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       const row = load(tx, id);
       const step = row?.draft.steps.find((s) => s.id === stepId);
       if (!row || !step || (step.state !== "running" && step.state !== "unknown")) return false;
-      const trusted = step.kind !== "native" || sha !== null;
+      const trusted = sha !== null;
       const unproven = { state: "unknown" as const, error: blocked.unproven, status: 503 };
       const next: Partial<Step> =
         outcome.kind === "succeeded"
@@ -448,11 +462,21 @@ export const makeJournal = (options: JournalOptions = {}) =>
         if (!row || row.draft.state !== "running") return null;
         const step = row.draft.steps.find((s) => s.state === "running" && !s.dispatchedAt);
         if (!step) return null;
+        const session = sessionOf(row.draft.target);
+        const runner = step.via ? runners.get(step.via) : undefined;
+        // A Revit step with no session is refused here, never sent to the Fleet with an empty id.
+        const route: StepRoute | null = runner
+          ? { runner }
+          : !step.via && session
+            ? { session }
+            : null;
         const refusal = row.draft.cancellationRequested
           ? "Cancelled before this step was sent."
-          : book.refusal(row.draft.caller, "continue")?.message;
-        if (refusal) {
-          blockPending(row.draft, refusal);
+          : route
+            ? book.refusal(row.draft.caller, "continue")?.message
+            : blocked.unrouted;
+        if (refusal || !route) {
+          blockPending(row.draft, refusal ?? blocked.unrouted);
           decide(row.draft);
           save(tx, row, at);
           return null;
@@ -460,25 +484,36 @@ export const makeJournal = (options: JournalOptions = {}) =>
         // ADR 0050: the dispatch stamp commits strictly before the first wire send.
         step.dispatchedAt = iso(at);
         save(tx, row, at);
-        return { step: { ...step }, intentSha: row.intentSha as Sha256, target: row.draft.target };
+        return {
+          step: { ...step },
+          intentSha: row.intentSha as Sha256,
+          target: row.draft.target,
+          route,
+        };
       });
 
     const send = (id: string, begun: NonNullable<Effect.Success<ReturnType<typeof begin>>>) =>
       Effect.gen(function* () {
-        const { step } = begun;
-        const extra = step.kind === "native" ? undefined : contribution(step.key);
-        const dispatch = extra
-          ? extra
-              .dispatch({ requestId: step.id, key: step.key, input: step.input })
-              .pipe(Effect.map((outcome) => ({ outcome, evidence: null })))
-          : fleet.dispatch({
-              requestId: step.id,
-              intentSha: begun.intentSha,
-              sessionId: sessionOf(begun.target) ?? "",
-              key: step.key,
-              body: step.input,
-              target: actOf(begun.target),
-            });
+        const { step, route } = begun;
+        const dispatch =
+          "runner" in route
+            ? route.runner
+                .dispatch({ requestId: step.id, key: step.key, input: step.input })
+                .pipe(
+                  Effect.flatMap((outcome) =>
+                    witness(step.id, outcome).pipe(
+                      Effect.map((evidence) => ({ outcome, evidence })),
+                    ),
+                  ),
+                )
+            : fleet.dispatch({
+                requestId: step.id,
+                intentSha: begun.intentSha,
+                sessionId: route.session,
+                key: step.key,
+                body: step.input,
+                target: actOf(begun.target),
+              });
         const fiber = yield* Effect.forkChild(dispatch);
         // Let the send register before re-reading the flag: a cancel that committed between the
         // stamp and the send is re-signalled here, so it can never fall into the gap.
@@ -495,7 +530,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           yield* announce([id]);
           if (!begun) return;
           const answer = yield* send(id, begun);
-          const sha = begun.step.kind === "native" ? yield* proven(answer.evidence) : null;
+          const sha = yield* proven(answer.evidence);
           const at = yield* Clock.currentTimeMillis;
           const more = yield* db.tx("journal.step-settle", (tx) =>
             settle(tx, id, begun.step.id, answer.outcome, sha, at, "live"),
@@ -512,8 +547,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
 
     const resolveTarget = (target: ExecutionTarget) =>
       Effect.gen(function* () {
-        if (target.kind === "session" || (target.kind === "document" && target.session))
-          return target;
+        if (sessionOf(target)) return target;
         if (target.kind !== "document")
           return yield* new Refused({
             problem: "target.no-session",
@@ -601,10 +635,14 @@ export const makeJournal = (options: JournalOptions = {}) =>
           const step = row?.draft.steps.find((s) => s.id === attempt.id);
           if (!row || !step) continue;
           const session = sessionOf(row.draft.target);
-          const extra = step.kind === "native" ? undefined : contribution(step.key);
+          const runner = step.via ? runners.get(step.via) : undefined;
           let answer: { readonly outcome: AttemptOutcome; readonly sha: Sha256 | null };
-          if (extra) answer = { outcome: yield* extra.opState(step.id), sha: null };
-          else {
+          if (step.via) {
+            if (!runner) continue;
+            // The contributed runner's one recovery read; the step is never re-dispatched.
+            const outcome = yield* runner.opState(step.id);
+            answer = { outcome, sha: yield* proven(yield* witness(step.id, outcome)) };
+          } else {
             if (!session || (sessionId !== undefined && session !== sessionId)) continue;
             // The one recovery read: ask Revit about the id; the body is never re-sent.
             const state = yield* fleet.opState(session, step.id);
@@ -642,6 +680,15 @@ export const makeJournal = (options: JournalOptions = {}) =>
             { key: admission.key, body: admission.input },
           ];
           const native = planned.some((step) => (step.kind ?? "native") === "native");
+          const unrun = planned.find(
+            (step) => step.kind && step.kind !== "native" && !runners.has(step.kind),
+          );
+          if (unrun)
+            return yield* new Refused({
+              problem: "step.unavailable",
+              message: `This host has no runner for ${unrun.kind} steps`,
+              status: 422,
+            });
           const target = native ? yield* resolveTarget(admission.target) : admission.target;
           const declared = spec?.retirement
             ? yield* Effect.try({
@@ -678,8 +725,8 @@ export const makeJournal = (options: JournalOptions = {}) =>
             steps: planned.map((step) => ({
               id: crypto.randomUUID(),
               key: step.key,
-              // `op_attempt.kind` has no CLI kind; a contributed step is a non-native `file` row.
-              kind: (step.kind ?? "native") === "native" ? "native" : "file",
+              kind: "native" as const,
+              ...(step.kind && step.kind !== "native" && { via: step.kind }),
               input: step.body ?? null,
               state: "running",
             })),
@@ -739,7 +786,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                     kind: step.kind,
                     opKey: step.key,
                     incarnation: db.incarnation,
-                    openFence: step.kind === "native" && act ? JSON.stringify(act.fence) : null,
+                    openFence: !step.via && act ? JSON.stringify(act.fence) : null,
                     state: "pending" as const,
                     dispatchedMs: null,
                     evidenceSha: null,
