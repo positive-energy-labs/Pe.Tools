@@ -24,6 +24,8 @@ export interface FactClockService {
   readonly moved: (sinceSeq: number, deps: ReadonlyArray<FeedDep>) => Effect.Effect<boolean>;
   /** Commit a fact touching `dep` at an optional explicit `seq` (default: monotonic `++seq`). */
   readonly commit: (dep: FeedDep, seq?: number) => Effect.Effect<number>;
+  /** Synchronously commit a fact touching `dep` in the same step as a `host_fact` insert (P-074). */
+  readonly commitSync: (dep: FeedDep, seq?: number) => number;
 }
 
 export class FactClock extends Context.Service<FactClock, FactClockService>()("pe/FactClock") {
@@ -75,6 +77,13 @@ export function makeFactClock(
     }
   };
 
+  const commitSync = (dep: FeedDep, seq?: number): number => {
+    const next = seq !== undefined ? Math.max(currentSeq + 1, seq) : currentSeq + 1;
+    currentSeq = next;
+    recordDep(dep, next);
+    return next;
+  };
+
   return FactClock.of({
     last: Effect.sync(() => currentSeq),
     externalSeq: readExternalSeq ?? Effect.sync(() => currentSeq),
@@ -86,12 +95,7 @@ export function makeFactClock(
         }
         return false;
       }),
-    commit: (dep, seq) =>
-      Effect.sync(() => {
-        const next = seq !== undefined ? Math.max(currentSeq + 1, seq) : currentSeq + 1;
-        currentSeq = next;
-        recordDep(dep, next);
-        return next;
-      }),
+    commit: (dep, seq) => Effect.sync(() => commitSync(dep, seq)),
+    commitSync,
   });
 }

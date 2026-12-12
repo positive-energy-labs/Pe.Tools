@@ -173,11 +173,13 @@ export function mintPageDoor(
   door: string,
   catalogSession?: string,
   panePress?: PanePress,
+  initiator?: PanePress["initiator"],
 ) {
+  const effectiveInitiator = panePress?.initiator ?? initiator;
   const caller: Caller = {
     kind: "page",
     page,
-    ...(panePress && { initiator: panePress.initiator }),
+    ...(effectiveInitiator && { initiator: effectiveInitiator }),
   };
   const token = mintHostCredential("page-request");
   contexts.set(token, caller);

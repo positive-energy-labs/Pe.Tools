@@ -47,8 +47,10 @@ export function resourceDeps(request: z.output<typeof readingRequestSchema>): re
     case "thread-work":
     case "thread-pointers":
       return [feedDep.shell];
-    case "work":
-      return [feedDep.work(workKey(request))];
+    case "work": {
+      const { kind: _kind, admission: _admission, ...scope } = request;
+      return [feedDep.work(workKey(scope))];
+    }
     case "work-acks":
       return [feedDep.work(workKey(request.work))];
     // A saved capture moves its own store entry, published by the capture store's watch.

@@ -162,7 +162,7 @@ export class HostFacts {
   appendAll(events: readonly AuthoredEvent[]): Promise<void> {
     if (!events.length) return Promise.resolve();
     const written = this.appended.then(async () => {
-      const committed = await this.handle.write("host-fact.append", (tx) => {
+      const committed = this.handle.transaction("host-fact.append", (tx) => {
         const landed: Array<{ readonly dep: FeedDep; readonly seq: number }> = [];
         for (const event of events) {
           const inserted = tx
@@ -181,6 +181,7 @@ export class HostFacts {
         return landed;
       });
       if (committed.length > 0) this.onCommitted?.(committed);
+      await yieldEventLoop();
       this.publish();
     });
     this.appended = written.catch(() => {});

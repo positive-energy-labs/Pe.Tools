@@ -33,6 +33,7 @@ import {
   actionReceiptSchema,
   bindWork,
   documentKeySchema,
+  feedDep,
   hostEventSchema,
   persistedReceiptSchema,
   type Caller,
@@ -48,6 +49,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
+  FactClock,
   HeavyReadCache,
   RevitFleet,
   RevitTransport,
@@ -150,11 +152,17 @@ const makeFakeRevitTransport = (
           if (exchangeHandler) return exchangeHandler(sessionId, request);
           const body = request.body ? JSON.parse(request.body) : {};
           const opKey = body.key ?? body.operationKey;
+          const requestId = typeof body.requestId === "string" ? body.requestId : undefined;
+          const replyMeta = {
+            ...(requestId ? { requestId } : {}),
+            ...(opKey ? { key: opKey } : {}),
+          };
           if (opKey === "revit.catalog.loaded-families") {
             return {
               status: 200,
               body: encoder.encode(
                 JSON.stringify({
+                  ...replyMeta,
                   verdict: "ok",
                   result: {
                     families: [
@@ -170,11 +178,35 @@ const makeFakeRevitTransport = (
               ),
             };
           }
+          if (opKey === "revit.matrix.loaded-families") {
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: {
+                    source: {
+                      revitVersion: "2026",
+                      version: "1",
+                      copyPath: null,
+                      copyRefusal: null,
+                      families: [],
+                    },
+                    page: { totalCount: 0, returnedCount: 0, isTruncated: false },
+                    families: [],
+                    issues: [],
+                  },
+                }),
+              ),
+            };
+          }
           if (opKey === "families.read" || opKey === "revit.read.families") {
             return {
               status: 200,
               body: encoder.encode(
                 JSON.stringify({
+                  ...replyMeta,
                   verdict: "ok",
                   result: { families: [], parameters: [] },
                 }),
@@ -185,6 +217,7 @@ const makeFakeRevitTransport = (
             status: 200,
             body: encoder.encode(
               JSON.stringify({
+                ...replyMeta,
                 verdict: "ok",
                 result: { echoed: opKey ?? request.path },
                 touched: [{ kind: "element", id: "101" }],
@@ -307,6 +340,7 @@ async function bootCutoverHost(options: {
     serviceToken,
     dbPath,
     serviceContext,
+    readRuntime,
     config: hostOwnership,
     close: async () => {
       server.closeAllConnections();
@@ -870,7 +904,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           headers: cliHeaders,
           body: JSON.stringify({
             expectedRevision: fam0.revision,
-            press: null,
+            press: "press-drive4-1",
             patches: [
               {
                 path: ["scope", "edit"],
@@ -887,17 +921,23 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         },
       );
       expect(stageScope.status).toBe(200);
-      const staged = (await stageScope.json()) as { revision: number };
+      const staged = (await stageScope.json()) as {
+        ok?: boolean;
+        revision: number;
+        error?: string;
+      };
+      expect(staged.ok, `stageScope=${JSON.stringify(staged)}`).toBe(true);
 
       const ffWorkKey = bindWork("families", DOC_KEY);
-      const ffReadRes = await fetch(`${booted.baseUrl}/actions`, {
+      const ffActionId = "00000000-0000-4000-8000-000000000401";
+      const ffReadRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
         method: "POST",
         headers: {
           ...cliHeaders,
           [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(DOC_KEY),
         },
         body: JSON.stringify({
-          id: "00000000-0000-4000-8000-000000000401",
+          id: ffActionId,
           key: "families.read",
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: {
@@ -906,9 +946,40 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           },
         }),
       });
-      // `families.read` ran `ctx.selectWork` (`work.view`) + `ctx.work.publish` through the live runtime!
-      const ffBody = (await ffReadRes.json()) as { state?: string; error?: string };
-      expect(ffBody.error ?? "").not.toContain("Work storage is unavailable");
+      const ffBodyRaw = await ffReadRes.text();
+      expect([200, 202], `families.read status=${ffReadRes.status} body=${ffBodyRaw}`).toContain(
+        ffReadRes.status,
+      );
+      let ffReceipt = JSON.parse(ffBodyRaw) as { id?: string; state?: string; error?: string };
+      // Wait for completion via `GET /actions?id=<id>&wait=5000` so `ctx.work.publish` MUST land (P-075, kills W1).
+      if (ffReceipt.state === "running") {
+        const waitRes = await fetch(
+          `${booted.baseUrl}/actions?id=${encodeURIComponent(ffActionId)}&wait=5000`,
+          { headers: cliHeaders },
+        );
+        expect(waitRes.status).toBe(200);
+        const rows = (await waitRes.json()) as Array<{
+          id?: string;
+          state?: string;
+          error?: string;
+        }>;
+        ffReceipt = rows[0] ?? ffReceipt;
+      }
+      expect(ffReceipt.error).toBeUndefined();
+      expect(ffReceipt.state).toBe("succeeded");
+
+      // Verify the published Work document (`takenAt`) persisted and is readable at a higher revision!
+      const famAfterRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`,
+        { headers: cliHeaders },
+      );
+      expect(famAfterRes.status).toBe(200);
+      const famAfter = (await famAfterRes.json()) as {
+        revision: number;
+        doc?: { takenAt?: string | null };
+      };
+      expect(famAfter.revision).toBeGreaterThan(staged.revision);
+      expect(typeof famAfter.doc?.takenAt).toBe("string");
 
       // 4c. `pointers.point` (as Pea) -> `pointers.list` -> `pointers.dismiss` work end-to-end!
       const peaRun = { thread: "t-drive4", turn: "u-drive4" } as const;
@@ -1112,6 +1183,355 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(sha256Hex("ok")).toMatch(/^[0-9a-f]{64}$/);
     } finally {
       await booted.close();
+    }
+  });
+
+  test("Round 3 Witnesses (P-073, P-074 F1c/F2c, P-079): receipts identity isolation, synchronous FactClock retry on HostFacts & Work, and Pea Page initiator Stop enforcement", async () => {
+    const firmDir = makeIsolatedTempDir(join(tmpdir(), "pe-s2-firm-"));
+    const prevFirm = process.env.PE_TOOLS_SHARED_ROOT;
+    process.env.PE_TOOLS_SHARED_ROOT = firmDir;
+    const booted = await bootCutoverHost({
+      revit: true,
+      authenticateRequest: async (req) => {
+        const mode = req.headers["x-test-auth"];
+        if (mode === "client") {
+          return { kind: "authenticated", role: "client", sessionKind: "tailnet" };
+        }
+        return { kind: "authenticated", role: "owner", sessionKind: "desktop" };
+      },
+    });
+    const cliToken = mintContext({ kind: "human", via: "cli" });
+    const cliTokenValue = reveal(cliToken);
+    const peaRun = { thread: "t-p079", turn: "u-p079" } as const;
+    const runs = Context.get(booted.serviceContext, RunRegistry);
+    await settle(runs.open(peaRun, [], false));
+    let peaToken: ReturnType<typeof mintContext> | undefined;
+    let noRunPeaToken: ReturnType<typeof mintContext> | undefined;
+    try {
+      const cliHeaders = {
+        "content-type": "application/json",
+        [HOST_CONTEXT_HEADER]: cliTokenValue,
+        [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+      };
+      const tailnetClientHeaders = {
+        "content-type": "application/json",
+        "x-test-auth": "client",
+        "x-forwarded-for": "100.64.0.22",
+        [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+      };
+
+      // --- P-073: `host.resource { kind: "receipts" }` enforces caller RequestIdentity (no local default!) ---
+      const ownerActionId = "00000000-0000-4000-8000-000000000731";
+      const ownerActRes = await fetch(`${booted.baseUrl}/actions?wait=1`, {
+        method: "POST",
+        headers: cliHeaders,
+        body: JSON.stringify({
+          id: ownerActionId,
+          key: "settings.tiers.write",
+          target: { kind: "host" },
+          input: {
+            owner: "toolbar",
+            tier: "user",
+            path: ["ribbon"],
+            value: "page:@pages/p073-owner",
+            expectedSha256: null,
+          },
+        }),
+      });
+      expect([200, 202]).toContain(ownerActRes.status);
+
+      const ownerReceiptsRes = await fetch(`${booted.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: cliHeaders,
+        body: JSON.stringify({ read: "host.resource", args: { kind: "receipts" } }),
+      });
+      expect(ownerReceiptsRes.status).toBe(200);
+      const ownerReceipts = (await ownerReceiptsRes.json()) as {
+        value: Array<{ id: string }>;
+      };
+      expect(ownerReceipts.value.some((r) => r.id === ownerActionId)).toBe(true);
+
+      const clientReceiptsRes = await fetch(`${booted.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: tailnetClientHeaders,
+        body: JSON.stringify({ read: "host.resource", args: { kind: "receipts" } }),
+      });
+      expect(clientReceiptsRes.status).toBe(200);
+      const clientReceipts = (await clientReceiptsRes.json()) as {
+        value: Array<{ id: string }>;
+      };
+      expect(clientReceipts.value).toEqual([]);
+
+      // Wait for initial Machine census frame to publish before testing `settings.machine` read!
+      for (let i = 0; i < 60; i++) {
+        const probe = await fetch(`${booted.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          headers: cliHeaders,
+          body: JSON.stringify({ read: "settings.machine", args: {} }),
+        });
+        if (probe.status === 200) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+
+      // --- P-074 (F1c): Holding a real `settings.machine` read while `HostFacts.append` fires a
+      // settings save mid-flight MUST trigger FactClock drift retry and return the updated setting! ---
+      const baseObserve = booted.readRuntime.observe!;
+      let machineAttempts = 0;
+      let machinePausedResolve!: () => void;
+      const machinePaused = new Promise<void>((resolve) => {
+        machinePausedResolve = resolve;
+      });
+      let machineReleaseResolve!: () => void;
+      const machineRelease = new Promise<void>((resolve) => {
+        machineReleaseResolve = resolve;
+      });
+      let workAttempts = 0;
+      let workPausedResolve!: () => void;
+      const workPaused = new Promise<void>((resolve) => {
+        workPausedResolve = resolve;
+      });
+      let workReleaseResolve!: () => void;
+      const workRelease = new Promise<void>((resolve) => {
+        workReleaseResolve = resolve;
+      });
+      let gateMode: "none" | "machine" | "work" = "machine";
+
+      booted.readRuntime.observe = (req, publish, after, id) => {
+        if (gateMode === "machine" && req.kind === "machine") {
+          machineAttempts += 1;
+          if (machineAttempts === 1) {
+            return baseObserve(
+              req,
+              (update) => {
+                machinePausedResolve();
+                void machineRelease.then(() => publish(update));
+              },
+              after,
+              id,
+            );
+          }
+        }
+        if (gateMode === "work" && req.kind === "work") {
+          workAttempts += 1;
+          if (workAttempts === 1) {
+            return baseObserve(
+              req,
+              (update) => {
+                workPausedResolve();
+                void workRelease.then(() => publish(update));
+              },
+              after,
+              id,
+            );
+          }
+        }
+        return baseObserve(req, publish, after, id);
+      };
+
+      const factClock = Context.get(booted.serviceContext, FactClock);
+      const clockBeforeF1c = await settle(factClock.last);
+      const heldSettingsPromise = fetch(`${booted.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: cliHeaders,
+        body: JSON.stringify({ read: "settings.machine", args: {} }),
+        signal: AbortSignal.timeout(5000),
+      });
+      await Promise.race([
+        machinePaused,
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: machinePaused")), 4000)),
+      ]);
+
+      // Commit a real `ducts` firm settings write mid-flight (`onSettingWritten` -> `HostFacts.append` -> `commitSync`),
+      // and wait for completion so `HostFacts.append` has committed `file:firm/Settings` before release!
+      const f1cActionId = "00000000-0000-4000-8000-000000000741";
+      const f1cWriteRes = await fetch(`${booted.baseUrl}/actions`, {
+        method: "POST",
+        headers: cliHeaders,
+        body: JSON.stringify({
+          id: f1cActionId,
+          key: "settings.tiers.write",
+          target: { kind: "host" },
+          input: {
+            owner: "ducts",
+            tier: "firm",
+            path: ["designFriction"],
+            value: 0.12,
+            expectedSha256: null,
+          },
+        }),
+      });
+      expect([200, 202]).toContain(f1cWriteRes.status);
+      const f1cSettledRes = await fetch(
+        `${booted.baseUrl}/actions?id=${encodeURIComponent(f1cActionId)}&wait=5000`,
+        { headers: cliHeaders },
+      );
+      expect(f1cSettledRes.status).toBe(200);
+      const [f1cSettled] = (await f1cSettledRes.json()) as Array<{
+        state?: string;
+        error?: string;
+      }>;
+      expect(f1cSettled?.state, `f1cSettled=${JSON.stringify(f1cSettled)}`).toBe("succeeded");
+      // Let `HostFacts.appendAll`'s promise chain run its synchronous transaction + `onCommitted`.
+      let f1cClockMoved = false;
+      for (let i = 0; i < 20; i++) {
+        f1cClockMoved = await settle(
+          factClock.moved(clockBeforeF1c, [feedDep.settings("firm", "ducts")]),
+        );
+        if (f1cClockMoved) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      // Kills F1c deterministically: ONLY `HostFacts.onCommitted` moves `file:firm/Settings` on FactClock!
+      expect(f1cClockMoved).toBe(true);
+      machineReleaseResolve();
+
+      const f1cReadRes = await heldSettingsPromise;
+      const f1cReadRaw = await f1cReadRes.text();
+      expect(f1cReadRes.status, `f1cRead=${f1cReadRaw}`).toBe(200);
+      const f1cRead = JSON.parse(f1cReadRaw) as {
+        value: {
+          settings: {
+            ducts: Array<{
+              tier: string;
+              value?: { designFriction?: number };
+              json?: { designFriction?: number };
+            }>;
+          };
+        };
+      };
+      expect(machineAttempts).toBe(2);
+      const f1cFirmTier = f1cRead.value.settings.ducts.find((t) => t.tier === "firm");
+      expect(f1cFirmTier?.value?.designFriction ?? f1cFirmTier?.json?.designFriction).toBe(0.12);
+
+      // --- P-074 (F2c): Holding a real Work read while `pe-db-work.ts` commits a Work change
+      // MUST trigger FactClock drift retry and return the updated Work revision! ---
+      const famInitRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`,
+        { headers: cliHeaders },
+      );
+      expect(famInitRes.status).toBe(200);
+      const famInit = (await famInitRes.json()) as { revision: number };
+
+      gateMode = "work";
+      const heldWorkPromise = fetch(`${booted.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: cliHeaders,
+        body: JSON.stringify({
+          read: "host.resource",
+          args: { kind: "work", binding: "document", route: "families", target: DOC_KEY },
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      await Promise.race([
+        workPaused,
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: workPaused")), 4000)),
+      ]);
+
+      // Commit a real Work write mid-flight (`pe-db-work.ts` `setState` -> `onWorkFact` -> `commitSync`).
+      const f2cApplyRes = await fetch(
+        `${booted.baseUrl}/pe/route-state/families/apply?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: cliHeaders,
+          body: JSON.stringify({
+            expectedRevision: famInit.revision,
+            press: "press-f2c-1",
+            patches: [
+              {
+                path: ["scope", "edit"],
+                value: {
+                  value: {
+                    categoryNames: ["Air Terminals"],
+                    placementScope: "AllLoaded",
+                    familyNames: [],
+                  },
+                },
+              },
+            ],
+          }),
+        },
+      );
+      expect(f2cApplyRes.status).toBe(200);
+      const f2cApplied = (await f2cApplyRes.json()) as { revision: number };
+      expect(f2cApplied.revision).toBeGreaterThan(famInit.revision);
+      workReleaseResolve();
+
+      const f2cReadRes = await heldWorkPromise;
+      expect(f2cReadRes.status).toBe(200);
+      const f2cRead = (await f2cReadRes.json()) as { value: { revision: number } };
+      expect(workAttempts).toBe(2);
+      expect(f2cRead.value.revision).toBe(f2cApplied.revision);
+      gateMode = "none";
+      booted.readRuntime.observe = baseObserve;
+
+      // --- P-079: Pea calling `/pages/<slug>/act` without a pane press carries `initiator` so
+      // `assertRunAdmission` refuses a stopped or no-run Pea! ---
+      const userHome = homes().find((h) => h.tier === "user")!.root;
+      const pagesDir = join(userHome, "Pages", "p079-page");
+      mkdirSync(pagesDir, { recursive: true });
+      writeFileSync(join(pagesDir, "index.html"), "<!doctype html><h1>p079</h1>");
+
+      // Stop Pea's run first!
+      await settle(runs.apply({ type: "stop-requested", ...peaRun }));
+      peaToken = mintContext({
+        kind: "pea",
+        context: "t3:t-p079:u-p079",
+        thread: peaRun.thread,
+        run: peaRun,
+        root: peaRun,
+      });
+      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/pages/p079-page/act`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(peaToken),
+          [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+        },
+        body: JSON.stringify({
+          key: "op:duct.size",
+          expectedDocument: { key: DOC_KEY, fence: DOC_FENCE },
+          input: { n: 1 },
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+      const stoppedText = await stoppedPeaPageAct.text();
+      expect(
+        [403, 409],
+        `stoppedPea status=${stoppedPeaPageAct.status} body=${stoppedText}`,
+      ).toContain(stoppedPeaPageAct.status);
+      expect(stoppedText.toLowerCase()).toMatch(/stop|run\.stopped/);
+
+      // A Pea caller with NO run calling `/pages/p079-page/act` is ALSO refused!
+      noRunPeaToken = mintContext({
+        kind: "pea",
+        context: "t3:t-p079:no-run",
+        thread: peaRun.thread,
+      });
+      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/pages/p079-page/act`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(noRunPeaToken),
+          [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+        },
+        body: JSON.stringify({
+          key: "op:duct.size",
+          expectedDocument: { key: DOC_KEY, fence: DOC_FENCE },
+          input: { n: 1 },
+        }),
+      });
+      const noRunText = await noRunPeaPageAct.text();
+      expect([403, 409], `noRunPea status=${noRunPeaPageAct.status} body=${noRunText}`).toContain(
+        noRunPeaPageAct.status,
+      );
+      expect(noRunText.toLowerCase()).toMatch(/run|turn/);
+    } finally {
+      retireContext(cliToken);
+      if (peaToken) retireContext(peaToken);
+      if (noRunPeaToken) retireContext(noRunPeaToken);
+      await booted.close();
+      if (prevFirm === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+      else process.env.PE_TOOLS_SHARED_ROOT = prevFirm;
+      rmSync(firmDir, { recursive: true, force: true });
     }
   });
 });

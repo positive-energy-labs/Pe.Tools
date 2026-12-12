@@ -850,7 +850,6 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
       const revitRead = yield* RevitRead;
       const factClock = yield* FactClock;
       const callbacks = yield* FiberSet.make();
-      const forkCallback = yield* FiberSet.runtime(callbacks)();
       const runCallback = yield* FiberSet.runtimePromise(callbacks)();
       const inProcHostCall: HostCall = (key, request, at) =>
         runCallback(
@@ -900,7 +899,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
         Date.now,
         (targetKey, seq) => {
           try {
-            forkCallback(factClock.commit(feedDep.work(targetKey), seq));
+            factClock.commitSync(feedDep.work(targetKey), seq);
           } catch {
             // Ignore unspellable route keys.
           }

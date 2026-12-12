@@ -3,7 +3,7 @@
  * SQLite (the desktop pe.db DDL and triggers) and the in-memory Revit wire (`journal-harness.ts`).
  */
 import { and, eq } from "drizzle-orm";
-import { Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
+import { Clock, Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import { documentKeySchema, type Caller, type WorkKey } from "@pe/host-contracts/agent";
@@ -13,6 +13,7 @@ import {
   hostCoreLayer,
   RequestIdentity,
   RevitFleet,
+  RevitTransport,
   writer,
   type AttemptOutcome,
   type StepContribution,
@@ -1098,7 +1099,20 @@ describe("journal + Stop on two in-process hosts", () => {
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "host-p069" });
-        const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(mem.layer)));
+        const exchangeCalls: Array<{ readonly sessionId: string; readonly path: string }> = [];
+        const baseCtx = yield* Layer.build(mem.layer);
+        const baseTransport = Context.get(baseCtx, RevitTransport);
+        const countedTransport = RevitTransport.of({
+          ...baseTransport,
+          exchange: (sessionId, request) =>
+            Effect.sync(() => {
+              exchangeCalls.push({ sessionId, path: request.path });
+            }).pipe(Effect.andThen(baseTransport.exchange(sessionId, request))),
+        });
+        const portsLayer = Layer.succeedContext(
+          Context.add(baseCtx, RevitTransport, countedTransport),
+        );
+        const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(portsLayer)));
         const journal = Context.get(ctx, ActionJournal);
         const history = Context.get(ctx, CheckpointHistory);
         const fleet = Context.get(ctx, RevitFleet);
@@ -1129,12 +1143,14 @@ describe("journal + Stop on two in-process hosts", () => {
         }
         expect((yield* fleet.roster).documents).toHaveLength(1);
 
-        // 12a. Future-dated resend timestamp refused 409 journal.future-send.
+        // 12a. Fresh future-dated resend timestamp refused 409 journal.future-send (P-076).
         const byHuman = yield* writer({
           requestId: "req-h",
           caller: human,
           readOnly: false,
         }).pipe(Effect.provide(ctx));
+        const nowMs = yield* Clock.currentTimeMillis;
+        const futureSentAt = new Date(nowMs + 600_000).toISOString();
         const futureRes = yield* Effect.flip(
           journal
             .admit(
@@ -1147,7 +1163,7 @@ describe("journal + Stop on two in-process hosts", () => {
               byHuman,
               {
                 resent: true,
-                sentAt: new Date(Date.now() + 600_000).toISOString(),
+                sentAt: futureSentAt,
               },
             )
             .pipe(Effect.provide(ctx)),
@@ -1168,6 +1184,50 @@ describe("journal + Stop on two in-process hosts", () => {
             ? yield* journal.wait("p069-write").pipe(Effect.provide(ctx))
             : succeeded;
         expect(settled.state).toBe("succeeded");
+
+        // 12b-2 (P-076): Resend of ALREADY-RECORDED action id with clock >5 min ahead returns
+        // its stored receipt (replayOf runs BEFORE checkResendTimestamp; NOT journal.future-send!).
+        const resentExisting = yield* journal
+          .admit(writeAdmission, byHuman, { resent: true, sentAt: futureSentAt })
+          .pipe(Effect.provide(ctx));
+        expect(resentExisting.id).toBe("p069-write");
+        expect(resentExisting.state).toBe("succeeded");
+
+        // 12b-3 (P-076): After a discard epoch, a fresh resend with firstSentAt before discard is
+        // refused 409 journal.discarded and NEVER executes!
+        const discardIso = new Date(nowMs + 10_000).toISOString();
+        yield* mem.controls.authority.setFence({ open: true, discardedAt: discardIso });
+        const dispatchesBeforeDiscardCheck = exchangeCalls.length;
+        const discardedResend = yield* Effect.flip(
+          journal
+            .admit(
+              {
+                id: "p076-pre-discard",
+                key: "duct.size",
+                target: { kind: "document" as const, key: validDoc, fence: docFence },
+                input: { n: 9 },
+              },
+              byHuman,
+              { resent: true, sentAt: new Date(nowMs + 5_000).toISOString() },
+            )
+            .pipe(Effect.provide(ctx)),
+        );
+        expect(discardedResend.problem).toBe("journal.discarded");
+        expect(discardedResend.status).toBe(409);
+        expect(exchangeCalls.length).toBe(dispatchesBeforeDiscardCheck);
+        expect(
+          yield* journal.read({ id: "p076-pre-discard" }).pipe(
+            Effect.provideService(RequestIdentity, {
+              requestId: "r-disc",
+              caller: human,
+              readOnly: true,
+            }),
+            Effect.provide(ctx),
+          ),
+        ).toEqual([]);
+        // Reset discard fence for subsequent checks.
+        yield* mem.controls.authority.setFence({ open: true, discardedAt: null });
+
         // Verify automatic off-path after-write History point recorded for validDoc!
         let points = yield* history.list(validDoc);
         for (let i = 0; i < 40 && !points.some((p) => p.reason.kind === "write"); i++) {
@@ -1190,39 +1250,47 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(foreignReplay.problem).toBe("context.foreign-caller");
         expect(foreignReplay.status).toBe(403);
 
-        // 12d. Legacy pre-cutover `file`/`publication` step without `via` is NOT queried as a Revit step during reconcile!
+        // 12d (P-078): Legacy pre-cutover `file`/`publication` step without `via` seeded WITH both
+        // command row (`state: "running"`, holding a claim) AND `op_attempt` row (`kind: "file"`,
+        // `state: "dispatched"`): reconcile makes ZERO Revit transport calls, settles the action
+        // honestly as `unknown` + stranded (NOT still `running`), AND releases its claims!
         const legacyStepId = "legacy-file-step-1";
+        const legacyClaim = { kind: "reconciliation" as const, id: "legacy-claim-p078" };
         yield* db.tx("seed-legacy-file-step", (tx) => {
+          const now = Date.now();
           const draft = {
             id: "legacy-file-act",
             key: "settings.write",
-            state: "unknown",
+            state: "running",
             caller: human,
             target: { kind: "host" },
             input: {},
-            admittedAt: new Date().toISOString(),
+            startedAt: new Date(now).toISOString(),
+            basis: null,
+            prepared: { state: "unprepared" },
+            recovery: [],
+            retirements: "none",
+            effects: [],
+            consumes: [],
+            claims: [legacyClaim],
             steps: [
               {
                 id: legacyStepId,
                 key: "settings.write",
                 kind: "file",
                 input: {},
-                state: "unknown",
-                dispatchedAt: new Date().toISOString(),
+                state: "running",
+                dispatchedAt: new Date(now).toISOString(),
               },
             ],
-            claims: [],
-            consumes: [],
-            footprint: [],
           };
-          const now = Date.now();
           tx.insert(peDbSchema.command)
             .values({
               id: "legacy-file-act",
               receiptId: "legacy-file-act",
               revision: 1,
               key: "settings.write",
-              state: "unknown",
+              state: "running",
               intentSha: "0".repeat(64),
               runRef: null,
               dispatchedMs: now,
@@ -1232,9 +1300,26 @@ describe("journal + Stop on two in-process hosts", () => {
               updatedMs: now,
             })
             .run();
+          tx.insert(peDbSchema.opAttempt)
+            .values({
+              commandId: "legacy-file-act",
+              id: legacyStepId,
+              ord: 0,
+              kind: "file",
+              opKey: "settings.write",
+              incarnation: "legacy-incarnation",
+              openFence: null,
+              state: "dispatched",
+              dispatchedMs: now,
+              evidenceSha: null,
+            })
+            .run();
         });
+        const revitCallsBeforeReconcile = exchangeCalls.length;
         yield* journal.reconcile().pipe(Effect.provide(ctx));
-        // Still unknown (not falsely settled as a Revit refusal/404).
+        // (a) ZERO Revit transport calls during reconcile of the legacy file step!
+        expect(exchangeCalls.length).toBe(revitCallsBeforeReconcile);
+        // (b) Action & op_attempt settled `unknown` (NOT still `running`/`dispatched`)!
         const [legacyAfter] = yield* journal.read({ id: "legacy-file-act" }).pipe(
           Effect.provideService(RequestIdentity, {
             requestId: "r-leg",
@@ -1245,6 +1330,40 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         expect(legacyAfter?.state).toBe("unknown");
         expect(legacyAfter?.steps[0]?.state).toBe("unknown");
+        const attemptAfter = yield* db.read((tx) =>
+          tx
+            .select({ state: peDbSchema.opAttempt.state })
+            .from(peDbSchema.opAttempt)
+            .where(
+              and(
+                eq(peDbSchema.opAttempt.commandId, "legacy-file-act"),
+                eq(peDbSchema.opAttempt.id, legacyStepId),
+              ),
+            )
+            .get(),
+        );
+        expect(attemptAfter?.state).toBe("unknown");
+        // (c) Claims are released: a subsequent action on the same claim is admitted and succeeds!
+        const successor = yield* journal
+          .execute(
+            {
+              key: "p078.successor",
+              bind: () =>
+                Effect.succeed({
+                  prepared: {},
+                  claims: [legacyClaim],
+                  consumes: [],
+                  footprint: [],
+                  target: { kind: "host" as const },
+                }),
+              run: () => Effect.succeed({ result: { released: true } }),
+            },
+            { n: 1 },
+            byHuman,
+            { id: "p078-after-legacy", wait: true },
+          )
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer));
+        expect(successor.state).toBe("succeeded");
         expect(docFence.openId).toBe("open-1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
       }),

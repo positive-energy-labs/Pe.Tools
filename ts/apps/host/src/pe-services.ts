@@ -132,10 +132,10 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   // The core journal commits `host_fact` rows; this tail is how they reach the Register (P-049),
-  // and every `HostFacts.append` advances `FactClock` with its exact committed seq (P-066).
+  // and every `HostFacts.append` advances `FactClock` synchronously with its exact committed seq (P-066, P-074).
   const facts = yield* openHostFacts((entries) => {
     for (const { dep, seq } of entries) {
-      forkCallback(core.factClock.commit(dep, seq));
+      core.factClock.commitSync(dep, seq);
     }
   });
   // Fleet changes, fanned out to the route callbacks that follow the open documents.
@@ -508,7 +508,7 @@ function* hostPeRoutes(
             Date.now,
             (targetKey, seq) => {
               try {
-                forkCallback(core.factClock.commit(feedDep.work(targetKey), seq));
+                core.factClock.commitSync(feedDep.work(targetKey), seq);
               } catch {
                 // Ignore unspellable route keys.
               }
@@ -594,12 +594,12 @@ function* hostPeRoutes(
       await content.settled();
       return content.member(key, hash);
     },
-    observeHostResource: (request, publish, after) =>
+    observeHostResource: (request, publish, after, identity) =>
       (request.kind === "thread-pointers"
         ? pointers.observe(request.thread, (value) =>
             publish(resourceSnapshot(readingKey(request), value)),
           )
-        : undefined) ?? hostObserve(request, publish, after),
+        : undefined) ?? hostObserve(request, publish, after, identity),
     markReadings: markReadings(marks, (ref, key, at) =>
       ref
         ? runPods({}, Effect.provide(marks.readFrame(ref, key, at), runtime))

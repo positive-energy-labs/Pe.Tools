@@ -80,6 +80,7 @@ export type ResourceObserver = (
   request: ReadingRequest,
   publish: (update: ResourceUpdate) => void,
   after?: number,
+  identity?: RequestIdentityValue,
 ) => () => void;
 
 export const resourceSnapshot = (
@@ -98,10 +99,11 @@ export function observeResources(
   workspace: RouteWorkspace,
   fallback: ResourceObserver,
 ): ResourceObserver {
-  return (request, publish, after) => {
+  return (request, publish, after, identity) => {
     const key = readingKey(request);
     if (request.kind === "work") {
-      return workspace.observe(request, request.route, (update) => {
+      const { kind: _kind, admission: _admission, ...scope } = request;
+      return workspace.observe(scope, request.route, (update) => {
         if ("value" in update) {
           publish(resourceSnapshot(key, update.value));
         } else {
@@ -125,7 +127,7 @@ export function observeResources(
       readAcks();
       return workspace.subscribeUncaptured(readAcks);
     }
-    return fallback(request, publish, after);
+    return fallback(request, publish, after, identity);
   };
 }
 
@@ -175,7 +177,7 @@ export function markReadings(
   marks: HostDocumentMarks["Service"],
   readFrame: (ref: DocumentKey | null, key: string, at?: number) => Promise<MarkFrame | null>,
 ): (observe: ResourceObserver) => ResourceObserver {
-  return (observe) => (request, publish, after) => {
+  return (observe) => (request, publish, after, identity) => {
     let closed = false;
     let release = () => {};
     let unwatch = () => {};
@@ -250,7 +252,7 @@ export function markReadings(
       if (latest && bound) enqueue(latest, true);
     });
     try {
-      release = observe(request, (frame) => enqueue(frame, false), after);
+      release = observe(request, (frame) => enqueue(frame, false), after, identity);
     } catch (error) {
       fail(error);
     }
@@ -273,16 +275,9 @@ export function hostResourceObserver(ports: {
     publish: (update: ResourceUpdate) => void,
   ) => () => void;
   readonly runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
-  readonly getIdentity?: () => RequestIdentityValue;
 }): ResourceObserver {
-  const defaultIdentity = (): RequestIdentityValue =>
-    ports.getIdentity?.() ?? {
-      requestId: "host-resource",
-      caller: { kind: "human", via: "local" },
-      readOnly: true,
-    };
   const familiesStore = ports.cache ? makeFamiliesHeavyStore(ports.cache) : undefined;
-  return (request, publish) => {
+  return (request, publish, _after, identity) => {
     const key = readingKey(request);
     const emit = (value: unknown) => publish(resourceSnapshot(key, value));
     const fail = (error: unknown) =>
@@ -321,6 +316,10 @@ export function hostResourceObserver(ports: {
         return () => {};
       }
       case "receipts": {
+        if (!identity) {
+          fail(new Error("Request identity is required to read receipts"));
+          return () => {};
+        }
         const query = {
           ...(request.target ? { document: request.target } : {}),
           ...(request.id ? { id: request.id } : {}),
@@ -330,9 +329,7 @@ export function hostResourceObserver(ports: {
         };
         void ports
           .runRouteEffect(
-            ports.journal
-              .read(query)
-              .pipe(Effect.provideService(RequestIdentity, defaultIdentity())),
+            ports.journal.read(query).pipe(Effect.provideService(RequestIdentity, identity)),
           )
           .then((rows) => {
             let filtered = request.work
@@ -451,6 +448,10 @@ export function hostResourceObserver(ports: {
           fail(new Error("RevitRead is unavailable"));
           return () => {};
         }
+        if (!identity) {
+          fail(new Error("Request identity is required to read field options"));
+          return () => {};
+        }
         void ports
           .runRouteEffect(
             ports.revitRead
@@ -460,7 +461,7 @@ export function hostResourceObserver(ports: {
               })
               .pipe(
                 Effect.provide(FeedDepsNoopLayer),
-                Effect.provideService(RequestIdentity, defaultIdentity()),
+                Effect.provideService(RequestIdentity, identity),
               ),
           )
           .then((answer) => {
@@ -533,7 +534,7 @@ export interface DesktopReadRuntime {
   marks?: HostDocumentMarks["Service"];
   homeFiles?: HomeFiles["Service"];
   offer?: unknown;
-  readSettingTiers?: (owner: string, pointer?: string | null) => unknown;
+  readSettingTiers?: typeof readSettingTiers;
   openDocuments?: () => Promise<readonly DocumentRow[]>;
   localRead?: (key: string, args: unknown, identity: RequestIdentityValue) => Promise<unknown>;
   shellTimeline?: (args: unknown) => Promise<unknown>;
@@ -546,6 +547,7 @@ function takeResourceSnapshot(
   observe: ResourceObserver,
   request: ReadingRequest,
   timeoutMs = RESOURCE_TIMEOUT_MS,
+  identity?: RequestIdentityValue,
 ): Effect.Effect<unknown, Refused> {
   return Effect.callback<unknown, Refused>((resume) => {
     let settled = false;
@@ -569,21 +571,26 @@ function takeResourceSnapshot(
       );
     }, timeoutMs);
     try {
-      stop = observe(request, (update) => {
-        if (update.kind === "snapshot") {
-          finish(Effect.succeed(update.value));
-        } else {
-          finish(
-            Effect.fail(
-              new Refused({
-                problem: "read.resource",
-                status: 502,
-                message: update.error,
-              }),
-            ),
-          );
-        }
-      });
+      stop = observe(
+        request,
+        (update) => {
+          if (update.kind === "snapshot") {
+            finish(Effect.succeed(update.value));
+          } else {
+            finish(
+              Effect.fail(
+                new Refused({
+                  problem: "read.resource",
+                  status: 502,
+                  message: update.error,
+                }),
+              ),
+            );
+          }
+        },
+        undefined,
+        identity,
+      );
     } catch (error) {
       finish(
         Effect.fail(
@@ -676,7 +683,7 @@ export function makeDesktopReadDefinitions(
                   });
                 }
                 return runReadEffect(
-                  takeResourceSnapshot(runtime.observe, req, runtime.resourceTimeoutMs),
+                  takeResourceSnapshot(runtime.observe, req, runtime.resourceTimeoutMs, identity),
                 );
               }
 
@@ -817,7 +824,12 @@ export function makeDesktopReadDefinitions(
                   return resolveFirm(file, schema, seed);
                 },
                 tiers: async (owner, target) => {
-                  // Record all 3 tier deps through core HomeRead; serve desktop SettingTierRead[].
+                  // Record canonical tier deps (matching `HostFacts` settings invalidation) AND core HomeRead deps.
+                  await recordDeps([
+                    feedDep.settings("user", owner),
+                    feedDep.settings("firm", owner),
+                    feedDep.settings("project", owner),
+                  ]);
                   await runReadEffect(homeRead.tiers(owner, target).pipe(Effect.ignore));
                   let pointer: string | null | undefined;
                   if (target && runtime.fleet) {
@@ -825,7 +837,7 @@ export function makeDesktopReadDefinitions(
                     pointer =
                       roster.documents.find((d) => d.act.key === target)?.projectHome ?? null;
                   }
-                  return readSettingTiers(owner, pointer);
+                  return (runtime.readSettingTiers ?? readSettingTiers)(owner, pointer);
                 },
               },
               collect: async (keys, options) => {

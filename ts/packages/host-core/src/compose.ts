@@ -167,31 +167,53 @@ const factFeedLayer = Layer.effectDiscard(
     // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
     // ending is always followed by a roster without it, so the roster diff covers it.
     let opens = new Map<string, FleetDocument>();
+    let sessions = new Set<string>();
+    let lastComplete: boolean | undefined;
     let rosterInitialized = false;
+    const rowSignature = (doc: FleetDocument) =>
+      [openStamp(doc), doc.isActive, doc.title, doc.projectHome ?? ""].join("\0");
     const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
-      if (
-        event.type === "roster" &&
-        !rosterInitialized &&
-        event.roster.sessions.length === 0 &&
-        event.roster.documents.length === 0
-      ) {
+      if (event.type === "document-changed") {
+        const moved = new Set<FeedDep>([feedDep.inventory]);
+        spelled(() => feedDep.document(event.document.act.key)).forEach((dep) => moved.add(dep));
+        return [...moved];
+      }
+      if (event.type === "session-ended") {
+        if (!sessions.has(event.sessionId)) return [];
+        sessions.delete(event.sessionId);
+        return [feedDep.inventory];
+      }
+      const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
+      const next = new Map(event.roster.documents.map((row) => [slot(row), row]));
+      if (!rosterInitialized && nextSessions.size === 0 && next.size === 0) {
         rosterInitialized = true;
+        lastComplete = event.roster.complete;
         return [];
       }
-      const moved = new Set<FeedDep>([feedDep.inventory]);
+      const moved = new Set<FeedDep>();
       const touch = (document: FleetDocument) =>
         spelled(() => feedDep.document(document.act.key)).forEach((dep) => moved.add(dep));
-      if (event.type === "document-changed") touch(event.document);
-      if (event.type === "roster") {
-        rosterInitialized = true;
-        const next = new Map(event.roster.documents.map((row) => [slot(row), row]));
-        for (const [key, before] of opens) {
-          const now = next.get(key);
-          if (!now || openStamp(now) !== openStamp(before)) touch(before);
-        }
-        for (const [key, now] of next) if (!opens.has(key)) touch(now);
-        opens = next;
+      let metadataChanged = false;
+      for (const [key, before] of opens) {
+        const now = next.get(key);
+        if (!now || openStamp(now) !== openStamp(before)) touch(before);
+        else if (rowSignature(now) !== rowSignature(before)) metadataChanged = true;
       }
+      for (const [key, now] of next) {
+        const before = opens.get(key);
+        if (!before || openStamp(now) !== openStamp(before)) touch(now);
+      }
+      const sessionsChanged =
+        !rosterInitialized ||
+        lastComplete !== event.roster.complete ||
+        nextSessions.size !== sessions.size ||
+        [...nextSessions].some((id) => !sessions.has(id));
+      rosterInitialized = true;
+      lastComplete = event.roster.complete;
+      opens = next;
+      sessions = nextSessions;
+      if (moved.size === 0 && !sessionsChanged && !metadataChanged) return [];
+      moved.add(feedDep.inventory);
       return [...moved];
     };
 

@@ -916,14 +916,16 @@ export function createPagesHandler(
     identity?: RequestIdentityValue,
   ) {
     signal.throwIfAborted();
-    const minted = mintPageDoor(page, door, catalogSession, panePress);
+    const initiator =
+      panePress?.initiator ?? (identity?.caller.kind === "pea" ? identity.caller : undefined);
+    const minted = mintPageDoor(page, door, catalogSession, panePress, initiator);
     signal.addEventListener("abort", minted.retire, { once: true });
     const forwardIdentity: RequestIdentityValue = {
       requestId: identity?.requestId ?? randomUUID(),
       caller: {
         kind: "page",
         page,
-        ...(panePress && { initiator: panePress.initiator }),
+        ...(initiator && { initiator }),
       },
       readOnly: identity?.readOnly ?? true,
     };

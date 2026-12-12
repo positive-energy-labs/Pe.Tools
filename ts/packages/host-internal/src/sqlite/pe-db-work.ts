@@ -205,7 +205,7 @@ export function peDbRouteDocumentStore(
       // Work its current decoder rejects reads as absent and stays as stored until the next
       // save replaces it (the owner's 2026-12-01 ruling): a rejection deletes nothing.
       if (value == null && rejected) return;
-      const seq = await open().write("work.set", (tx) => {
+      const seq = open().transaction("work.set", (tx) => {
         if (value != null)
           writeSubject(tx, { kind: route, scopeKey: targetKey, value, now: now() });
         else tx.delete(subject).where(subjectKey(route, targetKey)).run();
@@ -221,6 +221,7 @@ export function peDbRouteDocumentStore(
           .get()?.seq;
       });
       if (seq !== undefined) onWorkFact?.(targetKey, seq);
+      await yieldEventLoop();
     },
     listState: async () => {
       const db = open().db;

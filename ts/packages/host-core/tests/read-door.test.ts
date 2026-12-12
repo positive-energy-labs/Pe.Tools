@@ -16,6 +16,7 @@ import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { effectTest } from "./effect-test.ts";
 import {
+  AuthorityDb,
   BlobStore,
   ContentStore,
   RequestIdentity,
@@ -48,7 +49,7 @@ import {
   ReadRegistry,
   type RegisteredRead,
 } from "../src/reads/index.ts";
-import { createInMemoryTestLayer } from "./in-memory-layer.ts";
+import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
 const HUMAN_LOCAL: Caller = { kind: "human", via: "local" };
 const PEA_CALLER: Caller = {
@@ -889,6 +890,90 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const answer = yield* Fiber.join(readFiber);
           expect(attempts).toBe(2);
           expect(answer.value).toEqual({ revision: 1, doc: { value: "fresh" } });
+        }).pipe(Effect.provide(fullLayer));
+      }),
+  );
+
+  effectTest(
+    "P-074 (S1): ReadDoor.value stamps answer.seq from host_fact feedSeq, not internal FactClock counter, so subsequent /feed facts invalidate it",
+    () =>
+      Effect.gen(function* () {
+        const settingsReadDef = defineRead({
+          key: "test.s1.settings",
+          input: z.object({}),
+          run: () =>
+            Effect.gen(function* () {
+              const deps = yield* FeedDeps;
+              yield* deps.record(feedDep.settings("user", "toolbar"));
+              return { ribbon: "v1" };
+            }),
+        });
+
+        const mem = createInMemoryTestLayer();
+        const fullLayer = hostCoreLayer({ reads: [settingsReadDef] }).pipe(
+          Layer.provideMerge(mem.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const door = yield* ReadDoor;
+          const clock = yield* FactClock;
+          const db = yield* AuthorityDb;
+
+          // Seed 1 host_fact row so feedSeq = 1, then advance internal FactClock counter past it
+          // without inserting host_fact rows (internal clock = 6, host_fact max seq = 1).
+          const seededSeq = yield* db.tx(
+            "s1-seed-fact",
+            (tx) =>
+              tx
+                .insert(peDbSchema.hostFact)
+                .values({
+                  kind: "reading",
+                  runRef: null,
+                  payloadJson: JSON.stringify({
+                    kind: "reading",
+                    key: "shell",
+                    dep: feedDep.shell,
+                  }),
+                  createdMs: Date.now(),
+                })
+                .returning({ seq: peDbSchema.hostFact.seq })
+                .get()!.seq,
+          );
+          expect(seededSeq).toBe(1);
+          for (let i = 0; i < 5; i++) {
+            clock.commitSync(feedDep.shell);
+          }
+          expect(yield* clock.last).toBeGreaterThan(seededSeq);
+          expect(yield* clock.externalSeq).toBe(seededSeq);
+
+          // Held read MUST return feedSeq (1), NOT internal clock seq (6)!
+          const held = yield* withCaller(
+            HUMAN_LOCAL,
+            "s1-read",
+            door.value({ read: "test.s1.settings", args: {} }),
+          );
+          expect(held.seq).toBe(seededSeq);
+
+          // Next real /feed fact lands at seq = 2: MUST satisfy fact.seq > held.seq!
+          const nextFactSeq = yield* db.tx(
+            "s1-next-fact",
+            (tx) =>
+              tx
+                .insert(peDbSchema.hostFact)
+                .values({
+                  kind: "reading",
+                  runRef: null,
+                  payloadJson: JSON.stringify({
+                    kind: "reading",
+                    key: "settings.machine",
+                    dep: feedDep.settings("user", "toolbar"),
+                  }),
+                  createdMs: Date.now(),
+                })
+                .returning({ seq: peDbSchema.hostFact.seq })
+                .get()!.seq,
+          );
+          expect(nextFactSeq).toBeGreaterThan(held.seq);
         }).pipe(Effect.provide(fullLayer));
       }),
   );

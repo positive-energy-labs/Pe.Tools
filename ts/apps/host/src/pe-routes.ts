@@ -87,7 +87,6 @@ import {
   requirePeMount,
 } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
-import { doorPermissionMiddleware } from "./door-permission.ts";
 import { refusalHeaders, workActorOf } from "./gateway-catalog.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { ThreadPointerPort } from "./thread-pointers.ts";
@@ -337,7 +336,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
   }
 
   const workReads = new Demand();
-  const resources = observeResources(work, (request, publish, after) => {
+  const resources = observeResources(work, (request, publish, after, identity) => {
     if (request.kind === "shell" && shell)
       return shell.subscribe((value) =>
         publish({ kind: "snapshot", key: readingKey(request), value }),
@@ -355,7 +354,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       });
     if (request.kind !== "thread-work")
-      return options.observeHostResource?.(request, publish, after) ?? (() => {});
+      return options.observeHostResource?.(request, publish, after, identity) ?? (() => {});
     const key = readingKey(request);
     return workReads.observe(
       key,
@@ -1211,9 +1210,8 @@ export const peCoreRoutes = (
   routes: ReturnType<typeof createPeRoutes>,
   invocation: PeInvocationFactory,
 ) =>
-  Layer.mergeAll(
-    HttpRouter.use((router) => addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) })),
-    doorPermissionMiddleware,
+  HttpRouter.use((router) =>
+    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }),
   ).pipe(Layer.provide(httpProblems));
 
 const invalidParamEncoding = () =>

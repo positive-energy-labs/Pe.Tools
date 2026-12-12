@@ -267,7 +267,7 @@ function attemptState(step: Step) {
         return step.dispatchedAt ? "unknown" : step.state === "failed" ? "refused" : "cancelled";
       return step.state;
     case "unknown":
-      return step.dispatchedAt ? "open" : "unknown";
+      return step.dispatchedAt && (step.kind === "native" || step.via) ? "open" : "unknown";
     default:
       return step.state;
   }
@@ -480,19 +480,28 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
       };
 }
 
-/** Validates resend first-send timestamps against clock skew (`journal.future-send`, P-069). */
+/** Validates resend first-send timestamps against clock skew (`journal.future-send`) and discard epoch (`journal.discarded`, P-076). */
 function checkResendTimestamp(
   id: string,
   options: { readonly resent?: boolean; readonly sentAt?: string } | undefined,
   at: number,
+  discardedAt: string | null,
 ): Refused | null {
   if (!options?.resent) return null;
-  if (options.sentAt !== undefined) {
-    const parsed = Date.parse(options.sentAt);
-    if (!Number.isNaN(parsed) && parsed > at + 5 * 60_000) {
+  const parsedSent = options.sentAt !== undefined ? Date.parse(options.sentAt) : Number.NaN;
+  if (!Number.isNaN(parsedSent) && parsedSent > at + 5 * 60_000) {
+    return new Refused({
+      problem: "journal.future-send",
+      message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. Nothing was run.`,
+      status: 409,
+    });
+  }
+  if (discardedAt !== null) {
+    const parsedDiscard = Date.parse(discardedAt);
+    if (Number.isNaN(parsedSent) || !(parsedSent > parsedDiscard)) {
       return new Refused({
-        problem: "journal.future-send",
-        message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. Nothing was run.`,
+        problem: "journal.discarded",
+        message: `The host cannot verify whether action '${id}' already ran. Check its result before submitting a new action.`,
         status: 409,
       });
     }
@@ -689,6 +698,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const book = makeRunBook();
     const changes = yield* PubSub.unbounded<string>();
     const live = yield* FiberMap.make<string>();
+    const MAX_RECORDED_HISTORY = 4096;
     const recordedHistory = new Set<string>();
     const commands = options.commands ?? {};
     /** Per-transaction committed fact collector; populated synchronously during `rawDb.tx` and flushed to `FactClock` only after commit (P-049). */
@@ -741,6 +751,10 @@ export const makeJournal = (options: JournalOptions = {}) =>
         if (draft.state !== "succeeded" || draft.target.kind !== "document" || !hasWriteStep(draft))
           return;
         recordedHistory.add(id);
+        if (recordedHistory.size > MAX_RECORDED_HISTORY) {
+          const oldest = recordedHistory.values().next().value;
+          if (oldest !== undefined) recordedHistory.delete(oldest);
+        }
         yield* Effect.forkIn(
           history
             .record(draft.target.key, { kind: "write", receipt: draft.id })
@@ -1429,7 +1443,19 @@ export const makeJournal = (options: JournalOptions = {}) =>
           .pipe(Effect.mapError(storage));
         if (prior?.kind === "refused") return yield* prior.refused;
         if (prior) return yield* answer(asReceipt(prior.draft));
-        const resendRefusal = checkResendTimestamp(id, options, yield* Clock.currentTimeMillis);
+        const fence = yield* db.fence.pipe(Effect.mapError(storage));
+        if (!fence.open)
+          return yield* new Refused({
+            problem: "journal.discarded",
+            message: fence.reason,
+            status: 409,
+          });
+        const resendRefusal = checkResendTimestamp(
+          id,
+          options,
+          yield* Clock.currentTimeMillis,
+          fence.discardedAt,
+        );
         if (resendRefusal) return yield* resendRefusal;
 
         const bound = yield* cmd
@@ -1440,13 +1466,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
           return yield* new Refused({
             problem: "action.held",
             message: `${bound.held.kind} is held for the person: ${bound.held.message}`,
-            status: 409,
-          });
-        const fence = yield* db.fence.pipe(Effect.mapError(storage));
-        if (!fence.open)
-          return yield* new Refused({
-            problem: "journal.discarded",
-            message: fence.reason,
             status: 409,
           });
 
@@ -1642,8 +1661,29 @@ export const makeJournal = (options: JournalOptions = {}) =>
             const outcome = yield* runner.opState(step.id);
             answer = { outcome, sha: yield* proven(yield* witness(step.id, outcome)) };
           } else {
-            // Legacy pre-cutover `file`/`publication` steps without `via` are never Revit steps (P-069).
-            if (step.kind !== "native") continue;
+            // Legacy pre-cutover `file`/`publication` steps without `via` are never Revit steps:
+            // settle honestly as `unknown` + stranded and release their claims (P-078).
+            if (step.kind !== "native") {
+              const settledAt = yield* Clock.currentTimeMillis;
+              yield* db.tx("journal.recover-legacy-step", (tx) => {
+                const current = load(tx, attempt.commandId);
+                const targetStep = current?.draft.steps.find((s) => s.id === attempt.id);
+                if (!current || !targetStep) return;
+                if (targetStep.state === "running" || targetStep.state === "unknown") {
+                  Object.assign(targetStep, {
+                    state: "unknown" as const,
+                    error: targetStep.error ?? blocked.stranded,
+                    status: targetStep.status ?? 503,
+                  });
+                }
+                blockPending(current.draft, blocked.restart);
+                decide(current.draft);
+                strand(tx, current.draft);
+                save(tx, current, settledAt, undefined, onFact);
+              });
+              yield* announce([attempt.commandId]);
+              continue;
+            }
             if (!session || (sessionId !== undefined && session !== sessionId)) continue;
             // The one recovery read: ask Revit about the id; the body is never re-sent.
             const state = yield* fleet.opState(session, step.id);
@@ -1694,12 +1734,16 @@ export const makeJournal = (options: JournalOptions = {}) =>
       ) =>
         Effect.gen(function* () {
           const { caller } = by;
-          const resendRefusal = checkResendTimestamp(
-            admission.id,
-            options,
-            yield* Clock.currentTimeMillis,
+          const intentSha = sha256Hex(
+            canonicalJson({ key: admission.key, target: admission.target, input: admission.input }),
           );
-          if (resendRefusal) return yield* resendRefusal;
+          // Replay first (P-076): an already-recorded id returns its stored receipt even if the
+          // sending device clock is >5 min ahead or the database was later discarded.
+          const prior = yield* db
+            .read((tx) => replayOf(tx, admission.id, intentSha, caller))
+            .pipe(Effect.mapError(storage));
+          if (prior?.kind === "refused") return yield* prior.refused;
+          if (prior) return asReceipt(prior.draft);
           const fence = yield* db.fence.pipe(Effect.mapError(storage));
           if (!fence.open)
             return yield* new Refused({
@@ -1707,6 +1751,13 @@ export const makeJournal = (options: JournalOptions = {}) =>
               message: fence.reason,
               status: 409,
             });
+          const resendRefusal = checkResendTimestamp(
+            admission.id,
+            options,
+            yield* Clock.currentTimeMillis,
+            fence.discardedAt,
+          );
+          if (resendRefusal) return yield* resendRefusal;
           const spec = commands[admission.key];
           const planned = spec?.steps?.(admission.input) ?? [
             { key: admission.key, body: admission.input },
@@ -1733,9 +1784,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
                   }),
               })
             : null;
-          const intentSha = sha256Hex(
-            canonicalJson({ key: admission.key, target: admission.target, input: admission.input }),
-          );
           const at = yield* Clock.currentTimeMillis;
           const agent = agentOf(caller);
           const runRef = agent?.run ? runKey(agent.run) : null;

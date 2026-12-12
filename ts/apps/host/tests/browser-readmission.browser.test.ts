@@ -165,12 +165,20 @@ effectTest(
   () =>
     Effect.gen(function* () {
       const isolatedDir = mkdtempSync(join(tmpdir(), "pe-browser-drive3-"));
+      const firmDir = join(isolatedDir, "firm");
       const webRoot = join(isolatedDir, "web");
       mkdtempSync(join(isolatedDir, "run-"));
+      const prevFirm = process.env.PE_TOOLS_SHARED_ROOT;
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => rmSync(isolatedDir, { recursive: true, force: true })),
+        Effect.sync(() => {
+          if (prevFirm === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+          else process.env.PE_TOOLS_SHARED_ROOT = prevFirm;
+          rmSync(isolatedDir, { recursive: true, force: true });
+        }),
       );
       const { mkdirSync } = yield* Effect.promise(() => import("node:fs"));
+      mkdirSync(firmDir, { recursive: true });
+      process.env.PE_TOOLS_SHARED_ROOT = firmDir;
       mkdirSync(webRoot, { recursive: true });
       writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>drive3</title>");
 
@@ -234,42 +242,82 @@ effectTest(
 
           const outcome = await page.evaluate(
             async (header: string, service: string) => {
-              const readShell = async () => {
+              const readSettings = async () => {
                 const res = await fetch("/pe/reads/value", {
                   method: "POST",
                   headers: { [header]: service, "content-type": "application/json" },
-                  body: JSON.stringify({ read: "host.resource", args: { kind: "shell" } }),
+                  body: JSON.stringify({ read: "settings.machine", args: {} }),
                 });
-                return { status: res.status, body: (await res.json()) as { seq: number } };
-              };
-              const held = await readShell();
-              const invalidated = new Promise<{ factSeq: number; eventKind: string }>(
-                (resolve, reject) => {
-                  const timer = setTimeout(() => {
-                    es.close();
-                    reject(new Error("Timed out waiting for /feed fact.seq > held.seq"));
-                  }, 8000);
-                  const es = new EventSource(
-                    `/feed?after=${held.body.seq}&service=${encodeURIComponent(service)}`,
-                  );
-                  es.addEventListener("fact", (ev) => {
-                    const parsed = JSON.parse((ev as MessageEvent).data) as {
-                      seq: number;
-                      event?: { kind?: string; state?: string; dep?: string };
+                return {
+                  status: res.status,
+                  body: (await res.json()) as {
+                    seq: number;
+                    deps: string[];
+                    value?: {
+                      settings?: {
+                        ducts?: Array<{
+                          tier: string;
+                          value?: { designFriction?: number };
+                          json?: { designFriction?: number };
+                        }>;
+                      };
                     };
-                    if (
-                      parsed.seq > held.body.seq &&
-                      ((parsed.event?.kind === "command" && parsed.event.state === "succeeded") ||
-                        parsed.event?.dep?.includes("toolbar.json"))
-                    ) {
-                      clearTimeout(timer);
-                      es.close();
-                      resolve({ factSeq: parsed.seq, eventKind: parsed.event?.kind ?? "unknown" });
-                    }
-                  });
-                },
-              );
-              const saveRes = await fetch("/actions?wait=1", {
+                  },
+                };
+              };
+              // Wait briefly for initial Machine census frame so `settings.machine` answers 200.
+              let held = await readSettings();
+              for (let i = 0; i < 60 && held.status !== 200; i++) {
+                await new Promise((r) => setTimeout(r, 50));
+                held = await readSettings();
+              }
+              if (held.status !== 200) {
+                throw new Error(
+                  `settings.machine did not become ready: status=${held.status} body=${JSON.stringify(held.body)}`,
+                );
+              }
+              const expectedDep = "file:firm/Settings";
+              const seenEvents: unknown[] = [];
+              const invalidated = new Promise<{
+                factSeq: number;
+                eventKind: string;
+                eventDep: string;
+              }>((resolve, reject) => {
+                const timer = setTimeout(() => {
+                  es.close();
+                  reject(
+                    new Error(
+                      `Timed out waiting for /feed settings reading fact (${expectedDep}) with seq > ${held.body.seq}; heldDeps=${JSON.stringify(held.body.deps)}; seen=${JSON.stringify(seenEvents)}`,
+                    ),
+                  );
+                }, 8000);
+                const es = new EventSource(
+                  `/feed?after=${held.body.seq}&service=${encodeURIComponent(service)}`,
+                );
+                es.addEventListener("fact", (ev) => {
+                  const parsed = JSON.parse((ev as MessageEvent).data) as {
+                    seq: number;
+                    event?: { kind?: string; dep?: string };
+                  };
+                  seenEvents.push(parsed);
+                  // Must be invalidated by the settings save READING fact itself (NOT the command fact)!
+                  if (
+                    parsed.seq > held.body.seq &&
+                    parsed.event?.kind === "reading" &&
+                    parsed.event.dep === expectedDep &&
+                    held.body.deps.includes(parsed.event.dep)
+                  ) {
+                    clearTimeout(timer);
+                    es.close();
+                    resolve({
+                      factSeq: parsed.seq,
+                      eventKind: parsed.event.kind,
+                      eventDep: parsed.event.dep,
+                    });
+                  }
+                });
+              });
+              const saveRes = await fetch("/actions", {
                 method: "POST",
                 headers: { [header]: service, "content-type": "application/json" },
                 body: JSON.stringify({
@@ -277,37 +325,29 @@ effectTest(
                   key: "settings.tiers.write",
                   target: { kind: "host" },
                   input: {
-                    owner: "toolbar",
-                    tier: "user",
-                    path: ["ribbon"],
-                    value: "page:@pages/chromium-drive3",
+                    owner: "ducts",
+                    tier: "firm",
+                    path: ["designFriction"],
+                    value: 0.14,
                     expectedSha256: null,
                   },
                 }),
               });
               const feedFact = await invalidated;
-              // Re-read after invalidation and read updated setting tier back!
-              const fresh = await readShell();
-              const settingRes = await fetch("/call", {
-                method: "POST",
-                headers: { [header]: service, "content-type": "application/json" },
-                body: JSON.stringify({ key: "settings.tiers.read", request: { owner: "toolbar" } }),
-              });
-              const settingBody = (await settingRes.json()) as {
-                tiers?: Array<{
-                  tier: string;
-                  json?: { ribbon?: string };
-                  value?: { ribbon?: string };
-                }>;
-              };
-              const userTier = settingBody.tiers?.find((t) => t.tier === "user");
+              // Re-read the held settings read after invalidation and read updated value from it directly!
+              const fresh = await readSettings();
+              const firmTier = fresh.body.value?.settings?.ducts?.find((t) => t.tier === "firm");
               return {
                 heldStatus: held.status,
                 heldSeq: held.body.seq,
+                heldHasSettingsDep: held.body.deps.includes(expectedDep),
                 saveStatus: saveRes.status,
                 factSeq: feedFact.factSeq,
+                factKind: feedFact.eventKind,
+                factDep: feedFact.eventDep,
                 freshSeq: fresh.body.seq,
-                ribbonValue: userTier?.value?.ribbon ?? userTier?.json?.ribbon ?? null,
+                designFriction:
+                  firmTier?.value?.designFriction ?? firmTier?.json?.designFriction ?? null,
               };
             },
             HOST_RUNTIME_SERVICE_HEADER,
@@ -315,10 +355,13 @@ effectTest(
           );
 
           expect(outcome.heldStatus).toBe(200);
+          expect(outcome.heldHasSettingsDep).toBe(true);
           expect([200, 202]).toContain(outcome.saveStatus);
+          expect(outcome.factKind).toBe("reading");
+          expect(outcome.factDep).toBe("file:firm/Settings");
           expect(outcome.factSeq).toBeGreaterThan(outcome.heldSeq);
           expect(outcome.freshSeq).toBeGreaterThan(outcome.heldSeq);
-          expect(outcome.ribbonValue).toBe("page:@pages/chromium-drive3");
+          expect(outcome.designFriction).toBe(0.14);
         } finally {
           await browser.close();
         }
