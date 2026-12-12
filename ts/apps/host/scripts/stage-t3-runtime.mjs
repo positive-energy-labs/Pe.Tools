@@ -16,7 +16,6 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
@@ -268,15 +267,8 @@ export async function preparePinnedT3Runtime() {
         "Pass --t3-dir with a p3 checkout built for this platform.",
     );
   }
-  const appData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
-  const output = join(
-    appData,
-    "Positive Energy",
-    "Pe.Tools",
-    "cache",
-    "t3-runtime",
-    sha256.toLowerCase(),
-  );
+  const { osUserProductRoot } = await import("@pe/host-contracts/service-identity");
+  const output = join(osUserProductRoot(), "cache", "t3-runtime", sha256.toLowerCase());
   if (existsSync(output)) validateRuntimeFiles(output);
   else await stageT3Runtime(output, { archive, sha256, keepExisting: true });
   return { directory: output, revision };
