@@ -10,14 +10,17 @@ internal sealed class TraySingleton : IDisposable {
     private readonly CancellationTokenSource _stop = new();
     public bool IsOwner { get; }
 
+    private static string Name(TrayLaunch launch) =>
+        "PeTools.Tray." + launch.ProfileKey + "." + launch.ParentPid + "." + launch.ParentStart.UtcTicks;
+
     public TraySingleton(TrayLaunch launch) {
-        _name = "PeTools.Tray." + launch.ProfileKey + "." + launch.ParentPid + "." + launch.ParentStart.UtcTicks;
+        _name = Name(launch);
         _mutex = new Mutex(false, "Local\\" + _name);
         try { IsOwner = _mutex.WaitOne(0); } catch (AbandonedMutexException) { IsOwner = true; }
     }
 
-    public async Task<bool> ShowAsync(string? route) {
-        using var client = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.Asynchronous);
+    public static async Task<bool> RequestShowAsync(TrayLaunch launch, string? route) {
+        using var client = new NamedPipeClientStream(".", Name(launch), PipeDirection.InOut, PipeOptions.Asynchronous);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         try {
             await client.ConnectAsync(timeout.Token);

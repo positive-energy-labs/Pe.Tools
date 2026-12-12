@@ -65,14 +65,9 @@ public class TrayLaunchTests {
         var launch = new TrayLaunch(Environment.ProcessId, DateTimeOffset.UtcNow, "fixture");
         var owner = new TraySingleton(launch);
         Assert.That(owner.IsOwner, Is.True);
-        // The client must run on another thread because Windows mutexes are reentrant.
         string? shown = null;
         var listening = Task.Run(() => owner.ListenAsync(route => shown = route));
-        var result = Task.Run(() => {
-            using var client = new TraySingleton(launch);
-            Assert.That(client.IsOwner, Is.False);
-            return client.ShowAsync("/pea?thread=one#turn3").GetAwaiter().GetResult();
-        }).GetAwaiter().GetResult();
+        var result = TraySingleton.RequestShowAsync(launch, "/pea?thread=one#turn3").GetAwaiter().GetResult();
         Assert.That(result, Is.True);
         Assert.That(shown, Is.EqualTo("/pea?thread=one#turn3"));
         owner.Dispose();

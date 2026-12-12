@@ -6,27 +6,23 @@ namespace Pe.Host.Tray;
 internal static class InstalledTray {
     internal static async Task<int> ActivateAsync(string root, bool open) {
         var installed = ReadRunningService(root);
-        if (open && installed is null) installed = await StartAndWaitAsync(root);
-        if (installed is not { } running) return 1;
-        var (launch, service) = running;
-        if (open) return await PwaLauncher.LaunchWindowAsync(service.Origin + "/");
-        // The running Node server owns the tray. Relay the show request to that exact incarnation.
-        using var singleton = new TraySingleton(launch);
-        return !singleton.IsOwner && await singleton.ShowAsync(null) ? 0 : 1;
-    }
-
-    private static async Task<(TrayLaunch, ServiceRecord)?> StartAndWaitAsync(string root) {
-        using var launcher = Process.Start(new ProcessStartInfo(Path.Combine(root, "bin", "host", "Pe.Host.exe")) {
-            UseShellExecute = false, CreateNoWindow = true,
-        }) ?? throw new IOException("Pe.Host.exe did not start.");
+        using var launcher = installed is null
+            ? Process.Start(new ProcessStartInfo(Path.Combine(root, "bin", "host", "Pe.Host.exe")) {
+                UseShellExecute = false, CreateNoWindow = true,
+            }) ?? throw new IOException("Pe.Host.exe did not start.")
+            : null;
         var waiting = Stopwatch.StartNew();
         while (waiting.Elapsed < TimeSpan.FromSeconds(60)) {
-            if (ReadRunningService(root) is { } running) return running;
-            // A second launcher exits successfully when another startup already owns Node.
-            if (launcher.HasExited && launcher.ExitCode != 0) return null;
+            if (installed is { } running) {
+                var (launch, service) = running;
+                if (open) return await PwaLauncher.LaunchWindowAsync(service.Origin + "/");
+                // The claim can appear before Node's tray begins accepting show requests.
+                if (await TraySingleton.RequestShowAsync(launch, null)) return 0;
+            } else if (launcher is { HasExited: true, ExitCode: not 0 }) return 1;
             await Task.Delay(100);
+            installed = ReadRunningService(root);
         }
-        return null;
+        return 1;
     }
 
     private static (TrayLaunch, ServiceRecord)? ReadRunningService(string root) {

@@ -12,6 +12,7 @@ import { z } from "zod";
 import {
   canonicalRouteInput,
   persistedReceiptSchema,
+  type ActionStep,
   type Receipt,
 } from "@pe/host-contracts/agent";
 import {
@@ -647,6 +648,52 @@ test("C5: uncorroborated terminal (executor, forged token, and recover path) abo
     expect(f.attemptRow("c5.recover")).toMatchObject({ state: "open", evidenceSha: null });
   } finally {
     await f.dispose();
+  }
+});
+
+test("D2: recovered adoption needs both SDK process witnesses to match the recorded incarnation", async () => {
+  const adopted = JSON.parse(replay("session-start"));
+  const process = adopted.result.session.process;
+  const step = {
+    id: uuid(42),
+    key: "instances.save.adopt",
+    kind: "native",
+    transport: "sdk",
+    process,
+    input: { argv: ["session", "start", "--pid", String(process.pid)] },
+    state: "unknown",
+    error: "Supervisor response lost",
+    status: 503,
+  } satisfies ActionStep;
+  const receipt = { requestId: step.id, key: "session.start", verdict: "ok" };
+  const response = { verdict: "ok", result: adopted.result, resolved: adopted.resolved };
+  for (const [recorded, resolved, sessionProcess, expected] of [
+    [undefined, response.resolved, process, "failed"],
+    [process, { ...response.resolved, pid: process.pid + 1 }, process, "failed"],
+    [process, response.resolved, { ...process, processStartUtc: "2026-10-15T00:00:00Z" }, "failed"],
+    [process, response.resolved, process, "succeeded"],
+  ] as const) {
+    const wire = replay("op-result", {
+      result: {
+        requestId: step.id,
+        state: "ok",
+        receipt,
+        response: {
+          ...response,
+          resolved,
+          result: {
+            ...response.result,
+            session: { ...response.result.session, process: sessionProcess },
+          },
+        },
+      },
+    });
+    const recovered = await withFakeSdkCli(
+      () => wire,
+      () => recoverSdkStep({ ...step, process: recorded }),
+    );
+    expect(recovered.step.state).toBe(expected);
+    expect(verifiedEvidenceSha(step.id, recovered.wireEvidence, "sdk")).toBe(sha256WireBytes(wire));
   }
 });
 

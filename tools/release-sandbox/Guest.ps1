@@ -16,6 +16,22 @@ $hookStarted=$false
 function Check($name,[bool]$passed,$detail) {@{name=$name;passed=$passed;detail=$detail;atUtc=[datetime]::UtcNow.ToString('o')} | ConvertTo-Json -Depth 20 -Compress | Add-Content "$run\checks.jsonl";if (!$passed){throw $name}}
 function NoRevit {Check 'No Revit' (@(Get-Process Revit -ErrorAction SilentlyContinue).Count -eq 0) ''}
 function Observe($name) {$deadline=[datetime]::UtcNow.AddSeconds(90);do {try {& "$inputRoot\Observe.ps1" -InstallRoot $root -Output "$run\$name.json";return (Get-Content "$run\$name.json" -Raw | ConvertFrom-Json)} catch {$lastError=$_.Exception.Message};Start-Sleep -Seconds 1} while([datetime]::UtcNow -lt $deadline);throw "Observer readiness timeout: $lastError"}
+function Show-InstalledTray($name) {
+    $programs = [Environment]::GetFolderPath('Programs')
+    $links = @(Get-ChildItem -LiteralPath $programs -Recurse -File -Filter 'Pe.Tools Tray.lnk')
+    Check 'One installed Start Menu Tray shortcut' ($links.Count -eq 1) @($links.FullName)
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($links[0].FullName)
+    $target = Join-Path $root 'bin\host\Pe.Host.exe'
+    Check 'Start Menu shortcut targets installed --show-tray' ($shortcut.TargetPath -eq $target -and $shortcut.Arguments -eq '--show-tray') @{path=$links[0].FullName;target=$shortcut.TargetPath;arguments=$shortcut.Arguments}
+    $process = Start-Process $shortcut.TargetPath -ArgumentList $shortcut.Arguments -PassThru -WindowStyle Hidden
+    $handle = $process.Handle
+    if (!$process.WaitForExit(65000)) { throw 'Installed --show-tray did not exit' }
+    Check 'Installed --show-tray exits successfully' ($process.ExitCode -eq 0) $process.ExitCode
+    $observed = Observe $name
+    Check 'Installed Tray shows its Pe.Tools window' (@($observed.windows | Where-Object { $_.Id -eq $observed.tray[0].Pid -and $_.MainWindowTitle -eq 'Pe.Tools' }).Count -eq 1) $observed.windows
+    return $observed
+}
 function Install($file,$arguments,$name) {
     $process=Start-Process $file -ArgumentList $arguments -PassThru -WindowStyle Hidden;$handle=$process.Handle
     if(!$process.WaitForExit(600000)){throw "$name timed out; no retry"}
@@ -90,6 +106,8 @@ try {
     Check 'Second open exits successfully' ($second.ExitCode -eq 0) $second.ExitCode
     $reused=Observe 'second-open'
     Check 'Second open reuses exact successor identity and tray' ($reused.pid -eq $after.pid -and $reused.processStartUtc -eq $after.processStartUtc -and $reused.instanceId -eq $after.instanceId -and (($reused.tray|ConvertTo-Json -Compress) -eq ($after.tray|ConvertTo-Json -Compress))) $reused
+    $shown=Show-InstalledTray 'show-tray'
+    Check 'Show Tray reuses exact successor identity and tray' ($shown.pid -eq $after.pid -and $shown.processStartUtc -eq $after.processStartUtc -and $shown.instanceId -eq $after.instanceId -and (($shown.tray|ConvertTo-Json -Compress) -eq ($after.tray|ConvertTo-Json -Compress))) $shown
     $quietStarted=[datetime]::UtcNow
     $quietDeadline=$quietStarted.AddSeconds(120)
     while([datetime]::UtcNow -lt $quietDeadline) {NoRevit;$quiet=Observe ('quiet-'+[datetime]::UtcNow.ToString('HHmmss'));Check 'Successor identity stable' ($quiet.pid -eq $after.pid -and $quiet.instanceId -eq $after.instanceId) $quiet.pid;Start-Sleep -Seconds 5}

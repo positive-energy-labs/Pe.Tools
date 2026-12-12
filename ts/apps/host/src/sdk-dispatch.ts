@@ -15,6 +15,7 @@ import { io, refused, StepFailure } from "@pe/host-internal/command-executor";
 import { markDispatched, recordDecodedTerminal, validateDispatch } from "./action-dispatch.ts";
 import type { ActionExecution, StepOptions } from "@pe/host-internal/action-execution";
 import { spawnPeRevit, type SpawnedPeRevitReply, type WireCapture } from "./native-wire.ts";
+import { checkFailure } from "./action-journal.ts";
 
 /** SDK supervisor requests and Revit requests share one UUID, but have different refusal evidence. */
 export const SDK_REQUEST_ID = "<request-id>";
@@ -47,6 +48,43 @@ const namedSession = z.object({
   id: z.string(),
   receipt: z.object({ receiptPath: z.string().min(1) }),
 });
+const processIdentity = z.object({
+  pid: nativeProcessSchema.shape.pid,
+  processStartUtc: nativeProcessSchema.shape.processStartUtc,
+});
+const sdkAdoption = z.object({
+  resolved: processIdentity.extend({ id: z.string() }),
+  result: z.object({
+    id: z.string(),
+    session: namedSession.extend({
+      case: z.literal("controlled-active"),
+      process: processIdentity,
+      receipt: namedSession.shape.receipt.extend({ payload: z.string() }),
+    }),
+  }),
+});
+
+/** Adoption may settle only for the durable original process and its controlled receipt. */
+export function checkSdkAdoption(
+  expected: z.infer<typeof processIdentity> | undefined,
+  response: unknown,
+) {
+  const answer = sdkAdoption.safeParse(response).data;
+  if (!expected || !answer) throw refused("SDK adoption did not attest the original process");
+  const { resolved, result } = answer;
+  const { id, process, receipt } = result.session;
+  if (
+    [resolved, process].some(
+      (row) => row.pid !== expected.pid || row.processStartUtc !== expected.processStartUtc,
+    ) ||
+    resolved.id !== id ||
+    result.id !== id ||
+    receipt.payload === "unrecognised" ||
+    receipt.receiptPath === "absent"
+  )
+    throw refused("SDK adoption did not return the original process and a controlled receipt");
+}
+
 const namedSessionResult = z.object({
   sessions: z
     .array(
@@ -374,6 +412,7 @@ export async function recoverSdkStep(step: ActionStep) {
     return { step, evidence: { recordedNativeOutcome: true } };
   const argv = (step.input as SdkStepInput).argv;
   const supervisor = argv[0] === "session";
+  const adoption = supervisor && step.key.endsWith(".adopt");
   const args = opResultArgv({ requestId: step.id });
   const { envelope: evidence, sealForStep, sealWithPair } = await spawnPeRevit<OpRead>(args);
   const result = evidence.result;
@@ -395,7 +434,7 @@ export async function recoverSdkStep(step: ActionStep) {
     evidence.diagnostics.some((d) => d.code === "op.process-dead")
   ) {
     const at = argv.indexOf("--id");
-    const named = supervisor && argv[1] === "start" && at > 0 ? argv[at + 1]! : null;
+    const named = supervisor && !adoption && argv[1] === "start" && at > 0 ? argv[at + 1]! : null;
     if (supervisor && !named) return { step, evidence };
     if (named) {
       const { session: row, capture: sessionListCapture } = await readNamedSdkSession(named);
@@ -457,16 +496,26 @@ export async function recoverSdkStep(step: ActionStep) {
       return { step, evidence };
     notDispatched = !answer.result?.legs?.length && NOT_DISPATCHED.has(answer.code ?? "");
     // Adoption needs resolved process evidence on resume; other supervisors return their payload.
-    response = step.key.endsWith(".adopt")
-      ? { result: answer.result, resolved: answer.resolved }
-      : answer.result;
+    response = adoption ? { result: answer.result, resolved: answer.resolved } : answer.result;
   }
-  if (result.state === "ok" && answered)
+  if (result.state === "ok" && answered) {
+    if (adoption) {
+      try {
+        checkSdkAdoption(step.process, response);
+      } catch (error) {
+        return {
+          step: { ...intent, ...checkFailure(error, response) },
+          evidence,
+          wireEvidence: singleWireEvidence(),
+        };
+      }
+    }
     return {
       step: { ...intent, state: "succeeded" as const, result: response ?? null },
       evidence,
       wireEvidence: singleWireEvidence(),
     };
+  }
   // A document refusal never ran; a supervisor refusal can follow completed effect legs.
   if (result.state === "refused" && (answered || unknownRequest))
     return {
