@@ -1,25 +1,29 @@
-import type { DocumentActTarget } from "@pe/host-contracts/agent";
-import { randomUUID } from "node:crypto";
-import { Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
+import { sameOpenFence, type DocumentActTarget } from "@pe/host-contracts/agent";
+import { RevitFleet, sha256Hex } from "@pe/host-core";
+import type { ReadingDemand } from "@pe/host-internal/native-read";
+import { InvalidRead, ReadBusy, ReadRetiring } from "@pe/host-internal/read-errors";
+import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import type {
+  CausalTerminalState,
   DoorFailure,
   NativeAnswer,
-  PreparedRead,
-  RequestIdentityData,
-  CausalTerminalState,
   NativeOutcome,
   NativeTerminalEvidence,
+  PreparedRead,
+  RequestIdentityData,
 } from "@pe/host-internal/request-contracts";
+import { Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
+import { randomUUID } from "node:crypto";
 import {
   canonicalJson,
   decodePreparedRead,
 } from "../../../packages/host-internal/src/read-admission.ts";
-import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { RevitBridge, type BridgeDocument } from "@pe/host-internal/bridge";
-import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
-import type { ReadingDemand } from "@pe/host-internal/native-read";
 
-import { InvalidRead, ReadBusy, ReadRetiring } from "@pe/host-internal/read-errors";
+/** Per-fiber callback recording the exact confirmed document opening a native read ran against. */
+export const NativeReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | null>(
+  "pe/NativeReadRecorder",
+  { defaultValue: () => null },
+);
 
 const NativeReadLimits = Context.Reference<{
   entries: number;
@@ -67,10 +71,10 @@ export class NativeReads extends Context.Service<
     readonly settle: (owner: RequestIdentityData) => Effect.Effect<CausalTerminalState>;
   }
 >()("NativeReads") {
-  static readonly layer = Layer.effect(
+  static readonly layer: Layer.Layer<NativeReads, never, RevitFleet> = Layer.effect(
     NativeReads,
     Effect.gen(function* () {
-      const bridge = yield* RevitBridge;
+      const fleet = yield* RevitFleet;
       const scope = yield* Effect.scope;
       const limits = yield* NativeReadLimits;
       if (Object.values(limits).some((value) => !Number.isSafeInteger(value) || value < 1))
@@ -93,6 +97,7 @@ export class NativeReads extends Context.Service<
       yield* Effect.addFinalizer(() => Effect.sync(() => flights.clear()));
       const busy = (message: string) =>
         new ReadBusy({ message, status: 429, problem: "read.capacity" });
+
       const join = Effect.fn("NativeReads.join")(function* <A>(
         read: PreparedRead<A>,
         session: string,
@@ -100,17 +105,14 @@ export class NativeReads extends Context.Service<
         owner?: RequestIdentityData,
         waitForRetirement = false,
         demand?: ReadingDemand,
-        label?: string,
+        _label?: string,
         namedSession?: string,
-      ) {
+      ): Effect.fn.Return<NativeAnswer<A>, DoorFailure> {
         const recorder = yield* NativeReadRecorder;
         const descriptor = read.descriptor;
         const lifetime = descriptor.openDocumentLifetime;
-        // The dispatcher checks the exact admitted opening at send time.
-        const selection: BridgeDocument =
-          "key" in lifetime
-            ? { kind: "key", key: lifetime.key, fence: lifetime.fence, session: namedSession }
-            : { kind: "none" };
+        const target: DocumentActTarget | null =
+          "key" in lifetime ? { key: lifetime.key, fence: lifetime.fence } : null;
         const identity = canonicalJson(
           Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey, namedSession ?? null]),
         );
@@ -156,88 +158,135 @@ export class NativeReads extends Context.Service<
               };
               flights.set(identity, created);
               flight = created;
+              const intentSha = sha256Hex(identity);
               start = Effect.gen(function* () {
-                const acquired = yield* Effect.exit(
-                  bridge.invokeHandle(
-                    descriptor.operationKey,
-                    JSON.parse(descriptor.normalizedInput),
-                    session,
-                    selection,
-                    created.requestId,
-                    {
-                      current() {
-                        for (const join of created.demands) if (join.current()) return true;
-                        // A rejected claim cannot be revived by a join that arrives during retirement.
-                        created.retiring = true;
-                        return false;
-                      },
-                    },
-                    label,
-                  ),
-                );
-                if (Exit.isFailure(acquired)) {
+                const hasDemand = () => {
+                  for (const joiner of created.demands) if (joiner.current()) return true;
+                  created.retiring = true;
+                  return false;
+                };
+                if (!hasDemand()) {
                   created.terminal = true;
                   created.outcome = "never-dispatched";
                   flights.delete(identity);
-                  yield* Deferred.succeed(created.settled, undefined);
                   yield* Deferred.succeed(created.ready, false);
-                  yield* Deferred.failCause(created.answer, acquired.cause);
+                  yield* Deferred.fail(
+                    created.answer,
+                    new InvalidRead({
+                      message: "Native read demand ended before dispatch",
+                      status: 499,
+                      problem: "read.aborted",
+                    }),
+                  );
+                  yield* Deferred.succeed(created.settled, undefined);
                   return;
                 }
-                const handle = acquired.value;
+
+                const startedAt = Date.now();
                 yield* Deferred.succeed(created.ready, true);
                 yield* Effect.logInfo(
                   `Native read queued op=${descriptor.operationKey} request=${created.requestId}`,
                 );
-                // Observe the answer separately: an unknown answer does NOT settle the native work.
-                yield* handle.answer.pipe(
-                  Effect.flatMap((answer) =>
-                    Effect.gen(function* () {
-                      if (
-                        canonicalJson(answer.actualTarget) !==
-                        canonicalJson({
-                          processIncarnation: descriptor.processIncarnation,
-                          openDocumentLifetime: descriptor.openDocumentLifetime,
-                        })
-                      )
+
+                const dispatched = yield* fleet.dispatch({
+                  requestId: created.requestId,
+                  intentSha,
+                  sessionId: session,
+                  key: descriptor.operationKey,
+                  body: JSON.parse(descriptor.normalizedInput),
+                  target,
+                });
+
+                const outcomeExit: Exit.Exit<
+                  NativeAnswer<unknown>,
+                  DoorFailure
+                > = yield* Effect.exit(
+                  Effect.gen(function* () {
+                    switch (dispatched.outcome.kind) {
+                      case "succeeded": {
+                        if (
+                          "key" in lifetime &&
+                          dispatched.ranOn &&
+                          (dispatched.ranOn.key !== lifetime.key ||
+                            !sameOpenFence(dispatched.ranOn.fence, lifetime.fence))
+                        ) {
+                          created.outcome = "committed";
+                          return yield* new InvalidRead({
+                            message: "Native read target changed after admission",
+                            status: 409,
+                            problem: "read.target",
+                          });
+                        }
+                        const json = yield* Schema.decodeUnknownEffect(Schema.Json)(
+                          dispatched.outcome.result,
+                        ).pipe(
+                          Effect.mapError(
+                            () =>
+                              new InvalidRead({
+                                message: "Native answer is not JSON",
+                                status: 502,
+                                problem: "read.response",
+                              }),
+                          ),
+                        );
+                        const byteSize = Buffer.byteLength(JSON.stringify(json));
+                        if (byteSize > limits.resultBytes)
+                          return yield* busy("Native read result exceeds its byte bound");
+                        created.ranOn = dispatched.ranOn;
+                        created.outcome = "committed";
+                        return {
+                          value: json,
+                          nativeRequestId: created.requestId,
+                          actualTarget: {
+                            processIncarnation: descriptor.processIncarnation,
+                            openDocumentLifetime:
+                              dispatched.ranOn ?? descriptor.openDocumentLifetime,
+                          },
+                          freshness: { freshnessGeneration: descriptor.freshnessGeneration },
+                          cost: { bytes: byteSize, elapsed: Date.now() - startedAt },
+                          outcome: "committed" as const,
+                        };
+                      }
+                      case "failed":
+                        created.outcome = "native-acknowledged";
                         return yield* new InvalidRead({
-                          message: "Native read target changed after admission",
-                          status: 409,
-                          problem: "read.target",
+                          message: dispatched.outcome.message,
+                          status: dispatched.outcome.status,
+                          problem: "native.failed",
                         });
-                      const json = yield* Schema.decodeUnknownEffect(Schema.Json)(
-                        answer.value,
-                      ).pipe(
-                        Effect.mapError(
-                          () =>
-                            new InvalidRead({
-                              message: "Native answer is not JSON",
-                              status: 502,
-                              problem: "read.response",
-                            }),
-                        ),
-                      );
-                      if (Buffer.byteLength(JSON.stringify(json)) > limits.resultBytes)
-                        return yield* busy("Native read result exceeds its byte bound");
-                      created.ranOn = answer.ranOn;
-                      const { ranOn: _, ...shared } = answer;
-                      return {
-                        ...shared,
-                        freshness: { freshnessGeneration: descriptor.freshnessGeneration },
-                      };
-                    }),
-                  ),
-                  Effect.exit,
-                  Effect.flatMap((exit) => Deferred.done(created.answer, exit)),
-                  Effect.forkIn(scope),
+                      case "refused":
+                        created.outcome = "never-dispatched";
+                        return yield* new InvalidRead({
+                          message: dispatched.outcome.message,
+                          status: 409,
+                          problem: "native.refused",
+                        });
+                      case "cancelled":
+                        created.outcome = dispatched.outcome.notDispatched
+                          ? "never-dispatched"
+                          : "native-acknowledged";
+                        return yield* new InvalidRead({
+                          message: "Native read was cancelled",
+                          status: 499,
+                          problem: "native.cancelled",
+                        });
+                      case "unknown":
+                        created.outcome = "unknown-until-reconciled";
+                        return yield* new InvalidRead({
+                          message: dispatched.outcome.message,
+                          status: 503,
+                          problem: "native.unknown",
+                        });
+                    }
+                  }),
                 );
-                const outcome = yield* handle.terminal;
-                created.outcome = outcome;
+
                 created.terminal = true;
                 flights.delete(identity);
+                yield* Deferred.done(created.answer, outcomeExit);
                 yield* Deferred.succeed(created.settled, undefined);
                 yield* Effect.logInfo(
-                  `Native read terminal op=${descriptor.operationKey} request=${created.requestId} outcome=${outcome}`,
+                  `Native read terminal op=${descriptor.operationKey} request=${created.requestId} outcome=${created.outcome ?? "unknown-until-reconciled"}`,
                 );
               });
             }
@@ -298,30 +347,14 @@ export class NativeReads extends Context.Service<
                   yield* Deferred.await(joined.ready).pipe(
                     Effect.flatMap((acquired) =>
                       acquired && !joined.terminal
-                        ? bridge
-                            .invoke(
-                              "op.cancel",
-                              { requestId: joined.requestId },
-                              null,
-                              session,
-                              { kind: "none" },
-                              undefined,
-                            )
-                            .pipe(
-                              Effect.tap(() =>
-                                Effect.logInfo(
-                                  `Native read cancel requested op=${descriptor.operationKey} request=${joined.requestId}`,
-                                ),
+                        ? fleet.cancel(joined.requestId).pipe(
+                            Effect.tap(() =>
+                              Effect.logInfo(
+                                `Native read cancel requested op=${descriptor.operationKey} request=${joined.requestId}`,
                               ),
-                              Effect.catch(() =>
-                                Effect.logWarning(
-                                  `Native read cancel unconfirmed op=${descriptor.operationKey} request=${joined.requestId}; retaining until terminal`,
-                                ),
-                              ),
-                              // The original terminal also retires a lost cancel acknowledgement.
-                              // Otherwise completed flights could leave unbounded cancel waiters.
-                              Effect.raceFirst(Deferred.await(joined.settled)),
-                            )
+                            ),
+                            Effect.raceFirst(Deferred.await(joined.settled)),
+                          )
                         : Effect.void,
                     ),
                     Effect.forkIn(scope),

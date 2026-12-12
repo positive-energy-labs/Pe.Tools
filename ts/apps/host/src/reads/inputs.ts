@@ -29,9 +29,10 @@ import {
 import type { HostFacts } from "../host-facts.ts";
 import { workTimelineInput } from "./work-timeline.ts";
 import type { HostMarks } from "../document-marks.ts";
-import { BridgeError } from "@pe/host-internal/bridge";
+import { Refused } from "@pe/host-core";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
-import type { LanePort } from "./door.ts";
+
+export type LanePort = InputPort & { readonly attempt?: () => void };
 
 export interface ReadSources {
   /** The Work of `route` for an open document: the asker names its own route. */
@@ -163,7 +164,7 @@ export function inputPort(options: {
             openedIn(attempt),
           );
         } catch (error) {
-          if (error instanceof BridgeError && error.outcome === "refused")
+          if (error instanceof Refused && error.problem === "native.refused")
             throw new RefusedPartition(error.message);
           throw error;
         }
