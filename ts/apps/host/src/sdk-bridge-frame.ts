@@ -3,18 +3,15 @@ import {
   observedSchema,
   touchedSchema,
 } from "@pe/host-contracts/agent";
-import {
-  BridgeWireCodes,
-  BridgeWireRoutes,
-  BridgeWireVerdictsAll,
-} from "@pe/host-contracts/pe-revit-contract";
+import { BridgeWireCodes, BridgeWireVerdictsAll } from "@pe/host-contracts/pe-revit-contract";
+import { SDK_OP_BODY_LIMIT, sdkOpPath } from "@pe/host-core/fleet";
 import { Schema } from "effect";
 import { z } from "zod";
 import type { BridgeNativeTerminalFields } from "./action-dispatch.ts";
 
+export { SDK_OP_BODY_LIMIT, sdkOpPath };
 export type SdkEndpoint = { readonly port: number; readonly token: string };
 export type SdkOpAvailability = "reached" | "not-sent" | "uncertain";
-export const SDK_OP_BODY_LIMIT = 16 * 1024 * 1024;
 
 export class SdkBridgeExchange extends Schema.TaggedError<SdkBridgeExchange>()(
   "SdkBridgeExchange",
@@ -37,9 +34,6 @@ const opFrame = z.object({
 const lateFrame = opFrame.extend({ settledUtc: z.iso.datetime() });
 export const sdkOpFrame = opFrame.extend({ late: z.unknown().optional() });
 export type SdkOpFrame = z.infer<typeof sdkOpFrame>;
-
-export const sdkOpPath = (requestId: string) =>
-  BridgeWireRoutes.OpPrefix + encodeURIComponent(requestId);
 
 /** Project a validated SDK receipt into the product journal's existing terminal facts. */
 export function decodeSdkTerminal(frame: SdkOpFrame): BridgeNativeTerminalFields | undefined {

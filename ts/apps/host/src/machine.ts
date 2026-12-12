@@ -176,8 +176,8 @@ export async function withinLifecycleCensus<T>(
     clearTimeout(timer);
   }
 }
-/** The machine tick: it recovers receipts and census drift without reading the update feed. */
-const POLL_PERIOD_MS = 5_000;
+/** Slow housekeeping heartbeat (live sessions push via SSE; callers pass `options.periodMs` in tests). */
+const HOUSEKEEPING_PERIOD_MS = 60_000;
 /** The update feed is GitHub's API at 60 unauthenticated calls an hour: read at boot and this often. */
 const UPDATE_PERIOD_MS = 30 * 60_000;
 /** Feed-failure backoff base: retry sooner than the 30 min cadence, never faster than 2 min. */
@@ -304,7 +304,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
   /** The last fold of the journal this Machine read; an unread actions leg folds nothing. */
   let acquisitions: readonly Acquisition[] = [];
-  const documents = new Map<string, { value: MachineSession["documents"]; leg: MachineLeg }>();
+  const documents = new Map<
+    string,
+    { value: MachineSession["documents"]; leg: MachineLeg; attachmentSig?: string }
+  >();
   const holdings = new Map<string, MachineSession["holdings"]>();
   let latest: Machine = {
     observedAtUtc: yield* nowIso,
@@ -593,6 +596,18 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
                     },
               );
             } else if (row.case === "observed-active" && bridgeAnswering(row)) {
+              const liveAttachment = attachments.find((a) => matches(a, process));
+              const sig =
+                liveAttachment?.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY &&
+                liveAttachment.documents
+                  ? canonicalRouteInput(
+                      liveAttachment.documents.map((d) => [d.openId, d.key, d.fence, d.isActive]),
+                    )
+                  : undefined;
+              // Avoid redundant periodic `pe-revit doc list` polling when the live SSE attachment unchanged.
+              if (sig !== undefined && previous.value !== null && previous.attachmentSig === sig) {
+                return;
+              }
               yield* deadline(sources.documents(process), `documents:${key}`).pipe(
                 Effect.flatMap((result) =>
                   nowIso.pipe(
@@ -600,6 +615,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
                       documents.set(key, {
                         value: result.documents.map((doc) => ({ ...doc, persistence: null })),
                         leg: { observedAtUtc, attemptedAtUtc, error: null },
+                        attachmentSig: sig,
                       }),
                     ),
                   ),
@@ -792,11 +808,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     Queue.offerUnsafe(kick, undefined);
   };
   yield* Effect.forkIn(Queue.take(kick).pipe(Effect.andThen(refresh), Effect.forever), scope);
-  // The poll: a tick per period, but only while somebody observes.
+  // Housekeeping heartbeat only (live bridge changes push immediately via `sources.subscribe`).
   yield* Effect.forkIn(
     Effect.sync(() => {
       if (listeners.size) notify();
-    }).pipe(Effect.repeat(Schedule.spaced(options.periodMs ?? POLL_PERIOD_MS))),
+    }).pipe(Effect.repeat(Schedule.spaced(options.periodMs ?? HOUSEKEEPING_PERIOD_MS))),
     scope,
   );
   yield* Effect.addFinalizer(() =>

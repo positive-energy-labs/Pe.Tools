@@ -9,7 +9,7 @@ import {
   type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
-import { type DocumentKey, type OpenFence } from "@pe/host-contracts/agent";
+import type { DocumentKey, OpenFence } from "@pe/host-contracts/agent";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
@@ -78,14 +78,9 @@ export function readBridge<A = unknown>(
     );
 }
 
-/** Backpressure cap for transient world notifications; current state remains query-owned. */
 const EVENT_STREAM_CAPACITY = 500;
 
 const bridgeService = Effect.gen(function* () {
-  // Queue facts go to this runtime's journal, which outlives the bridge (its Layer is built first, so
-  // released last). The one bridge composed without a journal is `liveNativeRecipe` (native-read-root.ts),
-  // which `builtin-inputs.ts` builds for recording before `host-program.ts` opens the journal; it only
-  // reads, so a queue fact there is refused.
   const journal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
   const dispatchLimits = yield* DispatchLimits;
   const dispatcher = yield* makeDispatcher({
@@ -121,7 +116,6 @@ const bridgeService = Effect.gen(function* () {
     PubSub.shutdown,
   );
   const listeners = new Set<(event: HostBridgeEvent) => void>();
-  // Subscriptions die with the bridge scope, not with the process.
   yield* Effect.addFinalizer(() => Effect.sync(() => listeners.clear()));
   const subscribe = (listener: (event: HostBridgeEvent) => void) => {
     listeners.add(listener);
@@ -154,11 +148,9 @@ const bridgeService = Effect.gen(function* () {
       buildStamp: transport.buildStamp,
       modal: sdkOnline.get(session.sessionId)?.modal ?? null,
       state: yield* Ref.get(session.state),
-      ...(yield* dispatcher.retention(session)),
     } satisfies BridgeSessionView;
   });
 
-  // Exact attachment lookup only; absence never selects a session.
   const snapshot = Effect.fnUntraced(function* (bridgeSessionId?: string) {
     const live = yield* attached(bridgeSessionId);
     return live && sdkOnline.has(live.session.sessionId)
@@ -180,9 +172,6 @@ const bridgeService = Effect.gen(function* () {
     invoke,
     invokeHandle: dispatcher.invokeHandle,
     bindShellDispatch: dispatcher.bindShellDispatch,
-    observeHolder: dispatcher.observeHolder,
-    documentAddress: dispatcher.documentAddress,
-    cancelQueued: dispatcher.cancelQueued,
     snapshot,
     list,
     events,
@@ -198,11 +187,6 @@ const noSdkSessions = Effect.succeed({
   complete: true,
 });
 
-/**
- * {@link RevitBridgeLive} with empty SDK discovery: every member it does not override gives the
- * live no-session answer (`NoRevitSession`, an empty list, `connected: false`). Its PubSub and
- * listeners close with the layer's scope. `overrides` replace members by name.
- */
 export const RevitBridgeDetached = (overrides: Partial<RevitBridge["Service"]> = {}) =>
   Layer.effect(
     RevitBridge,
