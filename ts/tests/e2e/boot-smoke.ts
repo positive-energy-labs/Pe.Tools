@@ -67,10 +67,16 @@ try {
       const page = await browser.page();
       try {
         const exceptions: unknown[] = [];
+        const networkUrls: string[] = [];
         page.subscribe(({ method, params }) => {
           if (method === "Runtime.exceptionThrown") exceptions.push(params);
+          if (method === "Network.requestWillBeSent") {
+            const url = (params as { request?: { url?: unknown } } | undefined)?.request?.url;
+            if (typeof url === "string") networkUrls.push(url);
+          }
         });
         await page.send("Runtime.enable");
+        await page.send("Network.enable");
         const navigation = await page.send("Page.navigate", { url: origin });
         assert.equal(navigation.errorText, undefined);
         const browserInput = gestures(page);
@@ -99,6 +105,59 @@ try {
           console.error("Last browser observation", observed, click);
           throw error;
         }
+        // P-038a / D-001 real-Chromium witness: /settings makes zero /pe/reading calls and
+        // has bounded /pe/reads/value traffic with no idle re-subscribe storm.
+        const settingsNav = await page.send("Page.navigate", { url: `${origin}/settings` });
+        assert.equal(settingsNav.errorText, undefined);
+        await wait(
+          async () => {
+            assert.deepEqual(exceptions, [], "browser threw on /settings");
+            const state = await page.evaluate(() => ({
+              ready: document.readyState,
+              pathname: location.pathname,
+              hasSettingsSelect: !!document.querySelector('select[aria-label="Setting owner"]'),
+              alert: document.querySelector('[role="alert"]')?.textContent ?? null,
+            }));
+            if (state.alert) throw new Error(`/settings showed alert: ${state.alert}`);
+            return state.ready === "complete" &&
+              state.pathname === "/settings" &&
+              state.hasSettingsSelect
+              ? state
+              : undefined;
+          },
+          "settled /settings route",
+          60_000,
+        );
+        const pathOf = (raw: string) => {
+          try {
+            return new URL(raw).pathname;
+          } catch {
+            return "";
+          }
+        };
+        const readsValueBeforeIdle = networkUrls.filter(
+          (url) => pathOf(url) === "/pe/reads/value",
+        ).length;
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        assert.deepEqual(exceptions, [], "browser threw during /settings idle window");
+        const retiredReadingCalls = networkUrls.filter((url) => pathOf(url) === "/pe/reading");
+        const readsValueTotal = networkUrls.filter(
+          (url) => pathOf(url) === "/pe/reads/value",
+        ).length;
+        const readsValueDuringIdle = readsValueTotal - readsValueBeforeIdle;
+        assert.equal(
+          retiredReadingCalls.length,
+          0,
+          `Expected zero retired /pe/reading calls, saw ${retiredReadingCalls.length}`,
+        );
+        assert.ok(
+          readsValueDuringIdle <= 2,
+          `Expected bounded /pe/reads/value calls during /settings 2s idle window (<=2), saw ${readsValueDuringIdle} (total=${readsValueTotal})`,
+        );
+        assert.ok(
+          readsValueTotal <= 30,
+          `Expected bounded total /pe/reads/value calls (<=30), saw ${readsValueTotal}`,
+        );
       } finally {
         await page.release();
       }

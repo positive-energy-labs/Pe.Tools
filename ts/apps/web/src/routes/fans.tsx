@@ -195,7 +195,6 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                     slot={fansCalc}
                     work={hvac.work}
                     read={calc.data}
-                    rows={fanSubject.ids}
                     search={search}
                     readOnly={hvac.readOnly}
                     onWorkOutcome={hvac.onWorkOutcome}

@@ -66,6 +66,7 @@ import { publishDepFacts } from "./feed.ts";
 import { hostOffer, hostState, hostWorkStore } from "./host-ownership.ts";
 import { httpProblems } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
+import { desktopRhvacRunnerLayer } from "./local/contributions.ts";
 import { readLocal } from "./local-inputs.ts";
 import { hostMachineClock } from "./machine.ts";
 import { nativeOutputLayer } from "./native-output.ts";
@@ -160,6 +161,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     readonly pointers?: HostWork["pointers"];
     /** The Machine's InputClock; the host's own owner unless a test drives one. */
     readonly machine?: (stamped: (clock: ClockStamp) => void) => () => void;
+    /** Timeout for one `host.resource` snapshot wait (defaults to 30s). */
+    readonly resourceTimeoutMs?: number;
   } = {},
 ) {
   const runtime = yield* Effect.context<never>();
@@ -190,6 +193,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       live.files,
       live.marks,
       live.inventory,
+      desktopRhvacRunnerLayer(),
     ),
   );
   const provided = Context.merge(runtime, services);
@@ -458,7 +462,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       return kept.capture;
     };
 
-    const makeSources = (): ReadSources => {
+    const makeSources = (flightSignal?: AbortSignal): ReadSources => {
       const documents = new Map<string, ReturnType<typeof inventory.document>>();
       const documentRead: typeof inventory.document = (ref) =>
         Effect.gen(function* () {
@@ -502,17 +506,53 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           return new Promise((resolve, reject) => {
             let settled = false;
             let stop = () => {};
+            const timeoutMs = options.resourceTimeoutMs ?? 30_000;
+            const onAbort = () =>
+              finish(() =>
+                reject(
+                  flightSignal?.reason instanceof Error
+                    ? flightSignal.reason
+                    : new InvalidRead({
+                        message: "Resource read was aborted.",
+                        status: 499,
+                        problem: "read.aborted",
+                      }),
+                ),
+              );
+            const timer = setTimeout(
+              () =>
+                finish(() =>
+                  reject(
+                    new InvalidRead({
+                      message: `Resource read timed out after ${Math.round(timeoutMs / 1000)}s.`,
+                      status: 504,
+                      problem: "read.timeout",
+                    }),
+                  ),
+                ),
+              timeoutMs,
+            );
+            timer.unref?.();
+            const finish = (cb: () => void) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              flightSignal?.removeEventListener("abort", onAbort);
+              cb();
+              stop();
+            };
+            if (flightSignal?.aborted) {
+              onAbort();
+              return;
+            }
+            flightSignal?.addEventListener("abort", onAbort, { once: true });
             stop = fallback(
               resourceReq as Parameters<ResourceObserver>[0],
               (frame) => {
                 if (frame.kind === "snapshot") {
-                  settled = true;
-                  resolve(frame.value);
-                  stop();
+                  finish(() => resolve(frame.value));
                 } else if (frame.kind === "failure") {
-                  settled = true;
-                  reject(Error(frame.error));
-                  stop();
+                  finish(() => reject(Error(frame.error)));
                 }
               },
               0,
@@ -583,13 +623,13 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       ...(graph
         ? {
             readGraph: async () => {
-              const readLane: ReadLane = async () => ({
+              const readLane: ReadLane = async (abort) => ({
                 port: inputPort({
                   leaves: registeredReads.leaves,
                   timeline,
                   shellLog,
                   peaSessions,
-                  source: makeSources(),
+                  source: makeSources(abort),
                   workspace,
                   marks,
                   run: invoke,

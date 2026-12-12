@@ -147,7 +147,6 @@ export function createPeCatalog<const Extra extends HttpReads>(
       ...local.map(opEntry),
       ...Object.entries(actions).map(([key, action]) => commandAxes(key, action)),
     ],
-    Object.keys(productPolicies),
     local,
   );
   const peRoutes: { [K in keyof typeof routes]: (typeof routes)[K] & { catalog: CatalogRow } } = {
@@ -327,7 +326,6 @@ function axes(
  */
 function hostRouteAxes(
   leaves: readonly CatalogLink[],
-  resourceReads: readonly string[],
   local: LocalCatalog,
 ): Record<PeRouteId, CatalogLink> {
   const reads = [
@@ -394,22 +392,6 @@ function hostRouteAxes(
     "feedback.deliver": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "agent-feedback.submit": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "diagnostics.submit": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    // One-shot host reading endpoint (invalidated via /feed).
-    "reading.get": axes(
-      "Session",
-      "One",
-      ["Metadata", "Topology", "Geometry"],
-      "SessionWrite",
-      "Expensive",
-      [
-        "route:capabilities.find",
-        ...resourceReads,
-        "revit.catalog.field-options",
-        "families.capture",
-        "family.capture",
-        "revit.detail.schedules",
-      ],
-    ),
     "work.list": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
     "work.get": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "work.apply": axes("Document", "One", ["Metadata"], "SessionWrite", "Bounded", []),

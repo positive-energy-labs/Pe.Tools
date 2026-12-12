@@ -189,7 +189,6 @@ function useDuctSystemsScreen(
           slot={designCalc}
           work={hvac.work}
           read={pricing.data}
-          rows={systemSubject.ids}
           search={search}
           readOnly={hvac.readOnly}
           onWorkOutcome={hvac.onWorkOutcome}
