@@ -49,6 +49,7 @@ const EDGE_FILES = {
   ],
   "test-runner": [
     "apps/host/tests/effect-test.ts",
+    "packages/host-core/tests/effect-test.ts",
     "packages/host-internal/src/tests/effect-test.ts",
   ],
 };

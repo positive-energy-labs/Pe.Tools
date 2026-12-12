@@ -86,7 +86,7 @@ async function refusedIn<A>(phase: "check" | "capture", run: () => Promise<A>) {
 }
 
 /** A fresh ephemeral context receives only authored HTML and public libraries, never caller auth. */
-async function capturePage(
+export async function capturePage(
   input: PagePublication,
   origin: string,
   library: (path: string) => string | null,
