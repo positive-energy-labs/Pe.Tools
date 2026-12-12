@@ -14,6 +14,7 @@ import {
   bytesCacheCodec,
   cacheBlob,
   cacheKey,
+  cacheKv,
   cacheReading,
   heavyReadCacheLayer,
   jsonCacheCodec,
@@ -85,6 +86,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
     Effect.sync(() => {
       expect(cacheReading).toBe(cacheDbSchema.reading);
       expect(cacheBlob).toBe(cacheDbSchema.blob);
+      expect(cacheKv).toBe(cacheDbSchema.kv);
       expect(historyKv).toBe(peDbSchema.kv);
       expect(historySubject).toBe(peDbSchema.subject);
     }),

@@ -1,7 +1,7 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
- * Canonical portable Drizzle definitions for `cache.db` `reading` and `blob` tables
+ * Canonical portable Drizzle definitions for `cache.db` `reading`, `blob`, and `kv` tables
  * (re-exported by `@pe/host-internal/sqlite` so there is one table definition across the repo).
  */
 export const cacheReading = sqliteTable(
@@ -34,3 +34,14 @@ export const cacheBlob = sqliteTable("blob", {
   createdMs: integer("created_ms").notNull(),
   lastSeenMs: integer("last_seen_ms").notNull(),
 });
+
+/** Small rebuildable key/value entries (e.g. learned Family Foundry read timings). */
+export const cacheKv = sqliteTable(
+  "kv",
+  {
+    ns: text("ns").notNull(),
+    key: text("key").notNull(),
+    value: text("value").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.ns, table.key] })],
+);

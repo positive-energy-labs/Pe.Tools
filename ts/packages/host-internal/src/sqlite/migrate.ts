@@ -4,7 +4,6 @@ import { PeSqliteError, toPeSqliteError } from "./error.ts";
 export interface SqliteMigration {
   readonly id: string;
   readonly sql: string;
-  readonly upgrade?: (raw: DatabaseSync) => void;
 }
 
 export interface ApplyMigrationsOptions {
@@ -75,7 +74,6 @@ export function applyEmbeddedMigrations(
         continue;
       }
       raw.exec(migration.sql);
-      migration.upgrade?.(raw);
       recordStmt.run(migration.id, Date.now());
       raw.exec("COMMIT");
       applied.push(migration.id);

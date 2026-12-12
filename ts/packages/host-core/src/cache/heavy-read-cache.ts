@@ -57,7 +57,7 @@ export function cacheKey(kind: string, scope: string, digestInput: string | Uint
 
 const HRC_KIND_PREFIX = "hrc:";
 
-/** Namespace every `HeavyReadCache` kind under `hrc:` so rows never collide with legacy `cache.db` kinds. */
+/** Namespace every `HeavyReadCache` kind under `hrc:` so rows never collide with sibling `cache.db` `reading` rows (e.g. `kept:*` captures). */
 const toStoredKind = (kind: string): string =>
   kind.startsWith(HRC_KIND_PREFIX) ? kind : `${HRC_KIND_PREFIX}${kind}`;
 

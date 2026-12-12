@@ -1,10 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { effectTest } from "../tests/effect-test.ts";
+import { kv as cacheKv } from "./cache-db.schema.ts";
 import { openCacheDbSync, reading, readingElement } from "./index.ts";
 
 const makeTempDir = () => mkdtempSync(join(tmpdir(), "pe-cache-db-test-"));
@@ -56,6 +57,23 @@ describe("cache.db", () => {
           .where(eq(readingElement.readingId, "hrc:probe:k1"))
           .all();
         expect(after).toEqual([]);
+
+        // Rebuildable kv table (e.g. Family Foundry read timings) lives in cache.db (NORMAL sync).
+        db.db
+          .insert(cacheKv)
+          .values({ ns: "families", key: "read-costs", value: JSON.stringify({ startupMs: 5000 }) })
+          .onConflictDoUpdate({
+            target: [cacheKv.ns, cacheKv.key],
+            set: { value: JSON.stringify({ startupMs: 5000 }) },
+          })
+          .run();
+        expect(
+          db.db
+            .select({ value: cacheKv.value })
+            .from(cacheKv)
+            .where(and(eq(cacheKv.ns, "families"), eq(cacheKv.key, "read-costs")))
+            .get(),
+        ).toEqual({ value: JSON.stringify({ startupMs: 5000 }) });
       }),
   );
 });

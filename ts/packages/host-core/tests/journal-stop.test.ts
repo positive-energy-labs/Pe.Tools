@@ -1095,7 +1095,7 @@ describe("journal + Stop on two in-process hosts", () => {
   );
 
   effectTest(
-    "12. P-069: replay foreign-caller & future-send checks, legacy file step reconcile skip, nativeEvidence/opReceipt, and automatic after-write History point",
+    "12. P-069: replay foreign-caller & future-send checks, nativeEvidence/opReceipt, and automatic after-write History point",
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "host-p069" });
@@ -1116,7 +1116,6 @@ describe("journal + Stop on two in-process hosts", () => {
         const journal = Context.get(ctx, ActionJournal);
         const history = Context.get(ctx, CheckpointHistory);
         const fleet = Context.get(ctx, RevitFleet);
-        const db = Context.get(ctx, AuthorityDb);
         const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
         const validDoc = documentKeySchema.parse("doc-p069-model");
         yield* mem.controls.revit.addSession(session(SESSION));
@@ -1249,121 +1248,6 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         expect(foreignReplay.problem).toBe("context.foreign-caller");
         expect(foreignReplay.status).toBe(403);
-
-        // 12d (P-078): Legacy pre-cutover `file`/`publication` step without `via` seeded WITH both
-        // command row (`state: "running"`, holding a claim) AND `op_attempt` row (`kind: "file"`,
-        // `state: "dispatched"`): reconcile makes ZERO Revit transport calls, settles the action
-        // honestly as `unknown` + stranded (NOT still `running`), AND releases its claims!
-        const legacyStepId = "legacy-file-step-1";
-        const legacyClaim = { kind: "reconciliation" as const, id: "legacy-claim-p078" };
-        yield* db.tx("seed-legacy-file-step", (tx) => {
-          const now = Date.now();
-          const draft = {
-            id: "legacy-file-act",
-            key: "settings.write",
-            state: "running",
-            caller: human,
-            target: { kind: "host" },
-            input: {},
-            startedAt: new Date(now).toISOString(),
-            basis: null,
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: "none",
-            effects: [],
-            consumes: [],
-            claims: [legacyClaim],
-            steps: [
-              {
-                id: legacyStepId,
-                key: "settings.write",
-                kind: "file",
-                input: {},
-                state: "running",
-                dispatchedAt: new Date(now).toISOString(),
-              },
-            ],
-          };
-          tx.insert(peDbSchema.command)
-            .values({
-              id: "legacy-file-act",
-              receiptId: "legacy-file-act",
-              revision: 1,
-              key: "settings.write",
-              state: "running",
-              intentSha: "0".repeat(64),
-              runRef: null,
-              dispatchedMs: now,
-              receiptJson: JSON.stringify(draft),
-              firstSeq: 1,
-              createdMs: now,
-              updatedMs: now,
-            })
-            .run();
-          tx.insert(peDbSchema.opAttempt)
-            .values({
-              commandId: "legacy-file-act",
-              id: legacyStepId,
-              ord: 0,
-              kind: "file",
-              opKey: "settings.write",
-              incarnation: "legacy-incarnation",
-              openFence: null,
-              state: "dispatched",
-              dispatchedMs: now,
-              evidenceSha: null,
-            })
-            .run();
-        });
-        const revitCallsBeforeReconcile = exchangeCalls.length;
-        yield* journal.reconcile().pipe(Effect.provide(ctx));
-        // (a) ZERO Revit transport calls during reconcile of the legacy file step!
-        expect(exchangeCalls.length).toBe(revitCallsBeforeReconcile);
-        // (b) Action & op_attempt settled `unknown` (NOT still `running`/`dispatched`)!
-        const [legacyAfter] = yield* journal.read({ id: "legacy-file-act" }).pipe(
-          Effect.provideService(RequestIdentity, {
-            requestId: "r-leg",
-            caller: human,
-            readOnly: true,
-          }),
-          Effect.provide(ctx),
-        );
-        expect(legacyAfter?.state).toBe("unknown");
-        expect(legacyAfter?.steps[0]?.state).toBe("unknown");
-        const attemptAfter = yield* db.read((tx) =>
-          tx
-            .select({ state: peDbSchema.opAttempt.state })
-            .from(peDbSchema.opAttempt)
-            .where(
-              and(
-                eq(peDbSchema.opAttempt.commandId, "legacy-file-act"),
-                eq(peDbSchema.opAttempt.id, legacyStepId),
-              ),
-            )
-            .get(),
-        );
-        expect(attemptAfter?.state).toBe("unknown");
-        // (c) Claims are released: a subsequent action on the same claim is admitted and succeeds!
-        const successor = yield* journal
-          .execute(
-            {
-              key: "p078.successor",
-              bind: () =>
-                Effect.succeed({
-                  prepared: {},
-                  claims: [legacyClaim],
-                  consumes: [],
-                  footprint: [],
-                  target: { kind: "host" as const },
-                }),
-              run: () => Effect.succeed({ result: { released: true } }),
-            },
-            { n: 1 },
-            byHuman,
-            { id: "p078-after-legacy", wait: true },
-          )
-          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer));
-        expect(successor.state).toBe("succeeded");
         expect(docFence.openId).toBe("open-1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
       }),

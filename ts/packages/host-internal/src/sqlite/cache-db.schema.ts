@@ -1,7 +1,11 @@
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import { cacheBlob as blob, cacheReading as reading } from "../../../host-core/src/cache/schema.ts";
+import {
+  cacheBlob as blob,
+  cacheKv as kv,
+  cacheReading as reading,
+} from "../../../host-core/src/cache/schema.ts";
 
-export { blob, reading };
+export { blob, kv, reading };
 
 export const readingElement = sqliteTable(
   "reading_element",
@@ -19,4 +23,4 @@ export const readingElement = sqliteTable(
   ],
 );
 
-export const cacheDbSchema = { reading, readingElement, blob };
+export const cacheDbSchema = { reading, readingElement, blob, kv };

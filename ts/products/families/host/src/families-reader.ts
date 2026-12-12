@@ -31,16 +31,40 @@ type Family = Matrix["families"][number];
 type Source = NonNullable<Matrix["source"]>;
 type Item = Source["families"][number];
 type Sample = { ms: number; types: number };
+const MAX_COST_FAMILIES = 512;
 const costsSchema = z.object({
   startupMs: z.number().min(1_000),
   families: z.record(z.string(), z.object({ ms: z.number(), types: z.number() })),
 });
 
+/** Merge family read timing samples with an LRU cap so the cached JSON stays bounded. */
+function mergeCostFamilies(
+  prior: Readonly<Record<string, Sample>>,
+  fresh: Readonly<Record<string, Sample>>,
+): Record<string, Sample> {
+  const merged = new Map<string, Sample>(Object.entries(prior));
+  for (const [key, sample] of Object.entries(fresh)) {
+    merged.delete(key);
+    merged.set(key, sample);
+  }
+  while (merged.size > MAX_COST_FAMILIES) {
+    const oldest = merged.keys().next().value;
+    if (oldest === undefined) break;
+    merged.delete(oldest);
+  }
+  return Object.fromEntries(merged);
+}
+
 function readCosts(raw: string | undefined): z.output<typeof costsSchema> {
   if (raw !== undefined) {
     try {
       const decoded = costsSchema.safeParse(JSON.parse(raw));
-      if (decoded.success) return decoded.data;
+      if (decoded.success) {
+        return {
+          startupMs: decoded.data.startupMs,
+          families: mergeCostFamilies(decoded.data.families, {}),
+        };
+      }
     } catch {
       // Invalid cached timings can be recalculated from the next read.
     }
@@ -450,7 +474,7 @@ async function readFamiliesProgressively(
           const prior = readCosts(raw);
           return JSON.stringify({
             startupMs: workerStartupMs ?? prior.startupMs,
-            families: { ...prior.families, ...newSamples },
+            families: mergeCostFamilies(prior.families, newSamples),
           });
         }),
       ).catch(() => undefined);

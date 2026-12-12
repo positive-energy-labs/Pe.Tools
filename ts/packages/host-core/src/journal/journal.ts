@@ -122,8 +122,8 @@ type CommandState = StepState | "incomplete";
 interface Step {
   readonly id: string;
   readonly key: string;
-  /** Core steps are ADR 0050 `native` attempts; legacy upgraded rows may carry `file`/`publication`. */
-  readonly kind: "native" | "file" | "publication";
+  /** Core steps are ADR 0050 `native` attempts. */
+  readonly kind: "native";
   /** The `HostContributions.steps` kind that runs it (the CLI); absent: Revit, via the Fleet. */
   readonly via?: string;
   /** The Revit session an `execute` step named itself; absent: the command target's session. */
@@ -246,9 +246,7 @@ const hasWriteStep = (draft: Draft): boolean =>
   draft.steps.some(
     (s) =>
       s.state === "succeeded" &&
-      s.kind !== "publication" &&
-      (s.kind !== "native" ||
-        s.transport !== "bridge" ||
+      (s.transport !== "bridge" ||
         !s.touched ||
         ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
   );
@@ -267,7 +265,7 @@ function attemptState(step: Step) {
         return step.dispatchedAt ? "unknown" : step.state === "failed" ? "refused" : "cancelled";
       return step.state;
     case "unknown":
-      return step.dispatchedAt && (step.kind === "native" || step.via) ? "open" : "unknown";
+      return step.dispatchedAt ? "open" : "unknown";
     default:
       return step.state;
   }
@@ -332,20 +330,7 @@ const blockPending = (draft: Draft, error: string) => {
 
 /* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
 
-/** Decode a stored command row, unwrapping pre-cutover `{ body: { kind: "action", value } }` envelopes. */
-function parseDraft(json: string): Draft {
-  const parsed = JSON.parse(json) as Draft | { body?: { kind?: unknown; value?: Draft } };
-  if (
-    parsed &&
-    typeof parsed === "object" &&
-    "body" in parsed &&
-    parsed.body?.kind === "action" &&
-    parsed.body.value
-  ) {
-    return parsed.body.value;
-  }
-  return parsed as Draft;
-}
+const parseDraft = (json: string): Draft => JSON.parse(json) as Draft;
 
 const load = (db: CoreDb, id: string) => {
   const row = db
@@ -1376,15 +1361,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const recovery = stepRecovery(id);
         yield* Effect.forEach(
           open,
-          (step) => {
-            // Legacy pre-cutover `file`/`publication` steps without `via` are not Revit steps (P-069).
-            if (!step.via && step.kind !== "native") return Effect.void;
-            return Effect.ignore(
+          (step) =>
+            Effect.ignore(
               step.via
                 ? recovery.contributedOpState(step.via, step.id)
                 : recovery.opState(step.session ?? "", step.id),
-            );
-          },
+            ),
           { discard: true },
         );
         return yield* finish(id, park);
@@ -1661,29 +1643,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
             const outcome = yield* runner.opState(step.id);
             answer = { outcome, sha: yield* proven(yield* witness(step.id, outcome)) };
           } else {
-            // Legacy pre-cutover `file`/`publication` steps without `via` are never Revit steps:
-            // settle honestly as `unknown` + stranded and release their claims (P-078).
-            if (step.kind !== "native") {
-              const settledAt = yield* Clock.currentTimeMillis;
-              yield* db.tx("journal.recover-legacy-step", (tx) => {
-                const current = load(tx, attempt.commandId);
-                const targetStep = current?.draft.steps.find((s) => s.id === attempt.id);
-                if (!current || !targetStep) return;
-                if (targetStep.state === "running" || targetStep.state === "unknown") {
-                  Object.assign(targetStep, {
-                    state: "unknown" as const,
-                    error: targetStep.error ?? blocked.stranded,
-                    status: targetStep.status ?? 503,
-                  });
-                }
-                blockPending(current.draft, blocked.restart);
-                decide(current.draft);
-                strand(tx, current.draft);
-                save(tx, current, settledAt, undefined, onFact);
-              });
-              yield* announce([attempt.commandId]);
-              continue;
-            }
             if (!session || (sessionId !== undefined && session !== sessionId)) continue;
             // The one recovery read: ask Revit about the id; the body is never re-sent.
             const state = yield* fleet.opState(session, step.id);
@@ -1867,7 +1826,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                     query.id === undefined ? undefined : eq(command.id, query.id),
                     query.document === undefined
                       ? undefined
-                      : sql`coalesce(json_extract(${command.receiptJson}, '$.target.key'), json_extract(${command.receiptJson}, '$.body.value.target.key')) = ${query.document}`,
+                      : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
                   ),
                 )
                 .orderBy(desc(command.firstSeq))

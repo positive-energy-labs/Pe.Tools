@@ -8,7 +8,6 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -18,11 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import {
-  persistedReceiptSchema,
-  scheduleGridDocumentSchema,
-  type ActionStep,
-} from "@pe/host-contracts/agent";
+import { scheduleGridDocumentSchema } from "@pe/host-contracts/agent";
 import {
   PeSqliteError,
   toPeSqliteError,
@@ -33,7 +28,6 @@ import {
   moveSubjects,
   MAX_SAVED_BYTES,
   openPeDb,
-  peDbFencePath,
   peDbRouteDocumentStore,
   readSubject,
   resetPeDbDiscardFenceOffline,
@@ -41,7 +35,6 @@ import {
   type FenceFs,
   type PeDb,
 } from "./index.ts";
-import { desktopHomeId } from "./pe-db.migrations.ts";
 
 const dirs: string[] = [];
 const opened: PeDb[] = [];
@@ -248,6 +241,69 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
       { id: "p", state: "pending", dispatchedMs: null },
     ]);
   });
+
+  test("triggers: dispatched native cancelled rows require evidence and are immutable", () => {
+    const db = open(tempDb());
+    insertCommand(db, "c-can", "cancelled", 10);
+    // Dispatched native cancelled without evidence MUST abort on INSERT and UPDATE.
+    expect(() =>
+      db.transaction("cancelled-no-evidence", () =>
+        insertAttempt(db, "c-can", "a-can", { state: "cancelled", dispatched: 10 }),
+      ),
+    ).toThrow(/op_attempt_native_cancelled_evidence/);
+
+    insertAttempt(db, "c-can", "a-disp", { state: "dispatched", dispatched: 10 });
+    expect(() =>
+      db.transaction("cancelled-update-no-evidence", () =>
+        db.db
+          .update(opAttempt)
+          .set({ state: "cancelled", evidenceSha: null })
+          .where(eq(opAttempt.id, "a-disp"))
+          .run(),
+      ),
+    ).toThrow(/op_attempt_native_cancelled_evidence/);
+
+    // With evidence, dispatched cancelled succeeds and becomes immutable.
+    db.db
+      .update(opAttempt)
+      .set({ state: "cancelled", evidenceSha: "c".repeat(64) })
+      .where(eq(opAttempt.id, "a-disp"))
+      .run();
+    expect(() =>
+      db.transaction("cancelled-immutable-state", () =>
+        db.db.update(opAttempt).set({ state: "failed" }).where(eq(opAttempt.id, "a-disp")).run(),
+      ),
+    ).toThrow(/op_attempt_outcome_immutable/);
+    expect(() =>
+      db.transaction("cancelled-immutable-sha", () =>
+        db.db
+          .update(opAttempt)
+          .set({ evidenceSha: "d".repeat(64) })
+          .where(eq(opAttempt.id, "a-disp"))
+          .run(),
+      ),
+    ).toThrow(/op_attempt_outcome_immutable/);
+  });
+
+  test("CHECK: home_write refuses OS paths in rel_path and home_id (Gate 4)", () => {
+    const db = open(tempDb());
+    for (const bad of ["C:\\foo", "G:\\bar", "a\\b", "/abs", "../escape", "a/../b"]) {
+      expect(() =>
+        db.raw
+          .prepare(
+            "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('user', 'home_x', ?, NULL, 1, '{}', 'applied')",
+          )
+          .run(bad),
+      ).toThrow(/CHECK constraint failed: home_write_rel_path/);
+    }
+    expect(() =>
+      db.raw
+        .prepare(
+          "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('user', ?, 'a.json', NULL, 1, '{}', 'applied')",
+        )
+        .run("C:\\Users\\pe"),
+    ).toThrow(/CHECK constraint failed: home_write_home_id/);
+  });
 });
 
 describe("pe.db discard-epoch fence", () => {
@@ -276,10 +332,11 @@ describe("pe.db discard-epoch fence", () => {
     expect(open(path).admission()).toEqual({ open: true });
   });
 
-  test("an unreadable or lost external fence closes admission", () => {
+  test("an unreadable or lost external fence closes admission until the offline reset door runs", () => {
     const path = tempDb();
     const db = open(path);
     const fence = db.fencePath;
+    const epoch = db.epoch;
     db.close();
     writeFileSync(fence, "not json");
     const unreadable = open(path);
@@ -290,50 +347,31 @@ describe("pe.db discard-epoch fence", () => {
     expect(missing.admission()).toMatchObject({ open: false });
     expect(existsSync(fence)).toBe(true);
     missing.close();
+
+    // Offline reset door reopens admission cleanly.
+    const reset = resetPeDbDiscardFenceOffline(path);
+    expect(reset.epoch).toBe(epoch);
+    expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const reopened = open(path);
+    expect(reopened.admission()).toEqual({ open: true });
+    expect(reopened.discardedAt()).toBe(reset.discardedAt);
+    reopened.close();
+
+    // Deleting the whole DB directory stays blocked by the external fence.
     rmSync(dirname(path), { recursive: true, force: true });
     expect(open(path).admission()).toMatchObject({ open: false });
   });
 
-  test("the previous colocated epoch moves out without reopening a replaced database", () => {
-    const path = tempDb();
-    const db = open(path);
-    db.db.delete(kv).where(eq(kv.key, "fence_external")).run();
-    const fence = db.fencePath;
-    const epoch = db.epoch;
-    db.close();
-    renameSync(fence, `${path}.epoch`);
-    const upgraded = open(path);
-    expect(upgraded.epoch).toBe(epoch);
-    expect(upgraded.admission()).toEqual({ open: true });
-    expect(existsSync(fence)).toBe(true);
-    expect(existsSync(`${path}.epoch`)).toBe(false);
-  });
-  test("an old mismatching fence still blocks after its whole directory is discarded", () => {
-    const path = tempDb();
-    const db = open(path);
-    db.db.delete(kv).where(eq(kv.key, "fence_external")).run();
-    const fence = db.fencePath;
-    db.close();
-    rmSync(fence);
-    writeFileSync(`${path}.epoch`, JSON.stringify({ version: 1, epoch: "previous-db" }));
-    const replacement = open(path);
-    expect(replacement.admission()).toMatchObject({ open: false });
-    expect(existsSync(fence)).toBe(true);
-    replacement.close();
-    rmSync(dirname(path), { recursive: true });
-    expect(open(path).admission()).toMatchObject({ open: false });
-  });
-
   test("P30: a failed first boot never leaves an orphan fence that locks out the next open", () => {
-    // Failure 1: abort on fence_external insert (after writeFence in the buggy pre-fix order).
+    // Failure 1: abort on fence_pending delete (after writeFence succeeded).
     const pathAfterFence = tempDb();
     mkdirSync(dirname(pathAfterFence), { recursive: true });
     const seedAfter = new DatabaseSync(pathAfterFence);
     applyEmbeddedMigrations(seedAfter, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     seedAfter.exec(`
-      CREATE TRIGGER fail_boot_fence_external
-      BEFORE INSERT ON kv
-      WHEN NEW.ns = 'meta' AND NEW.key = 'fence_external'
+      CREATE TRIGGER fail_boot_fence_pending
+      BEFORE DELETE ON kv
+      WHEN OLD.ns = 'meta' AND OLD.key = 'fence_pending'
       BEGIN
         SELECT RAISE(ABORT, 'simulated boot failure after fence write');
       END;
@@ -343,7 +381,7 @@ describe("pe.db discard-epoch fence", () => {
     expect(() => openPeDb(pathAfterFence)).toThrow(/simulated boot failure/);
 
     const cleanAfter = new DatabaseSync(pathAfterFence);
-    cleanAfter.exec("DROP TRIGGER fail_boot_fence_external;");
+    cleanAfter.exec("DROP TRIGGER fail_boot_fence_pending;");
     cleanAfter.close();
 
     const recoveredAfter = open(pathAfterFence);
@@ -374,229 +412,6 @@ describe("pe.db discard-epoch fence", () => {
 
     const recoveredBefore = open(pathBeforeEpoch);
     expect(recoveredBefore.admission()).toEqual({ open: true });
-  });
-});
-
-describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
-  const preSliceDdl = readFileSync(
-    new URL("./fixtures/pre-slice-0001.sql", import.meta.url),
-    "utf8",
-  );
-  const uuid = (n: number) => `10000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
-
-  const receiptJson = (
-    commandId: string,
-    receiptId: string,
-    n: number,
-    state: "succeeded" | "running",
-    step: Record<string, unknown>,
-  ) =>
-    JSON.stringify(
-      persistedReceiptSchema.parse({
-        schema: 1,
-        id: receiptId,
-        revision: 1,
-        at: "2026-12-08T12:00:00Z",
-        stamp: null,
-        join: { actionId: uuid(n * 10 + 1), requestId: uuid(n * 10 + 2) },
-        body: {
-          kind: "action",
-          value: {
-            id: commandId,
-            key: String(step.key),
-            state,
-            ...(state === "succeeded" ? { result: { ok: true } } : {}),
-            caller: { kind: "human", via: "local" },
-            basis: null,
-            effects: [],
-            consumes: [],
-            claims: [],
-            target: { kind: "host" },
-            input: {},
-            steps: [step],
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: "none",
-            startedAt: "2026-12-08T12:00:00Z",
-          },
-        },
-      }),
-    );
-
-  test("P33: migrating a pre-slice pe.db preserves bridge and SDK terminal states, opens dispatched attempts, and keeps epoch", () => {
-    const path = tempDb();
-    mkdirSync(dirname(path), { recursive: true });
-    const preEpoch = "pre-slice-epoch-820519553";
-    const raw = new DatabaseSync(path);
-    raw.exec(`
-      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
-      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
-    `);
-    raw.exec(preSliceDdl);
-    raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run(preEpoch);
-    writeFileSync(
-      `${path}.epoch`,
-      JSON.stringify({ version: 1, epoch: preEpoch, at: "2026-12-08T12:00:00Z" }),
-    );
-
-    const bridgeStep: ActionStep = {
-      id: "step-bridge-1",
-      key: "fans.apply",
-      kind: "native",
-      input: {},
-      transport: "bridge",
-      bridgeReply: "touched",
-      touched: { kind: "wrote", transactions: ["apply 1"], added: 1, modified: 0, deleted: 0 },
-      dispatchedAt: "2026-12-08T12:00:01Z",
-      state: "succeeded",
-      result: { applied: true },
-    };
-    const sdkStep = {
-      id: "step-sdk-1",
-      key: "instances.start",
-      kind: "native",
-      input: { argv: ["session", "start", "--request-id", "<request-id>", "--json"] },
-      transport: "sdk",
-      dispatchedAt: "2026-12-08T12:00:02Z",
-      state: "succeeded",
-      result: { state: "ok", requestId: "step-sdk-1", id: "acc-r1" },
-    };
-    const dispatchedStep = {
-      id: "step-dispatched-1",
-      key: "instances.open",
-      kind: "native",
-      input: { argv: ["doc", "open", "--request-id", "<request-id>", "--json"] },
-      transport: "sdk",
-      dispatchedAt: "2026-12-08T12:00:03Z",
-      state: "running",
-    };
-
-    const insertCmd = raw.prepare(`
-      INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
-      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 1000, 1000)
-    `);
-    const insertStep = raw.prepare(`
-      INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
-      VALUES (?, ?, 0, 'native', ?, 'pre-slice-incarnation', ?, ?, ?)
-    `);
-
-    const oldBridgeSha = "1".repeat(64);
-    const oldSdkSha = "2".repeat(64);
-    const rBridge = uuid(100);
-    const rSdk = uuid(200);
-    const rDispatched = uuid(300);
-    insertCmd.run(
-      "cmd-bridge",
-      rBridge,
-      "fans.apply",
-      "a".repeat(64),
-      "succeeded",
-      1001,
-      receiptJson("cmd-bridge", rBridge, 1, "succeeded", bridgeStep),
-      1,
-    );
-    insertStep.run("cmd-bridge", bridgeStep.id, bridgeStep.key, "succeeded", 1001, oldBridgeSha);
-
-    insertCmd.run(
-      "cmd-sdk",
-      rSdk,
-      "instances.start",
-      "b".repeat(64),
-      "succeeded",
-      1002,
-      receiptJson("cmd-sdk", rSdk, 2, "succeeded", sdkStep),
-      2,
-    );
-    insertStep.run("cmd-sdk", sdkStep.id, sdkStep.key, "succeeded", 1002, oldSdkSha);
-
-    insertCmd.run(
-      "cmd-dispatched",
-      rDispatched,
-      "instances.open",
-      "c".repeat(64),
-      "running",
-      1003,
-      receiptJson("cmd-dispatched", rDispatched, 3, "running", dispatchedStep),
-      3,
-    );
-    insertStep.run(
-      "cmd-dispatched",
-      dispatchedStep.id,
-      dispatchedStep.key,
-      "dispatched",
-      1003,
-      null,
-    );
-
-    // Populate pre-slice shadow tables to verify 0002 drops them cleanly.
-    raw
-      .prepare("INSERT INTO place (document_key, title, updated_ms) VALUES ('doc:1', 'A', 1000)")
-      .run();
-    raw
-      .prepare(
-        "INSERT INTO command_claim (command_id, ord, kind, claim_json) VALUES ('cmd-bridge', 0, 'slot', '{}')",
-      )
-      .run();
-    raw.close();
-
-    const migrated = open(path);
-    expect(migrated.epoch).toBe(preEpoch);
-    expect(migrated.admission()).toEqual({ open: true });
-    expect(existsSync(migrated.fencePath)).toBe(true);
-    expect(existsSync(`${path}.epoch`)).toBe(false);
-    expect(
-      migrated.db.select({ value: kv.value }).from(kv).where(eq(kv.key, "epoch")).get(),
-    ).toEqual({ value: preEpoch });
-
-    const tables = (
-      migrated.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
-        name: string;
-      }[]
-    ).map((row) => row.name);
-    for (const dropped of ["command_claim", "command_consumes", "work_edit_path", "place"])
-      expect(tables).not.toContain(dropped);
-
-    const commands = new Map(
-      migrated.db
-        .select({ id: command.id, state: command.state })
-        .from(command)
-        .all()
-        .map((row) => [row.id, row.state]),
-    );
-    expect(commands.get("cmd-bridge")).toBe("succeeded");
-    expect(commands.get("cmd-sdk")).toBe("succeeded");
-    expect(commands.get("cmd-dispatched")).toBe("running");
-
-    const attempts = new Map(
-      migrated.db
-        .select({
-          commandId: opAttempt.commandId,
-          state: opAttempt.state,
-          dispatchedMs: opAttempt.dispatchedMs,
-          evidenceSha: opAttempt.evidenceSha,
-        })
-        .from(opAttempt)
-        .all()
-        .map((row) => [row.commandId, row]),
-    );
-    expect(attempts.get("cmd-bridge")).toEqual({
-      commandId: "cmd-bridge",
-      state: "succeeded",
-      dispatchedMs: 1001,
-      evidenceSha: oldBridgeSha,
-    });
-    expect(attempts.get("cmd-sdk")).toEqual({
-      commandId: "cmd-sdk",
-      state: "succeeded",
-      dispatchedMs: 1002,
-      evidenceSha: oldSdkSha,
-    });
-    expect(attempts.get("cmd-dispatched")).toEqual({
-      commandId: "cmd-dispatched",
-      state: "open",
-      dispatchedMs: 1003,
-      evidenceSha: null,
-    });
   });
 
   // Windows ignores directory modes, and the Windows ACL case is owed on kp-pc (windows-desk).
@@ -676,43 +491,6 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
     } else {
       expect(ops).toEqual(["write:wx:true", `rename:true:${db.fencePath}`]);
     }
-  });
-
-  test("P30r: an un-migrated pre-slice pe.db missing BOTH fences refuses admission until the offline reset door runs", () => {
-    const path = tempDb();
-    mkdirSync(dirname(path), { recursive: true });
-    const preEpoch = "pre-slice-lost-both-fences";
-    const raw = new DatabaseSync(path);
-    raw.exec(`
-      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
-      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
-    `);
-    raw.exec(preSliceDdl);
-    raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run(preEpoch);
-    raw.close();
-
-    // Neither `${path}.epoch` nor external fence exists.
-    expect(existsSync(`${path}.epoch`)).toBe(false);
-    expect(existsSync(peDbFencePath(path))).toBe(false);
-
-    const refused = openPeDb(path);
-    expect(refused.admission()).toMatchObject({ open: false });
-    refused.close();
-
-    // Reopening stays refused until operator runs the offline reset door.
-    const stillRefused = openPeDb(path);
-    expect(stillRefused.admission()).toMatchObject({ open: false });
-    stillRefused.close();
-
-    // Offline reset door reopens admission cleanly.
-    const reset = resetPeDbDiscardFenceOffline(path);
-    expect(reset.epoch).toBe(preEpoch);
-    expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-
-    const reopened = open(path);
-    expect(reopened.epoch).toBe(preEpoch);
-    expect(reopened.admission()).toEqual({ open: true });
-    expect(reopened.discardedAt()).toBe(reset.discardedAt);
   });
 
   test("P31: offline reset door refuses against a live writer without sweeping dispatched attempts, and resets offline without sweeping", () => {
@@ -815,477 +593,6 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       third.db.select({ value: kv.value }).from(kv).where(eq(kv.key, "fence_pending")).get(),
     ).toBeUndefined();
   });
-
-  test("0002 triggers: NEW dispatched cancelled rows require evidence, legacy cancelled sibling upsert succeeds, and cancelled rows with evidence are immutable", () => {
-    const db = open(tempDb());
-    insertCommand(db, "c-can", "cancelled", 10);
-    // Dispatched native cancelled without evidence MUST abort on INSERT and UPDATE.
-    expect(() =>
-      db.transaction("cancelled-no-evidence", () =>
-        insertAttempt(db, "c-can", "a-can", { state: "cancelled", dispatched: 10 }),
-      ),
-    ).toThrow(/op_attempt_native_cancelled_evidence/);
-
-    insertAttempt(db, "c-can", "a-disp", { state: "dispatched", dispatched: 10 });
-    expect(() =>
-      db.transaction("cancelled-update-no-evidence", () =>
-        db.db
-          .update(opAttempt)
-          .set({ state: "cancelled", evidenceSha: null })
-          .where(eq(opAttempt.id, "a-disp"))
-          .run(),
-      ),
-    ).toThrow(/op_attempt_native_cancelled_evidence/);
-
-    // With evidence, dispatched cancelled succeeds and becomes immutable.
-    db.db
-      .update(opAttempt)
-      .set({ state: "cancelled", evidenceSha: "c".repeat(64) })
-      .where(eq(opAttempt.id, "a-disp"))
-      .run();
-    expect(() =>
-      db.transaction("cancelled-immutable-state", () =>
-        db.db.update(opAttempt).set({ state: "failed" }).where(eq(opAttempt.id, "a-disp")).run(),
-      ),
-    ).toThrow(/op_attempt_outcome_immutable/);
-    expect(() =>
-      db.transaction("cancelled-immutable-sha", () =>
-        db.db
-          .update(opAttempt)
-          .set({ evidenceSha: "d".repeat(64) })
-          .where(eq(opAttempt.id, "a-disp"))
-          .run(),
-      ),
-    ).toThrow(/op_attempt_outcome_immutable/);
-  });
-
-  test("V3-C: real 0.7.41-shaped 0001_pe_db with populated rows upgrades via one forward migration with all historical rows unchanged byte-for-byte", () => {
-    const path = tempDb();
-    mkdirSync(dirname(path), { recursive: true });
-    const preEpoch = "0.7.41-epoch";
-    const oldBridgeSha = "1".repeat(64);
-    const oldSdkSha = "2".repeat(64);
-
-    const raw = new DatabaseSync(path);
-    raw.exec(`
-      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
-      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
-    `);
-    raw.exec(preSliceDdl);
-    raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run(preEpoch);
-    raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('opaque', 'k1', 'v1')").run();
-    writeFileSync(`${path}.epoch`, JSON.stringify({ version: 1, epoch: preEpoch }));
-
-    const bridgeStep = {
-      id: "hist-bridge-step",
-      key: "fans.apply",
-      kind: "native",
-      transport: "bridge",
-      bridgeReply: "touched",
-      touched: { kind: "wrote", transactions: ["apply 1"], added: 1, modified: 0, deleted: 0 },
-      input: {},
-      dispatchedAt: "2026-12-08T12:00:01Z",
-      state: "succeeded",
-      result: { applied: true },
-    };
-    const sdkStep = {
-      id: "hist-sdk-step",
-      key: "instances.start",
-      kind: "native",
-      transport: "sdk",
-      input: { argv: ["session", "start", "--request-id", "<request-id>", "--json"] },
-      dispatchedAt: "2026-12-08T12:00:02Z",
-      state: "succeeded",
-      result: { state: "ok", id: "acc-r1" },
-    };
-    const cancelStep = {
-      id: "hist-cancel-step",
-      key: "fans.apply",
-      kind: "native",
-      transport: "bridge",
-      input: {},
-      dispatchedAt: "2026-12-08T12:00:03Z",
-      state: "cancelled",
-      error: "Revit cancelled",
-      status: 499,
-    };
-    const openStep = {
-      id: "hist-open-step",
-      key: "fans.apply",
-      kind: "native",
-      transport: "bridge",
-      input: {},
-      dispatchedAt: "2026-12-08T12:00:04Z",
-      state: "unknown",
-      error: "host crashed",
-      status: 503,
-    };
-
-    const insertCmd = raw.prepare(`
-      INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
-      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 1000, 1000)
-    `);
-    const insertStep = raw.prepare(`
-      INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
-      VALUES (?, ?, 0, 'native', ?, '0.7.41-incarnation', ?, ?, ?)
-    `);
-
-    const bridgeJson = receiptJson("hist-bridge", uuid(801), 1, "succeeded", bridgeStep);
-    const sdkJson = receiptJson("hist-sdk", uuid(802), 2, "succeeded", sdkStep);
-    const cancelJson = JSON.stringify(
-      persistedReceiptSchema.parse({
-        schema: 1,
-        id: uuid(803),
-        revision: 1,
-        at: "2026-12-08T12:00:03Z",
-        stamp: null,
-        join: { actionId: uuid(803), requestId: uuid(803) },
-        body: {
-          kind: "action",
-          value: {
-            id: "hist-cancel",
-            key: "fans.apply",
-            state: "cancelled",
-            error: "Revit cancelled",
-            status: 499,
-            caller: { kind: "human", via: "local" },
-            basis: null,
-            effects: [],
-            consumes: [],
-            claims: [],
-            target: { kind: "host" },
-            input: {},
-            steps: [cancelStep],
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: "none",
-            startedAt: "2026-12-08T12:00:03Z",
-          },
-        },
-      }),
-    );
-    const openJson = JSON.stringify(
-      persistedReceiptSchema.parse({
-        schema: 1,
-        id: uuid(804),
-        revision: 1,
-        at: "2026-12-08T12:00:04Z",
-        stamp: null,
-        join: { actionId: uuid(804), requestId: uuid(804) },
-        body: {
-          kind: "action",
-          value: {
-            id: "hist-open",
-            key: "fans.apply",
-            state: "unknown",
-            error: "host crashed",
-            status: 503,
-            caller: { kind: "human", via: "local" },
-            basis: null,
-            effects: [],
-            consumes: [],
-            claims: [],
-            target: { kind: "host" },
-            input: {},
-            steps: [openStep],
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: "none",
-            startedAt: "2026-12-08T12:00:04Z",
-          },
-        },
-      }),
-    );
-
-    insertCmd.run(
-      "hist-bridge",
-      uuid(801),
-      "fans.apply",
-      "a".repeat(64),
-      "succeeded",
-      1001,
-      bridgeJson,
-      1,
-    );
-    insertStep.run("hist-bridge", bridgeStep.id, bridgeStep.key, "succeeded", 1001, oldBridgeSha);
-    insertCmd.run(
-      "hist-sdk",
-      uuid(802),
-      "instances.start",
-      "b".repeat(64),
-      "succeeded",
-      1002,
-      sdkJson,
-      2,
-    );
-    insertStep.run("hist-sdk", sdkStep.id, sdkStep.key, "succeeded", 1002, oldSdkSha);
-    insertCmd.run(
-      "hist-cancel",
-      uuid(803),
-      "fans.apply",
-      "c".repeat(64),
-      "cancelled",
-      1003,
-      cancelJson,
-      3,
-    );
-    insertStep.run("hist-cancel", cancelStep.id, cancelStep.key, "cancelled", 1003, null);
-    insertCmd.run(
-      "hist-open",
-      uuid(804),
-      "fans.apply",
-      "d".repeat(64),
-      "unknown",
-      1004,
-      openJson,
-      4,
-    );
-    insertStep.run("hist-open", openStep.id, openStep.key, "open", 1004, null);
-    const openWithDigestSha = "e".repeat(64);
-    const openWithDigestStep = {
-      id: "hist-open-digest-step",
-      key: "fans.apply",
-      kind: "native" as const,
-      transport: "bridge" as const,
-      input: {},
-      dispatchedAt: "2026-12-08T12:00:05Z",
-      state: "unknown" as const,
-      error: "host crashed after partial write",
-      status: 503,
-    };
-    const openWithDigestJson = JSON.stringify(
-      persistedReceiptSchema.parse({
-        schema: 1,
-        id: uuid(805),
-        revision: 1,
-        at: "2026-12-08T12:00:05Z",
-        stamp: null,
-        join: { actionId: uuid(805), requestId: uuid(805) },
-        body: {
-          kind: "action",
-          value: {
-            id: "hist-open-digest",
-            key: "fans.apply",
-            state: "unknown",
-            error: "host crashed after partial write",
-            status: 503,
-            caller: { kind: "human", via: "local" },
-            basis: null,
-            effects: [],
-            consumes: [],
-            claims: [],
-            target: { kind: "host" },
-            input: {},
-            steps: [openWithDigestStep],
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: "none",
-            startedAt: "2026-12-08T12:00:05Z",
-          },
-        },
-      }),
-    );
-    insertCmd.run(
-      "hist-open-digest",
-      uuid(805),
-      "fans.apply",
-      "e".repeat(64),
-      "unknown",
-      1005,
-      openWithDigestJson,
-      5,
-    );
-    insertStep.run(
-      "hist-open-digest",
-      openWithDigestStep.id,
-      openWithDigestStep.key,
-      "open",
-      1005,
-      openWithDigestSha,
-    );
-    raw
-      .prepare(
-        "INSERT INTO host_fact (kind, run_ref, subject_id, payload_json, created_ms) VALUES ('receipt', NULL, NULL, ?, 1001)",
-      )
-      .run(bridgeJson);
-    raw
-      .prepare("INSERT INTO place (document_key, title, updated_ms) VALUES ('doc:1', 'A', 1000)")
-      .run();
-
-    const commandsBefore = raw.prepare("SELECT * FROM command ORDER BY id").all();
-    const attemptsBefore = raw.prepare("SELECT * FROM op_attempt ORDER BY command_id, id").all();
-    const factsBefore = raw.prepare("SELECT * FROM host_fact ORDER BY seq").all();
-    raw.close();
-
-    const upgraded = open(path);
-    expect(upgraded.admission()).toEqual({ open: true });
-    expect(upgraded.epoch).toBe(preEpoch);
-
-    // The forward migrations after 0001_pe_db.
-    const migrationIds = (
-      upgraded.raw.prepare("SELECT id FROM _pe_migrations ORDER BY id").all() as { id: string }[]
-    ).map((r) => r.id);
-    expect(migrationIds).toEqual([
-      "0001_pe_db",
-      "0002_native_evidence_and_prune",
-      "0003_retire_host_and_workspace_work",
-      "0004_home_write_logical_paths",
-    ]);
-
-    // Every historical row — including a non-terminal open attempt carrying a non-null digest —
-    // comes through byte-for-byte unchanged.
-    expect(upgraded.raw.prepare("SELECT * FROM command ORDER BY id").all()).toEqual(commandsBefore);
-    expect(upgraded.raw.prepare("SELECT * FROM op_attempt ORDER BY command_id, id").all()).toEqual(
-      attemptsBefore,
-    );
-    expect(
-      upgraded.raw
-        .prepare("SELECT state, evidence_sha FROM op_attempt WHERE id = ?")
-        .get(openWithDigestStep.id),
-    ).toEqual({ state: "open", evidence_sha: openWithDigestSha });
-    expect(upgraded.raw.prepare("SELECT * FROM host_fact ORDER BY seq").all()).toEqual(factsBefore);
-  });
-
-  test("V3-C: pe.db carrying any unreleased dev migration ID (0002–0004) fails fast with a plain dev-reset message", () => {
-    for (const retiredId of [
-      "0002_prune_shadow_tables",
-      "0003_native_evidence",
-      "0004_native_evidence_triggers",
-    ] as const) {
-      const path = tempDb();
-      mkdirSync(dirname(path), { recursive: true });
-      const raw = new DatabaseSync(path);
-      raw.exec(`
-        CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
-        INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
-      `);
-      raw.exec(preSliceDdl);
-      raw.prepare("INSERT INTO _pe_migrations (id, applied_ms) VALUES (?, 2000)").run(retiredId);
-      raw.close();
-
-      let thrown: unknown;
-      try {
-        openPeDb(path);
-      } catch (error) {
-        thrown = error;
-      }
-      expect(thrown, retiredId).toBeInstanceOf(Error);
-      const message = (thrown as Error).message;
-      expect(message, retiredId).toMatch(/delete|reset/i);
-      expect(message, retiredId).toContain(retiredId);
-      expect(message, retiredId).toContain(path);
-      expect(message, retiredId).toContain(peDbFencePath(path));
-    }
-  });
-  test("0004: legacy OS-path home writes become logical seq-keyed writes; an undo mark becomes its restore write", () => {
-    const path = tempDb();
-    mkdirSync(dirname(path), { recursive: true });
-    const raw = new DatabaseSync(path);
-    raw.exec(`
-      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
-      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
-    `);
-    raw.exec(preSliceDdl);
-    const home = resolve(tmpdir(), "pe-home-user");
-    const fans = join(home, "Settings", "fans.json");
-    const [a, b, c] = ["a", "b", "c"].map((ch) => ch.repeat(64));
-    const by = { kind: "human", via: "local" };
-    const pea = { kind: "pea", thread: "t1", turn: "u1" };
-    const row = (at: string, sha: string, prior: string | null, file = fans) =>
-      JSON.stringify({
-        kind: "home-write",
-        place: "fans at user",
-        path: file,
-        sha256: sha,
-        priorSha256: prior,
-        by,
-        at,
-        owner: "fans",
-        tier: "user",
-        home,
-      });
-    const insert = raw.prepare(
-      "INSERT INTO home_write (path, home, owner, sha256, prior_sha256, row_json, undone_at, undone_by_json) VALUES (?, ?, 'fans', ?, ?, ?, ?, ?)",
-    );
-    // A -> B (undone at t2 by Pea), then A -> C at t3; and one row whose path left its home.
-    insert.run(
-      fans,
-      home,
-      b,
-      a,
-      row("2026-12-01T00:00:01Z", b, a),
-      "2026-12-01T00:00:02Z",
-      JSON.stringify(pea),
-    );
-    insert.run(fans, home, c, a, row("2026-12-01T00:00:03Z", c, a), null, null);
-    const outside = resolve(tmpdir(), "elsewhere.json");
-    insert.run(outside, home, c, null, row("2026-12-01T00:00:04Z", c, null, outside), null, null);
-    raw.close();
-
-    const upgraded = open(path);
-    const rows = upgraded.raw
-      .prepare(
-        "SELECT seq, tier, home_id, rel_path, sha256, prior_sha256, at_ms, by_json, state, undo_of_seq, undone_by_seq FROM home_write ORDER BY seq",
-      )
-      .all();
-    const homeId = desktopHomeId("user", home);
-    expect(homeId).toMatch(/^home_[0-9a-f]{16}$/);
-    const logical = {
-      tier: "user",
-      home_id: homeId,
-      rel_path: "Settings/fans.json",
-      state: "applied",
-    };
-    expect(rows).toEqual([
-      {
-        seq: 1,
-        ...logical,
-        sha256: b,
-        prior_sha256: a,
-        at_ms: Date.parse("2026-12-01T00:00:01Z"),
-        by_json: JSON.stringify(by),
-        undo_of_seq: null,
-        undone_by_seq: 2,
-      },
-      {
-        seq: 2,
-        ...logical,
-        sha256: a,
-        prior_sha256: b,
-        at_ms: Date.parse("2026-12-01T00:00:02Z"),
-        by_json: JSON.stringify(pea),
-        undo_of_seq: 1,
-        undone_by_seq: null,
-      },
-      {
-        seq: 3,
-        ...logical,
-        sha256: c,
-        prior_sha256: a,
-        at_ms: Date.parse("2026-12-01T00:00:03Z"),
-        by_json: JSON.stringify(by),
-        undo_of_seq: null,
-        undone_by_seq: null,
-      },
-    ]);
-    // Gate 4: the upgraded table refuses every OS-path shape at the database.
-    for (const bad of ["C:\\foo", "G:\\bar", "a\\b", "/abs", "../escape", "a/../b"]) {
-      expect(() =>
-        upgraded.raw
-          .prepare(
-            "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('user', 'home_x', ?, NULL, 1, '{}', 'applied')",
-          )
-          .run(bad),
-      ).toThrow(/CHECK constraint failed: home_write_rel_path/);
-    }
-    expect(() =>
-      upgraded.raw
-        .prepare(
-          "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('user', ?, 'a.json', NULL, 1, '{}', 'applied')",
-        )
-        .run("C:\\Users\\pe"),
-    ).toThrow(/CHECK constraint failed: home_write_home_id/);
-  });
 });
 
 describe("pe.db Work and Save As", () => {
@@ -1298,39 +605,6 @@ describe("pe.db Work and Save As", () => {
         after: value,
       },
     ],
-  });
-
-  test("0003 deletes retired host and named-workspace Work once and keeps document and file Work", async () => {
-    const path = tempDb();
-    const db = open(path);
-    const store = peDbRouteDocumentStore(() => db);
-    const keys = [
-      "fans/target:",
-      "fans/workspace:w1",
-      "fans/document:C:/Models/A.rvt",
-      "fans/document:C:/x/workspace:y.rvt",
-      "file:user/Settings/fans.json",
-    ];
-    for (const targetKey of keys)
-      await store.setState({ targetKey, route: "fans", value: envelope(1, { a: 1 }) });
-    db.raw
-      .prepare("DELETE FROM _pe_migrations WHERE id = '0003_retire_host_and_workspace_work'")
-      .run();
-    db.raw.prepare("UPDATE subject SET sink = 'work'").run();
-    db.close();
-    const reopened = open(path);
-    const rows = reopened.db
-      .select({ scopeKey: subject.scopeKey, sink: subject.sink })
-      .from(subject)
-      .orderBy(subject.id)
-      .all();
-    expect(rows).toEqual([
-      { scopeKey: "fans/document:C:/Models/A.rvt", sink: "work" },
-      { scopeKey: "fans/document:C:/x/workspace:y.rvt", sink: "work" },
-      { scopeKey: "file:user/Settings/fans.json", sink: "home-file" },
-    ]);
-    // The retired rows' edits went with them.
-    expect(reopened.db.select({ n: count() }).from(workEdit).get()).toEqual({ n: 3 });
   });
 
   test("a document Work holding every schedule's staged cells fits MAX_SAVED_BYTES with headroom", async () => {
