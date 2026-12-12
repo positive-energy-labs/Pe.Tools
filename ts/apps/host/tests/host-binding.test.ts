@@ -4,8 +4,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import childProcess from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
 import {
   authorizeShutdownFor,
   claimServiceHost,
@@ -19,7 +17,7 @@ import {
 } from "@pe/host-contracts/credential-read";
 import { discoverService, readServiceFile } from "@pe/host-contracts/node/service-credentials";
 import { createServiceFile, writeServiceFile } from "@pe/revit-client/pe-service";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test } from "vite-plus/test";
 import { hostServiceName } from "@pe/host-contracts/node/service-identity";
 import { installedPort, prepareHostBinding, type HostOwnership } from "../src/host-lifecycle.ts";
 
@@ -32,45 +30,41 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test.skipIf(process.platform !== "win32")(
-  "SDK verified discovery finds a live claimed incumbent via its owner lock without spawning PowerShell",
-  async () => {
-    const root = temp();
-    const claimed = await claimServiceHost(root, {
-      name: "host",
-      lane: "installed",
-      version: "0.7.31",
-      port: installedPort,
-      executablePath: process.execPath,
-      shutdown: "/admin/shutdown",
-      policy: { evicts: [] },
-    });
-    if (!claimed.claimed) throw Error(claimed.reason);
-    const execFile = vi.spyOn(childProcess, "execFile");
-    // The packaged SDK reads Node's named export even when Vitest externalizes it.
-    syncBuiltinESMExports();
-    try {
-      expect(claimed.handle.serviceFile.lockIdentity).toBeTruthy();
-      expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
-      execFile.mockImplementation(((...args: unknown[]) => {
-        const callback = args.at(-1) as (error: Error, stdout: string, stderr: string) => void;
-        callback(Error("identity query timed out"), "", "");
-        return {} as ReturnType<typeof execFile>;
-      }) as typeof childProcess.execFile);
-      // SDK beta.242 probes the kernel-released SQLite owner lock rather than spawning PowerShell.
-      expect(await discoverService(root, "host", { verifyOwner: true })).toEqual(
-        claimed.handle.serviceFile,
-      );
-      expect(execFile).not.toHaveBeenCalled();
-      expect(await readServiceFile(root, "host")).toEqual(claimed.handle.serviceFile);
-      expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
-    } finally {
-      execFile.mockRestore();
-      syncBuiltinESMExports();
-      await claimed.handle.release();
-    }
-  },
-);
+test("SDK verified discovery finds a live claimed incumbent via its owner lock without spawning PowerShell", async () => {
+  const root = temp();
+  const emptyPathDir = temp();
+  const claimed = await claimServiceHost(root, {
+    name: "host",
+    lane: "installed",
+    version: "0.7.31",
+    port: installedPort,
+    executablePath: process.execPath,
+    shutdown: "/admin/shutdown",
+    policy: { evicts: [] },
+  });
+  if (!claimed.claimed) throw Error(claimed.reason);
+  const prevPath = process.env.PATH;
+  const prevPathWin = process.env.Path;
+  try {
+    expect(claimed.handle.serviceFile.lockIdentity).toBeTruthy();
+    expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
+    // SDK beta.242 probes the kernel-released SQLite owner lock rather than spawning PowerShell,
+    // so discovery succeeds even when PATH holds no executables.
+    process.env.PATH = emptyPathDir;
+    if (prevPathWin !== undefined) process.env.Path = emptyPathDir;
+    expect(await discoverService(root, "host", { verifyOwner: true })).toEqual(
+      claimed.handle.serviceFile,
+    );
+    expect(await readServiceFile(root, "host")).toEqual(claimed.handle.serviceFile);
+    expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    if (prevPathWin === undefined) delete process.env.Path;
+    else process.env.Path = prevPathWin;
+    await claimed.handle.release();
+  }
+});
 
 test("claim denial and release revoke only their own shutdown credentials", async () => {
   const root = temp();
@@ -316,12 +310,27 @@ test("an installed launch refuses an unverifiable recorded peer after the boot-w
   if (!file) throw Error("Cannot verify the test process start time");
   await writeServiceFile(ownership.rootPath, ownership.serviceName, file);
   const waits: number[] = [];
+  const discoverCalls: Array<[string, string, { readonly verifyOwner?: boolean } | undefined]> = [];
+  let choosePortCalls = 0;
+  let retireCalls = 0;
   const dependencies = {
     ...machine(new Map([[installedPort, ownership.executablePath]])),
-    discover: vi.fn(async () => null),
+    discover: async (
+      appBase: string,
+      name: string,
+      options?: { readonly verifyOwner?: boolean },
+    ) => {
+      discoverCalls.push([appBase, name, options]);
+      return null;
+    },
     occupants: async () => [{ pid: file.pid, executable: ownership.executablePath }],
-    choosePort: vi.fn(),
-    retire: vi.fn(),
+    choosePort: async () => {
+      choosePortCalls += 1;
+      return 0;
+    },
+    retire: async () => {
+      retireCalls += 1;
+    },
     sleep: async (ms: number) => {
       waits.push(ms);
     },
@@ -330,16 +339,16 @@ test("an installed launch refuses an unverifiable recorded peer after the boot-w
     `Installed host refused: service '${ownership.serviceName}' has an unverifiable record (pid ${file.pid}, executable ${ownership.executablePath}, service '${ownership.serviceName}') on port ${file.port}. The first host keeps serving.`,
   );
   expect(waits).toEqual(Array(60).fill(500));
-  expect(dependencies.discover).toHaveBeenCalledTimes(62);
-  expect(dependencies.discover).toHaveBeenLastCalledWith(
+  expect(discoverCalls).toHaveLength(62);
+  expect(discoverCalls.at(-1)).toEqual([
     ownership.rootPath,
     ownership.serviceName,
     {
       verifyOwner: true,
     },
-  );
-  expect(dependencies.choosePort).not.toHaveBeenCalled();
-  expect(dependencies.retire).not.toHaveBeenCalled();
+  ]);
+  expect(choosePortCalls).toBe(0);
+  expect(retireCalls).toBe(0);
   const recorded = await readServiceFile(ownership.rootPath, ownership.serviceName);
   expect(recorded).toEqual({ ...file, token: expect.any(Object) });
   expect(reveal(recorded!.token)).toBe(file.token());

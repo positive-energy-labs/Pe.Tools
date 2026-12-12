@@ -15,10 +15,6 @@ const repo = resolve(import.meta.dirname, "../../../..");
  * real harness removes it here, and the guard fails if a listed file goes clean and stays listed.
  */
 const FROZEN = new Set([
-  "ts/apps/host/tests/boundary.test.ts",
-  "ts/apps/host/tests/host-binding.test.ts",
-  "ts/apps/host/tests/runtime-owner-agreement.test.ts",
-  "ts/apps/host/tests/websocket-lifetime.test.ts",
   "ts/apps/pea/tests/browser-worker.test.ts",
   "ts/apps/pea/tests/browser.test.ts",
   "ts/packages/browser/tests/cli.test.ts",
