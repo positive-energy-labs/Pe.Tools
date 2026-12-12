@@ -1,11 +1,11 @@
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import { lstat, stat } from "node:fs/promises";
 import { readFileSync, unlinkSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { basename, dirname, join, win32 } from "node:path";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { Effect, FileSystem, Semaphore } from "effect";
+import { Effect, FileSystem, Option, Semaphore } from "effect";
 import type {
   MemberIssue,
   PodList,
@@ -47,9 +47,10 @@ import { shippedPodsSettled } from "./installed-pods.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
-import { hostState } from "./host-ownership.ts";
-import type { ContentAddress } from "@pe/host-core";
-import { addressOf, applyHome, homeFileKind, runHomes, type HomeOutcome } from "./home-apply.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
+import { RequestIdentity, type ContentAddress, type RequestIdentityValue } from "@pe/host-core";
+import { addressOf, applyHome, runHomes, type HomeOutcome } from "./home-apply.ts";
+import { homeFileKind } from "./home-file-kind.ts";
 import { fileWorkRefusal } from "./file-homes.ts";
 import { invocationContext } from "@pe/runtime/context";
 import {
@@ -139,7 +140,7 @@ export const runsDirectory = (
   pod: string | null | undefined,
   ctx: Pick<PodContext, "machine" | "podsRoot"> = {},
 ) => {
-  const machine = ctx.machine ?? hostState();
+  const machine = ctx.machine ?? resolveDesktopHostConfig().stateTree();
   return pod
     ? stateDirectory(stateScope(machine, machine.runs), pod)
     : stateScope(machine, machine.podlessRuns);
@@ -544,18 +545,29 @@ const throughDoor = (
   expectSha256: string | null,
   pointer: string | null | undefined,
 ) =>
-  Effect.tryPromise({
-    try: async () => {
-      const wrote = await applyHome(
-        { tier, root, path: file.path, pointer: pointer ?? null },
-        content,
-        expectSha256,
-        invocationContext()?.caller ?? { kind: "anonymous" },
-      );
-      if (wrote.ok) await reconcilePackageChanges();
-      return wrote;
-    },
-    catch: (error) => new LocalOpError(key, errorMessage(error), 500),
+  Effect.gen(function* () {
+    const ambientIdentity = Option.getOrUndefined(yield* Effect.serviceOption(RequestIdentity));
+    const fallbackCaller = invocationContext()?.caller ?? { kind: "anonymous" as const };
+    // P-045: prefer the live fiber's RequestIdentity (preserving readOnly); non-HTTP callers
+    // fail closed to readOnly: true for anonymous / external-mcp callers.
+    const identity: RequestIdentityValue = ambientIdentity ?? {
+      requestId: randomUUID(),
+      caller: fallbackCaller,
+      readOnly: fallbackCaller.kind !== "human" && fallbackCaller.kind !== "pea",
+    };
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const wrote = await applyHome(
+          { tier, root, path: file.path, pointer: pointer ?? null },
+          content,
+          expectSha256,
+          identity,
+        );
+        if (wrote.ok) await reconcilePackageChanges();
+        return wrote;
+      },
+      catch: (error) => new LocalOpError(key, errorMessage(error), 500),
+    });
   });
 
 const writablePath = Effect.fnUntraced(function* (
@@ -598,7 +610,10 @@ const memberTarget = Effect.fnUntraced(function* (
   const root = dirname(dirname(directory));
   const tier = podHome(directory, ctx.pointer)?.tier ?? "user";
   const file = homeFileKind.in(
-    stateTree(dirname((ctx.machine ?? hostState()).state)).home({ root, tier }),
+    stateTree(dirname((ctx.machine ?? resolveDesktopHostConfig().stateTree()).state)).home({
+      root,
+      tier,
+    }),
     [basename(dirname(directory)), basename(directory), ...member.split("/")],
   );
   return { file, root, tier, directory };
@@ -623,7 +638,7 @@ export const throughPodUndoDoor = <A>(
       const target = yield* memberTarget({ pod, path: member }, ctx, key);
       const now = yield* Effect.promise(() =>
         runHomes(
-          { kind: "human", via: "local" },
+          { requestId: randomUUID(), caller: { kind: "human", via: "local" }, readOnly: true },
           addressOf({
             tier: target.tier,
             root: target.root,

@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { z } from "zod";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
 const revitConnections = new Map<string, string>();
 let pending = Promise.resolve();
@@ -16,27 +16,38 @@ const startupKind = stateKind({
   ],
 });
 
-export function recordStartup(kind: "unpack" | "revit", observation: object): void {
-  if (hostOwnership.lane !== "installed") return;
+export function recordStartup(
+  kind: "unpack" | "revit",
+  observation: object,
+  config: Pick<
+    DesktopHostConfigValue,
+    "lane" | "rootPath" | "serviceName" | "stateTree"
+  > = resolveDesktopHostConfig(),
+): void {
+  if (config.lane !== "installed") return;
   pending = pending
     .then(() => {
-      const serviceFileName = basename(
-        serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
-      );
-      const file = startupKind.in(hostState(), serviceFileName, process.pid, kind);
+      const serviceFileName = basename(serviceFilePath(config.rootPath, config.serviceName));
+      const file = startupKind.in(config.stateTree(), serviceFileName, process.pid, kind);
       updateState(file, () => ({ ...observation, pid: process.pid }));
     })
     .catch(() => {});
 }
 
-export function recordRevitConnection(sessionId: string | null): void {
+export function recordRevitConnection(
+  sessionId: string | null,
+  config: Pick<
+    DesktopHostConfigValue,
+    "lane" | "rootPath" | "serviceName" | "stateTree"
+  > = resolveDesktopHostConfig(),
+): void {
   if (
-    hostOwnership.lane !== "installed" ||
+    config.lane !== "installed" ||
     !sessionId ||
     revitConnections.has(sessionId) ||
     revitConnections.size >= 128
   )
     return;
   revitConnections.set(sessionId, new Date().toISOString());
-  recordStartup("revit", { connections: Object.fromEntries(revitConnections) });
+  recordStartup("revit", { connections: Object.fromEntries(revitConnections) }, config);
 }

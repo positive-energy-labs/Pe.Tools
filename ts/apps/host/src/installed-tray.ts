@@ -4,18 +4,23 @@ import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/node/service-credentials";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { trayOwnerArguments } from "@pe/host-contracts/node/service-identity";
-import { hostOwnership } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
-export function trayExecutable() {
-  if (hostOwnership.lane === "installed") {
-    const hostDirectory = hostOwnership.installedRoot
-      ? dirname(join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:host"]))
-      : dirname(hostOwnership.executablePath);
+export function trayExecutable(
+  config: Pick<
+    DesktopHostConfigValue,
+    "lane" | "installedRoot" | "executablePath" | "sourceRoot"
+  > = resolveDesktopHostConfig(),
+) {
+  if (config.lane === "installed") {
+    const hostDirectory = config.installedRoot
+      ? dirname(join(config.installedRoot, productInstallLayout["VersionedApp:host"]))
+      : dirname(config.executablePath);
     return join(hostDirectory, "tray", "Pe.Host.Tray.exe");
   }
-  if (!hostOwnership.sourceRoot) throw Error("The native tray needs the Host checkout.");
+  if (!config.sourceRoot) throw Error("The native tray needs the Host checkout.");
   return join(
-    hostOwnership.sourceRoot,
+    config.sourceRoot,
     ".artifacts",
     "build",
     "Pe.Host.Tray",
@@ -28,15 +33,19 @@ export function installedTrayArguments(
   file: ServiceFile,
   show: boolean,
   recoveryRequestId?: string,
+  config: Pick<
+    DesktopHostConfigValue,
+    "lane" | "serviceName" | "rootPath" | "sourceRoot" | "installedRoot"
+  > = resolveDesktopHostConfig(),
 ): string[] {
   return [
-    ...trayOwnerArguments(hostOwnership),
+    ...trayOwnerArguments(config),
     "--parent-pid",
     String(file.pid),
     "--parent-start",
     file.processStartUtc,
     "--service-file",
-    serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+    serviceFilePath(config.rootPath, config.serviceName),
     ...(recoveryRequestId ? ["--recover-update", recoveryRequestId] : []),
     ...(show ? ["--show"] : []),
   ];
@@ -48,6 +57,7 @@ export async function startInstalledTray(
   show = false,
   recoveryRequestId?: string,
   shutdownRequestId: () => string | null = () => null,
+  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ): Promise<() => Promise<void>> {
   let stopping = false;
   let retries = 0;
@@ -74,8 +84,8 @@ export async function startInstalledTray(
   const launch = async () => {
     const child = spawnHostChild(
       "Tray",
-      trayExecutable(),
-      installedTrayArguments(handle.serviceFile, show, recoveryRequestId),
+      trayExecutable(config),
+      installedTrayArguments(handle.serviceFile, show, recoveryRequestId, config),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
     const exited = new Promise<void>((resolve) => {

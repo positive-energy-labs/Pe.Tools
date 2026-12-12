@@ -9,9 +9,10 @@ import {
 } from "@pe/host-contracts/agent";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import type { HostSessionScope, TsOnlyRequest } from "@pe/host-contracts/operation-types";
-import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
+import type { RevitFleet } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
+import { matchRosterDocument, type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { contentHomes, contentRootsReady } from "./content-roots.ts";
 import { listPackages, productPodsRoots } from "./packages.ts";
 import { requirePackageEnabled } from "./package-lifecycle.ts";
@@ -103,12 +104,12 @@ async function readRibbonTier(
 export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
   { picker }: TsOnlyRequest<"toolbar.ribbon.read">,
   scope: HostSessionScope | undefined,
-  bridge: Pick<RevitBridge["Service"], "list">,
+  fleet: Pick<RevitFleet["Service"], "roster">,
 ) {
   const key = documentKeySchema.safeParse(scope?.documentKey).data;
-  const target = key
-    ? rosterRow(
-        (yield* bridge.list).filter(
+  const target: TargetDocumentRow | undefined = key
+    ? matchRosterDocument(
+        (yield* fleet.roster).documents.filter(
           ({ sessionId }) => !scope?.bridgeSessionId || sessionId === scope.bridgeSessionId,
         ),
         key,
@@ -123,8 +124,8 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
         409,
       ),
     );
-  const project = target?.document.isFamilyDocument === false ? target.document : undefined;
-  const pointer = project?.projectHome;
+  const project = target && target.isFamilyDocument !== true ? target : undefined;
+  const pointer = project?.projectHome ?? null;
   return yield* Effect.tryPromise({
     try: async () => {
       await contentRootsReady(pointer);
@@ -142,7 +143,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
       const tiers = reads.map(({ tier, key, page, refusal, sha256 }) => ({
         tier,
         key: pageKeySchema.safeParse(key).data ?? null,
-        href: page?.openUrl ? scopedPageUrl(page.openUrl, target?.document.key ?? undefined) : null,
+        href: page?.openUrl ? scopedPageUrl(page.openUrl, target?.act.key ?? undefined) : null,
         refusal,
         sha256,
       }));

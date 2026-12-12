@@ -19,7 +19,7 @@ import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { sha256Hex, validatePageHtml, writeArtifact } from "./page-artifacts.ts";
 import { scriptingWorkspaceIdentity } from "@pe/host-contracts/contracts";
 import { stateDirectory, stateTree, stateSegments } from "@pe/host-contracts/node/service-identity";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { recordStartup } from "./update-startup.ts";
 import {
   archiveId,
@@ -42,7 +42,7 @@ import { shippedPodUpdateRefusals } from "./shipped-pod-status.ts";
 import { activateImportedPackage, reconcilePackageChanges } from "./package-lifecycle.ts";
 import { productPodsRootPath } from "./product-paths.ts";
 import { rollbackHomeMembers, type HomeMemberUndo } from "./settings.ts";
-import { homeFileKind } from "./home-apply.ts";
+import { homeFileKind } from "./home-file-kind.ts";
 
 type ShippedPodOutcome =
   | { archive: string; sha256: string; outcome: "imported"; id: string; folder: string }
@@ -79,9 +79,9 @@ const ledgerSchema = z.object({
 async function shippedPodsRoot(
   options: TransferOptions & { ledger?: ReturnType<typeof ledgerKind.in> },
 ): Promise<string> {
-  if (hostOwnership.lane === "installed")
-    return join(dirname(hostOwnership.executablePath), "pods");
-  const examples = join(hostOwnership.sourceRoot!, "examples", "pods");
+  const config = resolveDesktopHostConfig();
+  if (config.lane === "installed") return join(dirname(config.executablePath), "pods");
+  const examples = join(config.sourceRoot!, "examples", "pods");
   await readdir(examples);
   const listing = await listPackages({ podsRoots: examples });
   options.signal?.throwIfAborted();
@@ -101,7 +101,7 @@ async function shippedPodsRoot(
       ),
     )
     .digest("hex");
-  const machine = options.machine ?? options.ledger?.machine ?? hostState();
+  const machine = options.machine ?? options.ledger?.machine ?? config.stateTree();
   const shipped = dirname(shippedArchiveKind.in(machine, fingerprint, "archive").path);
   for (const pod of listing.packages) {
     const file = shippedArchiveKind.in(machine, fingerprint, pod.id);
@@ -161,9 +161,13 @@ export const importShippedPods = (
     ledger?: ReturnType<typeof ledgerKind.in>;
   } = {},
 ): Promise<ShippedPodsReport> => {
-  const owned = { ...options, machine: options.machine ?? options.ledger?.machine ?? hostState() };
+  const config = resolveDesktopHostConfig();
+  const owned = {
+    ...options,
+    machine: options.machine ?? options.ledger?.machine ?? config.stateTree(),
+  };
   if (options.shippedRoot !== undefined || options.ledger !== undefined) return run(owned);
-  return (firstRun ??= hostOwnership.lane === "installed" ? timedImport(owned) : run(owned));
+  return (firstRun ??= config.lane === "installed" ? timedImport(owned) : run(owned));
 };
 
 async function timedImport(options: TransferOptions): Promise<ShippedPodsReport> {
@@ -203,11 +207,12 @@ async function ensureDefaultPod(podsRoot: string | undefined, signal?: AbortSign
   if (listing.packages.some((pod) => pod.id === key)) return;
   podsRoot ??= productPodsRootPath();
   const wrote = writeHome(
-    homeFileKind.in(hostState().home({ root: dirname(podsRoot), tier: "user" }), [
-      basename(podsRoot),
-      key,
-      "pod.json",
-    ]),
+    homeFileKind.in(
+      resolveDesktopHostConfig()
+        .stateTree()
+        .home({ root: dirname(podsRoot), tier: "user" }),
+      [basename(podsRoot), key, "pod.json"],
+    ),
     `${JSON.stringify({ schemaVersion: 2, id: key, name: key, version: "0.1.0", entrypoints: [] }, null, 2)}
 `,
     null,
@@ -233,11 +238,12 @@ async function run(
     archives = (await readdir(shippedRoot)).filter((name) => /\.zip$/i.test(name)).sort();
   } catch (error) {
     options.signal?.throwIfAborted();
+    const config = resolveDesktopHostConfig();
     console.warn("Shipped Pod", {
       place: "Shipped examples",
       path:
         shippedRoot ??
-        join(hostOwnership.sourceRoot ?? dirname(hostOwnership.executablePath), "examples", "pods"),
+        join(config.sourceRoot ?? dirname(config.executablePath), "examples", "pods"),
 
       reason: `Examples unavailable: ${String(error)}`,
     });
@@ -246,7 +252,8 @@ async function run(
   if (!shippedRoot) return { shippedRoot, outcomes: [] };
   if (!archives.length) return { shippedRoot, outcomes: [] };
 
-  const ledgerFile = options.ledger ?? ledgerKind.in(options.machine ?? hostState());
+  const ledgerFile =
+    options.ledger ?? ledgerKind.in(options.machine ?? resolveDesktopHostConfig().stateTree());
   // A rejected format resets, so the current examples can be offered again.
   const read = readStoredFile(ledgerFile);
   if (read.kind === "unavailable") throw read.error;
@@ -413,7 +420,9 @@ async function offer(
               const prior = fresh.members.find((m) => m.path === member);
               const target = join(installed.directory, member);
               const file = homeFileKind.in(
-                stateTree(dirname((options.machine ?? hostState()).state)).home({
+                stateTree(
+                  dirname((options.machine ?? resolveDesktopHostConfig().stateTree()).state),
+                ).home({
                   root: dirname(dirname(installed.directory)),
                   tier: "user",
                 }),

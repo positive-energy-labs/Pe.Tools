@@ -6,7 +6,7 @@ import type {
 } from "@pe/host-contracts/agent";
 import { documentActTargetSchema, sameOpenFence } from "@pe/host-contracts/agent";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
-import { refused } from "@pe/host-internal/command-executor";
+import { Refused } from "@pe/host-core";
 
 /** Pea writes must match the exact opening its thread last read. */
 const agentOf = (caller: Caller) => (caller.kind === "pea" ? caller.thread : undefined);
@@ -37,7 +37,12 @@ export function openAct(
 function lastReadAct(caller: Caller, key: DocumentActTarget["key"]): DocumentActTarget {
   const agent = agentOf(caller);
   const fence = agent ? lastRead.get(slot(agent, { key })) : undefined;
-  if (!fence) throw refused("Read this document before writing it", "read-set");
+  if (!fence)
+    throw new Refused({
+      problem: "read-set",
+      status: 409,
+      message: "Read this document before writing it",
+    });
   return { key, fence };
 }
 
@@ -49,8 +54,16 @@ export function writeAct(
 ): DocumentActTarget {
   const { key } = target;
   if (!("fence" in target))
-    throw refused("The document target lacks an exact key and fence", "missing");
+    throw new Refused({
+      problem: "missing",
+      status: 409,
+      message: "The document target lacks an exact key and fence",
+    });
   if (!readOnly && agentOf(caller) && !sameOpenFence(lastReadAct(caller, key).fence, target.fence))
-    throw refused("The submitted fence differs from the last confirmed read", "stale-fence");
+    throw new Refused({
+      problem: "stale-fence",
+      status: 409,
+      message: "The submitted fence differs from the last confirmed read",
+    });
   return { key, fence: target.fence };
 }

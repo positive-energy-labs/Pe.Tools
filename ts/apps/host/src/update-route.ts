@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
@@ -28,19 +28,25 @@ function resolveUpdateSpawn(
   launch: { readonly cmd: string; readonly args: readonly string[] },
   verbArgs: readonly string[],
   detached: boolean,
-  env: {
+  env?: {
     readonly platform: NodeJS.Platform;
     readonly lane: "dev" | "installed";
     readonly executablePath: string;
-  } = {
-    platform: process.platform,
-    lane: hostOwnership.lane,
-    executablePath: hostOwnership.executablePath,
   },
 ): { readonly command: string; readonly args: string[]; readonly detached: boolean } {
-  if (detached && env.platform === "win32" && env.lane === "installed") {
+  const resolvedEnv =
+    env ??
+    (() => {
+      const config = resolveDesktopHostConfig();
+      return {
+        platform: process.platform,
+        lane: config.lane,
+        executablePath: config.executablePath,
+      };
+    })();
+  if (detached && resolvedEnv.platform === "win32" && resolvedEnv.lane === "installed") {
     return {
-      command: env.executablePath,
+      command: resolvedEnv.executablePath,
       args: ["--breakaway", launch.cmd, ...launch.args, ...verbArgs],
       detached: false,
     };
@@ -128,18 +134,19 @@ export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
   handoff?: (requestId: string, warningMs: number) => void,
   boundPort?: () => number | null,
+  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ) =>
   createUpdateReader({
     handoff,
-    file: updateAdmissionKind.in(hostState()),
-    automaticOffPath: join(hostOwnership.rootPath, "state", "host-update-automatic-off"),
+    file: updateAdmissionKind.in(config.stateTree()),
+    automaticOffPath: join(config.rootPath, "state", "host-update-automatic-off"),
     fact,
     run: updateVerb,
-    installed: hostOwnership.lane === "installed",
+    installed: config.lane === "installed",
     pid: process.pid,
     boundPort,
-    manifest: join(hostOwnership.rootPath, "product.payloads.json"),
-    serviceFile: serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+    manifest: join(config.rootPath, "product.payloads.json"),
+    serviceFile: serviceFilePath(config.rootPath, config.serviceName),
   });
 
 export const updateRoutes = Layer.mergeAll(

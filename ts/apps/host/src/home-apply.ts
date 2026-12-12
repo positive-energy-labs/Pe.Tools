@@ -6,45 +6,33 @@
  * only turns the app's `(tier, home root, file)` into a logical address and runs the core's
  * effects; nothing it records names an OS path.
  */
-import { randomUUID } from "node:crypto";
 import { isAbsolute, relative, sep } from "node:path";
 import type { Caller } from "@pe/host-contracts/agent";
-import { homeKind } from "@pe/host-contracts/node/kinds";
 import {
   AuthorityDb,
-  BlobStore,
   ContentStore,
   HomesService,
   Refused,
   RequestIdentity,
   RunRegistry,
-  writer,
+  writerFromContext,
   type ContentAddress,
   type ContentError,
   type HomeEdit,
   type HomeTier,
   type HomeWrite,
+  type RequestIdentityValue,
   type Sha256,
+  type Writer,
 } from "@pe/host-core";
-import { homesServiceLayer, homeWrite } from "@pe/host-core/homes";
-import { createCasStore } from "@pe/host-internal/cas";
-import { desktopHomeId } from "@pe/host-internal/home-files";
-import { Cause, Effect, Exit, Layer, ManagedRuntime, Option } from "effect";
-import { z } from "zod";
-import { commandCheckpoint, originOf } from "./control.ts";
-import { hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
-// The adapter modules, not the `local/index.ts` barrel: the barrel's principal verifier reaches
-// `command-registry.ts`, which imports this module's settings callers while it loads.
-import { makeDesktopAuthorityDb } from "./local/authority-db.ts";
-import { makeDesktopBlobStore } from "./local/blob-store.ts";
-import { desktopContentStoreLayer } from "./local/content-store.ts";
+import { homeWrite } from "@pe/host-core/homes";
+import { Cause, Context, Effect, Exit, Layer, ManagedRuntime, Option } from "effect";
+import { desktopHostLayer } from "./compose.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { homeIdOf } from "./home-file-kind.ts";
+import { EMPTY_SDK_DISCOVERY } from "./local/revit-discovery.ts";
 
-/** Any file in a home, by its path segments under the home root. */
-export const homeFileKind = homeKind({
-  schema: z.unknown(),
-  place: (_parts: readonly string[]) => "Home file",
-  segments: (parts: readonly string[]) => parts,
-});
+export { homeFileKind, homeIdOf } from "./home-file-kind.ts";
 
 /** A file the app found by OS path: the home it sits in, and the pointer that found a project home. */
 export interface HomeFileAt {
@@ -56,6 +44,7 @@ export interface HomeFileAt {
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
+
 const fromContent = (error: ContentError) =>
   error.code === "home-unavailable"
     ? refused("home.unavailable", 503, "The home is not available.")
@@ -81,7 +70,7 @@ export const addressOf = ({ tier, root, path, pointer }: HomeFileAt) =>
           ? Option.toArray(yield* content.locate(pointer).pipe(Effect.mapError(fromContent)))
           : []
         : yield* content.homes.pipe(Effect.mapError(fromContent));
-    const homeId = desktopHomeId(tier, root);
+    const homeId = homeIdOf(tier, root);
     if (!homes.some((home) => home.tier === tier && home.homeId === homeId))
       return yield* refused(
         "home.conflict",
@@ -91,80 +80,76 @@ export const addressOf = ({ tier, root, path, pointer }: HomeFileAt) =>
     return { tier, homeId, relPath: under.split(sep).join("/") } satisfies ContentAddress;
   });
 
-/** The same address for the whole home (`relPath: ""`), for history reads. */
-export const homeIdOf = (tier: HomeTier, root: string) => desktopHomeId(tier, root);
+export type HomesServices = HomesService | ContentStore | AuthorityDb | RunRegistry;
 
-// The ports read the host's current pe.db and state root on every call, so a test or a restart
-// that moves the host root never writes through a stale handle. Built on first use, not at import:
-// `local/content-store.ts` imports `homeFileKind` from here, so this module can load before it.
-const ports = () =>
-  Layer.mergeAll(
-    Layer.succeed(AuthorityDb, {
-      get incarnation() {
-        return hostPeDb().incarnation;
-      },
-      get fence() {
-        return makeDesktopAuthorityDb(hostPeDb()).fence;
-      },
-      read: (f) => makeDesktopAuthorityDb(hostPeDb()).read(f),
-      tx: (label, f) => makeDesktopAuthorityDb(hostPeDb()).tx(label, f),
-    } satisfies AuthorityDb["Service"]),
-    Layer.succeed(BlobStore, {
-      put: (bytes, durable) => blobStore().put(bytes, durable),
-      get: (sha256) => blobStore().get(sha256),
-      stat: (sha256) => blobStore().stat(sha256),
-      stream: (sha256) => blobStore().stream(sha256),
-    } satisfies BlobStore["Service"]),
-    desktopContentStoreLayer(),
-    // Admission is the host's live run registry, the one every command door checks (ADR 0038).
-    Layer.succeed(RunRegistry, {
-      open: () => Effect.void,
-      apply: () => Effect.void,
-      assertRunAdmission: (caller) =>
-        Effect.try({
-          try: () => commandCheckpoint(originOf(caller)),
-          catch: (error) =>
-            refused("run.stopped", 409, error instanceof Error ? error.message : String(error)),
-        }),
-    } satisfies RunRegistry["Service"]),
-  );
-const blobStore = () =>
-  makeDesktopBlobStore(
-    createCasStore(hostState().directory("host", hostOwnership.serviceName).path),
-  );
-
-// ponytail: one runtime per process until the shell composes `HomesService` itself (MAP wave 4,
-// `w3-shell-boot-and-globals-purge`); its ports hold no state of their own.
-let runtime:
-  | ManagedRuntime.ManagedRuntime<HomesService | ContentStore | AuthorityDb | RunRegistry, never>
+let boundContext: Context.Context<HomesServices> | undefined;
+let standaloneRuntime:
+  | {
+      readonly key: string;
+      readonly runtime: ManagedRuntime.ManagedRuntime<HomesServices, never>;
+    }
   | undefined;
-const homesRuntime = () =>
-  (runtime ??= ManagedRuntime.make(homesServiceLayer.pipe(Layer.provideMerge(ports()))));
+
+/**
+ * Bind the booted host's single `@pe/host-core` service context so Promise-shaped home doors
+ * (`tiered-settings.ts`, `settings.ts`) share the host's live `HomesService` and `RunRegistry`.
+ */
+export function bindHomesServices(context: Context.Context<HomesServices> | undefined): () => void {
+  const previous = boundContext;
+  boundContext = context;
+  return () => {
+    if (boundContext === context) boundContext = previous;
+  };
+}
+
+function homesLayerFor(config: DesktopHostConfigValue): Layer.Layer<HomesServices> {
+  return desktopHostLayer(config, {
+    ports: {
+      revitTransport: { discover: EMPTY_SDK_DISCOVERY },
+    },
+  });
+}
+
+function resolveHomesRunner(): {
+  readonly runPromiseExit: <A, E>(
+    effect: Effect.Effect<A, E, HomesServices>,
+  ) => Promise<Exit.Exit<A, E>>;
+  readonly runPromise: <A, E>(effect: Effect.Effect<A, E, HomesServices>) => Promise<A>;
+} {
+  if (boundContext) {
+    const context = boundContext;
+    return {
+      // effect-edge: island, phase 5
+      runPromiseExit: (effect) => Effect.runPromiseExit(Effect.provideContext(effect, context)),
+      // effect-edge: island, phase 5
+      runPromise: (effect) => Effect.runPromise(Effect.provideContext(effect, context)),
+    };
+  }
+  const config = resolveDesktopHostConfig();
+  const key = `${config.lane}\0${config.serviceName}\0${config.rootPath}`;
+  if (!standaloneRuntime || standaloneRuntime.key !== key) {
+    const prior = standaloneRuntime?.runtime;
+    if (prior) void prior.dispose().catch(() => {});
+    standaloneRuntime = {
+      key,
+      runtime: ManagedRuntime.make(homesLayerFor(config)),
+    };
+  }
+  return standaloneRuntime.runtime;
+}
 
 export type HomeOutcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly refused: Refused };
 
-/** Runs one Homes effect as `caller`. A refusal is a value; a defect stays a rejection. */
+/** Runs one Homes effect under the caller's real `RequestIdentity` (never mints `readOnly: false`). */
 export async function runHomes<A>(
-  caller: Caller,
-  effect: Effect.Effect<
-    A,
-    Refused,
-    HomesService | ContentStore | AuthorityDb | RunRegistry | RequestIdentity
-  >,
+  identity: RequestIdentityValue,
+  effect: Effect.Effect<A, Refused, HomesServices | RequestIdentity>,
 ): Promise<HomeOutcome<A>> {
-  // The app's Settings and Pod doors are Promise code until the shell composes HomesService
-  // (MAP wave 4); the core service itself stays on the fiber.
   // effect-edge: island, phase 5
-  const exit = await homesRuntime().runPromiseExit(
-    effect.pipe(
-      Effect.provideService(RequestIdentity, {
-        requestId: randomUUID(),
-        caller,
-        readOnly: false,
-      }),
-    ),
+  const exit = await resolveHomesRunner().runPromiseExit(
+    Effect.provideService(effect, RequestIdentity, identity),
   );
   if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
   const failure = Cause.findErrorOption(exit.cause);
@@ -187,20 +172,56 @@ const editAt = (
     }),
   );
 
-/** Save one file through `HomesService.apply`. */
+/** Effect-native save through `HomesService.apply` using an already-minted `Writer`. */
+export const applyHomeWithWriter = (
+  file: HomeFileAt,
+  bytes: Uint8Array | string,
+  expectedSha256: string | null,
+  by: Writer,
+): Effect.Effect<HomeWrite, Refused, HomesService | ContentStore> =>
+  Effect.gen(function* () {
+    const edit = yield* editAt(file, bytes, expectedSha256);
+    const [write] = yield* (yield* HomesService).apply([edit], by);
+    return write!;
+  });
+
+/** Effect-native file-first save through `HomesService.applyThen` using an already-minted `Writer`. */
+export const applyHomeThenWithWriter = <A, R = never>(
+  file: HomeFileAt,
+  bytes: Uint8Array | string,
+  expectedSha256: string | null,
+  then: Effect.Effect<A, Refused, R>,
+  by: Writer,
+): Effect.Effect<
+  { readonly write: HomeWrite; readonly result: A },
+  Refused,
+  HomesService | ContentStore | R
+> =>
+  Effect.gen(function* () {
+    const edit = yield* editAt(file, bytes, expectedSha256);
+    const { writes, result } = yield* (yield* HomesService).applyThen([edit], then, by);
+    return { write: writes[0]!, result };
+  });
+
+/** Effect-native undo through `HomesService.undo` using an already-minted `Writer`. */
+export const undoHomeWithWriter = (
+  seq: number,
+  by: Writer,
+): Effect.Effect<HomeWrite, Refused, HomesService> =>
+  Effect.flatMap(HomesService, (homes) => homes.undo(seq, by));
+
+/** Save one file through `HomesService.apply` under the caller's real `RequestIdentity`. */
 export const applyHome = (
   file: HomeFileAt,
   bytes: Uint8Array | string,
   expectedSha256: string | null,
-  caller: Caller,
+  identity: RequestIdentityValue,
 ): Promise<HomeOutcome<HomeWrite>> =>
   runHomes(
-    caller,
+    identity,
     Effect.gen(function* () {
-      const by = yield* writer({ requestId: randomUUID(), caller, readOnly: false });
-      const edit = yield* editAt(file, bytes, expectedSha256);
-      const [write] = yield* (yield* HomesService).apply([edit], by);
-      return write!;
+      const by = yield* writerFromContext;
+      return yield* applyHomeWithWriter(file, bytes, expectedSha256, by);
     }),
   );
 
@@ -209,31 +230,31 @@ export const applyHomeThen = <A>(
   file: HomeFileAt,
   bytes: Uint8Array | string,
   expectedSha256: string | null,
-  caller: Caller,
+  identity: RequestIdentityValue,
   then: () => Promise<A>,
   thenRefused: (error: unknown) => Refused,
 ): Promise<HomeOutcome<{ readonly write: HomeWrite; readonly result: A }>> =>
   runHomes(
-    caller,
+    identity,
     Effect.gen(function* () {
-      const by = yield* writer({ requestId: randomUUID(), caller, readOnly: false });
-      const edit = yield* editAt(file, bytes, expectedSha256);
-      const { writes, result } = yield* (yield* HomesService).applyThen(
-        [edit],
+      const by = yield* writerFromContext;
+      return yield* applyHomeThenWithWriter(
+        file,
+        bytes,
+        expectedSha256,
         Effect.tryPromise({ try: then, catch: thenRefused }),
         by,
       );
-      return { write: writes[0]!, result };
     }),
   );
 
-/** Undo write `seq` as `caller`. */
-export const undoHome = (seq: number, caller: Caller) =>
+/** Undo write `seq` under the caller's real `RequestIdentity`. */
+export const undoHome = (seq: number, identity: RequestIdentityValue) =>
   runHomes(
-    caller,
+    identity,
     Effect.gen(function* () {
-      const by = yield* writer({ requestId: randomUUID(), caller, readOnly: false });
-      return yield* (yield* HomesService).undo(seq, by);
+      const by = yield* writerFromContext;
+      return yield* undoHomeWithWriter(seq, by);
     }),
   );
 
@@ -243,28 +264,30 @@ export type HomeWriteRecord = HomeWrite & {
   readonly undoOfSeq: number | null;
 };
 
+/** Effect-native read of every applied home write in `seq` order, with its author. */
+export const homeWriteLogEffect: Effect.Effect<readonly HomeWriteRecord[], never, AuthorityDb> =
+  Effect.gen(function* () {
+    const db = yield* AuthorityDb;
+    return yield* db.read((d) => d.select().from(homeWrite).orderBy(homeWrite.seq).all());
+  }).pipe(
+    Effect.orDie,
+    Effect.map((rows) =>
+      rows
+        .filter((row) => row.state === "applied")
+        .map((row) => ({
+          seq: row.seq,
+          at: { tier: row.tier as HomeTier, homeId: row.homeId, relPath: row.relPath },
+          sha256: row.sha256 as Sha256 | null,
+          priorSha256: row.priorSha256 as Sha256 | null,
+          atMs: row.atMs,
+          undoneBySeq: row.undoneBySeq,
+          undoOfSeq: row.undoOfSeq,
+          by: JSON.parse(row.byJson) as Caller,
+        })),
+    ),
+  );
+
 /** Every applied home write in `seq` order, with its author. */
 export const homeWriteLog = (): Promise<readonly HomeWriteRecord[]> =>
   // effect-edge: island, phase 5
-  homesRuntime().runPromise(
-    Effect.gen(function* () {
-      const db = yield* AuthorityDb;
-      return yield* db.read((d) => d.select().from(homeWrite).orderBy(homeWrite.seq).all());
-    }).pipe(
-      Effect.orDie,
-      Effect.map((rows) =>
-        rows
-          .filter((row) => row.state === "applied")
-          .map((row) => ({
-            seq: row.seq,
-            at: { tier: row.tier as HomeTier, homeId: row.homeId, relPath: row.relPath },
-            sha256: row.sha256 as Sha256 | null,
-            priorSha256: row.priorSha256 as Sha256 | null,
-            atMs: row.atMs,
-            undoneBySeq: row.undoneBySeq,
-            undoOfSeq: row.undoOfSeq,
-            by: JSON.parse(row.byJson) as Caller,
-          })),
-      ),
-    ),
-  );
+  resolveHomesRunner().runPromise(homeWriteLogEffect);

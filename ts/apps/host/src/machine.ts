@@ -1,10 +1,22 @@
 import { cliFence } from "./sdk-document-identity.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
+import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
-import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
+import {
+  Cause,
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Queue,
+  Schedule,
+  Schema,
+  Stream,
+} from "effect";
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
 import { createStateCache, stateKind, updateState } from "@pe/host-contracts/node/kinds";
@@ -45,11 +57,10 @@ import {
   type SessionObservation as SdkSessionObservation,
 } from "@pe/host-contracts/pe-revit-contract";
 import { discoverService, readServiceFile } from "@pe/host-contracts/node/service-credentials";
-import { runPeRevitCli } from "./session-route.ts";
-import { hostOwnership, hostRevitState } from "./host-ownership.ts";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import { RequestIdentity, type ActionJournal, type RevitFleet } from "@pe/host-core";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
-import type { ActionJournal } from "./action-journal.ts";
 import {
   acquiredDocuments,
   foldAcquisitions,
@@ -1045,8 +1056,12 @@ const matches = (
   attachment.processStartUtcUnixMs === Date.parse(process.processStartUtc);
 
 /** One `pe-revit` read. Its environment is `never`: the launcher spawns through `runHostChild`. */
-const sdk = Effect.fn("machine.sdk")(function* <A>(args: string[], acceptedExitCodes = [0]) {
-  const stdout = yield* runPeRevitCli(args).pipe(Effect.timeout(SDK_DEADLINE_MS));
+const sdk = Effect.fn("machine.sdk")(function* <A>(
+  config: Pick<DesktopHostConfigValue, "lane" | "sourceRoot" | "revitState">,
+  args: string[],
+  acceptedExitCodes = [0],
+) {
+  const stdout = yield* runPeRevitCliWithConfig(config, args).pipe(Effect.timeout(SDK_DEADLINE_MS));
   const envelope = yield* parsed(() => JSON.parse(stdout) as Envelope<A>);
   if (!acceptedExitCodes.includes(envelope.exitCode))
     return yield* new MachineReadFailed({
@@ -1114,47 +1129,58 @@ function machineSessionRow(row: SdkSessionObservation): SessionObservation {
 }
 
 export function machineSources(
-  journal: ActionJournal,
-  bridge: RevitBridge["Service"] | undefined,
+  journal: ActionJournal["Service"],
+  fleet: RevitFleet["Service"] | undefined,
   update: MachineSources["update"],
+  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ): MachineSources {
   return {
-    actions: () => journal.list(),
+    actions: () =>
+      // effect-edge: island, phase 5
+      Effect.runPromise(
+        journal.read({}).pipe(
+          Effect.provideService(RequestIdentity, {
+            requestId: randomUUID(),
+            caller: { kind: "human", via: "local" },
+            readOnly: true,
+          }),
+        ),
+      ),
     host: Effect.fn("machine.host")(function* () {
-      const file = yield* attempt(() =>
-        readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
-      );
+      const file = yield* attempt(() => readServiceFile(config.rootPath, config.serviceName));
       if (!file || file.pid !== process.pid)
         return yield* unreadable("This host has no matching SDK service identity.");
-      const attachments = bridge ? yield* bridge.list : [];
+      const roster = fleet ? yield* fleet.roster : undefined;
       const runtimeRefusal = null;
       return {
-        runtimeMatch: attachments.length
-          ? attachments.every((attachment) => attachment.runtimeMatch === "verified")
-            ? ("verified" as const)
-            : ("unknown" as const)
-          : runtimeRefusal
-            ? ("refused" as const)
-            : ("disconnected" as const),
+        runtimeMatch:
+          roster && roster.sessions.length
+            ? roster.complete
+              ? ("verified" as const)
+              : ("unknown" as const)
+            : runtimeRefusal
+              ? ("refused" as const)
+              : ("disconnected" as const),
         runtimeRefusal,
-        serviceName: hostOwnership.serviceName,
+        serviceName: config.serviceName,
         instanceId: file.instanceId,
         version: file.version,
-        payload: hostOwnership.lane === "dev" ? ("checkout" as const) : ("installed" as const),
+        payload: config.lane === "dev" ? ("checkout" as const) : ("installed" as const),
         process: { pid: file.pid, processStartUtc: file.processStartUtc },
         port: file.port,
         startedBy: null,
-        autostart: yield* attempt(() => readAutostart(hostOwnership.executablePath)),
+        autostart: yield* attempt(() => readAutostart(config.executablePath, config.lane)),
         redirectionTrust: yield* attempt(() => hostRedirectionTrust()),
         sourceRoot: file.sourceRoot ?? null,
-        installedRoot: hostOwnership.installedRoot,
+        installedRoot: config.installedRoot,
         uptimeSeconds: process.uptime(),
         canonicalUrl: `http://127.0.0.1:${file.port}`,
       };
     }),
-    peers: () => attempt(() => readMachinePeers(hostOwnership.rootPath, hostOwnership.serviceName)),
+    peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* (pid?: number) {
       const { result } = yield* sdk<SessionListResult>(
+        config,
         sessionListArgv(pid === undefined ? { all: true } : { pid }),
       );
       if (!Array.isArray(result.sessions))
@@ -1170,7 +1196,7 @@ export function machineSources(
       return yield* parsed(() => result.sessions.map(machineSessionRow));
     }),
     documents: Effect.fn("machine.documents")(function* (process: ProcessIdentity) {
-      const envelope = yield* sdk<DocListResult>(docListArgv({ pid: process.pid }));
+      const envelope = yield* sdk<DocListResult>(config, docListArgv({ pid: process.pid }));
       if (envelope.diagnostics.length)
         return yield* unreadable("SDK reported an incomplete document census.");
       if (
@@ -1215,6 +1241,7 @@ export function machineSources(
     }),
     holdings: Effect.fn("machine.holdings")(function* (process: ProcessIdentity) {
       const envelope = yield* sdk<DocHoldingsListResult>(
+        config,
         docListArgv({ pid: process.pid, holdings: true }),
       );
       if (
@@ -1229,13 +1256,14 @@ export function machineSources(
         return yield* unreadable("SDK holdings census has no document evidence.");
       return envelope.result.documents;
     }),
-    attachments: () => bridgeAttachments(bridge),
+    attachments: () => fleetAttachments(fleet),
     // Doctor can report unrelated wiring refusals while still identifying installed years.
     years: Effect.fn("machine.years")(function* () {
-      if (hostRevitState.kind === "isolated") return [];
+      if (config.revitState.kind === "isolated") return [];
       // Doctor names skipped checks in `partial`, but its tool probes have their own timeouts.
       // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
       const { result } = yield* sdk<DoctorResult>(
+        config,
         doctorArgv({ deadline: new Date(Date.now() + 5_000).toISOString() }),
         [0, 1, 3],
       );
@@ -1250,47 +1278,46 @@ export function machineSources(
     }),
     update,
     subscribe: (notify) => {
-      const unbridge = bridge?.subscribe(() => notify());
+      if (!fleet) return () => {};
+      const controller = new AbortController();
+      // effect-edge: island, phase 5
+      void Effect.runPromise(
+        Stream.runForEach(fleet.events, () => Effect.sync(notify)).pipe(Effect.ignore),
+        { signal: controller.signal },
+      ).catch(() => {});
       return () => {
-        unbridge?.();
+        controller.abort();
       };
     },
   };
 }
 
-/** What the bridge socket says about each connected session: the one projection Machine reads. */
-const bridgeAttachments = Effect.fn("machine.attachments")(function* (
-  bridge: Pick<RevitBridge["Service"], "list"> | undefined,
-) {
-  if (!bridge) return [] as readonly AttachmentRead[];
-  return (yield* bridge.list).flatMap((view): AttachmentRead[] =>
-    view.connected && view.sessionId && view.processId
-      ? [
-          {
-            session: view.sessionId,
-            pid: view.processId,
-            processStartUtcUnixMs: view.processStartUtcUnixMs ?? null,
-            documentIdentity:
-              view.state?.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY
-                ? DOCUMENT_IDENTITY_AUTHORITY
-                : null,
-            lineage: documentLineageEventSchema.array().safeParse(view.state?.documentLineage).data,
-            documents: view.state
-              ? view.state.openDocuments.map((doc) => ({
-                  session: view.sessionId!,
-                  openId: doc.openId,
-                  title: doc.title,
-                  address: doc.address ?? null,
-                  key: documentKeySchema.safeParse(doc.key).data ?? null,
-                  fence: doc.fence ?? null,
-                  isFamilyDocument: doc.isFamilyDocument,
-                  isActive: doc.isActive,
-                }))
-              : null,
-          },
-        ]
-      : [],
-  );
+/** What the fleet says about each connected session: the one projection Machine reads. */
+const fleetAttachments = Effect.fn("machine.attachments")(function* (
+  fleet: Pick<RevitFleet["Service"], "roster"> | undefined,
+): Effect.fn.Return<readonly AttachmentRead[]> {
+  if (!fleet) return [];
+  const roster = yield* fleet.roster;
+  return roster.sessions.map((session): AttachmentRead => {
+    const docs = roster.documents.filter((doc) => doc.sessionId === session.sessionId);
+    return {
+      session: session.sessionId,
+      pid: session.process.id,
+      processStartUtcUnixMs: session.process.startUtcUnixMs,
+      documentIdentity: DOCUMENT_IDENTITY_AUTHORITY,
+      lineage: undefined,
+      documents: docs.map((doc) => ({
+        session: session.sessionId,
+        openId: doc.act.fence.openId,
+        title: doc.title,
+        address: null,
+        key: doc.act.key,
+        fence: doc.act.fence,
+        isFamilyDocument: false,
+        isActive: doc.isActive,
+      })),
+    };
+  });
 });
 
 /** Read/discover only: stale files remain visible and no display sweeps another host's record. */
@@ -1340,8 +1367,11 @@ async function readMachinePeers(
 }
 
 /** Read Windows' Run and StartupApproved values; never enable an entry the user disabled. */
-async function readAutostart(executablePath: string): Promise<MachineHost["autostart"]> {
-  if (process.platform !== "win32" || hostOwnership.lane !== "installed") return null;
+async function readAutostart(
+  executablePath: string,
+  lane: DesktopHostConfigValue["lane"],
+): Promise<MachineHost["autostart"]> {
+  if (process.platform !== "win32" || lane !== "installed") return null;
   const name = productIdentity.productName.replaceAll("'", "''");
   const script = `$ErrorActionPreference='Stop'; $r=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue; $a=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run' -ErrorAction SilentlyContinue; $command=if($r){$r.GetValue('${name}')}else{$null}; $approved=if($a){$a.GetValue('${name}')}else{$null}; [pscustomobject]@{command=$command;approved=$approved} | ConvertTo-Json -Compress`;
   try {
