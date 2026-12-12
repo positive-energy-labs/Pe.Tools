@@ -9,12 +9,14 @@ import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } f
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
+  documentFreshnessVersion,
   fleetLayer,
   makeContributedSteps,
   makeRevitOps,
   RevitFleet,
   RevitFleetLimits,
   RevitRead,
+  sessionFreshnessVersion,
   type ContributedStepDispatchInput,
   type ContributedStepsClient,
   type FleetEvent,
@@ -1981,6 +1983,163 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const result = yield* Fiber.join(dispatchFiber);
         expect(result.outcome).toEqual({ kind: "cancelled", notDispatched: true });
         expect(controls.revit.executionCount("s-pending-c8", attempt.requestId)).toBe(0);
+      }),
+  );
+
+  effectTest(
+    "15. D-010: RevitRead.native derives version from Revit document freshness (fence + changeRevision), ignoring volatile body fields and invalidating on DocumentChanged",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d010" });
+        const encoder = new TextEncoder();
+        let walkCall = 0;
+        const sseQueue = yield* Queue.unbounded<string>();
+        const s1 = makeSession("s-d010", 1401);
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot("inc-d010", 0, [
+            {
+              openId: "open-d010",
+              key: DOC_KEY_1,
+              title: "SnowdonHVAC.rvt",
+              isActive: true,
+              changeRevision: 7,
+              keyEpoch: 1,
+            },
+          ]),
+        );
+
+        const customTransport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [s1], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.fromQueue(sseQueue),
+            exchange: (_sessionId, request) => {
+              const payload = request.body ? JSON.parse(request.body) : {};
+              walkCall += 1;
+              const body =
+                payload.key === "ducts.snapshot.walk"
+                  ? {
+                      document: {
+                        title: "SnowdonHVAC.rvt",
+                        readAt: `2026-12-12T10:00:0${walkCall}.000Z`,
+                        elapsedMs: walkCall * 17,
+                      },
+                      walk: { elapsedMs: walkCall * 9 },
+                      segments:
+                        walkCall % 2 === 0 ? [{ id: 2 }, { id: 1 }] : [{ id: 1 }, { id: 2 }],
+                      nodes:
+                        walkCall % 2 === 0 ? [{ id: 20 }, { id: 10 }] : [{ id: 10 }, { id: 20 }],
+                      issues:
+                        walkCall % 2 === 0
+                          ? [{ id: "b" }, { id: "a" }]
+                          : [{ id: "a" }, { id: "b" }],
+                    }
+                  : { echoedKey: payload.key, call: walkCall };
+              return Effect.succeed({
+                status: 200,
+                body: encoder.encode(
+                  JSON.stringify({
+                    requestId: payload.requestId,
+                    key: payload.key,
+                    verdict: "ok",
+                    result: body,
+                  }),
+                ),
+              });
+            },
+          }),
+        );
+
+        const fullLayer = fleetLayer.pipe(
+          Layer.provideMerge(Layer.mergeAll(mem.layer, customTransport)),
+        );
+        const ctx = yield* Layer.build(fullLayer);
+        const fleet = Context.get(ctx, RevitFleet);
+        const read = Context.get(ctx, RevitRead);
+
+        const eventQueue = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
+        );
+
+        const depsLayer = Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void }));
+        const identityLayer = Layer.succeed(RequestIdentity, {
+          requestId: "req-d010",
+          caller: { kind: "human", via: "local" },
+          readOnly: true,
+        });
+        const readEnv = Layer.mergeAll(depsLayer, identityLayer);
+
+        const r1 = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+        const r2 = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+
+        // Consecutive calls return different volatile timing/order bodies yet IDENTICAL version!
+        expect(r1.body).not.toEqual(r2.body);
+        expect(r1.version).toBe("doc:inc-d010:open-d010:1:7");
+        expect(r2.version).toBe(r1.version);
+
+        // Emit a real DocumentChanged event bumping changeRevision 7 -> 8.
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot(
+            "inc-d010",
+            1,
+            [
+              {
+                openId: "open-d010",
+                key: DOC_KEY_1,
+                title: "SnowdonHVAC.rvt",
+                isActive: true,
+                changeRevision: 8,
+                keyEpoch: 1,
+              },
+            ],
+            { event: "DocumentChanged" },
+          ),
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "document-changed" && e.document.changeRevision === 8,
+        );
+
+        const r3 = yield* read
+          .native("ducts.snapshot.walk", {
+            request: {} as never,
+            target: { kind: "document", key: DOC_KEY_1 },
+          })
+          .pipe(Effect.provide(readEnv));
+        expect(r3.version).toBe("doc:inc-d010:open-d010:1:8");
+        expect(r3.version).not.toBe(r1.version);
+
+        // Re-check helper parity with FleetDocument & RevitSessionRef.
+        const roster = yield* fleet.roster;
+        expect(r3.version).toBe(documentFreshnessVersion(roster.documents[0]!));
+
+        const sessionRead = yield* read
+          .native("revit.read.commands.list", {
+            request: {},
+            target: { kind: "session", session: s1.sessionId },
+          })
+          .pipe(Effect.provide(readEnv));
+        expect(sessionRead.version).toBe(sessionFreshnessVersion(s1));
       }),
   );
 });

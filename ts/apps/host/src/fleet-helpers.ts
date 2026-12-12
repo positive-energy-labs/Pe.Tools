@@ -117,6 +117,7 @@ export interface ResolvedFleetSession {
   readonly processStartUtcUnixMs: number;
   readonly sdkSessionId: string | null;
   readonly document?: DocumentActTarget;
+  readonly fleetDocument?: FleetDocument;
   readonly documents: ReadonlyArray<FleetDocument>;
 }
 
@@ -155,6 +156,7 @@ export const fleetResolveSession = (
         processStartUtcUnixMs: session.process.startUtcUnixMs,
         sdkSessionId: session.sdkSessionId,
         document: doc.act,
+        fleetDocument: doc,
         documents: roster.documents.filter((d) => d.sessionId === session.sessionId),
       };
     }

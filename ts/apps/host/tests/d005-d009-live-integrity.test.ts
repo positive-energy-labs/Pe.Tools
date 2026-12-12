@@ -69,7 +69,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { openPeDb } from "@pe/host-internal/sqlite";
-import { Context, Deferred, Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
@@ -196,32 +196,15 @@ function probeSse(
   });
 }
 
-const makeFakeRevitTransport = (exchangeFn: ExchangeFn) => {
+const makeFakeRevitTransport = (exchangeFn: ExchangeFn, sseQueue: Queue.Queue<string>) => {
   const sessionRef = makeSessionRef();
-  const snapshot = JSON.stringify({
-    incarnationId: DOC_FENCE.incarnationId,
-    seq: 0,
-    documents: [
-      {
-        openId: DOC_FENCE.openId,
-        key: DOC_KEY,
-        fence: DOC_FENCE,
-        title: "Hospital.rvt",
-        path: "/models/Hospital.rvt",
-        isActive: true,
-        isFamilyDocument: false,
-        changeRevision: 1,
-        projectHome: null,
-      },
-    ],
-  });
   return Layer.succeed(
     RevitTransport,
     RevitTransport.of({
       roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),
-      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      events: () => Stream.fromQueue(sseQueue),
       exchange: (sessionId, request) => {
         const res = exchangeFn(sessionId, request);
         return Effect.isEffect(res) ? res : Effect.succeed(res);
@@ -264,13 +247,36 @@ async function bootLiveHost(options: {
     ? async (bearer: string) => options.mcpSessions!.get(bearer)
     : undefined;
 
+  const sseQueue = await settle(Queue.unbounded<string>());
+  let sseSeq = 0;
+  const makeDocEventFrame = (changeRevision: number, event?: string) =>
+    JSON.stringify({
+      ...(event ? { event } : {}),
+      incarnationId: DOC_FENCE.incarnationId,
+      seq: sseSeq,
+      documents: [
+        {
+          openId: DOC_FENCE.openId,
+          key: DOC_KEY,
+          fence: DOC_FENCE,
+          title: "Hospital.rvt",
+          path: "/models/Hospital.rvt",
+          isActive: true,
+          isFamilyDocument: false,
+          changeRevision,
+          projectHome: null,
+        },
+      ],
+    });
+  await settle(Queue.offer(sseQueue, makeDocEventFrame(1)));
+
   const coreLayer = desktopHostLayer(hostOwnership, {
     readRuntime,
     ports: {
       authorityDb: { path: dbPath },
       cacheDb: { path: join(stateDir, "cache.db") },
       blobs: { rootDir: join(stateDir, "blobs") },
-      revitTransportLayer: makeFakeRevitTransport(options.exchange),
+      revitTransportLayer: makeFakeRevitTransport(options.exchange, sseQueue),
       principalVerifier: {
         port: () => port,
         resolveMcpSession,
@@ -343,6 +349,21 @@ async function bootLiveHost(options: {
   const runs = Context.get(serviceContext, RunRegistry);
   const revitRead = Context.get(serviceContext, RevitRead);
 
+  const emitDocumentChanged = async (nextRevision: number) => {
+    sseSeq += 1;
+    await settle(Queue.offer(sseQueue, makeDocEventFrame(nextRevision, "DocumentChanged")));
+    const waitUntil = Date.now() + 5_000;
+    while (Date.now() < waitUntil) {
+      const roster = await settle(fleet.roster);
+      if (
+        roster.documents.some((d) => d.act.key === DOC_KEY && d.changeRevision === nextRevision)
+      ) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+
   return {
     port,
     baseUrl,
@@ -354,6 +375,7 @@ async function bootLiveHost(options: {
     history,
     runs,
     revitRead,
+    emitDocumentChanged,
     close: async () => {
       await new Promise<void>((r) => server.close(() => r()));
       await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
@@ -366,7 +388,7 @@ async function bootLiveHost(options: {
   };
 }
 
-describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
+describe("Wave 5 Live-Integrity Witnesses (D-005..D-011, zero mocks)", () => {
   test("D-005: Pea MCP pe_do routes capabilityAct purely in-process with zero loopback HTTP, records Pea receipt in pe.db, and refuses read-only client turns", async () => {
     const dispatchedOps: Array<{ key: string; requestId: string; body: unknown }> = [];
     const mcpSessions = new Map<string, T3McpSession>([
@@ -899,7 +921,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
 
     const humanContext = mintContext({ kind: "human", via: "local" });
     try {
-      // ── Witness 7A: RevitRead.native produces a deterministic observation version (same body -> same version, changed body -> new version) AND fans.calc succeeds 200 ──
+      // ── Witness 7A: RevitRead.native produces an authoritative document-freshness observation version (stable on unchanged document, changes on DocumentChanged) AND fans.calc succeeds 200 ──
       const { RequestIdentity: CoreRequestIdentity } = await import("@pe/host-core");
       const readTablesDirect = () =>
         settle(
@@ -923,10 +945,14 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
       expect(v1!.length).toBeGreaterThan(0);
       expect(v1).toBe(v2);
       tablesFolder = "/ashrae-v2";
+      // Volatile response payload changes at the same changeRevision keep the exact document version (D-010).
+      expect((await readTablesDirect()).version).toBe(v1);
+      tablesFolder = "/ashrae";
+      // Real DocumentChanged SSE frame bumping changeRevision immediately advances the observation version.
+      await host.emitDocumentChanged(2);
       const v3 = (await readTablesDirect()).version;
       expect(typeof v3).toBe("string");
       expect(v3).not.toBe(v1);
-      tablesFolder = "/ashrae";
 
       const apiHeaders = {
         "content-type": "application/json",
@@ -1143,6 +1169,345 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
         "runtime.owner-mismatch",
       );
     } finally {
+      await host.close();
+    }
+  });
+
+  test("D-010: RevitRead.native version stays stable across volatile walk timing/order changes (single-fan fans.calc returns 200 with zero stale-basis) and invalidates on DocumentChanged", async () => {
+    const baseSnapshot = {
+      ...structuredClone(ductSliceSnapshot),
+      nodes: ductSliceSnapshot.nodes.map((node) =>
+        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+      ),
+    };
+    let walkCalls = 0;
+
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+
+        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
+          walkCalls += 1;
+          // Mirror real Revit 2026: every live walk carries a fresh wall-clock `document.readAt`,
+          // varying `document.elapsedMs` / `walk.elapsedMs`, AND unstable `segments`/`nodes`/`issues` order!
+          const volatileSnapshot = structuredClone(baseSnapshot);
+          volatileSnapshot.document.readAt = new Date(
+            1_765_500_000_000 + walkCalls * 1_337,
+          ).toISOString();
+          volatileSnapshot.document.elapsedMs = 40 + walkCalls * 19;
+          if (volatileSnapshot.walk) {
+            volatileSnapshot.walk.elapsedMs = 12 + walkCalls * 7;
+          }
+          if (walkCalls % 2 === 0) {
+            volatileSnapshot.segments.reverse();
+            volatileSnapshot.nodes.reverse();
+            volatileSnapshot.issues.reverse();
+          }
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: volatileSnapshot,
+          });
+        }
+        if (opKey === "ducts.tables") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      const { RequestIdentity: CoreRequestIdentity } = await import("@pe/host-core");
+      const readWalkDirect = () =>
+        settle(
+          host.revitRead
+            .native("ducts.snapshot.walk", {
+              request: { selector: { kind: "roster" } } as never,
+              target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+            })
+            .pipe(
+              Effect.provide(FeedDepsNoopLayer),
+              Effect.provideService(CoreRequestIdentity, {
+                requestId: randomUUID(),
+                caller: { kind: "human", via: "local" },
+                readOnly: true,
+              }),
+            ),
+        );
+
+      // ── Witness 10A: Volatile-field stability (kills naive body-hashing) ──
+      const w1 = await readWalkDirect();
+      const w2 = await readWalkDirect();
+      expect(w1.body.document.readAt).not.toBe(w2.body.document.readAt);
+      expect(w1.body.document.elapsedMs).not.toBe(w2.body.document.elapsedMs);
+      expect(w1.version).toBe(
+        `doc:${DOC_FENCE.incarnationId}:${DOC_FENCE.openId}:${DOC_FENCE.keyEpoch}:1`,
+      );
+      expect(w2.version).toBe(w1.version);
+
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+
+      // Fetch roster to pick a real fan subject.
+      const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({ read: "fans.calc", args: { target: DOC_KEY, fan: "all" } }),
+      });
+      expect(rosterRes.status).toBe(200);
+      const rosterJson = JSON.parse(rosterRes.text) as {
+        value: { rows: Array<{ unitId: number; uniqueId: string; portIndex: number }> };
+      };
+      const fanRow = rosterJson.value.rows[0]!;
+      const fanSubject = subjectCode({
+        keyKind: "UniqueId",
+        key: uniqueIdSchema.parse(fanRow.uniqueId),
+        sub: { port: fanRow.portIndex },
+      });
+
+      // Drive real single-fan `fans.calc` (openFan -> fanOverview + fanInputs + fanElements + fanCalcBreakdown)
+      // while EVERY consecutive `ducts.snapshot.walk` mutates readAt/elapsedMs/array order!
+      const walksBefore = walkCalls;
+      const openRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.calc",
+          args: { target: DOC_KEY, fan: [fanSubject] },
+        }),
+      });
+      expect(openRes.status).toBe(200);
+      expect(openRes.text).not.toContain("Stale sheet basis");
+      // Prove multiple volatile `ducts.snapshot.walk` calls actually ran inside openFan!
+      expect(walkCalls - walksBefore).toBeGreaterThanOrEqual(4);
+
+      const openJson = JSON.parse(openRes.text) as {
+        value: {
+          open: {
+            overview: { basis: string };
+            inputs: { basis: string };
+            elements: { basis: string };
+            calcBreakdown: { basis: string };
+          } | null;
+        };
+      };
+      expect(openJson.value.open).not.toBeNull();
+      const overviewBasis = openJson.value.open!.overview.basis;
+      expect(overviewBasis.length).toBeGreaterThan(0);
+      expect(openJson.value.open!.inputs.basis).toBe(overviewBasis);
+      expect(openJson.value.open!.elements.basis).toBe(overviewBasis);
+      expect(openJson.value.open!.calcBreakdown.basis).toBe(overviewBasis);
+
+      // A separate detail read carrying `overviewBasis` on the SAME unchanged document (despite new readAt/order) succeeds 200!
+      const sameRevDetailRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.calc-detail",
+          args: {
+            target: DOC_KEY,
+            mode: "fan",
+            unitId: fanRow.unitId,
+            portIndex: fanRow.portIndex,
+            basis: overviewBasis,
+            detail: { kind: "inputs" },
+          },
+        }),
+      });
+      expect(sameRevDetailRes.status).toBe(200);
+
+      // ── Witness 10B: Document-change invalidation (kills constant/static version) ──
+      await host.emitDocumentChanged(2);
+      const w3 = await readWalkDirect();
+      expect(w3.version).toBe(
+        `doc:${DOC_FENCE.incarnationId}:${DOC_FENCE.openId}:${DOC_FENCE.keyEpoch}:2`,
+      );
+      expect(w3.version).not.toBe(w1.version);
+
+      // A detail read carrying the pre-change `overviewBasis` MUST now honestly fail "Stale sheet basis"!
+      const staleDetailRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.calc-detail",
+          args: {
+            target: DOC_KEY,
+            mode: "fan",
+            unitId: fanRow.unitId,
+            portIndex: fanRow.portIndex,
+            basis: overviewBasis,
+            detail: { kind: "inputs" },
+          },
+        }),
+      });
+      expect(staleDetailRes.status).toBe(500);
+      expect(staleDetailRes.text).toContain("Stale sheet basis");
+    } finally {
+      retireContext(humanContext);
+      await host.close();
+    }
+  });
+
+  test("D-011: POST /actions sheet.plan forwards matched.act (with fence.openId) on Read-effect ducts.apply.plan and settles succeeded", async () => {
+    const ductsSnapshot = {
+      ...structuredClone(ductSliceSnapshot),
+      nodes: ductSliceSnapshot.nodes.map((node) =>
+        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+      ),
+    };
+    const planDispatches: Array<{
+      readonly key: string;
+      readonly target: {
+        key?: string;
+        fence?: { incarnationId?: string; openId?: string; keyEpoch?: number };
+      } | null;
+    }> = [];
+
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+
+        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: ductsSnapshot,
+          });
+        }
+        if (opKey === "ducts.tables") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
+          });
+        }
+        if (opKey === "ducts.apply.plan") {
+          planDispatches.push({ key: opKey, target: body.target ?? null });
+          // Strict guard mirroring real Revit 2026: refuse ducts.apply.plan if fence.openId is missing!
+          if (!body.target?.fence?.openId) {
+            return jsonReply(
+              {
+                requestId,
+                key: opKey,
+                verdict: "refused",
+                code: "document-required",
+                detail: "This operation requires a document target: pass --doc <openId>.",
+              },
+              409,
+            );
+          }
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            ranOn: body.target,
+            result: {
+              previewOnly: true,
+              writes: [
+                {
+                  kind: "store",
+                  id: 0,
+                  outcome: "planned",
+                },
+              ],
+              counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
+              storeRevision: 1,
+            },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+
+      // Seed both sibling Work docs and stage one rule table edit on `duct-systems` so `sheet.plan`
+      // has real work to plan (`nothingToWrite: false`) and MUST dispatch `ducts.apply.plan`!
+      const ws = host.readRuntime.workspace!;
+      const fansWorkKey = bindWork("fans", DOC_KEY);
+      const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
+      expect(
+        (await ws.start(fansWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
+      ).toBe(true);
+      expect(
+        (await ws.start(ductsWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
+      ).toBe(true);
+      const ductsInitial = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      expect(ductsInitial).not.toBeNull();
+      const stagedRule = await ws.write(
+        ductsWorkKey,
+        "duct-systems",
+        { kind: "human", via: "local" },
+        {
+          kind: "apply",
+          expectedRevision: ductsInitial!.revision,
+          press: "press-d011-plan",
+          label: "Stage round elbow rule table for D-011 witness",
+          patches: [
+            {
+              path: ["rules", "elbow-round-smooth", "edit"],
+              value: { value: { table: "CD3-21" } },
+            },
+          ],
+        },
+      );
+      expect(stagedRule.ok).toBe(true);
+      const ductsViewed = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      expect(ductsViewed).not.toBeNull();
+
+      const planId = randomUUID();
+      const planRes = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: planId,
+          key: "sheet.plan",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: {
+            work: {
+              key: ductsWorkKey,
+              revision: ductsViewed!.revision,
+            },
+          },
+        }),
+      });
+      expect(planRes.status).toBe(202);
+      const settled = await settle(host.journal.wait(planId));
+      expect(settled.state).toBe("succeeded");
+      expect(settled.steps.length).toBeGreaterThanOrEqual(1);
+      expect(settled.steps[0]!.key).toBe("ducts.apply.plan");
+
+      // Prove FakeRevitTransport received ducts.apply.plan with the EXACT matched.act (key + fence.openId)!
+      expect(planDispatches).toEqual([
+        {
+          key: "ducts.apply.plan",
+          target: { key: DOC_KEY, fence: DOC_FENCE },
+        },
+      ]);
+    } finally {
+      retireContext(humanContext);
       await host.close();
     }
   });

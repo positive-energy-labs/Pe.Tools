@@ -307,6 +307,7 @@ export const nativeStep = <A = unknown>(
 
     const roster = yield* fleet.roster;
     let sessionId: string | undefined;
+    let matched: CommandFleetDocument | undefined;
     if (target.key) {
       const matches = roster.documents.filter(
         (doc) =>
@@ -321,7 +322,7 @@ export const nativeStep = <A = unknown>(
           409,
           "refused",
         );
-      const matched = matches[0]!;
+      matched = matches[0]!;
       if (target.act && !sameOpenFence(matched.act.fence, target.act.fence))
         return yield* failStep("The document opening changed before dispatch.", 409, "refused");
       sessionId = matched.sessionId;
@@ -353,9 +354,10 @@ export const nativeStep = <A = unknown>(
       );
     }
 
+    const dispatchTarget = target.act ?? matched?.act ?? null;
     const id = requestId ?? crypto.randomUUID();
     const intentSha = commandSha256Hex(
-      JSON.stringify({ sessionId, key, body: input ?? {}, target: target.act }),
+      JSON.stringify({ sessionId, key, body: input ?? {}, target: dispatchTarget }),
     );
     const dispatched = yield* fleet.dispatch({
       requestId: id,
@@ -363,7 +365,7 @@ export const nativeStep = <A = unknown>(
       sessionId,
       key,
       body: input ?? {},
-      target: target.act,
+      target: dispatchTarget,
     });
 
     switch (dispatched.outcome.kind) {
