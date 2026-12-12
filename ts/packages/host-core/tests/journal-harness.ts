@@ -1,0 +1,337 @@
+/**
+ * The journal's Gate 3 harness, shared by `journal-stop` and `journal-commands`: real `:memory:`
+ * SQLite (the desktop pe.db DDL and triggers), the in-memory Revit wire, and a thin wire Fleet
+ * over `RevitTransport` (serial slot per session, cancel bypassing it, `GET /op/:id` recovery,
+ * evidence = the raw reply bytes put into `BlobStore`). No mocks.
+ */
+import { eq, sql } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { Context, Effect, Layer, Ref, Semaphore, Stream } from "effect";
+import type { ActionAdmission, Caller, DocumentKey } from "@pe/host-contracts/agent";
+import {
+  AuthorityDb,
+  BlobStore,
+  HostContributions,
+  RequestIdentity,
+  RevitTransport,
+  sha256Hex,
+  TransportLost,
+  writer,
+  type AttemptOutcome,
+  type RevitSessionRef,
+  type StepContribution,
+  type Writer,
+} from "../src/index.ts";
+import {
+  ActionJournal,
+  FeedDeps,
+  HomeRead,
+  RevitFleet,
+  RevitRead,
+  RunRegistry,
+  WorkRead,
+  WorkWrite,
+  type Dispatched,
+  type FleetDocument,
+} from "../src/services.ts";
+import { revitReadLayer } from "../src/fleet/index.ts";
+import { homeReadLayer } from "../src/homes/index.ts";
+import { journalLayer, type JournalCommand } from "../src/journal/index.ts";
+import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
+
+const decoder = new TextDecoder();
+
+/* ── A wire Fleet over the in-memory transport ─────────────────────────────────────────────── */
+
+/**
+ * `forged`: op keys whose live reply names a hash the BlobStore never received (a lying Fleet).
+ * `beforeSend`: a one-shot effect per op key, run as the send starts and before its id is
+ * registered, i.e. inside the window between the journal's dispatch stamp and the wire.
+ * `wire` records what reached the Fleet: every `dispatch` and `opState` request id, and only the
+ * cancels that reached a known id (by contract an unknown id is a no-op).
+ */
+interface Wire {
+  readonly sent: string[];
+  readonly reads: string[];
+  readonly cancels: string[];
+}
+const wireFleet = (
+  documents: Ref.Ref<ReadonlyArray<FleetDocument>>,
+  wire: Wire,
+  forged: Set<string>,
+  beforeSend: Map<string, Effect.Effect<void>>,
+) =>
+  Layer.effect(
+    RevitFleet,
+    Effect.gen(function* () {
+      const transport = yield* RevitTransport;
+      const blobs = yield* BlobStore;
+      const slots = new Map<string, Semaphore.Semaphore>();
+      const sessionOf = new Map<string, string>();
+      const cancelledBeforeSend = new Set<string>();
+      const slot = (session: string) => {
+        const existing = slots.get(session);
+        if (existing) return existing;
+        const made = Semaphore.makeUnsafe(1);
+        slots.set(session, made);
+        return made;
+      };
+      const decode = (status: number, body: Uint8Array) =>
+        Effect.gen(function* () {
+          const reply = JSON.parse(decoder.decode(body)) as {
+            verdict: string;
+            result?: unknown;
+          };
+          if (status === 404 || reply.verdict === "refused")
+            return {
+              outcome: { kind: "refused", message: "Revit never saw this id" },
+              ranOn: null,
+              evidence: null,
+            } satisfies Dispatched;
+          if (reply.verdict === "running")
+            return {
+              outcome: { kind: "unknown", dispatched: true, message: "still running" },
+              ranOn: null,
+              evidence: null,
+            } satisfies Dispatched;
+          const evidence = yield* blobs.put(body, true).pipe(Effect.orDie);
+          const outcome: AttemptOutcome =
+            reply.verdict === "ok"
+              ? { kind: "succeeded", result: reply.result ?? null }
+              : reply.verdict === "cancelled"
+                ? { kind: "cancelled" }
+                : { kind: "failed", status: 422, message: "Revit failed the op" };
+          return { outcome, ranOn: null, evidence } satisfies Dispatched;
+        });
+      const lost = (error: TransportLost): Dispatched => ({
+        outcome:
+          error.sent === "not-sent"
+            ? { kind: "refused", message: "never left" }
+            : { kind: "unknown", dispatched: true, message: "transport lost after send" },
+        ranOn: null,
+        evidence: null,
+      });
+      return RevitFleet.of({
+        roster: Effect.gen(function* () {
+          return { sessions: [], documents: yield* Ref.get(documents), complete: true };
+        }),
+        events: Stream.empty,
+        dispatch: (attempt) =>
+          Effect.gen(function* () {
+            wire.sent.push(attempt.requestId);
+            const hook = beforeSend.get(attempt.key);
+            beforeSend.delete(attempt.key);
+            if (hook) yield* hook;
+            sessionOf.set(attempt.requestId, attempt.sessionId);
+            return yield* slot(attempt.sessionId).withPermit(
+              Effect.gen(function* () {
+                if (cancelledBeforeSend.has(attempt.requestId))
+                  return {
+                    outcome: { kind: "refused", message: "cancelled in the slot" },
+                    ranOn: null,
+                    evidence: null,
+                  } satisfies Dispatched;
+                const reply = yield* transport.exchange(attempt.sessionId, {
+                  method: "POST",
+                  path: "/op/run",
+                  body: JSON.stringify({
+                    requestId: attempt.requestId,
+                    key: attempt.key,
+                    body: attempt.body,
+                  }),
+                });
+                const answer = yield* decode(reply.status, reply.body);
+                return forged.has(attempt.key) && answer.evidence
+                  ? { ...answer, evidence: { sha256: sha256Hex("forged"), sizeBytes: 6 } }
+                  : answer;
+              }),
+            );
+          }).pipe(Effect.catchTag("TransportLost", (error) => Effect.succeed(lost(error)))),
+        opState: (sessionId, requestId) =>
+          Effect.suspend(() => {
+            wire.reads.push(requestId);
+            return transport.exchange(sessionId, {
+              method: "GET",
+              path: `/op/${encodeURIComponent(requestId)}`,
+            });
+          }).pipe(
+            Effect.flatMap((reply) => decode(reply.status, reply.body)),
+            Effect.catchTag("TransportLost", (error) => Effect.succeed(lost(error))),
+          ),
+        cancel: (requestId) =>
+          Effect.gen(function* () {
+            const session = sessionOf.get(requestId);
+            if (!session) return;
+            wire.cancels.push(requestId);
+            cancelledBeforeSend.add(requestId);
+            // No slot: cancel never waits behind the in-flight `POST /op/run`.
+            yield* transport
+              .exchange(session, {
+                method: "POST",
+                path: `/op/${encodeURIComponent(requestId)}/cancel`,
+              })
+              .pipe(Effect.ignore);
+          }),
+      });
+    }),
+  );
+
+/* ── Harness ───────────────────────────────────────────────────────────────────────────────── */
+
+export const SESSION = "sess-1";
+export const DOC = "doc:rvt-1" as DocumentKey;
+export const fence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
+const session = (sessionId: string): RevitSessionRef => ({
+  sessionId,
+  process: { id: 4242, startUtcUnixMs: 1_700_000_000_000, instanceId: `inst-${sessionId}` },
+  year: 2026,
+  sdkSessionId: null,
+  buildStamp: null,
+  selector: { lane: "test", serviceName: sessionId, sourceRoot: null, installedRoot: null },
+});
+
+export const bootHost = (
+  name: string,
+  options: {
+    readonly commands?: Readonly<Record<string, JournalCommand>>;
+    readonly steps?: ReadonlyArray<StepContribution>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const memory = createInMemoryTestLayer({ serviceName: name });
+    const documents = yield* Ref.make<ReadonlyArray<FleetDocument>>([
+      {
+        sessionId: SESSION,
+        act: { key: DOC, fence },
+        title: "Model",
+        isActive: true,
+        changeRevision: 1,
+      },
+    ]);
+    const wire = { sent: [] as string[], reads: [] as string[], cancels: [] as string[] };
+    const forged = new Set<string>();
+    const beforeSend = new Map<string, Effect.Effect<void>>();
+    const deps: string[] = [];
+    const feed = Layer.succeed(FeedDeps, {
+      record: (dep) => Effect.sync(() => void deps.push(dep)),
+    });
+    const layer = Layer.mergeAll(
+      journalLayer({ commands: options.commands ?? {} }),
+      revitReadLayer,
+      homeReadLayer(),
+    ).pipe(
+      Layer.provide(
+        Layer.succeed(HostContributions, { ...HostContributions.none, steps: options.steps ?? [] }),
+      ),
+      Layer.provideMerge(wireFleet(documents, wire, forged, beforeSend)),
+      Layer.provideMerge(memory.layer),
+    );
+    const ctx = Context.merge(yield* Layer.build(layer), yield* Layer.build(feed));
+    yield* memory.controls.revit.addSession(session(SESSION));
+    return {
+      ctx,
+      controls: memory.controls,
+      cancels: wire.cancels,
+      sent: wire.sent,
+      reads: wire.reads,
+      deps,
+      forged,
+      beforeSend,
+    };
+  });
+export type Host = Effect.Success<ReturnType<typeof bootHost>>;
+
+/** Everything a harness call may need: the journal's four services, the reads, and the caller. */
+type HostR =
+  | RequestIdentity
+  | ActionJournal
+  | RunRegistry
+  | WorkRead
+  | WorkWrite
+  | FeedDeps
+  | RevitRead
+  | HomeRead;
+export const human: Caller = { kind: "human", via: "local" };
+export const pea = (
+  thread: string,
+  turn: string,
+  root?: { thread: string; turn: string },
+): Caller => ({
+  kind: "pea",
+  context: `t3:${thread}`,
+  thread,
+  run: { thread, turn },
+  ...(root && { root }),
+});
+export const as =
+  (host: Host, caller: Caller) =>
+  <A, E>(effect: Effect.Effect<A, E, HostR>) =>
+    effect.pipe(
+      Effect.provideService(RequestIdentity, {
+        requestId: crypto.randomUUID(),
+        caller,
+        readOnly: false,
+      }),
+      Effect.provide(host.ctx),
+    );
+export const asWrite =
+  (host: Host, caller: Caller) =>
+  <A, E>(fn: (by: Writer) => Effect.Effect<A, E, HostR>) =>
+    writer({ requestId: crypto.randomUUID(), caller, readOnly: false }).pipe(
+      Effect.flatMap(fn),
+      Effect.provideService(RequestIdentity, {
+        requestId: crypto.randomUUID(),
+        caller,
+        readOnly: false,
+      }),
+      Effect.provide(host.ctx),
+    );
+export const admission = (
+  id: string,
+  key: string,
+  input: Record<string, unknown>,
+): ActionAdmission => ({
+  id,
+  key,
+  target: { kind: "document", key: DOC, fence },
+  input,
+});
+export const attempts = (host: Host, commandId: string) =>
+  Context.get(host.ctx, AuthorityDb)
+    .read((db) =>
+      db
+        .select({
+          id: peDbSchema.opAttempt.id,
+          kind: peDbSchema.opAttempt.kind,
+          state: peDbSchema.opAttempt.state,
+          evidence: peDbSchema.opAttempt.evidenceSha,
+          dispatched: peDbSchema.opAttempt.dispatchedMs,
+        })
+        .from(peDbSchema.opAttempt)
+        .where(eq(peDbSchema.opAttempt.commandId, commandId))
+        .orderBy(peDbSchema.opAttempt.ord)
+        .all(),
+    )
+    .pipe(Effect.orDie);
+export const refusal = <A>(effect: Effect.Effect<A, { readonly problem: string }>) =>
+  effect.pipe(Effect.match({ onFailure: (error) => error.problem, onSuccess: () => "admitted" }));
+
+/** Every row count `pe.db` keeps for commands: a refusal before admission moves none of them. */
+export const journalRows = (host: Host) =>
+  Context.get(host.ctx, AuthorityDb)
+    .read((db) => {
+      const count = (table: SQLiteTable) =>
+        Number(
+          db
+            .select({ n: sql<number>`count(*)` })
+            .from(table)
+            .get()!.n,
+        );
+      return {
+        command: count(peDbSchema.command),
+        opAttempt: count(peDbSchema.opAttempt),
+        hostFact: count(peDbSchema.hostFact),
+        kv: count(peDbSchema.kv),
+      };
+    })
+    .pipe(Effect.orDie);

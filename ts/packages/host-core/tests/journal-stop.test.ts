@@ -1,180 +1,29 @@
 /**
  * Gate 3 for `@pe/host-core/journal`: two isolated hosts in one process, each on real `:memory:`
- * SQLite (the desktop pe.db DDL and triggers) and the in-memory Revit wire. No mocks: the Fleet
- * below is a thin wire adapter over `RevitTransport` (serial slot per session, cancel bypassing
- * it, `GET /op/:id` recovery, evidence = the raw reply bytes put into `BlobStore`).
+ * SQLite (the desktop pe.db DDL and triggers) and the in-memory Revit wire (`journal-harness.ts`).
  */
 import { and, eq } from "drizzle-orm";
-import { Context, Deferred, Effect, Fiber, Layer, Ref, Semaphore, Stream } from "effect";
+import { Context, Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vite-plus/test";
-import type { ActionAdmission, Caller, DocumentKey, WorkKey } from "@pe/host-contracts/agent";
-import {
-  AuthorityDb,
-  BlobStore,
-  HostContributions,
-  RequestIdentity,
-  RevitTransport,
-  sha256Hex,
-  TransportLost,
-  writer,
-  type AttemptOutcome,
-  type RevitSessionRef,
-  type StepContribution,
-  type Writer,
-} from "../src/index.ts";
-import {
-  ActionJournal,
-  FeedDeps,
-  RevitFleet,
-  RunRegistry,
-  WorkRead,
-  WorkWrite,
-  type Dispatched,
-  type FleetDocument,
-} from "../src/services.ts";
-import { journalLayer, type JournalCommand } from "../src/journal/index.ts";
+import type { WorkKey } from "@pe/host-contracts/agent";
+import { AuthorityDb, writer, type AttemptOutcome, type StepContribution } from "../src/index.ts";
+import { ActionJournal, RunRegistry, WorkRead, WorkWrite } from "../src/services.ts";
+import type { JournalCommand } from "../src/journal/index.ts";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
-
-const decoder = new TextDecoder();
-
-/* ── A wire Fleet over the in-memory transport ─────────────────────────────────────────────── */
-
-/**
- * `forged`: op keys whose live reply names a hash the BlobStore never received (a lying Fleet).
- * `beforeSend`: a one-shot effect per op key, run as the send starts and before its id is
- * registered, i.e. inside the window between the journal's dispatch stamp and the wire.
- * `cancels` records only cancels that reached a known id: by contract an unknown id is a no-op.
- */
-const wireFleet = (
-  documents: Ref.Ref<ReadonlyArray<FleetDocument>>,
-  cancels: string[],
-  forged: Set<string>,
-  beforeSend: Map<string, Effect.Effect<void>>,
-) =>
-  Layer.effect(
-    RevitFleet,
-    Effect.gen(function* () {
-      const transport = yield* RevitTransport;
-      const blobs = yield* BlobStore;
-      const slots = new Map<string, Semaphore.Semaphore>();
-      const sessionOf = new Map<string, string>();
-      const cancelledBeforeSend = new Set<string>();
-      const slot = (session: string) => {
-        const existing = slots.get(session);
-        if (existing) return existing;
-        const made = Semaphore.makeUnsafe(1);
-        slots.set(session, made);
-        return made;
-      };
-      const decode = (status: number, body: Uint8Array) =>
-        Effect.gen(function* () {
-          const reply = JSON.parse(decoder.decode(body)) as {
-            verdict: string;
-            result?: unknown;
-          };
-          if (status === 404 || reply.verdict === "refused")
-            return {
-              outcome: { kind: "refused", message: "Revit never saw this id" },
-              ranOn: null,
-              evidence: null,
-            } satisfies Dispatched;
-          if (reply.verdict === "running")
-            return {
-              outcome: { kind: "unknown", dispatched: true, message: "still running" },
-              ranOn: null,
-              evidence: null,
-            } satisfies Dispatched;
-          const evidence = yield* blobs.put(body, true).pipe(Effect.orDie);
-          const outcome: AttemptOutcome =
-            reply.verdict === "ok"
-              ? { kind: "succeeded", result: reply.result ?? null }
-              : reply.verdict === "cancelled"
-                ? { kind: "cancelled" }
-                : { kind: "failed", status: 422, message: "Revit failed the op" };
-          return { outcome, ranOn: null, evidence } satisfies Dispatched;
-        });
-      const lost = (error: TransportLost): Dispatched => ({
-        outcome:
-          error.sent === "not-sent"
-            ? { kind: "refused", message: "never left" }
-            : { kind: "unknown", dispatched: true, message: "transport lost after send" },
-        ranOn: null,
-        evidence: null,
-      });
-      return RevitFleet.of({
-        roster: Effect.gen(function* () {
-          return { sessions: [], documents: yield* Ref.get(documents), complete: true };
-        }),
-        events: Stream.empty,
-        dispatch: (attempt) =>
-          Effect.gen(function* () {
-            const hook = beforeSend.get(attempt.key);
-            beforeSend.delete(attempt.key);
-            if (hook) yield* hook;
-            sessionOf.set(attempt.requestId, attempt.sessionId);
-            return yield* slot(attempt.sessionId).withPermit(
-              Effect.gen(function* () {
-                if (cancelledBeforeSend.has(attempt.requestId))
-                  return {
-                    outcome: { kind: "refused", message: "cancelled in the slot" },
-                    ranOn: null,
-                    evidence: null,
-                  } satisfies Dispatched;
-                const reply = yield* transport.exchange(attempt.sessionId, {
-                  method: "POST",
-                  path: "/op/run",
-                  body: JSON.stringify({
-                    requestId: attempt.requestId,
-                    key: attempt.key,
-                    body: attempt.body,
-                  }),
-                });
-                const answer = yield* decode(reply.status, reply.body);
-                return forged.has(attempt.key) && answer.evidence
-                  ? { ...answer, evidence: { sha256: sha256Hex("forged"), sizeBytes: 6 } }
-                  : answer;
-              }),
-            );
-          }).pipe(Effect.catchTag("TransportLost", (error) => Effect.succeed(lost(error)))),
-        opState: (sessionId, requestId) =>
-          transport
-            .exchange(sessionId, { method: "GET", path: `/op/${encodeURIComponent(requestId)}` })
-            .pipe(
-              Effect.flatMap((reply) => decode(reply.status, reply.body)),
-              Effect.catchTag("TransportLost", (error) => Effect.succeed(lost(error))),
-            ),
-        cancel: (requestId) =>
-          Effect.gen(function* () {
-            const session = sessionOf.get(requestId);
-            if (!session) return;
-            cancels.push(requestId);
-            cancelledBeforeSend.add(requestId);
-            // No slot: cancel never waits behind the in-flight `POST /op/run`.
-            yield* transport
-              .exchange(session, {
-                method: "POST",
-                path: `/op/${encodeURIComponent(requestId)}/cancel`,
-              })
-              .pipe(Effect.ignore);
-          }),
-      });
-    }),
-  );
-
-/* ── Harness ───────────────────────────────────────────────────────────────────────────────── */
-
-const SESSION = "sess-1";
-const DOC = "doc:rvt-1" as DocumentKey;
-const fence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
-const session = (sessionId: string): RevitSessionRef => ({
-  sessionId,
-  process: { id: 4242, startUtcUnixMs: 1_700_000_000_000, instanceId: `inst-${sessionId}` },
-  year: 2026,
-  sdkSessionId: null,
-  buildStamp: null,
-  selector: { lane: "test", serviceName: sessionId, sourceRoot: null, installedRoot: null },
-});
+import { peDbSchema } from "./in-memory-layer.ts";
+import {
+  admission,
+  as,
+  asWrite,
+  attempts,
+  bootHost as bootWith,
+  DOC,
+  human,
+  journalRows,
+  pea,
+  refusal,
+  SESSION,
+} from "./journal-harness.ts";
 
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
 const commands: Record<string, JournalCommand> = {
@@ -185,6 +34,7 @@ const commands: Record<string, JournalCommand> = {
     ],
   },
   "cli.pack": { steps: (input) => [{ key: "cli.pack", kind: "cli", body: input }] },
+  "absent.pack": { steps: (input) => [{ key: "absent.pack", kind: "<absent>", body: input }] },
   "families.apply": {
     retirement: {
       declare: (input) => ({
@@ -228,105 +78,7 @@ const lossyCli = () => {
 };
 
 const bootHost = (name: string, steps: ReadonlyArray<StepContribution> = []) =>
-  Effect.gen(function* () {
-    const memory = createInMemoryTestLayer({ serviceName: name });
-    const documents = yield* Ref.make<ReadonlyArray<FleetDocument>>([
-      {
-        sessionId: SESSION,
-        act: { key: DOC, fence },
-        title: "Model",
-        isActive: true,
-        changeRevision: 1,
-      },
-    ]);
-    const cancels: string[] = [];
-    const forged = new Set<string>();
-    const beforeSend = new Map<string, Effect.Effect<void>>();
-    const deps: string[] = [];
-    const feed = Layer.succeed(FeedDeps, {
-      record: (dep) => Effect.sync(() => void deps.push(dep)),
-    });
-    const layer = journalLayer({ commands }).pipe(
-      Layer.provide(Layer.succeed(HostContributions, { ...HostContributions.none, steps })),
-      Layer.provideMerge(wireFleet(documents, cancels, forged, beforeSend)),
-      Layer.provideMerge(memory.layer),
-    );
-    const ctx = Context.merge(yield* Layer.build(layer), yield* Layer.build(feed));
-    yield* memory.controls.revit.addSession(session(SESSION));
-    return { ctx, controls: memory.controls, cancels, deps, forged, beforeSend };
-  });
-type Host = Effect.Success<ReturnType<typeof bootHost>>;
-
-const human: Caller = { kind: "human", via: "local" };
-const pea = (thread: string, turn: string, root?: { thread: string; turn: string }): Caller => ({
-  kind: "pea",
-  context: `t3:${thread}`,
-  thread,
-  run: { thread, turn },
-  ...(root && { root }),
-});
-const as =
-  (host: Host, caller: Caller) =>
-  <A, E>(
-    effect: Effect.Effect<
-      A,
-      E,
-      RequestIdentity | ActionJournal | RunRegistry | WorkRead | WorkWrite | FeedDeps
-    >,
-  ) =>
-    effect.pipe(
-      Effect.provideService(RequestIdentity, {
-        requestId: crypto.randomUUID(),
-        caller,
-        readOnly: false,
-      }),
-      Effect.provide(host.ctx),
-    );
-const asWrite =
-  (host: Host, caller: Caller) =>
-  <A, E>(
-    fn: (
-      by: Writer,
-    ) => Effect.Effect<
-      A,
-      E,
-      RequestIdentity | ActionJournal | RunRegistry | WorkRead | WorkWrite | FeedDeps
-    >,
-  ) =>
-    writer({ requestId: crypto.randomUUID(), caller, readOnly: false }).pipe(
-      Effect.flatMap(fn),
-      Effect.provideService(RequestIdentity, {
-        requestId: crypto.randomUUID(),
-        caller,
-        readOnly: false,
-      }),
-      Effect.provide(host.ctx),
-    );
-const admission = (id: string, key: string, input: Record<string, unknown>): ActionAdmission => ({
-  id,
-  key,
-  target: { kind: "document", key: DOC, fence },
-  input,
-});
-const attempts = (host: Host, commandId: string) =>
-  Context.get(host.ctx, AuthorityDb)
-    .read((db) =>
-      db
-        .select({
-          id: peDbSchema.opAttempt.id,
-          kind: peDbSchema.opAttempt.kind,
-          state: peDbSchema.opAttempt.state,
-          evidence: peDbSchema.opAttempt.evidenceSha,
-          dispatched: peDbSchema.opAttempt.dispatchedMs,
-        })
-        .from(peDbSchema.opAttempt)
-        .where(eq(peDbSchema.opAttempt.commandId, commandId))
-        .orderBy(peDbSchema.opAttempt.ord)
-        .all(),
-    )
-    .pipe(Effect.orDie);
-const refusal = <A>(effect: Effect.Effect<A, { readonly problem: string }>) =>
-  effect.pipe(Effect.match({ onFailure: (error) => error.problem, onSuccess: () => "admitted" }));
+  bootWith(name, { commands, steps });
 
 /* ── Tests ─────────────────────────────────────────────────────────────────────────────────── */
 
@@ -840,5 +592,28 @@ describe("journal + Stop on two in-process hosts", () => {
       expect(sent).toBe(false);
       expect(yield* as(host, human)(journal.read({ id: "nosession-1" }))).toEqual([]);
     }),
+  );
+
+  effectTest(
+    "10. P-041: a contributed step with no registered runner is refused 422 and writes no pe.db row",
+    () =>
+      Effect.gen(function* () {
+        // A runner for `cli` is registered, so only the absent kind is unrunnable.
+        const host = yield* bootHost("host-a", [lossyCli().runner]);
+        const journal = Context.get(host.ctx, ActionJournal);
+        const before = yield* journalRows(host);
+        const refused = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.admit(admission("absent-1", "absent.pack", { n: 1 }), by)).pipe(
+          Effect.flip,
+        );
+        expect(refused).toMatchObject({ problem: "step.unavailable", status: 422 });
+        expect(refused.message).toContain("<absent>");
+        expect(yield* journalRows(host)).toEqual(before);
+        expect(before).toMatchObject({ command: 0, opAttempt: 0, kv: 0 });
+        expect(yield* as(host, human)(journal.read({ id: "absent-1" }))).toEqual([]);
+        expect(host.sent).toEqual([]);
+      }),
   );
 });
