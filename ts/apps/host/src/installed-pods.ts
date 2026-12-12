@@ -25,7 +25,8 @@ import {
   archiveId,
   preparePodExport,
   writePodExport,
-  importRecordFile,
+  readImportRecord,
+  writeImportRecord,
   installArchive,
   readZip,
   TransferRefused,
@@ -362,8 +363,7 @@ async function offer(
       if (!matches(readZip(bytes), installed)) {
         const writes: HomeMemberUndo[] = [];
         try {
-          const record = readStoredFile(importRecordFile(id, options));
-          const provenance = stateValue(record);
+          const provenance = readImportRecord(id, options);
           if (!provenance) throw Error("no import record");
           // The record holds no machine path: the original is found by its hash in this machine's store.
           const original = stateValue(
@@ -441,12 +441,7 @@ async function offer(
                 await options.captures!.adopt(content);
             await activateImportedPackage(id, options.podsRoot ?? productPodsRootPath());
             options.signal?.throwIfAborted();
-            updateState(
-              importRecordFile(id, options),
-              () =>
-                `${JSON.stringify({ archiveSha256: sha256, archive, date: new Date().toISOString() })}\n`,
-              (bytes) => bytes,
-            );
+            writeImportRecord(id, { archiveSha256: sha256, archive }, options);
             return { archive, sha256, outcome: "updated", id, folder: installed.folder };
           } catch (error) {
             // Shutdown keeps already-published bytes; rollback must not restore a released home.

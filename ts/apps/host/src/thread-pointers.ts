@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { stateKind, read, stateValue, updateState } from "@pe/host-contracts/node/kinds";
 import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
 import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";
+import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 
 /**
  * The pointer surface (ADR 0030 rule 10), injected into the call route. Session
@@ -37,41 +37,40 @@ export function pointerThread(caller: Caller, named: string | undefined): string
   throw Error("Pointers belong to a thread: name it, or call from Pea's thread.");
 }
 
-const pointer = z.object({
-  id: z.string(),
-  route: z.string(),
-  target: z.union([z.string(), z.record(z.string(), z.string())]),
-  label: z.string(),
-  at: z.string(),
-});
-
-const pointerStore = stateKind({
-  place: () => "Thread pointers",
-  schema: z.record(z.string(), z.array(pointer)),
-  segments: () => ["thread-pointers.json"],
-  empty: () => ({}),
-});
+const POINTERS_NS = "thread-pointers";
+const pointerListSchema = z.array(
+  z.object({
+    id: z.string(),
+    route: z.string(),
+    target: z.union([z.string(), z.record(z.string(), z.string())]),
+    label: z.string(),
+    at: z.string(),
+  }),
+);
 
 export function openThreadPointers(
   root: StateRoot | StateDirectory,
   knownSession: (id: string) => boolean,
 ) {
-  const file = pointerStore.in(root);
   const listeners = new Map<string, Set<(value: DemandValue<Pointers>) => void>>();
   const current = (threadId: string): Pointers => {
     if (!knownSession(threadId)) throw Error("Unknown session");
-    return { threadId, pointers: stateValue(read(file))?.[threadId] ?? [] };
+    return {
+      threadId,
+      pointers: readKvJson(root, POINTERS_NS, threadId, pointerListSchema) ?? [],
+    };
   };
   const change = (threadId: string, edit: (rows: Pointer[]) => Pointer[]) => {
     if (!knownSession(threadId)) throw Error("Unknown session");
     let changed = false;
-    const state = updateState(file, (stored) => {
-      const prior = stored?.[threadId] ?? [];
-      const next = edit(prior);
-      changed = next !== prior;
-      return changed ? { ...stored, [threadId]: next } : stored;
-    });
-    const value = { threadId, pointers: state?.[threadId] ?? [] };
+    const pointers =
+      updateKvJson(root, POINTERS_NS, threadId, pointerListSchema, (stored) => {
+        const prior = stored ?? [];
+        const next = edit(prior);
+        changed = next !== prior;
+        return changed ? next : stored;
+      }) ?? [];
+    const value = { threadId, pointers };
     if (changed) listeners.get(threadId)?.forEach((listener) => listener({ value }));
     return value;
   };

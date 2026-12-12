@@ -19,8 +19,8 @@ import {
 } from "effect";
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
-import { createStateCache, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import {
   canonicalRouteInput,
   documentKeySchema,
@@ -245,13 +245,11 @@ export interface MachineOptions {
   shellPublication?: () => (value: Machine) => void;
 }
 
-const installedYearsKind = stateKind({
-  schema: z.strictObject({
-    years: z.array(z.number().int()),
-    observedAtUtc: z.iso.datetime(),
-  }),
-  place: () => "Last installed Revit versions check",
-  segments: () => ["revit-years.json"],
+const INSTALLED_YEARS_NS = "machine";
+const INSTALLED_YEARS_KEY = "installed-years";
+const installedYearsSchema = z.strictObject({
+  years: z.array(z.number().int()),
+  observedAtUtc: z.iso.datetime(),
 });
 
 /**
@@ -305,11 +303,20 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let peers: readonly MachinePeer[] = [];
   let sessions: readonly SessionObservation[] | null = null;
   let attachments: readonly AttachmentRead[] = [];
-  const yearsFile = options.yearsState && installedYearsKind.in(options.yearsState);
-  const savedYears = yearsFile && createStateCache(yearsFile, (value) => value);
-  const storedYears = savedYears && savedYears.read();
+  const yearsState = options.yearsState;
+  const readStoredYears = (): z.infer<typeof installedYearsSchema> | null => {
+    if (!yearsState) return null;
+    try {
+      return (
+        readKvJson(yearsState, INSTALLED_YEARS_NS, INSTALLED_YEARS_KEY, installedYearsSchema) ??
+        null
+      );
+    } catch {
+      return null;
+    }
+  };
+  const keptYears = readStoredYears();
   let liveYears = false;
-  const keptYears = storedYears?.kind === "ok" ? storedYears.value : null;
   let years: readonly number[] | null = keptYears?.years ?? null;
   const legs: Record<string, MachineLeg> = {};
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
@@ -395,9 +402,15 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       const readYears = yield* read("years", sources.years(), (value, observedAtUtc) => {
         years = value;
         liveYears = true;
-        if (yearsFile)
+        if (yearsState)
           try {
-            updateState(yearsFile, () => ({ years, observedAtUtc }));
+            writeKvJson(
+              yearsState,
+              INSTALLED_YEARS_NS,
+              INSTALLED_YEARS_KEY,
+              { years: [...years], observedAtUtc },
+              installedYearsSchema,
+            );
           } catch (error) {
             console.warn("Could not keep installed Revit versions for the next host start", error);
           }
@@ -836,12 +849,17 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   );
 
   function readRetainedYears() {
-    if (liveYears || !savedYears) return latest;
-    const saved = savedYears.read();
-    const prior = saved.kind === "ok" ? saved.value : undefined;
+    if (liveYears || !yearsState) return latest;
+    const prior = readStoredYears();
     const known = prior?.years ?? null;
     const observedAtUtc = prior?.observedAtUtc ?? null;
-    if (years !== known || (legs.years?.observedAtUtc ?? null) !== observedAtUtc) {
+    const sameYears =
+      years === known ||
+      (years !== null &&
+        known !== null &&
+        years.length === known.length &&
+        years.every((year, index) => year === known[index]));
+    if (!sameYears || (legs.years?.observedAtUtc ?? null) !== observedAtUtc) {
       years = known;
       legs.years = { ...unreadLeg(), observedAtUtc };
       latest = {

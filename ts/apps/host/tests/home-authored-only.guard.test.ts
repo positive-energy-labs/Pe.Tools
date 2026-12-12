@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
-import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
+import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
@@ -196,7 +196,7 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
   expect(afterB).toEqual(afterA);
 
   // No home file names a machine, with no exception: a Pod's import record is machine state
-  // (`state\pod-imports\<pod-id>.json`), never a file in the pod.
+  // (`pe.db` `kv` ns `pod-imports`), never a file in the pod.
   for (const path of Object.keys(afterB)) {
     const text = (await readFile(join(home, path))).toString("latin1");
     for (const machine of machines)
@@ -211,11 +211,21 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       join("Agent", ".agents", "skills", "office", "SKILL.md"),
       join("Agent", ".claude", "skills", "office", "SKILL.md"),
       join("Agent", ".claude", "skills", "stray", "SKILL.md"),
-      join("Pages", "todo", "events.jsonl"),
-      join("Pages", "todo", "text.json"),
-      join("Pages", "example--tour", "events.jsonl"),
+      "pe.db",
     ])
       expect(held, `${machine.name} holds ${path}`).toContain(path);
+    // Page events and text live in machine-local pe.db kv, never in the home or loose JSON/JSONL files.
+    const kvRows = sharedPeDb(join(machine.state, "pe.db"))
+      .db.select({ ns: peDbSchema.kv.ns, key: peDbSchema.kv.key })
+      .from(peDbSchema.kv)
+      .all();
+    expect(
+      kvRows.some((row) => row.ns === "page-events" && row.key.startsWith("Pages/todo#")),
+    ).toBe(true);
+    expect(kvRows.some((row) => row.ns === "page-text" && row.key === "Pages/todo")).toBe(true);
+    expect(
+      kvRows.some((row) => row.ns === "page-events" && row.key.startsWith("Pages/example--tour#")),
+    ).toBe(true);
     // Work is one machine-local database, never a home file.
     expect(held).toContain(join("Work", "pe.db"));
     expect(

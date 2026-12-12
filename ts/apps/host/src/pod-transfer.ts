@@ -5,16 +5,11 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { message, packageIdSchema, packageMemberPathSchema } from "@pe/host-contracts/agent";
 import { scriptPodMemberBounds } from "@pe/host-contracts/generated";
-import {
-  writeHome,
-  updateState,
-  homeKind,
-  stateKind,
-  type StoredFile,
-} from "@pe/host-contracts/node/kinds";
+import { writeHome, homeKind, stateKind, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
+import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { z } from "zod";
 import type { PodExport, PodImport } from "@pe/host-contracts/operation-types";
 import { type PictureCaptures } from "./captures-route.ts";
@@ -452,12 +447,7 @@ export async function installArchive(
       if (CAPTURE_MEMBER.exec(path)?.[2] === "png") await store.adopt(bytes);
     await activateImportedPackage({ ...admitted, directory }, podsRoot);
     options.signal?.throwIfAborted();
-    updateState(
-      importRecordFile(id, options),
-      () =>
-        `${JSON.stringify({ archiveSha256, archive: basename(locator), date: new Date().toISOString() }, null, 2)}\n`,
-      (bytes) => bytes,
-    );
+    writeImportRecord(id, { archiveSha256, archive: basename(locator) }, options);
     return {
       id,
       folder,
@@ -489,14 +479,32 @@ export async function installArchive(
   }
 }
 
-/** Where a pod's import record rests: `state\pod-imports\<pod-id>.json`. */
-const importRecordKind = stateKind({
-  schema: z.object({ archiveSha256: z.string().regex(/^[a-f0-9]{64}$/) }),
-  place: (id: string) => `Import record for ${id}`,
-  segments: (id: string) => ["pod-imports", `${id}.json`],
+/** Where a pod's import record rests: `pe.db` `kv` (`pod-imports/<pod-id>`). */
+const IMPORT_RECORDS_NS = "pod-imports";
+const importRecordSchema = z.object({
+  archiveSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  archive: z.string().optional(),
+  date: z.string().optional(),
 });
-export const importRecordFile = (id: string, owner: Pick<TransferOptions, "machine"> = {}) =>
-  importRecordKind.in(owner.machine ?? resolveDesktopHostConfig().stateTree(), id);
+export const readImportRecord = (id: string, owner: Pick<TransferOptions, "machine"> = {}) =>
+  readKvJson(
+    owner.machine ?? resolveDesktopHostConfig().stateTree(),
+    IMPORT_RECORDS_NS,
+    id,
+    importRecordSchema,
+  );
+export const writeImportRecord = (
+  id: string,
+  record: { archiveSha256: string; archive: string; date?: string },
+  owner: Pick<TransferOptions, "machine"> = {},
+) =>
+  writeKvJson(
+    owner.machine ?? resolveDesktopHostConfig().stateTree(),
+    IMPORT_RECORDS_NS,
+    id,
+    { ...record, date: record.date ?? new Date().toISOString() },
+    importRecordSchema,
+  );
 
 /** The manifest id an archive claims; refuses an archive without a valid, unreserved one. */
 export function archiveId(entries: ReadonlyMap<string, Buffer>): string {

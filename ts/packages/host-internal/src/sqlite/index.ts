@@ -36,6 +36,7 @@ export { yieldEventLoop, yieldEventLoopEffect } from "./yield.ts";
 export {
   closeAllSharedPeDbs,
   closeSharedPeDb,
+  findOpenSharedPeDb,
   openPeDb,
   peDbFencePath,
   resetPeDbDiscardFenceOffline,
