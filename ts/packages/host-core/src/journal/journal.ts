@@ -122,8 +122,8 @@ type CommandState = StepState | "incomplete";
 interface Step {
   readonly id: string;
   readonly key: string;
-  /** Core steps are ADR 0050 `native` attempts. */
-  readonly kind: "native";
+  /** `native` runs on Revit or a contributed runner; `file` / `publication` run host-local. */
+  readonly kind: "native" | "file" | "publication";
   /** The `HostContributions.steps` kind that runs it (the CLI); absent: Revit, via the Fleet. */
   readonly via?: string;
   /** The Revit session an `execute` step named itself; absent: the command target's session. */
@@ -245,6 +245,7 @@ const receiptDepsOf = (draft: Draft): ReadonlyArray<FeedDep> => [
 const hasWriteStep = (draft: Draft): boolean =>
   draft.steps.some(
     (s) =>
+      s.kind === "native" &&
       s.state === "succeeded" &&
       (s.transport !== "bridge" ||
         !s.touched ||
@@ -430,7 +431,9 @@ function requestCancel(
   const queued = blockPending(row.draft, reason);
   decide(row.draft, open);
   save(db, row, at, undefined, onFact);
-  const inFlight = row.draft.steps.filter((step) => step.state === "running" && step.dispatchedAt);
+  const inFlight = row.draft.steps.filter(
+    (step) => step.kind === "native" && step.state === "running" && step.dispatchedAt,
+  );
   return { receipt: row.draft, inFlight, queued };
 }
 
@@ -781,8 +784,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
     /** Steps whose `dispatch` fiber has begun executing (avoids duplicate cancel from `send`'s re-read). */
     const startedDispatch = new Set<string>();
     const signalledInFlight = new Set<string>();
-    const signal = (step: Pick<Step, "id" | "via">) =>
-      step.via ? (runners.get(step.via)?.cancel(step.id) ?? Effect.void) : fleet.cancel(step.id);
+    const signal = (step: Pick<Step, "id" | "kind" | "via">) =>
+      step.kind !== "native"
+        ? Effect.void
+        : step.via
+          ? (runners.get(step.via)?.cancel(step.id) ?? Effect.void)
+          : fleet.cancel(step.id);
 
     /** Settles one step from an outcome; returns whether the command has more steps to run. */
     function settle(
@@ -1176,6 +1183,128 @@ export const makeJournal = (options: JournalOptions = {}) =>
         status: 422,
       });
 
+    const runLocalStep = <A, E, R>(
+      id: string,
+      spec: {
+        readonly kind: "file" | "publication";
+        readonly key: string;
+        readonly input: unknown;
+        readonly requestId?: string;
+        readonly execute: (requestId: string) => Effect.Effect<A, E, R>;
+      },
+    ): Effect.Effect<A, E | Refused, R> =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis;
+          const begun = yield* db
+            .tx("journal.step-add", (tx): { readonly stepId: string } | Refused => {
+              const row = load(tx, id);
+              if (!row || row.draft.state !== "running" || !executing.has(id))
+                return new Refused({
+                  problem: "action.settled",
+                  message: `Action ${id} is no longer running; it takes no more steps`,
+                  status: 409,
+                });
+              const stepId = spec.requestId ?? crypto.randomUUID();
+              if (row.draft.steps.some((s) => s.id === stepId))
+                return new Refused({
+                  problem: "step.duplicate",
+                  message: `Step ${stepId} was already sent; a step is never sent twice`,
+                  status: 409,
+                });
+              const stopped =
+                book.refusal(row.draft.caller, "continue") ??
+                (row.draft.cancellationRequested
+                  ? new Refused({
+                      problem: "action.cancelled",
+                      message: "Cancelled before this step was sent.",
+                      status: CANCELLED,
+                    })
+                  : null);
+              const step: Step = {
+                id: stepId,
+                key: spec.key,
+                kind: spec.kind,
+                input: spec.input ?? null,
+                ...(stopped
+                  ? {
+                      state: "cancelled",
+                      error: stopped.message,
+                      status: CANCELLED,
+                      notDispatched: true,
+                    }
+                  : { state: "running", dispatchedAt: iso(at) }),
+              };
+              tx.insert(opAttempt)
+                .values({
+                  commandId: id,
+                  id: stepId,
+                  ord: row.draft.steps.length,
+                  kind: spec.kind,
+                  opKey: spec.key,
+                  incarnation: db.incarnation,
+                  openFence: null,
+                  state: attemptState(step),
+                  dispatchedMs: stopped ? null : at,
+                  evidenceSha: null,
+                })
+                .returning({ id: opAttempt.id })
+                .all();
+              row.draft.steps.push(step);
+              save(tx, row, at, undefined, onFact);
+              return stopped ?? { stepId };
+            })
+            .pipe(Effect.mapError(storage));
+          yield* announce([id]);
+          if (begun instanceof Refused) return yield* begun;
+
+          const exit = yield* Effect.exit(restore(spec.execute(begun.stepId)));
+          const settledAt = yield* Clock.currentTimeMillis;
+          yield* db
+            .tx("journal.step-settle-local", (tx) => {
+              const row = load(tx, id);
+              const step = row?.draft.steps.find((s) => s.id === begun.stepId);
+              if (!row || !step || step.state !== "running") return;
+              if (Exit.isSuccess(exit)) {
+                Object.assign(step, {
+                  state: "succeeded",
+                  result: exit.value ?? null,
+                });
+              } else {
+                const err = Cause.squash(exit.cause);
+                const cancelled =
+                  Cause.hasInterruptsOnly(exit.cause) ||
+                  (err instanceof Refused && err.status === CANCELLED) ||
+                  (typeof err === "object" &&
+                    err !== null &&
+                    "outcome" in err &&
+                    err.outcome === "cancelled");
+                const status = cancelled
+                  ? CANCELLED
+                  : typeof err === "object" &&
+                      err !== null &&
+                      "status" in err &&
+                      typeof err.status === "number"
+                    ? err.status
+                    : 500;
+                const message = err instanceof Error ? err.message : String(err);
+                Object.assign(step, {
+                  state: cancelled ? "cancelled" : "failed",
+                  error: message,
+                  status,
+                });
+                blockPending(row.draft, blocked.failed);
+              }
+              decide(row.draft, executing.has(id));
+              save(tx, row, settledAt, undefined, onFact);
+            })
+            .pipe(Effect.mapError(storage));
+          yield* announce([id]);
+          if (Exit.isSuccess(exit)) return exit.value;
+          return yield* Effect.failCause(exit.cause);
+        }),
+      );
+
     const stepRunner = (id: string): StepRunner => ({
       native: (step) =>
         runStep(id, {
@@ -1202,6 +1331,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           act: null,
         });
       },
+      local: (step) => runLocalStep(id, step),
     });
 
     /** Recovery reads for one command's own steps: `opState` only, never a second send. */
@@ -1546,8 +1676,11 @@ export const makeJournal = (options: JournalOptions = {}) =>
               );
               if (!lineage.some((key) => family.has(key))) return [];
               return row.draft.steps
-                .filter((s) => s.state === "running" && s.dispatchedAt !== undefined)
-                .map((s) => ({ id: s.id, via: s.via }));
+                .filter(
+                  (s) =>
+                    s.kind === "native" && s.state === "running" && s.dispatchedAt !== undefined,
+                )
+                .map((s) => ({ id: s.id, kind: s.kind, via: s.via }));
             }),
         );
         const signalledIds = new Set<string>();
@@ -1645,7 +1778,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
           const session = step.session ?? sessionOf(row.draft.target);
           const runner = step.via ? runners.get(step.via) : undefined;
           let answer: { readonly outcome: AttemptOutcome; readonly sha: Sha256 | null };
-          if (step.via) {
+          if (step.kind !== "native") {
+            answer = {
+              outcome: { kind: "unknown", dispatched: true, message: blocked.stranded },
+              sha: null,
+            };
+          } else if (step.via) {
             if (!runner) continue;
             // The contributed runner's one recovery read; the step is never re-dispatched.
             const outcome = yield* runner.opState(step.id);

@@ -9,6 +9,7 @@ import { catalogWorkSpecs, feedDep } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
+  HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
@@ -423,7 +424,7 @@ export const coreRequestIdentityMiddleware = (
 
         // Runtime service identity check (applies to every caller, browser or CLI/Node).
         const expectedService = flatHeaders[HOST_RUNTIME_SERVICE_HEADER];
-        const queryService = url.searchParams.get("service");
+        const queryService = url.searchParams.get(HOST_RUNTIME_SERVICE_QUERY);
         if (expectedService !== undefined && expectedService !== config.serviceName) {
           return Response.jsonUnsafe(
             {
@@ -967,6 +968,8 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
           return liveInProc.client(id);
         },
       };
+
+      readRuntime.inProc = inProcProxy;
 
       const innerRoutes = Layer.mergeAll(
         composition.routes,

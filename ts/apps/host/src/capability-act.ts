@@ -119,8 +119,17 @@ function executionOutcome(key: string, raw: unknown, immediate: unknown): Capabi
   });
 }
 
+type CapabilityActOrigin = {
+  readonly baseUrl: string;
+  readonly release: () => void;
+};
+
 export type CapabilityActPorts = {
-  hostBaseUrl: string;
+  /**
+   * Caller-bound in-process door origin binder (`*.pe.invalid` -> `InProcDoor`, zero loopback HTTP),
+   * or a string base URL for standalone tests.
+   */
+  hostBaseUrl: string | ((caller: Caller) => CapabilityActOrigin);
   postRevit(
     id: string,
     target: DocumentExecutionTarget,
@@ -175,7 +184,12 @@ export async function actCapability(
       "capability.unavailable",
       `Revit command '${key}' is unavailable to this caller.`,
     );
+  let boundOrigin: CapabilityActOrigin | undefined;
   try {
+    const baseUrl =
+      typeof ports.hostBaseUrl === "function"
+        ? (boundOrigin = ports.hostBaseUrl(caller)).baseUrl
+        : ports.hostBaseUrl;
     if (kind === "tool" || kind === "page") {
       const identity = request.opening;
       if (!identity)
@@ -197,8 +211,7 @@ export async function actCapability(
           return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
         const read = openerOf(
           "page",
-          new URL(routeAddress("page").link({ page: oneName(page) }), ports.hostBaseUrl)
-            .searchParams,
+          new URL(routeAddress("page").link({ page: oneName(page) }), baseUrl).searchParams,
         );
         if (!read.ok) return actRefusal("capability.unavailable", read.error);
         const { fields } = read.opener;
@@ -224,7 +237,7 @@ export async function actCapability(
           ? { commandId: key.slice("revit:".length) }
           : { ...scriptInput, ...(request.mode === "full" ? {} : { permissionMode: "ReadOnly" }) },
         target?.kind === "document" ? target.key : target,
-        ports.hostBaseUrl,
+        baseUrl,
         undefined,
         scope.bridgeSessionId,
       );
@@ -258,7 +271,7 @@ export async function actCapability(
         ? scope
         : await resolveDocumentScope(target.key, {
             ...scope,
-            hostBaseUrl: ports.hostBaseUrl,
+            hostBaseUrl: baseUrl,
           });
       const act = documentActTargetSchema.parse({
         key: exact.documentKey,
@@ -277,7 +290,7 @@ export async function actCapability(
         "capability.no-owner",
         "Temporary family acquisition has no turn-owned release.",
       );
-    const context = { ...scope, hostBaseUrl: ports.hostBaseUrl };
+    const context = { ...scope, hostBaseUrl: baseUrl };
     let door: CapabilityIntent["door"] | undefined;
     const raw = await runCapability(operation, payload, {
       ...context,
@@ -311,5 +324,7 @@ export async function actCapability(
       if (refusal.success) return actRefusal(refusal.data.code, refusal.data.reason);
     }
     return actRefusal("capability.failed", error instanceof Error ? error.message : String(error));
+  } finally {
+    boundOrigin?.release();
   }
 }

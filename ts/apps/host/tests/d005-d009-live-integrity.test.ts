@@ -1,0 +1,1138 @@
+/**
+ * Zero-mock live-integrity witnesses for Wave 5 Priority-0 regressions D-005 through D-009:
+ * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)
+ *   routes ALL internal `capabilityAct` calls (`resolveDocumentScope`, `bridge.sessions.list`, `/ops`,
+ *   `/actions`) through the caller-bound in-process door with ZERO loopback `127.0.0.1` HTTP calls
+ *   (proven by poisoning `globalThis.fetch` against `127.0.0.1`), dispatches to `FakeRevitTransport`,
+ *   records a `succeeded` receipt in `pe.db` with `caller.kind === "pea"` and exact `thread:turn`,
+ *   and refuses a read-only `client`-initiated Pea turn.
+ * - D-006: `ActionJournal` `stepRunner` ownership through `toCoreCommand`:
+ *   (1) Live `POST /actions/cancel` AND `RunRegistry.stop` (Pea turn) abort an in-flight Revit
+ *       mutation by delivering `POST /op/<requestId>/cancel` for the exact in-flight `requestId`
+ *       to `FakeRevitTransport`, preventing the mutation from landing, persisting `op_attempt`,
+ *       and settling `cancelled` with `steps.length >= 1`.
+ *   (2) Succeeded document-writing desktop command records `steps.length >= 1` (`kind: "native"`)
+ *       and automatically triggers an `afterWrite` `CheckpointHistory` point (`reason.kind === "write"`).
+ * - D-007: (a) `RevitRead.native` returns a real deterministic non-null observation `version` so
+ *   `POST /pe/reads/value` `fans.calc` succeeds `200` (never failing with "Ducts read did not return
+ *   an observation version"); (b) `deps.nativeRead` is wired into desktop `CommandDependencies` so
+ *   `sheet.plan` and `sheet.apply` preparation invoke `nativeRead.read` cleanly against
+ *   `FakeRevitTransport` (never failing with "Ducts preparation requires the root native Read capability").
+ * - D-008: `POST /pe/reads/value` `{ read: "host.resource", args: { kind: "inventory" } }` decodes
+ *   cleanly through `Schema.decodeUnknownSync(bridgeSessionsListSchema)` (the exact decoder
+ *   `environment-state.ts` uses) with `sessions.length === 1`, `connected === true`, and exact
+ *   `openDocuments` key, title, and fence.
+ * - D-009: Browser-shaped `GET /feed?peRuntimeService=<service>` (with `Origin`, NO
+ *   `x-pe-runtime-service` header) returns `200 text/event-stream` and delivers an initial SSE frame;
+ *   missing `peRuntimeService` refuses `403 runtime.owner-missing`; wrong `peRuntimeService` refuses
+ *   `403 runtime.owner-mismatch`.
+ */
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdirSync, rmSync } from "node:fs";
+import { createServer, request as nodeHttpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { NodeHttpServer } from "@effect/platform-node";
+import { snapshot as ductSliceSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
+import {
+  actionReceiptSchema,
+  bindWork,
+  documentKeySchema,
+  subjectCode,
+  uniqueIdSchema,
+  type ActionReceipt,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTRACT_VERSION,
+  HOST_RUNTIME_SERVICE_HEADER,
+  HOST_RUNTIME_SERVICE_QUERY,
+  PE_MCP_PATH,
+} from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { bridgeSessionsListSchema } from "@pe/host-contracts/operation-types";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  ActionJournal,
+  CheckpointHistory,
+  IN_PROC_BASE_URL,
+  RevitFleet,
+  RevitRead,
+  RevitTransport,
+  RunRegistry,
+  type RevitSessionRef,
+  type WireRequest,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { openPeDb } from "@pe/host-internal/sqlite";
+import { Context, Deferred, Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { describe, expect, test } from "vite-plus/test";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { makePeAppLayer } from "../src/app.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+} from "../src/desktop-config.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import type { T3McpSession } from "../src/local/plugin-types.ts";
+import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { settle } from "./effect-test.ts";
+
+const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-w5-live-integrity");
+const DOC_FENCE = { incarnationId: "inc-w5-live", openId: "open-w5-1", keyEpoch: 1 };
+const SESSION_ID = "revit-w5-session";
+const encoder = new TextEncoder();
+
+const makeSessionRef = (): RevitSessionRef => ({
+  sessionId: SESSION_ID,
+  process: {
+    id: process.pid,
+    startUtcUnixMs: 1_700_000_000_000,
+    instanceId: "inst-w5",
+  },
+  year: 2026,
+  sdkSessionId: "sdk-w5",
+  buildStamp: "w5-test",
+  selector: { lane: "dev", serviceName: "w5-test", sourceRoot: null, installedRoot: null },
+});
+
+type TestWireReply = { readonly status: number; readonly body: Uint8Array };
+type ExchangeFn = (
+  sessionId: string,
+  request: WireRequest,
+) => Effect.Effect<TestWireReply> | TestWireReply;
+
+const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
+  status,
+  body: encoder.encode(JSON.stringify(payload)),
+});
+
+/** Low-level Node HTTP request bypassing `globalThis.fetch` so tests can poison `globalThis.fetch`. */
+function rawHttp(
+  url: string,
+  options: {
+    readonly method?: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: string;
+  } = {},
+): Promise<{
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  readonly text: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const req = nodeHttpRequest(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: options.method ?? "GET",
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const headers: Record<string, string> = {};
+          for (const [key, value] of Object.entries(res.headers)) {
+            if (typeof value === "string") headers[key.toLowerCase()] = value;
+            else if (Array.isArray(value)) headers[key.toLowerCase()] = value.join(", ");
+          }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            text: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
+
+/** Open an SSE stream via raw Node HTTP, resolve on headers + first data/comment chunk, then abort cleanly. */
+function probeSse(
+  url: string,
+  headers: Record<string, string>,
+): Promise<{ readonly status: number; readonly contentType: string; readonly firstChunk: string }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const req = nodeHttpRequest(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: "GET",
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const contentType = String(res.headers["content-type"] ?? "");
+        let buf = "";
+        const done = () => {
+          req.destroy();
+          resolve({ status, contentType, firstChunk: buf });
+        };
+        res.on("data", (chunk: Buffer) => {
+          buf += chunk.toString("utf8");
+          if (status !== 200 || buf.includes("\n")) done();
+        });
+        res.on("end", done);
+        res.on("error", () => done());
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+const makeFakeRevitTransport = (exchangeFn: ExchangeFn) => {
+  const sessionRef = makeSessionRef();
+  const snapshot = JSON.stringify({
+    incarnationId: DOC_FENCE.incarnationId,
+    seq: 0,
+    documents: [
+      {
+        openId: DOC_FENCE.openId,
+        key: DOC_KEY,
+        fence: DOC_FENCE,
+        title: "Hospital.rvt",
+        path: "/models/Hospital.rvt",
+        isActive: true,
+        isFamilyDocument: false,
+        changeRevision: 1,
+        projectHome: null,
+      },
+    ],
+  });
+  return Layer.succeed(
+    RevitTransport,
+    RevitTransport.of({
+      roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
+        Stream.concat(Stream.never),
+      ),
+      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      exchange: (sessionId, request) => {
+        const res = exchangeFn(sessionId, request);
+        return Effect.isEffect(res) ? res : Effect.succeed(res);
+      },
+    }),
+  );
+};
+
+async function bootLiveHost(options: {
+  readonly exchange: ExchangeFn;
+  readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
+}) {
+  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-w5-d005-d009-"));
+  const stateDir = join(isolatedRoot, "state");
+  const userHome = join(isolatedRoot, "user-home");
+  const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(userHome, { recursive: true });
+  mkdirSync(firmHome, { recursive: true });
+
+  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
+  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
+  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
+  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
+
+  const baseOwnership = resolveDesktopHostConfig();
+  const hostOwnership = {
+    ...baseOwnership,
+    rootPath: stateDir,
+    stateTree: () => stateTree(stateDir),
+  };
+  const scope = Scope.makeUnsafe();
+  const server = createServer();
+  let port = 0;
+  const latch = Deferred.makeUnsafe<void>();
+  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+  const readRuntime: DesktopReadRuntime = {};
+  const dbPath = desktopPeDbPath(hostOwnership);
+  const resolveMcpSession = options.mcpSessions
+    ? async (bearer: string) => options.mcpSessions!.get(bearer)
+    : undefined;
+
+  const coreLayer = desktopHostLayer(hostOwnership, {
+    readRuntime,
+    ports: {
+      authorityDb: { path: dbPath },
+      cacheDb: { path: join(stateDir, "cache.db") },
+      blobs: { rootDir: join(stateDir, "blobs") },
+      revitTransportLayer: makeFakeRevitTransport(options.exchange),
+      principalVerifier: {
+        port: () => port,
+        resolveMcpSession,
+      },
+    },
+  });
+
+  const { routes, services } = makePeAppLayer(
+    {
+      config: hostOwnership,
+      coreLayer,
+      readRuntime,
+      port: 0,
+      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
+      lifecycle: { latch, handle },
+      resolveMcpSession,
+      webRoot: null,
+    },
+    () => port,
+  );
+
+  const fullServices = services.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+  );
+  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+  const serviceLayer = Layer.succeedContext(serviceContext);
+  const httpEffect = await settle(
+    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+  );
+  const handler = await settle(
+    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+  );
+  server.on("request", handler);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  port = addr && typeof addr !== "string" ? addr.port : 0;
+
+  Deferred.doneUnsafe(
+    handle,
+    Effect.succeed({
+      serviceFile: {
+        pid: process.pid,
+        port,
+        serviceName: hostOwnership.serviceName,
+        shutdownToken: "w5-service-token",
+        startedAtUtc: new Date().toISOString(),
+        version: "0.0.0-test",
+        contractVersion: 1,
+        lane: hostOwnership.lane,
+        executablePath: process.execPath,
+      },
+      release: async () => {},
+    } as unknown as ServiceHostHandle),
+  );
+
+  // Wait until FakeRevitTransport roster & document snapshot are observed by RevitFleet.
+  const fleet = Context.get(serviceContext, RevitFleet);
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const roster = await settle(fleet.roster);
+    if (roster.sessions.length > 0 && roster.documents.some((d) => d.act.key === DOC_KEY)) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const serviceName = hostOwnership.serviceName;
+  const journal = Context.get(serviceContext, ActionJournal);
+  const history = Context.get(serviceContext, CheckpointHistory);
+  const runs = Context.get(serviceContext, RunRegistry);
+  const revitRead = Context.get(serviceContext, RevitRead);
+
+  return {
+    port,
+    baseUrl,
+    serviceName,
+    dbPath,
+    readRuntime,
+    fleet,
+    journal,
+    history,
+    runs,
+    revitRead,
+    close: async () => {
+      await new Promise<void>((r) => server.close(() => r()));
+      await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
+      if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+      else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
+      if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+      else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
+  test("D-005: Pea MCP pe_do routes capabilityAct purely in-process with zero loopback HTTP, records Pea receipt in pe.db, and refuses read-only client turns", async () => {
+    const dispatchedOps: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const mcpSessions = new Map<string, T3McpSession>([
+      [
+        "pea-owner-bearer",
+        {
+          thread: "thr-d005",
+          turn: "turn-d005-1",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner",
+        },
+      ],
+      [
+        "pea-client-bearer",
+        {
+          thread: "thr-d005-client",
+          turn: "turn-d005-client-1",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "client",
+        },
+      ],
+    ]);
+
+    const host = await bootLiveHost({
+      mcpSessions,
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = body.key ?? body.operationKey;
+        const requestId = String(body.requestId ?? randomUUID());
+        if (opKey === "host.ops.catalog") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: {
+              hostContractVersion: HOST_CONTRACT_VERSION,
+              keys: ["host.ops.catalog", "scripting.execute", "revit.apply.command.execute"],
+            },
+          });
+        }
+        if (opKey === "scripting.execute") {
+          dispatchedOps.push({ key: opKey, requestId, body: body.body ?? body.request });
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            touched: {
+              kind: "wrote",
+              created: [],
+              modified: [101],
+              deleted: [],
+            },
+            result: {
+              status: "Succeeded",
+              output: "pea-wrote-42",
+              diagnostics: [],
+              revitVersion: "2026",
+              targetFramework: "net8.0-windows",
+              executionId: requestId,
+            },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const originalFetch = globalThis.fetch;
+    const loopbackFetches: string[] = [];
+    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      const targetUrl =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (targetUrl.includes("127.0.0.1")) {
+        loopbackFetches.push(targetUrl);
+        return Promise.reject(
+          new Error(`D-005 violation: unauthenticated loopback fetch attempted to ${targetUrl}`),
+        );
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const mcpUrl = `${host.baseUrl}${PE_MCP_PATH}`;
+      const mcpCall = async (bearer: string, payload: unknown, sessionId?: string) => {
+        const res = await rawHttp(mcpUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${bearer}`,
+            ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+        return {
+          status: res.status,
+          sessionId: res.headers["mcp-session-id"],
+          json: JSON.parse(res.text) as Record<string, unknown>,
+        };
+      };
+
+      // 1. Initialize owner Pea MCP session.
+      const init = await mcpCall("pea-owner-bearer", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "t3-pea", version: "1.0.0" },
+        },
+      });
+      expect(init.status).toBe(200);
+      expect(init.sessionId).toBeTruthy();
+
+      // 2. Call `pe_do` for `op:scripting.execute` WITHOUT `documentFence` (forces `resolveDocumentScope` -> `bridge.sessions.list`).
+      const doRes = await mcpCall(
+        "pea-owner-bearer",
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "pe_do",
+            arguments: {
+              key: "op:scripting.execute",
+              documentKey: DOC_KEY,
+              input: {
+                scriptContent: "return 42;",
+                permissionMode: "WriteTransaction",
+              },
+            },
+          },
+        },
+        init.sessionId,
+      );
+      expect(doRes.status).toBe(200);
+      const toolResult = doRes.json.result as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(toolResult.isError).not.toBe(true);
+      const parsedTool = JSON.parse(toolResult.content[0]!.text) as { ok: boolean; key: string };
+      expect(parsedTool.ok).toBe(true);
+
+      // Assert ZERO loopback HTTP calls occurred!
+      expect(loopbackFetches).toEqual([]);
+      // Assert Revit transport actually received `scripting.execute`!
+      expect(dispatchedOps.length).toBe(1);
+      expect(dispatchedOps[0]!.key).toBe("scripting.execute");
+
+      // Inspect pe.db directly: must hold a succeeded receipt with caller.kind === "pea" and exact thread:turn!
+      const inspect = openPeDb(host.dbPath);
+      try {
+        const rows = inspect.raw
+          .prepare("SELECT id, key, state, run_ref, receipt_json FROM command WHERE key = ?")
+          .all("scripting.execute") as Array<{
+          id: string;
+          key: string;
+          state: string;
+          run_ref: string | null;
+          receipt_json: string;
+        }>;
+        expect(rows.length).toBe(1);
+        expect(rows[0]!.state).toBe("succeeded");
+        expect(rows[0]!.run_ref).toBe("thr-d005:turn-d005-1");
+        const receipt = actionReceiptSchema.parse(JSON.parse(rows[0]!.receipt_json));
+        expect(receipt.caller.kind).toBe("pea");
+        if (receipt.caller.kind === "pea") {
+          expect(receipt.caller.thread).toBe("thr-d005");
+          expect(receipt.caller.run?.thread).toBe("thr-d005");
+          expect(receipt.caller.run?.turn).toBe("turn-d005-1");
+        }
+      } finally {
+        inspect.close();
+      }
+
+      // 3. Read-only `client`-initiated Pea turn MUST still be refused!
+      const clientInit = await mcpCall("pea-client-bearer", {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "t3-client", version: "1.0.0" },
+        },
+      });
+      expect(clientInit.status).toBe(200);
+      const clientDo = await mcpCall(
+        "pea-client-bearer",
+        {
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "pe_do",
+            arguments: {
+              key: "op:scripting.execute",
+              documentKey: DOC_KEY,
+              input: {
+                scriptContent: "return 99;",
+                permissionMode: "WriteTransaction",
+              },
+            },
+          },
+        },
+        clientInit.sessionId,
+      );
+      expect(clientDo.status).toBe(200);
+      const clientTool = clientDo.json.result as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      const clientText = clientTool.content[0]!.text;
+      // Either MCP marks it `isError: true` or returns `{ ok: false }` — either way, read-only refusal!
+      const refusedClient =
+        clientTool.isError === true ||
+        (() => {
+          try {
+            return (JSON.parse(clientText) as { ok?: boolean }).ok === false;
+          } catch {
+            return /403|read-only|refused/i.test(clientText);
+          }
+        })();
+      expect(refusedClient).toBe(true);
+      // Still ONLY 1 dispatched op (the client turn never reached Revit!).
+      expect(dispatchedOps.length).toBe(1);
+      expect(loopbackFetches).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await host.close();
+    }
+  });
+
+  test("D-006: Live POST /actions/cancel AND RunRegistry.stop deliver cancel(requestId) to Revit, abort in-flight mutation, persist op_attempt, and succeeded writes record automatic afterWrite CheckpointHistory", async () => {
+    const inFlight = new Map<
+      string,
+      { readonly deferred: Deferred.Deferred<boolean>; readonly opKey: string }
+    >();
+    const cancelledRequestIds: string[] = [];
+    let mutationLanded = false;
+    let firstDispatched!: (requestId: string) => void;
+    let secondDispatched!: (requestId: string) => void;
+    const waitFirst = new Promise<string>((r) => (firstDispatched = r));
+    const waitSecond = new Promise<string>((r) => (secondDispatched = r));
+    let blockingRuns = 0;
+
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        // Handle POST /op/<requestId>/cancel immediately!
+        const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(request.path);
+        if (cancelMatch) {
+          const id = decodeURIComponent(cancelMatch[1]!);
+          cancelledRequestIds.push(id);
+          const entry = inFlight.get(id);
+          if (entry) {
+            Deferred.doneUnsafe(entry.deferred, Exit.succeed(true));
+          }
+          return jsonReply({ ok: true, requestId: id });
+        }
+
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        const scriptContent = String((body.body ?? body.request)?.scriptContent ?? "");
+
+        if (opKey === "scripting.execute" && scriptContent.includes("STOP_SHOULD_NOT_LAND")) {
+          const deferred = Deferred.makeUnsafe<boolean>();
+          inFlight.set(requestId, { deferred, opKey });
+          blockingRuns += 1;
+          if (blockingRuns === 1) firstDispatched(requestId);
+          else if (blockingRuns === 2) secondDispatched(requestId);
+          return Effect.gen(function* () {
+            const wasCancelled = yield* Deferred.await(deferred);
+            inFlight.delete(requestId);
+            if (wasCancelled) {
+              return jsonReply({
+                requestId,
+                key: opKey,
+                verdict: "cancelled",
+                touched: { kind: "none", created: [], modified: [], deleted: [] },
+              });
+            }
+            mutationLanded = true;
+            return jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              touched: { kind: "wrote", created: [], modified: [777], deleted: [] },
+              result: {
+                status: "Succeeded",
+                output: "STOP_SHOULD_NOT_LAND",
+                diagnostics: [],
+                revitVersion: "2026",
+                targetFramework: "net8.0-windows",
+                executionId: requestId,
+              },
+            });
+          });
+        }
+
+        if (opKey === "scripting.execute") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            touched: { kind: "wrote", created: [501], modified: [], deleted: [] },
+            result: {
+              status: "Succeeded",
+              output: "checkpoint-write-ok",
+              diagnostics: [],
+              revitVersion: "2026",
+              targetFramework: "net8.0-windows",
+              executionId: requestId,
+            },
+          });
+        }
+
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+
+      // ── Witness 6A-1: Live POST /actions/cancel aborts in-flight Revit mutation ──
+      const cancelActionId = randomUUID();
+      const admitRes = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: cancelActionId,
+          key: "scripting.execute",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: { scriptContent: "// STOP_SHOULD_NOT_LAND", permissionMode: "WriteTransaction" },
+        }),
+      });
+      expect(admitRes.status).toBe(202);
+
+      // Wait until the Revit transport actually receives the in-flight op.
+      const inFlightReqId1 = await waitFirst;
+
+      // Verify `op_attempt` in pe.db ALREADY has the dispatched row with exact requestId!
+      // Open read-only via `node:sqlite` so inspecting mid-flight does not trigger boot recovery.
+      const inspectMid = new DatabaseSync(host.dbPath, { readOnly: true });
+      try {
+        const attempt = inspectMid
+          .prepare(
+            "SELECT command_id, id, kind, op_key, state, dispatched_ms FROM op_attempt WHERE id = ?",
+          )
+          .get(inFlightReqId1) as
+          | {
+              command_id: string;
+              id: string;
+              kind: string;
+              op_key: string;
+              state: string;
+              dispatched_ms: number | null;
+            }
+          | undefined;
+        expect(attempt).toBeDefined();
+        expect(attempt!.command_id).toBe(cancelActionId);
+        expect(attempt!.kind).toBe("native");
+        expect(attempt!.op_key).toBe("scripting.execute");
+        expect(attempt!.state).toBe("dispatched");
+        expect(attempt!.dispatched_ms).not.toBeNull();
+      } finally {
+        inspectMid.close();
+      }
+
+      // Send POST /actions/cancel while in-flight -> MUST signal Revit cancel(inFlightReqId1)!
+      const cancelRes = await rawHttp(`${host.baseUrl}/actions/cancel`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({ id: cancelActionId }),
+      });
+      expect(cancelRes.status).toBe(202);
+
+      const settled1 = await settle(host.journal.wait(cancelActionId));
+      expect(cancelledRequestIds).toContain(inFlightReqId1);
+      expect(mutationLanded).toBe(false);
+      expect(settled1.state).toBe("cancelled");
+      expect(settled1.steps.length).toBeGreaterThanOrEqual(1);
+      expect(settled1.steps[0]!.id).toBe(inFlightReqId1);
+      expect(settled1.steps[0]!.state).toBe("cancelled");
+
+      // ── Witness 6A-2: RunRegistry.stop for a Pea turn aborts in-flight Revit mutation ──
+      const peaRun = { thread: "thr-stop-d006", turn: "turn-stop-1" };
+      await settle(host.runs.open(peaRun, [], false));
+      const peaActionId = randomUUID();
+      const peaInProcRes = await host.readRuntime.inProc!.handle(
+        new Request(`${IN_PROC_BASE_URL}/actions`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id: peaActionId,
+            key: "scripting.execute",
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+            input: {
+              scriptContent: "// STOP_SHOULD_NOT_LAND #2",
+              permissionMode: "WriteTransaction",
+            },
+          }),
+        }),
+        {
+          requestId: randomUUID(),
+          caller: {
+            kind: "pea",
+            context: `t3:${peaRun.thread}:${peaRun.turn}`,
+            thread: peaRun.thread,
+            run: peaRun,
+          },
+          readOnly: false,
+        },
+      );
+      expect(peaInProcRes.status).toBe(202);
+
+      const inFlightReqId2 = await waitSecond;
+      await settle(host.runs.apply({ type: "stop-requested", ...peaRun }));
+
+      const settled2 = await settle(host.journal.wait(peaActionId));
+      expect(cancelledRequestIds).toContain(inFlightReqId2);
+      expect(mutationLanded).toBe(false);
+      expect(settled2.state).toBe("cancelled");
+      expect(settled2.steps.length).toBeGreaterThanOrEqual(1);
+      expect(settled2.steps[0]!.id).toBe(inFlightReqId2);
+      expect(settled2.steps[0]!.state).toBe("cancelled");
+
+      // ── Witness 6B: Succeeded document write triggers automatic afterWrite CheckpointHistory ──
+      const beforePoints = await settle(host.history.list(DOC_KEY));
+      const writeActionId = randomUUID();
+      const writeRes = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: writeActionId,
+          key: "scripting.execute",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: { scriptContent: "return 'ok';", permissionMode: "WriteTransaction" },
+        }),
+      });
+      expect(writeRes.status).toBe(202);
+      const settledWrite = await settle(host.journal.wait(writeActionId));
+      expect(settledWrite.state).toBe("succeeded");
+      expect(settledWrite.steps.length).toBeGreaterThanOrEqual(1);
+      expect(settledWrite.steps[0]!.kind).toBe("native");
+      expect(settledWrite.steps[0]!.state).toBe("succeeded");
+
+      // Wait briefly for the forked `recordAfterWrite` fiber to seal the checkpoint in SQLite.
+      let afterPoints = await settle(host.history.list(DOC_KEY));
+      const historyDeadline = Date.now() + 3_000;
+      while (
+        !afterPoints.some((p) => p.reason.kind === "write" && p.reason.receipt === writeActionId) &&
+        Date.now() < historyDeadline
+      ) {
+        await new Promise((r) => setTimeout(r, 25));
+        afterPoints = await settle(host.history.list(DOC_KEY));
+      }
+      expect(afterPoints.length).toBeGreaterThan(beforePoints.length);
+      expect(
+        afterPoints.some((p) => p.reason.kind === "write" && p.reason.receipt === writeActionId),
+      ).toBe(true);
+    } finally {
+      retireContext(humanContext);
+      await host.close();
+    }
+  });
+
+  test("D-007: fans.calc gets a real observation version (200) and sheet.plan / sheet.apply invoke wired deps.nativeRead cleanly", async () => {
+    const ductsSnapshot = {
+      ...structuredClone(ductSliceSnapshot),
+      nodes: ductSliceSnapshot.nodes.map((node) =>
+        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+      ),
+    };
+    const nativeReadsSeen: string[] = [];
+
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        if (opKey) nativeReadsSeen.push(opKey);
+
+        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: ductsSnapshot,
+          });
+        }
+        if (opKey === "ducts.tables") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: {
+              folder: "/ashrae",
+              tables: {},
+              missing: [],
+              unsupported: {},
+            },
+          });
+        }
+        if (opKey === "ducts.apply.plan") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: {
+              previewOnly: true,
+              writes: [],
+              counts: { planned: 0, written: 0, refused: 0, unchanged: 0 },
+              storeRevision: 1,
+            },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      // ── Witness 7A: RevitRead.native produces a non-null observation version AND fans.calc succeeds 200 ──
+      const directNative = await settle(
+        host.revitRead
+          .native("ducts.tables", {
+            request: { ids: [] },
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          })
+          .pipe(
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.provideService((await import("@pe/host-core")).RequestIdentity, {
+              requestId: randomUUID(),
+              caller: { kind: "human", via: "local" },
+              readOnly: true,
+            }),
+          ),
+      );
+      expect(typeof directNative.version).toBe("string");
+      expect(directNative.version!.length).toBeGreaterThan(0);
+
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+      // First fetch roster (`fan: "all"`), then open a specific fan from the roster so `price(...)`
+      // (`fan-calc.ts:157-168`) invokes `ducts.snapshot.walk` + `ducts.tables` and verifies `.version`!
+      const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.calc",
+          args: { target: DOC_KEY, fan: "all" },
+        }),
+      });
+      expect(rosterRes.status).toBe(200);
+      const rosterBody = JSON.parse(rosterRes.text) as {
+        value?: { rows?: Array<{ uniqueId?: string; portIndex?: number }> };
+        error?: string;
+      };
+      expect(rosterBody.error).toBeUndefined();
+      expect(Array.isArray(rosterBody.value?.rows)).toBe(true);
+      expect(rosterBody.value!.rows!.length).toBeGreaterThan(0);
+
+      const firstFan = rosterBody.value!.rows![0]!;
+      const fanSubject = subjectCode({
+        keyKind: "UniqueId",
+        key: uniqueIdSchema.parse(firstFan.uniqueId),
+        sub: { port: firstFan.portIndex! },
+      });
+      nativeReadsSeen.length = 0;
+      const calcRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.calc",
+          args: { target: DOC_KEY, fan: [fanSubject] },
+        }),
+      });
+      expect(calcRes.status).toBe(200);
+      expect(calcRes.text).not.toContain("Ducts read did not return an observation version");
+      expect(nativeReadsSeen).toContain("ducts.snapshot.walk");
+      expect(nativeReadsSeen).toContain("ducts.tables");
+
+      // ── Witness 7B: sheet.plan invokes wired deps.nativeRead cleanly (never "requires the root native Read capability") ──
+      nativeReadsSeen.length = 0;
+      const ws = host.readRuntime.workspace!;
+      const workKey = bindWork("fans", DOC_KEY);
+      const started = await ws.start(workKey, {}, { kind: "human", via: "local" }, randomUUID());
+      expect(started.ok).toBe(true);
+      const viewed = await ws.viewUncaptured(workKey, "fans");
+      expect(viewed).not.toBeNull();
+
+      const planId = randomUUID();
+      const planRes = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: planId,
+          key: "sheet.plan",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: {
+            work: {
+              key: workKey,
+              revision: viewed!.revision,
+            },
+          },
+        }),
+      });
+      // Must NEVER fail with "Ducts preparation requires the root native Read capability"!
+      expect(planRes.text).not.toContain(
+        "Ducts preparation requires the root native Read capability",
+      );
+      let planReceipt: ActionReceipt | undefined;
+      if (planRes.status === 202 || planRes.status === 200) {
+        const receipt = actionReceiptSchema.parse(JSON.parse(planRes.text));
+        planReceipt =
+          receipt.state === "running" ? await settle(host.journal.wait(planId)) : receipt;
+        expect(JSON.stringify(planReceipt)).not.toContain(
+          "Ducts preparation requires the root native Read capability",
+        );
+      }
+      // Prove `deps.nativeRead.read` actually reached FakeRevitTransport during preparation!
+      expect(
+        nativeReadsSeen.includes("ducts.snapshot.roster") ||
+          nativeReadsSeen.includes("ducts.snapshot.walk"),
+      ).toBe(true);
+
+      // Also exercise `sheet.apply` prepare path if `sheet.plan` succeeded!
+      if (planReceipt?.state === "succeeded") {
+        nativeReadsSeen.length = 0;
+        const applyId = randomUUID();
+        const applyRes = await rawHttp(`${host.baseUrl}/actions`, {
+          method: "POST",
+          headers: apiHeaders,
+          body: JSON.stringify({
+            id: applyId,
+            key: "sheet.apply",
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+            input: {
+              work: { key: workKey, revision: viewed!.revision },
+              plan: planId,
+            },
+          }),
+        });
+        expect(applyRes.text).not.toContain(
+          "Ducts preparation requires the root native Read capability",
+        );
+      }
+    } finally {
+      retireContext(humanContext);
+      await host.close();
+    }
+  });
+
+  test("D-008: host.resource { kind: 'inventory' } decodes through bridgeSessionsListSchema with connected session and exact openDocuments", async () => {
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        return jsonReply({
+          requestId: String(body.requestId ?? randomUUID()),
+          key: body.key,
+          verdict: "ok",
+          result: {},
+        });
+      },
+    });
+
+    try {
+      const res = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        },
+        body: JSON.stringify({
+          read: "host.resource",
+          args: { kind: "inventory" },
+        }),
+      });
+      expect(res.status).toBe(200);
+      const envelope = JSON.parse(res.text) as { value: unknown };
+
+      // Decode directly through the EXACT schema `web/src/host/environment-state.ts:42` uses!
+      const decoded = Schema.decodeUnknownSync(bridgeSessionsListSchema)(envelope.value);
+      expect(decoded.sessions.length).toBe(1);
+      expect(decoded.sessions[0]!.connected).toBe(true);
+      expect(decoded.sessions[0]!.sessionId).toBe(SESSION_ID);
+      expect(decoded.sessions[0]!.openDocumentCount).toBe(1);
+      expect(decoded.sessions[0]!.openDocuments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            key: DOC_KEY,
+            title: "Hospital.rvt",
+            fence: DOC_FENCE,
+          }),
+        ]),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+  test("D-009: browser EventSource GET /feed?peRuntimeService=<service> returns 200 text/event-stream, while missing or wrong peRuntimeService refuses 403", async () => {
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        return jsonReply({
+          requestId: String(body.requestId ?? randomUUID()),
+          key: body.key,
+          verdict: "ok",
+          result: {},
+        });
+      },
+    });
+
+    try {
+      const browserHeaders = {
+        origin: host.baseUrl,
+        "sec-fetch-site": "same-origin",
+        accept: "text/event-stream",
+      };
+
+      // 1. Valid browser EventSource request with `?peRuntimeService=<serviceName>` and NO header -> 200 SSE!
+      const okSse = await probeSse(
+        `${host.baseUrl}/feed?${HOST_RUNTIME_SERVICE_QUERY}=${encodeURIComponent(host.serviceName)}`,
+        browserHeaders,
+      );
+      expect(okSse.status).toBe(200);
+      expect(okSse.contentType).toContain("text/event-stream");
+      expect(okSse.firstChunk.length).toBeGreaterThan(0);
+
+      // 2. Missing `?peRuntimeService=` and no header with browser Origin -> 403 runtime.owner-missing!
+      const missingRes = await rawHttp(`${host.baseUrl}/feed`, {
+        method: "GET",
+        headers: browserHeaders,
+      });
+      expect(missingRes.status).toBe(403);
+      expect((JSON.parse(missingRes.text) as { refusal?: { code?: string } }).refusal?.code).toBe(
+        "runtime.owner-missing",
+      );
+
+      // 3. Wrong `?peRuntimeService=wrong` with browser Origin -> 403 runtime.owner-mismatch!
+      const wrongRes = await rawHttp(
+        `${host.baseUrl}/feed?${HOST_RUNTIME_SERVICE_QUERY}=wrong-service`,
+        {
+          method: "GET",
+          headers: browserHeaders,
+        },
+      );
+      expect(wrongRes.status).toBe(403);
+      expect((JSON.parse(wrongRes.text) as { refusal?: { code?: string } }).refusal?.code).toBe(
+        "runtime.owner-mismatch",
+      );
+    } finally {
+      await host.close();
+    }
+  });
+});

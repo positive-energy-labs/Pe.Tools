@@ -1,6 +1,6 @@
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { isAbsolute, join, normalize, resolve } from "node:path";
-import { Effect, FileSystem, Option } from "effect";
+import { Effect, FileSystem, Option, Schema } from "effect";
 import {
   HOST_CONTRACT_VERSION,
   productPathNames,
@@ -8,7 +8,9 @@ import {
   type Lane,
 } from "@pe/host-contracts/contracts";
 import {
+  bridgeSessionsListSchema,
   HostLogTarget,
+  type BridgeSessionsListData,
   type HostProbeData,
   type HostLogFileData,
   type HostLogsData,
@@ -94,7 +96,10 @@ function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[]
           key: doc.act.key,
           fence: doc.act.fence,
           title: doc.title,
+          kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
+          persistence: doc.persistence ?? null,
           path: doc.path ?? null,
+          centralPath: doc.centralPath ?? null,
           address: doc.address ?? null,
           isFamilyDocument: doc.isFamilyDocument ?? false,
           isWorkshared:
@@ -102,6 +107,8 @@ function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[]
             doc.persistence === "cloud" ||
             Boolean(doc.centralPath),
           isActive: doc.isActive,
+          projectHome: doc.projectHome ?? null,
+          changeRevision: doc.changeRevision,
           ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
         })),
       } as unknown as BridgeStateSnapshot,
@@ -215,10 +222,10 @@ function getBridgeSessionSummary(bridge: HostBridgeSessionView) {
 
 export const listBridgeSessions = Effect.fnUntraced(function* (
   source: Effect.Effect<FleetRoster | readonly HostBridgeSessionView[]>,
-) {
+): Effect.fn.Return<BridgeSessionsListData> {
   const raw = yield* source;
   const bridgeList = Array.isArray(raw) ? raw : fleetRosterViews(raw as FleetRoster);
-  return {
+  const payload = {
     sessions: bridgeList
       .filter((bridge) => bridge.connected && bridge.sessionId)
       .map((bridge) => ({
@@ -244,6 +251,9 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
         sessionId: bridge.sessionId!,
       })),
   };
+  // Enforce the exact wire contract `environment-state.ts` decodes at the producer seam (D-008).
+  Schema.decodeUnknownSync(bridgeSessionsListSchema)(payload);
+  return payload;
 });
 
 export const tailLogs = Effect.fnUntraced(function* (input: HostLogsRequest) {

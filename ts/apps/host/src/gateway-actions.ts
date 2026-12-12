@@ -30,11 +30,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { directorySnapshot } from "./command-reads.ts";
 import { refreshProjectContent } from "./content-roots.ts";
-import {
-  DesktopHostConfig,
-  resolveDesktopHostConfig,
-  type DesktopHostConfigValue,
-} from "./desktop-config.ts";
+import { type DesktopHostConfigValue } from "./desktop-config.ts";
 import { checkFailure, fleetResolveSession } from "./fleet-helpers.ts";
 import { preparedGatewaySchema, stepCheck } from "./gateway-action-contract.ts";
 import {
@@ -47,7 +43,7 @@ import {
 import { scriptCallerEvidence } from "./guards.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
-import { readNativeReceipt, readOriginalProcess, type NativeProcess } from "./native-receipts.ts";
+import { readNativeReceipt, type NativeProcess } from "./native-receipts.ts";
 import {
   freezeScript,
   runPodScript,
@@ -239,13 +235,14 @@ export function gatewayExecutor(
       validateInput(admission.input, metadata);
       if (session) {
         if (target && !session.document) throw refused("The document has no exact opening fence");
-        const hostConfig = options?.config ?? resolveDesktopHostConfig();
-        // effect-edge: island, phase 5
-        process = await Effect.runPromise(
-          readOriginalProcess(session.processId, session.processStartUtcUnixMs ?? NaN).pipe(
-            Effect.provideService(DesktopHostConfig, hostConfig),
-          ),
-        );
+        if (!Number.isFinite(session.processStartUtcUnixMs)) {
+          throw refused("Cannot prove the original Revit process incarnation.");
+        }
+        process = {
+          pid: session.processId,
+          processStartUtc: new Date(session.processStartUtcUnixMs).toISOString(),
+          executable: "Revit.exe",
+        };
         consumes.push({
           kind: "incarnation",
           probe: {

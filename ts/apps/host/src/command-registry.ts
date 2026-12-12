@@ -23,11 +23,13 @@ import {
   RequestIdentity,
   RevitFleet,
   RevitRead,
+  type RhvacRunner,
   WorkRead,
   WorkWrite,
   type Command as CoreCommand,
   type CommandRetirementPlan,
   type HeldActionKind,
+  type StepRunner,
   type Writer,
 } from "@pe/host-core";
 import type { ActionExecution, AttemptServices } from "@pe/host-internal/action-execution";
@@ -52,7 +54,7 @@ import { bodyOf } from "@pe/host-internal/read-graph";
 import { commands } from "@pe/product-catalog/actions";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
-import { type Context, Effect, Layer, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Scope, Stream } from "effect";
 import type { HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
@@ -319,6 +321,7 @@ type CommandDependencies = CommandResourceDependencies &
     workWrite?: WorkWrite["Service"];
     nativeRead?: HostNativeRead["Service"];
     homesServices?: Context.Context<HomesServices>;
+    rhvacRunner?: RhvacRunner["Service"];
   };
 
 /** The offer as this host's own executors take it: `HeavyReadCache`, kept captures, roots, and files. */
@@ -574,6 +577,51 @@ interface BoundExecutorPlan {
 const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici);
 
 /**
+ * Fiber-scoped `ActionJournal` `StepRunner` provided by `toCoreCommand.run` so every native
+ * `fleet.dispatch` inside a desktop command routes through `stepRunner.native(...)` (single wire
+ * dispatch, real `op_attempt` rows stamped before send, live `RevitFleet.cancel` on Stop/Cancel,
+ * and automatic `afterWrite` `CheckpointHistory` — D-006).
+ */
+const ActiveStepRunner = Context.Reference<StepRunner | undefined>("pe/ActiveStepRunner", {
+  defaultValue: () => undefined,
+});
+
+/**
+ * Wrap `RevitFleet` so native dispatches executed inside a `toCoreCommand.run` fiber flow through
+ * the active `ActionJournal` `StepRunner` instead of bypassing `op_attempt` persistence.
+ */
+function withJournaledDispatch(fleet: RevitFleet["Service"]): RevitFleet["Service"] {
+  return {
+    ...fleet,
+    dispatch: (attempt) =>
+      Effect.gen(function* () {
+        const runner = yield* ActiveStepRunner;
+        if (!runner) return yield* fleet.dispatch(attempt);
+        return yield* runner
+          .native({
+            key: attempt.key,
+            sessionId: attempt.sessionId,
+            target: attempt.target,
+            body: attempt.body,
+            requestId: attempt.requestId,
+          })
+          .pipe(
+            Effect.catch((refusal) =>
+              Effect.succeed({
+                outcome:
+                  refusal.problem === "action.cancelled" || refusal.problem === "run.stopped"
+                    ? ({ kind: "cancelled", notDispatched: true } as const)
+                    : ({ kind: "refused", message: refusal.message } as const),
+                ranOn: null,
+                evidence: null,
+              }),
+            ),
+          );
+      }),
+  };
+}
+
+/**
  * Adapt any registered `CommandExecutor` onto `@pe/host-core`'s typed `Command<Record<string, unknown>, P>`
  * so `ActionJournal.execute(...)` owns claims, single-use receipts, held acts, step settlement, and
  * conditional Work retirement without double-wrapping `admission` inside `receipt.input` (D-003).
@@ -710,7 +758,7 @@ function toCoreCommand(
         };
       }),
 
-    run: (boundPlan) =>
+    run: (boundPlan, stepRunner) =>
       Effect.gen(function* () {
         const outcomes: RecordedOutcome[] = [];
         const steps: ActionStep[] = [];
@@ -758,15 +806,42 @@ function toCoreCommand(
           step: (kind, stepKey, input, execute, stepOptions) =>
             Effect.gen(function* () {
               const requestId = randomUUID();
-              const value = yield* execute(requestId);
-              if (stepOptions?.check) stepOptions.check(value);
+              const value =
+                kind === "file" || kind === "publication"
+                  ? yield* stepRunner.local({
+                      kind,
+                      key: stepKey,
+                      input,
+                      requestId,
+                      execute: (id) =>
+                        execute(id).pipe(
+                          Effect.tap((result) =>
+                            stepOptions?.check
+                              ? Effect.try({
+                                  try: () => stepOptions.check!(result),
+                                  catch: (error) => error,
+                                })
+                              : Effect.void,
+                          ),
+                        ),
+                    })
+                  : yield* execute(requestId).pipe(
+                      Effect.tap((result) =>
+                        stepOptions?.check
+                          ? Effect.try({
+                              try: () => stepOptions.check!(result),
+                              catch: (error) => error,
+                            })
+                          : Effect.void,
+                      ),
+                    );
               const recordedStep = {
                 id: requestId,
                 key: stepKey,
                 kind,
                 input,
                 state: "succeeded",
-                result: value,
+                result: value ?? null,
               } as ActionStep;
               steps.push(recordedStep);
               if (kind === "native" || kind === "file") {
@@ -779,6 +854,7 @@ function toCoreCommand(
         const baseRun = executor
           .run(boundPlan.context, execution)
           .pipe(
+            Effect.provideService(ActiveStepRunner, stepRunner),
             Effect.provide(attemptHostLayer as unknown as Layer.Layer<AttemptServices>),
             Effect.provideService(RequestIdentity, boundPlan.by),
             Effect.mapError(toRefused),
@@ -906,8 +982,9 @@ export function bindCommandRuntime(
     );
     return rows[0];
   });
+  const journaledFleet = withJournaledDispatch(fleet);
   const resolve = commandRegistry(
-    fleet,
+    journaledFleet,
     offer,
     { ...deps, nativeRead: owned.nativeRead },
     local,
