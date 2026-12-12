@@ -46,6 +46,11 @@ import {
   familyCatalogProblem,
   familyCatalogRequest,
   stagedFilter,
+  consumedSchema,
+  type Consumed as Dependency,
+  type NativeProcess,
+  type OpenFence,
+  type WorkHandle,
   type FamiliesRouteDocument,
   type WorkPath,
 } from "@pe/host-contracts/agent";
@@ -70,13 +75,6 @@ import {
   type CommandFleet,
 } from "@pe/host-internal/product";
 import { z } from "zod";
-import {
-  consumedSchema,
-  type Consumed as Dependency,
-  type NativeProcess,
-  type OpenFence,
-  type WorkHandle,
-} from "@pe/host-contracts/agent";
 import type {
   PodMember,
   PodMemberComposeResponse,

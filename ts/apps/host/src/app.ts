@@ -18,7 +18,7 @@ import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { authorizeShutdownFor } from "@pe/host-contracts/node/service-credentials";
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import {
-  AuthorityDb,
+  CacheDb,
   CheckpointHistory,
   FactClock,
   identify,
@@ -32,10 +32,11 @@ import {
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
 import { fleetRosterRow } from "@pe/host-internal/product";
-import { peDbRouteDocumentStore, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
+import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
@@ -1051,16 +1052,15 @@ const familiesReaderLayer = FamiliesReader.layer(
   Effect.gen(function* () {
     const config = yield* DesktopHostConfig;
     const marks = yield* HostDocumentMarks;
-    const authority = yield* AuthorityDb;
+    const cacheDb = yield* CacheDb;
     const launch = peRevitLaunchForConfig(config);
     const scratch = productScratchPath(config.rootPath);
-    const { kv } = peDbSchema;
     const timingKey = { ns: "families", key: "read-costs" };
     const readCosts = (db: CoreDb) =>
       db
-        .select({ value: kv.value })
-        .from(kv)
-        .where(and(eq(kv.ns, timingKey.ns), eq(kv.key, timingKey.key)))
+        .select({ value: cacheKv.value })
+        .from(cacheKv)
+        .where(and(eq(cacheKv.ns, timingKey.ns), eq(cacheKv.key, timingKey.key)))
         .get()?.value;
 
     return {
@@ -1111,14 +1111,14 @@ const familiesReaderLayer = FamiliesReader.layer(
       canStartWorker: () => freemem() > 5 * 1024 ** 3,
       schedule: adaptiveWork,
       costs: {
-        read: authority.read(readCosts),
+        read: cacheDb.read(readCosts),
         update: (change) =>
-          authority.tx("families.read-costs", (tx) => {
+          cacheDb.tx("families.read-costs", (tx) => {
             const value = change(readCosts(tx));
-            tx.insert(kv)
+            tx.insert(cacheKv)
               .values({ ...timingKey, value })
-              .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
-              .returning({ key: kv.key })
+              .onConflictDoUpdate({ target: [cacheKv.ns, cacheKv.key], set: { value } })
+              .returning({ key: cacheKv.key })
               .get();
           }),
       },

@@ -14,22 +14,20 @@ const root = resolve(import.meta.dirname, "..");
 /**
  * The core and product entries that must stay Worker-portable.
  */
-const productHosts = true;
-function neutralTargets(): string[] {
-  const targets = [
-    "packages/host-core/src/index.ts",
-    "packages/host-core/src/fleet/index.ts",
-    "packages/host-core/src/journal/index.ts",
-    "packages/host-core/src/cache/index.ts",
-    "packages/host-core/src/history/index.ts",
-    "packages/host-core/src/reads/index.ts",
-    "packages/host-core/src/homes/index.ts",
-  ];
-  if (productHosts)
-    for (const product of ["duct-systems", "ducts", "families", "fans", "rooms"])
-      targets.push(`products/${product}/host/src/index.ts`);
-  return targets;
-}
+const NEUTRAL_TARGETS = [
+  "packages/host-core/src/index.ts",
+  "packages/host-core/src/fleet/index.ts",
+  "packages/host-core/src/journal/index.ts",
+  "packages/host-core/src/cache/index.ts",
+  "packages/host-core/src/history/index.ts",
+  "packages/host-core/src/reads/index.ts",
+  "packages/host-core/src/homes/index.ts",
+  "products/duct-systems/host/src/index.ts",
+  "products/ducts/host/src/index.ts",
+  "products/families/host/src/index.ts",
+  "products/fans/host/src/index.ts",
+  "products/rooms/host/src/index.ts",
+] as const;
 
 // Rolldown ships inside vite-plus's core; resolve it the way the repo's other tool probes do.
 const vitePlus = createRequire(import.meta.url).resolve("vite-plus/package.json");
@@ -39,7 +37,7 @@ const { rolldown } = (await import(pathToFileURL(rolldownEntry).href)) as {
 };
 
 const failures: string[] = [];
-for (const target of neutralTargets()) {
+for (const target of NEUTRAL_TARGETS) {
   const problems: string[] = [];
   const bundle = await rolldown({
     input: resolve(root, target),

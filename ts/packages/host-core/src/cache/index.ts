@@ -7,4 +7,4 @@ export {
   makeHeavyReadCache,
   type HeavyReadKind,
 } from "./heavy-read-cache.ts";
-export { cacheBlob, cacheReading } from "./schema.ts";
+export { cacheBlob, cacheKv, cacheReading } from "./schema.ts";

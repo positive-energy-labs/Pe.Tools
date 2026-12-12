@@ -6,6 +6,7 @@
  */
 import { Context, Effect, Layer } from "effect";
 import type { z } from "zod";
+import { createHash } from "node:crypto";
 import { existsSync, watch } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -15,8 +16,16 @@ import type { Home } from "@pe/host-contracts/homes";
 import type { HomeRoot } from "@pe/host-contracts/storage-types";
 import { firmOwner, type FirmFile } from "./reads/door.ts";
 import { readSettingsFile } from "./settings-files.ts";
-// The desktop home id (one formula for `ContentStore`, migration 0004 and the app's Homes door).
-export { desktopHomeId } from "./sqlite/pe-db.migrations.ts";
+
+/**
+ * The desktop `ContentStore`'s opaque id for a home root (`apps/host/src/local/content-store.ts`
+ * mints the same): a hash of tier and resolved root, so no OS path is ever stored.
+ */
+export const desktopHomeId = (tier: string, root: string) =>
+  `home_${createHash("sha256")
+    .update(`${tier}\0${resolve(root)}`)
+    .digest("hex")
+    .slice(0, 16)}`;
 
 /**
  * A home whose files the kernel cannot read as cells: its product's reader, given every tier's

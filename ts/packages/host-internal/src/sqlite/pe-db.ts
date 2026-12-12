@@ -14,13 +14,9 @@ import { DatabaseSync } from "node:sqlite";
 import { and, eq, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { PeSqliteError, toPeSqliteError } from "./error.ts";
-import {
-  assertNoRetiredDevMigrations,
-  PE_DB_MIGRATIONS,
-  PE_DB_TRIGGERS,
-} from "./pe-db.migrations.ts";
+import { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
 import { kv, opAttempt } from "./pe-db.schema.ts";
-import { applyEmbeddedMigrations } from "./migrate.ts";
+import { applyEmbeddedMigrations, inspectSchemaFingerprint } from "./migrate.ts";
 import { openSqliteDatabase, type DrizzleDb, type OpenedSqliteDatabase } from "./open.ts";
 import { yieldEventLoop } from "./yield.ts";
 
@@ -172,11 +168,9 @@ const syncTransaction = <A>(db: DrizzleDb, label: string, fn: (tx: PeDbTransacti
 const admitted = { open: true } as const;
 
 function recoverFence(
-  path: string,
   fencePath: string,
   db: DrizzleDb,
   epoch: string,
-  migrated: boolean,
   fencePending: boolean,
   fsOps: FenceFs,
 ): PeDbAdmission {
@@ -187,24 +181,10 @@ function recoverFence(
   let fence = readFence(fencePath);
   let wroteFence = false;
   if (fence.kind === "missing") {
-    let record: Exclude<Fence, { kind: "missing" }>;
-    if (fencePending) {
-      // First boot (or retry after a transient fence write failure before any command could run).
-      record = { kind: "ok", epoch };
-    } else {
-      const previous = migrated ? fence : readFence(`${path}.epoch`);
-      // Preserve a legacy refusal outside the directory just as durably as a matching epoch.
-      // An existing un-migrated DB whose external AND legacy fences are both missing refuses (P30r).
-      record =
-        previous.kind === "ok"
-          ? previous
-          : previous.kind === "unreadable"
-            ? {
-                kind: "unreadable",
-                reason: `The previous discard fence was unreadable (${previous.reason}).`,
-              }
-            : { kind: "unreadable", reason: "The discard fence was missing." };
-    }
+    const record: Exclude<Fence, { kind: "missing" }> = fencePending
+      ? // First boot (or retry after a transient fence write failure before any command could run).
+        { kind: "ok", epoch }
+      : { kind: "unreadable", reason: "The discard fence was missing." };
     try {
       writeFence(
         fencePath,
@@ -219,28 +199,21 @@ function recoverFence(
     fence = record;
     wroteFence = true;
   }
-  if (fence.kind === "unreadable") {
-    if (!migrated && wroteFence)
-      syncTransaction(db, "fence-external", (tx) => {
-        setMeta(tx, "fence_external", "1");
-      });
-    return closed(fence.reason);
-  }
+  if (fence.kind === "unreadable") return closed(fence.reason);
   if (fence.epoch !== epoch)
     return closed("The database its fence names was replaced. Earlier commands may have run.");
   // If a prior boot renamed the fence file before its parent-dir fsync failed, fence_pending
-  // (or !migrated) is still set: re-run the parent-dir fsync on THIS open before clearing it.
-  if (!wroteFence && (!migrated || fencePending)) {
+  // is still set: re-run the parent-dir fsync on THIS open before clearing it.
+  if (!wroteFence && fencePending) {
     try {
       fsyncParentDir(fencePath, fsOps);
     } catch (error) {
       return closed(String(error));
     }
   }
-  if (!migrated || fencePending)
-    syncTransaction(db, "fence-external", (tx) => {
-      setMeta(tx, "fence_external", "1");
-      if (fencePending) deleteMeta(tx, "fence_pending");
+  if (fencePending)
+    syncTransaction(db, "fence-pending", (tx) => {
+      deleteMeta(tx, "fence_pending");
     });
   return admitted;
 }
@@ -254,7 +227,15 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   try {
     const opened = (handle = openSqliteDatabase({ path }));
     const { db, raw } = opened;
-    assertNoRetiredDevMigrations(raw, path, fencePath);
+    const schemaStatus = inspectSchemaFingerprint(raw, PE_DB_MIGRATIONS);
+    if (schemaStatus.kind === "mismatch") {
+      throw new PeSqliteError({
+        operation: "migrate:schema-check",
+        code: "SQLITE_SCHEMA_MISMATCH",
+        constraint: null,
+        message: `pe.db at ${path} has an incompatible schema (${schemaStatus.reason}). Reset this database while the host is stopped by deleting ${path} (and its -wal and -shm siblings) and the discard fence file ${fencePath}.`,
+      });
+    }
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
       const existing = getMeta(tx, "epoch");
@@ -263,33 +244,16 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
         setMeta(tx, "epoch", epoch);
         setMeta(tx, "fence_pending", "1");
       }
-      const migrated = getMeta(tx, "fence_external") !== null;
       const fencePending = !existing || getMeta(tx, "fence_pending") !== null;
       tx.update(opAttempt)
         .set({ state: "open" })
         .where(and(eq(opAttempt.state, "dispatched"), ne(opAttempt.incarnation, incarnation)))
         .run();
-      return { epoch, migrated, fencePending };
+      return { epoch, fencePending };
     });
     // Commit the minted epoch before writing the external fence so a boot rollback never leaves
     // an orphan fence file that permanently locks out the next open.
-    let admission = recoverFence(
-      path,
-      fencePath,
-      db,
-      boot.epoch,
-      boot.migrated,
-      boot.fencePending,
-      fenceFs,
-    );
-    // The external record is committed. A legacy sibling is only an upgrade input.
-    if (admission.open) {
-      try {
-        fenceFs.rmSync(`${path}.epoch`, { force: true });
-      } catch {
-        /* The external fence already owns admission. */
-      }
-    }
+    let admission = recoverFence(fencePath, db, boot.epoch, boot.fencePending, fenceFs);
     const transaction = <A>(label: string, fn: (tx: PeDbTransaction) => A) => {
       if (opened.isClosed)
         throw new PeSqliteError({
@@ -312,7 +276,6 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
       resetDiscardFence() {
         transaction("reset-discard-fence", (tx) => {
           setMeta(tx, "discarded_at", new Date().toISOString());
-          setMeta(tx, "fence_external", "1");
           deleteMeta(tx, "fence_pending");
         });
         writeFence(fencePath, { epoch: boot.epoch }, fenceFs);
@@ -385,32 +348,22 @@ export function resetPeDbDiscardFenceOffline(
     if (!epoch) {
       throw new Error(`Database ${resolved} has no pe.db epoch metadata; cannot reset fence.`);
     }
-    const migrated = getMeta(db, "fence_external") !== null;
     const fencePending = getMeta(db, "fence_pending") !== null;
     const fence = readFence(fencePath);
-    const legacy = !migrated && fence.kind === "missing" ? readFence(`${resolved}.epoch`) : null;
 
     const alreadyOpen =
-      (fence.kind === "ok" && fence.epoch === epoch) ||
-      (fence.kind === "missing" &&
-        (fencePending || (legacy !== null && legacy.kind === "ok" && legacy.epoch === epoch)));
+      (fence.kind === "ok" && fence.epoch === epoch) || (fence.kind === "missing" && fencePending);
     if (alreadyOpen) {
       throw new Error("This database already admits commands");
     }
 
     const discardedAt = new Date().toISOString();
     setMeta(db, "discarded_at", discardedAt);
-    setMeta(db, "fence_external", "1");
     if (fencePending) deleteMeta(db, "fence_pending");
     raw.exec("COMMIT;");
     inTx = false;
 
     writeFence(fencePath, { epoch }, fenceFs);
-    try {
-      fenceFs.rmSync(`${resolved}.epoch`, { force: true });
-    } catch {
-      /* External fence already committed. */
-    }
     return { epoch, discardedAt, fencePath };
   } catch (error) {
     if (inTx) {
