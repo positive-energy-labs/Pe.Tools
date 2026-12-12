@@ -1,4 +1,4 @@
-import { createTool } from "./tool.ts";
+import { createTool, type PeaToolHost } from "./tool.ts";
 import { readImage, type ReadImageResult } from "./read-image.ts";
 import { deliverCapturePng } from "./capture-png.ts";
 import { captureRevitWindow } from "./capture-revit-window.ts";
@@ -99,18 +99,22 @@ type RevitViewImageData = NativeReadOutput<"revit.context.view-image">;
  * links the same `/captures/<sha>.png`; only that returned capture is fetched from the bound host.
  */
 export function createCaptureViewTool(
-  createHostRpcCaller: (documentKey: DocumentKey, session?: string) => Promise<HostRpcCaller>,
+  createHostRpcCaller: (
+    host: PeaToolHost,
+    documentKey: DocumentKey,
+    session?: string,
+  ) => Promise<HostRpcCaller>,
 ) {
   return createTool({
     id: "capture_view",
     description:
       "With revitWindow, see actual Revit UI as untouched window pixels. Give the exact SDK session ID and optionally a previous window observation. With documentKey, see a native model view export: templates, VG overrides, and temporary hide/isolate apply. Captures the active view (default), a view/sheet/viewport by id or name, or a schedule placed on a sheet, optionally cropped to elements / the selection / a scope box. Element focus temporarily uses the latest requested creation phase and a phase filter showing New and Existing, then restores the view. Reports requested elements excluded by phase/filter, hiding or bounds; refuses when all are excluded. Never creates views. The answer includes the kept PNG as an image, its URL (open it, or put it in a page as <img src>), and its receipt id. Model exports over 5MB require a smaller pixelSize.",
     inputSchema: captureInputSchema,
-    execute: async (input): Promise<ReadImageResult> => {
-      if (input.revitWindow) return captureRevitWindow(input.revitWindow);
+    execute: async (input, { host }): Promise<ReadImageResult> => {
+      if (input.revitWindow) return captureRevitWindow(host, input.revitWindow);
       if (!input.documentKey)
         return { text: "A model view capture needs documentKey.", isError: true };
-      const caller = await createHostRpcCaller(input.documentKey, input.session);
+      const caller = await createHostRpcCaller(host, input.documentKey, input.session);
       // A focus commits a temporary crop, so it is the SessionWrite twin; no focus is the read.
       const result = await caller.callOperation(
         input.focus ? "revit.context.view-image.focus" : "revit.context.view-image",
@@ -149,7 +153,7 @@ export function createCaptureViewTool(
           ? `model rect (${data.modelRect.minX.toFixed(1)},${data.modelRect.minY.toFixed(1)})→(${data.modelRect.maxX.toFixed(1)},${data.modelRect.maxY.toFixed(1)}) ft`
           : null,
       ].filter(Boolean);
-      const text = `Native model view export, ${data.view?.label ?? "view"}: ${caller.hostBaseUrl.replace(/\/$/, "")}${capture.url} (capture ${capture.id}, ${data.byteSize} bytes, ${data.width}x${data.height}px delivered${extras.length ? `; ${extras.join("; ")}` : ""})${
+      const text = `Native model view export, ${data.view?.label ?? "view"}: ${host.publicBaseUrl}${capture.url} (capture ${capture.id}, ${data.byteSize} bytes, ${data.width}x${data.height}px delivered${extras.length ? `; ${extras.join("; ")}` : ""})${
         data.warning
           ? `
 Warning: ${data.warning}`

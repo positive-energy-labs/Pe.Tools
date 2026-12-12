@@ -20,7 +20,7 @@ function toBlobError(op: BlobOp, sha256: string | null, error: unknown): BlobErr
 }
 
 /** Wrap a local `CasStore` as the portable `BlobStore` port. */
-export function makeDesktopBlobStore(cas: CasStore): BlobStore["Service"] {
+function makeDesktopBlobStore(cas: CasStore): BlobStore["Service"] {
   const put = Effect.fn("DesktopBlobStore.put")(function* (
     bytes: Uint8Array,
     durable?: boolean,

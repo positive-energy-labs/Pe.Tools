@@ -1,5 +1,5 @@
 // Real: E2E_WEB=<bound fans URL with thread and target>, JV7_HOST=<host origin>,
-// JV7_TOKEN=<service token>, E2E_CONTEXT_PATH=<own CLI context file>, CDP_PORT/CDP_TARGET=<owned tab>;
+// E2E_CONTEXT_PATH=<own CLI context file>, CDP_PORT/CDP_TARGET=<owned tab>;
 // node --import jiti/register products/fans/web/journeys/jv7-fans.ts
 // The real target requires the driver’s own controlled session; this journey never discovers or starts Revit.
 import { assertPageBinding } from "../../../../tests/e2e/page-binding.ts";
@@ -13,9 +13,8 @@ const missing = "UniqueId:f2f7a0d6-placeholder";
 await journey("J-V7", async (page, step, dir) => {
   const url = new URL(WEB);
   const thread = url.searchParams.get("thread");
-  if (!thread || !process.env.JV7_HOST || !process.env.JV7_TOKEN)
-    throw Error("PRECONDITION: bound E2E_WEB thread, JV7_HOST and JV7_TOKEN required");
-  const token = process.env.JV7_TOKEN;
+  if (!thread || !process.env.JV7_HOST)
+    throw Error("PRECONDITION: bound E2E_WEB thread and JV7_HOST required");
   const context = process.env.E2E_CONTEXT_PATH
     ? readFileSync(process.env.E2E_CONTEXT_PATH, "utf8").trim()
     : undefined;
@@ -32,7 +31,6 @@ await journey("J-V7", async (page, step, dir) => {
       method: body ? "POST" : "GET",
       headers: {
         "content-type": "application/json",
-        "x-pe-service-token": token,
         ...(context ? { "x-pe-context": context } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),

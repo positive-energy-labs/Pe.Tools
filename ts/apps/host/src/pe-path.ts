@@ -43,5 +43,5 @@ export function signInNext(rawNext: string | null): string {
   return `${url.pathname}${url.search}`;
 }
 
-export const signInLocation = (next: string) =>
+const signInLocation = (next: string) =>
   `${PE_SIGN_IN_PATH}?next=${encodeURIComponent(signInNext(next))}`;

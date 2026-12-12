@@ -11,8 +11,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
 import { commands } from "@pe/product-catalog/actions";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { command, refused } from "@pe/host-internal/command-executor";
+import { command, refused, type CommandFleet } from "@pe/host-internal/product";
 import { runPods, sourceRunDirectory, type FamilyActionDependencies } from "./family-actions.ts";
 import {
   createPodNativeRuntime,
@@ -148,7 +147,7 @@ const parseBatchSchedulePaths = (
   });
 };
 
-export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyActionDependencies = {}) {
+export function podsExecutors(bridge: CommandFleet, deps: FamilyActionDependencies = {}) {
   const { podsFor, lifetimeOf, nativeBinding, invokeNative, captureBind, fileCapturedMember } =
     createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
 

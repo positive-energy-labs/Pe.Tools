@@ -23,7 +23,9 @@ import {
   type ApertureStatus,
 } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
-import { Refused } from "@pe/host-core";
+import { Refused, type RequestIdentityValue } from "@pe/host-core";
+import type { Context } from "effect";
+import type { HomesServices } from "./home-apply.ts";
 import { writeSettingTierThen } from "./tiered-settings.ts";
 
 /** The T3 plugin-host seam, as `t3code-pe` serves it: plain JSON, decoded on T3's side. */
@@ -418,6 +420,8 @@ async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
  * Passing `gateway: null` is an explicit clear: removes all Pe-owned lanes and clears the user tier. */
 export async function saveApertureGateway(
   body: unknown,
+  services: Context.Context<HomesServices>,
+  identity: RequestIdentityValue,
   fetchImpl?: typeof fetch,
 ): Promise<ApertureStatus | ApertureRefusal> {
   const parsed = apertureSaveSchema.safeParse(body);
@@ -455,7 +459,7 @@ export async function saveApertureGateway(
         value,
         expectedSha256: user.sha256,
       },
-      { managedBy: "PUT /pe/aperture" },
+      { managedBy: "PUT /pe/aperture", services, identity },
       change,
       t3Refused,
     );

@@ -60,32 +60,3 @@ export {
 } from "./pe-db-work.ts";
 export { blob, reading, readingElement } from "./cache-db.schema.ts";
 export { openCacheDbSync, recordBlobRow } from "./cache-db.ts";
-export {
-  CacheReadings,
-  CaptureStore,
-  CaptureStoreClosed,
-  keyOf,
-  type FamiliesObservation,
-} from "./cache-readings.ts";
-export {
-  RETAINED_FRAME,
-  RETAINED_REUSED_HEADER,
-  RetainedReadings,
-  canonicalRetained,
-  createRetainedBasis,
-  declareRetained,
-  isRetainedReadFailure,
-  retainedCallSubject,
-  retainedNative,
-  retainedReadingOf,
-  retainedReadings,
-  retainedRequest,
-  retainedScope,
-  type NativeResult,
-  type RetainedBasisRead,
-  type RetainedBody,
-  type RetainedBodyBasis,
-  type RetainedBodyBasisSource,
-  type RetainedReadOptions,
-  type RetainedRequest,
-} from "./retained.ts";

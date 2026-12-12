@@ -134,13 +134,7 @@ const alreadyExists = (path: string) =>
  * `exclusive` a hard link that fails `EEXIST` when the target exists. A reader sees the old bytes
  * or the new ones, never a torn file, first save included. Creates the parent directory.
  */
-function writeAtomic(
-  path: string,
-  bytes: Uint8Array | string,
-  exclusive = false,
-  /** Runs once the temp file holds every byte, before it publishes; a throw publishes nothing. */
-  staged?: () => void,
-): void {
+function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
@@ -152,7 +146,6 @@ function writeAtomic(
     } finally {
       closeSync(file);
     }
-    staged?.();
     for (let attempt = 0; ; attempt++) {
       try {
         if (!exclusive) return renameSync(temporary, path);
@@ -190,19 +183,17 @@ export function writeGenerated(file: GeneratedFile, bytes: Uint8Array | string):
 
 /**
  * The one way to write into a home (ADR 0037 rule 5): a compare-and-swap on SHA-256.
- * `expectSha256: null` means the file must not exist. Before an overwrite the prior bytes go to
- * `<blobRoot>/sha256/<hash>` on this machine (rule 7, the safety net), and the receipt names them.
+ * `expectSha256: null` means the file must not exist. When `blobRoot` is supplied, the prior bytes
+ * are rested at `<blobRoot>/sha256/<hash>` on this machine before an overwrite (rule 7, the safety
+ * net) and returned in `priorBlob`; callers that already rested prior bytes in `BlobStore` (such as
+ * `HomesService`) omit `blobRoot` (`restPrior: false`) to avoid duplicating the rest.
  */
-/** What a home write is about to publish: the caller records it before the file moves. */
-export type StagedHomeWrite = { readonly sha256: string; readonly priorSha256: string | null };
-
 function writeHomeFile(
   path: string,
   bytes: Uint8Array | string,
   opts: {
     expectSha256: string | null;
-    blobRoot: StatePath;
-    staged?: (write: StagedHomeWrite) => void;
+    blobRoot?: StatePath;
   },
 ): HomeWrite {
   const next = Buffer.from(bytes);
@@ -216,10 +207,9 @@ function writeHomeFile(
     if (present) return conflict(sha256Hex(present));
     const sha256 = sha256Hex(next);
     try {
-      writeAtomic(path, next, true, () => opts.staged?.({ sha256, priorSha256: null }));
+      writeAtomic(path, next, true);
     } catch (error) {
       if (errno(error) !== "EEXIST") throw error;
-      // The caller recorded the write in `staged`; a conflict result tells it to retract.
       const actual = readOrNull(path);
       return conflict(actual && sha256Hex(actual));
     }
@@ -228,13 +218,13 @@ function writeHomeFile(
   const prior = readOrNull(path);
   const priorSha256 = prior && sha256Hex(prior);
   if (!prior || priorSha256 !== opts.expectSha256) return conflict(priorSha256);
-  const priorBlob = restBlob(opts.blobRoot, opts.expectSha256, prior);
+  const priorBlob = opts.blobRoot ? restBlob(opts.blobRoot, opts.expectSha256, prior) : null;
   // ponytail: the compare above and the rename below are not one step. Two processes on this
   // machine can both pass the compare and the later rename wins; the loser's bytes are still in
   // the blob store. Ceiling: one machine, rare. A race across machines belongs to Drive, which
   // keeps both as revisions or a conflict copy. Take a lock file here if same-machine writers grow.
   const sha256 = sha256Hex(next);
-  writeAtomic(path, next, false, () => opts.staged?.({ sha256, priorSha256 }));
+  writeAtomic(path, next, false);
   return { ok: true, sha256, priorSha256, priorBlob };
 }
 
@@ -526,23 +516,21 @@ export async function readHomeAsync<T>(file: StoredFile<T, "home">, signal?: Abo
   }
 }
 
-/** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */
+/**
+ * The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the
+ * file must not exist). Pass `{ restPrior: false }` only when the caller has already rested the
+ * prior bytes durably in `BlobStore` (e.g. `HomesService`).
+ */
 export function writeHome<T>(
   file: StoredFile<T, "home">,
   bytes: Uint8Array | string,
   expectSha256: string | null,
-  /**
-   * Records the write after its bytes are staged and before they publish (ADR 0071 apply(file)).
-   * The caller commits its record here and holds no transaction across this call; if publishing
-   * then throws, the caller retracts what it recorded (`publishRecorded`).
-   */
-  staged?: (write: StagedHomeWrite) => void,
+  options?: { readonly restPrior?: boolean },
 ): HomeWrite {
   StoredFile.assert(file, ["home"]);
   return writeHomeFile(file.path, bytes, {
     expectSha256,
-    blobRoot: file.machine.blobs,
-    ...(staged && { staged }),
+    ...(options?.restPrior === false ? {} : { blobRoot: file.machine.blobs }),
   });
 }
 

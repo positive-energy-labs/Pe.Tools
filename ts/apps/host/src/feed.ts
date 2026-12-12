@@ -8,14 +8,14 @@ import {
   type HostFactEntry,
   type SettingTier,
 } from "@pe/host-contracts/agent";
-import type { CacheReadings } from "@pe/host-internal/sqlite";
+import { sharedPeDb } from "@pe/host-internal/sqlite";
 import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { requireHostMount } from "./command-registry.ts";
+import { DesktopHostConfig, desktopPeDbPath } from "./desktop-config.ts";
 import type { DocumentMarks } from "./document-marks.ts";
-import type { HostFacts } from "./host-facts.ts";
-import { HostFactsService } from "./receipt-services.ts";
+import { HostFacts } from "./host-facts.ts";
 import { shellTimelineLogFact } from "./reads/shell-timeline.ts";
 
 /** A reader further behind than this re-reads its snapshots; the host does not replay that far. */
@@ -25,12 +25,43 @@ const HEARTBEAT_MS = 15_000;
 const BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
 /** Revit reports one edit as a burst of change events; a reading goes out of date once per burst. */
 const READING_QUIET_MS = 50;
+/**
+ * How often an open `HostFacts` reads `host_fact` past what it delivered. `@pe/host-core`'s journal
+ * commits receipt rows into the same `pe.db` without announcing them (P-049: no commit stream
+ * leaves the core yet), so the tail is how they reach the feed. Delete it when the core publishes.
+ */
+const TAIL_MS = 200;
+
+/**
+ * The desktop host's publication order (`host_fact` in the desktop `pe.db`), for this scope: read
+ * with the runtime Clock, tailed for rows the core commits, flushed when the scope closes.
+ */
+export const openHostFacts = Effect.fn("HostFacts.open")(function* (
+  onCommitted?: (entries: ReadonlyArray<{ readonly dep: FeedDep; readonly seq: number }>) => void,
+) {
+  const path = desktopPeDbPath(yield* DesktopHostConfig);
+  const clock = yield* Clock.clockWith(Effect.succeed);
+  const facts = new HostFacts(
+    () => sharedPeDb(path),
+    () => clock.currentTimeMillisUnsafe(),
+    onCommitted,
+  );
+  const tail = setInterval(() => facts.publish(), TAIL_MS);
+  tail.unref();
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => {
+      clearInterval(tail);
+      return facts.flush();
+    }),
+  );
+  return facts;
+});
 
 /**
  * What a browser needs of one host fact, with the dep it moves (Seam 2). A receipt is its command's
  * status, never its evidence: a document's command moves that document's receipts, any other the shell.
  */
-export function feedEventOf(event: HostEvent): FeedEvent | null {
+function feedEventOf(event: HostEvent): FeedEvent | null {
   switch (event.kind) {
     case "work":
       return { ...event, dep: feedDep.work(event.key) };
@@ -57,6 +88,19 @@ export function feedEventOf(event: HostEvent): FeedEvent | null {
   }
 }
 
+type CaptureChanged =
+  | { readonly kind: "kept" }
+  | { readonly kind: "families-reading"; readonly id: string }
+  | { readonly kind: "family"; readonly id: string }
+  | { readonly kind: "families-matrix"; readonly id: string };
+
+const captureListeners = new Set<(event: CaptureChanged) => void>();
+
+/** Notify the live host feed that a kept capture or heavy reading changed. */
+export function notifyCaptureChanged(event: CaptureChanged): void {
+  for (const listener of captureListeners) listener(event);
+}
+
 /**
  * Publish what the host's other owners change: each Work commit's own `host_fact` row, and a
  * reading invalidation for every Revit document change and every stored reading that moved.
@@ -66,14 +110,32 @@ export function publishFeedSources(
   sources: {
     readonly workspace: Pick<RouteWorkspace, "subscribeUncaptured">;
     readonly marks: Pick<DocumentMarks, "subscribe">;
-    readonly readings?: Pick<CacheReadings, "watch">;
   },
 ): () => void {
   const quiet = quietReadings(facts);
+  const onCapture = (event: CaptureChanged) => {
+    switch (event.kind) {
+      case "kept":
+        quiet.dep(feedDep.capture("kept"));
+        return;
+      case "families-reading":
+        quiet.dep(feedDep.capture("families-reading", event.id));
+        return;
+      case "family":
+        quiet.dep(feedDep.capture("family", event.id));
+        return;
+      case "families-matrix":
+        quiet.dep(feedDep.capture("families-matrix", event.id));
+        return;
+    }
+  };
+  captureListeners.add(onCapture);
   const releases = [
     sources.workspace.subscribeUncaptured(() => facts.publish()),
     sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
-    sources.readings?.watch(quiet.invalidate),
+    () => {
+      captureListeners.delete(onCapture);
+    },
   ];
   return () => {
     for (const release of releases) release?.();
@@ -111,7 +173,7 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
  * re-read after its write, a setting write's file is on disk, a receipt or lifecycle row commits
  * before the `shell` fact it moves, and a Machine retry follows the sample it waits for.
  */
-export function publishDepFacts(
+function publishDepFacts(
   facts: Pick<HostFacts, "append" | "subscribe">,
   sources: {
     /** The home files watcher: `firm`, or a declared home's key. */
@@ -244,7 +306,7 @@ function feedResponse(facts: HostFacts, request: Request): Response {
 
 export const feedRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
-    const facts = yield* HostFactsService;
+    const facts = yield* openHostFacts();
     yield* router.add(
       ...requireHostMount("GET", FEED_PATH, "Reading").address,
       HttpEffect.fromWebHandler(async (request) => feedResponse(facts, request)),

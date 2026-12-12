@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { hostOwnership } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
 type ProductManifest = {
   years?: string[];
@@ -58,10 +58,12 @@ function foreignAddins(manifest: ProductManifest, roots: AddinRoots) {
 }
 
 /** The installed host's boot census; an unreadable manifest or folder reports nothing, never fails boot. */
-export function installedForeignAddins() {
+export function installedForeignAddins(
+  config: Pick<DesktopHostConfigValue, "rootPath"> = resolveDesktopHostConfig(),
+) {
   try {
     const manifest = JSON.parse(
-      readFileSync(join(hostOwnership.rootPath, "product.payloads.json"), "utf8"),
+      readFileSync(join(config.rootPath, "product.payloads.json"), "utf8"),
     ) as ProductManifest;
     const env = process.env;
     return foreignAddins(manifest, {

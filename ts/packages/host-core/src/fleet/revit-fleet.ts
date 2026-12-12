@@ -1,3 +1,4 @@
+import type { DocumentLineageEvent } from "@pe/host-contracts/agent";
 import { BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
 import {
   Context,
@@ -31,6 +32,8 @@ import {
 import {
   classifyWireReply,
   decodeDocumentActTarget,
+  decodeDocumentAddress,
+  decodeLineageEvents,
   decodeOpFrame,
   decodeSseFrame,
   isUnknownRequestFrame,
@@ -103,12 +106,22 @@ interface SlotJob {
 interface SessionEntry {
   ref: RevitSessionRef;
   readonly documents: Map<string, FleetDocument>;
+  readonly projectHomes: Map<string, string | null>;
+  lineage: DocumentLineageEvent[];
   cursor: { readonly incarnationId: string; readonly seq: number } | null;
   streamLost: boolean;
   closed: boolean;
   readonly waiting: SlotJob[];
   readonly notify: Queue.Queue<void>;
 }
+
+const projectHomeKey = (incarnationId: string, openId: string) => `${incarnationId}:${openId}`;
+
+const projectHomeResultPath = (result: unknown): string | null | undefined => {
+  if (typeof result !== "object" || result === null || !("path" in result)) return undefined;
+  const path = (result as { path?: unknown }).path;
+  return typeof path === "string" || path === null ? path : undefined;
+};
 
 const cancelledDispatched: Dispatched = {
   outcome: { kind: "cancelled", notDispatched: true },
@@ -176,6 +189,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           a.ref.sessionId.localeCompare(b.ref.sessionId),
         );
         const documents: FleetDocument[] = [];
+        const lineage: DocumentLineageEvent[] = [];
         let anyStreamLost = false;
         for (const entry of sortedSessions) {
           if (entry.streamLost) anyStreamLost = true;
@@ -183,10 +197,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             a.act.fence.openId.localeCompare(b.act.fence.openId),
           );
           documents.push(...sortedDocs);
+          lineage.push(...entry.lineage);
         }
         return {
           sessions: sortedSessions.map((entry) => entry.ref),
           documents,
+          ...(lineage.length ? { lineage } : {}),
           complete: transportComplete && !anyStreamLost,
         };
       };
@@ -461,6 +477,34 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 job.attempt.sessionId,
                 settled,
               );
+              if (
+                settled.outcome.kind === "succeeded" &&
+                (job.attempt.key === "project.home.get" || job.attempt.key === "project.home.set")
+              ) {
+                const ranTarget = settled.ranOn ?? job.attempt.target;
+                const homePath = projectHomeResultPath(settled.outcome.result);
+                if (ranTarget && homePath !== undefined) {
+                  const cacheKey = projectHomeKey(
+                    ranTarget.fence.incarnationId,
+                    ranTarget.fence.openId,
+                  );
+                  if (entry.projectHomes.get(cacheKey) !== homePath) {
+                    entry.projectHomes.set(cacheKey, homePath);
+                    const currentDoc = entry.documents.get(ranTarget.fence.openId);
+                    if (
+                      currentDoc &&
+                      currentDoc.act.fence.incarnationId === ranTarget.fence.incarnationId &&
+                      !currentDoc.isFamilyDocument
+                    ) {
+                      entry.documents.set(ranTarget.fence.openId, {
+                        ...currentDoc,
+                        projectHome: homePath,
+                      });
+                      yield* publishEvent({ type: "roster", roster: buildRoster() });
+                    }
+                  }
+                }
+              }
               yield* Deferred.succeed(job.active.availability, "uncertain");
               yield* Deferred.succeed(job.active.done, settled);
               if (Exit.isFailure(exit)) return;
@@ -504,11 +548,20 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }
 
                   const previousDocs = new Map(entry.documents);
+                  const frameLineage = decodeLineageEvents(frame.lineage);
                   if (isSnapshot) {
+                    if (entry.cursor?.incarnationId !== frame.incarnationId) {
+                      entry.projectHomes.clear();
+                    }
                     entry.documents.clear();
+                    entry.lineage = [...frameLineage];
                   } else {
                     for (const removedId of frame.removedOpenIds ?? []) {
                       entry.documents.delete(removedId);
+                      entry.projectHomes.delete(projectHomeKey(frame.incarnationId, removedId));
+                    }
+                    if (frameLineage.length) {
+                      entry.lineage.push(...frameLineage);
                     }
                   }
 
@@ -516,12 +569,36 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   for (const row of frame.documents) {
                     const act = decodeDocumentActTarget(row.key, row.fence);
                     if (!act) continue;
+                    const isFamily = row.isFamily ?? row.isFamilyDocument;
+                    const homeCacheKey = projectHomeKey(frame.incarnationId, row.openId);
+                    if (row.projectHome !== undefined) {
+                      entry.projectHomes.set(homeCacheKey, row.projectHome);
+                    }
+                    const cachedProjectHome = isFamily
+                      ? null
+                      : entry.projectHomes.has(homeCacheKey)
+                        ? entry.projectHomes.get(homeCacheKey)
+                        : undefined;
+                    const address = decodeDocumentAddress(row);
+                    const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
                     const doc: FleetDocument = {
                       sessionId,
                       act,
                       title: row.title,
                       isActive: row.isActive,
                       changeRevision: row.changeRevision,
+                      ...(isFamily !== undefined ? { isFamilyDocument: isFamily } : {}),
+                      ...(address !== null || row.address !== undefined || row.path !== undefined
+                        ? { address }
+                        : {}),
+                      ...(cachedProjectHome !== undefined
+                        ? { projectHome: cachedProjectHome }
+                        : {}),
+                      ...(row.path !== undefined ? { path: row.path } : {}),
+                      ...(row.centralPath !== undefined ? { centralPath: row.centralPath } : {}),
+                      ...(row.persistence !== undefined ? { persistence: row.persistence } : {}),
+                      ...(row.window !== undefined ? { window: row.window } : {}),
+                      ...(isModified !== undefined ? { isModified } : {}),
                     };
                     const prev = previousDocs.get(row.openId);
                     entry.documents.set(row.openId, doc);
@@ -566,6 +643,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const entry: SessionEntry = {
           ref,
           documents: new Map(),
+          projectHomes: new Map(),
+          lineage: [],
           cursor: null,
           streamLost: false,
           closed: false,

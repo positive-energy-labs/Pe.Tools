@@ -1,16 +1,33 @@
 import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
+  actionAdmissionSchema,
   feedDep,
   type FeedDep,
   discoveryMachine,
-  documentKeySchema,
   readingKey,
 } from "@pe/host-contracts/agent";
+import {
+  ActionJournal,
+  AuthorityDb,
+  CheckpointHistory,
+  FactClock,
+  HeavyReadCache,
+  HomeRead,
+  HomesService,
+  ReadDoor,
+  RequestIdentity,
+  RevitFleet,
+  RevitRead,
+  RunRegistry,
+  WorkRead,
+  WorkWrite,
+  writer,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import { homeLogLines } from "@pe/host-contracts/node/product-paths";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
-import type { CacheReadings } from "@pe/host-internal/sqlite";
-import { targetHomes } from "@pe/host-internal/target-homes";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { ShellBasis } from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import {
@@ -24,17 +41,15 @@ import { openShellState } from "./places.ts";
 
 import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/node/outward-sends";
 import type { ThreadPresence } from "@pe/host-contracts/pe-api";
-import { RevitBridge } from "@pe/host-internal/bridge";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
-import { Effect, FiberSet } from "effect";
+import { type Context, Effect, FiberSet, Stream } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
+import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
-import { admitCrossing } from "./control.ts";
+import { desktopPeDbPath, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
-import { hostOwnership, hostState, hostWorkStore } from "./host-ownership.ts";
-import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
@@ -46,30 +61,61 @@ import { createPeRoutes, type HostWork } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
-import { publishFeedSources } from "./feed.ts";
-import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
-import { hostResourceObserver, markReadings, resourceSnapshot } from "./resource-adapters.ts";
+import { openHostFacts, publishFeedSources } from "./feed.ts";
+import {
+  hostResourceObserver,
+  markReadings,
+  resourceSnapshot,
+  type DesktopReadRuntime,
+} from "./reads/desktop-reads.ts";
+import { serveReadDoorValue } from "./reads/door.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
+import type { HomesServices } from "./home-apply.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import { homeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
+import {
+  createHomeWriteTimelineSource,
+  onSettingWritten,
+  watchSettingTiers,
+} from "./tiered-settings.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
+import { randomUUID } from "node:crypto";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
   throw Error("Receipt export is unavailable: provide ReceiptExport.");
 };
+/** The `@pe/host-core` services the `/pe/*` surface is built over (no bridge, no ambient state). */
+export interface HostPeCore {
+  readonly config: DesktopHostConfigValue;
+  readonly fleet: RevitFleet["Service"];
+  readonly revitRead: RevitRead["Service"];
+  readonly journal: ActionJournal["Service"];
+  readonly runs: RunRegistry["Service"];
+  readonly cache: HeavyReadCache["Service"];
+  readonly history: CheckpointHistory["Service"];
+  readonly readDoor: ReadDoor["Service"];
+  readonly factClock: FactClock["Service"];
+  readonly homes: HomesService["Service"];
+  readonly homeRead: HomeRead["Service"];
+  readonly homesServices: Context.Context<HomesServices>;
+  readonly workRead: WorkRead["Service"];
+  readonly workWrite: WorkWrite["Service"];
+}
+
 function* hostPeRoutes(
   hostBaseUrl: string | (() => string),
-  bridge: RevitBridge["Service"] | undefined,
+  core: HostPeCore,
   registrationsFactory: typeof createRouteRegistrations = createRouteRegistrations,
   update: UpdateReader["Service"] = makeInstalledUpdateReader(),
   hostWork?: HostWork,
-  captures?: CacheReadings,
   telemetry: ReceiptExporter = missingTelemetry(),
+  readRuntime?: DesktopReadRuntime,
 ) {
+  const { config, fleet, revitRead, journal, readDoor, history } = core;
+  const hostState = config.stateTree;
   const resolveHostBaseUrl = () =>
     typeof hostBaseUrl === "function" ? hostBaseUrl() : hostBaseUrl;
   const runtime = yield* Effect.context<never>();
@@ -82,16 +128,61 @@ function* hostPeRoutes(
   };
   const flushPackageScanLog = bindPackageScanLogger(
     (message) => log(Effect.logInfo(message)),
-    packageScanLog.in(hostState().directory("host", hostOwnership.serviceName, "log")),
+    packageScanLog.in(hostState().directory("host", config.serviceName, "log")),
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
-  const journal = yield* ActionJournalService;
-  const facts = yield* HostFactsService;
+  // The core journal commits `host_fact` rows; this tail is how they reach the Register (P-049),
+  // and every `HostFacts.append` advances `FactClock` synchronously with its exact committed seq (P-066, P-074).
+  const facts = yield* openHostFacts((entries) => {
+    for (const { dep, seq } of entries) {
+      core.factClock.commitSync(dep, seq);
+    }
+  });
+  // Fleet changes, fanned out to the route callbacks that follow the open documents.
+  // Also discover `projectHome` once per live non-family document opening via `project.home.get`
+  // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.
+  const fleetListeners = new Set<() => void>();
+  const probedProjectHomes = new Set<string>();
+  yield* Effect.forkScoped(
+    Stream.runForEach(fleet.events, (event) =>
+      Effect.sync(() => {
+        fleetListeners.forEach((listener) => listener());
+        if (event.type === "roster") {
+          for (const doc of event.roster.documents) {
+            if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
+            const probeKey = `${doc.act.fence.incarnationId}:${doc.act.fence.openId}`;
+            if (probedProjectHomes.has(probeKey)) continue;
+            probedProjectHomes.add(probeKey);
+            forkCallback(
+              revitRead
+                .native("project.home.get", {
+                  request: {},
+                  target: {
+                    kind: "document",
+                    key: doc.act.key,
+                    fence: doc.act.fence,
+                    session: doc.sessionId,
+                  },
+                })
+                .pipe(
+                  Effect.provide(FeedDepsNoopLayer),
+                  Effect.provideService(RequestIdentity, {
+                    requestId: randomUUID(),
+                    caller: { kind: "human", via: "local" },
+                    readOnly: true,
+                  }),
+                  Effect.ignore,
+                ),
+            );
+          }
+        }
+      }),
+    ),
+  );
   /** A fact whose key is the canonical dep it moves. */
   const canonical = (dep: FeedDep) => facts.append({ kind: "reading", key: dep, dep });
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
-  const inputContext = yield* Effect.serviceOption(HostInputContext);
   // Unbound is a working state (ADR 0037 rule 2): the host starts, and the feed says where it looked.
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
@@ -132,34 +223,17 @@ function* hostPeRoutes(
   const navigationSources: NavigationSources = {
     contexts: () => [],
     subscribe: (notify) => {
-      const releaseBridge = bridge?.subscribe(notify);
-      return () => {
-        releaseBridge?.();
-      };
+      fleetListeners.add(notify);
+      return () => void fleetListeners.delete(notify);
     },
-    documents: async () => {
-      if (!bridge) throw new Error("No Revit bridge metadata is available");
-      const sessions = await runRouteEffect(bridge.list);
-      return sessions.flatMap(({ connected, sessionId, state }) =>
-        connected && sessionId
-          ? (state?.openDocuments ?? []).flatMap((document) => {
-              // A roster row without its key names no document a Work or a read can go by.
-              const key = documentKeySchema.safeParse(document.key).data;
-              return key
-                ? [
-                    {
-                      key,
-                      session: sessionId,
-                      fence: document.fence ?? null,
-                      address: document.address ?? null,
-                      projectHome: document.projectHome ?? null,
-                    },
-                  ]
-                : [];
-            })
-          : [],
-      );
-    },
+    documents: async () =>
+      (await runRouteEffect(fleet.roster)).documents.map((document) => ({
+        key: document.act.key,
+        session: document.sessionId,
+        fence: document.act.fence,
+        address: document.address ?? null,
+        projectHome: document.projectHome ?? null,
+      })),
   };
   const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
@@ -284,7 +358,9 @@ function* hostPeRoutes(
       };
       const releases = [
         observeContentRoots(changed),
-        journal.subscribe({ kinds: ["action"] }, receipt),
+        facts.subscribe(({ event }) => {
+          if (event.kind === "receipt") receipt(event.receipt);
+        }),
         routes.workspace.subscribeUncaptured(readWorks),
         // Keep the Machine owner observing its inputs even when no surface is mounted.
         hostMachineFace.observe(() => {}),
@@ -294,10 +370,8 @@ function* hostPeRoutes(
         () => unwatchFile(outwardSendsKind.in(hostState()).path, changed),
       ];
       watchFile(outwardSendsKind.in(hostState()).path, { interval: 2_000 }, changed);
-      void journal
-        .read({ kinds: ["action"] })
-        .then((rows) => rows.forEach(receipt))
-        .catch((error) => console.warn("Register: receipts unread", error));
+      for (const { event } of facts.read(0, ({ event }) => event.kind === "receipt").entries)
+        if (event.kind === "receipt") receipt(event.receipt);
       changed();
       return () => {
         following = false;
@@ -329,11 +403,10 @@ function* hostPeRoutes(
         changed();
     },
   };
-  // The owner itself is built by the caller's scope (`MachineOwner.layer`); routes reach it late-bound.
   const machineSpec = {
-    sources: machineSources(journal, bridge, update),
+    sources: machineSources(journal, fleet, update, config),
     options: {
-      yearsState: hostState().directory("host", hostOwnership.serviceName),
+      yearsState: hostState().directory("host", config.serviceName),
       shellPublication: () => {
         const inputs = censusInputs();
         const roster = inventoryInput.committed;
@@ -354,14 +427,15 @@ function* hostPeRoutes(
             elapsedMs: fault.elapsedMs,
           }),
         ),
-      automaticUpdates: hostOwnership.lane === "installed" ? { peaActive: () => false } : undefined,
+      automaticUpdates: config.lane === "installed" ? { peaActive: () => false } : undefined,
     } satisfies MachineOptions,
   };
   const { catalog, registrations, scopedPointer, scopedPages } = yield* openHostCatalog({
     get hostBaseUrl() {
       return resolveHostBaseUrl();
     },
-    bridge,
+    fleet,
+    revitRead,
     content,
     hostWork,
     registrationsFactory,
@@ -372,37 +446,117 @@ function* hostPeRoutes(
     // The Pods home's members are what `local:pod.*` leaves read: their change is its fact.
     canonical(feedDep.home("pods"));
   };
-  const hostObserve = hostResourceObserver(
-    bridge,
-    () => journal,
-    captures ? () => captures : undefined,
-    resolveHostBaseUrl,
-    undefined,
-    hostMachineFace,
-    undefined,
-    catalog.observe,
-  );
+  const hostObserve = hostResourceObserver({
+    fleet,
+    revitRead,
+    journal,
+    cache: core.cache,
+    shell,
+    workspace: hostWork?.workspace,
+    machine: hostMachineFace,
+    catalogObserve: (request, publish) => {
+      const key = readingKey(request);
+      const scope = {
+        ...(request.session ? { bridgeSessionId: request.session } : {}),
+        ...(request.doc ? { documentKey: request.doc } : {}),
+      };
+      if (request.changesOnly) {
+        let revision = 0;
+        const emitChange = () => publish(resourceSnapshot(key, ++revision));
+        emitChange();
+        return catalog.observe(emitChange, scope);
+      }
+      const emit = () => {
+        void catalog
+          .read(scope, false)
+          .then((value) => publish(resourceSnapshot(key, value)))
+          .catch((error) =>
+            publish({
+              kind: "failure",
+              key,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+      };
+      emit();
+      return catalog.observe(emit, scope);
+    },
+    runRouteEffect,
+  });
+  const authorityDb = yield* AuthorityDb;
   const routes = createPeRoutes({
     shell,
-    inputs: inputContext._tag === "Some" ? inputContext.value : undefined,
+    journal,
+    runRouteEffect,
+    alignBootstrap: (raw, by, identity) =>
+      runRouteEffect(
+        alignBootstrap(raw, by, journal).pipe(
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.provideService(HomeRead, core.homeRead),
+          Effect.provideService(RevitRead, revitRead),
+          Effect.provideService(WorkRead, core.workRead),
+          Effect.provideService(RequestIdentity, identity),
+        ),
+      ),
     workspace: hostWork?.workspace,
     registrations,
-    ...(hostWork ? {} : { store: hostWorkStore() }),
-    seq: () => facts.last,
-    turnElementNames: (request) =>
-      readJournalTurnElementNames(journal, request, (operation, input, ref) => {
-        if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
-        return runRouteEffect(
-          bridge.invoke(
-            operation,
-            input,
-            null,
-            undefined,
-            { kind: "key", key: ref.key, fence: ref.fence },
-            undefined,
+    ...(hostWork
+      ? {}
+      : {
+          store: peDbRouteDocumentStore(
+            () => sharedPeDb(desktopPeDbPath(config)),
+            Date.now,
+            (targetKey, seq) => {
+              try {
+                core.factClock.commitSync(feedDep.work(targetKey), seq);
+              } catch {
+                // Ignore unspellable route keys.
+              }
+            },
           ),
-        );
-      }),
+        }),
+    stateRoot: config.rootPath,
+    seq: () => facts.last,
+    readGraph: (raw, headers, identity) =>
+      runRouteEffect(
+        serveReadDoorValue(readDoor, history, raw, headers).pipe(
+          Effect.provideService(
+            RequestIdentity,
+            identity ?? {
+              requestId: randomUUID(),
+              caller: { kind: "human", via: "local" },
+              readOnly: true,
+            },
+          ),
+        ),
+      ),
+    turnElementNames: (request) =>
+      runRouteEffect(
+        readJournalTurnElementNames(request, (operation, req, target) =>
+          revitRead
+            .native(operation, {
+              request: req,
+              target: { kind: "document", key: target.key, fence: target.fence },
+            })
+            .pipe(
+              Effect.map((value) => ({ value, target: { ranOn: target } })),
+              Effect.provide(FeedDepsNoopLayer),
+              Effect.provideService(RequestIdentity, {
+                requestId: randomUUID(),
+                caller: { kind: "human", via: "local" },
+                readOnly: true,
+              }),
+            ),
+        ).pipe(
+          Effect.provideService(ActionJournal, journal),
+          Effect.provideService(AuthorityDb, authorityDb),
+          Effect.provideService(RequestIdentity, {
+            requestId: randomUUID(),
+            caller: { kind: "human", via: "local" },
+            readOnly: true,
+          }),
+        ),
+      ),
     navigation: navigationSources,
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
@@ -415,32 +569,37 @@ function* hostPeRoutes(
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
         return pointer === undefined ? [] : (await scopedPages(scope, pointer, true)).rows;
       },
-      postRevit: async (id, target, commandId, caller, parent) => {
-        const row = await journal.invoke(
-          { id, key: "revit.apply.command.execute", target, input: { commandId } },
-          { caller, parent, basis: null },
-          () => admitCrossing(caller, target, "/pe/do"),
-        );
-        return row.state === "running" ? journal.wait(id) : row;
-      },
-      script: async (key, scope, page) => {
-        const pointer = bridge
-          ? (await runPods({}, targetHomes(bridge, scope))).pointer
-          : undefined;
-        return resolvePodActScript(key, page, pointer);
-      },
+      postRevit: (id, target, commandId, identity) =>
+        runRouteEffect(
+          Effect.gen(function* () {
+            // The press's own Writer: a read-only identity or a stopped Pea run posts nothing.
+            const by = yield* writer(identity).pipe(Effect.provideService(RunRegistry, core.runs));
+            const row = yield* journal.admit(
+              actionAdmissionSchema.parse({
+                id,
+                key: "revit.apply.command.execute",
+                target,
+                input: { commandId },
+              }),
+              by,
+            );
+            return row.state === "running" ? yield* journal.wait(id) : row;
+          }),
+        ),
+      script: async (key, scope, page) =>
+        resolvePodActScript(key, page, scope.documentKey ? await scopedPointer(scope) : undefined),
     },
     // Bytes, not a list: a member read waits for any rebuild a change signal started.
     contributionRead: async (key, hash) => {
       await content.settled();
       return content.member(key, hash);
     },
-    observeHostResource: (request, publish, after) =>
+    observeHostResource: (request, publish, after, identity) =>
       (request.kind === "thread-pointers"
         ? pointers.observe(request.thread, (value) =>
             publish(resourceSnapshot(readingKey(request), value)),
           )
-        : undefined) ?? hostObserve(request, publish, after),
+        : undefined) ?? hostObserve(request, publish, after, identity),
     markReadings: markReadings(marks, (ref, key, at) =>
       ref
         ? runPods({}, Effect.provide(marks.readFrame(ref, key, at), runtime))
@@ -450,11 +609,26 @@ function* hostPeRoutes(
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     noticesPresence: (caller, presence) => register.beat(caller, presence),
+    homesServices: core.homesServices,
   });
+  if (readRuntime) {
+    readRuntime.observe = routes.observe;
+    readRuntime.workspace = routes.workspace;
+    readRuntime.journal = journal;
+    readRuntime.fleet = fleet;
+    readRuntime.marks = marks;
+    readRuntime.openDocuments = async () =>
+      (await runRouteEffect(fleet.roster)).documents.map((document) => ({
+        key: document.act.key,
+        session: document.sessionId,
+        fence: document.act.fence,
+        address: document.address ?? null,
+        projectHome: document.projectHome ?? null,
+      }));
+  }
   const stopFeedSources = publishFeedSources(facts, {
     workspace: routes.workspace,
     marks,
-    readings: captures,
   });
   const stopShellFeed = shell.subscribe((transfer) => {
     const domains = new Set(transfer.frames.map((frame) => frame.domain));
@@ -464,18 +638,27 @@ function* hostPeRoutes(
     // dep of their own, so the Work fact alone would never reach them.
     canonical(feedDep.shell);
   });
+  const settingsWatcher = watchSettingTiers((tier, owner) => {
+    facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
+  });
+  if (readRuntime) {
+    readRuntime.readSettingTiers = (owner, pointer) => settingsWatcher.read(owner, pointer);
+  }
   const stopSettingsFeed = onSettingWritten(({ tier, owner }) => {
     facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
     // A home write is a Timeline step: `shell` moves every Timeline that holds it.
     facts.append({ kind: "reading", key: WORK_TIMELINE_READ, dep: feedDep.shell });
   });
   // Home writes are a Timeline source of this host, registered here and released with it.
-  const stopHomeWriteTimeline = registerTimelineSource(homeWriteTimelineSource);
+  const stopHomeWriteTimeline = registerTimelineSource(
+    createHomeWriteTimelineSource(core.homesServices),
+  );
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
       stopSettingsFeed();
+      settingsWatcher.close();
       stopHomeWriteTimeline();
     }),
   );

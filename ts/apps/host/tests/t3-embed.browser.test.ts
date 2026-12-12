@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { gestures, openBrowser } from "@pe/browser";
-import { hostOwnership } from "../src/host-ownership.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { createMockPluginServer, loadBundledPlugin } from "./plugin-harness.ts";
 
 const webRoot = resolve(import.meta.dirname, "../../web/dist/client");
@@ -35,7 +35,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
   expect(
     existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
     `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webRoot})`,
-  ).toBe(hostOwnership.serviceName);
+  ).toBe(resolveDesktopHostConfig().serviceName);
   process.env.PE_TOOLS_WEB_DIST = webRoot;
   const mod = await loadBundledPlugin();
   const asked: string[] = [];

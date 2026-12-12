@@ -1,8 +1,12 @@
-import { hostState } from "./host-ownership.ts";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { isAbsolute, join, normalize, resolve } from "node:path";
-import { Effect, FileSystem } from "effect";
-import { HOST_CONTRACT_VERSION, productPathNames } from "@pe/host-contracts/contracts";
+import { Effect, FileSystem, Option } from "effect";
+import {
+  HOST_CONTRACT_VERSION,
+  productPathNames,
+  type BridgeStateSnapshot,
+  type Lane,
+} from "@pe/host-contracts/contracts";
 import {
   HostLogTarget,
   type HostProbeData,
@@ -13,31 +17,112 @@ import {
   type HostShellOpenRequest,
   type HostSessionSummaryData,
 } from "@pe/host-contracts/operation-types";
-import type { BridgeSessionView } from "@pe/host-internal/bridge";
+import type { FleetRoster } from "@pe/host-core";
 import { readFileStringOrEmpty, statOrNull } from "@pe/host-internal/local-files";
+import { LocalOpError } from "@pe/host-internal/local-error";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { hostCapabilities, hostOwnership } from "./host-ownership.ts";
-
 import { contentHomesFound } from "./content-roots.ts";
 import { processCustody } from "./machine.ts";
 import { consoleLogSegments } from "./console-log.ts";
 
+/** Minimal bridge/fleet session status view consumed by host status & session-summary ops. */
+export interface HostBridgeSessionView {
+  readonly connected: boolean;
+  readonly sessionId?: string;
+  readonly processId?: number;
+  readonly processStartUtcUnixMs?: number | null;
+  readonly lane?: Lane | null;
+  readonly sourceRoot?: string | null;
+  readonly installedRoot?: string | null;
+  readonly serviceName?: string | null;
+  readonly runtimeMatch?: "verified" | "unknown" | "disconnected" | "refused";
+  readonly sdkSessionId?: string | null;
+  readonly buildStamp?: string | null;
+  readonly state?: BridgeStateSnapshot;
+}
+
+/** Project a `@pe/host-core` `FleetRoster` into `HostBridgeSessionView` rows for status/list ops. */
+function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[] {
+  return roster.sessions.map((session) => {
+    const docs = roster.documents.filter((doc) => doc.sessionId === session.sessionId);
+    const active = docs.find((doc) => doc.isActive);
+    const lane =
+      session.selector.lane === "dev" || session.selector.lane === "installed"
+        ? session.selector.lane
+        : null;
+    return {
+      connected: true,
+      sessionId: session.sessionId,
+      processId: session.process.id,
+      processStartUtcUnixMs: session.process.startUtcUnixMs,
+      lane,
+      sourceRoot: session.selector.sourceRoot,
+      installedRoot: session.selector.installedRoot,
+      serviceName: session.selector.serviceName,
+      runtimeMatch: roster.complete ? "verified" : "unknown",
+      sdkSessionId: session.sdkSessionId,
+      buildStamp: session.buildStamp,
+      state: {
+        hasActiveDocument: Boolean(active),
+        activeDocumentKey: active?.act.key ?? null,
+        activeDocumentTitle: active?.title ?? null,
+        activeDocumentPath: active?.path ?? null,
+        activeDocumentIsFamilyDocument: active?.isFamilyDocument ?? false,
+        activeDocumentIsWorkshared:
+          active?.persistence === "local-workshared" ||
+          active?.persistence === "cloud" ||
+          Boolean(active?.centralPath),
+        activeDocumentIsModelInCloud: active?.persistence === "cloud",
+        activeDocumentCloudModelGuid: null,
+        activeDocumentCloudModelUrn: null,
+        activeDocumentCloudProjectGuid: null,
+        activeDocumentObservedAtUnixMs: 0,
+        revitVersion: String(session.year),
+        runtimeFramework: null,
+        runtimeAssemblies: [],
+        sharedParametersFilename: null,
+        ...(roster.lineage?.length ? { documentLineage: roster.lineage } : {}),
+        openDocuments: docs.map((doc) => ({
+          openId: doc.act.fence.openId,
+          key: doc.act.key,
+          fence: doc.act.fence,
+          title: doc.title,
+          path: doc.path ?? null,
+          address: doc.address ?? null,
+          isFamilyDocument: doc.isFamilyDocument ?? false,
+          isWorkshared:
+            doc.persistence === "local-workshared" ||
+            doc.persistence === "cloud" ||
+            Boolean(doc.centralPath),
+          isActive: doc.isActive,
+          ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
+        })),
+      } as unknown as BridgeStateSnapshot,
+    };
+  });
+}
+
 /** Status must answer even when the installed manifest is unreadable; the throw belongs to boot. */
-function hostVersion(): string {
+function hostVersion(config: Pick<DesktopHostConfigValue, "lane" | "rootPath">): string {
   try {
-    return resolveHostVersion();
+    return resolveHostVersion(config);
   } catch {
     return "unknown";
   }
 }
-import { LocalOpError } from "@pe/host-internal/local-error";
 
 const RUNTIME_IDENTITY = `pe-host-ts/${process.version}`;
 
-function resolvePeaWorld() {
+function resolvePeaWorld(config: Pick<DesktopHostConfigValue, "stateTree">) {
   // The agent's working directory, not a home: the id follows the one place Pea works in.
-  const root = resolve(hostState().agent);
+  const root = resolve(config.stateTree().agent);
   return {
     id: `pea:${Buffer.from(root).toString("base64url")}`,
     root,
@@ -47,38 +132,43 @@ function resolvePeaWorld() {
 }
 
 export function getHostStatus(
-  bridge: BridgeSessionView,
-  capabilities: PeaRuntimeCapabilities = hostCapabilities,
+  bridge: HostBridgeSessionView,
+  capabilities?: PeaRuntimeCapabilities,
   runtimeRefusal: string | null = null,
   found: ReturnType<typeof contentHomesFound> = contentHomesFound(),
 ) {
-  return Effect.succeed({
-    homes: found.homes.map(({ tier, root, found }) => ({ tier, path: root, found })),
-    firmHomeNotice: found.firmNotice,
-    runtimeMatch: bridge.connected
-      ? (bridge.runtimeMatch ?? "unknown")
-      : runtimeRefusal
-        ? "refused"
-        : "disconnected",
-    runtimeRefusal,
-    bridgeIsConnected: bridge.connected,
-    capabilities,
-    controllerId: "pea",
-    disconnectReason: null,
-    hostContractVersion: HOST_CONTRACT_VERSION,
-    executablePath: hostOwnership.executablePath,
-    lane: hostOwnership.lane,
-    processId: hostOwnership.processId,
-    version: hostVersion(),
-    runtimeIdentity: RUNTIME_IDENTITY,
-    serviceName: hostOwnership.serviceName,
-    sourceRoot: hostOwnership.sourceRoot,
-    installedRoot: hostOwnership.installedRoot,
-    world: resolvePeaWorld(),
-  } satisfies HostProbeData);
+  return Effect.gen(function* () {
+    const config = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
+      resolveDesktopHostConfig(),
+    );
+    return {
+      homes: found.homes.map(({ tier, root, found }) => ({ tier, path: root, found })),
+      firmHomeNotice: found.firmNotice,
+      runtimeMatch: bridge.connected
+        ? (bridge.runtimeMatch ?? "unknown")
+        : runtimeRefusal
+          ? "refused"
+          : "disconnected",
+      runtimeRefusal,
+      bridgeIsConnected: bridge.connected,
+      capabilities: capabilities ?? toDesktopCapabilities(config),
+      controllerId: "pea",
+      disconnectReason: null,
+      hostContractVersion: HOST_CONTRACT_VERSION,
+      executablePath: config.executablePath,
+      lane: config.lane,
+      processId: config.processId,
+      version: hostVersion(config),
+      runtimeIdentity: RUNTIME_IDENTITY,
+      serviceName: config.serviceName,
+      sourceRoot: config.sourceRoot,
+      installedRoot: config.installedRoot,
+      world: resolvePeaWorld(config),
+    } satisfies HostProbeData;
+  });
 }
 
-export function getBridgeSessionSummary(bridge: BridgeSessionView) {
+function getBridgeSessionSummary(bridge: HostBridgeSessionView) {
   const s = bridge.state;
   const sharedParametersFilename = s?.sharedParametersFilename ?? null;
   return Effect.succeed({
@@ -124,9 +214,10 @@ export function getBridgeSessionSummary(bridge: BridgeSessionView) {
 }
 
 export const listBridgeSessions = Effect.fnUntraced(function* (
-  bridges: Effect.Effect<readonly BridgeSessionView[]>,
+  source: Effect.Effect<FleetRoster | readonly HostBridgeSessionView[]>,
 ) {
-  const bridgeList = yield* bridges;
+  const raw = yield* source;
+  const bridgeList = Array.isArray(raw) ? raw : fleetRosterViews(raw as FleetRoster);
   return {
     sessions: bridgeList
       .filter((bridge) => bridge.connected && bridge.sessionId)
@@ -157,7 +248,10 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
 
 export const tailLogs = Effect.fnUntraced(function* (input: HostLogsRequest) {
   const request = normalizeLogsRequest(input);
-  const files = yield* readRequestedLogFiles(request);
+  const config = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
+    resolveDesktopHostConfig(),
+  );
+  const files = yield* readRequestedLogFiles(request, config);
   return { files } satisfies HostLogsData;
 });
 
@@ -214,8 +308,9 @@ function normalizeLogsRequest(input: HostLogsRequest): HostLogsRequest {
 
 function readRequestedLogFiles(
   request: HostLogsRequest,
+  config: Pick<DesktopHostConfigValue, "rootPath">,
 ): Effect.Effect<HostLogFileData[], LocalOpError, FileSystem.FileSystem> {
-  const logs = productLogPaths();
+  const logs = productLogPaths(config);
   switch (request.target) {
     case HostLogTarget.Host:
       return Effect.all([readLogFile("host", logs.hostLogPath, request.tailLineCount)]);
@@ -259,8 +354,8 @@ function splitLogLines(text: string): string[] {
   return lines;
 }
 
-function productLogPaths() {
-  const rootPath = join(hostOwnership.rootPath, productPathNames.logsDirectoryName);
+function productLogPaths(config: Pick<DesktopHostConfigValue, "rootPath">) {
+  const rootPath = join(config.rootPath, productPathNames.logsDirectoryName);
   return {
     hostLogPath: join(rootPath, productPathNames.hostLogFileName),
     revitAppLogPath: join(rootPath, productPathNames.revitAppLogFileName),

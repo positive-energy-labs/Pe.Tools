@@ -112,12 +112,13 @@ export const ReadDoorLive: Layer.Layer<
       input: I,
       canonicalArgs: string,
       seq: number,
+      feedSeq: number,
     ): Effect.Effect<Flight<O>, Refused, RequestIdentity> =>
       Effect.gen(function* () {
         const identity = yield* RequestIdentity;
         const callerKey = canonicalRouteInput(identity.caller);
         const flightKey = sha256Hex(
-          canonicalRouteInput([definition.key, canonicalArgs, callerKey, seq]),
+          canonicalRouteInput([definition.key, canonicalArgs, callerKey, seq, feedSeq]),
         );
 
         const acquire = Effect.gen(function* () {
@@ -246,9 +247,19 @@ export const ReadDoorLive: Layer.Layer<
 
       let lastDeps: ReadonlyArray<FeedDep> = [];
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        // Capture seq strictly BEFORE evaluating: any fact committed mid-read has seq > captured.
+        // Capture both cursors strictly BEFORE evaluating:
+        // - `seq` (internal FactClock) fences every in-flight drift across fleet/content/homes/work.
+        // - `feedSeq` (`host_fact` max seq) is returned on the answer so every future `/feed` fact
+        //   carries `fact.seq > held.seq` (P-064).
         const seq = yield* factClock.last;
-        const flight = yield* runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq);
+        const feedSeq = yield* factClock.externalSeq;
+        const flight = yield* runSharedFlight(
+          definition,
+          normalizedArgs,
+          normalizedCanonical,
+          seq,
+          feedSeq,
+        );
         lastDeps = flight.deps;
         const drifted = yield* factClock.moved(seq, flight.deps);
         if (!drifted) {
@@ -257,7 +268,7 @@ export const ReadDoorLive: Layer.Layer<
           );
           const answer: StatelessRead = {
             value: flight.value,
-            seq,
+            seq: feedSeq,
             deps: [...flight.deps],
             ranOn: { kind: "live", capturing: false },
             evaluation,
@@ -289,8 +300,9 @@ export const ReadDoorLive: Layer.Layer<
       Effect.gen(function* () {
         const callerDeps = yield* FeedDeps;
         const seq = yield* factClock.last;
+        const feedSeq = yield* factClock.externalSeq;
         const canonicalArgs = canonicalArgsOf(input);
-        const flight = yield* runSharedFlight(definition, input, canonicalArgs, seq);
+        const flight = yield* runSharedFlight(definition, input, canonicalArgs, seq, feedSeq);
         for (const dep of flight.deps) {
           yield* callerDeps.record(dep);
         }

@@ -15,7 +15,6 @@
         "src/index.ts",
         "src/dev.ts",
         "src/plugin.ts",
-        "src/local/index.ts",
         "src/pages/pe.js",
         "scripts/*.{ts,mjs}"
       ],

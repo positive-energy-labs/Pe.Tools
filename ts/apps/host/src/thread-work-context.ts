@@ -1,8 +1,9 @@
 import { stateKind, read, updateState, StateOverLimit } from "@pe/host-contracts/node/kinds";
-import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { AdmittedRoutes } from "@pe/host-contracts/agent";
 import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/host-contracts/agent";
+import { Effect } from "effect";
 import { randomUUID } from "node:crypto";
+import { DesktopHostConfig } from "./desktop-config.ts";
 import { z } from "zod";
 import { MAX_SAVED_BYTES } from "@pe/host-internal/sqlite";
 import {
@@ -94,8 +95,9 @@ const threadWork = stateKind({
   maxBytes: MAX_SAVED_BYTES,
 });
 
-function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
-  const file = threadWork.in(root);
+const openThreadWork = Effect.fn("ThreadWork.open")(function* (admittedRoutes: AdmittedRoutes) {
+  const desktop = yield* DesktopHostConfig;
+  const file = threadWork.in(desktop.stateTree());
   const listeners = new Set<() => void>();
   return {
     /** A chat's links; null when the links file could not be read (unavailable, including over
@@ -152,4 +154,4 @@ function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: Admitt
       return "kept";
     },
   };
-}
+});

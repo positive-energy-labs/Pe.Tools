@@ -1,18 +1,18 @@
 /** The Rooms model writes. Each is one native leaf behind the replacement evidence of `takeoffs.ts`. */
-import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
+  io,
   nativeStep,
   refused,
-  io,
+  type CommandBody,
+  type CommandFleet,
   type RetirementDeclaration,
-} from "@pe/host-internal/command-executor";
+} from "@pe/host-internal/product";
 import { workHandleSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { Effect } from "effect";
 import { z } from "zod";
 import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
-import type { CommandBody } from "@pe/host-internal/product";
 import {
   product,
   regionCode,
@@ -40,7 +40,7 @@ const retireIntent =
 const written = nativeResponseSchema("rooms.write");
 
 // A one-shot write consumes its staged intent: a repeat needs a fresh one (no second native write).
-export function roomsExecutors(bridge: RevitBridge["Service"], deps: Deps) {
+export function roomsExecutors(bridge: CommandFleet, deps: Deps) {
   const { bind } = replacementEvidence(bridge, deps);
   return {
     "rooms.partition": command(commands["rooms.partition"], preparedReplacementSchema, {

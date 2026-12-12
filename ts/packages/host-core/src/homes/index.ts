@@ -12,6 +12,7 @@ import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Clock, Effect, Exit, Layer, Option } from "effect";
 import type { Caller, DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import { FactClock } from "../reads/fact-clock.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -32,11 +33,13 @@ import {
   HomeRead,
   HomesService,
   Refused,
+  RevitFleet,
   RunRegistry,
   type HomeEdit,
   type HomeWrite,
   type SettingTier,
 } from "../services.ts";
+import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { homeWrite } from "./schema.ts";
 
 export { homeWrite } from "./schema.ts";
@@ -136,8 +139,50 @@ const makeHomesService = Effect.gen(function* () {
   const blobs = yield* BlobStore;
   const content = yield* ContentStore;
   const runs = yield* RunRegistry;
+  const factClock = Option.getOrUndefined(yield* Effect.serviceOption(FactClock));
   /** Rows this instance recorded and has not settled; recovery never touches them. */
   const inflight = new Set<number>();
+
+  const commitContentDeps = (at: ContentAddress) =>
+    Effect.gen(function* () {
+      if (!factClock) return;
+      const segments = at.relPath.split("/").filter((segment) => segment !== "");
+      const deps: FeedDep[] = [];
+      for (let i = 0; i < segments.length; i++) {
+        try {
+          deps.push(feedDep.file(at.homeId, segments.slice(0, i + 1).join("/")));
+        } catch {
+          // Ignore unspellable adapter ids.
+        }
+      }
+      try {
+        deps.push(feedDep.home(at.homeId));
+      } catch {
+        // Ignore unspellable adapter ids.
+      }
+      if (!deps.length) return;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const committed = yield* db
+        .tx("home-write-facts", (t) =>
+          deps.map((dep) => ({
+            dep,
+            seq: t
+              .insert(hostFact)
+              .values({
+                kind: "reading",
+                runRef: null,
+                payloadJson: JSON.stringify({ kind: "reading", key: dep, dep }),
+                createdMs: nowMs,
+              })
+              .returning({ seq: hostFact.seq })
+              .get()!.seq,
+          })),
+        )
+        .pipe(Effect.orElseSucceed(() => deps.map((dep) => ({ dep, seq: undefined }))));
+      for (const entry of committed) {
+        yield* factClock.commit(entry.dep, entry.seq);
+      }
+    });
 
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
     db.tx(label, f).pipe(Effect.mapError(fromDb));
@@ -248,6 +293,7 @@ const makeHomesService = Effect.gen(function* () {
           ),
         ),
       );
+      yield* commitContentDeps(at);
       return toWrite(row!);
     }).pipe(Effect.uninterruptible);
 
@@ -514,6 +560,7 @@ const decodeSetting = (
 const makeHomeRead = (options: HomeReadOptions) =>
   Effect.gen(function* () {
     const content = yield* ContentStore;
+    const fleet = Option.getOrUndefined(yield* Effect.serviceOption(RevitFleet));
     const record = (dep: FeedDep) =>
       Effect.gen(function* () {
         yield* (yield* FeedDeps).record(dep);
@@ -538,9 +585,14 @@ const makeHomeRead = (options: HomeReadOptions) =>
     const projectHome = (document: DocumentKey) =>
       Effect.gen(function* () {
         yield* record(feedDep.document(document));
-        const pointer = options.projectPointer
+        let pointer = options.projectPointer
           ? yield* options.projectPointer(document)
           : Option.none<string>();
+        if (Option.isNone(pointer) && fleet) {
+          const roster = yield* fleet.roster;
+          const found = roster.documents.find((doc) => doc.act.key === document)?.projectHome;
+          if (found) pointer = Option.some(found);
+        }
         if (Option.isNone(pointer)) return Option.none<HomeRef>();
         return yield* content.locate(pointer.value).pipe(Effect.mapError(fromContent(null)));
       });

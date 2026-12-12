@@ -20,10 +20,41 @@ import {
 import { nativeDispatchDeclaration } from "../native-declaration.ts";
 import type { AnyReadHandle, ReadHandle } from "@pe/host-contracts/agent/handle";
 import type { ReadingLoad } from "@pe/host-contracts/agent/value";
+import type { DocumentKey } from "@pe/host-contracts/agent/target";
+import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
-import type { ReadContext } from "./evaluator.ts";
-export type { ReadContext } from "./evaluator.ts";
 export type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
+
+export interface ReadContext {
+  /** By handle: the registry resolves the body by key. By body or leaf until the route reads are converted. */
+  read<I, D>(h: ReadHandle<string, I, D>, args: I): Promise<D>;
+  read<I, O>(read: Read<I, O> | Leaf<I, O>, args: I): Promise<O>;
+  /** Work by key, or a target document's Work for `owner` given its document ref (a Pod's door: no module import). */
+  work(owner: string, scope: unknown): Promise<unknown>;
+  /** The one native door: any catalog Read, typed and decoded by the host's generated catalog. */
+  native<K extends import("@pe/host-contracts/agent/handle").CatalogReadKey>(
+    key: K,
+    args: NativeArgs<K>,
+  ): Promise<NativeValue<K>>;
+  /** The read side of the store: each is a recorded, invalidated input, never a plain file read. */
+  readonly files: {
+    /** The firm file layer (ADR 0026): the firm's per-owner `<owner>.json` decoded by `schema`, else `seed` with why. */
+    firm<T>(owner: string, schema: z.ZodType<T>, seed: T): Promise<FirmValue<T>>;
+    /** Every home tier's per-owner settings file for the target model (ADR 0037 rule 8), most specific first. */
+    tiers(owner: string, target: DocumentKey | null): Promise<SettingTierRead[]>;
+  };
+  collect<K, I, O>(
+    keys: readonly K[],
+    options: {
+      read: Read<I, O> | Leaf<I, O>;
+      args: (keys: readonly K[]) => I;
+      batch: number;
+      key?: (key: K) => string;
+      covered: (value: O) => readonly K[];
+    },
+  ): Promise<readonly O[]>;
+  compute<I, O>(schema: z.ZodType<O>, inputs: I, pure: (inputs: I) => O): O;
+}
 
 export interface Read<I, O> {
   readonly name: string;

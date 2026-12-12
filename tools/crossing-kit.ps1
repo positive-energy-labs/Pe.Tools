@@ -35,15 +35,28 @@ function Get-ServiceRecord {
     foreach ($file in Get-ChildItem -LiteralPath $directory -Filter '*.json') {
         $record = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
         if ($record.lane -ne 'installed') { continue }
-        if (Get-Process -Id $record.pid -ErrorAction SilentlyContinue) { return $record }
+        if (Get-Process -Id $record.pid -ErrorAction SilentlyContinue) {
+            $contextFile = [IO.Path]::ChangeExtension($file.FullName, '.context')
+            $context = if (Test-Path -LiteralPath $contextFile -PathType Leaf) { (Get-Content -LiteralPath $contextFile -Raw).Trim() } else { $null }
+            $record | Add-Member -NotePropertyName contextToken -NotePropertyValue $context -Force
+            return $record
+        }
     }
     return $null
 }
 
 # The step bodies run in the caller's scope, so the host they talk to is script state.
 function Invoke-HostRequest([string]$Method, [string]$Path, $Body) {
+    $isAdminPath = $Path -in '/admin/shutdown', '/admin/window'
+    $headers = if ($isAdminPath) {
+        @{ 'x-pe-service-token' = $script:hostRecord.token }
+    } elseif ($script:hostRecord.contextToken) {
+        @{ 'x-pe-context' = $script:hostRecord.contextToken }
+    } else {
+        throw "No host CLI context token (.context file) found alongside service record for $Path"
+    }
     $arguments = @{ Uri = ('http://127.0.0.1:' + $script:hostRecord.port + $Path); Method = $Method; TimeoutSec = 15
-        Headers = @{ 'x-pe-service-token' = $script:hostRecord.token } }
+        Headers = $headers }
     if ($Body) { $arguments.Body = ($Body | ConvertTo-Json -Compress); $arguments.ContentType = 'application/json' }
     Invoke-RestMethod @arguments
 }

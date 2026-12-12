@@ -9,10 +9,9 @@ import {
 } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { HostBodies } from "@pe/host-contracts/agent/product";
-import { BridgeError } from "@pe/host-internal/bridge";
-import { io } from "@pe/host-internal/command-executor";
+import { Refused } from "@pe/host-core";
 import { HostNativeRead } from "@pe/host-internal/native-read";
-import type { EmitCall, LocalRun } from "@pe/host-internal/product";
+import { io, type EmitCall, type LocalRun } from "@pe/host-internal/product";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import { product } from "@pe/rooms-contract/product";
@@ -101,7 +100,11 @@ export const emits = {
   }: EmitCall["call"]) {
     const document = yield* selected;
     if (!document?.address)
-      return yield* new BridgeError("Snapshot requires an exact open saved document", 409);
+      return yield* new Refused({
+        problem: "takeoffs.snapshot",
+        message: "Snapshot requires an exact open saved document",
+        status: 409,
+      });
     const at = addressSchema.parse(document.address);
     const native = yield* HostNativeRead;
     // Both natives are per-caller admitted and joined by NativeReads: a peer fetch shares them.
@@ -122,11 +125,19 @@ export const emits = {
       projectTakeoffViews(nativeResponseSchema("revit.catalog.project-index").parse(index.value)),
     );
     if (!sameAddress(snapshot.reading.at, at))
-      return yield* new BridgeError("Snapshot returned a different document", 409);
+      return yield* new Refused({
+        problem: "takeoffs.snapshot",
+        message: "Snapshot returned a different document",
+        status: 409,
+      });
     // The native reply confirmed the lifetime it read; a capture without one is no evidence.
     const ranOn = result.actualTarget.openDocumentLifetime;
     if (!("key" in ranOn) || ranOn.key !== target)
-      return yield* new BridgeError("Snapshot did not confirm the requested document", 409);
+      return yield* new Refused({
+        problem: "takeoffs.snapshot",
+        message: "Snapshot did not confirm the requested document",
+        status: 409,
+      });
     return {
       capture: live(ranOn, snapshot),
       value: result.value,
@@ -155,7 +166,8 @@ export const local: Bodies["local"] = {
   "takeoffs.saved": ({ captureId, ...input }, deps) =>
     Effect.tryPromise({
       try: () => query(deps, { ...input, capture: captureId, saved: true }),
-      catch: (error) => new BridgeError(String(error), 400),
+      catch: (error) =>
+        new Refused({ problem: "takeoffs.saved", message: String(error), status: 400 }),
     }),
   "rhvac.open": (input, { roots }) => rhvac.rhvacOpen(roots, input),
   "rhvac.assemblies": (input, { roots }) => rhvac.rhvacAssemblies(roots, input),

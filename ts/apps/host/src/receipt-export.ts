@@ -1,24 +1,25 @@
+import { and, asc, eq, gt, max, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { and, eq, notInArray } from "drizzle-orm";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peRoutes } from "@pe/product-catalog/catalog";
-import { Context, Effect, Layer } from "effect";
+import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
 import { randomUUID } from "node:crypto";
 import { receiptBuildStamp } from "./build-stamp.ts";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { maskSerializedSecrets } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
-import { sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
-import { join as joinPath } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
+  callerSchema,
+  canonicalRouteInput,
   receiptSchema,
   receiptStampSchema,
   receiptReasonCodeSchema,
   readingRequestSchema,
+  type Caller,
+  type DocumentActTarget,
   type Receipt,
   type ReceiptFact,
   type ReceiptStamp,
@@ -28,9 +29,18 @@ import {
 import type { Lane } from "@pe/host-contracts/contracts";
 import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
-import { ActionJournal } from "./action-journal.ts";
-import { ActionJournalService } from "./receipt-services.ts";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import {
+  ActionJournal,
+  AuthorityDb,
+  HostConfig,
+  RequestIdentity,
+  type CoreDb,
+} from "@pe/host-core";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import type { UpdateFact } from "./update-reader.ts";
 import type { Receipt as UpdateRecordReceipt } from "./update-record.ts";
 import type { readUpdateTimings } from "./update-timings.ts";
@@ -168,6 +178,50 @@ const exception = (code: string, component: string, handled: boolean) => ({
   $exception_list: [{ type: code, value: code, mechanism: { handled, synthetic: true } }],
 });
 
+// The journal publishes each action transition to host_fact. Export only the fields this event owns.
+const actionTelemetry = z.object({
+  id: z.string().min(1),
+  key: z.string(),
+  startedAt: z.string(),
+  state: z.enum(["running", "succeeded", "failed", "cancelled", "incomplete", "unknown"]),
+  caller: callerSchema,
+  status: z.number().optional(),
+  error: z.string().optional(),
+});
+const actionPublication = z.object({ receipt: actionTelemetry });
+
+function projectAction(
+  action: z.infer<typeof actionTelemetry>,
+  at: Date,
+  stamp: ReceiptStamp,
+  join: ReceiptJoin,
+): ExportEvent | null {
+  if (!isAnyOperationKey(action.key) || action.state === "running") return null;
+  const caller = action.caller.kind;
+  return stamped(
+    "host_op",
+    {
+      op: action.key,
+      outcome: action.state,
+      duration_ms: elapsed(action.startedAt, at.toISOString()),
+      ...(action.state === "succeeded" ? {} : { status: action.status }),
+      ...(action.state === "succeeded" || action.state === "cancelled" || !action.error
+        ? {}
+        : { fault_code: actionFault(action.error) }),
+      ts_only: isTsOnlyOperationKey(action.key),
+      origin_class:
+        caller === "pea" || caller === "human" || caller === "page"
+          ? caller
+          : caller === "external-mcp"
+            ? "external"
+            : "system",
+    },
+    at,
+    stamp,
+    join,
+  );
+}
+
 /** Construct, rather than redact, the only remote event shape. Unknown identity stays local. */
 function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): ExportEvent | null {
   const parsed = receiptSchema.safeParse(receipt);
@@ -178,29 +232,8 @@ function projectReceipt(receipt: Receipt, feedback?: Record<string, unknown>): E
   let properties: Record<string, unknown> = {};
   const body = r.body;
   switch (body.kind) {
-    case "action": {
-      if (!isAnyOperationKey(body.value.key) || body.value.state === "running") return null;
-      event = "host_op";
-      const caller = body.value.caller.kind;
-      const settled = body.value;
-      properties = {
-        op: settled.key,
-        outcome: settled.state,
-        duration_ms: elapsed(settled.startedAt, r.at),
-        ...(settled.state === "succeeded" ? {} : { status: settled.status }),
-        ...(settled.state === "succeeded" || settled.state === "cancelled"
-          ? {}
-          : { fault_code: actionFault(settled.error) }),
-        ts_only: isTsOnlyOperationKey(body.value.key),
-        origin_class:
-          caller === "pea" || caller === "human" || caller === "page"
-            ? caller
-            : caller === "external-mcp"
-              ? "external"
-              : "system",
-      };
-      break;
-    }
+    case "action":
+      return projectAction(body.value, new Date(r.at), stamp, r.join);
     case "queue":
       if (!isAnyOperationKey(body.op)) return null;
       event = "bridge_queue";
@@ -391,115 +424,174 @@ async function bounded<T>(work: Promise<T>, ms = DEADLINE_MS): Promise<T> {
     clearTimeout(timer);
   }
 }
-/** The send on the wire now: its deadline signal, read by the PostHog client's fetch below. */
-const wire = new AsyncLocalStorage<AbortSignal>();
-type PostHogFetch = NonNullable<NonNullable<ConstructorParameters<typeof PostHog>[1]>["fetch"]>;
-/** The fetch for a PostHog client that exports receipts: a send's deadline aborts its HTTP request. */
-const abortableFetch =
-  (base: PostHogFetch = fetch as never): PostHogFetch =>
-  (url, init) => {
-    const send = wire.getStore();
-    return base(
-      url,
-      send ? { ...init, signal: AbortSignal.any([send, init.signal ?? send]) } : init,
-    );
-  };
-
 type FeedbackDelivery =
   | { feedbackId: string; delivery: "accepted" }
   | { feedbackId: string; delivery: "failed" | "uncertain"; error: string };
 
-function createReceiptExport(options: {
-  journal: ActionJournal;
-  root: StateDirectory;
-  stamps: ProducerStamps;
-  client?: PostHog;
-  send?: (event: ExportEvent, signal: AbortSignal) => Promise<void>;
-  /** How long one send may hold the wire before its signal aborts it. */
-  deadlineMs?: number;
-}) {
-  const { journal, stamps } = options;
-  // Opened on each use, so a `pe.db` that cannot open fails that use and the next retries.
-  const db = (): PeDb => sharedPeDb(joinPath(options.root.path, "pe.db"));
-  const { kv } = peDbSchema;
-  const putKv = (ns: string, key: string, value: unknown, label: string) =>
-    db().write(label, (tx) =>
-      tx
-        .insert(kv)
-        .values({ ns, key, value: JSON.stringify(value) })
-        .run(),
-    );
-  const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
+const { command, hostFact, kv, opAttempt } = peDbSchema;
+const receiptId = sql<string>`json_extract(${hostFact.payloadJson}, '$.id')`;
+const receiptKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
+
+const decodeReceipt = (json: string) => receiptSchema.safeParse(JSON.parse(json)).data;
+const lookupKv = (db: CoreDb, ns: string, key: string) =>
+  db
+    .select({ value: kv.value })
+    .from(kv)
+    .where(and(eq(kv.ns, ns), eq(kv.key, key)))
+    .get()?.value;
+const insertKv = (db: CoreDb, ns: string, key: string, value: string) =>
+  db.insert(kv).values({ ns, key, value }).onConflictDoNothing().returning({ key: kv.key }).get();
+
+type OpaqueKind =
+  | "thread"
+  | "turn"
+  | "process"
+  | "request"
+  | "action"
+  | "action-request"
+  | "turn-document-read";
+const opaqueId = (db: CoreDb, kind: OpaqueKind, localId: string): string => {
+  const key = JSON.stringify([kind, localId]);
+  const existing = lookupKv(db, "opaque", key);
+  if (existing !== undefined) return z.uuid().parse(existing);
+  const id = randomUUID();
+  insertKv(db, "opaque", key, id);
+  return id;
+};
+
+const callerJoin = (db: CoreDb, caller: Caller): Partial<ReceiptJoin> =>
+  caller.kind === "pea"
+    ? {
+        threadId: opaqueId(db, "thread", caller.run?.thread ?? caller.thread),
+        ...(caller.run
+          ? { turnId: opaqueId(db, "turn", `${caller.run.thread}:${caller.run.turn}`) }
+          : {}),
+      }
+    : {};
+
+const actionJoin = (db: CoreDb, id: string, caller: Caller): ReceiptJoin => ({
+  ...callerJoin(db, caller),
+  actionId: opaqueId(db, "action", id),
+  requestId: opaqueId(db, "action-request", id),
+});
+
+const findReceipt = (db: CoreDb, id: string) =>
+  db
+    .select({ payloadJson: hostFact.payloadJson })
+    .from(hostFact)
+    .where(and(eq(hostFact.kind, "receipt"), eq(receiptId, id)))
+    .get();
+
+function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate = false) {
+  const payloadJson = JSON.stringify(receipt);
+  const saved = findReceipt(db, receipt.id);
+  if (saved) {
+    const previous = decodeReceipt(saved.payloadJson);
+    if (
+      keepFirstUpdate &&
+      previous?.body.kind === "usage" &&
+      previous.body.event === "update_outcome" &&
+      previous.join.requestId === receipt.join.requestId
+    )
+      return false;
+    if (!isDeepStrictEqual(JSON.parse(saved.payloadJson), JSON.parse(payloadJson)))
+      throw Error("Receipt id conflicts with its committed fact");
+    return false;
+  }
+  db.insert(hostFact)
+    .values({
+      kind: "receipt",
+      runRef:
+        receipt.body.kind === "document-read"
+          ? `${receipt.body.run.thread}:${receipt.body.run.turn}`
+          : null,
+      payloadJson,
+      createdMs: at,
+    })
+    .returning({ seq: hostFact.seq })
+    .get();
+  return true;
+}
+
+function createReceiptExport(
+  db: AuthorityDb["Service"],
+  journal: ActionJournal["Service"],
+  stamps: ProducerStamps,
+  client: PostHog | undefined,
+  run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
+) {
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
-  // A send holds its capacity until it settles. Its deadline aborts it; it is never abandoned running.
   const outboundProperties = z.record(z.string(), z.unknown());
-  const withDeadline = async (
-    event: ExportEvent,
-    run: (event: ExportEvent, signal: AbortSignal) => Promise<void>,
-  ) => {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(Error("Telemetry deadline exceeded")), deadlineMs);
-    try {
-      const properties = outboundProperties.parse(
-        JSON.parse(maskSerializedSecrets(JSON.stringify(event.properties))),
-      );
-      await run({ ...event, properties }, abort.signal);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  // posthog-node resolves captureImmediate even when HTTP failed. Serialize this one client's
-  // sends so its error channel belongs to the exact receipt being delivered. A send's deadline
-  // starts when it reaches the wire, not when it queues.
+  // The client has a per-request timeout and zero retries. Serialize captureImmediate because its
+  // error listener is shared by this client, and keep the wire slot until that capture settles.
   let delivery = Promise.resolve();
-  const sendClient = (event: ExportEvent, signal: AbortSignal) =>
-    wire.run(signal, async () => {
-      const client = options.client!;
-      let failure: unknown;
-      const release = client.on("error", (error: unknown) => {
-        failure = error;
-      });
-      try {
-        await client.captureImmediate(event);
-        if (failure) throw failure;
-      } finally {
-        release();
-      }
-    });
-  const send = options.send
-    ? (event: ExportEvent) => withDeadline(event, options.send!)
-    : options.client
-      ? (event: ExportEvent) => {
-          const next = delivery.then(() => withDeadline(event, sendClient));
-          delivery = next.catch((error) => {
-            console.error("receipt-export: asynchronous operation failed", error);
+  let drained = false;
+  const send = client
+    ? (event: ExportEvent) => {
+        const next = delivery.then(async () => {
+          if (drained) throw Error("Receipt exporter is closed");
+          const properties = outboundProperties.parse(
+            JSON.parse(maskSerializedSecrets(JSON.stringify(event.properties))),
+          );
+          let failure: unknown;
+          const release = client.on("error", (error: unknown) => {
+            failure = error;
           });
-          return next;
-        }
-      : undefined;
+          try {
+            await client.captureImmediate({ ...event, properties });
+            if (failure) throw failure;
+          } finally {
+            release();
+          }
+        });
+        delivery = next.catch(() => {});
+        return next;
+      }
+    : undefined;
+
   const pending = new Set<Promise<unknown>>();
+  const flights = new Map<string, Promise<FeedbackDelivery | null>>();
   let closing: Promise<void> | undefined;
   let remotePending = 0;
   let dropped = 0;
-  const seen = new Map<string, number>();
   const local = (error: unknown) => console.warn("Receipt telemetry unavailable", error);
   const track = (work: Promise<unknown>) => {
     pending.add(work);
     void work.catch(local).finally(() => pending.delete(work));
   };
-  const unsubscribe = journal.subscribe({}, (r) => {
-    // Feedback is delivered only by its explicit submit/retry door, never twice by the subscriber.
-    if (r.body.kind === "feedback" || (seen.get(r.id) ?? 0) >= r.revision) return;
-    seen.set(r.id, r.revision);
-    if (seen.size > 1024) seen.delete(seen.keys().next().value!);
-    const event = projectReceipt(r);
-    if (event) enqueue(event);
+
+  const recordEffect = Effect.fn("ReceiptExport.record")(function* (
+    body: ReceiptFact,
+    join: ReceiptJoin = { requestId: randomUUID() },
+    stamp: ReceiptStamp | null = stamps.host,
+    source?: { id: string; at?: string; keepFirstUpdate?: true },
+  ) {
+    const at = yield* Clock.currentTimeMillis;
+    const receipt = receiptSchema.parse({
+      schema: 1,
+      id: randomUUID(),
+      revision: 1,
+      at: new Date(at).toISOString(),
+      ...(source ? { id: source.id, at: source.at ?? new Date(at).toISOString() } : {}),
+      body,
+      join,
+      stamp,
+    });
+    const inserted = yield* db.tx("receipt.record", (tx) =>
+      storeReceipt(tx, receipt, at, source?.keepFirstUpdate),
+    );
+    if (inserted && receipt.body.kind !== "feedback") {
+      const event = projectReceipt(receipt);
+      if (event) enqueue(event);
+    }
+    return receipt;
   });
-  /** The one bounded export queue: at 64 pending, an event is dropped and counted, never awaited. */
+
+  /** Best-effort traffic holds at most 64 slots; durable feedback keeps a row for each retry. */
   function enqueue(event: ExportEvent, delivered?: () => Promise<unknown>) {
-    if (!send) return;
-    if (remotePending === 64) {
+    if (!send || closing) return;
+    if (remotePending >= 64) {
       dropped++;
       return;
     }
@@ -509,44 +601,60 @@ function createReceiptExport(options: {
         .then(delivered)
         .finally(() => {
           remotePending--;
-          if (dropped) {
-            const count = dropped;
-            dropped = 0;
-            track(
-              journal.recordFact(
-                {
-                  kind: "usage",
-                  event: "telemetry_dropped",
-                  counters: { producer: "host", count },
-                },
-                undefined,
-                stamps.host,
-              ),
-            );
-          }
+          if (!dropped || closing) return;
+          const count = dropped;
+          dropped = 0;
+          track(
+            run(
+              recordEffect({
+                kind: "usage",
+                event: "telemetry_dropped",
+                counters: { producer: "host", count },
+              }),
+            ),
+          );
         }),
     );
   }
+
+  const markDelivered = (ns: string, id: string) =>
+    run(db.tx("feedback.delivered", (tx) => insertKv(tx, ns, id, new Date().toISOString())));
+
   const deliver = async (id: string): Promise<FeedbackDelivery | null> => {
-    const r = (await journal.read({ kinds: ["feedback"] })).find(
-      (r) => r.body.kind === "feedback" && r.body.localRef.feedbackId === id,
-    );
-    if (!r || r.body.kind !== "feedback") return null;
-    let event: ExportEvent | null;
+    let event: ExportEvent;
     try {
-      if (feedbackRef(id) !== r.body.localRef.path)
-        throw Error("Saved feedback identity does not match its address");
-      const saved = db()
-        .db.select({ value: kv.value })
-        .from(kv)
-        .where(and(eq(kv.ns, "feedback"), eq(kv.key, id)))
-        .limit(1)
-        .get();
-      if (!saved) throw Error("The saved feedback is missing");
+      const saved = await run(
+        db.read((tx) => {
+          const row = tx
+            .select({ json: hostFact.payloadJson })
+            .from(hostFact)
+            .where(
+              and(
+                eq(hostFact.kind, "receipt"),
+                eq(receiptKind, "feedback"),
+                eq(
+                  sql<string>`json_extract(${hostFact.payloadJson}, '$.body.localRef.feedbackId')`,
+                  id,
+                ),
+              ),
+            )
+            .get();
+          return {
+            receipt: row && decodeReceipt(row.json),
+            value: lookupKv(tx, "feedback", id),
+            delivered: lookupKv(tx, "feedback.delivered", id) !== undefined,
+          };
+        }),
+      );
+      if (saved.receipt?.body.kind !== "feedback") return null;
+      if (saved.delivered) return { feedbackId: id, delivery: "accepted" };
+      if (saved.receipt.body.localRef.path !== feedbackRef(id) || saved.value === undefined)
+        throw Error("The saved feedback is missing or disagrees with its receipt");
       const { component: ui_component, ...content } = feedbackSchema.parse(JSON.parse(saved.value));
-      event = projectReceipt(r, { ...content, ui_component });
-      if (!event || !send)
+      const projected = projectReceipt(saved.receipt, { ...content, ui_component });
+      if (!projected || !send || closing)
         throw Error("Telemetry export is not configured with verified web identity");
+      event = { ...projected, uuid: id };
     } catch {
       return {
         feedbackId: id,
@@ -556,9 +664,10 @@ function createReceiptExport(options: {
     }
     try {
       await send(event);
+      await markDelivered("feedback.delivered", id);
       return { feedbackId: id, delivery: "accepted" };
     } catch (error) {
-      // Only an answered refusal proves the note was not taken; a deadline or a dropped connection may follow acceptance.
+      // Only an answered refusal proves the note was not taken; a lost connection may follow acceptance.
       return error instanceof Error && error.name === "PostHogFetchHttpError"
         ? {
             feedbackId: id,
@@ -573,29 +682,20 @@ function createReceiptExport(options: {
           };
     }
   };
-  // One flight per kept note: a second ask joins it, and an accepted note is never sent again.
-  const flights = new Map<string, Promise<FeedbackDelivery | null>>();
-  const record = (
-    body: ReceiptFact,
-    join?: ReceiptJoin,
-    stamp: ReceiptStamp | null = stamps.host,
-    source?: { id: string; at: string },
-  ) => journal.recordFact(body, join, stamp, source);
-  // Agent feedback is kept in pe.db first (ns `agent-feedback`); its id is marked delivered
-  // (ns `agent-feedback.delivered`) only after PostHog took the event. Every undelivered row is
-  // replayed at the next start under its feedbackId as the event uuid, so a resend is the same event.
+
   const exportAgentFeedback = (row: AgentFeedbackRow) => {
     const host = stamps.host;
-    if (!host || !send) return;
+    if (!host || !send || closing) return;
     track(
-      (async () => {
-        // Local ids stay local; the export joins the receipt spine by the same opaque ids.
-        const thread = row.threadId;
-        const threadId = thread ? await journal.opaqueId("thread", thread) : undefined;
-        const turnId =
-          thread && row.turnId
-            ? await journal.opaqueId("turn", `${thread}:${row.turnId}`)
-            : undefined;
+      run(
+        db.tx("feedback.join", (tx) => ({
+          threadId: row.threadId ? opaqueId(tx, "thread", row.threadId) : undefined,
+          turnId:
+            row.threadId && row.turnId
+              ? opaqueId(tx, "turn", `${row.threadId}:${row.turnId}`)
+              : undefined,
+        })),
+      ).then(({ threadId, turnId }) => {
         const event = stamped(
           "agent_feedback",
           {
@@ -611,70 +711,185 @@ function createReceiptExport(options: {
           host,
         );
         enqueue({ ...event, uuid: row.feedbackId }, () =>
-          putKv(
-            "agent-feedback.delivered",
-            row.feedbackId,
-            new Date().toISOString(),
-            "feedback.delivered",
-          ),
+          markDelivered("agent-feedback.delivered", row.feedbackId),
         );
-      })(),
+      }),
     );
   };
-  if (stamps.host && send) {
-    let undelivered: { readonly value: string }[] = [];
-    try {
-      const connection = db().db;
-      const delivered = alias(kv, "delivered");
-      undelivered = connection
+
+  const replayAgentFeedback = Effect.gen(function* () {
+    if (!stamps.host || !send) return;
+    const delivered = alias(kv, "delivered");
+    const rows = yield* db.read((tx) =>
+      tx
         .select({ value: kv.value })
         .from(kv)
         .where(
           and(
             eq(kv.ns, "agent-feedback"),
-            notInArray(
-              kv.key,
-              connection
+            notExists(
+              tx
                 .select({ key: delivered.key })
                 .from(delivered)
-                .where(eq(delivered.ns, "agent-feedback.delivered")),
+                .where(
+                  and(eq(delivered.ns, "agent-feedback.delivered"), eq(delivered.key, kv.key)),
+                ),
             ),
           ),
         )
         .orderBy(kv.key)
-        .all();
-    } catch (error) {
-      local(error);
-    }
-    for (const { value } of undelivered) {
+        .all(),
+    );
+    for (const { value } of rows) {
       const row = agentFeedbackRowSchema.safeParse(JSON.parse(value));
       if (row.success) exportAgentFeedback(row.data);
     }
-  }
+  });
+
+  // Core publishes durable action transitions without a subscription API. Read forward from the
+  // authority head captured at boot, in bounded pages, and export only facts from this lifetime.
+  const observeActions = Effect.fn("ReceiptExport.observeActions")(function* (after: number) {
+    const stamp = stamps.host;
+    if (!stamp || !send) return;
+    let cursor = after;
+    yield* Effect.gen(function* () {
+      const rows = yield* db.read((tx) =>
+        tx
+          .select({
+            seq: hostFact.seq,
+            json: hostFact.payloadJson,
+            at: hostFact.createdMs,
+            admitted: command.firstSeq,
+          })
+          .from(hostFact)
+          .leftJoin(command, eq(command.id, receiptId))
+          .where(and(eq(hostFact.kind, "receipt"), gt(hostFact.seq, cursor)))
+          .orderBy(asc(hostFact.seq))
+          .limit(128)
+          .all(),
+      );
+      for (const row of rows) {
+        const action = actionPublication.safeParse(JSON.parse(row.json)).data?.receipt;
+        if (
+          row.admitted !== null &&
+          row.admitted > after &&
+          action &&
+          action.state !== "running" &&
+          isAnyOperationKey(action.key)
+        ) {
+          const join = yield* db.tx("receipt.action-join", (tx) =>
+            actionJoin(tx, action.id, action.caller),
+          );
+          const event = projectAction(action, new Date(row.at), stamp, join);
+          if (event) enqueue(event);
+        }
+        cursor = row.seq;
+      }
+    }).pipe(
+      Effect.catch((error) => Effect.logWarning("Receipt action export unavailable", error)),
+      Effect.repeat(Schedule.spaced("250 millis")),
+    );
+  });
+
+  const requestJoin = Effect.fn("ReceiptExport.requestJoin")(function* (requestId: string) {
+    const attempt = yield* db.read((tx) =>
+      tx
+        .select({ actionId: opAttempt.commandId })
+        .from(opAttempt)
+        .where(eq(opAttempt.id, requestId))
+        .get(),
+    );
+    if (!attempt) return { requestId };
+    // This is the local native producer's verified request, after route-level admission.
+    const [action] = yield* journal.read({ id: attempt.actionId }).pipe(
+      Effect.provideService(RequestIdentity, {
+        requestId,
+        caller: { kind: "human", via: "cli" },
+        readOnly: true,
+      }),
+    );
+    const caller = callerSchema.safeParse(action?.caller);
+    if (!caller.success) return { requestId };
+    const parent = yield* db.tx("receipt.request-join", (tx) =>
+      actionJoin(tx, attempt.actionId, caller.data),
+    );
+    return {
+      requestId,
+      parentRequestId: parent.requestId,
+      actionId: parent.actionId,
+      threadId: parent.threadId,
+      turnId: parent.turnId,
+    };
+  });
+
   return {
-    journal,
     stamps,
-    client: options.client,
+    client,
     track,
-    record,
+    replayAgentFeedback,
+    observeActions,
+    recordEffect,
+    requestJoin,
+    opaqueId: (kind: OpaqueKind, value: string) =>
+      db.tx("receipt.opaque-id", (tx) => opaqueId(tx, kind, value)),
+    updateAvailableId: (version: string) =>
+      run(
+        db.tx("receipt.opaque-id", (tx) => opaqueId(tx, "request", `update-available:${version}`)),
+      ),
+    record: (...args: Parameters<typeof recordEffect>) => run(recordEffect(...args)),
+    callerReceiptJoin: (caller: Caller) =>
+      caller.kind === "pea"
+        ? run(db.tx("receipt.caller-join", (tx) => callerJoin(tx, caller)))
+        : Promise.resolve({}),
+    recordTurnDocumentRead: Effect.fn("ReceiptExport.recordTurnDocumentRead")(function* (
+      caller: Extract<Caller, { kind: "pea" }>,
+      target: DocumentActTarget,
+    ) {
+      if (!caller.run) return;
+      const { thread, turn } = caller.run;
+      const run = { thread, turn };
+      const at = yield* Clock.currentTimeMillis;
+      yield* db.tx("receipt.document-read", (tx) => {
+        const id = opaqueId(tx, "turn-document-read", canonicalRouteInput([run, target]));
+        if (findReceipt(tx, id)) return;
+        const receipt = receiptSchema.parse({
+          schema: 1,
+          id,
+          revision: 1,
+          at: new Date(at).toISOString(),
+          stamp: stamps.host,
+          join: { ...callerJoin(tx, caller), requestId: randomUUID() },
+          body: { kind: "document-read", target, run },
+        });
+        storeReceipt(tx, receipt, at);
+      });
+    }),
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
       const id = randomUUID();
-      await putKv("feedback", id, feedback, "feedback.save");
-      await record(
-        {
-          kind: "feedback",
-          explicitHumanSubmit: true,
-          localRef: { feedbackId: id, path: feedbackRef(id) },
-        },
-        undefined,
-        webStamp(browserBuild),
+      await run(
+        Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis;
+          const receipt = receiptSchema.parse({
+            schema: 1,
+            id,
+            revision: 1,
+            at: new Date(at).toISOString(),
+            stamp: webStamp(browserBuild),
+            join: { requestId: randomUUID() },
+            body: {
+              kind: "feedback",
+              explicitHumanSubmit: true,
+              localRef: { feedbackId: id, path: feedbackRef(id) },
+            },
+          });
+          yield* db.tx("feedback.save", (tx) => {
+            insertKv(tx, "feedback", id, JSON.stringify(feedback));
+            storeReceipt(tx, receipt, at);
+          });
+        }),
       );
       return (await this.deliverFeedback(id))!;
     },
-    /**
-     * Pea's report on its own tooling: kept locally first, then exported best-effort on the
-     * existing queue. The host supplies every stamp; the report never blocks on the export.
-     */
     async submitAgentFeedback(
       report: z.infer<typeof agentFeedbackSchema>,
       callerKind: string,
@@ -682,12 +897,11 @@ function createReceiptExport(options: {
       context: AgentReportContext | null,
     ) {
       const feedbackId = randomUUID();
-      const at = new Date();
       const host = stamps.host;
       const row: AgentFeedbackRow = {
         ...report,
         feedbackId,
-        at: at.toISOString(),
+        at: new Date().toISOString(),
         commit: host?.commit ?? null,
         version: host?.version ?? null,
         installId: host?.installId ?? null,
@@ -697,7 +911,11 @@ function createReceiptExport(options: {
         harnessProvider: context?.provider ?? null,
         harnessModel: context?.model ?? null,
       };
-      await putKv("agent-feedback", feedbackId, row, "agent-feedback.save");
+      await run(
+        db.tx("agent-feedback.save", (tx) =>
+          insertKv(tx, "agent-feedback", feedbackId, JSON.stringify(row)),
+        ),
+      );
       exportAgentFeedback(row);
       return { feedbackId };
     },
@@ -706,9 +924,8 @@ function createReceiptExport(options: {
       if (!flight) {
         flight = deliver(id);
         flights.set(id, flight);
-        void flight.then((d) => d?.delivery === "accepted" || flights.delete(id));
+        track(flight.finally(() => flights.delete(id)));
       }
-      // The door answers within two deadlines; a send still queued or on the wire is uncertain, not failed.
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
@@ -722,7 +939,7 @@ function createReceiptExport(options: {
                   error:
                     "The host kept the feedback and is still delivering it; ask again before sending it again.",
                 }),
-              deadlineMs * 2,
+              DEADLINE_MS * 2,
             );
           }),
         ]);
@@ -732,28 +949,32 @@ function createReceiptExport(options: {
     },
     async diagnostics(batch: z.infer<typeof diagnosticsSchema>, browserBuild?: string | null) {
       for (const fact of batch.facts)
-        await record(
-          fact.body as ReceiptFact,
-          { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
-          webStamp(browserBuild),
-          { id: randomUUID(), at: fact.at },
+        await run(
+          recordEffect(
+            fact.body as ReceiptFact,
+            { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
+            webStamp(browserBuild),
+            { id: randomUUID(), at: fact.at },
+          ),
         );
       if (batch.dropped)
-        await record(
-          {
-            kind: "usage",
-            event: "telemetry_dropped",
-            counters: { producer: "web", count: batch.dropped },
-          },
-          { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
-          webStamp(browserBuild),
+        await run(
+          recordEffect(
+            {
+              kind: "usage",
+              event: "telemetry_dropped",
+              counters: { producer: "web", count: batch.dropped },
+            },
+            { requestId: randomUUID(), browserSessionId: batch.browserSessionId },
+            webStamp(browserBuild),
+          ),
         );
     },
     close: () =>
       (closing ??= (async () => {
-        unsubscribe();
         await bounded(Promise.allSettled(pending)).catch(local);
-        if (options.client) await bounded(options.client.shutdown()).catch(local);
+        drained = true;
+        if (client) await bounded(client.shutdown()).catch(local);
       })()),
   };
 }
@@ -772,6 +993,7 @@ function admitBuild(
   metadata: unknown,
   installId: string | null,
   processSessionId: string,
+  lane: Lane,
 ): ReceiptStamp | null {
   const identity = receiptStampSchema
     .unwrap()
@@ -783,11 +1005,16 @@ function admitBuild(
     component,
     installId,
     processSessionId,
-    lane: hostOwnership.lane,
+    lane,
   });
   return result.success ? result.data : null;
 }
-export function admittedReceiptStamps() {
+export function admittedReceiptStamps(
+  {
+    lane,
+    sourceRoot,
+  }: Pick<DesktopHostConfigValue, "lane" | "sourceRoot"> = resolveDesktopHostConfig(),
+) {
   const install = readOrCreateInstallId();
   const processSessionId = randomUUID();
   return {
@@ -795,107 +1022,122 @@ export function admittedReceiptStamps() {
       "host",
       typeof __PE_HOST_RECEIPT_BUILD__ !== "undefined"
         ? __PE_HOST_RECEIPT_BUILD__
-        : hostOwnership.lane === "dev"
-          ? receiptBuildStamp("dev")
+        : lane === "dev"
+          ? receiptBuildStamp("dev", sourceRoot ?? undefined)
           : null,
       install,
       processSessionId,
+      lane,
     ),
     web: admitBuild(
       "web",
       typeof __PE_WEB_RECEIPT_BUILD__ !== "undefined" ? __PE_WEB_RECEIPT_BUILD__ : null,
       install,
       processSessionId,
+      lane,
     ),
   };
 }
-/**
- * The host's receipt exporter (ADR 0029 rule 3), built by a scoped layer: stamps, the PostHog
- * client, the native-producer subscription and the journal subscription live as long as the scope,
- * and its release unbinds them and drains the pending sends. A test swaps the layer.
- *
- * SPAN SEAM (rule 6): receipts are still recorded by hand-placed `record(...)` calls on the
- * returned exporter. A later phase reads spans instead; the only places that change are the
- * producers listed by `recordHostFact`/`track(record(...))` callers, not this layer.
- */
+/** One exporter, client, and action cursor per desktop host scope. */
 export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporter>()(
   "pe/ReceiptExport",
 ) {
   static layer(stamps: ReceiptExporter["stamps"]) {
     return Layer.effect(
       ReceiptExport,
-      Effect.acquireRelease(
-        Effect.gen(function* () {
-          const journal = yield* ActionJournalService;
-          const config = stamps.host ? analyticsConfig(hostOwnership.lane) : null;
-          const client = config
-            ? new PostHog(reveal(config.apiKey), {
-                host: config.host,
-                disableGeoip: true,
-                flushAt: 1,
-                fetchRetryCount: 0,
-                enableExceptionAutocapture: false,
-                fetch: abortableFetch(),
-              })
-            : undefined;
-          const exporter = createReceiptExport({
-            journal,
-            stamps,
-            client,
-            root: hostState().directory("host", hostOwnership.serviceName),
-          });
-          if (!stamps.host)
-            exporter.track(exporter.record({ kind: "diagnostic", code: "identity.unavailable" }));
-          receiptProducerPort = exporter;
-          return exporter;
-        }),
-        (exporter) =>
-          Effect.promise(async () => {
-            if (receiptProducerPort === exporter) receiptProducerPort = undefined;
-            await exporter.close();
-          }),
-      ),
+      Effect.gen(function* () {
+        const db = yield* AuthorityDb;
+        const journal = yield* ActionJournal;
+        const host = yield* HostConfig;
+        const desktop = yield* DesktopHostConfig;
+        const admitted = {
+          host:
+            stamps.host?.lane === host.lane && host.buildStamp === stamps.host.build
+              ? stamps.host
+              : null,
+          web: stamps.web?.lane === host.lane ? stamps.web : null,
+        };
+        const analytics =
+          admitted.host && desktop.lane === host.lane ? analyticsConfig(host.lane) : null;
+        const after = analytics
+          ? yield* db
+              .read(
+                (tx) =>
+                  tx
+                    .select({ seq: max(hostFact.seq) })
+                    .from(hostFact)
+                    .get()?.seq ?? 0,
+              )
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Receipt action cursor unavailable", error).pipe(
+                    Effect.as(null),
+                  ),
+                ),
+              )
+          : null;
+        // Existing Promise-shaped HTTP and startup callers enter through this layer-owned fiber set.
+        const run = yield* FiberSet.makeRuntimePromise();
+        const exporter = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            createReceiptExport(
+              db,
+              journal,
+              admitted,
+              analytics
+                ? new PostHog(reveal(analytics.apiKey), {
+                    host: analytics.host,
+                    disableGeoip: true,
+                    flushAt: 1,
+                    requestTimeout: DEADLINE_MS,
+                    fetchRetryCount: 0,
+                    enableExceptionAutocapture: false,
+                  })
+                : undefined,
+              run,
+            ),
+          ),
+          (exporter) => Effect.promise(() => exporter.close()),
+        );
+        if (after !== null) yield* Effect.forkScoped(exporter.observeActions(after));
+        yield* exporter.replayAgentFeedback.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Agent feedback replay unavailable", cause),
+          ),
+        );
+        if (!admitted.host) {
+          yield* exporter
+            .recordEffect({ kind: "diagnostic", code: "identity.unavailable" })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Receipt telemetry unavailable", cause),
+              ),
+            );
+        }
+        return exporter;
+      }),
     );
   }
-}
-
-/**
- * The exporter for producers that are not on a fiber yet (the call route's host facts, the
- * identity middleware's refusal counts, the process crash handler). Set by {@link ReceiptExport}'s
- * layer and cleared by its release, so its lifetime is the scope's; phase 5 deletes it when those
- * producers `yield* ReceiptExport`.
- */
-let receiptProducerPort: ReceiptExporter | undefined;
-export const currentReceiptExport = () => receiptProducerPort;
-
-export function recordHostFact(body: ReceiptFact, join?: ReceiptJoin) {
-  const exporter = receiptProducerPort;
-  if (!exporter) {
-    console.warn("Host receipt producer is not initialized");
-    return;
-  }
-  exporter.track(exporter.record(body, join));
 }
 
 type NativeReceiptProducer = {
   readonly fact: ReceiptProducer;
   readonly connection: Readonly<{
-    sessionId: string;
     processId: number;
-    processStartUtcUnixMs: number | null;
-    lane: Lane | null;
+    processStartUtcUnixMs: number;
+    lane: Lane;
     buildStamp: string | null;
   }>;
 };
 
 /** The connection admits the native incarnation and payload; raw process/session identity stays local. */
-export async function acceptNativeProducer(
+export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProducer")(function* (
   exporter: ReceiptExporter,
   producer: NativeReceiptProducer,
 ) {
   const { fact, connection: c } = producer;
-  const join = await exporter.journal.requestJoin(fact.join.requestId);
-  const processSessionId = await exporter.journal.opaqueId(
+  const join = yield* exporter.requestJoin(fact.join.requestId);
+  const processSessionId = yield* exporter.opaqueId(
     "process",
     `${c.processId}:${c.processStartUtcUnixMs}`,
   );
@@ -906,12 +1148,9 @@ export async function acceptNativeProducer(
     component: "revit",
     lane: c.lane,
   });
-  const stamp =
-    candidate.success && c.processStartUtcUnixMs !== null && c.buildStamp === candidate.data.build
-      ? candidate.data
-      : null;
-  await exporter.record(fact.body, join, stamp, { id: fact.id, at: fact.at });
-}
+  const stamp = candidate.success && c.buildStamp === candidate.data.build ? candidate.data : null;
+  yield* exporter.recordEffect(fact.body, join, stamp, { id: fact.id, at: fact.at });
+});
 type UsageCounters = Extract<ReceiptFact, { kind: "usage" }>["counters"];
 /** Measured update phases the field cares about, by the SDK's phase name. */
 const updatePhaseCounters = {
@@ -970,14 +1209,7 @@ export function recordUpdateFact(
   exporter.track(
     (async () => {
       const requestId =
-        fact.kind === "settled"
-          ? fact.requestId
-          : await exporter.journal.opaqueId("request", `update-available:${fact.version}`);
-      // A successor rereads the same update id. The first committed emitter/time owns the fact.
-      const existing = (await exporter.journal.read({ kinds: ["usage"], requestId })).find(
-        (r) => r.body.kind === "usage" && r.body.event === "update_outcome",
-      );
-      if (existing) return;
+        fact.kind === "settled" ? fact.requestId : await exporter.updateAvailableId(fact.version);
       const body: ReceiptFact = {
         kind: "usage",
         event: "update_outcome",
@@ -1009,7 +1241,7 @@ export function recordUpdateFact(
       };
       await exporter.record(body, { requestId }, exporter.stamps.host, {
         id: requestId,
-        at: new Date().toISOString(),
+        keepFirstUpdate: true,
       });
     })(),
   );

@@ -1,29 +1,23 @@
 // Product adapter over the SDK-owned pe-revit-cli.ts (vendored verbatim — do not fork it again).
-// This is the only place that binds product identity and host ownership to the generic launch chain.
+// Delegates directly to `local/sdk-cli-step.ts` with explicit `DesktopHostConfigValue` (zero globals).
 
-import { productIdentity } from "@pe/host-contracts/contracts";
-import { hostOwnership, hostRevitState, type HostOwnership } from "./host-ownership.ts";
-import { peRevitLaunch, type PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
+import type { PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { peRevitLaunchForConfig } from "./local/sdk-cli-step.ts";
 
-export {
-  validatePeRevitEnvelope,
-  parsePeRevitEnvelope,
-} from "@pe/host-contracts/node/pe-revit-cli";
+export { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 export type { PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
 
 export function peRevitLauncher(
-  ownership: Pick<HostOwnership, "lane" | "sourceRoot"> = hostOwnership,
+  config: Pick<DesktopHostConfigValue, "lane" | "sourceRoot"> & {
+    readonly revitState?: DesktopHostConfigValue["revitState"];
+  } = resolveDesktopHostConfig(),
 ): PeRevitLaunch & { env?: NodeJS.ProcessEnv } {
-  const launch = peRevitLaunch({
-    lane: ownership.lane,
-    // The dotnet tool manifest + product.payloads.json live at the checkout root.
-    devWorkingDirectory: ownership.sourceRoot,
-    vendorName: productIdentity.vendorName,
-    productName: productIdentity.productName,
+  return peRevitLaunchForConfig({
+    lane: config.lane,
+    sourceRoot: config.sourceRoot,
+    revitState: config.revitState ?? { kind: "machine" },
   });
-  return hostRevitState.kind === "isolated"
-    ? { ...launch, env: { ...process.env, ...hostRevitState.sdkEnv } }
-    : launch;
 }
 
 /** An apphost that cannot start (no .NET runtime) explains itself on stderr only; keep the tail with the error. */

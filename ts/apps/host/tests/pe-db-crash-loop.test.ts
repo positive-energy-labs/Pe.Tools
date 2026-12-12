@@ -39,7 +39,7 @@ test("pe-db-crash-loop check decodes host_fact max(seq) as a JS number on a popu
   const source = readFileSync(script, "utf8");
   const cliStart = source.indexOf("\nconst [arg, rootArg");
   expect(cliStart, "expected CLI entrypoint marker in pe-db-crash-loop.ts").toBeGreaterThan(0);
-  const harness = `${source.slice(0, cliStart)}\nconst { ActionJournal } = await import("../src/action-journal.ts");\nexport const __testCheck = check;\n`;
+  const harness = `${source.slice(0, cliStart)}\nexport const __testCheck = check;\n`;
   const mod = (await createJiti(fileURLToPath(script), { moduleCache: false }).evalModule(harness, {
     filename: fileURLToPath(script),
     async: true,

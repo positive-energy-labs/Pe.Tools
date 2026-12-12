@@ -5,13 +5,12 @@ import { expect, test } from "vite-plus/test";
 const root = resolve(import.meta.dirname, "../../..");
 const allow = new Set([
   "apps/host/src/cloud-version.ts",
-  "apps/host/src/control.ts",
   "apps/host/src/host-lifecycle.ts",
   "apps/host/src/local/credentials.ts",
   "apps/host/src/mcp-route.ts",
+  "apps/host/src/page-identity.ts",
   "apps/host/src/pages-route.ts",
   "apps/host/src/receipt-export.ts",
-  "apps/host/src/request-identity.ts",
   "packages/host-contracts/src/node/shared-keys.ts",
   "packages/host-contracts/src/node/service-credentials.ts",
   "packages/product-catalog/src/node/host-config.ts",

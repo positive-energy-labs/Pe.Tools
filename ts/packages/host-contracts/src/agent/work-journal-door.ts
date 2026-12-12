@@ -98,13 +98,13 @@ export type WorkFeedState =
 
 /** Monotonic within one observation; never compare cursors across observations. */
 const receiptCursorSchema = z.number().int().nonnegative().brand<"ReceiptCursor">();
-export type ReceiptCursor = z.output<typeof receiptCursorSchema>;
+type ReceiptCursor = z.output<typeof receiptCursorSchema>;
 
 /** Receipts are host-authored ActionStatus projections, never derived from a submission result in the
  * browser. The full ActionReceipt (steps, preparation, result) stays with the durable journal and HTTP.
  * One receipt changes state over time (waiting -> running -> terminal). Each change is a new emission
  * with a higher cursor. The consumer keys rows by receipt.id; the higher cursor wins. */
-export type ReceiptFeedState =
+type ReceiptFeedState =
   | { readonly kind: "pending" }
   | { readonly kind: "failed"; readonly failure: WorkFeedFailure }
   | {

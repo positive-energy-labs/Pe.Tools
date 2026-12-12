@@ -47,7 +47,7 @@ export function canonicalJson(value: Schema.Json): string {
 }
 
 /** Only admission mints the frozen nominal type. Inputs cross their operation Schema first. */
-export const prepareRead = Effect.fn("ReadAdmission.prepare")(function* <A>(
+const prepareRead = Effect.fn("ReadAdmission.prepare")(function* <A>(
   descriptor: Omit<ReadDescriptor, "normalizedInput">,
   input: unknown,
   request: Schema.Codec<Schema.Json>,

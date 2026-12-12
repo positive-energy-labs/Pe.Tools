@@ -11,7 +11,8 @@ import {
   type Caller,
   type GuardedAct,
 } from "@pe/host-contracts/agent";
-import { CommandRejected } from "@pe/host-internal/command-executor";
+import type { HeldActionKind } from "@pe/host-core";
+import { CommandRejected } from "@pe/host-internal/product";
 
 /**
  * Whose act this is. Only a human caller is the person; Pea, a Page, an MCP device and a caller
@@ -44,6 +45,38 @@ const hold = (act: GuardedAct, doc: GuardedDocument | undefined, how: string, ca
       origin: holdOrigin(caller),
     }),
   );
+
+/**
+ * Pure `@pe/host-core` `Bound.held` projection for save/synchronize guards (ADR 0038 / ADR 0052).
+ * Returns null when the caller is allowed to proceed, or `{ kind, message }` to refuse at admission.
+ */
+function heldActForSave(
+  caller: Caller,
+  to: "self" | "save-as" | "central",
+  doc: GuardedDocument | undefined,
+): { readonly kind: HeldActionKind; readonly message: string } | null {
+  if (!guards(caller) || to === "save-as" || (doc && !isProject(doc))) return null;
+  return to === "central"
+    ? { kind: "synchronize", message: `${name(doc)}: The person presses Synchronize in Revit.` }
+    : { kind: "discard", message: `${name(doc)}: The person presses Save in Revit.` };
+}
+
+/**
+ * Pure `@pe/host-core` `Bound.held` projection for discard/close/stop/reset guards (ADR 0038 / ADR 0052).
+ */
+function heldActForDiscard(
+  caller: Caller,
+  docs: readonly GuardedDocument[],
+  verb: string,
+): { readonly kind: HeldActionKind; readonly message: string } | null {
+  if (!guards(caller)) return null;
+  const unsaved = docs.find((doc) => isProject(doc) && doc.stamp?.isModified !== false);
+  if (!unsaved) return null;
+  return {
+    kind: "discard",
+    message: `${name(unsaved)}: It has unsaved changes that this ${verb} would discard or save over; the person saves or closes it in Revit, then the ${verb} can run.`,
+  };
+}
 
 /**
  * Pea saving over a project document. `central` is guard 1, `self` is guard 2. A save-as writes a

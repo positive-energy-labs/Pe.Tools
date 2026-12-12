@@ -14,9 +14,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import WebSocket from "ws";
-import { hostOwnership, hostState } from "../src/host-ownership.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { claimsPeHttpPath, claimsPeWsPath, type T3PluginAuthResult } from "../src/plugin.ts";
 import { createMockPluginServer, loadBundledPlugin, pluginBundlePath } from "./plugin-harness.ts";
+
+const hostOwnership = resolveDesktopHostConfig();
+const hostState = () => hostOwnership.stateTree();
 
 const execFileAsync = promisify(execFile);
 const pluginHostFixturePath = fileURLToPath(new URL("./fixtures/plugin-host.ts", import.meta.url));
@@ -960,17 +963,12 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     });
     expect((await post(inSession, list(3))).status).toBe(200);
     // What Pea files is stamped with T3's thread and the turn live when it arrived (R2 now),
-    // and the per-hop `x-pe-context` minted for nested calls is retired once the MCP hop finishes.
-    let capturedHopContext: string | undefined;
-    const captureNestedHop = (req: {
-      url?: string;
-      headers: Record<string, string | string[] | undefined>;
-    }) => {
-      if (req.url === "/pe/agent-feedback" && typeof req.headers["x-pe-context"] === "string") {
-        capturedHopContext = req.headers["x-pe-context"];
-      }
+    // and MCP tool execution dispatches IN-PROCESS (`InProcDoor`, P-009) with zero loopback HTTP hops.
+    let loopbackFeedbackHits = 0;
+    const observeLoopbackHop = (req: { url?: string }) => {
+      if (req.url === "/pe/agent-feedback") loopbackFeedbackHits += 1;
     };
-    harness.server.on("request", captureNestedHop);
+    harness.server.on("request", observeLoopbackHop);
     const filed = await post(
       inSession,
       JSON.stringify({
@@ -983,22 +981,22 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
         },
       }),
     );
-    harness.server.off("request", captureNestedHop);
+    harness.server.off("request", observeLoopbackHop);
     const filedText = ((await filed.json()) as { result: { content: Array<{ text: string }> } })
       .result.content[0]!.text;
     const feedbackId = (JSON.parse(filedText) as { feedbackId: string }).feedbackId;
-    expect(capturedHopContext).toBeTruthy();
-    const replayedHop = await fetch(`${base}/pe/agent-feedback`, {
+    expect(loopbackFeedbackHits).toBe(0);
+    const unknownCtx = await fetch(`${base}/pe/agent-feedback`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-pe-context": capturedHopContext!,
+        "x-pe-context": "forged-or-retired-context-token",
       },
       body: JSON.stringify({ surface: "replay-probe", expected: "refused", observed: "replayed" }),
     });
-    expect(replayedHop.status).toBe(403);
-    expect(replayedHop.headers.get("x-pe-refusal")).toBe("context.unknown");
-    await replayedHop.body?.cancel();
+    expect(unknownCtx.status).toBe(403);
+    expect(unknownCtx.headers.get("x-pe-refusal")).toBe("context.unknown");
+    await unknownCtx.body?.cancel();
     const db = new DatabaseSync(
       join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"),
       { readOnly: true },

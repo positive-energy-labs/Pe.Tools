@@ -1,25 +1,27 @@
+export { desktopAuthorityDbLayer } from "./authority-db.ts";
+export { desktopBlobStoreLayer } from "./blob-store.ts";
+export { desktopCacheDbLayer } from "./cache-db.ts";
+export { desktopContentStoreLayer } from "./content-store.ts";
 export {
-  desktopAuthorityDbLayer,
-  makeDesktopAuthorityDb,
-  type DesktopAuthorityDbOptions,
-} from "./authority-db.ts";
-export { desktopBlobStoreLayer, makeDesktopBlobStore } from "./blob-store.ts";
-export { desktopCacheDbLayer, makeDesktopCacheDb } from "./cache-db.ts";
-export { desktopContentStoreLayer, type DesktopContentStoreOptions } from "./content-store.ts";
-export {
-  desktopContributionsLayer,
-  desktopPagePreviewCapturerLayer,
-  desktopRhvacRunnerLayer,
+  classifyRevitCliOpState,
+  classifyRevitCliReply,
   makeLocalMcpTools,
   makeRevitLaunchStep,
-  type LocalMcpToolsOptions,
 } from "./contributions.ts";
-export { desktopCredentialsLayer, type DesktopCredentialsOptions } from "./credentials.ts";
+export { desktopCredentialsLayer } from "./credentials.ts";
+export { type T3McpSession, type T3RunLifecycleEvent } from "./plugin-types.ts";
+export { desktopPrincipalVerifierLayer } from "./principal-verifier.ts";
+export { SdkBridgeDiscovery, type SdkBridgeSession } from "./revit-discovery.ts";
+export { desktopRevitTransportLayer } from "./revit-transport.ts";
 export {
-  desktopPrincipalVerifierLayer,
-  type DesktopPrincipalVerifierOptions,
-} from "./principal-verifier.ts";
-export {
-  desktopRevitTransportLayer,
-  type DesktopRevitTransportOptions,
-} from "./revit-transport.ts";
+  cancelSdkStep,
+  classifySdkEnvelope,
+  classifySdkOpState,
+  peRevitLaunchForConfig,
+  runPeRevitCliWithConfig,
+  SDK_REQUEST_ID,
+  sdkEnvelope,
+  type SdkCliLaunchConfig,
+  type SdkOpRead,
+  type SdkStepInput,
+} from "./sdk-cli-step.ts";

@@ -13,7 +13,7 @@ import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Clock, Context, Effect, Layer, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/host-contracts/agent";
 import {
@@ -37,7 +37,7 @@ const receiptsKind = stateLog({
   place: () => "Capture receipts",
   segments: () => ["receipts.jsonl"],
 });
-import { hostState } from "./host-ownership.ts";
+import { DesktopHostConfig, resolveDesktopHostConfig } from "./desktop-config.ts";
 import { sha256Hex, writeArtifact } from "./page-artifacts.ts";
 
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
@@ -168,16 +168,19 @@ export class PictureCaptures {
 export class PictureCaptureStore extends Context.Service<PictureCaptureStore, PictureCaptures>()(
   "pe/PictureCaptures",
 ) {
-  static readonly layer = (
-    root: StateDirectory = hostState().directory("captures"),
-    maxBytes = PICTURE_STORE_MAX_BYTES,
-  ) =>
+  static readonly layer = (root?: StateDirectory, maxBytes = PICTURE_STORE_MAX_BYTES) =>
     Layer.effect(
       PictureCaptureStore,
-      Effect.map(
-        Effect.service(Clock.Clock),
-        (clock) => new PictureCaptures(root, maxBytes, () => clock.currentTimeMillisUnsafe()),
-      ),
+      Effect.gen(function* () {
+        const clock = yield* Effect.service(Clock.Clock);
+        const dir =
+          root ??
+          Option.match(yield* Effect.serviceOption(DesktopHostConfig), {
+            onSome: (config) => config.stateTree().directory("captures"),
+            onNone: () => resolveDesktopHostConfig().stateTree().directory("captures"),
+          });
+        return new PictureCaptures(dir, maxBytes, () => clock.currentTimeMillisUnsafe());
+      }),
     );
 }
 

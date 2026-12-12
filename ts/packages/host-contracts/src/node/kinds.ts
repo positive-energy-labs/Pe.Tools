@@ -36,7 +36,6 @@ export {
   writeDerivedIn,
   rest,
   rested,
-  type StagedHomeWrite,
 } from "./store.ts";
 export { writeGenerated } from "./store.ts";
 

@@ -12,7 +12,6 @@ import { sql } from "drizzle-orm";
 import { rm } from "node:fs/promises";
 import { copyFileSync, rmSync } from "node:fs";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { ActionJournal } from "../src/action-journal.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import {
   canonicalRouteInput,
@@ -54,7 +53,7 @@ function seedAttemptState(step: ActionStep): OpAttemptState {
 }
 
 /** The state directory whose `pe.db` holds a test's action journal (`path` names a file in it). */
-export const journalFixture = (path: string) => stateFixture(dirname(path));
+const journalFixture = (path: string) => stateFixture(dirname(path));
 const updateFixture = (path: string) =>
   updateAdmissionKind.in(stateFixture(dirname(path)), basename(path));
 export const ledgerFixture = (path: string) =>
@@ -64,9 +63,6 @@ export const workStoreFixture = (directory: string) =>
   peDbRouteDocumentStore(() => sharedPeDb(join(directory, "pe.db")));
 /** The `pe.db` a test state directory holds (the same handle the journal and Work store use). */
 const peDbFixture = (directory: string) => sharedPeDb(join(directory, "pe.db"));
-/** A read-side journal over a test directory's `pe.db`, as a restarted host would load it. */
-const journalReader = (directory: string) =>
-  new ActionJournal(() => peDbFixture(directory), stateFixture(directory), Date.now);
 /** The publication order a test directory's `pe.db` holds. */
 const hostFactsFixture = (directory: string) =>
   new HostFacts(() => peDbFixture(directory), Date.now);

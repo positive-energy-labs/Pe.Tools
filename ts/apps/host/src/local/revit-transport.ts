@@ -6,12 +6,23 @@ import {
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
-import { type Duration, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import { type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
 import { Sse } from "effect/encoding";
-import { hostOwnership } from "../host-ownership.ts";
-import { SdkBridgeDiscovery, type SdkBridgeSession } from "../sdk-bridge-discovery.ts";
+import { DesktopHostConfig } from "../desktop-config.ts";
+import {
+  EMPTY_SDK_DISCOVERY,
+  makeSdkBridgeDiscovery,
+  SdkBridgeDiscovery,
+  type RevitDiscoveryConfig,
+  type SdkBridgeDiscoveryResult,
+  type SdkBridgeSession,
+} from "./revit-discovery.ts";
 
 export interface DesktopRevitTransportOptions {
+  /** Desktop host configuration used for session selector metadata and default SDK discovery. */
+  readonly config?: RevitDiscoveryConfig;
+  /** Explicit discovery effect override (takes precedence over `SdkBridgeDiscovery` and default discovery). */
+  readonly discover?: Effect.Effect<SdkBridgeDiscoveryResult, unknown>;
   /** Override discovery polling interval (default 5 seconds). */
   readonly pollInterval?: Duration.Input;
   /** Override HTTP exchange timeout (default 7 seconds). */
@@ -34,7 +45,10 @@ function classifySent(error: unknown): "not-sent" | "uncertain" {
   return "uncertain";
 }
 
-function toSessionRef(endpoint: SdkBridgeSession): RevitSessionRef {
+function toSessionRef(
+  endpoint: SdkBridgeSession,
+  config: RevitDiscoveryConfig | undefined,
+): RevitSessionRef {
   return {
     sessionId: endpoint.sessionId,
     process: {
@@ -46,10 +60,10 @@ function toSessionRef(endpoint: SdkBridgeSession): RevitSessionRef {
     sdkSessionId: endpoint.sdkSessionId,
     buildStamp: endpoint.buildStamp ?? null,
     selector: {
-      lane: hostOwnership.lane,
-      serviceName: hostOwnership.serviceName,
-      sourceRoot: hostOwnership.sourceRoot,
-      installedRoot: hostOwnership.installedRoot,
+      lane: config?.lane ?? null,
+      serviceName: config?.serviceName ?? null,
+      sourceRoot: config?.sourceRoot ?? null,
+      installedRoot: config?.installedRoot ?? null,
     },
   };
 }
@@ -65,11 +79,17 @@ export function desktopRevitTransportLayer(
   return Layer.effect(
     RevitTransport,
     Effect.gen(function* () {
-      const discover = yield* SdkBridgeDiscovery;
+      const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
+      const config = options.config ?? contextConfig;
       const pollInterval = options.pollInterval ?? "5 seconds";
       const exchangeTimeout = options.exchangeTimeout ?? "7 seconds";
       const eventsSilenceTimeout = options.eventsSilenceTimeout ?? "25 seconds";
       const fetchImpl = options.fetchImpl ?? fetch;
+      const overrideDiscovery = yield* SdkBridgeDiscovery;
+      const discover =
+        options.discover ??
+        overrideDiscovery ??
+        (config ? makeSdkBridgeDiscovery(config, fetchImpl) : EMPTY_SDK_DISCOVERY);
 
       // Private per-instance endpoint registry (port + token never leave this closure).
       const endpoints = new Map<string, SdkBridgeSession>();
@@ -93,7 +113,7 @@ export function desktopRevitTransportLayer(
 
         const nextRoster: RevitRoster = {
           sessions: [...endpoints.values()]
-            .map(toSessionRef)
+            .map((ep) => toSessionRef(ep, config))
             .sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
           complete: complete && unreadable.size === 0,
         };

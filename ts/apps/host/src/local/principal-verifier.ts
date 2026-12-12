@@ -6,8 +6,12 @@ import {
   type Verified,
 } from "@pe/host-core";
 import { Effect, Layer, PubSub, Stream } from "effect";
-import type { T3McpSession, T3RunLifecycleEvent } from "../control.ts";
-import { isDirectLoopback, type T3PluginAuthResult } from "../request-identity.ts";
+import {
+  isDirectLoopback,
+  type T3McpSession,
+  type T3PluginAuthResult,
+  type T3RunLifecycleEvent,
+} from "./plugin-types.ts";
 
 export interface DesktopPrincipalVerifierOptions {
   /** Bound loopback port of this host; required for direct-loopback T3 bearer admission. */

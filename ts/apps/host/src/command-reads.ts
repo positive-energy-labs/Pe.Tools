@@ -1,30 +1,62 @@
-import { get } from "./action-blobs.ts";
-import { SdkSession } from "./sdk-session.ts";
 import { Effect } from "effect";
-import type { CommandResources } from "./command-executor.ts";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { runPods, type FamilyActionDependencies } from "./family-actions.ts";
-import { assertFresh, assertSealed } from "./document-marks.ts";
-import { readOriginalProcess } from "./native-receipts.ts";
-import { readMember, readMemberPod } from "./settings.ts";
-import { captureDirectory, listPackages } from "./packages.ts";
-import { documentCensus } from "./sdk-document-identity.ts";
-import { readMachineSession, withinLifecycleCensus } from "./machine.ts";
-import { onePackage, type AdmittedPackage } from "./packages.ts";
-import { join } from "node:path";
-import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { sameOpenFence, type ActionReceipt } from "@pe/host-contracts/agent";
-import { refused } from "@pe/host-internal/command-executor";
-import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
-import type { HostNativeRead } from "@pe/host-internal/native-read";
-import type { RequestIdentityData, NativeAnswer } from "@pe/host-internal/request-contracts";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  sameOpenFence,
+  type ActionAdmission,
+  type ActionNeed,
+  type ActionReceipt,
+  type Consumed,
+  type Effect as RouteEffect,
+  type ExecutionTarget,
+  type FileAddress,
+} from "@pe/host-contracts/agent";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
+import type { HostNativeRead } from "@pe/host-internal/native-read";
+import {
+  refused,
+  type CommandFleet,
+  type CommandRegistry,
+  type CommandWorkReads,
+} from "@pe/host-internal/product";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { type NativeReads } from "./native-reads.ts";
+import type { NativeAnswer, RequestIdentityData } from "@pe/host-internal/request-contracts";
+import { RequestIdentity } from "@pe/host-internal/request-identity";
+import type { RouteWorkspace } from "@pe/runtime";
+import { get } from "./action-blobs.ts";
+import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
+import { assertFresh, assertSealed } from "./document-marks.ts";
+import { runPods, type FamilyActionDependencies } from "./family-actions.ts";
+import { fleetResolveSession } from "./fleet-helpers.ts";
 import { isDoorFailure } from "./http-problems.ts";
-import { createReadOwnership, type ReadOwner } from "./reads/read-ownership.ts";
+import { readMachineSession, withinLifecycleCensus } from "./machine.ts";
+import { DesktopHostConfig, resolveDesktopHostConfig } from "./desktop-config.ts";
+import { readOriginalProcess } from "./native-receipts.ts";
+import { type NativeReads } from "./native-reads.ts";
+import { captureDirectory, listPackages, onePackage, type AdmittedPackage } from "./packages.ts";
+import { createReadOwnership, type ReadOwner, type ReadOwnership } from "./reads/read-ownership.ts";
+import { documentCensus } from "./sdk-document-identity.ts";
+import { readMember, readMemberPod } from "./settings.ts";
+
+/** Resource I/O only. Control hooks belong to the stable registry entries. */
+export interface CommandResources {
+  readonly readOwnership?: ReadOwnership;
+  work?: RouteWorkspace;
+  workReads?: (admission: ActionAdmission) => CommandWorkReads;
+  probe(
+    dependency: Exclude<Consumed, { kind: "work" }>,
+    moment?: string,
+    pass?: object,
+  ): Promise<unknown>;
+  target?(target: ExecutionTarget, needs: ActionNeed): Promise<string | null | void>;
+  effectPath?(effect: Extract<RouteEffect, { kind: "member" }>): Promise<string | undefined>;
+  admitFile?: (file: FileAddress) => Promise<string | null>;
+}
+
+interface CommandEnvironment extends CommandResources {
+  resolve: CommandRegistry;
+}
 
 export type NativeReadTerminals =
   | Pick<NativeReads["Service"], "state" | "settle">
@@ -41,7 +73,6 @@ export function commandReadOwnership(
   const lifetime = createReadOwnership({
     native: async (identity, key, input, signal) => {
       if (!native) throw Error("Native read service is unavailable");
-      // Cancellation detaches this read lease, never native cleanup.
       // effect-edge: island, phase 5
       const result = await Effect.runPromise(
         native
@@ -52,7 +83,6 @@ export function commandReadOwnership(
       if (result._tag === "Failure") throw result.failure;
       return result.success as NativeAnswer<OpResponseOf<typeof key>>;
     },
-    // No NativeReads exists on a recording lane: it dispatched no native work to clean up.
     state: (identity) =>
       live?.state(identity) ?? { kind: "settled", requiredDescendants: [], evidence: [] },
     settle: async (identity) =>
@@ -76,7 +106,6 @@ export function commandReadOwnership(
         const identity = yield* RequestIdentity;
         const owner = owners.get(identity);
         if (!owner) return yield* native.read(request);
-        // ReadOwner's port admits again under the captured scope, never the supplied target.
         const readOwned = owner.native as (
           key: string,
           input: unknown,
@@ -96,9 +125,9 @@ export function commandReadOwnership(
 /** One gate pass's Pod reads, by Pod id; a pass is garbage once its gate returns. */
 const podReads = new WeakMap<object, Map<string, Promise<AdmittedPackage>>>();
 
-/** Current resource facts only. ActionJournal owns comparisons and every async fence. */
+/** Current resource facts only. `@pe/host-core` `ActionJournal` owns comparisons and every async fence. */
 export function commandResources(
-  bridge: RevitBridge["Service"],
+  fleet: Pick<CommandFleet, "roster">,
   deps: FamilyActionDependencies,
   readReceipt: (id: string) => Promise<ActionReceipt | undefined>,
 ): CommandResources {
@@ -112,40 +141,26 @@ export function commandResources(
       if (!listing.packages.some((pod) => pod.id === effect.pod)) return undefined;
       return join(onePackage(listing, effect.pod).directory, effect.path);
     },
-    async target(target, needs) {
+    async target(target, _needs) {
       if (target.kind !== "document" && target.kind !== "session") return;
       if (target.kind === "session") {
-        await runPods(deps, SdkSession.resolve(bridge, { session: target.session }));
+        // effect-edge: island, phase 5
+        await Effect.runPromise(fleetResolveSession(fleet, { session: target.session }));
         return;
       }
-      // Only first admission probes this snapshot. An exact act needs its row to be present.
-      // A key-only address still needs one row to resolve.
-      const rosters = await runPods(
-        deps,
-        Effect.map(bridge.list, (sockets) =>
-          sockets
-            .filter(
-              (socket) =>
-                socket.connected &&
-                (target.session === undefined || socket.sessionId === target.session),
-            )
-            .map((socket) =>
-              (socket.state?.openDocuments ?? []).filter((doc) => doc.key === target.key),
-            ),
-        ),
+      // effect-edge: island, phase 5
+      const roster = await Effect.runPromise(fleet.roster);
+      const documents = roster.documents.filter(
+        (doc) =>
+          doc.act.key === target.key &&
+          (target.session === undefined || doc.sessionId === target.session),
       );
-      const documents = rosters.flat();
       const [document] = documents;
       if (documents.length > 1) throw refused("The document key is ambiguous", "ambiguous");
       if (!document) throw refused("The document key is closed", "document-closed");
-      if ("fence" in target && (!document.fence || !sameOpenFence(document.fence, target.fence)))
+      if ("fence" in target && !sameOpenFence(document.act.fence, target.fence))
         throw refused("The document execution fence is stale", "stale-fence");
-      if (
-        (needs === "project-document" && document.isFamilyDocument) ||
-        (needs === "family-document" && !document.isFamilyDocument)
-      )
-        throw Error("Target document lifetime or kind differs from the command contract");
-      return document.key ?? null;
+      return document.act.key;
     },
     async probe(dependency, moment, pass) {
       switch (dependency.kind) {
@@ -158,8 +173,6 @@ export function commandResources(
             .update(await get(dependency.probe.blob))
             .digest("hex");
         case "file":
-          // Bytes retained at admission are the input (cdb265c9): the path is not read again, so an
-          // edit to it after admission changes nothing. A file with no retained bytes is still re-read.
           if (dependency.blob)
             return createHash("sha256")
               .update(await get(dependency.blob))
@@ -176,10 +189,6 @@ export function commandResources(
         case "sdk-idle":
           return readBootstrapIdle();
         case "member": {
-          // One gate pass captures a Pod once, scoped to its members plus every manifest identity (D22). A gate runs at
-          // every async boundary, and a member read was a discovery of every Pod in the home: per
-          // member, 34 scripts in a 35-Pod home cost 115 s a gate, and per pass still 3.4 s. Each
-          // pass still reads the disk afresh, and a probe outside a pass shares nothing.
           const ctx = { podsRoot: deps.podsRoot };
           let pods = pass && podReads.get(pass);
           if (pass && !pods) podReads.set(pass, (pods = new Map()));
@@ -204,18 +213,17 @@ export function commandResources(
           else assertFresh(deps.marks!, dependency.probe.key, dependency.probe.takenAt);
           return true;
         case "incarnation": {
-          // One gate runs at every async boundary of an action (about nine for a script), and the SDK
-          // reading spawns `pe-revit session list --pid`. The SDK proves it at the first gate and at the last
-          // one before dispatch. Between them a connected bridge attachment with the same pid and
-          // start time proves the process incarnation for a document target.
-          // A missing moment is the strongest reading.
           const sdkProof = moment === undefined || moment === "admit" || moment === "dispatch";
           const target = dependency.probe.target;
+          const config = deps.config ?? resolveDesktopHostConfig();
           const readProcess = (signal?: AbortSignal) =>
-            readOriginalProcess(
-              dependency.probe.process.pid,
-              dependency.probe.process.processStartUtc,
-              signal,
+            // effect-edge: island, phase 5
+            Effect.runPromise(
+              readOriginalProcess(
+                dependency.probe.process.pid,
+                dependency.probe.process.processStartUtc,
+              ).pipe(Effect.provideService(DesktopHostConfig, config)),
+              signal ? { signal } : undefined,
             );
           const actual = sdkProof
             ? await (target.kind === "sdk-session"
@@ -223,26 +231,26 @@ export function commandResources(
                 : readProcess())
             : dependency.probe.process;
           if (target.kind === "document") {
-            const sockets = await runPods(deps, bridge.list);
+            // effect-edge: island, phase 5
+            const roster = await Effect.runPromise(fleet.roster);
             if (
-              !sockets.some(
-                (socket) =>
-                  socket.connected &&
-                  socket.processId === actual.pid &&
-                  socket.processStartUtcUnixMs === Date.parse(actual.processStartUtc),
+              !roster.sessions.some(
+                (session) =>
+                  session.process.id === actual.pid &&
+                  session.process.startUtcUnixMs === Date.parse(actual.processStartUtc),
               )
             )
               throw Error(
                 "Original process incarnation or document lifetime is no longer available",
               );
           } else if (target.kind === "session") {
-            const session = await runPods(
-              deps,
-              SdkSession.resolve(bridge, { session: target.session }),
+            // effect-edge: island, phase 5
+            const resolved = await Effect.runPromise(
+              fleetResolveSession(fleet, { session: target.session }),
             );
             if (
-              session.processId !== actual.pid ||
-              session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc)
+              resolved.processId !== actual.pid ||
+              resolved.processStartUtcUnixMs !== Date.parse(actual.processStartUtc)
             )
               throw Error(
                 "Original process incarnation or document lifetime is no longer available",
@@ -256,12 +264,17 @@ export function commandResources(
             if (!session.documents) throw Error("SDK document census unavailable");
             return documentCensus(session.attachment?.documents ?? session.documents);
           }
-          const session = await runPods(
-            deps,
-            SdkSession.resolve(bridge, { session: dependency.probe.session }),
+          // effect-edge: island, phase 5
+          const resolved = await Effect.runPromise(
+            fleetResolveSession(fleet, { session: dependency.probe.session }),
           );
-          if (!session.state) throw Error("Document census unavailable");
-          return documentCensus(session.state.openDocuments);
+          return documentCensus(
+            resolved.documents.map((doc) => ({
+              openId: doc.act.fence.openId,
+              key: doc.act.key,
+              title: doc.title,
+            })),
+          );
         }
         case "directory":
           return directorySnapshot(await captureDirectory(dependency.probe.path));

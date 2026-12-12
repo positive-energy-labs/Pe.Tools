@@ -1,12 +1,25 @@
 import { and, desc, eq } from "drizzle-orm";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Stream, type Scope } from "effect";
 import type { z } from "zod";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
-import { staleBy, type RevitBridge } from "./bridge.ts";
 import { sha256Hex, type CasStore } from "./cas/index.ts";
 import { blob, reading } from "./sqlite/cache-db.schema.ts";
 import type { OpenedSqliteDatabase } from "./sqlite/open.ts";
+
+/** Structural subset of `@pe/host-core` `FleetEvent` used to invalidate tracked captures. */
+export type CaptureInvalidationEvent =
+  | {
+      readonly type: "roster";
+      readonly roster: {
+        readonly documents: ReadonlyArray<{ readonly act: { readonly key: DocumentKey } }>;
+      };
+    }
+  | {
+      readonly type: "document-changed";
+      readonly document: { readonly act: { readonly key: DocumentKey } };
+    }
+  | { readonly type: "session-ended"; readonly sessionId: string };
 
 type Kept = { readonly id: string };
 
@@ -289,13 +302,33 @@ export class CaptureKinds {
   clear() {
     for (const live of this.kinds.values()) live.clear();
   }
-  follow(bridge: Pick<RevitBridge["Service"], "subscribe">) {
-    return bridge.subscribe((event) => {
-      const stale = staleBy(event);
-      for (const live of this.kinds.values())
-        for (const { target } of live.states.values())
-          if (stale({ key: target })) live.invalidate(target);
-    });
+  invalidate(target?: DocumentKey) {
+    for (const live of this.kinds.values()) {
+      for (const { target: tracked } of live.states.values()) {
+        if (target === undefined || tracked === target) live.invalidate(tracked);
+      }
+    }
+  }
+  applyEvent(event: CaptureInvalidationEvent) {
+    if (event.type === "document-changed") {
+      this.invalidate(event.document.act.key);
+      return;
+    }
+    if (event.type === "session-ended") {
+      this.invalidate();
+      return;
+    }
+    const openKeys = new Set(event.roster.documents.map((doc) => doc.act.key));
+    for (const live of this.kinds.values()) {
+      for (const { target } of live.states.values()) {
+        if (!openKeys.has(target)) live.invalidate(target);
+      }
+    }
+  }
+  follow(events: Stream.Stream<CaptureInvalidationEvent>): Effect.Effect<void, never, Scope.Scope> {
+    return Effect.forkScoped(
+      Stream.runForEach(events, (event) => Effect.sync(() => this.applyEvent(event))),
+    ).pipe(Effect.asVoid);
   }
 }
 

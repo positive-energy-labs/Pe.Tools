@@ -2,7 +2,7 @@
 import { type Brand, Context, type Effect, type Option, Schema, type Stream } from "effect";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core";
-import type { Caller } from "@pe/host-contracts/agent";
+import type { Caller, NativeReceipt, Observed, Touched } from "@pe/host-contracts/agent";
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 export type { HostLane };
@@ -275,17 +275,25 @@ export class RequestIdentity extends Context.Service<RequestIdentity, RequestIde
 ) {}
 /** Branded write-capable identity. Minted only by `writer(id)` in `src/identity.ts` after checking `readOnly` and `RunRegistry`. */
 export type Writer = RequestIdentityValue & Brand.Brand<"Writer">;
+/** Optional native model-change evidence carried from a bridge/SDK wire reply onto the journal receipt step. */
+export interface NativeStepEvidence {
+  readonly transport?: "bridge" | "sdk";
+  readonly touched?: Touched;
+  readonly nativeEvidence?: Observed;
+  readonly opReceipt?: NativeReceipt;
+  readonly bridgeReply?: "touched" | "missing-touched" | "invalid-touched";
+}
 /** The seam-2 outcome, defined once and shared with `RevitFleet.dispatch`. */
 export type AttemptOutcome =
-  | { readonly kind: "succeeded"; readonly result: unknown }
-  | {
+  | ({ readonly kind: "succeeded"; readonly result: unknown } & NativeStepEvidence)
+  | ({
       readonly kind: "failed";
       readonly status: number;
       readonly message: string;
       readonly payload?: unknown;
-    }
+    } & NativeStepEvidence)
   | { readonly kind: "refused"; readonly message: string } // provably not dispatched
-  | { readonly kind: "cancelled"; readonly notDispatched?: true }
+  | ({ readonly kind: "cancelled"; readonly notDispatched?: true } & NativeStepEvidence)
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 interface StandardSchema {
   readonly "~standard": {

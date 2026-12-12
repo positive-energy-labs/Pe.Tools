@@ -244,10 +244,13 @@ export const READING_MAX_KEYS = 32;
 export const READING_MAX_REQUEST_BYTES = 16 * 1024;
 export const READING_MAX_FRAME_BYTES = 2 * 1024 * 1024;
 
-export const readingKey = (request: ReadingRequest): string =>
-  request.kind === "work"
-    ? canonicalRouteInput(["work", workKey(request)])
-    : canonicalRouteInput(request);
+export const readingKey = (request: ReadingRequest): string => {
+  if (request.kind === "work") {
+    const { kind: _kind, admission: _admission, ...scope } = request;
+    return canonicalRouteInput(["work", workKey(scope)]);
+  }
+  return canonicalRouteInput(request);
+};
 
 /* ── Frames: how a Reading moves on the one stream ────────────────────────────────────────── */
 

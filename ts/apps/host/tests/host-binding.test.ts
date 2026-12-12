@@ -21,8 +21,7 @@ import { discoverService, readServiceFile } from "@pe/host-contracts/node/servic
 import { createServiceFile, writeServiceFile } from "@pe/revit-client/pe-service";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { hostServiceName } from "@pe/host-contracts/node/service-identity";
-import { installedPort, prepareHostBinding } from "../src/host-lifecycle.ts";
-import type { HostOwnership } from "../src/host-ownership.ts";
+import { installedPort, prepareHostBinding, type HostOwnership } from "../src/host-lifecycle.ts";
 
 // 2026-11-03: a test Revit's orphaned dev host held 127.0.0.1:5180 and the user's installed v0.7.30
 // host refused to start. A dev host must never take the installed port or name, and a foreign holder

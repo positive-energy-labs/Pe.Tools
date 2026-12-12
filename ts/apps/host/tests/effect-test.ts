@@ -2,36 +2,11 @@ import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { CaptureStore, type CacheReadings } from "@pe/host-internal/sqlite";
-import { hostOffer, hostState } from "../src/host-ownership.ts";
-import { HostInputContext } from "../src/input-context.ts";
-import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { journalFixture } from "./storage.ts";
+import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
-import { HomeFiles } from "@pe/host-internal/home-files";
-import { HostDocumentMarks } from "../src/document-marks.ts";
-import { ActionJournalService } from "../src/receipt-services.ts";
-import type { ReceiptStamp } from "@pe/host-contracts/agent";
-import { makeCallRoute } from "../src/call-route.ts";
-import { NodeServices } from "@effect/platform-node";
-import { FetchHttpClient } from "effect/http";
 import { Cause, Context, Effect, Exit, Layer, Logger, References, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { onTestFinished, test, type TestContext } from "vite-plus/test";
-import { FamiliesReader } from "../src/families-reader.ts";
-import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
-import { RevitBridgeDetached } from "../src/bridge.ts";
-import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
-import {
-  MachineOwner,
-  machineOwnerPromise,
-  type MachineOptions,
-  type MachineOwnerPromise,
-  type MachineSources,
-} from "../src/machine.ts";
-import { RunRegistry } from "../src/run-registry.ts";
 
 const runRoot =
   <A, E>(body: () => Effect.Effect<A, E, Scope.Scope>) =>
@@ -111,133 +86,10 @@ const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
   return Effect.runSync(Layer.buildWithScope(layer, scope));
 };
 
-/** {@link RevitBridgeDetached} as a value, built in a scope the running test closes. */
-type BridgeFixture = RevitBridge["Service"];
-type InvokeFixture = BridgeFixture["invoke"];
-type InvokeResult = Effect.Success<ReturnType<InvokeFixture>>;
-type FixtureTarget = Omit<InvokeResult["target"], "documentKey" | "ranOn"> &
-  Partial<Pick<InvokeResult["target"], "documentKey" | "ranOn">>;
-export const detachedBridge = ({
-  invoke,
-  ...overrides
-}: Partial<Omit<BridgeFixture, "invoke">> & {
-  invoke?: (
-    ...args: Parameters<InvokeFixture>
-  ) => Effect.Effect<
-    { value: unknown; target: FixtureTarget },
-    Effect.Error<ReturnType<InvokeFixture>>
-  >;
-} = {}) =>
-  Context.get(
-    testScoped(
-      RevitBridgeDetached({
-        ...overrides,
-        ...(invoke
-          ? {
-              invoke: (...args) =>
-                invoke(...args).pipe(
-                  Effect.map(({ value, target }) => ({
-                    value,
-                    target: {
-                      ...target,
-                      documentKey: target.documentKey ?? null,
-                      ranOn: target.ranOn ?? null,
-                    },
-                  })),
-                ),
-            }
-          : {}),
-      }),
-    ),
-    RevitBridge,
-  );
-
-type DocumentView = BridgeStateSnapshot["openDocuments"][number];
-const emptyState = {
-  activeDocumentCloudModelGuid: null,
-  activeDocumentCloudModelUrn: null,
-  activeDocumentCloudProjectGuid: null,
-  activeDocumentIsFamilyDocument: false,
-  activeDocumentIsModelInCloud: false,
-  activeDocumentIsWorkshared: false,
-  activeDocumentKey: null,
-  activeDocumentObservedAtUnixMs: 0,
-  activeDocumentPath: null,
-  activeDocumentTitle: null,
-  documentIdentity: null,
-  hasActiveDocument: false,
-  revitVersion: "test",
-  runtimeAssemblies: [],
-  runtimeFramework: "test",
-  sharedParametersFilename: null,
-} satisfies Omit<BridgeStateSnapshot, "openDocuments">;
-/** A session row for a `list` override; unnamed state is empty, documents unsaved and inactive. */
-export const sessionView = ({
-  state,
-  ...view
-}: Omit<BridgeSessionView, "state"> & {
-  state?: Partial<Omit<BridgeStateSnapshot, "openDocuments">> & {
-    // A fixture document names its own stable key (or the address that stands as one); nothing
-    // derives a key from the session or the open lifetime, so a simulated reopen keeps the key.
-    openDocuments: readonly (Partial<DocumentView> & { openId: string } & (
-        | { key: DocumentView["key"] }
-        | { address: string }
-      ))[];
-  };
-}): BridgeSessionView => ({
-  ...view,
-  state: {
-    ...emptyState,
-    ...state,
-    openDocuments: (state?.openDocuments ?? []).map((document) => ({
-      title: "",
-      address: null,
-      isFamilyDocument: false,
-      isActive: false,
-      projectHome: null,
-      ...("address" in document && document.address
-        ? { key: fixtureDocumentKey(document.address) }
-        : {}),
-      fence: fixtureFence({ openId: document.openId }),
-      ...document,
-    })),
-  },
-});
-
 /** The selected fixture open's exact act: a write on it names this key and fence. */
 export const selectedAct = {
   key: fixtureDocumentKey("C:/model.rvt"),
   fence: fixtureFence({ openId: "selected-open" }),
-};
-
-/** A fresh synchronous run registry. */
-export const testRegistry = (): RunRegistry["Service"] =>
-  Context.get(testScoped(RunRegistry.layer), RunRegistry);
-
-/** {@link FamiliesReader} for Promise tests, built over the node services in a scope the test closes. */
-/** Pass `owned` to close the reader yourself; otherwise the running test closes it. */
-export const familiesReader = async (
-  owned?: Scope.Closeable,
-): Promise<FamiliesReader["Service"]> => {
-  const scope = owned ?? Scope.makeUnsafe();
-  if (!owned)
-    try {
-      // effect-edge: test-runner
-      onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-    } catch {
-      // Outside a running test: a module fixture, closed with its worker.
-    }
-  // effect-edge: test-runner
-  const context = await Effect.runPromise(
-    Layer.buildWithScope(
-      FamiliesReader.layer.pipe(
-        Layer.provide(HostDocumentMarks.none),
-        Layer.provide(NodeServices.layer),
-      ),
-      scope,
-    ),
-  );
-  return Context.get(context, FamiliesReader);
 };
 
 /** Run one Effect to a Promise: the test-runner edge for Promise-style assertions. */
@@ -250,116 +102,9 @@ export const settleSync = <A, E>(effect: Effect.Effect<A, E>): A =>
   // effect-edge: test-runner
   Effect.runSync(effect);
 
-type Lifted<F> = F extends (...args: infer Args) => Effect.Effect<infer A, unknown, unknown>
-  ? (...args: Args) => Promise<A>
-  : F;
-/** {@link MachineSources} with its census legs as Promise fakes, the shape older tests mock. */
-export type PromiseMachineSources = {
-  [K in keyof MachineSources]: K extends
-    | "host"
-    | "peers"
-    | "sessions"
-    | "documents"
-    | "holdings"
-    | "attachments"
-    | "years"
-    ? Lifted<MachineSources[K]>
-    : MachineSources[K];
-};
-
-/** Lift a Promise fake into the Effect leg Machine reads; its rejection stays the failure value. */
-export const liftLegs = (sources: PromiseMachineSources): MachineSources => {
-  const lift =
-    <Args extends unknown[], A>(leg: (...args: Args) => Promise<A>) =>
-    (...args: Args) =>
-      Effect.tryPromise({ try: () => leg(...args), catch: (error) => error });
-  return {
-    ...sources,
-    host: lift(sources.host),
-    peers: lift(sources.peers),
-    sessions: lift(sources.sessions),
-    documents: lift(sources.documents),
-    holdings: lift(sources.holdings),
-    attachments: lift(sources.attachments),
-    years: lift(sources.years),
-  };
-};
-
-/**
- * {@link MachineOwner} for Promise tests: the live layer over Promise-fake legs, built in a scope
- * the running test closes (which stops its poll and unsets the host face).
- */
-export const machineOwner = (
-  sources: PromiseMachineSources,
-  options?: MachineOptions,
-): MachineOwnerPromise => {
-  return machineOwnerPromise(
-    Context.get(testScoped(MachineOwner.layer(liftLegs(sources), options)), MachineOwner),
-  );
-};
-
-/**
- * {@link CaptureStore} for Promise tests: the live layer over `directory`, built in a scope the
- * running test closes. Two calls over one directory are two layers over the same files.
- */
-export const captureStore = (directory: string, apsCachePath?: string): CacheReadings => {
-  return Context.get(
-    testScoped(CaptureStore.layer(stateFixture(directory), apsCachePath)),
-    CaptureStore,
-  );
-};
-
-export const testDocumentMarks = (bridge: RevitBridge["Service"]) =>
-  Context.get(
-    testScoped(HostDocumentMarks.layer.pipe(Layer.provide(Layer.succeed(RevitBridge, bridge)))),
-    HostDocumentMarks,
-  );
-/** `makeCallRoute` over one test journal: the routes yield the service, this test provides it. */
-export const callRouteOver = (
-  journal: ActionJournalService["Service"],
-  ...args: Parameters<typeof makeCallRoute>
-) =>
-  Layer.unwrap(makeCallRoute(...args)).pipe(
-    Layer.provide(Layer.succeed(ActionJournalService, journal)),
-  );
-// testScoped builds synchronously; undici's layer is async, so test journals use fetch.
-export const testJournal = () =>
-  Context.get(
-    testScoped(ActionJournalService.live(null, undefined, FetchHttpClient.layer)),
-    ActionJournalService,
-  );
-/** The production journal over `path` in the running test's scope: closing it joins, as the host's does. */
-export const journalAt = (
-  path: string,
-  now: () => number,
-  stamp?: () => ReceiptStamp | null,
-  retain?: number,
-) =>
-  Context.get(
-    testScoped(
-      ActionJournalService.at(journalFixture(path), now, stamp, retain, FetchHttpClient.layer),
-    ),
-    ActionJournalService,
-  );
-
 export const pictureCaptures = (root: string) =>
   Context.get(testScoped(PictureCaptureStore.layer(stateFixture(root))), PictureCaptureStore);
-export const testDuctFiles = () =>
-  Context.get(testScoped(HomeFiles.layer(hostState().home)), HomeFiles);
-/** The offer a test hands a registry or a product body: its capture store and this machine's files. */
-export const testOffer = (
-  captures: CacheReadings = captureStore(mkdtempSync(join(tmpdir(), "pe-offer-"))),
-  files = testDuctFiles(),
-) => hostOffer(captures, files);
 
-export const testHostInputs = Layer.mergeAll(
-  HomeFiles.layer(hostState().home),
-  PictureCaptureStore.layer(),
-  HostDocumentMarks.layer,
-);
-
-export const testInputContext = () =>
-  Context.get(testScoped(HostInputContext.layer({ kind: "live" })), HostInputContext);
 /** The native fixture has no parameter catalog; disclose that without inventing model options. */
 export const unavailableFieldOptions = {
   descriptor: {

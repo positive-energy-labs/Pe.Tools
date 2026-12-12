@@ -161,6 +161,7 @@ export function moveSubjects(
 export function peDbRouteDocumentStore(
   open: () => PeDb,
   now: () => number = Date.now,
+  onWorkFact?: (targetKey: string, seq: number) => void,
 ): RouteDocumentStore {
   const trace = {};
   return {
@@ -204,19 +205,23 @@ export function peDbRouteDocumentStore(
       // Work its current decoder rejects reads as absent and stays as stored until the next
       // save replaces it (the owner's 2026-12-01 ruling): a rejection deletes nothing.
       if (value == null && rejected) return;
-      await open().write("work.set", (tx) => {
+      const seq = open().transaction("work.set", (tx) => {
         if (value != null)
           writeSubject(tx, { kind: route, scopeKey: targetKey, value, now: now() });
         else tx.delete(subject).where(subjectKey(route, targetKey)).run();
         const revision = value == null ? 0 : revisionOf(split(value).doc);
-        tx.insert(hostFact)
+        return tx
+          .insert(hostFact)
           .values({
             kind: "work",
             payloadJson: JSON.stringify({ kind: "work", key: targetKey, revision }),
             createdMs: now(),
           })
-          .run();
+          .returning({ seq: hostFact.seq })
+          .get()?.seq;
       });
+      if (seq !== undefined) onWorkFact?.(targetKey, seq);
+      await yieldEventLoop();
     },
     listState: async () => {
       const db = open().db;

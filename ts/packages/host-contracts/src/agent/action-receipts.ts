@@ -102,6 +102,8 @@ const stepIntent = z.object({
   process: nativeProcessSchema.optional(),
   retired: z.literal(true).optional(),
   dispatchedAt: z.string().optional(),
+  session: z.string().optional(),
+  via: z.string().optional(),
 });
 const executionFailure = {
   evidence: z.object({ result: z.unknown() }).strict().optional(),
@@ -339,6 +341,7 @@ export const nativeReceiptSchema = z.object({
   processStartUtc: z.string(),
   verdict: z.string(),
 });
+export type NativeReceipt = z.infer<typeof nativeReceiptSchema>;
 export const nativeReceiptFailureSchema = z.object({
   error: z.string(),
   statusCode: z.number(),

@@ -3,28 +3,67 @@
  * settings save is a `home_write` row by logical address, undo and the Timeline key on `seq`, and
  * an Aperture clear whose T3 apply fails puts the tier file back and says so.
  */
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import {
+  AuthorityDb,
+  ContentStore,
+  HomesService,
+  RunRegistry,
+  type RequestIdentityValue,
+} from "@pe/host-core";
 import { readTier } from "@pe/host-internal/settings-files";
 import { homes } from "@pe/host-contracts/node/product-paths";
 import { sha256Hex, writeHome } from "@pe/host-contracts/node/kinds";
-import { describe, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { bindT3ProviderInstances, saveApertureGateway } from "../src/aperture-gateway.ts";
-import { homeFileKind, homeWriteLog } from "../src/home-apply.ts";
-import { hostState } from "../src/host-ownership.ts";
-import { homeWriteTimelineSource, writeSettingTier } from "../src/tiered-settings.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import { homeFileKind, homeWriteLog, type HomesServices } from "../src/home-apply.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { createHomeWriteTimelineSource, writeSettingTier } from "../src/tiered-settings.ts";
+import { settle } from "./effect-test.ts";
+
+const hostState = () => resolveDesktopHostConfig().stateTree();
 
 const human = { kind: "human", via: "local" } as const;
+const humanIdentity: RequestIdentityValue = {
+  requestId: "home-door-test",
+  caller: human,
+  readOnly: false,
+};
 const page = (name: string) => `page:@pages/${name}`;
-const save = (value: string, expectedSha256: string | null) =>
-  writeSettingTier(
-    { owner: "toolbar", tier: "user", path: ["ribbon"], value, expectedSha256 },
-    { caller: human },
-  );
 const ribbonFile = () => readTier("user", "toolbar", null);
-const timeline = () => homeWriteTimelineSource.read([], "human", [], ["toolbar"]);
 
 describe("desktop Homes door", () => {
+  let scope: Scope.Closeable;
+  let services: Context.Context<HomesServices>;
+  let homeWriteTimelineSource: ReturnType<typeof createHomeWriteTimelineSource>;
+
+  beforeAll(async () => {
+    scope = Scope.makeUnsafe();
+    const full = await settle(
+      Layer.buildWithScope(desktopHostLayer(resolveDesktopHostConfig()), scope),
+    );
+    services = Context.make(HomesService, Context.get(full, HomesService)).pipe(
+      Context.add(ContentStore, Context.get(full, ContentStore)),
+      Context.add(AuthorityDb, Context.get(full, AuthorityDb)),
+      Context.add(RunRegistry, Context.get(full, RunRegistry)),
+    );
+    homeWriteTimelineSource = createHomeWriteTimelineSource(services);
+  });
+
+  afterAll(async () => {
+    await settle(Scope.close(scope, Exit.void));
+  });
+
+  const save = (value: string, expectedSha256: string | null) =>
+    writeSettingTier(
+      { owner: "toolbar", tier: "user", path: ["ribbon"], value, expectedSha256 },
+      { identity: humanIdentity, services },
+    );
+  const timeline = () => homeWriteTimelineSource.read([], "human", [], ["toolbar"]);
+
   test("A -> B -> A settings saves are three seq-keyed writes, undone one seq at a time", async () => {
     const user = homes().find((home) => home.tier === "user")!;
     const first = await save(page("a"), null);
@@ -33,7 +72,7 @@ describe("desktop Homes door", () => {
     const third = await save(page("a"), ribbonFile().sha256);
     expect([second.ok, third.ok]).toEqual([true, true]);
     // No OS path is recorded: the row names the file by its home id and relative path.
-    const log = await homeWriteLog();
+    const log = await homeWriteLog(services);
     expect(log.map((w) => [w.seq, w.at.tier, w.at.relPath, w.undoneBySeq])).toEqual([
       [1, "user", "Settings/toolbar.json", null],
       [2, "user", "Settings/toolbar.json", null],
@@ -59,7 +98,7 @@ describe("desktop Homes door", () => {
     // A first save undoes to absence.
     await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, human);
     expect(ribbonFile().sha256).toBeNull();
-    expect((await homeWriteLog()).map((w) => [w.seq, w.undoneBySeq, w.undoOfSeq])).toEqual([
+    expect((await homeWriteLog(services)).map((w) => [w.seq, w.undoneBySeq, w.undoOfSeq])).toEqual([
       [1, 6, null],
       [2, 5, null],
       [3, 4, null],
@@ -78,7 +117,6 @@ describe("desktop Homes door", () => {
     const wrote = await save(page("c"), ribbonFile().sha256);
     expect(wrote.ok).toBe(true);
     const path = ribbonFile().path!;
-    const { writeFileSync } = await import("node:fs");
     writeFileSync(path, '{"ribbon":"edited by hand"}\n');
     const current = await timeline();
     expect(current.undo?.refusal).toBeNull();
@@ -98,7 +136,7 @@ describe("desktop Homes door", () => {
         value: "https://gw.example",
         expectedSha256: null,
       },
-      { managedBy: "PUT /pe/aperture", caller: human },
+      { managedBy: "PUT /pe/aperture", identity: humanIdentity, services },
     );
     expect(seeded.ok).toBe(true);
     const before = readFileSync(aperture().path!, "utf8");
@@ -113,7 +151,7 @@ describe("desktop Homes door", () => {
       },
     });
     try {
-      const answer = await saveApertureGateway({ gateway: null });
+      const answer = await saveApertureGateway({ gateway: null }, services, humanIdentity);
       expect(answer).toEqual({
         refused: true,
         status: 503,
@@ -125,13 +163,46 @@ describe("desktop Homes door", () => {
     } finally {
       release();
     }
-    const log = await homeWriteLog();
+    const log = await homeWriteLog(services);
     const last = log.at(-1)!;
     expect(last.undoOfSeq).toBe(log.at(-2)!.seq);
     expect(join(...last.at.relPath.split("/"))).toBe(join("Settings", "aperture.json"));
   });
 
-  test("writeHome first save stages a temp file and publishes it by link, never onto the target", () => {
+  test("Stop on the booted RunRegistry refuses a Pea settings save through the same graph (P-070 / H9)", async () => {
+    const runs = Context.get(services, RunRegistry);
+    const run = { thread: "t-home-stop", turn: "u-home-stop" } as const;
+    await settle(runs.open(run, [], false));
+    await settle(runs.apply({ type: "stop-requested", ...run }));
+    const stoppedPea: RequestIdentityValue = {
+      requestId: "pea-stopped-home",
+      caller: {
+        kind: "pea",
+        context: "t3:t-home-stop:u-home-stop",
+        thread: run.thread,
+        run,
+        root: run,
+      },
+      readOnly: false,
+    };
+    const blocked = await writeSettingTier(
+      {
+        owner: "toolbar",
+        tier: "user",
+        path: ["ribbon"],
+        value: page("blocked"),
+        expectedSha256: ribbonFile().sha256,
+      },
+      { identity: stoppedPea, services },
+    );
+    expect(blocked).toMatchObject({
+      ok: false,
+      status: 409,
+      message: expect.stringMatching(/stopped/i),
+    });
+  });
+
+  test("writeHome first save stages a temp file and publishes it by link without leaving temps (P-040)", () => {
     const user = homes().find((home) => home.tier === "user")!;
     const fileIn = (name: string) =>
       homeFileKind.in(hostState().home({ root: user.root, tier: "user" }), ["Scratch", name]);
@@ -140,18 +211,9 @@ describe("desktop Homes door", () => {
         (n) => n.startsWith(`${basename(path)}.`) && n.endsWith(".tmp"),
       );
 
-    // Staged runs while every byte sits in the temp file and the target does not exist yet.
+    // First save publishes atomically and leaves no temp file beside the target.
     const fresh = fileIn("fresh.json");
-    const seen: unknown[] = [];
-    const wrote = writeHome(fresh, '{"a":1}', null, (write) => {
-      const [temp] = temps(fresh.path);
-      seen.push(
-        existsSync(fresh.path),
-        readFileSync(join(dirname(fresh.path), temp!), "utf8"),
-        write,
-      );
-    });
-    expect(seen).toEqual([false, '{"a":1}', { sha256: sha256Hex('{"a":1}'), priorSha256: null }]);
+    const wrote = writeHome(fresh, '{"a":1}', null);
     expect(wrote).toEqual({
       ok: true,
       sha256: sha256Hex('{"a":1}'),
@@ -160,35 +222,32 @@ describe("desktop Homes door", () => {
     });
     expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
 
-    // A file already there is a conflict naming its hash; nothing is staged or touched.
-    let stagedTaken = false;
-    expect(writeHome(fresh, '{"a":2}', null, () => void (stagedTaken = true))).toEqual({
+    // A file already there is a conflict naming its hash; nothing is touched or staged.
+    expect(writeHome(fresh, '{"a":2}', null)).toEqual({
       ok: false,
       kind: "conflict",
       actualSha256: sha256Hex('{"a":1}'),
     });
-    expect([stagedTaken, readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual([
-      false,
-      '{"a":1}',
-      [],
-    ]);
+    expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
 
-    // A creator landing after staging wins: the link fails EEXIST, its bytes stay, the temp goes.
+    // Overwrite with matching expectedSha256 succeeds and respects `{ restPrior: false }` (P-022a).
+    const updated = writeHome(fresh, '{"a":2}', sha256Hex('{"a":1}'), { restPrior: false });
+    expect(updated).toEqual({
+      ok: true,
+      sha256: sha256Hex('{"a":2}'),
+      priorSha256: sha256Hex('{"a":1}'),
+      priorBlob: null,
+    });
+    expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":2}', []]);
+
+    // Stale expectedSha256 on an existing file conflicts without altering bytes.
     const raced = fileIn("raced.json");
-    expect(writeHome(raced, "mine", null, () => writeFileSync(raced.path, "theirs"))).toEqual({
+    writeFileSync(raced.path, "theirs");
+    expect(writeHome(raced, "mine", null)).toEqual({
       ok: false,
       kind: "conflict",
       actualSha256: sha256Hex("theirs"),
     });
     expect([readFileSync(raced.path, "utf8"), temps(raced.path)]).toEqual(["theirs", []]);
-
-    // A throw from staged publishes nothing and leaves no temp file.
-    const refused = fileIn("refused.json");
-    expect(() =>
-      writeHome(refused, "x", null, () => {
-        throw new Error("record failed");
-      }),
-    ).toThrow("record failed");
-    expect([existsSync(refused.path), temps(refused.path)]).toEqual([false, []]);
   });
 });

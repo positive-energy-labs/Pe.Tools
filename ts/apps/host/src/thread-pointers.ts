@@ -3,7 +3,6 @@ import { z } from "zod";
 import { stateKind, read, stateValue, updateState } from "@pe/host-contracts/node/kinds";
 import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
-import type { HostInputContext } from "./input-context.ts";
 import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";
 
 /**
@@ -15,11 +14,9 @@ export interface ThreadPointers {
   point(threadId: string, input: Omit<Pointer, "id" | "at">): Pointers;
   dismiss(threadId: string, id: string): Pointers;
 }
-export function threadPointerPort(inputs?: HostInputContext["Service"]) {
-  const writable = () => {
-    const denied = inputs?.check({ kind: "recording", verb: "write-metadata" });
-    if (denied) throw denied;
-  };
+export type ThreadPointerPort = ReturnType<typeof threadPointerPort>;
+
+export function threadPointerPort() {
   let bound: ThreadPointers | null = null;
   const owner = () => {
     if (!bound) throw Error("Thread pointers are unavailable until the session roster has loaded.");
@@ -28,14 +25,8 @@ export function threadPointerPort(inputs?: HostInputContext["Service"]) {
   return {
     bind: (threads: ThreadPointers) => void (bound = threads),
     read: (threadId: string) => owner().read(threadId),
-    point: (threadId: string, input: Omit<Pointer, "id" | "at">) => {
-      writable();
-      return owner().point(threadId, input);
-    },
-    dismiss: (threadId: string, id: string) => {
-      writable();
-      return owner().dismiss(threadId, id);
-    },
+    point: (threadId: string, input: Omit<Pointer, "id" | "at">) => owner().point(threadId, input),
+    dismiss: (threadId: string, id: string) => owner().dismiss(threadId, id),
   } satisfies ThreadPointers & { bind(threads: ThreadPointers): void };
 }
 

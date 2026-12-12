@@ -1,11 +1,8 @@
-import type { CacheReadings } from "@pe/host-internal/sqlite";
-import { authorSchema } from "@pe/host-contracts/agent";
-import { openAct } from "./read-fences.ts";
-import { currentDocument as current, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Cause, Effect, type FileSystem } from "effect";
 import {
+  authorSchema,
   sameCaller,
   familyActions,
   familyMemberPath,
@@ -62,8 +59,14 @@ import type {
   RevitCatalogLoadedFamilies,
   RevitMatrixLoadedFamilies,
 } from "@pe/host-contracts/generated";
-import { readBridge } from "./bridge.ts";
-import { type RevitBridge } from "@pe/host-internal/bridge";
+import type {
+  HeavyReadCache,
+  HomeRead,
+  HomesService,
+  PagePreviewCapturer,
+  WorkRead,
+  WorkWrite,
+} from "@pe/host-core";
 import { assertFresh, type DocumentMarks } from "./document-marks.ts";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import {
@@ -72,7 +75,12 @@ import {
   refused,
   type CommandContext,
   type CommandExecutor,
-} from "@pe/host-internal/command-executor";
+  type CommandFleet,
+  type CommandWorkReads,
+} from "@pe/host-internal/product";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import { fleetCurrentDocument, fleetLifetime, fleetOpenAct, readFleet } from "./fleet-helpers.ts";
+import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import { z } from "zod";
 import {
   consumedSchema,
@@ -114,8 +122,15 @@ import type { FamiliesReader } from "./families-reader.ts";
 import { nativeInputSchema } from "./native-input.ts";
 
 export type FamilyActionDependencies = PodDependencies & {
+  config?: DesktopHostConfigValue;
+  cache?: HeavyReadCache["Service"];
+  workRead?: WorkRead["Service"];
+  workWrite?: WorkWrite["Service"];
+  homeRead?: HomeRead["Service"];
+  homes?: HomesService["Service"];
+  pagePreviewCapturer?: PagePreviewCapturer["Service"];
   workspace?: import("@pe/runtime").RouteWorkspace;
-  workReads?: import("./command-executor.ts").CommandResources["workReads"];
+  workReads?: (admission: import("@pe/host-contracts/agent").ActionAdmission) => CommandWorkReads;
   marks?: DocumentMarks;
   files?: import("@pe/host-internal/home-files").HomeFiles["Service"];
   pictures?: import("./captures-route.ts").PictureCaptureStore["Service"];
@@ -348,10 +363,11 @@ const appliedSomething = (result: unknown) => {
 
 /** Stable entries share domain transforms; only bind owns invocation-local facts. */
 export function familyExecutors(
-  captures: CacheReadings,
-  bridge: RevitBridge["Service"],
+  cache: HeavyReadCache["Service"],
+  fleet: CommandFleet,
   deps: FamilyActionDependencies = {},
 ) {
+  const captures = makeFamiliesHeavyStore(cache);
   const {
     podsFor,
     podsForEffect,
@@ -359,7 +375,7 @@ export function familyExecutors(
     lifetimeOf,
     nativeBinding,
     invokeNative: native,
-  } = createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
+  } = createPodNativeRuntime(fleet, (effect, options) => runPods(deps, effect, options), deps);
   const compose = async (ctx: CommandContext, sources: readonly DraftSource[]) => {
     const consumes: Dependency[] = [];
     const sealed = await Promise.all(
@@ -532,16 +548,11 @@ export function familyExecutors(
     let next = calls.next();
     while (!next.done) {
       const { key, input, process } = next.value;
-      yield* io(() => current(bridge, target, "project", process));
+      yield* io(() => fleetCurrentDocument(fleet, target, "project", process));
       next = calls.next(
         // The dispatcher mints the wire id: the SDK names each receipt file by it and refuses any id
         // that cannot be one (a composite `<action>:prepare:<digest>` never reached Revit).
-        yield* readBridge(
-          bridge,
-          typeof target === "string" ? { key: target } : target,
-          key,
-          input,
-        ),
+        yield* readFleet(fleet, typeof target === "string" ? { key: target } : target, key, input),
       );
     }
     return next.value;
@@ -686,10 +697,12 @@ export function familyExecutors(
             const selected = ctx.admission.target;
             const opening =
               selected.kind === "document" && "fence" in selected ? selected : undefined;
-            yield* io(() => current(bridge, opening ?? target, "project", prepared.process));
+            yield* io(() =>
+              fleetCurrentDocument(fleet, opening ?? target, "project", prepared.process),
+            );
             const at = new Date().toISOString();
-            const observed = yield* readBridge<RevitMatrixLoadedFamilies.Res.Response>(
-              bridge,
+            const observed = yield* readFleet<RevitMatrixLoadedFamilies.Res.Response>(
+              fleet,
               opening ?? { key: target },
               "revit.matrix.loaded-families",
               {
@@ -1121,12 +1134,11 @@ export function familyExecutors(
           if (!deps.families) throw refused("Families reader is unavailable");
           const target = targetOf(ctx);
           const selection = ctx.admission.target;
-          const { session } = await lifetime(
-            bridge,
+          const { document } = await fleetLifetime(
+            fleet,
             selection.kind === "document" && "fence" in selection ? selection : target,
             "project",
           );
-          const document = session.state?.openDocuments.find((d) => d.key === target);
           const handle = ctx.admission.input.work;
           const expected = bindWork("families", target);
           if (workKey(handle.key) !== workKey(expected))
@@ -1144,7 +1156,7 @@ export function familyExecutors(
               readId: ctx.admission.input.readId,
               filter,
               document: target,
-              title: document?.title ?? undefined,
+              title: document.title ?? undefined,
             }),
           };
         },
@@ -1156,8 +1168,8 @@ export function familyExecutors(
             const selection = target.kind === "document" && "fence" in target ? target : undefined;
             const saved = yield* io(() =>
               deps.families!.read({
-                bridge,
-                captures,
+                fleet,
+                cache,
                 readId: p.readId,
                 work: p.work.key,
                 document: p.document,
@@ -1226,18 +1238,19 @@ export async function readFamily(
     target?: DocumentActTarget & { session?: string };
     scope: unknown;
   },
-  captures: CacheReadings,
-  bridge: RevitBridge["Service"],
+  cache: HeavyReadCache["Service"],
+  fleet: CommandFleet,
   deps: FamilyActionDependencies = {},
 ) {
   if (!Object.hasOwn(familyReads, raw.key)) throw refused("Unknown Family reading");
   const key = raw.key as FamilyReadKey;
   const input = familyReads[key].input.parse(raw.input ?? {});
+  const captures = makeFamiliesHeavyStore(cache);
   if (key === "family.saved") return captures.family(familyReads[key].input.parse(input).id);
 
   const scope = workKeySchema.parse(raw.scope);
   if (!raw.target) throw refused("A document key is required for a live Family reading");
-  const reader = await runPods(deps, projectReader(bridge, raw.target, deps));
+  const reader = await runPods(deps, projectReader(fleet, raw.target, deps));
   if (!deps.workspace) throw refused("Route Work is unavailable");
   // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.
   const view = await deps.workspace.readUncaptured(scope, "parameter-links");
@@ -1299,26 +1312,26 @@ const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
  * the stored profile through it and captures nothing.
  */
 export const projectReader = Effect.fn("Families.projectReader")(function* (
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
   selection: DocumentKey | DocumentActTarget,
   deps: FamilyActionDependencies,
 ) {
   const target = typeof selection === "string" ? selection : selection.key;
-  const { session: original, process } = yield* io(() => lifetime(bridge, selection, "project"));
+  const { process } = yield* io(() => fleetLifetime(fleet, selection, "project"));
+  const roster = yield* fleet.roster;
   // The exact open lifetime this reader started on; every fence below holds the document to it.
-  const opened =
-    typeof selection === "string" ? openAct(original.state?.openDocuments, target) : selection;
+  const opened = typeof selection === "string" ? fleetOpenAct(roster, target) : selection;
   if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
   const marks = deps.marks!;
   const capturedAt = new Date().toISOString();
   const fence = async () => {
-    await current(bridge, opened, "project", process);
+    await fleetCurrentDocument(fleet, opened, "project", process);
     assertFresh(marks, target, capturedAt);
   };
   const read = Effect.fn("Families.readProject")(function* (key: string, input: unknown) {
     yield* io(fence);
-    const result = yield* readBridge(
-      bridge,
+    const result = yield* readFleet(
+      fleet,
       typeof selection === "string" ? { key: target } : selection,
       key,
       input,

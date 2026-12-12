@@ -4,7 +4,7 @@ import { Effect, Layer } from "effect";
 import { runSyncDb, runSyncTx } from "./sqlite-error.ts";
 
 /** Wrap an already-opened `cache.db` handle as `CacheDb`. */
-export function makeDesktopCacheDb(opened: OpenedSqliteDatabase): CacheDb["Service"] {
+function makeDesktopCacheDb(opened: OpenedSqliteDatabase): CacheDb["Service"] {
   const closedError = (label: string) => new DbError({ db: "cache", label, code: "closed" });
 
   const read = <A>(f: (db: CoreDb) => Sync<A>) =>

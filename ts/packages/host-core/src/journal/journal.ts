@@ -21,6 +21,7 @@ import {
   Layer,
   Option,
   PubSub,
+  Scope,
   Stream,
 } from "effect";
 import type {
@@ -33,9 +34,13 @@ import type {
   ExecutionTarget,
   FeedDep,
   Footprint,
+  NativeReceipt,
+  Observed,
+  Touched,
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-journal.ts";
 import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
@@ -56,6 +61,7 @@ import {
 } from "../ports.ts";
 import {
   ActionJournal,
+  CheckpointHistory,
   FeedDeps,
   Refused,
   RevitFleet,
@@ -68,6 +74,7 @@ import {
   type StepRecovery,
   type StepRunner,
 } from "../services.ts";
+import { FactClock } from "../reads/fact-clock.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
@@ -115,8 +122,8 @@ type CommandState = StepState | "incomplete";
 interface Step {
   readonly id: string;
   readonly key: string;
-  /** Every step is an ADR 0050 `native` attempt, so the pe.db outcome triggers guard all of them. */
-  readonly kind: "native";
+  /** Core steps are ADR 0050 `native` attempts; legacy upgraded rows may carry `file`/`publication`. */
+  readonly kind: "native" | "file" | "publication";
   /** The `HostContributions.steps` kind that runs it (the CLI); absent: Revit, via the Fleet. */
   readonly via?: string;
   /** The Revit session an `execute` step named itself; absent: the command target's session. */
@@ -129,6 +136,11 @@ interface Step {
   status?: number;
   notDispatched?: true;
   evidence?: { readonly result: unknown };
+  transport?: "bridge" | "sdk";
+  touched?: Touched;
+  nativeEvidence?: Observed;
+  opReceipt?: NativeReceipt;
+  bridgeReply?: "touched" | "missing-touched" | "invalid-touched";
 }
 interface Draft {
   readonly id: string;
@@ -152,7 +164,12 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (draft: Draft) => draft as unknown as ActionReceipt;
+const asReceipt = (draft: Draft): ActionReceipt => draft as unknown as ActionReceipt;
+/** Strip internal `claims` when projecting a receipt onto `host_fact` for `/feed` (`persistedReceiptSchema`). */
+const asFactReceipt = (draft: Draft): ActionReceipt => {
+  const { claims: _claims, ...receipt } = draft;
+  return receipt as unknown as ActionReceipt;
+};
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
@@ -190,8 +207,51 @@ const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
 const actOf = (target: ExecutionTarget): DocumentActTarget | null =>
   target.kind === "document" && "fence" in target ? { key: target.key, fence: target.fence } : null;
-const visible = (caller: Caller, owner: Caller) =>
-  caller.kind === "human" || authorOf(caller) === authorOf(owner);
+/**
+ * Legacy fail-closed `visibleTo` parity (P-063): only `local` and `cli` humans see and cancel all
+ * actions; tailnet/remote callers and agents see and cancel only their own actions.
+ */
+const visible = (caller: Caller, owner: Caller): boolean => {
+  if (caller.kind === "anonymous" || caller.kind === "service") return false;
+  if (caller.kind === "human" && (caller.via === "local" || caller.via === "cli")) return true;
+  if (caller.kind === "pea") {
+    const ownerAgent = agentOf(owner);
+    return (
+      ownerAgent !== null &&
+      (ownerAgent.thread === caller.thread ||
+        (caller.root !== undefined &&
+          ownerAgent.root !== undefined &&
+          sameJson(ownerAgent.root, caller.root)))
+    );
+  }
+  if (caller.kind === "page") {
+    return owner.kind === "page" && owner.page === caller.page;
+  }
+  if (caller.kind === "external-mcp") {
+    return (
+      owner.kind === "external-mcp" &&
+      (owner.context === caller.context ||
+        (caller.device !== undefined && owner.device === caller.device))
+    );
+  }
+  return authorOf(caller) === authorOf(owner);
+};
+
+const receiptDepsOf = (draft: Draft): ReadonlyArray<FeedDep> => [
+  `receipts:${draft.id}` as FeedDep,
+  draft.target.kind === "document" ? feedDep.receipts(draft.target.key) : feedDep.shell,
+];
+
+const hasWriteStep = (draft: Draft): boolean =>
+  draft.steps.some(
+    (s) =>
+      s.state === "succeeded" &&
+      s.kind !== "publication" &&
+      (s.kind !== "native" ||
+        s.transport !== "bridge" ||
+        !s.touched ||
+        ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
+  );
 
 /** The `op_attempt.state` a receipt step projects to (the CHECKs and triggers hold the rest). */
 function attemptState(step: Step) {
@@ -207,7 +267,7 @@ function attemptState(step: Step) {
         return step.dispatchedAt ? "unknown" : step.state === "failed" ? "refused" : "cancelled";
       return step.state;
     case "unknown":
-      return step.dispatchedAt ? "open" : "unknown";
+      return step.dispatchedAt && (step.kind === "native" || step.via) ? "open" : "unknown";
     default:
       return step.state;
   }
@@ -272,6 +332,21 @@ const blockPending = (draft: Draft, error: string) => {
 
 /* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
 
+/** Decode a stored command row, unwrapping pre-cutover `{ body: { kind: "action", value } }` envelopes. */
+function parseDraft(json: string): Draft {
+  const parsed = JSON.parse(json) as Draft | { body?: { kind?: unknown; value?: Draft } };
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "body" in parsed &&
+    parsed.body?.kind === "action" &&
+    parsed.body.value
+  ) {
+    return parsed.body.value;
+  }
+  return parsed as Draft;
+}
+
 const load = (db: CoreDb, id: string) => {
   const row = db
     .select({
@@ -283,15 +358,18 @@ const load = (db: CoreDb, id: string) => {
     .from(command)
     .where(eq(command.id, id))
     .get();
-  return row && { ...row, draft: JSON.parse(row.json) as Draft };
+  return row && { ...row, draft: parseDraft(row.json) };
 };
 type Loaded = NonNullable<ReturnType<typeof load>>;
+
+type FactCollector = (deps: ReadonlyArray<FeedDep>, seq: number) => void;
 
 function save(
   db: CoreDb,
   row: Loaded,
   at: number,
   evidence?: { readonly step: string; readonly sha: Sha256 },
+  onFact?: FactCollector,
 ) {
   const { draft } = row;
   const stamps = draft.steps.flatMap((step) =>
@@ -324,45 +402,74 @@ function save(
       .where(and(eq(opAttempt.commandId, draft.id), eq(opAttempt.id, step.id)))
       .returning({ id: opAttempt.id })
       .all();
-  if (draft.state !== "running")
+  if (draft.state !== "running") {
     fact(
       db,
       "receipt",
       row.runRef,
-      { id: draft.id, deps: [`receipts:${draft.id}`], receipt: draft },
+      { id: draft.id, deps: receiptDepsOf(draft), receipt: asFactReceipt(draft) },
       at,
+      onFact,
     );
+  }
   row.revision += 1;
 }
 
-function fact(db: CoreDb, kind: string, runRef: string | null, payload: unknown, at: number) {
-  return db
+function fact(
+  db: CoreDb,
+  kind: string,
+  runRef: string | null,
+  payload: { readonly deps?: ReadonlyArray<FeedDep>; readonly [key: string]: unknown },
+  at: number,
+  onFact?: FactCollector,
+) {
+  const seq = db
     .insert(hostFact)
     .values({ kind, runRef, payloadJson: JSON.stringify(payload), createdMs: at })
     .returning({ seq: hostFact.seq })
     .get()!.seq;
+  if (onFact && payload.deps?.length) onFact(payload.deps, seq);
+  return seq;
 }
 
 /** Flags the command, blocks its queued steps, and names the dispatched steps to signal. */
-function requestCancel(db: CoreDb, row: Loaded, at: number, reason: string, open: boolean) {
+function requestCancel(
+  db: CoreDb,
+  row: Loaded,
+  at: number,
+  reason: string,
+  open: boolean,
+  onFact?: FactCollector,
+) {
   row.draft.cancellationRequested = true;
   const queued = blockPending(row.draft, reason);
   decide(row.draft, open);
-  save(db, row, at);
+  save(db, row, at, undefined, onFact);
   const inFlight = row.draft.steps.filter((step) => step.state === "running" && step.dispatchedAt);
   return { receipt: row.draft, inFlight, queued };
 }
 
-/** Intent dedupe: the stored row when `id` replays the same intent, a refusal when it names another. */
-function replayOf(db: CoreDb, id: string, intentSha: Sha256) {
+/** Intent dedupe: the stored row when `id` replays the same intent by the same caller, else refused. */
+function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
     .select({ intentSha: command.intentSha, json: command.receiptJson })
     .from(command)
     .where(eq(command.id, id))
     .get();
   if (!stored) return null;
+  const draft = parseDraft(stored.json);
+  if (authorOf(draft.caller) !== authorOf(caller)) {
+    return {
+      kind: "refused" as const,
+      refused: new Refused({
+        problem: "context.foreign-caller",
+        message: "Original command belongs to another caller",
+        status: 403,
+      }),
+    };
+  }
   return stored.intentSha === intentSha
-    ? { kind: "replay" as const, draft: JSON.parse(stored.json) as Draft }
+    ? { kind: "replay" as const, draft }
     : {
         kind: "refused" as const,
         refused: new Refused({
@@ -373,14 +480,51 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256) {
       };
 }
 
+/** Validates resend first-send timestamps against clock skew (`journal.future-send`) and discard epoch (`journal.discarded`, P-076). */
+function checkResendTimestamp(
+  id: string,
+  options: { readonly resent?: boolean; readonly sentAt?: string } | undefined,
+  at: number,
+  discardedAt: string | null,
+): Refused | null {
+  if (!options?.resent) return null;
+  const parsedSent = options.sentAt !== undefined ? Date.parse(options.sentAt) : Number.NaN;
+  if (!Number.isNaN(parsedSent) && parsedSent > at + 5 * 60_000) {
+    return new Refused({
+      problem: "journal.future-send",
+      message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. Nothing was run.`,
+      status: 409,
+    });
+  }
+  if (discardedAt !== null) {
+    const parsedDiscard = Date.parse(discardedAt);
+    if (Number.isNaN(parsedSent) || !(parsedSent > parsedDiscard)) {
+      return new Refused({
+        problem: "journal.discarded",
+        message: `The host cannot verify whether action '${id}' already ran. Check its result before submitting a new action.`,
+        status: 409,
+      });
+    }
+  }
+  return null;
+}
+
 /** Writes the admitted command row and its first receipt fact. */
-function record(db: CoreDb, draft: Draft, intentSha: Sha256, runRef: string | null, at: number) {
+function record(
+  db: CoreDb,
+  draft: Draft,
+  intentSha: Sha256,
+  runRef: string | null,
+  at: number,
+  onFact?: FactCollector,
+) {
   const seq = fact(
     db,
     "receipt",
     runRef,
-    { id: draft.id, deps: [`receipts:${draft.id}`], receipt: draft },
+    { id: draft.id, deps: receiptDepsOf(draft), receipt: asFactReceipt(draft) },
     at,
+    onFact,
   );
   db.insert(command)
     .values({
@@ -452,6 +596,7 @@ function retireCells(
     readonly paths: ReadonlyArray<WorkPath>;
   },
   at: number,
+  onFact?: FactCollector,
 ): ActionReceipt["retirements"] {
   const { fulfilled } = retireWork(
     db,
@@ -459,7 +604,17 @@ function retireCells(
     { consumedAt: plan.consumedAt, paths: plan.paths, receiptId },
     at,
   );
-  fact(db, "work", null, { deps: [`work:${workAddress(plan.key)}`], receipt: receiptId }, at);
+  const address = workAddress(plan.key);
+  const revision = readWork(db, plan.key).revision;
+  const deps: ReadonlyArray<FeedDep> = [feedDep.work(address)];
+  fact(
+    db,
+    "work",
+    null,
+    { kind: "work", key: address, revision, deps, receipt: receiptId },
+    at,
+    onFact,
+  );
   return [{ work: plan.key, route: plan.key.route, paths: fulfilled.map((path) => [...path]) }];
 }
 
@@ -532,7 +687,10 @@ function strand(db: CoreDb, draft: Draft) {
 
 export const makeJournal = (options: JournalOptions = {}) =>
   Effect.gen(function* () {
-    const db = yield* AuthorityDb;
+    const rawDb = yield* AuthorityDb;
+    const journalScope = yield* Scope.Scope;
+    const factClock = Option.getOrUndefined(yield* Effect.serviceOption(FactClock));
+    const history = Option.getOrUndefined(yield* Effect.serviceOption(CheckpointHistory));
     const fleet = yield* RevitFleet;
     const blobs = yield* BlobStore;
     const contributions = yield* HostContributions;
@@ -540,7 +698,40 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const book = makeRunBook();
     const changes = yield* PubSub.unbounded<string>();
     const live = yield* FiberMap.make<string>();
+    const MAX_RECORDED_HISTORY = 4096;
+    const recordedHistory = new Set<string>();
     const commands = options.commands ?? {};
+    /** Per-transaction committed fact collector; populated synchronously during `rawDb.tx` and flushed to `FactClock` only after commit (P-049). */
+    let activeFacts: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> | null =
+      null;
+    const onFact: FactCollector = (deps, seq) => {
+      activeFacts?.push({ deps, seq });
+    };
+    const db = {
+      ...rawDb,
+      tx: <A>(label: string, run: (tx: CoreDb) => Sync<A>) =>
+        Effect.gen(function* () {
+          const collected: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> =
+            [];
+          const result = yield* rawDb.tx(label, (tx) => {
+            const prev = activeFacts;
+            activeFacts = collected;
+            try {
+              return run(tx);
+            } finally {
+              activeFacts = prev;
+            }
+          });
+          if (factClock && collected.length) {
+            for (const entry of collected) {
+              for (const dep of entry.deps) {
+                yield* factClock.commit(dep, entry.seq);
+              }
+            }
+          }
+          return result;
+        }),
+    };
     /** `execute` rows whose run is live: they stay `running` however their steps settle. */
     const executing = new Set<string>();
     /** `execute` rows that concluded `unknown`, with what settling them later needs (this process). */
@@ -551,8 +742,34 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const runners = new Map<string, StepContribution>(
       contributions.steps.map((step) => [step.kind, step]),
     );
+    const recordAfterWrite = (id: string) =>
+      Effect.gen(function* () {
+        if (!history || recordedHistory.has(id)) return;
+        const row = yield* db.read((tx) => load(tx, id)).pipe(Effect.orElseSucceed(() => null));
+        if (!row) return;
+        const { draft } = row;
+        if (draft.state !== "succeeded" || draft.target.kind !== "document" || !hasWriteStep(draft))
+          return;
+        recordedHistory.add(id);
+        if (recordedHistory.size > MAX_RECORDED_HISTORY) {
+          const oldest = recordedHistory.values().next().value;
+          if (oldest !== undefined) recordedHistory.delete(oldest);
+        }
+        yield* Effect.forkIn(
+          history
+            .record(draft.target.key, { kind: "write", receipt: draft.id })
+            .pipe(Effect.ignore),
+          journalScope,
+          { startImmediately: true },
+        );
+      });
+
     const announce = (ids: ReadonlyArray<string>) =>
-      Effect.forEach(ids, (id) => PubSub.publish(changes, id), { discard: true });
+      Effect.forEach(
+        ids,
+        (id) => PubSub.publish(changes, id).pipe(Effect.andThen(recordAfterWrite(id))),
+        { discard: true },
+      );
 
     /** A 64-hex evidence ref the BlobStore actually holds, or null: never trust a bare hash. */
     const proven = (evidence: { readonly sha256: Sha256 } | null) =>
@@ -568,12 +785,17 @@ export const makeJournal = (options: JournalOptions = {}) =>
      * evidence blob: the same `BlobStore` proof the evidence triggers demand of a Revit step.
      */
     const witness = (requestId: string, outcome: AttemptOutcome) =>
-      outcome.kind === "succeeded" || outcome.kind === "failed" || outcome.kind === "cancelled"
+      outcome.kind === "succeeded" ||
+      outcome.kind === "failed" ||
+      (outcome.kind === "cancelled" && !outcome.notDispatched)
         ? blobs
             .put(encoder.encode(canonicalJson({ requestId, outcome })), true)
             .pipe(Effect.orElseSucceed(() => null))
         : Effect.succeed(null);
 
+    /** Steps whose `dispatch` fiber has begun executing (avoids duplicate cancel from `send`'s re-read). */
+    const startedDispatch = new Set<string>();
+    const signalledInFlight = new Set<string>();
     const signal = (step: Pick<Step, "id" | "via">) =>
       step.via ? (runners.get(step.via)?.cancel(step.id) ?? Effect.void) : fleet.cancel(step.id);
 
@@ -592,10 +814,19 @@ export const makeJournal = (options: JournalOptions = {}) =>
       if (!row || !step || (step.state !== "running" && step.state !== "unknown")) return false;
       const trusted = sha !== null;
       const unproven = { state: "unknown" as const, error: blocked.unproven, status: 503 };
+      const evidenceFields = (
+        o: Extract<AttemptOutcome, { kind: "succeeded" | "failed" | "cancelled" }>,
+      ): Partial<Step> => ({
+        ...(o.transport !== undefined ? { transport: o.transport } : {}),
+        ...(o.touched !== undefined ? { touched: o.touched } : {}),
+        ...(o.nativeEvidence !== undefined ? { nativeEvidence: o.nativeEvidence } : {}),
+        ...(o.opReceipt !== undefined ? { opReceipt: o.opReceipt } : {}),
+        ...(o.bridgeReply !== undefined ? { bridgeReply: o.bridgeReply } : {}),
+      });
       const next: Partial<Step> =
         outcome.kind === "succeeded"
           ? trusted
-            ? { state: "succeeded", result: outcome.result ?? null }
+            ? { state: "succeeded", result: outcome.result ?? null, ...evidenceFields(outcome) }
             : unproven
           : outcome.kind === "failed"
             ? trusted
@@ -604,11 +835,17 @@ export const makeJournal = (options: JournalOptions = {}) =>
                   error: outcome.message,
                   status: outcome.status,
                   ...(outcome.payload !== undefined && { evidence: { result: outcome.payload } }),
+                  ...evidenceFields(outcome),
                 }
               : unproven
             : outcome.kind === "cancelled"
               ? trusted
-                ? { state: "cancelled", error: "Cancelled in Revit", status: CANCELLED }
+                ? {
+                    state: "cancelled",
+                    error: "Cancelled in Revit",
+                    status: CANCELLED,
+                    ...evidenceFields(outcome),
+                  }
                 : via === "live" && outcome.notDispatched
                   ? {
                       state: "cancelled",
@@ -638,7 +875,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       const state = decide(row.draft, executing.has(id));
       if (state === "succeeded") retire(tx, row.draft, at);
       if (!owned(id)) strand(tx, row.draft);
-      save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined);
+      save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined, onFact);
       return state === "running";
     }
 
@@ -671,6 +908,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
         draft.id,
         { key: declared.work, consumedAt: declared.consumedAt, paths },
         at,
+        onFact,
       );
     }
 
@@ -697,12 +935,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
         if (refusal || !route) {
           blockPending(row.draft, refusal ?? blocked.unrouted);
           decide(row.draft);
-          save(tx, row, at);
+          save(tx, row, at, undefined, onFact);
           return null;
         }
         // ADR 0050: the dispatch stamp commits strictly before the first wire send.
         step.dispatchedAt = iso(at);
-        save(tx, row, at);
+        save(tx, row, at, undefined, onFact);
         return {
           step: { ...step },
           intentSha: row.intentSha as Sha256,
@@ -740,13 +978,24 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 body: step.input,
                 target: begun.act,
               });
-        const fiber = yield* Effect.forkChild(dispatch);
+        const fiber = yield* Effect.forkChild(
+          Effect.sync(() => {
+            startedDispatch.add(step.id);
+          }).pipe(Effect.andThen(dispatch)),
+        );
         // Let the send register before re-reading the flag: a cancel that committed between the
         // stamp and the send is re-signalled here, so it can never fall into the gap.
         yield* Effect.yieldNow;
         const flagged = yield* db.read((tx) => load(tx, id)?.draft.cancellationRequested === true);
-        if (flagged) yield* signal(step);
-        return yield* Fiber.join(fiber);
+        if (flagged && !signalledInFlight.has(step.id)) yield* signal(step);
+        return yield* Fiber.join(fiber).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              startedDispatch.delete(step.id);
+              signalledInFlight.delete(step.id);
+            }),
+          ),
+        );
       });
 
     const runner = (id: string) =>
@@ -922,7 +1171,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               .returning({ id: opAttempt.id })
               .all();
             row.draft.steps.push(step);
-            save(tx, row, at);
+            save(tx, row, at, undefined, onFact);
             if (refusal) return refusal;
             return route instanceof Refused
               ? route
@@ -1089,13 +1338,13 @@ export const makeJournal = (options: JournalOptions = {}) =>
               if (answer.result !== undefined) draft.result = answer.result;
               const confirmed = narrowed(plan, answer.confirmedRetirement);
               draft.retirements = confirmed?.paths.length
-                ? retireCells(tx, id, confirmed, at)
+                ? retireCells(tx, id, confirmed, at, onFact)
                 : plan
                   ? []
                   : "none";
             }
             remark(tx, draft, ran);
-            save(tx, row, at);
+            save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
           })
           .pipe(Effect.mapError(storage));
@@ -1127,12 +1376,15 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const recovery = stepRecovery(id);
         yield* Effect.forEach(
           open,
-          (step) =>
-            Effect.ignore(
+          (step) => {
+            // Legacy pre-cutover `file`/`publication` steps without `via` are not Revit steps (P-069).
+            if (!step.via && step.kind !== "native") return Effect.void;
+            return Effect.ignore(
               step.via
                 ? recovery.contributedOpState(step.via, step.id)
                 : recovery.opState(step.session ?? "", step.id),
-            ),
+            );
+          },
           { discard: true },
         );
         return yield* finish(id, park);
@@ -1187,10 +1439,24 @@ export const makeJournal = (options: JournalOptions = {}) =>
           options?.wait === false ? Effect.succeed(receipt) : wait(id);
         // Replay first: an id already admitted answers from its row and never binds again.
         const prior = yield* db
-          .read((tx) => replayOf(tx, id, intentSha))
+          .read((tx) => replayOf(tx, id, intentSha, caller))
           .pipe(Effect.mapError(storage));
         if (prior?.kind === "refused") return yield* prior.refused;
         if (prior) return yield* answer(asReceipt(prior.draft));
+        const fence = yield* db.fence.pipe(Effect.mapError(storage));
+        if (!fence.open)
+          return yield* new Refused({
+            problem: "journal.discarded",
+            message: fence.reason,
+            status: 409,
+          });
+        const resendRefusal = checkResendTimestamp(
+          id,
+          options,
+          yield* Clock.currentTimeMillis,
+          fence.discardedAt,
+        );
+        if (resendRefusal) return yield* resendRefusal;
 
         const bound = yield* cmd
           .bind(input, { by, requestId: by.requestId })
@@ -1200,13 +1466,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
           return yield* new Refused({
             problem: "action.held",
             message: `${bound.held.kind} is held for the person: ${bound.held.message}`,
-            status: 409,
-          });
-        const fence = yield* db.fence.pipe(Effect.mapError(storage));
-        if (!fence.open)
-          return yield* new Refused({
-            problem: "journal.discarded",
-            message: fence.reason,
             status: 409,
           });
 
@@ -1240,12 +1499,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
           Effect.gen(function* () {
             const result = yield* db
               .tx("journal.execute", (tx) => {
-                const replay = replayOf(tx, id, intentSha);
+                const replay = replayOf(tx, id, intentSha, caller);
                 if (replay) return replay;
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
-                record(tx, draft, intentSha, runRef, at);
+                record(tx, draft, intentSha, runRef, at, onFact);
                 remark(tx, draft, false);
                 executing.add(id);
                 return { kind: "admitted" as const };
@@ -1279,6 +1538,35 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const cancelRun = (run: { readonly thread: string; readonly turn: string }) =>
       Effect.gen(function* () {
         const family = book.family(run);
+        // Kick off non-blocking Revit cancel signals for already-dispatched steps so Stop reaches
+        // Revit even if another writer holds SQLite, WITHOUT awaiting Revit before committing the
+        // durable `cancellationRequested` flag (P-024, P-072).
+        const preSignalled = yield* db.read((tx) =>
+          tx
+            .select({ id: command.id })
+            .from(command)
+            .where(eq(command.state, "running"))
+            .all()
+            .flatMap(({ id }) => {
+              const row = load(tx, id);
+              if (!row) return [];
+              const agent = agentOf(row.draft.caller);
+              const lineage = [agent?.run, agent?.root].flatMap((ref) =>
+                ref ? [runKey(ref)] : [],
+              );
+              if (!lineage.some((key) => family.has(key))) return [];
+              return row.draft.steps
+                .filter((s) => s.state === "running" && s.dispatchedAt !== undefined)
+                .map((s) => ({ id: s.id, via: s.via }));
+            }),
+        );
+        const signalledIds = new Set<string>();
+        const preFibers: Array<Fiber.Fiber<void>> = [];
+        for (const target of preSignalled) {
+          signalledIds.add(target.id);
+          if (startedDispatch.has(target.id)) signalledInFlight.add(target.id);
+          preFibers.push(yield* Effect.forkChild(signal(target)));
+        }
         const at = yield* Clock.currentTimeMillis;
         const hits = yield* db.tx("journal.cancel-run", (tx) =>
           tx
@@ -1300,16 +1588,24 @@ export const makeJournal = (options: JournalOptions = {}) =>
                       at,
                       "Stopped: the turn or an ancestor turn was stopped.",
                       executing.has(id),
+                      onFact,
                     ),
                   ]
                 : [];
             }),
         );
-        yield* Effect.forEach(
-          hits.flatMap((hit) => hit.inFlight),
-          signal,
-          { concurrency: "unbounded", discard: true },
-        );
+        const remaining = hits
+          .flatMap((hit) => hit.inFlight)
+          .filter((target) => !signalledIds.has(target.id));
+        if (remaining.length > 0) {
+          for (const target of remaining) {
+            if (startedDispatch.has(target.id)) signalledInFlight.add(target.id);
+          }
+          yield* Effect.forEach(remaining, signal, { concurrency: "unbounded", discard: true });
+        }
+        if (preFibers.length > 0) {
+          yield* Effect.forEach(preFibers, Fiber.join, { concurrency: "unbounded", discard: true });
+        }
         yield* announce(hits.map((hit) => hit.receipt.id));
         return hits.length;
       }).pipe(Effect.orDie);
@@ -1349,7 +1645,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               blockPending(row.draft, blocked.restart);
               decide(row.draft);
               strand(tx, row.draft);
-              save(tx, row, at);
+              save(tx, row, at, undefined, onFact);
             });
             continue;
           }
@@ -1365,6 +1661,29 @@ export const makeJournal = (options: JournalOptions = {}) =>
             const outcome = yield* runner.opState(step.id);
             answer = { outcome, sha: yield* proven(yield* witness(step.id, outcome)) };
           } else {
+            // Legacy pre-cutover `file`/`publication` steps without `via` are never Revit steps:
+            // settle honestly as `unknown` + stranded and release their claims (P-078).
+            if (step.kind !== "native") {
+              const settledAt = yield* Clock.currentTimeMillis;
+              yield* db.tx("journal.recover-legacy-step", (tx) => {
+                const current = load(tx, attempt.commandId);
+                const targetStep = current?.draft.steps.find((s) => s.id === attempt.id);
+                if (!current || !targetStep) return;
+                if (targetStep.state === "running" || targetStep.state === "unknown") {
+                  Object.assign(targetStep, {
+                    state: "unknown" as const,
+                    error: targetStep.error ?? blocked.stranded,
+                    status: targetStep.status ?? 503,
+                  });
+                }
+                blockPending(current.draft, blocked.restart);
+                decide(current.draft);
+                strand(tx, current.draft);
+                save(tx, current, settledAt, undefined, onFact);
+              });
+              yield* announce([attempt.commandId]);
+              continue;
+            }
             if (!session || (sessionId !== undefined && session !== sessionId)) continue;
             // The one recovery read: ask Revit about the id; the body is never re-sent.
             const state = yield* fleet.opState(session, step.id);
@@ -1401,16 +1720,30 @@ export const makeJournal = (options: JournalOptions = {}) =>
             if (!row || row.draft.state !== "running") return;
             decide(row.draft);
             strand(tx, row.draft);
-            save(tx, row, at);
+            save(tx, row, at, undefined, onFact);
           });
           yield* announce([id]);
         }
       }).pipe(Effect.orDie);
 
     const journal = ActionJournal.of({
-      admit: (admission: ActionAdmission, by: Writer) =>
+      admit: (
+        admission: ActionAdmission,
+        by: Writer,
+        options?: { readonly resent?: boolean; readonly sentAt?: string },
+      ) =>
         Effect.gen(function* () {
           const { caller } = by;
+          const intentSha = sha256Hex(
+            canonicalJson({ key: admission.key, target: admission.target, input: admission.input }),
+          );
+          // Replay first (P-076): an already-recorded id returns its stored receipt even if the
+          // sending device clock is >5 min ahead or the database was later discarded.
+          const prior = yield* db
+            .read((tx) => replayOf(tx, admission.id, intentSha, caller))
+            .pipe(Effect.mapError(storage));
+          if (prior?.kind === "refused") return yield* prior.refused;
+          if (prior) return asReceipt(prior.draft);
           const fence = yield* db.fence.pipe(Effect.mapError(storage));
           if (!fence.open)
             return yield* new Refused({
@@ -1418,6 +1751,13 @@ export const makeJournal = (options: JournalOptions = {}) =>
               message: fence.reason,
               status: 409,
             });
+          const resendRefusal = checkResendTimestamp(
+            admission.id,
+            options,
+            yield* Clock.currentTimeMillis,
+            fence.discardedAt,
+          );
+          if (resendRefusal) return yield* resendRefusal;
           const spec = commands[admission.key];
           const planned = spec?.steps?.(admission.input) ?? [
             { key: admission.key, body: admission.input },
@@ -1444,9 +1784,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
                   }),
               })
             : null;
-          const intentSha = sha256Hex(
-            canonicalJson({ key: admission.key, target: admission.target, input: admission.input }),
-          );
           const at = yield* Clock.currentTimeMillis;
           const agent = agentOf(caller);
           const runRef = agent?.run ? runKey(agent.run) : null;
@@ -1476,12 +1813,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
           };
           const result = yield* db
             .tx("journal.admit", (tx) => {
-              const prior = replayOf(tx, admission.id, intentSha);
+              const prior = replayOf(tx, admission.id, intentSha, caller);
               if (prior) return prior;
               // Run admission reads the run book inside this transaction: no await between them.
               const refusal = book.refusal(caller, "admit");
               if (refusal) return { kind: "refused" as const, refused: refusal };
-              record(tx, draft, intentSha, runRef, at);
+              record(tx, draft, intentSha, runRef, at, onFact);
               const act = actOf(target);
               tx.insert(opAttempt)
                 .values(
@@ -1530,7 +1867,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                     query.id === undefined ? undefined : eq(command.id, query.id),
                     query.document === undefined
                       ? undefined
-                      : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
+                      : sql`coalesce(json_extract(${command.receiptJson}, '$.target.key'), json_extract(${command.receiptJson}, '$.body.value.target.key')) = ${query.document}`,
                   ),
                 )
                 .orderBy(desc(command.firstSeq))
@@ -1539,7 +1876,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             )
             .pipe(Effect.orDie);
           return rows
-            .map(({ json }) => JSON.parse(json) as Draft)
+            .map(({ json }) => parseDraft(json))
             .filter((draft) => visible(caller, draft.caller))
             .map(asReceipt);
         }),
@@ -1560,6 +1897,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 at,
                 "Cancelled before this step was sent.",
                 executing.has(id),
+                onFact,
               );
             })
             .pipe(Effect.mapError(storage));
@@ -1628,34 +1966,43 @@ export const makeJournal = (options: JournalOptions = {}) =>
           .pipe(Effect.mapError(storage));
         return yield* result instanceof Refused ? Effect.fail(result) : Effect.succeed(result as A);
       });
-    const published = (tx: CoreDb, key: WorkKey, at: number) =>
-      fact(tx, "work", null, { deps: [`work:${workAddress(key)}`] }, at);
+    const published = (tx: CoreDb, key: WorkKey, revision: number, at: number) => {
+      const address = workAddress(key);
+      return fact(
+        tx,
+        "work",
+        null,
+        { kind: "work", key: address, revision, deps: [feedDep.work(address)] },
+        at,
+        onFact,
+      );
+    };
 
     const workWrite = WorkWrite.of({
       put: (key, update, by) =>
         guarded("work.put", by, (tx, caller, at) => {
           const stored = putWork(tx, key, update, caller, at);
           if (stored instanceof Refused) return stored;
-          published(tx, key, at);
+          published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
       remove: (key, by, expectedRevision) =>
         guarded("work.remove", by, (tx, _caller, at) => {
           const refusal = removeWork(tx, key, expectedRevision);
-          if (!refusal) published(tx, key, at);
+          if (!refusal) published(tx, key, 0, at);
           return refusal ?? undefined;
         }),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
           const stored = undoWork(tx, key, options ?? {}, caller, at);
           if (stored instanceof Refused) return stored;
-          published(tx, key, at);
+          published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
       retire: (key, retirement, by) =>
         guarded("work.retire", by, (tx, _caller, at) => {
           const result = retireWork(tx, key, retirement, at);
-          if (result.retired.length) published(tx, key, at);
+          if (result.retired.length) published(tx, key, readWork(tx, key).revision, at);
           return result;
         }),
     });

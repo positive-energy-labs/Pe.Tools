@@ -1,7 +1,10 @@
 import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import type { CommandExecutor } from "@pe/host-internal/command-executor";
-import type { HostOffers, implement } from "@pe/host-internal/product";
+import type {
+  CommandExecutor,
+  CommandFleet,
+  HostOffers,
+  implement,
+} from "@pe/host-internal/product";
 import { platformFiles, type ProductDeclaration } from "@pe/host-contracts/agent/product";
 type SheetOwner = Record<(typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS], CommandExecutor>;
 export type SheetExecutors = ReadonlyMap<string, SheetOwner>;
@@ -82,7 +85,7 @@ export function bindProducts(
       "emitting call",
       hosts.map(({ emitters }) => emitters),
     ),
-    productExecutors(bridge: RevitBridge["Service"], deps: HostOffers) {
+    productExecutors(bridge: CommandFleet, deps: HostOffers) {
       const executors: Record<string, CommandExecutor> = Object.create(null);
       const sheets = new Map<string, SheetOwner>();
       for (const { product, executors: make } of hosts) {

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { pageKeyOf, pageOpenUrl } from "@pe/host-contracts/agent";
-import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/command-executor";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type { PagePreviewCapturer } from "@pe/host-core";
+import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/product";
 import { Effect } from "effect";
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
 import { createHash } from "node:crypto";
@@ -18,7 +20,7 @@ import {
 import { PAGE_MEDIA, validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
 import { writeHome, homeKind } from "@pe/host-contracts/node/kinds";
-import { hostState } from "./host-ownership.ts";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
 const pageIndexKind = homeKind({
   schema: z.string(),
   place: (_pages: string, slug: string) => `Page ${slug}`,
@@ -394,6 +396,7 @@ export async function preparePagePublication(
   origin: string,
   library: (path: string) => string | null,
   captures: Pick<PictureCaptures, "adopt">,
+  capturer?: PagePreviewCapturer["Service"],
 ) {
   const input = pagePublicationSchema.parse(raw);
   await refusedIn("check", async () => {
@@ -410,7 +413,27 @@ export async function preparePagePublication(
     )
       throw Error("Page folder differs only by case from an existing Page");
   });
-  const captured = await refusedIn("capture", () => capturePage(input, origin, library));
+  const captured = await refusedIn("capture", async () => {
+    if (!capturer) return capturePage(input, origin, library);
+    const pageKey = pageKeyOf(input.slug);
+    if (!pageKey) throw Error(`Invalid Page slug '${input.slug}'`);
+    // effect-edge: island, phase 5
+    const preview = await Effect.runPromise(
+      capturer.capture({
+        pageKey,
+        html: input.html,
+        width: input.width ?? 1000,
+        origin,
+        library,
+      }),
+    );
+    return {
+      mimeType: preview.mimeType,
+      data: Buffer.from(preview.png).toString("base64"),
+      width: preview.width,
+      height: preview.height,
+    };
+  });
   const sha256 = await captures.adopt(Buffer.from(captured.data, "base64"));
   const capture = { ...captured, sha256, url: `${origin}/captures/${sha256}.png` };
   return { input, capture, origin };
@@ -431,6 +454,7 @@ async function commitPagePublication(
   source: PagesSource,
   prepared: Awaited<ReturnType<typeof preparePagePublication>>,
   expectedVersion: string | null,
+  config?: Pick<DesktopHostConfigValue, "stateTree">,
 ) {
   const { input, capture, origin } = prepared;
   const key = pageKeyOf(input.slug);
@@ -441,8 +465,9 @@ async function commitPagePublication(
   await ordinaryPath(index);
   // The write door (ADR 0037 rules 5 and 7): the frozen version is the compare-and-swap, the write
   // lands in the home that holds the Page, and an overwrite rests the prior bytes in `state\Blobs`.
+  const tree = config ? config.stateTree() : stateTree(dirname(pages));
   const file = pageIndexKind.in(
-    hostState().home({ root: dirname(pages), tier: "user" }),
+    tree.home({ root: dirname(pages), tier: "user" }),
     basename(pages),
     input.slug,
   );
@@ -488,6 +513,10 @@ export const pagePublicationExecutor = (
   origin: string | (() => string),
   library: (path: string) => string | null,
   captures: Pick<PictureCaptures, "adopt">,
+  options?: {
+    readonly capturer?: PagePreviewCapturer["Service"];
+    readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
+  },
 ) =>
   command(
     {
@@ -524,6 +553,7 @@ export const pagePublicationExecutor = (
               typeof origin === "string" ? origin : origin(),
               library,
               captures,
+              options?.capturer,
             ),
           }),
         };
@@ -535,7 +565,9 @@ export const pagePublicationExecutor = (
           "page.publish",
           { slug: frozen.publication.input.slug },
           () =>
-            io(() => commitPagePublication(root, frozen.publication, frozen.version)).pipe(
+            io(() =>
+              commitPagePublication(root, frozen.publication, frozen.version, options?.config),
+            ).pipe(
               // One line per Page moment (published here; opened, loaded, refused from its frame).
               Effect.tap((page) =>
                 engineDiagnostics.event("page", {

@@ -1,11 +1,11 @@
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import { lstat, stat } from "node:fs/promises";
 import { readFileSync, unlinkSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { basename, dirname, join, win32 } from "node:path";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { Effect, FileSystem, Semaphore } from "effect";
+import { Context, Effect, FileSystem, Option, Semaphore } from "effect";
 import type {
   MemberIssue,
   PodList,
@@ -47,9 +47,24 @@ import { shippedPodsSettled } from "./installed-pods.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
-import { hostState } from "./host-ownership.ts";
-import type { ContentAddress } from "@pe/host-core";
-import { addressOf, applyHome, homeFileKind, runHomes, type HomeOutcome } from "./home-apply.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
+import {
+  AuthorityDb,
+  ContentStore,
+  HomesService,
+  RequestIdentity,
+  RunRegistry,
+  type ContentAddress,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import {
+  addressOf,
+  applyHome,
+  runHomes,
+  type HomeOutcome,
+  type HomesServices,
+} from "./home-apply.ts";
+import { homeFileKind } from "./home-file-kind.ts";
 import { fileWorkRefusal } from "./file-homes.ts";
 import { invocationContext } from "@pe/runtime/context";
 import {
@@ -82,6 +97,7 @@ export type PodContext = {
    */
   readonly pointer?: string | null;
   readonly invokeBridge?: (key: string, payload: unknown) => Effect.Effect<unknown, unknown>;
+  readonly homesServices?: Context.Context<HomesServices>;
 };
 
 /**
@@ -139,7 +155,7 @@ export const runsDirectory = (
   pod: string | null | undefined,
   ctx: Pick<PodContext, "machine" | "podsRoot"> = {},
 ) => {
-  const machine = ctx.machine ?? hostState();
+  const machine = ctx.machine ?? resolveDesktopHostConfig().stateTree();
   return pod
     ? stateDirectory(stateScope(machine, machine.runs), pod)
     : stateScope(machine, machine.podlessRuns);
@@ -496,7 +512,7 @@ export const writeMember = (request: PodMemberWriteRequest, ctx: PodContext = {}
       const key = "pod.member.write";
       const target = yield* writablePath(request, ctx, key);
       const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(key, target, request, content, null, ctx.pointer);
+      const wrote = yield* throughDoor(key, target, request, content, null, ctx.pointer, ctx);
       if (!wrote.ok)
         return yield* Effect.fail(
           wrote.refused.problem === "home.conflict"
@@ -524,6 +540,7 @@ export const saveMember = (request: PodMemberSaveRequest, ctx: PodContext = {}) 
         content,
         request.expectedSha256,
         ctx.pointer,
+        ctx,
       );
       if (!wrote.ok)
         return yield* Effect.fail(
@@ -536,6 +553,23 @@ export const saveMember = (request: PodMemberSaveRequest, ctx: PodContext = {}) 
   );
 
 /** A member write lands in the pod's own home, in place, through the one Homes door. */
+const resolvePodHomesContext = (ctx: PodContext) =>
+  Effect.gen(function* () {
+    if (ctx.homesServices) return ctx.homesServices;
+    const homes = Option.getOrUndefined(yield* Effect.serviceOption(HomesService));
+    const content = Option.getOrUndefined(yield* Effect.serviceOption(ContentStore));
+    const db = Option.getOrUndefined(yield* Effect.serviceOption(AuthorityDb));
+    const runs = Option.getOrUndefined(yield* Effect.serviceOption(RunRegistry));
+    if (homes && content && db && runs) {
+      return Context.make(HomesService, homes).pipe(
+        Context.add(ContentStore, content),
+        Context.add(AuthorityDb, db),
+        Context.add(RunRegistry, runs),
+      );
+    }
+    return undefined;
+  });
+
 const throughDoor = (
   key: string,
   { file, root, tier }: { file: StoredFile<unknown, "home">; root: string; tier: SettingTier },
@@ -543,19 +577,38 @@ const throughDoor = (
   content: string,
   expectSha256: string | null,
   pointer: string | null | undefined,
+  ctx: PodContext = {},
 ) =>
-  Effect.tryPromise({
-    try: async () => {
-      const wrote = await applyHome(
-        { tier, root, path: file.path, pointer: pointer ?? null },
-        content,
-        expectSha256,
-        invocationContext()?.caller ?? { kind: "anonymous" },
+  Effect.gen(function* () {
+    const services = yield* resolvePodHomesContext(ctx);
+    if (!services) {
+      return yield* Effect.fail(
+        new LocalOpError(key, "Homes services are unavailable on this host.", 503),
       );
-      if (wrote.ok) await reconcilePackageChanges();
-      return wrote;
-    },
-    catch: (error) => new LocalOpError(key, errorMessage(error), 500),
+    }
+    const ambientIdentity = Option.getOrUndefined(yield* Effect.serviceOption(RequestIdentity));
+    const fallbackCaller = invocationContext()?.caller ?? { kind: "anonymous" as const };
+    // P-045: prefer the live fiber's RequestIdentity (preserving readOnly); non-HTTP callers
+    // fail closed to readOnly: true for anonymous / external-mcp callers.
+    const identity: RequestIdentityValue = ambientIdentity ?? {
+      requestId: randomUUID(),
+      caller: fallbackCaller,
+      readOnly: fallbackCaller.kind !== "human" && fallbackCaller.kind !== "pea",
+    };
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const wrote = await applyHome(
+          services,
+          { tier, root, path: file.path, pointer: pointer ?? null },
+          content,
+          expectSha256,
+          identity,
+        );
+        if (wrote.ok) await reconcilePackageChanges();
+        return wrote;
+      },
+      catch: (error) => new LocalOpError(key, errorMessage(error), 500),
+    });
   });
 
 const writablePath = Effect.fnUntraced(function* (
@@ -598,7 +651,10 @@ const memberTarget = Effect.fnUntraced(function* (
   const root = dirname(dirname(directory));
   const tier = podHome(directory, ctx.pointer)?.tier ?? "user";
   const file = homeFileKind.in(
-    stateTree(dirname((ctx.machine ?? hostState()).state)).home({ root, tier }),
+    stateTree(dirname((ctx.machine ?? resolveDesktopHostConfig().stateTree()).state)).home({
+      root,
+      tier,
+    }),
     [basename(dirname(directory)), basename(directory), ...member.split("/")],
   );
   return { file, root, tier, directory };
@@ -620,10 +676,17 @@ export const throughPodUndoDoor = <A>(
   writeLock.withPermit(
     Effect.gen(function* () {
       const key = "pod.member.undo";
+      const services = yield* resolvePodHomesContext(ctx);
+      if (!services) {
+        return yield* Effect.fail(
+          new LocalOpError(key, "Homes services are unavailable on this host.", 503),
+        );
+      }
       const target = yield* memberTarget({ pod, path: member }, ctx, key);
       const now = yield* Effect.promise(() =>
         runHomes(
-          { kind: "human", via: "local" },
+          services,
+          { requestId: randomUUID(), caller: { kind: "human", via: "local" }, readOnly: true },
           addressOf({
             tier: target.tier,
             root: target.root,
@@ -655,7 +718,7 @@ const written = (request: PodMember & { content: string }): PodMemberWritten => 
   sha256: sha256(request.content),
 });
 
-export const composeMember = Effect.fnUntraced(function* (
+const composeMember = Effect.fnUntraced(function* (
   request: PodMemberComposeRequest,
   ctx: PodContext = {},
   capturedSource?: PodMemberComposeResponse["source"],

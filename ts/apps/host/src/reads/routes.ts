@@ -1,3 +1,8 @@
+import { ductSystemsCoreReads } from "@pe/duct-systems-host";
+import { ductsCoreReads } from "@pe/ducts-host";
+import { fansCoreReads } from "@pe/fans-host";
+import { roomsCoreReads } from "@pe/rooms-host";
+import type { RegisteredRead } from "@pe/host-core/reads";
 import { graphRouteIds, readRegistry, type HostReadRegistry } from "../command-registry.ts";
 import { productReads } from "../product-executors.generated.ts";
 import * as familiesHost from "../../../web/src/families/host.ts";
@@ -22,7 +27,13 @@ import { z } from "zod";
 import { shellTimelineRead } from "./shell-timeline.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
 
-export { graphRouteIds } from "../command-registry.ts";
+/** Portable `@pe/host-core` product read definitions ready for `hostCoreLayer({ reads })`. */
+export const coreProductReads: ReadonlyArray<RegisteredRead<any, any>> = [
+  ...Object.values(ductsCoreReads),
+  ...Object.values(ductSystemsCoreReads),
+  ...Object.values(fansCoreReads),
+  ...Object.values(roomsCoreReads),
+];
 
 /** One read bound to its normalized args; `key` names `(read, args)` wherever it is held. */
 function bind<I>(definition: Read<I, unknown>, args: I) {
@@ -52,7 +63,7 @@ export const registeredReads: HostReadRegistry = readRegistry([
 ]);
 
 /** HTTP adapters select a read; composition and freshness belong to the evaluator. */
-export function graphRoute(
+function graphRoute(
   id: string,
   raw: unknown,
   registry: HostReadRegistry = registeredReads,

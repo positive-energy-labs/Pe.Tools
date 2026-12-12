@@ -5,11 +5,13 @@ import { Context, type Effect, type Option, Schema, type Stream } from "effect";
 import type {
   ActionAdmission,
   ActionReceipt,
+  Address,
   Caller,
   Claim,
   Consumed,
   DocumentActTarget,
   DocumentKey,
+  DocumentLineageEvent,
   ExecutionTarget,
   FeedDep,
   Footprint,
@@ -51,10 +53,20 @@ export interface FleetDocument {
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;
+  readonly isFamilyDocument?: boolean;
+  readonly address?: Address | null;
+  readonly projectHome?: string | null;
+  readonly path?: string | null;
+  readonly centralPath?: string | null;
+  readonly persistence?: "cloud" | "local-workshared" | "local" | "unsaved" | null;
+  readonly window?: "windowed" | "headless" | null;
+  readonly isModified?: boolean;
 }
 export interface FleetRoster {
   readonly sessions: ReadonlyArray<RevitSessionRef>;
   readonly documents: ReadonlyArray<FleetDocument>;
+  /** Attested Save As / key-epoch lineage events observed across connected sessions. */
+  readonly lineage?: ReadonlyArray<DocumentLineageEvent>;
   /** False while some Revit process is unreadable: absence is then not evidence of death. */
   readonly complete: boolean;
 }
@@ -177,13 +189,20 @@ export class ActionJournal extends Context.Service<
     readonly admit: (
       admission: ActionAdmission,
       by: Writer,
+      options?: { readonly resent?: boolean; readonly sentAt?: string },
     ) => Effect.Effect<ActionReceipt, Refused>;
     /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
     readonly execute: <I, P>(
       command: Command<I, P>,
       input: I,
       by: Writer,
-      options?: { readonly id?: string; readonly intentSha?: Sha256; readonly wait?: boolean },
+      options?: {
+        readonly id?: string;
+        readonly intentSha?: Sha256;
+        readonly wait?: boolean;
+        readonly resent?: boolean;
+        readonly sentAt?: string;
+      },
     ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
     /** Resolves at the terminal row. Survives the caller's interruption: the journal owns the work. */
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;

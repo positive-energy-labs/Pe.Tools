@@ -3,7 +3,7 @@ import { win32 } from "node:path";
 import { stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { firmHome } from "@pe/host-contracts/node/product-paths";
 import { z } from "zod";
-import { hostState } from "../host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "../desktop-config.ts";
 
 const locationSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("present"), path: z.string() }),
@@ -46,16 +46,19 @@ const manifestKind = stateKind({
 });
 let lastManifest: z.infer<typeof manifestKind.schema> | undefined;
 
-function writeManifest(manifest: NonNullable<typeof lastManifest>) {
+function writeManifest(
+  manifest: NonNullable<typeof lastManifest>,
+  config: Pick<DesktopHostConfigValue, "stateTree"> = resolveDesktopHostConfig(),
+) {
   if (JSON.stringify(lastManifest) === JSON.stringify(manifest)) return;
-  updateState(manifestKind.in(hostState()), () => manifest);
+  updateState(manifestKind.in(config.stateTree()), () => manifest);
   lastManifest = manifest;
 }
 
-export function refreshDiagnosticFirmHome() {
+export function refreshDiagnosticFirmHome(config?: Pick<DesktopHostConfigValue, "stateTree">) {
   if (!lastManifest) return;
   try {
-    writeManifest({ ...lastManifest, firm: location(firmHome().root) });
+    writeManifest({ ...lastManifest, firm: location(firmHome().root) }, config);
   } catch {
     console.warn("Could not refresh the diagnostics firm home.");
   }

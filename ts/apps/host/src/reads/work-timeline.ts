@@ -1,5 +1,5 @@
 import { authorSchema } from "@pe/host-contracts/agent";
-import { workActorOf } from "../control.ts";
+import { workActorOf } from "../gateway-catalog.ts";
 import { z } from "zod";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import {
@@ -27,7 +27,8 @@ import {
   type TimelinePart,
   type TimelineReceipts,
 } from "@pe/runtime";
-import type { ActionJournal } from "../action-journal.ts";
+import type { ActionJournal, RequestIdentity } from "@pe/host-core";
+import { Effect } from "effect";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import type { DocumentRow } from "../session-inventory.ts";
@@ -69,17 +70,15 @@ const headMembers = (document: WorkKey, routes: Iterable<string>): WorkKey[] =>
 
 // ponytail: one scan of every action receipt per Timeline read or step; an index by consumed Work
 // (the action journal's phase 5 C) replaces it when the journal is large enough to feel.
-export const timelineReceipts = async (
-  journal: Pick<ActionJournal, "read">,
-): Promise<ActionStatus[]> =>
-  (await journal.read({ kinds: ["action"] })).flatMap((row) =>
-    row.body.kind === "action" ? [actionStatusSchema.parse(row.body.value)] : [],
-  );
+export const timelineReceipts = (
+  journal: Pick<ActionJournal["Service"], "read">,
+): Effect.Effect<ActionStatus[], never, RequestIdentity> =>
+  Effect.map(journal.read({}), (rows) => rows.map((row) => actionStatusSchema.parse(row)));
 
 /** The host Timeline (ADR 0042): one read and one step door over the Work journals and every registered source. */
 export function hostTimeline(
   workspace: RouteWorkspace,
-  source: Pick<ActionJournal, "read"> | TimelineReceipts,
+  source: TimelineReceipts,
   documents: () => Promise<readonly DocumentRow[]> = async () => [],
 ) {
   for (const { route } of workspace.list()) if (!isFileWorkRoute(route)) documentRoutes.add(route);
@@ -92,9 +91,7 @@ export function hostTimeline(
           )
         : works,
     );
-  /** The action journal, or the reader a host with no journal of its own supplies. */
-  const receiptsNow: TimelineReceipts =
-    typeof source === "function" ? source : () => timelineReceipts(source);
+  const receiptsNow: TimelineReceipts = source;
   const parts = async (
     works: readonly WorkKey[],
     by: WorkAuthor,
@@ -171,7 +168,7 @@ const workTimelineDeps = (
     ),
   ];
 };
-export const workTimelineInput = leaf(
+const workTimelineInput = leaf(
   "work-timeline",
   timelineInput,
   workTimelineSchema,

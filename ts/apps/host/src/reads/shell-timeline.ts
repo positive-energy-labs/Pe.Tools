@@ -26,7 +26,7 @@ import { receiptHold } from "../runs.ts";
  * and its fact names only that Work: the Timeline cannot name every Work at a document from its
  * args (Wave 2 owes that dep).
  */
-export const shellTimelineInput = leaf(
+const shellTimelineInput = leaf(
   "shell-timeline",
   shellTimelineArgsSchema,
   shellTimelineSchema,
@@ -91,7 +91,7 @@ type PeaSession = {
  * The engine's sessions, bound after it starts. The engine is the one record of runs: this reads its
  * views and keeps nothing of its own, so the lane is empty while no engine is bound.
  */
-export function peaSessionPort() {
+function peaSessionPort() {
   let bound: (() => readonly PeaSession[]) | undefined;
   const listeners = new Set<() => void>();
   return {

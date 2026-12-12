@@ -1,12 +1,12 @@
+import { NodeHttpServerRequest } from "@effect/platform-node";
 import { receiptProducerSchema } from "@pe/host-contracts/agent";
 import { computeBridgeSessionId, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { RevitBridge } from "@pe/host-internal/bridge";
-import { invocationContext } from "@pe/runtime/context";
+import { HostConfig, RequestIdentity, RevitFleet } from "@pe/host-core";
 import { ByteSize, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
 import { requireHostMount } from "./command-registry.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { isDirectLoopback } from "./local/plugin-types.ts";
 import { acceptNativeProducer, ReceiptExport } from "./receipt-export.ts";
 
 const nativeReceiptProducerSchema = z.strictObject({
@@ -18,19 +18,29 @@ const nativeReceiptProducerSchema = z.strictObject({
 
 export const nativeReceiptsRoute = Layer.unwrap(
   Effect.gen(function* () {
-    const bridge = yield* RevitBridge;
+    const fleet = yield* RevitFleet;
+    const host = yield* HostConfig;
     const exporter = yield* ReceiptExport;
     return HttpRouter.add(
       ...requireHostMount("POST", "/api/revit/receipts", "Act").address,
-      (request) => {
-        const context = invocationContext();
-        return Effect.gen(function* () {
+      (request) =>
+        Effect.gen(function* () {
+          const identity = yield* RequestIdentity;
+          const { caller } = identity;
+          const socket = NodeHttpServerRequest.toIncomingMessage(request)?.socket;
+          // The SDK does not have a T3 credential. Its authority here is the direct socket plus
+          // the owned process in the fleet below. The in-process door cannot present that socket.
           if (
-            context?.principal?.kind !== "local" ||
-            context.device !== undefined ||
-            context.caller?.kind !== "human" ||
-            context.caller.via !== "cli" ||
-            request.headers[HOST_RUNTIME_SERVICE_HEADER] !== hostOwnership.serviceName
+            !socket?.localPort ||
+            !isDirectLoopback(request.headers, socket.remoteAddress, socket.localPort) ||
+            request.headers.origin !== undefined ||
+            request.headers["sec-fetch-site"] !== undefined ||
+            (caller.kind !== "anonymous" &&
+              (caller.kind !== "human" ||
+                identity.readOnly ||
+                caller.device !== undefined ||
+                (caller.via !== "local" && caller.via !== "cli"))) ||
+            request.headers[HOST_RUNTIME_SERVICE_HEADER] !== host.serviceName
           )
             return Response.empty({ status: 403 });
           const raw = yield* request.json.pipe(
@@ -58,33 +68,32 @@ export const nativeReceiptsRoute = Layer.unwrap(
             computeBridgeSessionId({ processId, processStartUtcUnixMs }),
           );
           if (!sessionId) return Response.empty({ status: 400 });
-          const session = yield* bridge.snapshot(sessionId);
+          const { sessions } = yield* fleet.roster;
+          const session = sessions.find((entry) => entry.sessionId === sessionId);
           if (
-            !session.connected ||
-            session.runtimeMatch !== "verified" ||
-            session.processId !== processId ||
-            session.processStartUtcUnixMs !== processStartUtcUnixMs ||
-            session.lane !== hostOwnership.lane ||
-            session.serviceName !== hostOwnership.serviceName ||
-            (session.buildStamp != null && session.buildStamp !== buildStamp)
+            !session ||
+            session.process.id !== processId ||
+            session.process.startUtcUnixMs !== processStartUtcUnixMs ||
+            session.selector.lane !== host.lane ||
+            session.selector.serviceName !== host.serviceName ||
+            (session.buildStamp !== null && session.buildStamp !== buildStamp)
           )
             return Response.empty({ status: 409 });
 
-          const recorded = yield* Effect.tryPromise(() =>
-            acceptNativeProducer(exporter, {
-              fact,
-              connection: {
-                sessionId,
-                processId,
-                processStartUtcUnixMs,
-                lane: hostOwnership.lane,
-                buildStamp,
-              },
-            }),
-          ).pipe(Effect.result);
-          return Response.empty({ status: recorded._tag === "Success" ? 204 : 503 });
-        });
-      },
+          const recorded = yield* acceptNativeProducer(exporter, {
+            fact,
+            connection: {
+              processId,
+              processStartUtcUnixMs,
+              lane: host.lane,
+              buildStamp,
+            },
+          }).pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+          return Response.empty({ status: recorded ? 204 : 503 });
+        }),
     );
   }),
 );

@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { withInvocationContext, type InvocationContext } from "@pe/runtime/context";
-import { HOST_CONTEXT_HEADER, HOST_ENGINE_CALL_HEADER } from "@pe/host-contracts/contracts";
 import { Option, Schema } from "effect";
 /** Pea's tool registration shared by stdio and HTTP transports. */
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
 import { capResultText } from "./shared/spill.ts";
-import type { McpTool } from "./shared/tool.ts";
+import type { McpTool, PeaToolHost } from "./shared/tool.ts";
 
 /** The engine's own name for one tool call: Claude's tool-use id, or Codex's call id (0.162+). */
 const engineCall = Schema.Union([
@@ -49,17 +47,38 @@ export function toContent(tool: McpTool, result: unknown): CallToolResult {
   return { content: [{ type: "text", text: capResultText(tool.id, result, text) }] };
 }
 
+/** One tool call as the session sees it before it runs. */
+export interface PeaToolCall {
+  readonly tool: string;
+  /** The JSON-RPC id of the `tools/call` request: what a transport correlates its own request by. */
+  readonly requestId: string | number;
+  /** The engine's own id for this call (Claude's tool-use id, Codex's call id), when it sent one. */
+  readonly engineCallId: string | undefined;
+  readonly signal: AbortSignal;
+}
+
 /**
- * Pea's tools over one MCP session. `context` is the session's live context: a T3 thread's caller
- * names the turn live when each call arrives, so every call reads it then (`mcp-route.ts`).
+ * What a transport gives Pea's MCP server (P-009: no ambient context). `open` names the host one
+ * call speaks to, as of when the call arrives: a T3 thread's turn is read live per call
+ * (`apps/host/src/mcp-route.ts`). `release` runs when the call settles.
  */
-export async function createPeaMcpServer(context: InvocationContext): Promise<McpServer> {
+export interface PeaMcpSession {
+  /** A T3 session gets the kernel in its provider's system prompt, so MCP repeats none. */
+  readonly t3: boolean;
+  readonly open: (
+    call: PeaToolCall,
+  ) =>
+    | { readonly host: PeaToolHost; readonly release?: () => void }
+    | Promise<{ readonly host: PeaToolHost; readonly release?: () => void }>;
+}
+
+/** Pea's tools over one MCP session. */
+export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpServer> {
   // A T3 session gets the kernel in its provider's system prompt (t3-provider-homes.ts); a second
   // copy here doubled it in Claude's context. External clients still read it from MCP.
-  const t3 = context.caller?.kind === "pea";
   const server = new McpServer(
     { name: "pea", version: "0.0.0" },
-    t3 ? {} : { instructions: peaAgentInstructions },
+    session.t3 ? {} : { instructions: peaAgentInstructions },
   );
   const calls = new Map<string, string>();
   for (const tool of Object.values(peaProductTools))
@@ -68,46 +87,37 @@ export async function createPeaMcpServer(context: InvocationContext): Promise<Mc
       { description: tool.description, inputSchema: tool.inputSchema },
       async (input: unknown, ctx: ServerContext): Promise<CallToolResult> => {
         const { id: requestId, signal, _meta } = ctx.mcpReq;
+        let release: (() => void) | undefined;
         try {
           signal.throwIfAborted();
-          const live = { ...context };
-          // T3's bearer proves the run; the engine's call id only names a call inside it.
-          const call =
-            live.caller?.kind === "pea" && live.caller.run ? engineCallId(_meta) : undefined;
-          const headers: Readonly<Record<string, string>> = Object.freeze({
-            ...live.headers,
-            ...(call ? { [HOST_ENGINE_CALL_HEADER]: call } : {}),
+          const opened = await session.open({
+            tool: tool.id,
+            requestId,
+            engineCallId: engineCallId(_meta),
+            signal,
           });
-          const caller =
-            call && live.caller?.kind === "pea" && live.caller.run
-              ? Object.freeze({
-                  ...live.caller,
-                  run: Object.freeze({ ...live.caller.run, engineCallId: call }),
-                })
-              : live.caller;
-          const bound = { ...live, caller, headers, signal };
-          return await withInvocationContext(bound, async () => {
-            await bound.beforeTool?.(tool.id);
-            signal.throwIfAborted();
-            const key = JSON.stringify([
-              headers[HOST_CONTEXT_HEADER] ??
-                (live.caller?.kind === "pea" ? live.caller.context : undefined),
-              requestId,
-            ]);
-            let id = calls.get(key);
-            if (!id) {
-              id = randomUUID();
-              calls.set(key, id);
-            }
-            return toContent(
-              tool,
-              await tool.execute(input as never, {
-                agent: { toolCallId: id },
-                // v2 moved the request id to ctx.mcpReq.id; tools still read the v1-shaped extra.requestId.
-                mcp: { extra: { requestId } },
-              }),
-            );
-          });
+          release = opened.release;
+          const { host } = opened;
+          signal.throwIfAborted();
+          // One id per (caller context, MCP request): a T3 turn's context names its turn.
+          const key = JSON.stringify([
+            host.caller && "context" in host.caller ? host.caller.context : null,
+            requestId,
+          ]);
+          let id = calls.get(key);
+          if (!id) {
+            id = randomUUID();
+            calls.set(key, id);
+          }
+          return toContent(
+            tool,
+            await tool.execute(input as never, {
+              agent: { toolCallId: id },
+              // v2 moved the request id to ctx.mcpReq.id; tools still read the v1-shaped extra.requestId.
+              mcp: { extra: { requestId } },
+              host,
+            }),
+          );
         } catch (error) {
           return {
             isError: true,
@@ -115,6 +125,8 @@ export async function createPeaMcpServer(context: InvocationContext): Promise<Mc
               { type: "text", text: error instanceof Error ? error.message : String(error) },
             ],
           };
+        } finally {
+          release?.();
         }
       },
     );
@@ -125,3 +137,5 @@ export {
   SUPPORTED_PROTOCOL_VERSIONS,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
+export type { PeaToolHost } from "./shared/tool.ts";
+export { inProcessToolHost } from "./shared/tool.ts";

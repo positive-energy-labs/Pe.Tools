@@ -11,7 +11,7 @@ import {
 } from "effect/http";
 import { appRouteByPath } from "@pe/host-contracts/agent";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { hostOwnership } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { requireHostMount } from "./command-registry.ts";
 
 /**
@@ -20,11 +20,11 @@ import { requireHostMount } from "./command-registry.ts";
  * - dev: `PE_TOOLS_WEB_DIST` if set (dev usually runs vite with HMR instead, so this is normally
  *   unset and static serving is skipped).
  */
-export function resolveWebRoot(): string | null {
-  const bundled = join(dirname(hostOwnership.executablePath), "web", "client");
-  return (
-    process.env.PE_TOOLS_WEB_DIST?.trim() || (hostOwnership.lane === "installed" ? bundled : null)
-  );
+export function resolveWebRoot(
+  config: Pick<DesktopHostConfigValue, "lane" | "executablePath"> = resolveDesktopHostConfig(),
+): string | null {
+  const bundled = join(dirname(config.executablePath), "web", "client");
+  return process.env.PE_TOOLS_WEB_DIST?.trim() || (config.lane === "installed" ? bundled : null);
 }
 
 /**

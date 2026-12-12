@@ -6,7 +6,7 @@ import { fanOf } from "@pe/duct-systems-domain/action-targets";
 
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-import { refused } from "@pe/host-internal/command-executor";
+import { refused } from "@pe/host-internal/product";
 
 import type { DuctsHeal } from "@pe/host-contracts/generated";
 

@@ -1,19 +1,18 @@
-import type { CacheReadings, FamiliesObservation } from "@pe/host-internal/sqlite";
-import { SdkSession } from "./sdk-session.ts";
 import { Clock, Context, Effect, Layer, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { z } from "zod";
 import { read as readStoredFile, updateState, stateKind } from "@pe/host-contracts/node/kinds";
+import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { join } from "node:path";
 import { freemem } from "node:os";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import {
   canonicalRouteInput,
   type AppliedFilter,
-  documentKeySchema,
   type DocumentKey,
   type DocumentActTarget,
+  type FamiliesObservation,
   type OpenFence,
   sameOpenFence,
   type WorkKey,
@@ -27,12 +26,19 @@ import {
   type SessionStartResult,
   type DocOpResult,
 } from "@pe/host-contracts/pe-revit-contract";
+import { HeavyReadCache, RevitFleet } from "@pe/host-core";
+import { fleetRosterRow, type CommandFleet } from "@pe/host-internal/product";
 import { adaptiveWork, type WorkExecutor } from "./adaptive-work.ts";
-import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
+import {
+  desktopCacheDir,
+  DesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import { assertFresh, HostDocumentMarks, type DocumentMarks } from "./document-marks.ts";
-import { hostOwnership } from "./host-ownership.ts";
-import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
-import { resolveStartProject, runPeRevitCli } from "./session-route.ts";
+import { fleetResolveSession, readFleet } from "./fleet-helpers.ts";
+import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
+import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
+import { resolveStartProject } from "./session-route.ts";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Family = Matrix["families"][number];
@@ -50,18 +56,15 @@ type Run = {
 };
 const OP = "revit.matrix.loaded-families";
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error));
-/** What the reader runs Effects with: the CLI runner's services, captured once by the layer. */
-type Needs = Effect.Services<ReturnType<typeof runPeRevitCli>>;
 
-/**
- * The reader's state and Promise adapters. The read below is Promise code until phase 5, so every
- * Effect it needs crosses through `run`, the one island, on the services the layer captured.
- */
 type Reader = {
+  config: DesktopHostConfigValue;
+  fleet: RevitFleet["Service"];
+  cache: HeavyReadCache["Service"];
   marks: DocumentMarks;
   /** Reads in flight; they are cancelled and forgotten when the layer's scope closes. */
   runs: Map<string, Run>;
-  run: <A, E>(effect: Effect.Effect<A, E, Needs>) => Promise<A>;
+  run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
   /** The SDK serializes checkout lifecycle mutations; keep our own starts/stops in that order too. */
   lifecycle: <T>(operation: () => Promise<T>) => Promise<T>;
   sdk: <T>(args: string[]) => Promise<T>;
@@ -77,22 +80,27 @@ async function cancelFamiliesRead({ runs }: Reader, id: string, document: Docume
   await run.cancelNative();
 }
 
+interface ReadFamiliesOptions {
+  readonly fleet?: CommandFleet;
+  readonly cache?: HeavyReadCache["Service"];
+  readonly readId: string;
+  readonly work: WorkKey;
+  readonly document: DocumentKey;
+  readonly selection?: DocumentActTarget & { session?: string };
+  readonly documentTitle?: string;
+  readonly filter: AppliedFilter;
+}
+
 /** Host orchestration over the document-owned native reader. No Revit process is launched outside the SDK. */
 async function readFamiliesProgressively(
   reader: Reader,
-  options: {
-    bridge: RevitBridge["Service"];
-    captures: CacheReadings;
-    readId: string;
-    work: WorkKey;
-    document: DocumentKey;
-    selection?: DocumentActTarget & { session?: string };
-    documentTitle?: string;
-    filter: AppliedFilter;
-  },
+  options: ReadFamiliesOptions,
 ): Promise<FamiliesObservation> {
-  const { bridge, captures, readId, work, document, selection, filter, documentTitle } = options;
-  const { runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
+  const { readId, work, document, selection, filter, documentTitle } = options;
+  const fleet = options.fleet ?? reader.fleet;
+  const cache = options.cache ?? reader.cache;
+  const store = makeFamiliesHeavyStore(cache, () => new Date(reader.now()).toISOString());
+  const { config, runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
   if (
     runs.has(readId) ||
     [...runs.values()].some((r) => workKey(r.work) === workKey(work) || r.document === document)
@@ -104,25 +112,12 @@ async function readFamiliesProgressively(
     work,
     cancelled: false,
     cancelNative: async () => {
-      // Cancel bypasses the per-session FIFO; the owning calls settle before cleanup.
       await Promise.allSettled(
-        [...active].map(([requestId, target]) =>
-          runEffect(
-            bridge.invoke(
-              "op.cancel",
-              { requestId },
-              null,
-              target.session,
-              { kind: "none" },
-              undefined,
-            ),
-          ),
-        ),
+        [...active].map(([requestId]) => runEffect(fleet.cancel(requestId))),
       );
     },
   };
   runs.set(readId, run);
-  // The session is the one roster row that holds the key (ADR 0060); read once for the whole run.
   let home!: Target;
   const marks = reader.marks;
   const capturedAt = new Date(now()).toISOString();
@@ -140,7 +135,7 @@ async function readFamiliesProgressively(
   let latest: FamiliesObservation | undefined;
   const publish = (state: "reading" | "failed" | "cancelled", phase: string) => {
     publication = publication.then(async () => {
-      latest = await captures.saveFamiliesProgress({
+      latest = await store.saveFamiliesProgress({
         ...base,
         result: result(),
         progress: {
@@ -165,18 +160,17 @@ async function readFamiliesProgressively(
     const requestId = randomUUID();
     active.set(requestId, target);
     try {
-      const reply = await runEffect(
-        bridge.invoke(
+      const value = await runEffect(
+        readFleet<Matrix>(
+          fleet,
+          { session: target.session, key: target.key, fence: target.fence },
           OP,
           input,
-          target.fence ? { key: target.key, fence: target.fence } : null,
-          target.session,
-          { kind: "key", key: target.key, session: target.named },
           requestId,
         ),
       );
       assertFresh(marks, document, capturedAt);
-      return reply.value as Matrix;
+      return value;
     } finally {
       active.delete(requestId);
     }
@@ -188,9 +182,8 @@ async function readFamiliesProgressively(
     }),
     place: () => "Family read timings",
     segments: () => ["families", "read-costs.json"],
-  }).in(captures.storage);
+  }).in(desktopCacheDir(config));
   let costs: Costs = { startupMs: 180_000, families: {} };
-  // A missing or rejected timing file starts the estimate cold.
   const stored = readStoredFile(costsFile);
   if (stored.kind === "ok") costs = stored.value;
   const samples: Sample[] = [];
@@ -200,8 +193,6 @@ async function readFamiliesProgressively(
     const known = costs.families[costKey(item)];
     if (known && Number.isFinite(known.ms) && known.ms >= 0) return known.ms;
     if (!samples.length) return 0;
-    // FamilyComplexity predicts a mutating FF pass AFTER EditFamily, not snapshot extraction.
-    // Its geometry coefficients cannot price opening unseen families; prefer measured reads here.
     return (
       samples.reduce(
         (sum, s) => sum + s.ms * (0.5 + (0.5 * item.typeCount) / Math.max(1, s.types)),
@@ -212,20 +203,16 @@ async function readFamiliesProgressively(
   try {
     await publish("reading", "Preparing families");
     const named = selection?.session;
-    const sockets = await runEffect(bridge.list);
-    const row = rosterRow(
-      named === undefined ? sockets : sockets.filter(({ sessionId }) => sessionId === named),
-      document,
-    );
+    const roster = await runEffect(fleet.roster);
+    const row = fleetRosterRow(roster, document, selection?.fence, named);
     if (!row) throw Error("This document is not open in exactly one Revit session.");
-    if (selection && (!row.document.fence || !sameOpenFence(row.document.fence, selection.fence)))
+    if (selection && !sameOpenFence(row.act.fence, selection.fence))
       throw Error("The admitted Families document opening changed.");
     home = { session: row.sessionId, key: document, fence: selection?.fence, named };
     const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;
     total = source.families.length;
-    // Extracted records carry no project decoration; the catalog's placed count is this document's.
     const placed = new Map(source.families.map((f) => [f.familyUniqueId, f.placedInstanceCount]));
     const keep = (record: Family) =>
       records.set(record.familyUniqueId, {
@@ -275,8 +262,6 @@ async function readFamiliesProgressively(
         let acquired = false;
         const stop = async () => {
           if (acquired) {
-            // Not a guarded discard (ADR 0038 guard 2): this session is the reader's own, started
-            // below with only family documents it opened to read, so no person's model state is in it.
             await lifecycle(() =>
               sdk(
                 sessionStopArgv({ id, unsaved: "discard", force: true, requestId: randomUUID() }),
@@ -290,26 +275,24 @@ async function readFamiliesProgressively(
             id,
             year: Number(source.revitVersion),
             background: true,
-            snapshot: hostOwnership.lane === "dev",
-            project: resolveStartProject(hostOwnership.lane, hostOwnership.sourceRoot),
+            snapshot: config.lane === "dev",
+            project: resolveStartProject(config.lane, config.sourceRoot),
           };
           const launched = await lifecycle(async () => {
             if (!useful()) return null;
             await sdk(sessionStartArgv({ ...start, plan: true }));
-            acquired = true; // Retain custody even when a launch answers late or fails.
+            acquired = true;
             return sdk<SessionStartResult>(sessionStartArgv({ ...start, requestId: randomUUID() }));
           });
           if (!launched) return null;
           if (launched.phase !== "ready") throw Error("Worker Revit did not become ready.");
-          // Even an unused boot teaches us its lower bound; do not repeat the same cheap-start mistake.
           costs.startupMs = Math.max(costs.startupMs, now() - startedAt);
           if (!useful()) {
             await stop();
             return null;
           }
-          // Each worker opens its own copy; the version check below rejects a file saved since Prepare.
-          folder ??= mkdir(productScratchPath(hostOwnership.rootPath), { recursive: true }).then(
-            () => mkdtemp(join(productScratchPath(hostOwnership.rootPath), "families-")),
+          folder ??= mkdir(productScratchPath(config.rootPath), { recursive: true }).then(() =>
+            mkdtemp(join(productScratchPath(config.rootPath), "families-")),
           );
           const file = join(await folder, `${id}.rvt`);
           await copyFile(source.copyPath!, file);
@@ -334,16 +317,17 @@ async function readFamiliesProgressively(
           const deadline = now() + 15_000;
           do {
             const attached = await runEffect(
-              SdkSession.resolve(bridge, { sdkSession: id }).pipe(
+              fleetResolveSession(fleet, { sdkSession: id }).pipe(
                 Effect.orElseSucceed(() => undefined),
               ),
             );
-            // The SDK names the worker's open by id; its roster row gives the key the read goes by.
-            const key = documentKeySchema.safeParse(
-              attached?.state?.openDocuments.find((doc) => doc.openId === openId)?.key,
-            ).data;
-            if (attached && key) {
-              target = { session: attached.sessionId, key };
+            const matchedDoc = attached?.documents.find((doc) => doc.act.fence.openId === openId);
+            if (attached && matchedDoc) {
+              target = {
+                session: attached.sessionId,
+                key: matchedDoc.act.key,
+                fence: matchedDoc.act.fence,
+              };
               break;
             }
             await sleep(250);
@@ -379,9 +363,6 @@ async function readFamiliesProgressively(
       return latest!;
     }
     await publish("reading", "Collecting project values");
-    // Temp placement opens a rolled-back DocumentSandbox transaction, which still emits
-    // DocumentChanged on OnIdling and invalidates this read's document-mark; type parameters and
-    // extracted family snapshots need no transaction.
     const final = await invoke(home, {
       filter,
       budget: { maxEntries: total || 1, maxSamplesPerEntry: 1000 },
@@ -393,7 +374,7 @@ async function readFamiliesProgressively(
       await publish("cancelled", "Cancelled");
       return latest!;
     }
-    const saved = await captures.saveFamilies({
+    const saved = await store.saveFamilies({
       ...base,
       result: final,
       progress: {
@@ -405,7 +386,7 @@ async function readFamiliesProgressively(
         workers: 1,
       },
     });
-    await captures.clearFamiliesProgress(document, filter);
+    await store.clearFamiliesProgress(document, filter);
     return saved;
   } catch (error) {
     message = run.cancelled ? undefined : detail(error);
@@ -430,20 +411,26 @@ async function readFamiliesProgressively(
 }
 
 const makeFamiliesReader = Effect.gen(function* () {
-  const services = yield* Effect.context<Needs>();
+  const config = yield* DesktopHostConfig;
+  const fleet = yield* RevitFleet;
+  const cache = yield* HeavyReadCache;
+  const marks = yield* HostDocumentMarks;
   const clock = yield* Clock.clockWith(Effect.succeed);
   const lock = yield* Semaphore.make(1);
-  const run = <A, E>(effect: Effect.Effect<A, E, Needs>) =>
-    // effect-edge: island, phase 5
-    Effect.runPromiseWith(services)(effect);
+  // effect-edge: island, phase 5
+  const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+  const launch = peRevitLaunchForConfig(config);
   const reader: Reader = {
-    marks: yield* HostDocumentMarks,
+    config,
+    fleet,
+    cache,
+    marks,
     runs: new Map(),
     run,
     lifecycle: (operation) => run(lock.withPermits(1)(Effect.promise(operation))),
     sdk: async <T>(args: string[]) => {
-      const raw = await run(runPeRevitCli(args));
-      const envelope = parsePeRevitEnvelope<T>(raw, args, peRevitLauncher());
+      const raw = await run(runPeRevitCliWithConfig(config, args));
+      const envelope = parsePeRevitEnvelope<T>(raw, args, launch);
       if (envelope.exitCode !== 0)
         throw Error(envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; "));
       return envelope.result!;
@@ -451,12 +438,8 @@ const makeFamiliesReader = Effect.gen(function* () {
     now: () => clock.currentTimeMillisUnsafe(),
     sleep: (ms) => run(Effect.sleep(ms)),
   };
-  // Every admitted read, start to cleanup (SDK stops, publication, scratch, costs file).
   const reads = new Set<Promise<unknown>>();
   let closed = false;
-  // Stop admission, cancel, then JOIN: a read finishes its own cleanup (publishing `cancelled`, its
-  // typed outcome) before this scope's dependencies close. A read starting an SDK worker has no
-  // native request to cancel yet; its `cancelled` flag stops it at the next checkpoint.
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
       closed = true;
@@ -468,7 +451,7 @@ const makeFamiliesReader = Effect.gen(function* () {
     }),
   );
   return {
-    read: (options: Parameters<typeof readFamiliesProgressively>[1]) => {
+    read: (options: ReadFamiliesOptions) => {
       if (closed) return Promise.reject(Error("The Families reader closed with its host."));
       const read = readFamiliesProgressively(reader, options);
       reads.add(read);
@@ -479,7 +462,6 @@ const makeFamiliesReader = Effect.gen(function* () {
       return read;
     },
     cancel: (id: string, document: DocumentKey) => cancelFamiliesRead(reader, id, document),
-    /** Serialized with every SDK start and stop this reader makes; exposed for the one test of that. */
     lifecycle: reader.lifecycle,
   };
 });

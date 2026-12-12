@@ -18,7 +18,7 @@ import {
   type ToolContribution,
 } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { peaProductTools } from "@pe/mcps";
+import { inProcessToolHost, peaProductTools, processToolHost } from "@pe/mcps";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -33,10 +33,8 @@ import {
   rhvacTakeoffDesktop,
   type RhvacRoots,
 } from "./rhvac-runner.ts";
-import { withInvocationContext } from "@pe/runtime/context";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
-import { hostOwnership } from "../host-ownership.ts";
 import { capturePage } from "../page-publication.ts";
 import {
   cancelSdkStep,
@@ -44,9 +42,10 @@ import {
   classifySdkOpState,
   SDK_REQUEST_ID,
   sdkEnvelope,
+  type SdkCliLaunchConfig,
   type SdkEnvelopeShape,
   type SdkOpRead,
-} from "../sdk-dispatch.ts";
+} from "./sdk-cli-step.ts";
 
 /* ── 1. PagePreviewCapturer (Edge / @pe/browser) ─────────────────────────────────────────── */
 
@@ -124,9 +123,7 @@ function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
 }
 
 /** Desktop `RhvacRunner` Layer executing the real desktop RHVAC runner (`./rhvac-runner.ts`). */
-export function desktopRhvacRunnerLayer(
-  roots: RhvacRoots = { sourceRoot: hostOwnership.sourceRoot, rootPath: hostOwnership.rootPath },
-): Layer.Layer<RhvacRunner> {
+export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRunner> {
   return Layer.succeed(
     RhvacRunner,
     RhvacRunner.of({
@@ -200,13 +197,15 @@ function toolWrites(key: LocalToolKey, tool: unknown): boolean {
 }
 
 export interface LocalMcpToolsOptions {
-  /** Bound host base URL forwarded into `withInvocationContext` for `contextFetch`. */
+  /** Bound host base URL for out-of-process fallback (`processToolHost`). */
   readonly hostBaseUrl?: string;
-  /** Additional transport headers forwarded into `withInvocationContext`. */
-  readonly headers?: Readonly<Record<string, string>>;
+  /** Optional in-process HTTP handler (`InProcDoor`) for zero-loopback MCP tool calls (P-009). */
+  readonly handle?: (
+    identity: import("@pe/host-core").RequestIdentityValue,
+  ) => (request: Request) => Promise<Response>;
 }
 
-/** Build desktop-only MCP `ToolContribution`s wrapped in `withInvocationContext` so `contextFetch` preserves caller/signal. */
+/** Build desktop-only MCP `ToolContribution`s over explicit `PeaToolHost` (zero ALS, P-009). */
 export function makeLocalMcpTools(
   options: LocalMcpToolsOptions = {},
 ): ReadonlyArray<ToolContribution> {
@@ -219,7 +218,8 @@ export function makeLocalMcpTools(
       writes: toolWrites(key, tool),
       run: (input: unknown) =>
         Effect.gen(function* () {
-          const { requestId, caller } = yield* RequestIdentity;
+          const identity = yield* RequestIdentity;
+          const { requestId, caller } = identity;
           const parsed = yield* Effect.try({
             try: () => tool.inputSchema.parse(input),
             catch: (error) => ({
@@ -227,20 +227,25 @@ export function makeLocalMcpTools(
             }),
           });
           return yield* Effect.tryPromise({
-            try: (signal) =>
-              withInvocationContext(
-                {
-                  caller,
-                  signal,
-                  ...(options.hostBaseUrl ? { hostBaseUrl: options.hostBaseUrl } : {}),
-                  ...(options.headers ? { headers: options.headers } : {}),
-                },
-                () =>
-                  tool.execute(parsed as never, {
-                    agent: { toolCallId: requestId },
-                    mcp: { extra: { requestId } },
-                  }),
-              ),
+            try: async (signal) => {
+              const bound = options.handle
+                ? inProcessToolHost({
+                    handle: options.handle(identity),
+                    caller,
+                    publicBaseUrl: options.hostBaseUrl ?? "http://127.0.0.1:0",
+                    signal,
+                  })
+                : { host: processToolHost(options.hostBaseUrl, signal), release: () => {} };
+              try {
+                return await tool.execute(parsed as never, {
+                  agent: { toolCallId: requestId },
+                  mcp: { extra: { requestId } },
+                  host: bound.host,
+                });
+              } finally {
+                bound.release();
+              }
+            },
             catch: (error) => ({
               message: error instanceof Error ? error.message : String(error),
             }),
@@ -297,7 +302,10 @@ export function classifyRevitCliOpState(
 }
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
-export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
+export function makeRevitLaunchStep(
+  kind = "pe-revit-cli",
+  config?: SdkCliLaunchConfig,
+): StepContribution {
   const dispatch = Effect.fn("DesktopRevitLaunchStep.dispatch")(function* (step: {
     readonly requestId: string;
     readonly key: string;
@@ -307,12 +315,19 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
     if (!parsed.success) {
       return { kind: "refused", message: "Invalid pe-revit step input." };
     }
+    if (!config) {
+      return { kind: "refused", message: "Desktop host config is required to launch pe-revit." };
+    }
     const rawArgv = parsed.data.argv;
     const args = rawArgv.map((arg) => (arg === SDK_REQUEST_ID ? step.requestId : arg));
-    const spawned = yield* Effect.tryPromise({
-      try: () => sdkEnvelope<unknown>(args, parsed.data.limit ?? "15 minutes"),
-      catch: (error) => (error instanceof Error ? error.message : String(error)),
-    }).pipe(Effect.result);
+    const spawned = yield* sdkEnvelope<unknown>(
+      config,
+      args,
+      parsed.data.limit ?? "15 minutes",
+    ).pipe(
+      Effect.mapError((error) => error.message),
+      Effect.result,
+    );
 
     if (spawned._tag === "Failure") {
       return { kind: "unknown", dispatched: true, message: spawned.failure };
@@ -323,10 +338,17 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
   const opState = Effect.fn("DesktopRevitLaunchStep.opState")(function* (
     requestId: string,
   ): Effect.fn.Return<AttemptOutcome> {
-    const spawned = yield* Effect.tryPromise({
-      try: () => sdkEnvelope<SdkOpRead>(opResultArgv({ requestId })),
-      catch: (error) => (error instanceof Error ? error.message : String(error)),
-    }).pipe(Effect.result);
+    if (!config) {
+      return {
+        kind: "unknown",
+        dispatched: true,
+        message: "Desktop host config is required to read pe-revit op state.",
+      };
+    }
+    const spawned = yield* sdkEnvelope<SdkOpRead>(config, opResultArgv({ requestId })).pipe(
+      Effect.mapError((error) => error.message),
+      Effect.result,
+    );
 
     if (spawned._tag === "Failure") {
       return { kind: "unknown", dispatched: true, message: spawned.failure };
@@ -335,22 +357,28 @@ export function makeRevitLaunchStep(kind = "pe-revit-cli"): StepContribution {
   });
 
   const cancel = Effect.fn("DesktopRevitLaunchStep.cancel")(function* (requestId: string) {
-    yield* Effect.tryPromise({
-      try: () => cancelSdkStep(requestId),
-      catch: () => undefined,
-    }).pipe(Effect.ignore);
+    if (!config) return;
+    yield* cancelSdkStep(config, requestId).pipe(Effect.ignore);
   });
 
   return { kind, dispatch, opState, cancel };
 }
 
+export interface DesktopContributionsOptions {
+  readonly routes?: ReadonlyArray<RouteContribution>;
+  readonly tools?: ReadonlyArray<ToolContribution>;
+  readonly steps?: ReadonlyArray<StepContribution>;
+  readonly localMcp?: LocalMcpToolsOptions;
+  readonly revitCliConfig?: SdkCliLaunchConfig;
+}
+
 /** Convenience `HostContributions` Layer bundling desktop tools, `pe-revit` CLI step, and optional routes. */
 export function desktopContributionsLayer(
-  routes: ReadonlyArray<RouteContribution> = [],
+  options: DesktopContributionsOptions = {},
 ): Layer.Layer<HostContributions> {
   return Layer.succeed(HostContributions, {
-    routes,
-    tools: makeLocalMcpTools(),
-    steps: [makeRevitLaunchStep()],
+    routes: options.routes ?? [],
+    tools: options.tools ?? makeLocalMcpTools(options.localMcp),
+    steps: options.steps ?? [makeRevitLaunchStep("pe-revit-cli", options.revitCliConfig)],
   });
 }

@@ -1,50 +1,96 @@
 import { readCredential, reveal } from "@pe/host-contracts/credential-read";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { request as httpRequest } from "node:http";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { randomUUID, createHash } from "node:crypto";
+import { unlinkSync } from "node:fs";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
 import { resolveLaneAndRoot, runtimeRoot } from "./runtime-owner.ts";
-import { createHash } from "node:crypto";
-import { unlinkSync } from "node:fs";
 import { z } from "zod";
 import { actionAdmissionSchema } from "@pe/host-contracts/agent";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { InvocationContext } from "./invocation-context.browser.ts";
+import type { InvocationContext, InvocationRecord } from "./invocation-context.browser.ts";
 export type {
   InvocationContext,
   RequestPrincipal,
   InvocationRecord,
 } from "./invocation-context.browser.ts";
-import type { InvocationRecord } from "./invocation-context.browser.ts";
+
+/**
+ * How Node code reaches a Pe host (ADR 0072, P-009). There is no ambient per-request context: no
+ * ambient async context, on any platform. Two transports exist, and the URL a caller holds picks one:
+ *
+ * - **Out of process** (the `pea` CLI, stdio MCP, a harness child): a plain HTTP call to the bound
+ *   host carrying this process's own caller context (`HOST_CONTEXT_VARIABLE`, the terminal token).
+ * - **In process** (an MCP tool the host itself runs): the host binds the request's verified
+ *   identity to a private `http://<id>.pe.invalid` origin (`bindHostOrigin`) and hands the tool
+ *   that origin as its base URL. A request to it never touches the network: it is handed to the
+ *   bound handler (the host's `@pe/host-core` `InProcDoor`) under that identity. `.invalid` never
+ *   resolves (RFC 6761), so a leaked origin fails closed rather than reaching another server.
+ */
 
 export const PE_AGENT_SHELL_VARIABLE = "PE_AGENT_SHELL";
 
-const context = new AsyncLocalStorage<InvocationContext>();
-export const invocationContext = () => context.getStore();
-export const withInvocationContext = <T>(value: InvocationContext, run: () => T): T => {
-  const headers = new Headers(value.headers);
-  const token = readCredential(
+/**
+ * No ambient invocation context exists (P-009 deleted the in-host ambient async store); this always
+ * answers `undefined`, like the browser variant. It stays only so both `./context` variants share
+ * one API for `@pe/product-catalog`'s action client, which falls back to its own process maps.
+ * Delete it with that last reader.
+ */
+export const invocationContext = (): InvocationContext | undefined => undefined;
+
+/* ── In-process host origins ──────────────────────────────────────────────────────────────── */
+
+const HOST_ORIGIN_SUFFIX = ".pe.invalid";
+type HostOriginHandler = (request: Request) => Promise<Response>;
+/** Bound origin → handler. An entry lives exactly as long as its binder holds it (one tool call). */
+const hostOrigins = new Map<string, HostOriginHandler>();
+/** Pending admissions of in-process callers: memory only, released with their origin. */
+const hostOriginOutbox = new Map<string, Map<string, InvocationRecord>>();
+
+export interface HostOrigin {
+  /** `http://<id>.pe.invalid`: the base URL the bound caller passes to every Pe client. */
+  readonly baseUrl: string;
+  /** Unbinds the origin; a request to it afterwards rejects. Idempotent. */
+  readonly release: () => void;
+}
+
+/**
+ * Binds `handle` to a fresh private origin. Every `contextFetch` to that origin becomes
+ * `handle(request)`, with the request's URL unchanged; the handler maps it onto its own door.
+ */
+export function bindHostOrigin(handle: HostOriginHandler): HostOrigin {
+  const origin = `http://${randomUUID()}${HOST_ORIGIN_SUFFIX}`;
+  hostOrigins.set(origin, handle);
+  hostOriginOutbox.set(origin, new Map());
+  return {
+    baseUrl: origin,
+    release: () => {
+      hostOrigins.delete(origin);
+      hostOriginOutbox.delete(origin);
+    },
+  };
+}
+
+/** The bound origin a host-slot string names, if any (action-client slots embed their base URL). */
+const boundOutbox = (slot: string) => {
+  for (const [origin, outbox] of hostOriginOutbox) if (slot.includes(origin)) return outbox;
+  return undefined;
+};
+
+/* ── Out-of-process action outbox (CLI) ───────────────────────────────────────────────────── */
+
+function terminalToken() {
+  return readCredential(
     "caller:terminal",
     () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
   );
-  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
-  // Capture transport identity before async tool/process entry; retain live caller capabilities.
-  return context.run({ ...value, headers: Object.freeze(Object.fromEntries(headers)) }, run);
-};
-
+}
 function capturedContextHash() {
-  const held = invocationContext();
-  const identity = held
-    ? new Headers(held.headers).get(HOST_CONTEXT_HEADER)
-    : process.env[HOST_CONTEXT_VARIABLE]?.trim();
   return createHash("sha256")
-    .update(identity || "human")
+    .update(process.env[HOST_CONTEXT_VARIABLE]?.trim() || "human")
     .digest("hex");
 }
 function outboxFile(slot: string) {
@@ -65,6 +111,8 @@ const outboxKind = stateKind({
 });
 /** An outbox entry can be resumed only by the context that wrote it. */
 export function readOutbox(slot: string): InvocationRecord | undefined {
+  const bound = boundOutbox(slot);
+  if (bound) return bound.get(slot);
   const file = outboxFile(slot);
   const read = readFile(file);
   if (read.kind === "unavailable") throw read.error;
@@ -77,6 +125,12 @@ export function readOutbox(slot: string): InvocationRecord | undefined {
   return record;
 }
 export function writeOutbox(slot: string, value?: InvocationRecord): void {
+  const bound = boundOutbox(slot);
+  if (bound) {
+    if (value) bound.set(slot, structuredClone(value));
+    else bound.delete(slot);
+    return;
+  }
   const file = outboxFile(slot);
   const path = file.path;
   // Clearing or acknowledging pending bytes cannot transfer their original causal authority.
@@ -94,83 +148,35 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
   );
 }
 
-/** Node fetch drops Host. Internal proxy requests must retain the verified authority on the wire. */
-export const hostFetch: typeof fetch = async (input, init) => {
-  const request = new Request(input, init);
-  if (!request.headers.has("host")) return globalThis.fetch(input, init);
-  if (new URL(request.url).protocol !== "http:")
-    throw Error("Host forwarding requires an HTTP backend.");
-  return new Promise<Response>((resolve, reject) => {
-    const outgoing = httpRequest(
-      request.url,
-      {
-        method: request.method,
-        headers: Object.fromEntries(request.headers),
-        signal: request.signal,
-      },
-      (incoming) => {
-        const headers = new Headers();
-        for (const [key, value] of Object.entries(incoming.headers)) {
-          if (Array.isArray(value)) value.forEach((part) => headers.append(key, part));
-          else if (value !== undefined) headers.set(key, value);
-        }
-        const status = incoming.statusCode!;
-        const empty = request.method === "HEAD" || [204, 205, 304].includes(status);
-        if (empty) incoming.resume();
-        resolve(
-          new Response(empty ? null : (Readable.toWeb(incoming) as ReadableStream<Uint8Array>), {
-            status,
-            headers,
-            statusText: incoming.statusMessage,
-          }),
-        );
-      },
-    );
-    outgoing.on("error", reject);
-    if (request.body)
-      void pipeline(Readable.fromWeb(request.body as never), outgoing).catch(reject);
-    else outgoing.end();
-  });
-};
+/* ── The one fetch ────────────────────────────────────────────────────────────────────────── */
 
-/** Forward only to the bound host. External docs/assets never receive operator identity. */
+/**
+ * A bound in-process origin goes to its handler; a loopback host call carries this process's
+ * caller context and runtime owner; anything else (external docs, assets) is a plain fetch that
+ * never receives operator identity.
+ */
 export const contextFetch: typeof fetch = (input, init) => {
-  const held = invocationContext();
   const address = input instanceof Request ? input.url : String(input);
-  const url = held?.hostBaseUrl ? new URL(address, held.hostBaseUrl) : URL.parse(address);
-  if (
-    !url ||
-    (held?.hostBaseUrl
-      ? url.origin !== new URL(held.hostBaseUrl).origin
-      : url.hostname !== "127.0.0.1")
-  )
-    return globalThis.fetch(input, init);
+  const url = URL.parse(address);
+  const bound = url && hostOrigins.get(url.origin);
+  if (bound) {
+    try {
+      return bound(new Request(input, init));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+  if (url?.hostname.endsWith(HOST_ORIGIN_SUFFIX))
+    return Promise.reject(new TypeError(`The in-process host origin ${url.origin} is released.`));
+  if (!url || url.hostname !== "127.0.0.1") return globalThis.fetch(input, init);
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
-  for (const [key, value] of Object.entries(held?.headers ?? {})) headers.set(key, value);
   headers.set(HOST_RUNTIME_SERVICE_HEADER, resolveLaneAndRoot().serviceName);
-  carryContext(headers);
-  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-  return hostFetch(input, {
-    ...init,
-    headers,
-    signal:
-      held?.signal && signal ? AbortSignal.any([held.signal, signal]) : (held?.signal ?? signal),
-  });
+  const token = terminalToken();
+  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
+  return globalThis.fetch(input, { ...init, headers });
 };
 
 /** Whether a host call from here carries a caller context, and so may have a thread of its own. */
 export const carriesCallerContext = (): boolean =>
-  invocationContext()
-    ? new Headers(invocationContext()!.headers).has(HOST_CONTEXT_HEADER)
-    : Boolean(process.env[HOST_CONTEXT_VARIABLE]?.trim());
-
-/** This process's caller context (a harness child's, or the owner's terminal's) rides every host call. */
-function carryContext(headers: Headers) {
-  if (invocationContext()) return;
-  const token = readCredential(
-    "caller:terminal",
-    () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
-  );
-  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
-}
+  Boolean(process.env[HOST_CONTEXT_VARIABLE]?.trim());
