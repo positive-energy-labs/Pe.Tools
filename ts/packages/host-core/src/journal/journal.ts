@@ -1434,7 +1434,15 @@ export const makeJournal = (options: JournalOptions = {}) =>
       Effect.gen(function* () {
         const { caller } = by;
         const id = options?.id ?? crypto.randomUUID();
-        const intentSha = options?.intentSha ?? sha256Hex(canonicalJson({ key: cmd.key, input }));
+        const intentSha =
+          options?.intentSha ??
+          sha256Hex(
+            canonicalJson(
+              options?.target !== undefined
+                ? { key: cmd.key, target: options.target, input }
+                : { key: cmd.key, input },
+            ),
+          );
         const answer = (receipt: ActionReceipt) =>
           options?.wait === false ? Effect.succeed(receipt) : wait(id);
         // Replay first: an id already admitted answers from its row and never binds again.
@@ -1477,7 +1485,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           id,
           key: cmd.key,
           caller,
-          target: bound.target ?? { kind: "host" },
+          target: bound.target ?? options?.target ?? { kind: "host" },
           input:
             input !== null && typeof input === "object" && !Array.isArray(input)
               ? (input as Record<string, unknown>)

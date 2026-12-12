@@ -26,8 +26,9 @@ import { receiptHold } from "../runs.ts";
  * and its fact names only that Work: the Timeline cannot name every Work at a document from its
  * args (Wave 2 owes that dep).
  */
+export const SHELL_TIMELINE_LEAF_NAME = "shell-timeline" as const;
 const shellTimelineInput = leaf(
-  "shell-timeline",
+  SHELL_TIMELINE_LEAF_NAME,
   shellTimelineArgsSchema,
   shellTimelineSchema,
   ({ document }) => [feedDep.shell, feedDep.receipts(document), feedDep.document(document)],

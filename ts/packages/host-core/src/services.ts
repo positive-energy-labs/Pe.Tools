@@ -198,6 +198,7 @@ export class ActionJournal extends Context.Service<
       by: Writer,
       options?: {
         readonly id?: string;
+        readonly target?: ExecutionTarget;
         readonly intentSha?: Sha256;
         readonly wait?: boolean;
         readonly resent?: boolean;

@@ -168,8 +168,9 @@ const workTimelineDeps = (
     ),
   ];
 };
+export const WORK_TIMELINE_LEAF_NAME = "work-timeline" as const;
 const workTimelineInput = leaf(
-  "work-timeline",
+  WORK_TIMELINE_LEAF_NAME,
   timelineInput,
   workTimelineSchema,
   (args) => workTimelineDeps(args),

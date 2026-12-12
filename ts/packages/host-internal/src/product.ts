@@ -22,7 +22,14 @@ import type { RunPods } from "./pod-runner.ts";
 import type { HostNativeRead } from "./native-read.ts";
 import type { RequestIdentity } from "./request-contracts.d.ts";
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { body, leaf, type LeafDep, type Read, type ReadContext } from "./reads/door.ts";
+import {
+  LEAF_PREFIXES,
+  body,
+  leaf,
+  type LeafDep,
+  type Read,
+  type ReadContext,
+} from "./reads/door.ts";
 
 export {
   actFor,
@@ -90,9 +97,13 @@ export const hostFile = <F extends ProductDeclaration["files"], K extends keyof 
   const file: F[K] = product.files[key];
   // Typed here and not by `leaf`'s inference, so each schema keeps its declared type and a read
   // infers from it.
-  return leaf(`file:${key}`, file.input, file.output, hostFileDep, validate) as ReturnType<
-    typeof hostFile<F, K>
-  >;
+  return leaf(
+    `${LEAF_PREFIXES.file}${key}`,
+    file.input,
+    file.output,
+    hostFileDep,
+    validate,
+  ) as ReturnType<typeof hostFile<F, K>>;
 };
 /**
  * A host file's body reads the host's kept captures and the document its args name: it moves with
@@ -128,7 +139,12 @@ export const homeLeaf = <P extends Pick<ProductDeclaration, "homes">, T>(
   const { key } = product.homes[name];
   return {
     // `home:` names a home's input apart from a declared host file of the same key.
-    ...leaf(`home:${key}`, documentKeySchema.nullable(), reader.schema, homeDep(key)),
+    ...leaf(
+      `${LEAF_PREFIXES.home}${key}`,
+      documentKeySchema.nullable(),
+      reader.schema,
+      homeDep(key),
+    ),
     from: (files: HomeFiles["Service"], pointer?: string | null) =>
       Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
   };

@@ -107,8 +107,23 @@ export type LeafDep<I> = DepOf<I> | "immutable";
 // Method-declared, so a leaf stays assignable where a read infers its input from the call's args
 // (like `content` below); `leaf()` still checks the dep against its own input.
 type DepOf<I> = { dep(args: I): FeedDep | readonly FeedDep[] }["dep"];
-export interface Leaf<I, O> {
-  readonly name: string;
+export const DOOR_LEAF_NAMES = {
+  documentMark: "document-mark",
+  captureFile: "file:capture",
+  native: "native",
+  firmFile: "file:firm",
+  settingsFile: "file:settings",
+} as const;
+export type DoorLeafName = (typeof DOOR_LEAF_NAMES)[keyof typeof DOOR_LEAF_NAMES];
+
+export const LEAF_PREFIXES = {
+  local: "local:",
+  file: "file:",
+  home: "home:",
+} as const;
+
+export interface Leaf<I, O, N extends string = string> {
+  readonly name: N;
   readonly input: z.ZodType<I>;
   readonly output: z.ZodType<O>;
   readonly leaf: true;
@@ -123,13 +138,13 @@ export interface Leaf<I, O> {
  * name has one dep: re-declaring a name with another dep is refused, never shadowed.
  */
 const declared = new Map<string, LeafDep<any>>();
-export const leaf = <I, O>(
-  name: string,
+export const leaf = <I, O, const N extends string = string>(
+  name: N,
   input: z.ZodType<I>,
   output: z.ZodType<O>,
   dep: LeafDep<I>,
   validate = true,
-): Leaf<I, O> => {
+): Leaf<I, O, N> => {
   if (dep !== "immutable" && typeof dep !== "function")
     throw Error(`Leaf '${name}' declares neither dep(args) nor "immutable"`);
   const prior = declared.get(name);
@@ -153,7 +168,7 @@ export const leafDeps = <I>(dep: LeafDep<I>, args: I, name = "leaf"): readonly F
 };
 /** Validated last: a document mark fences every other input the read re-checked. */
 export const documentMark = leaf(
-  "document-mark",
+  DOOR_LEAF_NAMES.documentMark,
   documentKeySchema,
   z.object({
     observedSince: z.number(),
@@ -163,7 +178,7 @@ export const documentMark = leaf(
   feedDep.document,
 );
 const assetFile = leaf(
-  "file:capture",
+  DOOR_LEAF_NAMES.captureFile,
   z.string().regex(/^[0-9a-f]{64}$/),
   z.string().regex(/^[0-9a-f]{64}$/),
   // Content-addressed: the sha names the bytes.
@@ -176,7 +191,7 @@ export { nativeArgs, type NativeArgs, type NativeValue };
  * host/session target, with the Machine census that names the sessions.
  */
 const nativeLeaf = leaf(
-  "native",
+  DOOR_LEAF_NAMES.native,
   nativeArgs,
   z.object({ body: z.unknown(), version: z.string().nullable() }),
   ({ target }) => (target.kind === "document" ? feedDep.document(target.key) : feedDep.machine),
@@ -232,7 +247,7 @@ export type FirmValue<T> =
     }
   | z.output<typeof noSharedRoot>;
 /** The firm file layer (ADR 0026): the firm's per-owner `<owner>.json` as read, before `resolveFirm` decodes it. */
-export const firm = leaf("file:firm", firmOwner, firmFileSchema, (owner) =>
+export const firm = leaf(DOOR_LEAF_NAMES.firmFile, firmOwner, firmFileSchema, (owner) =>
   feedDep.settings("firm", owner),
 );
 /**
@@ -240,7 +255,7 @@ export const firm = leaf("file:firm", firmOwner, firmFileSchema, (owner) =>
  * slice 6b). The project tier is the home the model's pointer names; `target: null` has none.
  */
 export const settingsFile = leaf(
-  "file:settings",
+  DOOR_LEAF_NAMES.settingsFile,
   z.strictObject({ owner: firmOwner, target: documentKeySchema.nullable() }),
   settingTiersSchema,
   ({ owner, target }) => [

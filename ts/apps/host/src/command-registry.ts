@@ -574,24 +574,30 @@ interface BoundExecutorPlan {
 const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici);
 
 /**
- * Adapt any registered `CommandExecutor` onto `@pe/host-core`'s typed `Command<ActionAdmission, P>`
+ * Adapt any registered `CommandExecutor` onto `@pe/host-core`'s typed `Command<Record<string, unknown>, P>`
  * so `ActionJournal.execute(...)` owns claims, single-use receipts, held acts, step settlement, and
- * conditional Work retirement.
+ * conditional Work retirement without double-wrapping `admission` inside `receipt.input` (D-003).
  */
 function toCoreCommand(
   executor: CommandExecutor,
-  key: string,
+  meta: Pick<ActionAdmission, "id" | "key" | "target">,
   options: {
     readonly journal: ActionJournal["Service"];
     readonly workWrite?: WorkWrite["Service"];
     readonly workspace?: CommandResourceDependencies["workspace"];
     readonly homesServices?: Context.Context<HomesServices>;
   },
-): CoreCommand<ActionAdmission, BoundExecutorPlan> {
+): CoreCommand<Record<string, unknown>, BoundExecutorPlan> {
   return {
-    key,
-    bind: (admission, { by }) =>
+    key: meta.key,
+    bind: (input, { by }) =>
       Effect.gen(function* () {
+        const admission: ActionAdmission = {
+          id: meta.id,
+          key: meta.key,
+          target: meta.target,
+          input,
+        };
         const receipts = yield* options.journal
           .read({})
           .pipe(Effect.provideService(RequestIdentity, by));
@@ -714,12 +720,28 @@ function toCoreCommand(
           effect: () => Effect.void,
           publishWork: (workKey, route, patches) =>
             Effect.gen(function* () {
+              // When the desktop `RouteWorkspace` is mounted, publish through it so the stored
+              // envelope shape, in-memory view, FactClock, and `/feed` stay in sync with
+              // `/pe/route-state/:route` (otherwise `settings.adopt` writes an invisible basis).
+              if (options.workspace) {
+                const live = yield* Effect.promise(() =>
+                  options.workspace!.viewUncaptured(workKey, route),
+                );
+                const res = yield* Effect.promise(() =>
+                  options.workspace!.publish(
+                    workKey,
+                    route,
+                    [...patches],
+                    live?.revision ?? 0,
+                    boundPlan.context.admission.id,
+                  ),
+                );
+                if (!res.ok) return yield* Effect.fail(refused("Work publish refused"));
+                return res;
+              }
               if (options.workWrite) {
-                const live = options.workspace
-                  ? yield* Effect.promise(() => options.workspace!.viewUncaptured(workKey, route))
-                  : null;
                 const updated = yield* options.workWrite
-                  .put(workKey, { patches, expectedRevision: live?.revision ?? 0 }, boundPlan.by)
+                  .put(workKey, { patches, expectedRevision: 0 }, boundPlan.by)
                   .pipe(Effect.mapError(toRefused));
                 return {
                   ok: true as const,
@@ -731,16 +753,7 @@ function toCoreCommand(
                   { ok: true }
                 >;
               }
-              if (!options.workspace)
-                return yield* Effect.fail(refused("Work storage is unavailable"));
-              const live = yield* Effect.promise(() =>
-                options.workspace!.viewUncaptured(workKey, route),
-              );
-              const res = yield* Effect.promise(() =>
-                options.workspace!.publish(workKey, route, [...patches], live?.revision ?? 0),
-              );
-              if (!res.ok) return yield* Effect.fail(refused("Work publish refused"));
-              return res;
+              return yield* Effect.fail(refused("Work storage is unavailable"));
             }),
           step: (kind, stepKey, input, execute, stepOptions) =>
             Effect.gen(function* () {
@@ -784,13 +797,73 @@ function toCoreCommand(
             outcomes,
             boundPlan.context.admission.input,
           );
-          const first = declared.find((entry) => entry.paths.length > 0);
-          if (first) {
-            confirmedRetirement = {
-              key: first.work,
-              consumedAt: boundPlan.workConsumedAt,
-              paths: first.paths,
+          if (options.workspace) {
+            const consumedAt = boundPlan.workConsumedAt;
+            const overlapsPath = (
+              a: readonly (string | number)[],
+              b: readonly (string | number)[],
+            ) => {
+              const len = Math.min(a.length, b.length);
+              for (let i = 0; i < len; i++) if (String(a[i]) !== String(b[i])) return false;
+              return true;
             };
+            const readPath = (root: unknown, path: readonly (string | number)[]): unknown => {
+              let cur: unknown = root;
+              for (const seg of path) {
+                if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+                cur = (cur as Record<string, unknown>)[String(seg)];
+              }
+              return cur;
+            };
+            for (const entry of declared) {
+              if (!entry.paths.length) continue;
+              const current = yield* Effect.promise(() =>
+                options.workspace!.viewUncaptured(entry.work, entry.route),
+              );
+              if (!current) continue;
+              const history = current.history;
+              const writtenAt = (path: readonly (string | number)[]) => {
+                if (history) {
+                  for (let i = history.acks.length - 1; i >= 0; i--) {
+                    const ack = history.acks[i]!;
+                    if (ack.patches.some((patch) => overlapsPath(patch.path, path))) {
+                      return ack.revision;
+                    }
+                  }
+                  if (history.from <= consumedAt + 1) return consumedAt;
+                }
+                return null;
+              };
+              const patches: Array<{ path: string[]; value: unknown }> = [];
+              for (const path of entry.paths) {
+                const cell = readPath(current.doc, path) as { edit?: unknown } | undefined;
+                if (!cell?.edit) continue;
+                const editPath = [...path, "edit"];
+                const lastWrite = writtenAt(editPath);
+                if (lastWrite === null || lastWrite > consumedAt) continue;
+                patches.push({ path: editPath.map(String), value: null });
+              }
+              if (patches.length) {
+                yield* Effect.promise(() =>
+                  options.workspace!.publish(
+                    entry.work,
+                    entry.route,
+                    patches,
+                    current.revision,
+                    boundPlan.context.admission.id,
+                  ),
+                );
+              }
+            }
+          } else {
+            const first = declared.find((entry) => entry.paths.length > 0);
+            if (first) {
+              confirmedRetirement = {
+                key: first.work,
+                consumedAt: boundPlan.workConsumedAt,
+                paths: first.paths,
+              };
+            }
           }
         }
         return { result, confirmedRetirement };
@@ -856,6 +929,7 @@ export function bindCommandRuntime(
         by,
         {
           id: admission.id,
+          target: admission.target,
           wait: options?.wait,
           resent: options?.resent,
           sentAt: options?.sentAt,
@@ -863,14 +937,19 @@ export function bindCommandRuntime(
       );
     }
     const executor = resolve(admission.key);
-    const coreCommand = toCoreCommand(executor, admission.key, {
-      journal,
-      workWrite: deps.workWrite,
-      workspace: deps.workspace,
-      homesServices: deps.homesServices,
-    });
-    return journal.execute(coreCommand, admission, by, {
+    const coreCommand = toCoreCommand(
+      executor,
+      { id: admission.id, key: admission.key, target: admission.target },
+      {
+        journal,
+        workWrite: deps.workWrite,
+        workspace: deps.workspace,
+        homesServices: deps.homesServices,
+      },
+    );
+    return journal.execute(coreCommand, admission.input, by, {
       id: admission.id,
+      target: admission.target,
       wait: options?.wait,
       resent: options?.resent,
       sentAt: options?.sentAt,
