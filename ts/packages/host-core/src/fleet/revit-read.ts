@@ -219,27 +219,18 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       switch (dispatched.outcome.kind) {
         case "succeeded": {
           const body = dispatched.outcome.result as NativeReadOutput<K>;
-          // Authoritative observation version from Revit's document freshness identity (open fence
+          // Authoritative observation version from pre-dispatch Revit document freshness (open fence
           // + monotonic `DocumentChanged` changeRevision) — NEVER hashing volatile per-call response
-          // fields (`document.readAt`, `elapsedMs`, unstable array order) (D-010).
-          let version = args.version;
-          if (version === undefined) {
-            if (resolved.doc) {
-              const latestRoster = yield* fleet.roster;
-              const liveDoc =
-                latestRoster.documents.find(
-                  (doc) =>
-                    doc.sessionId === resolved.sessionId &&
-                    doc.act.key === resolved.doc!.act.key &&
-                    sameOpenFence(doc.act.fence, resolved.doc!.act.fence),
-                ) ?? resolved.doc;
-              version = documentFreshnessVersion(liveDoc);
-            } else {
-              version = resolved.session
+          // fields (`document.readAt`, `elapsedMs`, unstable array order) (D-010), and NEVER
+          // re-reading post-dispatch roster so a racing `DocumentChanged` cannot mislabel an
+          // N-observed read as N+1 (P-109).
+          const version =
+            args.version ??
+            (resolved.doc
+              ? documentFreshnessVersion(resolved.doc)
+              : resolved.session
                 ? sessionFreshnessVersion(resolved.session)
-                : `session:${resolved.sessionId}`;
-            }
-          }
+                : `session:${resolved.sessionId}`);
           return {
             body,
             version,
