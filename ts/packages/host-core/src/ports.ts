@@ -2,6 +2,9 @@
 import { type Brand, Context, type Effect, type Option, Schema, type Stream } from "effect";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core";
+import type { HostLane } from "@pe/host-contracts/runtime-owner";
+
+export type { HostLane };
 
 /* ── 0. Shared values ─────────────────────────────────────────────────────────────────────── */
 /** 64 lowercase hex. Minted only by `sha256Hex` (src/sha256.ts, pure JS, sync) or a `BlobStore`. */
@@ -207,7 +210,7 @@ export type Verified =
   | {
       readonly kind: "agent";
       readonly thread: string;
-      /** The live turn; null between turns. */
+      /** The attributed turn for this call/hop; null between turns. */
       readonly turn: string | null;
       /** True if Stop was already asked when this was verified: admission refuses on it. */
       readonly stopRequested: boolean;
@@ -252,7 +255,7 @@ export class HostConfig extends Context.Service<
   HostConfig,
   {
     readonly serviceName: string;
-    readonly lane: string;
+    readonly lane: HostLane;
     readonly buildStamp: string | null;
     readonly revit: boolean;
   }
