@@ -1,32 +1,40 @@
 /**
  * In-process Pe HTTP door (ADR 0072, P-009).
  *
- * Reuses Effect's `HttpRouter.toWebHandler` with per-request `Context.make(RequestIdentity, id)`
- * and `@pe/host-contracts/agent/pe-api`'s `createPeClient(IN_PROC_BASE_URL, ...)`, eliminating
- * loopback `127.0.0.1` HTTP self-fetches and AsyncLocalStorage shims.
+ * Builds an Effect `HttpRouter` route layer in the caller's `Scope`, against the caller's own live
+ * services, and dispatches Web `Request`s to it through `HttpEffect.toWebHandlerWith` (the
+ * machinery under `HttpRouter.toWebHandler`). Each request runs on its own fiber whose context
+ * carries that request's `RequestIdentity`, so concurrent callers never see each other's identity:
+ * no AsyncLocalStorage, no module state, and no loopback `127.0.0.1` HTTP. Nothing here calls
+ * `globalThis.fetch`.
+ *
+ * Boundary: the door wraps the Pe routes only. `/pe/mcp` (`PE_MCP_PATH`) is the outer door that
+ * MCP tools enter by; a tool reaches Pe through `door.client(id)`, so the door refuses that path
+ * rather than let a tool call back into its own MCP session.
  */
-import { Context, Effect, Layer, type Scope } from "effect";
-import { HttpRouter } from "effect/http";
+import { Context, Effect, Layer, Scope } from "effect";
+import { HttpEffect, HttpRouter, type HttpServerRequest } from "effect/http";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
+import { PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import { RequestIdentity, type RequestIdentityValue } from "./ports.ts";
 
-/** Synthetic origin used exclusively for in-process `Request` dispatch (never hits the network). */
+/** Synthetic origin for in-process dispatch. `.invalid` never resolves (RFC 6761), so a request
+ *  that escaped to the network would fail rather than reach some other server. */
 export const IN_PROC_BASE_URL = "http://pe.invalid";
+const IN_PROC_ORIGIN = new URL(IN_PROC_BASE_URL).origin;
 
 export type PeInProcClient = ReturnType<typeof createPeClient>;
 
 export interface InProcDoor {
+  /** Dispatches one request under `identity`. The request must address `IN_PROC_BASE_URL`. */
   readonly handle: (request: Request, identity: RequestIdentityValue) => Promise<Response>;
+  /** A `fetch` bound to `identity`. Relative URLs resolve against `IN_PROC_BASE_URL`. */
   readonly fetch: (identity: RequestIdentityValue) => typeof globalThis.fetch;
+  /** The typed Pe client bound to `identity`. */
   readonly client: (identity: RequestIdentityValue) => PeInProcClient;
-  readonly dispose: () => Promise<void>;
 }
 
-export interface InProcDoorOptions {
-  readonly memoMap?: Layer.MemoMap | undefined;
-  readonly disableLogger?: boolean | undefined;
-}
-
+/** What `HttpRouter` route layers may require of the door: the router and request-level markers. */
 export type InProcRouterRequirement =
   | HttpRouter.HttpRouter
   | HttpRouter.Request<"Requires", any>
@@ -34,65 +42,98 @@ export type InProcRouterRequirement =
   | HttpRouter.Request<"Error", any>
   | HttpRouter.Request<"GlobalError", any>;
 
-const toInProcRequest = (input: RequestInfo | URL, init?: RequestInit): Request => {
-  if (input instanceof Request) {
-    return init ? new Request(input, init) : input;
-  }
-  const url =
-    input instanceof URL
-      ? input.href
-      : input.startsWith("/")
-        ? `${IN_PROC_BASE_URL}${input}`
-        : input;
-  return new Request(url, init);
+/** The door provides these to every handler itself. */
+type PerRequest = RequestIdentity | Scope.Scope | HttpServerRequest.HttpServerRequest;
+
+/**
+ * The services the routes need from the caller: what the route layer needs to build, plus what its
+ * handlers need per request, less what the door and the routes provide themselves.
+ */
+export type InProcDoorServices<A, R> = Exclude<
+  | Exclude<R, InProcRouterRequirement>
+  | HttpRouter.Request.Only<"Requires", R>
+  | HttpRouter.Request.Only<"GlobalRequires", R>,
+  A | PerRequest
+>;
+
+const refusedAddress = (url: URL) =>
+  new TypeError(`The in-process Pe door serves ${IN_PROC_ORIGIN} only, not ${url.origin}.`);
+
+/** Every input `fetch` accepts, as a `Request` that addresses the door (or a `TypeError`, as
+ *  `fetch` rejects with). */
+const toRequest = (input: RequestInfo | URL, init?: RequestInit): Request => {
+  const request =
+    input instanceof Request
+      ? init
+        ? new Request(input, init)
+        : input
+      : new Request(new URL(input instanceof URL ? input.href : input, IN_PROC_BASE_URL), init);
+  const url = new URL(request.url);
+  if (url.origin !== IN_PROC_ORIGIN) throw refusedAddress(url);
+  if (url.pathname === PE_MCP_PATH || url.pathname.startsWith(`${PE_MCP_PATH}/`))
+    throw new TypeError(
+      `${PE_MCP_PATH} is the outer MCP door; the in-process Pe door never dispatches to it.`,
+    );
+  return request;
 };
 
 /**
- * Builds a scoped `InProcDoor` over an Effect `HttpRouter` route layer (and optional services
- * layer). Disposes the underlying web handler automatically when its `Scope` closes.
+ * Builds a door over `routes` in the current `Scope`. The routes see the caller's own service
+ * instances (the door captures the current context; it never builds a second host), and a route
+ * layer that fails to build fails this effect with its typed error. Closing the `Scope` releases
+ * the routes; a request after that is rejected.
  */
-export function makeInProcDoor<
-  A,
-  E,
-  R extends InProcRouterRequirement | SA,
-  SA = never,
-  SE = never,
->(
+export const makeInProcDoor = <A, E, R>(
   routes: Layer.Layer<A, E, R>,
-  services?: Layer.Layer<SA, SE>,
-  options?: InProcDoorOptions,
-): Effect.Effect<InProcDoor, never, Scope.Scope> {
-  return Effect.acquireRelease(
-    Effect.sync(() => {
-      const appLayer = (services ? Layer.provideMerge(routes, services) : routes) as Layer.Layer<
-        A | SA,
-        E | SE,
-        InProcRouterRequirement
-      >;
-      const web = HttpRouter.toWebHandler(appLayer, {
-        memoMap: options?.memoMap,
-        disableLogger: options?.disableLogger ?? true,
-      });
-      const dispatch = web.handler as (
-        request: Request,
-        context: Context.Context<RequestIdentity>,
-      ) => Promise<Response>;
-      const handle = (request: Request, identity: RequestIdentityValue): Promise<Response> =>
-        dispatch(request, Context.make(RequestIdentity, identity));
-      const fetchFor = (identity: RequestIdentityValue): typeof globalThis.fetch =>
-        ((input: RequestInfo | URL, init?: RequestInit) =>
-          handle(toInProcRequest(input, init), identity)) as typeof globalThis.fetch;
-      const client = (identity: RequestIdentityValue): PeInProcClient =>
-        createPeClient(IN_PROC_BASE_URL, (url, init) =>
-          handle(toInProcRequest(url, init), identity),
-        );
-      return {
-        handle,
-        fetch: fetchFor,
-        client,
-        dispose: web.dispose,
-      } satisfies InProcDoor;
-    }),
-    (door) => Effect.promise(() => door.dispose()),
-  );
-}
+): Effect.Effect<InProcDoor, E, Scope.Scope | InProcDoorServices<A, R>> =>
+  Effect.gen(function* () {
+    const ambient = Context.omit(Scope.Scope)(yield* Effect.context<InProcDoorServices<A, R>>());
+    const scope = yield* Scope.Scope;
+    // `provideMerge` keeps the caller's services in the built context: handler requirements are
+    // erased in `asHttpEffect`'s type and resolved from the request fiber's context at run time.
+    const app = routes.pipe(
+      Layer.provideMerge(HttpRouter.layer),
+      Layer.provideMerge(Layer.succeedContext(ambient)),
+    ) as Layer.Layer<A | HttpRouter.HttpRouter, E>;
+    const built = yield* Layer.buildWithScope(app, scope);
+    const dispatch = HttpEffect.toWebHandlerWith<
+      A | HttpRouter.HttpRouter,
+      Scope.Scope | HttpServerRequest.HttpServerRequest
+    >(built)(Context.get(built, HttpRouter.HttpRouter).asHttpEffect()) as (
+      request: Request,
+      context: Context.Context<RequestIdentity>,
+    ) => Promise<Response>;
+
+    let open = true;
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.sync(() => {
+        open = false;
+      }),
+    );
+
+    const handle = (request: Request, identity: RequestIdentityValue): Promise<Response> => {
+      if (!open) return Promise.reject(new TypeError("The in-process Pe door is closed."));
+      try {
+        // Re-validate: `handle` is public, so a caller-built `Request` passes the same address check.
+        return dispatch(toRequest(request), Context.make(RequestIdentity, identity));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    const fetchFor =
+      (identity: RequestIdentityValue) =>
+      (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        try {
+          return handle(toRequest(input, init), identity);
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      };
+
+    return {
+      handle,
+      fetch: (identity) => fetchFor(identity) as typeof globalThis.fetch,
+      client: (identity) => createPeClient(IN_PROC_BASE_URL, fetchFor(identity)),
+    } satisfies InProcDoor;
+  });
