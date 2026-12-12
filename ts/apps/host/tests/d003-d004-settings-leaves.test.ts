@@ -1,0 +1,644 @@
+/**
+ * Zero-mock driven-fix witnesses for D-003 and D-004:
+ * - D-003: real `@pe/product-catalog/client/actions` (`runSemanticAction`) against a live cutover
+ *   host (`settings.adopt` + Stage + `settings.apply`) verifies `receipt.input` equals
+ *   `admission.input` verbatim (no double-wrapping), Stage+Save persists to disk, and replay with
+ *   a different `target` still fails `intentSha` conflict.
+ * - D-004: live `POST /pe/reads/value` exercises EVERY ONE of the 8 fixed canonical read leaves
+ *   (`document-mark`, `work-timeline`, `shell-timeline`, `native`, `file:firm`, `file:settings`,
+ *   `file:capture`, `work-scope`, plus `home:*` `projectHome` resolution from `DocumentKey`) with
+ *   zero 501 / 404 responses.
+ */
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { NodeHttpServer } from "@effect/platform-node";
+import { catalogs } from "@pe/ducts-host/duct-catalogs";
+import { bindFile, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  RevitFleet,
+  RevitTransport,
+  sha256Hex,
+  type RevitSessionRef,
+  type WireRequest,
+} from "@pe/host-core";
+import {
+  documentMark,
+  firm,
+  nativeRead,
+  read,
+  settingsFile,
+  type Read,
+} from "@pe/host-internal/read-graph";
+import { workBinding } from "@pe/host-internal/reads/work";
+import { runSemanticAction } from "@pe/product-catalog/client/actions";
+import { bindHostOrigin } from "@pe/runtime/context";
+import { Context, Deferred, Effect, Layer, Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { describe, expect, test } from "vite-plus/test";
+import { z } from "zod";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { makePeAppLayer } from "../src/app.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+} from "../src/desktop-config.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { settle } from "./effect-test.ts";
+
+const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-d003-project");
+const DOC_FENCE = { incarnationId: "inc-d003", openId: "open-1", keyEpoch: 1 };
+const SESSION_ID = "revit-d003-session";
+const encoder = new TextEncoder();
+
+// Minimal valid 1x1 transparent PNG bytes.
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+const CATALOG_FIXTURE_JSON = resolve(
+  import.meta.dirname,
+  "../../../products/ducts/domain/src/fixtures/catalogs/price-lbp/catalog.json",
+);
+
+const makeSessionRef = (): RevitSessionRef => ({
+  sessionId: SESSION_ID,
+  process: {
+    id: process.pid,
+    startUtcUnixMs: 1_700_000_000_000,
+    instanceId: "inst-d003",
+  },
+  year: 2026,
+  sdkSessionId: "sdk-d003",
+  buildStamp: "d003-test",
+  selector: { lane: "dev", serviceName: "d003-test", sourceRoot: null, installedRoot: null },
+});
+
+type TestWireReply = { readonly status: number; readonly body: Uint8Array };
+
+const makeFakeRevitTransport = (options: {
+  readonly projectHome?: string | null;
+  readonly viewImagePngPath?: string;
+  readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
+}) => {
+  const sessionRef = makeSessionRef();
+  const snapshot = JSON.stringify({
+    incarnationId: DOC_FENCE.incarnationId,
+    seq: 0,
+    documents: [
+      {
+        openId: DOC_FENCE.openId,
+        key: DOC_KEY,
+        fence: DOC_FENCE,
+        title: "Hospital.rvt",
+        path: "/models/Hospital.rvt",
+        isActive: true,
+        isFamilyDocument: false,
+        changeRevision: 1,
+        projectHome: options.projectHome ?? null,
+      },
+    ],
+  });
+  return Layer.succeed(
+    RevitTransport,
+    RevitTransport.of({
+      roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
+        Stream.concat(Stream.never),
+      ),
+      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      exchange: (sessionId, request) =>
+        Effect.sync(() => {
+          if (options.exchangeHandler) return options.exchangeHandler(sessionId, request);
+          const body = request.body ? JSON.parse(request.body) : {};
+          const opKey = body.key ?? body.operationKey;
+          const requestId = typeof body.requestId === "string" ? body.requestId : undefined;
+          const replyMeta = {
+            ...(requestId ? { requestId } : {}),
+            ...(opKey ? { key: opKey } : {}),
+          };
+          if (opKey === "revit.catalog.loaded-families") {
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: {
+                    summary: {
+                      totalFamilies: 1,
+                      placedFamilies: 1,
+                      unplacedFamilies: 0,
+                      totalTypes: 1,
+                      totalPlacedInstances: 2,
+                      truncated: false,
+                    },
+                    families: [
+                      {
+                        familyId: 1001,
+                        familyUniqueId: "fam-1001",
+                        familyName: "Supply Diffuser",
+                        categoryName: "Air Terminals",
+                        typeCount: 1,
+                        placedInstanceCount: 2,
+                        types: [{ typeId: 2001, typeName: "24x24" }],
+                      },
+                    ],
+                    issues: [],
+                  },
+                }),
+              ),
+            };
+          }
+          if (opKey === "revit.context.view-image" && options.viewImagePngPath) {
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: {
+                    view: {
+                      kind: "View",
+                      documentKey: DOC_KEY,
+                      elementId: 42,
+                      uniqueId: "view-42",
+                      label: "Level 1",
+                    },
+                    filePath: options.viewImagePngPath,
+                    byteSize: TINY_PNG.length,
+                    width: 1,
+                    height: 1,
+                    lens: { basis: "UserView", viewId: 42 },
+                    hidden: [],
+                    marks: [],
+                    refused: false,
+                    notDrawn: [],
+                  },
+                }),
+              ),
+            };
+          }
+          return {
+            status: 200,
+            body: encoder.encode(
+              JSON.stringify({
+                ...replyMeta,
+                verdict: "ok",
+                result: { echoed: opKey ?? request.path },
+              }),
+            ),
+          };
+        }),
+    }),
+  );
+};
+
+async function bootLiveHost(options?: {
+  readonly revit?: boolean;
+  readonly seedProjectHome?: boolean;
+  readonly extraReads?: ReadonlyMap<string, Read<any, any>>;
+  readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
+}) {
+  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
+  const stateDir = join(isolatedRoot, "state");
+  const userHome = join(isolatedRoot, "user-home");
+  const sharedDrive = join(isolatedRoot, "shared-drive");
+  const firmHome = join(sharedDrive, "Software", "Pe.Tools");
+  const projectPointer = options?.seedProjectHome ? "Projects/Hospital" : null;
+  const projectPeRoot = projectPointer
+    ? join(sharedDrive, "Projects", "Hospital", "Pe.Tools")
+    : null;
+  const viewImagePngPath = join(isolatedRoot, "view-capture.png");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(userHome, { recursive: true });
+  mkdirSync(firmHome, { recursive: true });
+  if (projectPeRoot) mkdirSync(projectPeRoot, { recursive: true });
+  writeFileSync(viewImagePngPath, TINY_PNG);
+
+  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
+  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
+  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
+  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
+
+  const baseOwnership = resolveDesktopHostConfig();
+  const hostOwnership = {
+    ...baseOwnership,
+    rootPath: stateDir,
+    stateTree: () => stateTree(stateDir),
+  };
+  const scope = Scope.makeUnsafe();
+  const server = createServer();
+  const serviceToken = "d003-service-secret-token";
+  let port = 0;
+  const latch = Deferred.makeUnsafe<void>();
+  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+  const readRuntime: DesktopReadRuntime = {};
+  const dbPath = desktopPeDbPath(hostOwnership);
+
+  const coreLayer = desktopHostLayer(hostOwnership, {
+    readRuntime,
+    ...(options?.extraReads
+      ? { core: { reads: makeDesktopReadDefinitions(readRuntime, options.extraReads) } }
+      : {}),
+    ports: {
+      authorityDb: { path: dbPath },
+      cacheDb: { path: join(stateDir, "cache.db") },
+      blobs: { rootDir: join(stateDir, "blobs") },
+      ...(options?.revit
+        ? {
+            revitTransportLayer: makeFakeRevitTransport({
+              projectHome: projectPointer,
+              viewImagePngPath,
+              exchangeHandler: options.exchangeHandler,
+            }),
+          }
+        : {}),
+      principalVerifier: {
+        port: () => port,
+      },
+    },
+  });
+
+  const { routes, services } = makePeAppLayer(
+    {
+      config: hostOwnership,
+      coreLayer,
+      readRuntime,
+      port: 0,
+      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: Boolean(options?.revit) },
+      lifecycle: { latch, handle },
+      webRoot: null,
+    },
+    () => port,
+  );
+
+  const fullServices = services.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+  );
+  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+  const serviceLayer = Layer.succeedContext(serviceContext);
+  const httpEffect = await settle(
+    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+  );
+  const handler = await settle(
+    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+  );
+  server.on("request", handler);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  port = address.port;
+
+  Deferred.doneUnsafe(
+    handle,
+    Effect.succeed({
+      serviceFile: {
+        pid: process.pid,
+        port,
+        serviceName: hostOwnership.serviceName,
+        shutdownToken: serviceToken,
+        startedAtUtc: new Date().toISOString(),
+        version: "0.0.0-test",
+        contractVersion: 1,
+        lane: hostOwnership.lane,
+        executablePath: process.execPath,
+      },
+      release: async () => {},
+    } as unknown as ServiceHostHandle),
+  );
+
+  if (options?.revit) {
+    const fleet = Context.get(serviceContext, RevitFleet);
+    for (let i = 0; i < 60; i++) {
+      const roster = await settle(fleet.roster);
+      if (roster.documents.length >= 1) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    userHome,
+    firmHome,
+    projectPeRoot,
+    readRuntime,
+    serviceContext,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      await settle(Scope.close(scope, Effect.exit(Effect.void) as never));
+      if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+      else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
+      if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+      else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+describe("D-003 & D-004 live cutover host witnesses", () => {
+  test("D-003: real action-client settings.adopt + Stage + settings.apply passes assertIdentity, persists firm file, and binds target in intentSha", async () => {
+    const host = await bootLiveHost();
+    const cliToken = mintContext({ kind: "human", via: "cli" });
+    const origin = bindHostOrigin(async (req) => {
+      const parsed = new URL(req.url);
+      const headers = new Headers(req.headers);
+      headers.set(HOST_CONTEXT_HEADER, reveal(cliToken));
+      const body =
+        req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      return fetch(`${host.baseUrl}${parsed.pathname}${parsed.search}`, {
+        method: req.method,
+        headers,
+        body,
+      });
+    });
+    try {
+      const fileWork = bindFile({ home: "firm", path: "Settings/ducts.json" });
+      const workRes = await fetch(
+        `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`,
+      );
+      expect(workRes.status).toBe(200);
+      const workEnv = (await workRes.json()) as { revision: number };
+
+      // 1. Adopt empty firm settings file via real action-client (`assertIdentity` checks receipt.input === admission.input)
+      const adoptId = randomUUID();
+      const adoptInput = {
+        sha256: null,
+        work: { key: fileWork, revision: workEnv.revision },
+      };
+      const adoptReceipt = await runSemanticAction(
+        "settings.adopt",
+        adoptInput,
+        { kind: "host" },
+        undefined,
+        origin.baseUrl,
+        () => adoptId,
+        10_000,
+      );
+      expect(adoptReceipt.state).toBe("succeeded");
+      if (adoptReceipt.state === "succeeded") {
+        expect(adoptReceipt.input).toEqual(adoptInput);
+        expect("id" in adoptReceipt.input).toBe(false);
+        expect("target" in adoptReceipt.input).toBe(false);
+      }
+
+      // Replaying the same id with identical key+input but a DIFFERENT target must still be refused (target stays in intentSha).
+      const mismatchRes = await fetch(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(cliToken),
+        },
+        body: JSON.stringify({
+          id: adoptId,
+          key: "settings.adopt",
+          target: { kind: "session", session: "other-session" },
+          input: adoptInput,
+        }),
+      });
+      expect(mismatchRes.status).toBe(409);
+
+      // 2. Stage a real declared ducts setting edit on the adopted Work
+      const afterAdopt = (await (
+        await fetch(
+          `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`,
+        )
+      ).json()) as { revision: number; doc: { basis: { sha256: string | null } | null } };
+      expect(afterAdopt.doc.basis).not.toBeNull();
+      expect(afterAdopt.doc.basis?.sha256).toBeNull();
+
+      const stageRes = await fetch(
+        `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliToken),
+          },
+          body: JSON.stringify({
+            expectedRevision: afterAdopt.revision,
+            press: "press-d003-1",
+            label: "Edit ducts firm settings",
+            patches: [
+              {
+                path: ["fields", "", "edit"],
+                value: { value: JSON.stringify({ designFriction: 0.09 }, null, 2) },
+              },
+            ],
+          }),
+        },
+      );
+      expect(stageRes.status).toBe(200);
+      const staged = (await stageRes.json()) as { ok: boolean; revision: number };
+      expect(staged.ok).toBe(true);
+
+      // 3. Save (`settings.apply`) via real action-client and verify persistence on disk
+      const applyInput = { work: { key: fileWork, revision: staged.revision } };
+      const applyReceipt = await runSemanticAction(
+        "settings.apply",
+        applyInput,
+        { kind: "host" },
+        undefined,
+        origin.baseUrl,
+        () => randomUUID(),
+        10_000,
+      );
+      expect(applyReceipt.state).toBe("succeeded");
+      if (applyReceipt.state === "succeeded") {
+        expect(applyReceipt.input).toEqual(applyInput);
+        expect("id" in applyReceipt.input).toBe(false);
+        expect("target" in applyReceipt.input).toBe(false);
+      }
+
+      const persisted = JSON.parse(
+        readFileSync(join(host.firmHome, "Settings", "ducts.json"), "utf8"),
+      ) as { designFriction: number };
+      expect(persisted.designFriction).toBe(0.09);
+
+      // Verify staged edit was retired from RouteWorkspace so Save re-disables cleanly.
+      const afterApply = (await (
+        await fetch(
+          `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`,
+        )
+      ).json()) as { doc: { fields?: Record<string, { edit?: unknown }> } };
+      expect(afterApply.doc.fields?.[""]?.edit ?? null).toBeNull();
+    } finally {
+      origin.release();
+      retireContext(cliToken);
+      await host.close();
+    }
+  });
+
+  test("D-004: all 8 canonical read leaves + home:* projectHome resolution succeed via live POST /pe/reads/value (zero 501/404)", async () => {
+    const viewImageRead = nativeRead("revit.context.view-image");
+    const extraReads = new Map<string, Read<any, any>>([
+      [
+        "witness.document-mark",
+        read("witness.document-mark", {
+          input: z.object({ target: documentKeySchema }),
+          output: documentMark.output,
+          run: (ctx, { target }) => ctx.read(documentMark, target),
+        }),
+      ],
+      [
+        "witness.work-scope",
+        read("witness.work-scope", {
+          input: workBinding.input,
+          output: workBinding.output,
+          run: (ctx, args) => ctx.read(workBinding, args),
+        }),
+      ],
+      [
+        "witness.file-firm",
+        read("witness.file-firm", {
+          input: z.object({ owner: z.string() }),
+          output: firm.output,
+          run: (ctx, { owner }) => ctx.read(firm, owner),
+        }),
+      ],
+      [
+        "witness.file-settings",
+        read("witness.file-settings", {
+          input: settingsFile.input,
+          output: settingsFile.output,
+          run: (ctx, args) => ctx.read(settingsFile, args),
+        }),
+      ],
+      [
+        "witness.view-image",
+        read("witness.view-image", {
+          input: z.object({ target: documentKeySchema }),
+          output: viewImageRead.output,
+          run: (ctx, { target }) =>
+            ctx.read(viewImageRead, {
+              target: { kind: "document", key: target },
+              request: {},
+            }),
+        }),
+      ],
+      [
+        "witness.home-catalogs",
+        read("witness.home-catalogs", {
+          input: z.object({ target: documentKeySchema.nullable() }),
+          output: catalogs.output,
+          run: (ctx, { target }) => ctx.read(catalogs, target),
+        }),
+      ],
+    ]);
+
+    const host = await bootLiveHost({ revit: true, seedProjectHome: true, extraReads });
+    const cliToken = mintContext({ kind: "human", via: "cli" });
+    try {
+      // Seed real firm + project settings and a real project-tier duct catalog on disk.
+      mkdirSync(join(host.firmHome, "Settings"), { recursive: true });
+      writeFileSync(
+        join(host.firmHome, "Settings", "ducts.json"),
+        JSON.stringify({ designFriction: 0.08 }, null, 2),
+      );
+      const projectPeRoot = host.projectPeRoot!;
+      mkdirSync(join(projectPeRoot, "Settings"), { recursive: true });
+      writeFileSync(
+        join(projectPeRoot, "Settings", "ducts.json"),
+        JSON.stringify({ designFriction: 0.12 }, null, 2),
+      );
+      const projCatalogDir = join(projectPeRoot, "Catalogs", "proj-lbp");
+      mkdirSync(projCatalogDir, { recursive: true });
+      copyFileSync(CATALOG_FIXTURE_JSON, join(projCatalogDir, "catalog.json"));
+      writeFileSync(join(projCatalogDir, "lbp.pdf"), "%PDF-1.4\n");
+
+      const postRead = async (readName: string, args: unknown) => {
+        const res = await fetch(`${host.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliToken),
+          },
+          body: JSON.stringify({ read: readName, args }),
+        });
+        const body = await res.json();
+        expect(
+          res.status,
+          `read '${readName}' returned HTTP ${res.status}: ${JSON.stringify(body)}`,
+        ).toBe(200);
+        return body as { value: any };
+      };
+
+      // 1. "work-timeline" (built-in work.timeline)
+      const fileWork = bindFile({ home: "firm", path: "Settings/ducts.json" });
+      const workTimeline = await postRead("work.timeline", { works: [fileWork] });
+      expect(Array.isArray(workTimeline.value.rows)).toBe(true);
+      expect(workTimeline.value).toHaveProperty("undo");
+      expect(workTimeline.value).toHaveProperty("redo");
+
+      // 2. "shell-timeline" (built-in shell.timeline)
+      const shellTimeline = await postRead("shell.timeline", { document: DOC_KEY });
+      expect(Array.isArray(shellTimeline.value.events)).toBe(true);
+
+      // 3. "document-mark" (direct leaf)
+      const mark = await postRead("witness.document-mark", { target: DOC_KEY });
+      expect(typeof mark.value.observedSince).toBe("number");
+      expect(typeof mark.value.generation).toBe("number");
+      expect(mark.value.changedAt === null || typeof mark.value.changedAt === "number").toBe(true);
+
+      // 4. "work-scope" (direct leaf: document target & null without target)
+      const boundScope = await postRead("witness.work-scope", {
+        route: "rooms",
+        target: { kind: "document", key: DOC_KEY },
+      });
+      expect(boundScope.value).toEqual({
+        binding: "document",
+        route: "rooms",
+        target: DOC_KEY,
+      });
+      const unboundScope = await postRead("witness.work-scope", { route: "rooms" });
+      expect(unboundScope.value).toBeNull();
+
+      // 5. Built-in families.view exercises "document-mark" + "work-scope" + "native" + "resource" together
+      const familiesView = await postRead("families.view", { target: DOC_KEY });
+      expect(familiesView.value.catalog.families).toHaveLength(1);
+      expect(familiesView.value.catalog.families[0].familyName).toBe("Supply Diffuser");
+
+      // 6. "native" + "document-mark" + "file:capture" via real nativeRead("revit.context.view-image")
+      const viewImage = await postRead("witness.view-image", { target: DOC_KEY });
+      expect(viewImage.value.body.capture).not.toBeNull();
+      expect(viewImage.value.body.capture.sha).toBe(sha256Hex(TINY_PNG));
+
+      // 7. "file:firm" (owner string, NOT { owner })
+      const firmRead = await postRead("witness.file-firm", { owner: "ducts" });
+      expect(firmRead.value.json).toEqual({ designFriction: 0.08 });
+
+      // 8. "file:settings" (resolves projectHome tier from DOC_KEY + user + firm)
+      const settingsRead = await postRead("witness.file-settings", {
+        owner: "ducts",
+        target: DOC_KEY,
+      });
+      const tiers = settingsRead.value as Array<{
+        tier: string;
+        json?: { designFriction?: number };
+      }>;
+      expect(tiers.find((t) => t.tier === "project")?.json?.designFriction).toBe(0.12);
+      expect(tiers.find((t) => t.tier === "firm")?.json?.designFriction).toBe(0.08);
+
+      // 9. "home:*" (resolves projectHome from DocumentKey, NOT args.pointer)
+      const withDocCatalogs = await postRead("witness.home-catalogs", { target: DOC_KEY });
+      expect(Object.keys(withDocCatalogs.value.tables)).toContain("price-lbp-15a");
+      const withoutDocCatalogs = await postRead("witness.home-catalogs", { target: null });
+      expect(Object.keys(withoutDocCatalogs.value.tables)).not.toContain("price-lbp-15a");
+    } finally {
+      retireContext(cliToken);
+      await host.close();
+    }
+  });
+});

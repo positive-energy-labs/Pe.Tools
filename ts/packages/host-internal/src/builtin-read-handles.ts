@@ -73,8 +73,10 @@ export function resourceDeps(request: z.output<typeof readingRequestSchema>): re
       return [request.target ? feedDep.receipts(request.target) : feedDep.shell];
   }
 }
+export const RESOURCE_LEAF_NAME = "resource" as const;
+
 const resource = <O>(output: z.ZodType<O>) => ({
-  ...leaf("resource", readingRequestSchema, output, resourceDeps),
+  ...leaf(RESOURCE_LEAF_NAME, readingRequestSchema, output, resourceDeps),
   content: (value: O, args: z.output<typeof readingRequestSchema>) => resourceContent(args, value),
 });
 export const resources = {
@@ -97,13 +99,13 @@ export const hostResource = read("host.resource", {
 });
 
 export const familyObservation = leaf(
-  "resource",
+  RESOURCE_LEAF_NAME,
   z.object({ kind: z.literal("families-reading"), work: workKeySchema }),
   familiesObservationSchema.nullable(),
   resourceDeps,
 );
 export const familyReceipts = leaf(
-  "resource",
+  RESOURCE_LEAF_NAME,
   z.object({ kind: z.literal("receipts"), work: workKeySchema }),
   actionReceiptListDecoder(),
   resourceDeps,

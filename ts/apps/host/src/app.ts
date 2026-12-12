@@ -1026,6 +1026,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
       const pictures = yield* PictureCaptureStore;
       const homeFiles = yield* HomeFiles;
       readRuntime.homeFiles = homeFiles;
+      readRuntime.pictures = pictures;
       return nativeOutputLayer(pictures);
     }),
   ).pipe(Layer.provideMerge(baseServices));

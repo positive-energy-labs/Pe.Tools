@@ -6,6 +6,7 @@ import {
   type FeedDep,
   discoveryMachine,
   readingKey,
+  shellTimelineArgsSchema,
 } from "@pe/host-contracts/agent";
 import {
   ActionJournal,
@@ -77,6 +78,7 @@ import {
   onSettingWritten,
   watchSettingTiers,
 } from "./tiered-settings.ts";
+import { projectShellTimeline, shellTimelineLogFact } from "./reads/shell-timeline.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
@@ -617,6 +619,7 @@ function* hostPeRoutes(
     readRuntime.journal = journal;
     readRuntime.fleet = fleet;
     readRuntime.marks = marks;
+    readRuntime.pictures = pictures;
     readRuntime.openDocuments = async () =>
       (await runRouteEffect(fleet.roster)).documents.map((document) => ({
         key: document.act.key,
@@ -625,6 +628,25 @@ function* hostPeRoutes(
         address: document.address ?? null,
         projectHome: document.projectHome ?? null,
       }));
+    readRuntime.shellTimeline = async (rawArgs) => {
+      const { document } = shellTimelineArgsSchema.parse(rawArgs);
+      const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
+      const keys = new Set([document]);
+      for (const { event } of entries) {
+        if (
+          event.kind === "document-lifecycle" &&
+          event.action === "document-moved" &&
+          event.next &&
+          keys.has(event.document)
+        ) {
+          keys.add(event.next);
+        }
+      }
+      const workHistory = await Promise.all(
+        [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
+      );
+      return projectShellTimeline(document, workHistory.flat(), entries, []);
+    };
   }
   const stopFeedSources = publishFeedSources(facts, {
     workspace: routes.workspace,

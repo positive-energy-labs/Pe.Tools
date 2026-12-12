@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gestures, openBrowser } from "@pe/browser";
@@ -68,11 +68,51 @@ try {
       try {
         const exceptions: unknown[] = [];
         const networkUrls: string[] = [];
+        const pendingRequests = new Map<string, { url: string; postData?: string }>();
+        const readResponses: Array<{ url: string; status: number; read?: string }> = [];
         page.subscribe(({ method, params }) => {
           if (method === "Runtime.exceptionThrown") exceptions.push(params);
           if (method === "Network.requestWillBeSent") {
-            const url = (params as { request?: { url?: unknown } } | undefined)?.request?.url;
-            if (typeof url === "string") networkUrls.push(url);
+            const p = params as
+              | { requestId?: string; request?: { url?: unknown; postData?: unknown } }
+              | undefined;
+            const url = p?.request?.url;
+            if (typeof url === "string") {
+              networkUrls.push(url);
+              if (typeof p?.requestId === "string") {
+                pendingRequests.set(p.requestId, {
+                  url,
+                  postData:
+                    typeof p.request?.postData === "string" ? p.request.postData : undefined,
+                });
+              }
+            }
+          }
+          if (method === "Network.responseReceived") {
+            const p = params as
+              | { requestId?: string; response?: { url?: unknown; status?: unknown } }
+              | undefined;
+            const url = p?.response?.url;
+            const status = p?.response?.status;
+            if (typeof url === "string" && typeof status === "number") {
+              const req = p?.requestId ? pendingRequests.get(p.requestId) : undefined;
+              let readName: string | undefined;
+              if (req?.postData) {
+                try {
+                  const parsed = JSON.parse(req.postData) as { read?: unknown };
+                  if (typeof parsed.read === "string") readName = parsed.read;
+                } catch {
+                  // Ignore non-JSON bodies.
+                }
+              }
+              try {
+                if (new URL(url).pathname === "/pe/reads/value") {
+                  readResponses.push({ url, status, read: readName });
+                }
+              } catch {
+                // Ignore invalid URLs.
+              }
+            }
           }
         });
         await page.send("Runtime.enable");
@@ -162,6 +202,137 @@ try {
         assert.ok(
           readsValueTotal <= 30,
           `Expected bounded total /pe/reads/value calls (<=30), saw ${readsValueTotal}`,
+        );
+
+        // D-004 real-Chromium witness: zero 501/404 on /pe/reads/value and work.timeline returns 200.
+        const badReadResponses = readResponses.filter((r) => r.status === 501 || r.status === 404);
+        assert.deepEqual(
+          badReadResponses,
+          [],
+          `Expected zero 501/404 responses on /pe/reads/value, saw ${JSON.stringify(badReadResponses)}`,
+        );
+        const workTimelineResponses = readResponses.filter((r) => r.read === "work.timeline");
+        assert.ok(
+          workTimelineResponses.some((r) => r.status === 200),
+          `Expected work.timeline to return HTTP 200 on /settings, saw ${JSON.stringify(workTimelineResponses)}`,
+        );
+
+        // D-003 real-Chromium witness: /settings ducts firm tier Stage + Save succeeds with zero [role="alert"].
+        await page.evaluate(() => {
+          const select = document.querySelector<HTMLSelectElement>(
+            'select[aria-label="Setting owner"]',
+          );
+          if (!select) throw new Error("Missing Setting owner select");
+          if (select.value !== "ducts") {
+            const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+            set?.call(select, "ducts");
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          return true;
+        });
+        await browserInput.click({ role: "radio", name: "firm" });
+        await wait(
+          async () => {
+            assert.deepEqual(exceptions, [], "browser threw selecting ducts firm tier");
+            const ready = await page.evaluate(() => ({
+              editor: !!document.querySelector(".cm-content"),
+              stageBtn: !!document.querySelector('button[aria-label="Stage ducts firm settings"]'),
+              saveBtn: !!document.querySelector('button[aria-label="Save ducts settings at firm"]'),
+              alert: document.querySelector('[role="alert"]')?.textContent ?? null,
+            }));
+            if (ready.alert) throw new Error(`/settings ducts firm showed alert: ${ready.alert}`);
+            return ready.editor && ready.stageBtn && ready.saveBtn ? ready : undefined;
+          },
+          "ducts firm settings editor",
+          30_000,
+        );
+        // Focus the CodeMirror JSON editor, replace its content via real CDP keyboard/text input, then Stage.
+        await page.evaluate(() => {
+          const cm = document.querySelector<HTMLElement>(".cm-content");
+          if (!cm) throw new Error("Missing ducts firm CodeMirror editor");
+          cm.focus();
+          return true;
+        });
+        await page.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key: "a",
+          code: "KeyA",
+          modifiers: 2, // Control
+        });
+        await page.send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "a",
+          code: "KeyA",
+          modifiers: 2,
+        });
+        await page.send("Input.insertText", {
+          text: JSON.stringify({ designFriction: 0.09 }, null, 2),
+        });
+        await wait(
+          async () => {
+            const state = await page.evaluate(() => {
+              const btn = document.querySelector<HTMLButtonElement>(
+                'button[aria-label="Stage ducts firm settings"]',
+              );
+              return {
+                disabled: btn?.getAttribute("aria-disabled") ?? null,
+                alert: document.querySelector('[role="alert"]')?.textContent ?? null,
+              };
+            });
+            if (state.alert) throw new Error(`/settings typing showed alert: ${state.alert}`);
+            return state.disabled !== "true" ? state : undefined;
+          },
+          "Stage button enabled after typing",
+          15_000,
+        );
+        await browserInput.click({ role: "button", name: "Stage ducts firm settings" });
+        await wait(
+          async () => {
+            assert.deepEqual(exceptions, [], "browser threw during Stage");
+            const state = await page.evaluate(() => {
+              const saveBtn = document.querySelector<HTMLButtonElement>(
+                'button[aria-label="Save ducts settings at firm"]',
+              );
+              return {
+                saveDisabled: saveBtn?.getAttribute("aria-disabled") ?? null,
+                alert: document.querySelector('[role="alert"]')?.textContent ?? null,
+              };
+            });
+            if (state.alert) throw new Error(`/settings Stage showed alert: ${state.alert}`);
+            return state.saveDisabled !== "true" ? state : undefined;
+          },
+          "Save button enabled after Stage",
+          30_000,
+        );
+        await browserInput.click({ role: "button", name: "Save ducts settings at firm" });
+        await wait(
+          async () => {
+            assert.deepEqual(exceptions, [], "browser threw during Save");
+            const state = await page.evaluate(() => {
+              const saveBtn = document.querySelector<HTMLButtonElement>(
+                'button[aria-label="Save ducts settings at firm"]',
+              );
+              return {
+                saveDisabled: saveBtn?.getAttribute("aria-disabled") ?? null,
+                saveBusy: saveBtn?.getAttribute("aria-busy") ?? null,
+                alert: document.querySelector('[role="alert"]')?.textContent ?? null,
+              };
+            });
+            if (state.alert) throw new Error(`/settings Save showed alert: ${state.alert}`);
+            return state.saveDisabled === "true" && state.saveBusy !== "true" ? state : undefined;
+          },
+          "Save completed cleanly",
+          30_000,
+        );
+        const savedDisk = JSON.parse(
+          await readFile(join(root, "firm", "Settings", "ducts.json"), "utf8"),
+        ) as { designFriction?: number };
+        assert.equal(savedDisk.designFriction, 0.09, "Expected saved ducts firm settings on disk");
+        const postSaveBadReads = readResponses.filter((r) => r.status === 501 || r.status === 404);
+        assert.deepEqual(
+          postSaveBadReads,
+          [],
+          `Expected zero 501/404 responses on /pe/reads/value after Stage+Save, saw ${JSON.stringify(postSaveBadReads)}`,
         );
       } finally {
         await page.release();

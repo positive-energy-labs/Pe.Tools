@@ -3,9 +3,10 @@ import { documentKeySchema, executionTargetSchema, workKeySchema } from "@pe/hos
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { leaf, read } from "./door.ts";
 
+export const WORK_SCOPE_LEAF_NAME = "work-scope" as const;
 const targetSchema = z.union([documentKeySchema, executionTargetSchema]);
 export const workBinding = leaf(
-  "work-scope",
+  WORK_SCOPE_LEAF_NAME,
   z.object({ route: z.string(), target: targetSchema.optional() }),
   // Null without a document: document Work has no other binding.
   workKeySchema.nullable(),
@@ -15,7 +16,7 @@ export const workBinding = leaf(
       ? [feedDep.document(target)]
       : target?.kind === "document"
         ? [feedDep.document(target.key)]
-        : [],
+        : [feedDep.machine],
   false,
 );
 /** The contract is supplied once by the Work owner; routes never decode Work envelopes. */
