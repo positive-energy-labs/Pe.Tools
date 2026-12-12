@@ -130,12 +130,14 @@ describe("Gate 3: two-instance portability harness", () => {
             .all();
           tx.insert(peDbSchema.homeWrite)
             .values({
-              path: "Settings/ui.json",
-              home: "home_a",
-              owner: "ui",
+              tier: "user",
+              homeId: "home_a",
+              relPath: "Settings/ui.json",
               sha256: fileSha,
               priorSha256: null,
-              rowJson: JSON.stringify({ kind: "home-write" }),
+              atMs: 1000,
+              byJson: JSON.stringify({ kind: "human", via: "local" }),
+              state: "applied",
             })
             .returning({ seq: peDbSchema.homeWrite.seq })
             .all();

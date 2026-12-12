@@ -41,6 +41,7 @@ import {
   type FenceFs,
   type PeDb,
 } from "./index.ts";
+import { desktopHomeId } from "./pe-db.migrations.ts";
 
 const dirs: string[] = [];
 const opened: PeDb[] = [];
@@ -1128,6 +1129,7 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       "0001_pe_db",
       "0002_native_evidence_and_prune",
       "0003_retire_host_and_workspace_work",
+      "0004_home_write_logical_paths",
     ]);
 
     // Every historical row — including a non-terminal open attempt carrying a non-null digest —
@@ -1174,6 +1176,115 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       expect(message, retiredId).toContain(path);
       expect(message, retiredId).toContain(peDbFencePath(path));
     }
+  });
+  test("0004: legacy OS-path home writes become logical seq-keyed writes; an undo mark becomes its restore write", () => {
+    const path = tempDb();
+    mkdirSync(dirname(path), { recursive: true });
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
+      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
+    `);
+    raw.exec(preSliceDdl);
+    const home = resolve(tmpdir(), "pe-home-user");
+    const fans = join(home, "Settings", "fans.json");
+    const [a, b, c] = ["a", "b", "c"].map((ch) => ch.repeat(64));
+    const by = { kind: "human", via: "local" };
+    const pea = { kind: "pea", thread: "t1", turn: "u1" };
+    const row = (at: string, sha: string, prior: string | null, file = fans) =>
+      JSON.stringify({
+        kind: "home-write",
+        place: "fans at user",
+        path: file,
+        sha256: sha,
+        priorSha256: prior,
+        by,
+        at,
+        owner: "fans",
+        tier: "user",
+        home,
+      });
+    const insert = raw.prepare(
+      "INSERT INTO home_write (path, home, owner, sha256, prior_sha256, row_json, undone_at, undone_by_json) VALUES (?, ?, 'fans', ?, ?, ?, ?, ?)",
+    );
+    // A -> B (undone at t2 by Pea), then A -> C at t3; and one row whose path left its home.
+    insert.run(
+      fans,
+      home,
+      b,
+      a,
+      row("2026-12-01T00:00:01Z", b, a),
+      "2026-12-01T00:00:02Z",
+      JSON.stringify(pea),
+    );
+    insert.run(fans, home, c, a, row("2026-12-01T00:00:03Z", c, a), null, null);
+    const outside = resolve(tmpdir(), "elsewhere.json");
+    insert.run(outside, home, c, null, row("2026-12-01T00:00:04Z", c, null, outside), null, null);
+    raw.close();
+
+    const upgraded = open(path);
+    const rows = upgraded.raw
+      .prepare(
+        "SELECT seq, tier, home_id, rel_path, sha256, prior_sha256, at_ms, by_json, state, undo_of_seq, undone_by_seq FROM home_write ORDER BY seq",
+      )
+      .all();
+    const homeId = desktopHomeId("user", home);
+    expect(homeId).toMatch(/^home_[0-9a-f]{16}$/);
+    const logical = {
+      tier: "user",
+      home_id: homeId,
+      rel_path: "Settings/fans.json",
+      state: "applied",
+    };
+    expect(rows).toEqual([
+      {
+        seq: 1,
+        ...logical,
+        sha256: b,
+        prior_sha256: a,
+        at_ms: Date.parse("2026-12-01T00:00:01Z"),
+        by_json: JSON.stringify(by),
+        undo_of_seq: null,
+        undone_by_seq: 2,
+      },
+      {
+        seq: 2,
+        ...logical,
+        sha256: a,
+        prior_sha256: b,
+        at_ms: Date.parse("2026-12-01T00:00:02Z"),
+        by_json: JSON.stringify(pea),
+        undo_of_seq: 1,
+        undone_by_seq: null,
+      },
+      {
+        seq: 3,
+        ...logical,
+        sha256: c,
+        prior_sha256: a,
+        at_ms: Date.parse("2026-12-01T00:00:03Z"),
+        by_json: JSON.stringify(by),
+        undo_of_seq: null,
+        undone_by_seq: null,
+      },
+    ]);
+    // Gate 4: the upgraded table refuses every OS-path shape at the database.
+    for (const bad of ["C:\\foo", "G:\\bar", "a\\b", "/abs", "../escape", "a/../b"]) {
+      expect(() =>
+        upgraded.raw
+          .prepare(
+            "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('user', 'home_x', ?, NULL, 1, '{}', 'applied')",
+          )
+          .run(bad),
+      ).toThrow(/CHECK constraint failed: home_write_rel_path/);
+    }
+    expect(() =>
+      upgraded.raw
+        .prepare(
+          "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('user', ?, 'a.json', NULL, 1, '{}', 'applied')",
+        )
+        .run("C:\\Users\\pe"),
+    ).toThrow(/CHECK constraint failed: home_write_home_id/);
   });
 });
 

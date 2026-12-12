@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { PeSqliteError } from "./error.ts";
 import type { SqliteMigration } from "./migrate.ts";
 import { kv, peDbSchema } from "./pe-db.schema.ts";
 import { schemaDdl } from "./schema-ddl.ts";
+import { homeWrite } from "./schema-homes.ts";
 
 export const PE_DB_TRIGGERS = [
   "op_attempt_dispatch_sticky",
@@ -146,15 +149,162 @@ WHERE scope_key = kind || '/target:'
 UPDATE subject SET sink = 'home-file' WHERE substr(scope_key, 1, 5) = 'file:';
 `;
 
+// 0001 shipped this `home_write` (OS paths, content-keyed undo). It is frozen here so the
+// migration chain is the same on a fresh database and on an upgraded one; 0004 replaces it.
+const legacyHomeWrite0001 = `
+CREATE TABLE home_write (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL,
+  home TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  prior_sha256 TEXT,
+  row_json TEXT NOT NULL CHECK (json_valid(row_json)),
+  undone_at TEXT,
+  undone_by_json TEXT CHECK (undone_by_json IS NULL OR json_valid(undone_by_json)),
+  CHECK ((undone_at IS NULL) = (undone_by_json IS NULL))
+) STRICT;
+CREATE INDEX home_write_path ON home_write (path, sha256);
+`;
+const { homeWrite: _current, ...tables0001 } = peDbSchema;
+
+/**
+ * The desktop `ContentStore`'s opaque id for a home root (`apps/host/src/local/content-store.ts`
+ * mints the same): a hash of tier and resolved root, so no OS path is ever stored.
+ */
+export const desktopHomeId = (tier: string, root: string) =>
+  `home_${createHash("sha256")
+    .update(`${tier}\0${resolve(root)}`)
+    .digest("hex")
+    .slice(0, 16)}`;
+
+type LegacyHomeWrite = {
+  seq: number;
+  path: string;
+  home: string;
+  sha256: string;
+  prior_sha256: string | null;
+  row_json: string;
+  undone_at: string | null;
+  undone_by_json: string | null;
+};
+type HomeWriteEvent = {
+  tier: string;
+  homeId: string;
+  relPath: string;
+  sha256: string | null;
+  priorSha256: string | null;
+  atMs: number;
+  byJson: string;
+  /** Index of the write this restores, in the legacy order. */
+  undoOf: LegacyHomeWrite | null;
+  legacy: LegacyHomeWrite | null;
+};
+
+/**
+ * 0004 (ADR 0072 seam 5): `home_write` by logical address, keyed by `seq`. Every legacy row becomes
+ * a logical write; a legacy undo (a mark on the row) becomes the restore write it actually was, at
+ * its own time, marking the row it undid. A row whose path never sat under its home could not be
+ * undone before either and has no logical address, so it is not carried. The table is rebuilt in
+ * time order, so `seq` keeps meaning "later".
+ */
+function migrateHomeWrites(raw: DatabaseSync) {
+  const legacy = raw
+    .prepare(
+      "SELECT seq, path, home, sha256, prior_sha256, row_json, undone_at, undone_by_json FROM home_write ORDER BY seq",
+    )
+    .all() as unknown as LegacyHomeWrite[];
+  raw.exec("DROP INDEX IF EXISTS home_write_path; DROP TABLE home_write;");
+  raw.exec(schemaDdl({ homeWrite }, { strict: true }));
+
+  const writes = legacy.flatMap((row): HomeWriteEvent[] => {
+    const json = JSON.parse(row.row_json) as { tier?: unknown; by?: unknown; at?: unknown };
+    const tier = json.tier;
+    const under = relative(row.home, row.path);
+    const atMs = typeof json.at === "string" ? Date.parse(json.at) : Number.NaN;
+    if (
+      (tier !== "user" && tier !== "project" && tier !== "firm") ||
+      !under ||
+      isAbsolute(under) ||
+      under.split(sep)[0] === ".." ||
+      resolve(row.home, under) !== resolve(row.path) ||
+      !Number.isFinite(atMs)
+    )
+      return [];
+    return [
+      {
+        tier,
+        homeId: desktopHomeId(tier, row.home),
+        relPath: under.split(sep).join("/"),
+        sha256: row.sha256,
+        priorSha256: row.prior_sha256,
+        atMs,
+        byJson: JSON.stringify(json.by ?? { kind: "human", via: "local" }),
+        undoOf: null,
+        legacy: row,
+      },
+    ];
+  });
+  // Restores go after their own write, before the first later write that happened after them.
+  const restores: HomeWriteEvent[] = [];
+  const ordered: HomeWriteEvent[] = [];
+  const flush = (beforeMs: number) => {
+    restores.sort((a, b) => a.atMs - b.atMs);
+    while (restores.length && restores[0]!.atMs <= beforeMs) ordered.push(restores.shift()!);
+  };
+  for (const write of writes) {
+    flush(write.atMs);
+    ordered.push(write);
+    const row = write.legacy!;
+    if (row.undone_at === null) continue;
+    const undoneMs = Date.parse(row.undone_at);
+    restores.push({
+      ...write,
+      sha256: row.prior_sha256,
+      priorSha256: row.sha256,
+      atMs: Number.isFinite(undoneMs) ? undoneMs : write.atMs,
+      byJson: row.undone_by_json ?? write.byJson,
+      undoOf: row,
+      legacy: null,
+    });
+  }
+  flush(Number.POSITIVE_INFINITY);
+
+  const insert = raw.prepare(
+    `INSERT INTO home_write (tier, home_id, rel_path, sha256, prior_sha256, at_ms, by_json, state, undo_of_seq)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'applied', ?) RETURNING seq`,
+  );
+  const markUndone = raw.prepare("UPDATE home_write SET undone_by_seq = ? WHERE seq = ?");
+  const newSeq = new Map<LegacyHomeWrite, number>();
+  for (const event of ordered) {
+    const undoOf = event.undoOf === null ? null : (newSeq.get(event.undoOf) ?? null);
+    const { seq } = insert.get(
+      event.tier,
+      event.homeId,
+      event.relPath,
+      event.sha256,
+      event.priorSha256,
+      event.atMs,
+      event.byJson,
+      undoOf,
+    ) as { seq: number };
+    if (event.legacy) newSeq.set(event.legacy, seq);
+    if (undoOf !== null) markUndone.run(seq, undoOf);
+  }
+}
+
 export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   {
     id: "0001_pe_db",
-    sql: schemaDdl(peDbSchema, { strict: true, withoutRowId: [kv] }) + initialTriggers,
+    sql:
+      schemaDdl(tables0001, { strict: true, withoutRowId: [kv] }) +
+      legacyHomeWrite0001 +
+      initialTriggers,
   },
   {
     id: "0002_native_evidence_and_prune",
     sql: migration0002Sql,
   },
   { id: "0003_retire_host_and_workspace_work", sql: migration0003Sql },
-  // Reserved next: 0004_home_write_logical_paths. Register it with the home-write schema change.
+  { id: "0004_home_write_logical_paths", sql: "", upgrade: migrateHomeWrites },
 ];
