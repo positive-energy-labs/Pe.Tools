@@ -595,6 +595,93 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
     }),
   );
 
+  effectTest(
+    "P-038(c): ?at= matches kept publications after input schema normalization (defaults and reordered keys)",
+    () =>
+      Effect.gen(function* () {
+        const liveCount = yield* Ref.make(0);
+        const def = defineRead({
+          key: "test.historical-defaults",
+          input: z.object({
+            target: documentKeySchema,
+            mode: z.enum(["fast", "full"]).default("fast"),
+            limit: z.number().int().positive().default(10),
+          }),
+          run: ({ target, mode, limit }) =>
+            Effect.gen(function* () {
+              const n = yield* Ref.updateAndGet(liveCount, (c) => c + 1);
+              return { target, mode, limit, generation: n };
+            }),
+        });
+        const host = makeTestReadHost({ definitions: [def] });
+        const { live, withOmittedDefaults, withReorderedKeys, withDifferentMode, totalLiveRuns } =
+          yield* Effect.gen(function* () {
+            const door = yield* ReadDoor;
+            const history = yield* CheckpointHistory;
+
+            // Live read omits `mode` and `limit`, so `history.keep` stores normalized args with defaults.
+            const first = yield* withCaller(
+              HUMAN_LOCAL,
+              "req-live-defaults",
+              door.value({ read: "test.historical-defaults", args: { target: DOC_A } }),
+            );
+            const point = yield* history.record(DOC_A, { kind: "captured" });
+
+            // 1. ?at= with omitted defaults must normalize to the same argsKey and hit the kept publication.
+            const omitted = yield* withCaller(
+              HUMAN_LOCAL,
+              "req-at-omitted",
+              door.value({
+                read: "test.historical-defaults",
+                args: { target: DOC_A },
+                at: point.id,
+              }),
+            );
+
+            // 2. ?at= with reordered keys and partial explicit defaults must also hit the kept publication.
+            const reordered = yield* withCaller(
+              HUMAN_LOCAL,
+              "req-at-reordered",
+              door.value({
+                read: "test.historical-defaults",
+                args: { limit: 10, target: DOC_A, mode: "fast" },
+                at: point.id,
+              }),
+            );
+
+            // 3. ?at= with a genuinely different arg value must still miss (409 history.unavailable).
+            const different = yield* Effect.result(
+              withCaller(
+                HUMAN_LOCAL,
+                "req-at-different",
+                door.value({
+                  read: "test.historical-defaults",
+                  args: { target: DOC_A, mode: "full" },
+                  at: point.id,
+                }),
+              ),
+            );
+
+            return {
+              live: first,
+              withOmittedDefaults: omitted,
+              withReorderedKeys: reordered,
+              withDifferentMode: different,
+              totalLiveRuns: yield* Ref.get(liveCount),
+            };
+          }).pipe(Effect.provide(host.layer));
+
+        expect(totalLiveRuns).toBe(1);
+        expect(withOmittedDefaults).toEqual(live);
+        expect(withReorderedKeys).toEqual(live);
+        expect(withDifferentMode._tag).toBe("Failure");
+        if (withDifferentMode._tag === "Failure") {
+          expect(withDifferentMode.failure.status).toBe(409);
+          expect(withDifferentMode.failure.problem).toBe("history.unavailable");
+        }
+      }),
+  );
+
   effectTest("isolates two concurrent ReadDoor instances completely in one process", () =>
     Effect.scoped(
       Effect.gen(function* () {
