@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gestures, type BrowserPage, type BrowserSession } from "@pe/browser";
+import { Schema } from "effect";
+import { bridgeSessionsListSchema } from "../../packages/host-contracts/src/operation-types.ts";
 import { wait } from "./owned-runtime.ts";
 
 export interface ReadResponseRecord {
   readonly url: string;
   readonly status: number;
   readonly read?: string;
+  readonly kind?: string;
 }
 
 export interface ActionResponseRecord {
@@ -85,6 +88,71 @@ async function openSettingsSection(page: BrowserPage, label: string): Promise<vo
     if (!details.open) details.querySelector<HTMLElement>("summary")?.click();
     return true;
   }, label);
+}
+
+/**
+ * D-009 & D-008: Live Chromium `EventSource` `/feed?peRuntimeService=...` receives HTTP 200 (zero
+ * 403s), and `POST /pe/reads/value` `{ read: "host.resource", args: { kind: "inventory" } }`
+ * returns HTTP 200, decodes through `bridgeSessionsListSchema`, and yields zero decode failures.
+ */
+export async function verifyFeedAndHostInventory(options: {
+  readonly page: BrowserPage;
+  readonly runtimeService: string;
+  readonly feedResponses: readonly ActionResponseRecord[];
+  readonly readResponses: readonly ReadResponseRecord[];
+  readonly consoleMessages: readonly string[];
+}): Promise<void> {
+  const { page, runtimeService, feedResponses, readResponses, consoleMessages } = options;
+  const hasOwner = (raw: string) =>
+    new URL(raw).searchParams.get("peRuntimeService") === runtimeService;
+  const isInventory = (r: ReadResponseRecord) =>
+    r.read === "host.resource" && r.kind === "inventory";
+  await wait(
+    async () =>
+      feedResponses.some((r) => r.status === 200 && hasOwner(r.url)) &&
+      readResponses.some((r) => isInventory(r) && r.status === 200)
+        ? true
+        : undefined,
+    "live /feed SSE 200 and browser host.resource inventory 200",
+    15_000,
+  );
+  assert.deepEqual(
+    feedResponses.filter((r) => r.status === 403),
+    [],
+    "Expected 0 HTTP 403 responses on /feed",
+  );
+  const feed200 = feedResponses.filter((r) => r.status === 200 && hasOwner(r.url));
+  assert.ok(feed200.length >= 1, `Expected >=1 /feed?peRuntimeService=... 200 response`);
+  assert.deepEqual(
+    readResponses.filter((r) => isInventory(r) && r.status !== 200),
+    [],
+    "Expected all browser host.resource inventory reads to return 200",
+  );
+
+  const invRes = await fetchJsonInPage(page, "/pe/reads/value", runtimeService, {
+    method: "POST",
+    body: { read: "host.resource", args: { kind: "inventory" } },
+  });
+  assert.equal(
+    invRes.status,
+    200,
+    `host.resource inventory failed (${invRes.status}): ${invRes.text}`,
+  );
+  const decoded = Schema.decodeUnknownSync(bridgeSessionsListSchema)(
+    (JSON.parse(invRes.text) as { value: unknown }).value,
+  );
+  assert.ok(Array.isArray(decoded.sessions), "Expected decoded inventory.sessions to be an array");
+
+  const decodeError = "Host inventory does not decode.";
+  const domText = await page.evaluate(() => document.documentElement.textContent ?? "");
+  assert.ok(!domText.includes(decodeError), `DOM unexpectedly contained "${decodeError}"`);
+  assert.ok(
+    !consoleMessages.some((m) => m.includes(decodeError)),
+    `Console unexpectedly contained "${decodeError}"`,
+  );
+  console.log(
+    `  [ok] 0. D-009 /feed SSE (${feed200.length}x 200, 0x 403) & D-008 host.resource inventory decode (${decoded.sessions.length} sessions)`,
+  );
 }
 
 /**

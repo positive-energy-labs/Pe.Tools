@@ -9,6 +9,7 @@ import { exited, stopOwned, wait } from "./owned-runtime.ts";
 import {
   verifyBareFindSilent,
   verifyDevProxyActionCancel,
+  verifyFeedAndHostInventory,
   verifyLiveHistoryCompareAndRestore,
   verifySettingsFirmAndConflictSave,
   verifyThemeBootAndWebViewYield,
@@ -124,13 +125,24 @@ writeKvJson(
       const page = await browser.page();
       try {
         const exceptions: unknown[] = [];
+        const consoleMessages: string[] = [];
         const networkUrls: string[] = [];
         const pendingRequests = new Map<string, { url: string; postData?: string }>();
+        const feedResponses: ActionResponseRecord[] = [];
         const readResponses: ReadResponseRecord[] = [];
         const actionResponses: ActionResponseRecord[] = [];
         let runtimeService: string | undefined;
         page.subscribe(({ method, params }) => {
           if (method === "Runtime.exceptionThrown") exceptions.push(params);
+          if (method === "Runtime.consoleAPICalled") {
+            const args =
+              (params as { args?: Array<{ value?: unknown; description?: unknown }> })?.args ?? [];
+            consoleMessages.push(args.map((a) => String(a.value ?? a.description ?? "")).join(" "));
+          }
+          if (method === "Log.entryAdded") {
+            const text = (params as { entry?: { text?: unknown } })?.entry?.text;
+            if (typeof text === "string") consoleMessages.push(text);
+          }
           if (method === "Network.requestWillBeSent") {
             const p = params as
               | {
@@ -171,10 +183,15 @@ writeKvJson(
             if (typeof url === "string" && typeof status === "number") {
               const req = p?.requestId ? pendingRequests.get(p.requestId) : undefined;
               let readName: string | undefined;
+              let readKind: string | undefined;
               if (req?.postData) {
                 try {
-                  const parsed = JSON.parse(req.postData) as { read?: unknown };
+                  const parsed = JSON.parse(req.postData) as {
+                    read?: unknown;
+                    args?: { kind?: unknown };
+                  };
                   if (typeof parsed.read === "string") readName = parsed.read;
+                  if (typeof parsed.args?.kind === "string") readKind = parsed.args.kind;
                 } catch {
                   // Ignore non-JSON bodies.
                 }
@@ -182,9 +199,11 @@ writeKvJson(
               try {
                 const pathname = new URL(url).pathname;
                 if (pathname === "/pe/reads/value") {
-                  readResponses.push({ url, status, read: readName });
+                  readResponses.push({ url, status, read: readName, kind: readKind });
                 } else if (pathname === "/actions") {
                   actionResponses.push({ url, status });
+                } else if (pathname === "/feed") {
+                  feedResponses.push({ url, status });
                 }
               } catch {
                 // Ignore invalid URLs.
@@ -193,6 +212,7 @@ writeKvJson(
           }
         });
         await page.send("Runtime.enable");
+        await page.send("Log.enable");
         await page.send("Network.enable");
         const navigation = await page.send("Page.navigate", { url: origin });
         assert.equal(navigation.errorText, undefined);
@@ -283,6 +303,14 @@ writeKvJson(
           `Expected bounded total /pe/reads/value calls (<=30), saw ${readsValueTotal}`,
         );
 
+        // D-009 & D-008: live EventSource /feed 200 (0x 403) + host.resource inventory decode.
+        await verifyFeedAndHostInventory({
+          page,
+          runtimeService,
+          feedResponses,
+          readResponses,
+          consoleMessages,
+        });
         // Invariant 1: Dev-proxy POST /actions/cancel forwarding + anonymous 401 context.missing.
         await verifyDevProxyActionCancel(origin, page, runtimeService);
         // Invariant 2: Bare /find outside WebView2 fires 0 /pe|/feed|/actions requests.
