@@ -1,5 +1,6 @@
 import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
@@ -18,15 +19,29 @@ import { instrumentHostMcp } from "./mcp-analytics.ts";
 // (Codex's is older than the SDK's latest), and the SDK answers each in the version it agreed.
 const supported = (version: unknown) =>
   typeof version === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(version);
-// A T3 thread keeps one session across its turns; each request names the live turn (below).
-const principalKey = (context: InvocationContext) =>
-  JSON.stringify(
+// A T3 thread keeps one session across its turns (both owner and read-only client turns);
+// each hop carries its own immutable per-hop InvocationContext (never mutating shared state).
+const t3ThreadOf = (caller: InvocationContext["caller"]): string | undefined => {
+  if (caller?.kind === "pea") return caller.thread;
+  if (
+    caller?.kind === "external-mcp" &&
+    caller.label === "t3-client" &&
+    caller.context.startsWith("t3:client:")
+  ) {
+    return caller.context.slice("t3:client:".length).split(":", 1)[0];
+  }
+  return undefined;
+};
+const principalKey = (context: InvocationContext) => {
+  const t3Thread = t3ThreadOf(context.caller);
+  return JSON.stringify(
     context.device
       ? ["device", context.device]
-      : context.caller?.kind === "pea"
-        ? ["t3", context.caller.thread]
+      : t3Thread
+        ? ["t3", t3Thread]
         : [context.principal, context.caller ?? { kind: "anonymous" }],
   );
+};
 const error = (status: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message } }, { status });
 
@@ -37,8 +52,10 @@ function createMcpDoor(
 ) {
   type Session = {
     principal: string;
-    /** Live: a T3 thread's caller and headers move to each request's turn. */
-    context: { -readonly [K in keyof InvocationContext]: InvocationContext[K] };
+    /** Immutable baseline context for this MCP session (never mutated across hops). */
+    baseContext: InvocationContext;
+    /** Per-hop immutable InvocationContext store for concurrent/overlapping requests. */
+    hopContext: AsyncLocalStorage<InvocationContext>;
     transport: WebStandardStreamableHTTPServerTransport;
     server: Awaited<ReturnType<typeof makeServer>>;
     mintedToken?: Secret;
@@ -87,9 +104,9 @@ function createMcpDoor(
           !supported(body.params.protocolVersion)
         )
           return error(400, "Unsupported MCP protocol version.");
-        // T3's thread bearer already named Pea and its turn (request-identity.ts); Pe mints nothing
-        // for it. Only a caller without one becomes a read-only external MCP client.
-        const t3 = caller.caller?.kind === "pea";
+        // T3's thread bearer already named Pea or read-only t3-client (request-identity.ts); Pe
+        // mints nothing extra for it. Only a caller without one becomes an external MCP client.
+        const t3 = t3ThreadOf(caller.caller) !== undefined;
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
         const mintedToken = t3
           ? undefined
@@ -108,17 +125,32 @@ function createMcpDoor(
           if (mintedToken) retireContext(mintedToken);
           return error(403, identity.refusal.detail);
         }
-        const context: InvocationContext = {
+        const admissions: InvocationContext["admissions"] = new Map();
+        const running: InvocationContext["running"] = new Map();
+        const baseContext: InvocationContext = Object.freeze({
           hostBaseUrl: hostBaseUrl(),
           principal: caller.principal,
           caller: identity.caller,
-          headers,
-          admissions: new Map(),
-          running: new Map(),
-        };
+          headers: Object.freeze({ ...headers }),
+          admissions,
+          running,
+        });
+        const hopContext = new AsyncLocalStorage<InvocationContext>();
+        const currentHop = () => hopContext.getStore() ?? baseContext;
+        // Read-only getter view over the current hop's immutable context: `{ ...context }` in
+        // `@pe/mcps` and `context.caller` in analytics both read THIS hop without shared mutation.
+        const sessionContext = Object.defineProperties({} as InvocationContext, {
+          hostBaseUrl: { enumerable: true, get: () => currentHop().hostBaseUrl },
+          principal: { enumerable: true, get: () => currentHop().principal },
+          caller: { enumerable: true, get: () => currentHop().caller },
+          headers: { enumerable: true, get: () => currentHop().headers },
+          device: { enumerable: true, get: () => currentHop().device },
+          admissions: { enumerable: true, value: admissions },
+          running: { enumerable: true, value: running },
+        });
         let server: Awaited<ReturnType<typeof makeServer>>;
         try {
-          server = await makeServer(context);
+          server = await hopContext.run(baseContext, () => makeServer(sessionContext));
         } catch (cause) {
           if (mintedToken) retireContext(mintedToken);
           throw cause;
@@ -136,12 +168,13 @@ function createMcpDoor(
         });
         session = {
           principal: principalKey(caller),
-          context,
+          baseContext,
+          hopContext,
           transport,
           server,
           mintedToken,
           analytics: telemetry
-            ? instrumentHostMcp(server, telemetry, context)
+            ? instrumentHostMcp(server, telemetry, sessionContext)
             : { run: (work) => work() },
         };
         try {
@@ -154,20 +187,38 @@ function createMcpDoor(
       }
       // HTTP disconnect does not cancel admitted work. The SDK owns protocol cancellation;
       // the session retains its admission context until explicit DELETE or host retirement.
-      // The session keeps its caller token; address and transport evidence follow this request.
-      if (caller.caller?.kind === "pea") {
-        // The turn moves under one thread session: every call stands on the turn live now.
-        session.context.caller = caller.caller;
-        session.context.headers = { ...caller.headers };
-      } else if (caller.device && session.context.headers) {
-        const carried = session.context.headers as Record<string, string>;
-        for (const key of Object.keys(carried))
-          if (key !== HOST_CONTEXT_HEADER) delete carried[key];
-        Object.assign(carried, caller.headers);
-        delete carried.origin;
-      }
-      const response = await session.analytics.run(() =>
-        session!.transport.handleRequest(request, { parsedBody: body }),
+      // Build an immutable per-hop context so concurrent/overlapping turns never clobber one another.
+      const perHopContext: InvocationContext =
+        t3ThreadOf(caller.caller) !== undefined
+          ? Object.freeze({
+              ...session.baseContext,
+              hostBaseUrl: hostBaseUrl(),
+              principal: caller.principal,
+              caller: caller.caller!,
+              headers: Object.freeze({ ...caller.headers }),
+            })
+          : caller.device && session.baseContext.headers
+            ? Object.freeze({
+                ...session.baseContext,
+                hostBaseUrl: hostBaseUrl(),
+                headers: Object.freeze(
+                  Object.fromEntries(
+                    Object.entries({
+                      ...caller.headers,
+                      ...(session.baseContext.headers[HOST_CONTEXT_HEADER]
+                        ? {
+                            [HOST_CONTEXT_HEADER]: session.baseContext.headers[HOST_CONTEXT_HEADER],
+                          }
+                        : {}),
+                    }).filter(([key]) => key !== "origin"),
+                  ),
+                ),
+              })
+            : session.baseContext;
+      const response = await session.hopContext.run(perHopContext, () =>
+        session!.analytics.run(() =>
+          session!.transport.handleRequest(request, { parsedBody: body }),
+        ),
       );
       if (!session.transport.sessionId) {
         if (session.mintedToken) retireContext(session.mintedToken);

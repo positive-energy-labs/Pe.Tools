@@ -188,11 +188,16 @@ export interface T3RunRef {
 /** What a T3 per-thread MCP bearer names right now (`T3PluginHost.resolveMcpSession`). */
 export interface T3McpSession {
   readonly thread: string;
-  /** The thread's live turn; null between turns. */
+  /** The thread's live turn (or bearer's pinned turn); null between turns. */
   readonly turn: string | null;
   readonly stopRequested: boolean;
   /** Live turns of the subagent ancestors, nearest first; the last is the root run. */
   readonly ancestors: ReadonlyArray<T3RunRef>;
+  /**
+   * Who initiated this turn (`owner` | `client` | `guest`).
+   * Only `owner` retains Pea write authority; `client` stays read-only; `guest` is refused.
+   */
+  readonly initiatingRole: "owner" | "client" | "guest";
 }
 export type T3RunLifecycleEvent =
   | ({ readonly type: "stop-requested" } & T3RunRef)
@@ -203,6 +208,8 @@ export interface T3RunSource {
   readonly resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
   readonly onRunLifecycle: (cb: (event: T3RunLifecycleEvent) => void) => void;
 }
+
+const PEA_HOP_FALLBACK_TTL_MS = 60 * 60 * 1000;
 
 /**
  * T3 owns which turn is live and when it ends; the run registry owns what Pe admits under it. A
@@ -217,21 +224,54 @@ export function bindT3Runs(source: T3RunSource) {
     if (event.type === "stop-requested" || event.reason === "stopped") runs.stop(ref);
     if (event.type === "ended") runs.close(ref, event.reason);
   });
-  return async (bearer: string): Promise<Caller | undefined> => {
+  return async (
+    bearer: string,
+  ): Promise<
+    | {
+        readonly caller: Caller;
+        readonly hopContext: string;
+        readonly retireHop: () => void;
+      }
+    | "guest"
+    | undefined
+  > => {
     const session = await source.resolveMcpSession(bearer);
     if (!session) return undefined;
-    if (!session.turn)
+    if (session.initiatingRole === "guest") return "guest";
+    let caller: Caller;
+    if (session.initiatingRole !== "owner") {
+      // Paired read-only client turns (and any unrecorded role, fail-closed) never gain Pea writes.
+      caller = Object.freeze({
+        kind: "external-mcp",
+        context: session.turn
+          ? `t3:client:${session.thread}:${session.turn}`
+          : `t3:client:${session.thread}`,
+        label: "t3-client",
+      });
+    } else if (!session.turn) {
       // Between turns Pea reads; a write has no run to stand on and is refused as `run.none`.
-      return Object.freeze({
+      caller = Object.freeze({
         kind: "pea",
         context: `t3:${session.thread}`,
         thread: session.thread,
       });
-    const run = { thread: session.thread, turn: session.turn };
-    const root = session.ancestors.at(-1) ?? run;
-    sources.runs?.register(run, session.ancestors);
-    if (session.stopRequested) sources.runs?.stop(run);
-    return mintT3RunContext({ kind: "pea", run, root });
+    } else {
+      const run = { thread: session.thread, turn: session.turn };
+      const root = session.ancestors.at(-1) ?? run;
+      sources.runs?.register(run, session.ancestors);
+      if (session.stopRequested) sources.runs?.stop(run);
+      caller = mintT3RunContext({ kind: "pea", run, root });
+    }
+    // Pin this hop's exact (thread, turn, role) on a per-hop context token so nested HTTP calls
+    // never re-read T3's live active turn or drift to a newer turn while this hop is in flight.
+    const token = mintHostCredential("pea-hop");
+    contexts.set(token, caller);
+    expireHostCredential(token, PEA_HOP_FALLBACK_TTL_MS, () => contexts.delete(token));
+    return {
+      caller,
+      hopContext: reveal(token),
+      retireHop: () => retireContext(token),
+    };
   };
 }
 
