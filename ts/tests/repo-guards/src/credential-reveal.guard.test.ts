@@ -7,6 +7,7 @@ const allow = new Set([
   "apps/host/src/cloud-version.ts",
   "apps/host/src/control.ts",
   "apps/host/src/host-lifecycle.ts",
+  "apps/host/src/local/credentials.ts",
   "apps/host/src/mcp-route.ts",
   "apps/host/src/pages-route.ts",
   "apps/host/src/receipt-export.ts",
