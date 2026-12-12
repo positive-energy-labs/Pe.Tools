@@ -2,18 +2,24 @@ import { NodeServices } from "@effect/platform-node";
 import { nativeProcessSchema } from "@pe/host-contracts/agent";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import {
+  osLocalAppDataRoot,
+  runtimeOwnerRejection,
+} from "@pe/host-contracts/node/service-identity";
+import {
   BridgeWireRoutes,
   SESSION_FILES_ROOT_ENV,
   sessionListArgv,
 } from "@pe/host-contracts/pe-revit-contract";
-import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { Context, Effect, FileSystem } from "effect";
 import { join } from "node:path";
 import { z } from "zod";
-import { osLocalAppDataRoot } from "@pe/host-contracts/node/service-identity";
-import { hostCapabilities, hostOwnership, hostRevitState } from "./host-ownership.ts";
-import { SdkDriver, SdkDriverLive } from "./sdk-session.ts";
-import { sdkBridgeJson, type SdkEndpoint } from "./sdk-bridge-transport.ts";
+import type { DesktopHostConfigValue } from "../desktop-config.ts";
+import { runPeRevitCliWithConfig } from "./sdk-cli-step.ts";
+
+export interface SdkEndpoint {
+  readonly port: number;
+  readonly token: string;
+}
 
 export type SdkBridgeSession = SdkEndpoint & {
   readonly sessionId: string;
@@ -25,6 +31,17 @@ export type SdkBridgeSession = SdkEndpoint & {
   readonly instanceId: string;
   readonly buildStamp?: string | null;
 };
+
+export interface SdkBridgeDiscoveryResult {
+  readonly sessions: readonly SdkBridgeSession[];
+  readonly unreadable: ReadonlySet<string>;
+  readonly complete: boolean;
+}
+
+export type RevitDiscoveryConfig = Pick<
+  DesktopHostConfigValue,
+  "lane" | "serviceName" | "sourceRoot" | "installedRoot" | "revit" | "revitState"
+>;
 
 const census = z.object({
   exitCode: z.literal(0),
@@ -69,31 +86,48 @@ const status = identity.extend({
   ),
 });
 
-type Discovery = {
-  readonly sessions: readonly SdkBridgeSession[];
-  readonly unreadable: ReadonlySet<string>;
-  readonly complete: boolean;
-};
-
 const sessionRoots = (value: string | readonly string[]): readonly string[] =>
   (typeof value === "string" ? value.split(";") : value.flatMap((entry) => entry.split(";")))
     .map((segment) => segment.trim())
     .filter(Boolean);
 
+const fetchBridgeJson = (
+  endpoint: SdkEndpoint,
+  path: string,
+  fetchImpl: typeof fetch,
+): Effect.Effect<unknown, unknown> =>
+  Effect.tryPromise({
+    try: async (signal): Promise<unknown> => {
+      const response = await fetchImpl(`http://127.0.0.1:${endpoint.port}${path}`, {
+        method: "GET",
+        redirect: "error",
+        headers: { [BridgeWireRoutes.TokenHeader]: endpoint.token },
+        signal,
+      });
+      return JSON.parse(await response.text()) as unknown;
+    },
+    catch: (cause) => cause,
+  }).pipe(Effect.timeout("7 seconds"));
+
 /** The SDK census proves the process. The pid-named SDK port file supplies its private token. */
-const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
+export const discoverSdkBridge = Effect.fn("DesktopRevitDiscovery.discover")(function* (
+  config: RevitDiscoveryConfig,
   rootsInput: string | readonly string[],
-) {
+  fetchImpl: typeof fetch = fetch,
+): Effect.fn.Return<SdkBridgeDiscoveryResult, unknown, FileSystem.FileSystem> {
   const roots = sessionRoots(rootsInput);
-  const driver = yield* SdkDriver;
   const fs = yield* FileSystem.FileSystem;
-  const read = yield* driver(sessionListArgv({ all: true }));
+  const read = yield* runPeRevitCliWithConfig(config, sessionListArgv({ all: true })).pipe(
+    Effect.timeout("30 seconds"),
+  );
   const result = yield* Effect.try(() => census.parse(JSON.parse(read)).result);
   const sessions: SdkBridgeSession[] = [];
   const unreadable = new Set<string>();
   for (const raw of result.sessions) {
     const row = sessionRow.safeParse(raw).data;
-    if (!row || (hostRevitState.kind === "isolated" && row.case !== "controlled-active")) continue;
+    if (!row || (config.revitState.kind === "isolated" && row.case !== "controlled-active")) {
+      continue;
+    }
     const { pid, processStartUtc } = row.process;
     const start = Date.parse(processStartUtc);
     const sessionId = yield* Effect.promise(() =>
@@ -120,7 +154,9 @@ const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
       }
     }
     if (!endpoint) continue;
-    const response = yield* Effect.option(sdkBridgeJson(endpoint, BridgeWireRoutes.Status));
+    const response = yield* Effect.option(
+      fetchBridgeJson(endpoint, BridgeWireRoutes.Status, fetchImpl),
+    );
     const active = response._tag === "Some" ? status.safeParse(response.value).data : undefined;
     if (
       !active ||
@@ -129,16 +165,17 @@ const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
       active.revitVersion !== row.year ||
       active.instanceId !== endpoint.instanceId ||
       (row.id !== undefined && active.sessionId !== row.id)
-    )
+    ) {
       continue;
+    }
     const owned = active.executionOwners.some(
       (owner) =>
         owner.assembly === "Pe.App" &&
-        !runtimeOwnerRejection(hostOwnership, {
+        !runtimeOwnerRejection(config, {
           lane: owner.payload === "checkout" ? "dev" : owner.payload,
           sourceRoot: owner.sourceRoot,
           installedRoot: owner.installedRoot,
-          serviceName: hostOwnership.serviceName,
+          serviceName: config.serviceName,
         }),
     );
     unreadable.delete(sessionId);
@@ -160,29 +197,44 @@ const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
     sessions,
     unreadable,
     complete: !result.processReadErrors.length && !result.unreadableReceipts.length,
-  } satisfies Discovery;
+  } satisfies SdkBridgeDiscoveryResult;
 });
 
-export const SdkBridgeDiscovery = Context.Reference<Effect.Effect<Discovery, unknown>>(
-  "SdkBridgeDiscovery",
-  {
-    defaultValue: () => {
-      const override =
-        hostRevitState.kind === "isolated"
-          ? hostRevitState.sdkEnv[SESSION_FILES_ROOT_ENV]
-          : process.env[SESSION_FILES_ROOT_ENV];
-      const localAppData = osLocalAppDataRoot();
-      const roots = override
-        ? sessionRoots(override)
-        : localAppData
-          ? [join(localAppData, "Pe.Revit.Sdk", "sessions")]
-          : [];
-      return roots.length > 0 && hostCapabilities.revit && process.platform === "win32"
-        ? discoverSdkBridge(roots).pipe(
-            Effect.provide(SdkDriverLive),
-            Effect.provide(NodeServices.layer),
-          )
-        : Effect.succeed({ sessions: [], unreadable: new Set(), complete: true });
-    },
-  },
-);
+/** Empty discovery result used when Revit discovery is disabled or non-Windows. */
+export const EMPTY_SDK_DISCOVERY: Effect.Effect<SdkBridgeDiscoveryResult> = Effect.succeed({
+  sessions: [],
+  unreadable: new Set<string>(),
+  complete: true,
+});
+
+/** Build a live SDK discovery Effect for an explicit desktop config (zero module globals). */
+export function makeSdkBridgeDiscovery(
+  config: RevitDiscoveryConfig,
+  fetchImpl: typeof fetch = fetch,
+): Effect.Effect<SdkBridgeDiscoveryResult, unknown> {
+  const override =
+    config.revitState.kind === "isolated"
+      ? config.revitState.sdkEnv[SESSION_FILES_ROOT_ENV]
+      : process.env[SESSION_FILES_ROOT_ENV];
+  const localAppData = osLocalAppDataRoot();
+  const roots = override
+    ? sessionRoots(override)
+    : localAppData
+      ? [join(localAppData, "Pe.Revit.Sdk", "sessions")]
+      : [];
+  return roots.length > 0 && config.revit && process.platform === "win32"
+    ? discoverSdkBridge(config, roots, fetchImpl).pipe(Effect.provide(NodeServices.layer))
+    : EMPTY_SDK_DISCOVERY;
+}
+
+/**
+ * Optional test/harness override for Revit endpoint discovery.
+ * Defaults to `null` (zero import-time globals); `desktopRevitTransportLayer` falls back to
+ * `makeSdkBridgeDiscovery(config)` when `null`.
+ */
+export const SdkBridgeDiscovery = Context.Reference<Effect.Effect<
+  SdkBridgeDiscoveryResult,
+  unknown
+> | null>("pe/SdkBridgeDiscovery", {
+  defaultValue: () => null,
+});

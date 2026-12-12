@@ -1,6 +1,8 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
+import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { AuthorityDb } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
@@ -11,32 +13,39 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { readManifestPin, t3ArchiveRevision } from "../scripts/t3-runtime-pin.mjs";
 import { prepareAgentDirectory } from "./agent-directory.ts";
-import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
-import { requireHostMount } from "./command-registry.ts";
-import { bindT3Runs, type T3McpSession, type T3RunLifecycleEvent } from "./control.ts";
-import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
-import { hostCapabilities, hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
-import {
-  defaultHostInputSelection,
-  hostInputs,
-  hostUpdateLifecycle,
-  openJournal,
-} from "./host-program.ts";
-import { startInstalledTray } from "./installed-tray.ts";
 import {
   bindT3ProviderInstances,
   refreshApertureOnStart,
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
-import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
-import { ActionJournalService } from "./receipt-services.ts";
+import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
+import { requireHostMount } from "./command-registry.ts";
+import { desktopHostLayer } from "./compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
+import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
+import { defaultHostInputSelection, hostInputs, hostUpdateLifecycle } from "./host-program.ts";
+import { startInstalledTray } from "./installed-tray.ts";
+import {
+  isDirectLoopback,
+  type T3McpSession,
+  type T3PluginAuthResult,
+  type T3RunLifecycleEvent,
+} from "./local/plugin-types.ts";
 import { normalizePePath, signInNext } from "./pe-path.ts";
-import { isDirectLoopback, type T3PluginAuthResult } from "./request-identity.ts";
+import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { logHttpResponse } from "./request-log.ts";
-import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 
-export type { T3PluginAuthResult } from "./request-identity.ts";
-export type { T3McpSession, T3RunLifecycleEvent, T3RunRef } from "./control.ts";
+export type {
+  T3McpSession,
+  T3PluginAuthResult,
+  T3RunLifecycleEvent,
+  T3RunRef,
+} from "./local/plugin-types.ts";
 
 /**
  * The single-server plugin contract, shared verbatim with the T3 server
@@ -77,7 +86,10 @@ const requiredHostMethods = [
   "requestShutdown",
 ] as const satisfies readonly (keyof T3PluginHost)[];
 
-function verifyT3PluginHost(host: T3PluginHost): void {
+function verifyT3PluginHost(
+  host: T3PluginHost,
+  config: Pick<DesktopHostConfigValue, "sourceRoot" | "installedRoot">,
+): void {
   const missing: string[] = requiredHostMethods.filter(
     (name) => typeof host?.[name] !== "function",
   );
@@ -87,8 +99,7 @@ function verifyT3PluginHost(host: T3PluginHost): void {
   }
   if (!missing.length) return;
 
-  const { sourceRoot, installedRoot } = hostOwnership;
-  const root = sourceRoot ?? installedRoot;
+  const root = config.sourceRoot ?? config.installedRoot;
   const { archive } = readManifestPin(root ? join(root, "product.payloads.json") : undefined);
   const revision = t3ArchiveRevision(archive);
   const expected = revision
@@ -232,13 +243,18 @@ const fallbackFindRoute = HttpRouter.add(
  * Mount the full Pe Host Effect runtime (`pe.db`, `cache.db` + CAS, `@pe/mcps` at `/pe/mcp`,
  * `WS /pe/bridge`, `/host/status`, `/find`, Pe API & SPA) onto `T3PluginHost`.
  */
-export default async function registerPePlugin(host: T3PluginHost): Promise<void> {
-  verifyT3PluginHost(host);
+export default async function registerPePlugin(
+  host: T3PluginHost,
+  configArg?: DesktopHostConfigValue,
+): Promise<void> {
+  const stamps = admittedReceiptStamps();
+  const config =
+    configArg ?? resolveDesktopHostConfig(process.argv, { buildStamp: stamps.host?.build ?? null });
+  verifyT3PluginHost(host, config);
   linkedCatalog();
   prepareAgentDirectory();
   // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.
   host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
-  const resolvePeaBearer = bindT3Runs(host);
 
   const pluginScope = Scope.makeUnsafe();
   const requestScope = Scope.forkUnsafe(pluginScope, "parallel");
@@ -248,7 +264,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
   let closed = false;
   let shutdownPromise: Promise<void> | undefined;
 
-  const peDbPath = join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db");
+  const peDbPath = desktopPeDbPath(config);
 
   const shutdownPlugin = (options?: { awaitClaim?: boolean }): Promise<void> => {
     closed = true;
@@ -273,16 +289,28 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
   };
 
   const boot = Effect.gen(function* () {
-    const stamps = admittedReceiptStamps();
-    const inputs = yield* hostInputs(stamps.host, defaultHostInputSelection);
-    const journalCtx = yield* openJournal(stamps.host);
-    Context.get(journalCtx, ActionJournalService).bindInputContext(inputs);
-    // Open pe.db WAL eagerly at plugin boot so the DB handle is verified alive before serving.
-    hostPeDb();
+    const inputs = yield* hostInputs(config, stamps.host, defaultHostInputSelection);
+    // Build the single `@pe/host-core` + desktop ports graph ONCE in pluginScope.
+    // `PrincipalVerifier` wraps T3's `authenticateRequest`, `resolveMcpSession`, and `onRunLifecycle`,
+    // feeding core's `RunRegistry` Stop subscription automatically.
+    const coreContext = yield* Layer.build(
+      desktopHostLayer(config, {
+        ports: {
+          principalVerifier: {
+            port: () => activePort(),
+            authenticateRequest: host.authenticateRequest,
+            resolveMcpSession: host.resolveMcpSession,
+            onRunLifecycle: host.onRunLifecycle,
+          },
+        },
+      }),
+    );
+    const coreLayer = Layer.succeedContext(coreContext);
+    // Verify pe.db WAL is alive at plugin boot before serving requests.
+    yield* Context.get(coreContext, AuthorityDb).fence;
+
     const telemetry = Context.get(
-      yield* Layer.build(
-        ReceiptExport.layer(stamps).pipe(Layer.provide(Layer.succeedContext(journalCtx))),
-      ),
+      yield* Layer.build(ReceiptExport.layer(stamps).pipe(Layer.provide(coreLayer))),
       ReceiptExport,
     );
     const latch = yield* Deferred.make<void>();
@@ -290,8 +318,8 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     const webRoot = resolveWebRoot();
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =
-      hostOwnership.lane === "installed"
-        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
+      config.lane === "installed"
+        ? yield* hostUpdateLifecycle(config, telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const lifecycle: HostLifecycle["Service"] = {
       latch,
@@ -305,11 +333,14 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
 
     const { routes, services } = makePeAppLayer(
       {
+        config,
+        coreLayer,
         inputs,
         port: 0,
-        capabilities: hostCapabilities,
+        capabilities: toDesktopCapabilities(config),
         authenticateRequest: host.authenticateRequest,
-        resolvePeaBearer,
+        resolveMcpSession: host.resolveMcpSession,
+        onRunLifecycle: host.onRunLifecycle,
         lifecycle,
         updateReader: updates?.reader,
         receipts: telemetry,
@@ -319,12 +350,10 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     );
     const appRoutes = hasWebRoot ? routes : Layer.mergeAll(routes, fallbackFindRoute);
     const fullServices = services.pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(NodeHttpServer.layerHttpServices, Layer.succeedContext(journalCtx)),
-      ),
+      Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
     );
-    // Build the entire Pe Host service graph ONCE in pluginScope so CaptureStore (cache.db),
-    // ActionJournal (pe.db), RevitBridge, and HostLifecycle share a single owner and lifetime.
+    // Build the entire Pe Host service graph ONCE in pluginScope so AuthorityDb (pe.db),
+    // CacheDb (cache.db), RevitFleet, ActionJournal, and HostLifecycle share one owner and lifetime.
     const serviceContext = yield* Layer.build(fullServices);
     const serviceLayer = Layer.succeedContext(serviceContext);
     const httpEffect = yield* HttpRouter.toHttpEffect(

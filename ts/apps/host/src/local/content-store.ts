@@ -18,8 +18,8 @@ import {
 } from "@pe/host-core";
 import { Effect, Layer, Option, PubSub, Stream } from "effect";
 import { contentHomes, contentRootsReady, observeContentRoots } from "../content-roots.ts";
+import { DesktopHostConfig, type DesktopHostConfigValue } from "../desktop-config.ts";
 import { homeFileKind } from "../home-apply.ts";
-import { hostState } from "../host-ownership.ts";
 
 type ContentOp = "homes" | "locate" | "read" | "list" | "write" | "remove";
 
@@ -31,13 +31,15 @@ interface ResolvedDesktopHome {
 }
 
 export interface DesktopContentStoreOptions {
+  /** Desktop host config supplying `stateTree` when `stateRoot` is not overridden explicitly. */
+  readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
   /** Override home discovery (defaults to `contentRootsReady` + `contentHomes`). */
   readonly resolveHomes?: () => Promise<readonly ResolvedDesktopHome[]>;
   /** Override Revit project-pointer resolution (defaults to `resolveProjectHome` against the firm home). */
   readonly locateProject?: (pointer: string) => Promise<ResolvedDesktopHome | null>;
   /** Subscribe to external root change notifications (defaults to `observeContentRoots`). */
   readonly subscribeChanges?: (listener: () => void) => () => void;
-  /** Override machine state tree for ADR 0037 rule-7 prior-byte resting (defaults to `hostState`). */
+  /** Override machine state tree for ADR 0037 rule-7 prior-byte resting. */
   readonly stateRoot?: () => ReturnType<typeof stateTree>;
 }
 
@@ -131,7 +133,9 @@ export function desktopContentStoreLayer(
       const idToRecord = new Map<string, HomeRecord>();
       const rootKeyToId = new Map<string, string>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
-      const readStateRoot = options.stateRoot ?? hostState;
+      const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
+      const readStateRoot =
+        options.stateRoot ?? options.config?.stateTree ?? contextConfig?.stateTree;
 
       const registerHome = (home: ResolvedDesktopHome): HomeRecord => {
         const canonicalRoot = resolve(home.root);
@@ -304,6 +308,9 @@ export function desktopContentStoreLayer(
         const home = yield* resolveHome("write", at);
         if (!home.ref.writable) {
           return yield* new ContentError({ op: "write", code: "denied" });
+        }
+        if (!readStateRoot) {
+          return yield* new ContentError({ op: "write", code: "home-unavailable" });
         }
         const target = yield* resolveTargetPath("write", home, segments);
         const snapshot = new Uint8Array(bytes);

@@ -5,15 +5,17 @@ import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { CredentialError, Credentials, type HostLane } from "@pe/host-core";
 import { readTier } from "@pe/host-internal/settings-files";
 import { analyticsConfig, type AnalyticsConfig } from "@pe/runtime/analytics";
-import { Effect, Layer } from "effect";
-import { hostOwnership, hostState } from "../host-ownership.ts";
+import { Effect, Layer, Option } from "effect";
+import { DesktopHostConfig, type DesktopHostConfigValue } from "../desktop-config.ts";
 
 export interface DesktopCredentialsOptions {
-  /** Machine state root for resolving firm `keys.json` (defaults to `hostState()`). */
+  /** Desktop host config supplying `stateTree` and `lane` when not overridden explicitly. */
+  readonly config?: Pick<DesktopHostConfigValue, "stateTree" | "lane">;
+  /** Machine state root for resolving firm `keys.json`. */
   readonly stateRoot?: () => StateRoot;
   /** Environment map to read user API keys from (defaults to `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Runtime lane for PostHog analytics config lookup (defaults to `hostOwnership.lane`). */
+  /** Runtime lane for PostHog analytics config lookup. */
   readonly lane?: HostLane;
   /** Override PostHog analytics config reader (defaults to `analyticsConfig(lane)`). */
   readonly readAnalyticsConfig?: () => AnalyticsConfig | null;
@@ -77,90 +79,101 @@ type SlotResolution =
 export function desktopCredentialsLayer(
   options: DesktopCredentialsOptions = {},
 ): Layer.Layer<Credentials> {
-  return Layer.sync(Credentials, () => {
-    const readEnv = () => options.env ?? process.env;
-    const readStateRoot = options.stateRoot ?? hostState;
-    const readAnalytics =
-      options.readAnalyticsConfig ?? (() => analyticsConfig(options.lane ?? hostOwnership.lane));
-    const readAperture = options.readApertureGateway ?? readSavedApertureGateway;
+  return Layer.effect(
+    Credentials,
+    Effect.gen(function* () {
+      const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
+      const readEnv = () => options.env ?? process.env;
+      const readStateRoot =
+        options.stateRoot ?? options.config?.stateTree ?? contextConfig?.stateTree;
+      const resolvedLane = options.lane ?? options.config?.lane ?? contextConfig?.lane;
+      const readAnalytics =
+        options.readAnalyticsConfig ??
+        (() => (resolvedLane ? analyticsConfig(resolvedLane) : null));
+      const readAperture = options.readApertureGateway ?? readSavedApertureGateway;
 
-    const resolveSlot = (slot: string): Effect.Effect<SlotResolution> =>
-      Effect.sync((): SlotResolution => {
-        if (slot === "aperture" || slot === "aperture.gateway") {
-          try {
-            const origin = readAperture();
-            if (!origin) return { state: "absent" };
-            const gatewayOrigin = origin.replace(/\/$/, "");
-            return {
-              state: "present",
-              attach: (request: Request) => {
-                const incoming = new URL(request.url);
-                const rewritten = new URL(`${incoming.pathname}${incoming.search}`, gatewayOrigin);
-                return new Request(rewritten.toString(), request);
-              },
-            };
-          } catch {
-            return { state: "unavailable" };
+      const resolveSlot = (slot: string): Effect.Effect<SlotResolution> =>
+        Effect.sync((): SlotResolution => {
+          if (slot === "aperture" || slot === "aperture.gateway") {
+            try {
+              const origin = readAperture();
+              if (!origin) return { state: "absent" };
+              const gatewayOrigin = origin.replace(/\/$/, "");
+              return {
+                state: "present",
+                attach: (request: Request) => {
+                  const incoming = new URL(request.url);
+                  const rewritten = new URL(
+                    `${incoming.pathname}${incoming.search}`,
+                    gatewayOrigin,
+                  );
+                  return new Request(rewritten.toString(), request);
+                },
+              };
+            } catch {
+              return { state: "unavailable" };
+            }
           }
-        }
 
-        if (slot === "posthog.api-key") {
+          if (slot === "posthog.api-key") {
+            try {
+              const cfg = readAnalytics();
+              if (!cfg) return { state: "absent" };
+              const secret = cfg.apiKey;
+              return {
+                state: "present",
+                attach: (request: Request) => {
+                  const headers = new Headers(request.headers);
+                  headers.set("authorization", `Bearer ${reveal(secret)}`);
+                  return new Request(request, { headers });
+                },
+              };
+            } catch {
+              return { state: "unavailable" };
+            }
+          }
+
+          if (!isSharedKeyRole(slot)) return { state: "absent" };
+          if (!readStateRoot) return { state: "unavailable" };
+          const spec = SHARED_KEY_HEADERS[slot];
           try {
-            const cfg = readAnalytics();
-            if (!cfg) return { state: "absent" };
-            const secret = cfg.apiKey;
+            const resolved = resolveKey(readEnv()[spec.envVar], slot, readStateRoot());
+            if ("refused" in resolved) {
+              return {
+                state: resolved.refused === "keys-unreadable" ? "unavailable" : "absent",
+              };
+            }
+            const secret = resolved.value;
             return {
               state: "present",
               attach: (request: Request) => {
                 const headers = new Headers(request.headers);
-                headers.set("authorization", `Bearer ${reveal(secret)}`);
+                headers.set(spec.header, `${spec.prefix}${reveal(secret)}`);
                 return new Request(request, { headers });
               },
             };
           } catch {
             return { state: "unavailable" };
           }
-        }
+        });
 
-        if (!isSharedKeyRole(slot)) return { state: "absent" };
-        const spec = SHARED_KEY_HEADERS[slot];
-        try {
-          const resolved = resolveKey(readEnv()[spec.envVar], slot, readStateRoot());
-          if ("refused" in resolved) {
-            return {
-              state: resolved.refused === "keys-unreadable" ? "unavailable" : "absent",
-            };
-          }
-          const secret = resolved.value;
-          return {
-            state: "present",
-            attach: (request: Request) => {
-              const headers = new Headers(request.headers);
-              headers.set(spec.header, `${spec.prefix}${reveal(secret)}`);
-              return new Request(request, { headers });
-            },
-          };
-        } catch {
-          return { state: "unavailable" };
-        }
+      const authorize = Effect.fn("DesktopCredentials.authorize")(function* (
+        slot: string,
+        request: Request,
+      ): Effect.fn.Return<Request, CredentialError> {
+        const resolved = yield* resolveSlot(slot);
+        if (resolved.state === "present") return resolved.attach(request);
+        return yield* new CredentialError({ slot, code: resolved.state });
       });
 
-    const authorize = Effect.fn("DesktopCredentials.authorize")(function* (
-      slot: string,
-      request: Request,
-    ): Effect.fn.Return<Request, CredentialError> {
-      const resolved = yield* resolveSlot(slot);
-      if (resolved.state === "present") return resolved.attach(request);
-      return yield* new CredentialError({ slot, code: resolved.state });
-    });
+      const status = Effect.fn("DesktopCredentials.status")(function* (
+        slot: string,
+      ): Effect.fn.Return<"present" | "absent" | "expired"> {
+        const resolved = yield* resolveSlot(slot);
+        return resolved.state === "present" ? "present" : "absent";
+      });
 
-    const status = Effect.fn("DesktopCredentials.status")(function* (
-      slot: string,
-    ): Effect.fn.Return<"present" | "absent" | "expired"> {
-      const resolved = yield* resolveSlot(slot);
-      return resolved.state === "present" ? "present" : "absent";
-    });
-
-    return Credentials.of({ authorize, status });
-  });
+      return Credentials.of({ authorize, status });
+    }),
+  );
 }

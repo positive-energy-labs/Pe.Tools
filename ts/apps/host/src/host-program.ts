@@ -2,13 +2,22 @@ import { makeHostPeRoutes } from "./pe-services.ts";
 import { Option } from "effect";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { HttpRouter, HttpServer } from "effect/http";
-import { RevitBridge } from "@pe/host-internal/bridge";
-import { CaptureStore } from "@pe/host-internal/sqlite";
+import {
+  ActionJournal,
+  CheckpointHistory,
+  HeavyReadCache,
+  HomeRead,
+  HomesService,
+  ReadDoor,
+  RevitFleet,
+  RevitRead,
+  RunRegistry,
+  WorkRead,
+  WorkWrite,
+} from "@pe/host-core";
 import { UpdateReader } from "./update-reader.ts";
 import { bindShellInventory } from "./session-inventory.ts";
-import { MachineOwner, machineAcquisition, machineSessionAcquisition } from "./machine.ts";
-import { bindControl } from "./control.ts";
-import { RunRegistry } from "./run-registry.ts";
+import { MachineOwner } from "./machine.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
   addCapabilityIconRoutes,
@@ -19,7 +28,6 @@ import {
 } from "./pe-routes.ts";
 
 import { createHash } from "node:crypto";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import type { ReceiptStamp } from "@pe/host-contracts/agent";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -35,16 +43,19 @@ import { execHostFile } from "@pe/host-internal/host-child";
 import { resolve } from "node:path";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
-import type { ServiceFile } from "@pe/host-contracts/node/service-credentials";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceFile, ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
 import type { ClaimTelemetry } from "./claim-telemetry.ts";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
-import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
+import { desktopHostLayer, type DesktopHostOptions } from "./compose.ts";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import { installedTrayArguments, trayExecutable, startInstalledTray } from "./installed-tray.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
-import { desktopRhvacRunnerLayer } from "./local/contributions.ts";
-import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
 import { readUpdateTimings } from "./update-timings.ts";
 
@@ -121,7 +132,11 @@ export const recordingInputSelection = (
 };
 
 /** Identity comes from the already admitted artifact stamp, never current HEAD or a path. */
-export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelection) =>
+export const hostInputs = (
+  config: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
+  stamp: ReceiptStamp | null,
+  selection: HostInputSelection,
+) =>
   Effect.gen(function* () {
     const bounds = { maxBytes: 256 * 1024 * 1024, maxTakings: 10_000 };
     const identityFor = (admitted: ReceiptStamp) => ({
@@ -133,13 +148,15 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
       catalog: nativeCatalogIdentity(),
     });
     const historyStorageFor = (identity: { build: string; catalog: string }) =>
-      hostState().directory(
-        "recordings",
-        createHash("sha256").update(identity.build).digest("hex"),
-        identity.catalog,
-        hostOwnership.serviceName,
-        "history",
-      );
+      config
+        .stateTree()
+        .directory(
+          "recordings",
+          createHash("sha256").update(identity.build).digest("hex"),
+          identity.catalog,
+          config.serviceName,
+          "history",
+        );
     if (selection.kind === "live" && selection.capture === "off") {
       if (!stamp)
         return yield* HostInputContext.pipe(
@@ -205,29 +222,17 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
     );
     return yield* HostInputContext.pipe(Effect.provide(HostInputContext.layer(lane)));
   });
-/**
- * The journal is built in the program scope, and the launch scope (the bridge, the server) nests
- * inside it. The nesting is the order: the bridge releases first, so its last queue facts meet an
- * open journal, and the journal's Layer is the one closer. Tests build these two, not their own copy.
- */
-export const openJournal = (stamp: ReceiptStamp | null, dir?: StateDirectory) =>
-  Layer.build(
-    ActionJournalService.live(stamp, dir).pipe(Layer.provideMerge(desktopRhvacRunnerLayer())),
-  );
-const launchOverJournal = <J, ROut, E, R>(
-  journal: Context.Context<J>,
-  launched: Layer.Layer<ROut, E, R>,
-) => Layer.launch(launched).pipe(Effect.provideContext(journal));
 
 /** Let the SDK handoff outlive the serving process, while the Tray records its resume route. */
 export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
+  config: Pick<DesktopHostConfigValue, "rootPath" | "serviceName">,
   telemetry: ReceiptExport["Service"],
   boundPort: () => number | null,
   shutdown: () => void,
 ) {
   const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
   let requestId: string | null = null;
-  const serviceFile = serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName);
+  const serviceFile = serviceFilePath(config.rootPath, config.serviceName);
   const reader = makeInstalledUpdateReader(
     (fact) =>
       recordUpdateFact(telemetry, fact, (receipt) => readUpdateTimings(receipt, serviceFile)),
@@ -263,28 +268,31 @@ export const hostProgram = (
   onShutdown?: () => void,
   // History capture ships dormant by default; `--capture-recording` opts in (see defaultHostInputSelection).
   inputSelection: HostInputSelection = defaultHostInputSelection,
+  configArg?: DesktopHostConfigValue,
+  hostOptions?: DesktopHostOptions,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       linkedCatalog();
-      // One exporter for the launch: its scope unbinds the native producers and drains pending sends.
       const stamps = admittedReceiptStamps();
-      const inputs = yield* hostInputs(stamps.host, inputSelection);
-      const receipts = yield* openJournal(stamps.host);
-      Context.get(receipts, ActionJournalService).bindInputContext(inputs);
+      const config =
+        configArg ??
+        resolveDesktopHostConfig(process.argv, { buildStamp: stamps.host?.build ?? null });
+      const inputs = yield* hostInputs(config, stamps.host, inputSelection);
+      // One scoped composition root for the entire host lifetime (`CoreServices` + `DesktopPorts`).
+      const coreContext = yield* Layer.build(desktopHostLayer(config, hostOptions));
+      const coreLayer = Layer.succeedContext(coreContext);
       const telemetry = Context.get(
-        yield* Layer.build(
-          ReceiptExport.layer(stamps).pipe(Layer.provide(Layer.succeedContext(receipts))),
-        ),
+        yield* Layer.build(ReceiptExport.layer(stamps).pipe(Layer.provide(coreLayer))),
         ReceiptExport,
       );
       const open = process.argv.includes("--open");
       const showTray = process.argv.includes("--show-tray");
-      if (showTray && hostOwnership.lane !== "installed")
+      if (showTray && config.lane !== "installed")
         throw Error("Use tools/dev-tray.ps1 to show the checkout tray.");
       const reuse = async (incumbent: ServiceFile) => {
         console.log(
-          `pe-host service '${hostOwnership.serviceName}' already serving on ${incumbent.port} (pid ${incumbent.pid})`,
+          `pe-host service '${config.serviceName}' already serving on ${incumbent.port} (pid ${incumbent.pid})`,
         );
         if (open) await openWindow(incumbent.port);
         if (showTray)
@@ -298,8 +306,9 @@ export const hostProgram = (
       let boundPort: number | null = null;
       const latch = yield* Deferred.make<void>();
       const updates =
-        inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+        inputs.lane.kind === "live" && config.lane === "installed"
           ? yield* hostUpdateLifecycle(
+              config,
               telemetry,
               () => boundPort,
               () => void Deferred.doneUnsafe(latch, Effect.void),
@@ -336,7 +345,7 @@ export const hostProgram = (
                   kind: "usage",
                   event: "app_boot",
                   counters: {
-                    ...(inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+                    ...(inputs.lane.kind === "live" && config.lane === "installed"
                       ? installedForeignAddins()
                       : {}),
                     ...claimMeasured,
@@ -353,10 +362,12 @@ export const hostProgram = (
       const webUrl =
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       const HttpLive = makeHttpLive({
+        config,
+        coreLayer,
         inputs,
         port,
         webUrl,
-        capabilities: hostCapabilities,
+        capabilities: toDesktopCapabilities(config),
         lifecycle: {
           latch,
           handle,
@@ -377,7 +388,7 @@ export const hostProgram = (
             });
           },
           startTray:
-            inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+            inputs.lane.kind === "live" && config.lane === "installed"
               ? (handle) =>
                   startInstalledTray(handle, showTray, recovering?.requestId, updates?.requestId)
               : undefined,
@@ -407,12 +418,13 @@ export const hostProgram = (
           : Effect.never;
       yield* Effect.raceFirst(
         Effect.raceFirst(
-          launchOverJournal(receipts, HttpLive).pipe(
+          Layer.launch(HttpLive).pipe(
+            Effect.provideContext(coreContext),
             Effect.catchTag("ServeError", (error) => {
               const cause = error.cause;
               if (
                 inputs.lane.kind !== "live" ||
-                hostOwnership.lane !== "installed" ||
+                config.lane !== "installed" ||
                 typeof cause !== "object" ||
                 cause === null ||
                 !("code" in cause) ||
@@ -436,7 +448,7 @@ export const hostProgram = (
     }),
   );
 
-/** {@link makeHostPeRoutes} on the host's router. */
+/** {@link makeHostPeRoutes} on the host's router, wired onto `@pe/host-core` services directly. */
 export const peRoutesLayer = (
   registrationsFactory?: Parameters<typeof makeHostPeRoutes>[2],
   hostWork?: HostWork,
@@ -452,20 +464,43 @@ export const peRoutesLayer = (
           server
             ? `http://127.0.0.1:${server.address._tag === "UnixPathAddress" ? 0 : server.address.port}`
             : "http://127.0.0.1:0");
-      const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
-      const update = yield* UpdateReader;
-      const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
-      const telemetry = yield* ReceiptExport;
+      const config = yield* DesktopHostConfig;
+      const fleet = yield* RevitFleet;
+      const revitRead = yield* RevitRead;
+      const journal = yield* ActionJournal;
       const runs = yield* RunRegistry;
+      const cache = yield* HeavyReadCache;
+      const history = yield* CheckpointHistory;
+      const readDoor = yield* ReadDoor;
+      const homes = yield* HomesService;
+      const homeRead = yield* HomeRead;
+      const workRead = yield* WorkRead;
+      const workWrite = yield* WorkWrite;
+      const update = yield* UpdateReader;
+      const telemetry = yield* ReceiptExport;
       const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
+
+      const core = {
+        config,
+        fleet,
+        revitRead,
+        journal,
+        runs,
+        cache,
+        history,
+        readDoor,
+        homes,
+        homeRead,
+        workRead,
+        workWrite,
+      };
       const { routes, machineSpec, register, plugins, shell, inventoryInput } =
         yield* makeHostPeRoutes(
           hostBaseUrl,
-          bridge,
+          core,
           registrationsFactory,
           update,
           hostWork,
-          captures,
           telemetry,
         );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
@@ -475,40 +510,11 @@ export const peRoutesLayer = (
       const machine = Context.get(machineContext, MachineOwner);
       const releaseRegister = register.start();
       yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
-      if (bridge) {
-        const unbindDispatch = bridge.bindShellDispatch?.({
-          capture: shell.captureDispatch,
-          refusal: (fence) => shell.dispatch(fence, () => undefined),
-        });
-        if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
-        const log = yield* HostFactsService;
-        yield* bindShellInventory(
-          bridge,
-          shell,
-          inventoryInput,
-          (moves, commit) => routes.workspace.applyDocumentLineage(moves, commit),
-          log,
-        );
-      } else
-        yield* Effect.promise(() =>
-          shell.ingest({ documents: [], sessions: { sessions: [] }, lineage: [] }),
-        );
-      const stopShellMachine = machine.observe(() => {});
-      bindControl({
-        runs,
-        acquired: machineAcquisition,
-        acquiredSession: machineSessionAcquisition,
-      });
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          stopShellMachine();
-          bindControl({
-            runs: undefined,
-            acquired: () => null,
-            acquiredSession: () => null,
-          });
-        }),
+      yield* bindShellInventory(fleet, shell, inventoryInput, (moves, commit) =>
+        routes.workspace.applyDocumentLineage(moves, commit),
       );
+      const stopShellMachine = machine.observe(() => {});
+      yield* Effect.addFinalizer(() => Effect.sync(stopShellMachine));
       yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
       const handlers = {
         pe: peOwnerHandler(routes, invocation),

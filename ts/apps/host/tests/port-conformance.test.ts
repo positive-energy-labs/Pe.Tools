@@ -35,9 +35,9 @@ import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Queue, Stream } fro
 import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
-import type { T3McpSession, T3RunLifecycleEvent } from "../src/control.ts";
-import { classifyRevitCliOpState, classifyRevitCliReply } from "../src/local/contributions.ts";
 import {
+  classifyRevitCliOpState,
+  classifyRevitCliReply,
   desktopAuthorityDbLayer,
   desktopBlobStoreLayer,
   desktopCacheDbLayer,
@@ -47,9 +47,12 @@ import {
   desktopRevitTransportLayer,
   makeLocalMcpTools,
   makeRevitLaunchStep,
+  SDK_REQUEST_ID,
+  SdkBridgeDiscovery,
+  type SdkBridgeSession,
+  type T3McpSession,
+  type T3RunLifecycleEvent,
 } from "../src/local/index.ts";
-import { SdkBridgeDiscovery, type SdkBridgeSession } from "../src/sdk-bridge-discovery.ts";
-import { SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { effectTest } from "./effect-test.ts";
 
 const encoder = new TextEncoder();

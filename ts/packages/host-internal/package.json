@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./dispatch": "./src/dispatch.ts",
     "./native-declaration": "./src/native-declaration.ts",
     "./native-evidence": "./src/native-evidence.ts",
     "./native-read": "./src/native-read.ts",
@@ -17,8 +16,6 @@
     "./command-read-identity": "./src/command-read-identity.ts",
     "./resource-content": "./src/resource-content.ts",
     "./action-execution": "./src/action-execution.ts",
-    "./bridge": "./src/bridge.ts",
-    "./command-executor": "./src/command-executor.ts",
     "./request-identity": "./src/request-identity.ts",
     "./read-errors": "./src/read-errors.ts",
     "./reads/work": "./src/reads/work.ts",
