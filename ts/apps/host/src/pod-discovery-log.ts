@@ -1,14 +1,13 @@
-import { appendLinesBounded, stateLog } from "@pe/host-contracts/node/kinds";
-import type { StoredLog } from "@pe/host-contracts/storage-types";
+import type { StateDirectory, StateRoot, StoredLog } from "@pe/host-contracts/storage-types";
 import { getSystemErrorMap } from "node:util";
-import { z } from "zod";
+import { appendKvLogBounded } from "./pe-db-kv.ts";
 
+const POD_DISCOVERY_LOG_NS = "pod-discovery-log";
 const packageScanLogLineLimit = 1_000;
-export const packageScanLog = stateLog({
-  schema: z.string(),
-  place: () => "Host Pod scan diagnostics",
-  segments: () => ["pod-discovery.jsonl"],
-});
+type PackageScanLogTarget = { readonly root: StateRoot | StateDirectory };
+export const packageScanLog = {
+  in: (root: StateRoot | StateDirectory): PackageScanLogTarget => ({ root }),
+};
 let scanLog = (_message: string) => {};
 export const logPackageDiscovery = (message: string) => scanLog(message);
 
@@ -81,16 +80,26 @@ export function podChildFailures(root: string, scan: "metadata" | "capture") {
   };
 }
 
-/** Scan diagnostics reach both the host logger and a bounded, asynchronously written tail. */
-export function bindPackageScanLogger(log: (message: string) => void, file?: StoredLog<string>) {
+/** Scan diagnostics reach both the host logger and a bounded, asynchronously written `pe.db` `kv` tail. */
+export function bindPackageScanLogger(
+  log: (message: string) => void,
+  file?: PackageScanLogTarget | StoredLog<string>,
+) {
+  const target = file ? ("root" in file ? file.root : file.machine) : undefined;
   let queued: string[] = [];
   let writing: Promise<void> | undefined;
   const flush = async () => {
-    while (file && (writing || queued.length)) {
+    while (target && (writing || queued.length)) {
       if (!writing) {
         const batch = queued;
         queued = [];
-        writing = appendLinesBounded(file, batch, packageScanLogLineLimit)
+        writing = appendKvLogBounded(
+          target,
+          POD_DISCOVERY_LOG_NS,
+          "tail",
+          batch,
+          packageScanLogLineLimit,
+        )
           .catch((error) => log(`Pod scan log append failed: ${String(error)}`))
           .finally(() => {
             writing = undefined;
@@ -102,7 +111,7 @@ export function bindPackageScanLogger(log: (message: string) => void, file?: Sto
   scanLog = (message) => {
     // Persist only scan diagnostics. A slow disk cannot grow the in-memory queue either.
     if (
-      file &&
+      target &&
       /^Pod (?:folder (?:metadata )?scan (?:start|end)|discovery (?:failure|more-failures|deadline|refusal)) /.test(
         message,
       )

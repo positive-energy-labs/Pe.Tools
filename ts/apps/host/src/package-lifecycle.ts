@@ -1,4 +1,3 @@
-import { stateSegments } from "@pe/host-contracts/node/service-identity";
 import { createHash } from "node:crypto";
 import { acquireContentRoots, contentRootsReady, contentRootsRefreshMs } from "./content-roots.ts";
 import { createPluginRuntime } from "@pe/host-contracts/agent";
@@ -11,9 +10,9 @@ import {
   type AdmittedPackage,
   type PodsRoots,
 } from "./packages.ts";
-import { readAsync, updateState, stateKind, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
+import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
 import { productPodsRootPath } from "./product-paths.ts";
 import { builtinPeaSkillSnapshots } from "@pe/product-catalog/node/skill-publication";
@@ -22,14 +21,9 @@ import type { SkillSnapshot } from "@pe/product-catalog/skill-snapshot";
 type Contribution =
   | { kind: "package"; package: AdmittedPackage }
   | { kind: "skill"; skill: SkillSnapshot };
+const DECISIONS_NS = "plugin-decisions";
+const DECISIONS_KEY = "decisions";
 const decisionsSchema = z.record(z.string(), z.boolean());
-const decisionsKind = stateKind({
-  schema: decisionsSchema,
-  place: () => "Pod on and off choices",
-  segments: () => stateSegments("pluginDecisions"),
-  empty: () => ({}),
-});
-type DecisionsFile = StoredFile<z.infer<typeof decisionsSchema>, "state">;
 let serving: ReturnType<typeof createPackageLifecycle> | undefined;
 export function bindPackageLifecycle(
   lifecycle: ReturnType<typeof createPackageLifecycle> | undefined,
@@ -56,11 +50,8 @@ export async function activateImportedPackage(pod: string | AdmittedPackage, pod
   await lifecycle.admit(pod);
   await lifecycle.setEnabled(`pod:${pod}`, true);
 }
-const readDecisions = async (file: DecisionsFile) => {
-  const read = await readAsync(file);
-  if (read.kind === "unavailable") throw read.error;
-  return read.kind === "ok" ? read.value : {};
-};
+const readDecisions = async (root: StateRoot) =>
+  readKvJson(root, DECISIONS_NS, DECISIONS_KEY, decisionsSchema) ?? {};
 /**
  * Ids of the Pods in the project home a target document's pointer names. The start census has no
  * document, so these are outside it: only a person's off choice gates one.
@@ -109,10 +100,7 @@ export async function requirePackageEnabled(
       clearTimeout(timer);
     }
   }
-  if (
-    (await readDecisions(decisionsKind.in(resolveDesktopHostConfig().stateTree())))[`pod:${id}`] ===
-    false
-  )
+  if ((await readDecisions(resolveDesktopHostConfig().stateTree()))[`pod:${id}`] === false)
     throw Error(`Pod '${id}' is disabled`);
 }
 /** Inactive scopes stay visible through plugin inventory, never through their doors. */
@@ -142,7 +130,7 @@ export function createPackageLifecycle(
   const rootsOwner = options.packages ? undefined : acquireContentRoots();
   let inFlight: Promise<Awaited<ReturnType<typeof listPackages>>> | undefined;
   let closed = false;
-  const decisionsFile = decisionsKind.in(options.machine ?? resolveDesktopHostConfig().stateTree());
+  const decisionsRoot = options.machine ?? resolveDesktopHostConfig().stateTree();
   let installedSkills = false;
   let initialized = false;
   const signatures = new Map<string, string>();
@@ -160,7 +148,10 @@ export function createPackageLifecycle(
   };
   const runtime = createPluginRuntime<Contribution>({
     persist: async (id, enabled) => {
-      updateState(decisionsFile, (current) => ({ ...current, [id]: enabled }));
+      updateKvJson(decisionsRoot, DECISIONS_NS, DECISIONS_KEY, decisionsSchema, (current) => ({
+        ...current,
+        [id]: enabled,
+      }));
     },
   });
   const ready = initialize().catch((error) => {
@@ -235,7 +226,7 @@ export function createPackageLifecycle(
           ? options.packages({ packageId })
           : listPackages({ podsRoots: roots, wait: "background", packageId }));
     if (closed) return initialListing;
-    const decisions = await readDecisions(decisionsFile);
+    const decisions = await readDecisions(decisionsRoot);
     if (closed) return initialListing;
     await installSkills(decisions);
     const current = new Set(listing.packages.map((p) => `pod:${p.id}`));
@@ -359,7 +350,7 @@ export function createPackageLifecycle(
         ? { revision, state: "ready" as const }
         : { revision, state: "unknown" as const, reason: listingProblem },
     inventory: runtime.inventory,
-    requireReadableChoices: () => readDecisions(decisionsFile),
+    requireReadableChoices: () => readDecisions(decisionsRoot),
     active: (id: string) => runtime.active(`pod:${id}`),
     setEnabled: async (id: string, enabled: boolean) => {
       await ready;

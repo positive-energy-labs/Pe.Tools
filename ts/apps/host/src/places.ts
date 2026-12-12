@@ -8,21 +8,17 @@ import {
   type Place,
 } from "@pe/host-contracts/agent";
 import { isDeepStrictEqual } from "node:util";
-import {
-  read,
-  stateValue,
-  StateUnavailable,
-  stateKind,
-  updateState,
-} from "@pe/host-contracts/node/kinds";
+import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
+import { readKvJson, updateKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { createShellState } from "./shell-state.ts";
 
 /** Places format 2 holds field values (ADR 0063 rule 1). */
-const PLACES_FORMAT = 2;
+const PLACES_FORMAT = 2 as const;
+const SHELL_NS = "shell";
 // Not strict, by the no-compatibility ruling: the delivered and read marks earlier builds kept in
-// this file are dropped unread, and the person's saved tabs beside them load as they were.
+// this state are dropped unread, and the person's saved tabs beside them load as they were.
 const storedSchema = z.object({
   ...placesFileSchema.shape,
   format: z.literal(PLACES_FORMAT),
@@ -37,27 +33,12 @@ const emptyPlaces = (): z.infer<typeof storedSchema> => ({
   lineageThrough: {},
   saveAs: [],
 });
-const placesKind = stateKind({
-  place: () => "Places",
-  schema: storedSchema,
-  segments: () => ["places.json"],
-  empty: emptyPlaces,
-});
 /** The revision the person last read of each Register row. */
 const noticesSchema = z.object({
   seen: z.record(z.string(), z.int().nonnegative()),
 });
 type Notices = z.infer<typeof noticesSchema>;
-const noticesKind = stateKind({
-  place: () => "Read notices",
-  schema: noticesSchema,
-  segments: () => ["notices.json"],
-});
-const incarnationKind = stateKind({
-  place: () => "Shell reading order",
-  schema: z.int().nonnegative(),
-  segments: () => ["shell-incarnation.json"],
-});
+const incarnationSchema = z.int().nonnegative();
 
 function prunePlaces(
   places: readonly Place[],
@@ -83,12 +64,15 @@ export function openShellState(
   admittedRoutes?: AdmittedRoutes,
   complete = admittedRoutes === undefined,
 ) {
-  const file = placesKind.in(root);
-  const notices = noticesKind.in(root);
-  const stamp = incarnationKind.in(root);
   let incarnation = Date.now();
   try {
-    updateState(stamp, (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)));
+    updateKvJson(
+      root,
+      SHELL_NS,
+      "incarnation",
+      incarnationSchema,
+      (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)),
+    );
   } catch {
     // The reading order is separate from the random in-memory open identity.
   }
@@ -99,23 +83,23 @@ export function openShellState(
   };
 
   try {
-    updateState(file, (stored) => {
+    updateKvJson(root, SHELL_NS, "places", storedSchema, (stored) => {
       if (!stored?.places.length) return undefined;
       return normalized(stored);
     });
   } catch {
-    // Reads still project the valid rows when the file cannot be rewritten.
+    // Reads still project the valid rows when the state cannot be rewritten.
   }
 
-  // Read state is read from disk once, here; after that memory is its one owner and the file only
-  // follows it. A write that fails is never worth stopping the host for: it warns once and the
-  // latest state is written again on the next reload or commit, and the file is never read back.
-  let held: Notices = stateValue(read(notices)) ?? { seen: {} };
+  // Read state is loaded once, here; after that memory is its one owner and pe.db only follows
+  // it. A write that fails is never worth stopping the host for: it warns once and the latest
+  // state is written again on the next reload or commit, and the row is never read back.
+  let held: Notices = readKvJson(root, SHELL_NS, "notices", noticesSchema) ?? { seen: {} };
   let unsaved = false;
   let warned = false;
   const save = () => {
     try {
-      updateState(notices, () => held);
+      writeKvJson(root, SHELL_NS, "notices", held, noticesSchema);
       unsaved = warned = false;
     } catch (error) {
       unsaved = true;
@@ -136,21 +120,21 @@ export function openShellState(
     initial: unpack(),
     load: () => {
       if (unsaved) save();
-      return unpack(stateValue(read(file)));
+      return unpack(readKvJson(root, SHELL_NS, "places", storedSchema));
     },
     persist: (state, previous) => {
       if (!isDeepStrictEqual(placesOf(state), placesOf(previous)))
-        updateState(file, (stored): z.infer<typeof placesKind.schema> => {
+        updateKvJson(root, SHELL_NS, "places", storedSchema, (stored) => {
           if (!isDeepStrictEqual(placesOf(unpack(stored)), placesOf(previous)))
             throw new StateUnavailable(
-              file.path,
+              root.state,
               Error("Saved tabs changed since the last reading"),
             );
           return {
             format: PLACES_FORMAT,
             ...state.places,
-            lineage: state.lineage,
-            lineageThrough: state.lineageThrough ?? {},
+            lineage: { ...state.lineage },
+            lineageThrough: { ...(state.lineageThrough ?? {}) },
             saveAs: [...(state.saveAs ?? [])],
           };
         });

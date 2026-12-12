@@ -106,14 +106,7 @@ import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { exportPage } from "./page-export.ts";
 import { escapeHtml, withPageKey } from "./page-publication.ts";
 import { PAGE_MEDIA } from "./page-artifacts.ts";
-import {
-  appendLine,
-  read as readStoredFile,
-  readLines,
-  updateState,
-  stateKind,
-  stateLog,
-} from "@pe/host-contracts/node/kinds";
+import { appendKvLog, readKvJson, readKvLog, stateScopeKey, writeKvJson } from "./pe-db-kv.ts";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { nativeViews, type NativeViews } from "./page-native-view.ts";
@@ -418,49 +411,43 @@ const originOf = (caller: Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
 
 /**
- * One Page's log and text projection. They are machine state (ADR 0037 rule 6): `dir` is the
- * Page's folder under the state root, never the Page's own folder in a home. Appends are serial
- * per page. Its text and event history are decoded by the saved-state store.
+ * One Page's log and text projection. They are machine state (ADR 0037 rule 6) stored in `pe.db`
+ * `kv`, never in the Page's own folder in a home. Appends are serial per page.
  */
-const pageFileKind = <T>(schema: z.ZodType<T>, name: "text.json", slug: string) =>
-  stateKind({
-    schema,
-    place: () => `Page ${slug}`,
-    segments: () => [name],
-  });
-const pageEventsKind = stateLog({
-  schema: pageEventRowSchema,
-  place: (slug: string) => `Page ${slug}`,
-  segments: (_slug: string) => ["events.jsonl"],
-});
+const PAGE_EVENTS_NS = "page-events";
+const PAGE_TEXT_NS = "page-text";
 export class PageState {
   private readonly listeners = new Set<Listener>();
   private readonly signals = new Set<Signal>();
+  private readonly scope: string;
   private unwatch: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly pageDir: string,
     private readonly storage: StateDirectory,
-  ) {}
-  private get dir() {
-    return this.storage.path;
-  }
-  private stored<T>(file: "text.json", schema: z.ZodType<T>, missing: T) {
-    const read = readStoredFile(pageFileKind(schema, file, basename(this.dir)).in(this.storage));
-    if (read.kind === "unavailable") throw read.error;
-    return read.kind === "ok" ? read.value : missing;
+  ) {
+    this.scope = stateScopeKey(storage);
   }
   async rows(): Promise<PageEventRow[]> {
-    const read = readLines(pageEventsKind.in(this.storage, basename(this.dir)));
-    if (read.kind === "unavailable") throw read.error;
-    return read.kind === "ok" ? read.values : [];
+    return readKvLog(this.storage, PAGE_EVENTS_NS, this.scope, pageEventRowSchema);
   }
   append(event: unknown, origin: string, document: DocumentKey | null): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
       // After the last row that reads, not a count: a line left out must not hand its number out twice.
-      const seq = Math.max(lastSeq(await this.rows()), this.projection()?.seq ?? 0) + 1;
-      const row: PageEventRow = { seq, at: new Date().toISOString(), origin, document, event };
-      appendLine(pageEventsKind.in(this.storage, basename(this.dir)), row);
+      const projectionSeq = this.projection()?.seq ?? 0;
+      const row = appendKvLog(
+        this.storage,
+        PAGE_EVENTS_NS,
+        this.scope,
+        pageEventRowSchema,
+        (last) => {
+          const seq = Math.max(last, projectionSeq) + 1;
+          return {
+            seq,
+            value: { seq, at: new Date().toISOString(), origin, document, event },
+          };
+        },
+      );
       for (const listen of this.listeners) listen(row);
       return row;
     });
@@ -471,7 +458,10 @@ export class PageState {
     return job;
   }
   projection() {
-    return this.stored("text.json", peRoutes["page.text"].body.nullable(), null);
+    return (
+      readKvJson(this.storage, PAGE_TEXT_NS, this.scope, peRoutes["page.text"].body.nullable()) ??
+      null
+    );
   }
   /** Authored content, never machine state: imports and unopened Pages declare the same events. */
   async agent() {
@@ -515,10 +505,7 @@ export class PageState {
   async writeText(value: z.infer<(typeof peRoutes)["page.text"]["body"]>) {
     const seq = lastSeq(await this.rows());
     if (value.seq > seq || value.seq < (this.projection()?.seq ?? 0)) return false;
-    updateState(
-      pageFileKind(peRoutes["page.text"].body, "text.json", basename(this.dir)).in(this.storage),
-      () => value,
-    );
+    writeKvJson(this.storage, PAGE_TEXT_NS, this.scope, value, peRoutes["page.text"].body);
     return true;
   }
   follow(listen: Listener) {

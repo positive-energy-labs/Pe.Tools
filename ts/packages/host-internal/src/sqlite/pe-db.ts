@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, toNamespacedPath } from "node:path";
+import { basename, dirname, join, resolve, sep, toNamespacedPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { and, eq, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
@@ -436,6 +436,19 @@ export function sharedPeDb(path: string): PeDb {
     shared.set(key, db);
   }
   return db;
+}
+
+export function findOpenSharedPeDb(pathOrRoot: string): PeDb | undefined {
+  const target = resolve(pathOrRoot);
+  const exact = shared.get(target);
+  if (exact) return exact;
+  const prefix = target.endsWith(sep) ? target : `${target}${sep}`;
+  const foldedPrefix = process.platform === "win32" ? prefix.toLowerCase() : prefix;
+  for (const [key, db] of shared) {
+    const candidate = process.platform === "win32" ? key.toLowerCase() : key;
+    if (candidate.startsWith(foldedPrefix)) return db;
+  }
+  return undefined;
 }
 
 export function closeSharedPeDb(path: string): void {

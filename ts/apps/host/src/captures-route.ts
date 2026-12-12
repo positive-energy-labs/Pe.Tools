@@ -3,7 +3,7 @@
  * `revit.context.view-image` answer through `/call`, whoever asked (web, pea CLI, the
  * `capture_view` tool), and each successful Revit window taking are kept here. The PNG is stored
  * once per sha under `blobs/`, and one receipt per
- * taking appended to `receipts.jsonl`. `GET /captures` lists the receipts newest first and
+ * taking appended to `pe.db` `kv` (`capture-receipts`). `GET /captures` lists the receipts newest first and
  * `GET /captures/<sha>.png` serves a blob from this store only.
  *
  * The store is product-wide (`<product>/state/captures`), not per host service, so a dev host and
@@ -16,26 +16,16 @@ import { dirname, join } from "node:path";
 import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/host-contracts/agent";
-import {
-  appendLine,
-  readLines,
-  readState,
-  stateValue,
-  stateKind,
-  stateLog,
-} from "@pe/host-contracts/node/kinds";
+import { readState, stateValue, stateKind } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
+import { appendKvLog, kvLogBytes, readKvLog, stateScopeKey } from "./pe-db-kv.ts";
 
+const CAPTURE_RECEIPTS_NS = "capture-receipts";
 const pictureKind = stateKind({
   schema: z.unknown(),
   place: (_sha: string) => "Picture capture",
   segments: (sha: string) => ["blobs", `${sha}.png`],
-});
-const receiptsKind = stateLog({
-  schema: captureReceiptSchema,
-  place: () => "Capture receipts",
-  segments: () => ["receipts.jsonl"],
 });
 import { DesktopHostConfig, resolveDesktopHostConfig } from "./desktop-config.ts";
 import { sha256Hex, writeArtifact } from "./page-artifacts.ts";
@@ -53,7 +43,7 @@ const PICTURE_STORE_MAX_BYTES = 1024 ** 3;
 
 export class PictureCaptures {
   private readonly blobs: string;
-  private readonly receipts: string;
+  private readonly scope: string;
   /** Bytes on disk plus every reservation. Two concurrent takings of one new sha both count it: refused early, never written past the bound. */
   private used: Promise<number> | undefined;
   constructor(
@@ -62,22 +52,23 @@ export class PictureCaptures {
     private readonly now: () => number,
   ) {
     this.blobs = dirname(pictureKind.in(storage, "0".repeat(64)).path);
-    this.receipts = receiptsKind.in(storage).path;
+    this.scope = stateScopeKey(storage);
   }
 
   /** Reserve `bytes` against the bound before anything is written, or refuse. */
   private async reserve(bytes: number) {
-    this.used ??= Promise.all([
-      readdir(this.blobs).then(
+    this.used ??= readdir(this.blobs)
+      .then(
         (names) =>
           Promise.all(names.map((name) => stat(join(this.blobs, name)).then((s) => s.size))),
         (error: unknown) => (isMissing(error) ? [] : Promise.reject(error)),
-      ),
-      stat(this.receipts).then(
-        (s) => s.size,
-        (error: unknown) => (isMissing(error) ? 0 : Promise.reject(error)),
-      ),
-    ]).then(([blobs, receipts]) => blobs.reduce((sum, size) => sum + size, receipts));
+      )
+      .then((blobs) =>
+        blobs.reduce(
+          (sum, size) => sum + size,
+          kvLogBytes(this.storage, CAPTURE_RECEIPTS_NS, this.scope),
+        ),
+      );
     const used = await this.used;
     if (used + bytes > this.maxBytes)
       throw new PictureStoreFull({
@@ -124,13 +115,13 @@ export class PictureCaptures {
       url: captureUrl(sha),
       ...facts,
     });
-    const line = `${JSON.stringify(receipt)}\n`;
+    const lineBytes = Buffer.byteLength(JSON.stringify(receipt)) + 1;
     // Every taking keeps its own receipt; only the blob is shared by sha.
-    await this.reserve(((await this.isNew(sha)) ? bytes.length : 0) + Buffer.byteLength(line));
+    await this.reserve(((await this.isNew(sha)) ? bytes.length : 0) + lineBytes);
     await this.write(sha, bytes);
-    // One write call per taking, through the kernel: it closes a tail a crash tore, so this
-    // receipt never joins a bad line.
-    appendLine(receiptsKind.in(this.storage), receipt);
+    appendKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, () => ({
+      value: receipt,
+    }));
     return receipt;
   }
 
@@ -147,9 +138,7 @@ export class PictureCaptures {
 
   /** Every current receipt, newest first. */
   async list(): Promise<CaptureReceipt[]> {
-    const read = readLines(receiptsKind.in(this.storage));
-    if (read.kind === "unavailable") throw read.error;
-    return read.kind === "ok" ? read.values.reverse() : [];
+    return readKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema).reverse();
   }
 
   async blob(sha: string): Promise<Buffer | null> {
