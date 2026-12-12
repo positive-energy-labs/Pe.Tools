@@ -18,7 +18,7 @@ import {
   type HomesStatus,
 } from "@pe/host-contracts/homes";
 import { patchState } from "@pe/host-contracts/node/kinds";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
 export const contentRootsRefreshMs = 30_000;
 const contentRootsResolveTimeoutMs = 5_000;
@@ -314,6 +314,9 @@ export function acquireContentRoots() {
         roots.pending = undefined;
         for (const project of roots.projects.values()) project.stop.abort();
         roots.projects.clear();
+        if (roots.listeners.size === 0) {
+          for (const [k, v] of owners) if (v === roots) owners.delete(k);
+        }
       }
     },
   };
@@ -335,7 +338,10 @@ export async function homesStatus(): Promise<HomesStatus> {
  * state-root fence), replace the file atomically, then re-resolve before answering. A chosen firm
  * missing folder is accepted and answered with the Settings notice.
  */
-export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
+export async function writeHomesConfig(
+  value: unknown,
+  config: Pick<DesktopHostConfigValue, "rootPath" | "stateTree"> = resolveDesktopHostConfig(),
+): Promise<HomesStatus> {
   const parsed = homesPatchSchema.safeParse(value);
   if (!parsed.success)
     throw Error(
@@ -344,7 +350,7 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
         .join("; "),
     );
   const next = parsed.data;
-  const state = resolve(hostOwnership.rootPath);
+  const state = resolve(config.rootPath);
   for (const [tier, path] of Object.entries(next)) {
     if (path == null) continue;
     const away = relative(resolve(path), state);
@@ -353,9 +359,9 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
         `The ${tier} home '${path}' holds this machine's state '${state}'; choose a folder outside it.`,
       );
   }
-  const file = homesConfigKind.in(hostState());
+  const file = homesConfigKind.in(config.stateTree());
   patchState(file, next);
   await reresolveContentRoots();
-  refreshDiagnosticFirmHome();
+  refreshDiagnosticFirmHome(config);
   return homesStatus();
 }

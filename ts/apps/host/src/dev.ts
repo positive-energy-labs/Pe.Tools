@@ -7,7 +7,7 @@ import { NodeRuntime } from "@effect/platform-node";
 import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { publishDevTraySession } from "../scripts/dev-tray-session.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
 
 // scripts/time-cold-start.ts reads these marks (ms since process start); silent otherwise.
 const mark = (phase: string) =>
@@ -20,9 +20,11 @@ mark("hostGraph");
 if (process.argv.includes("--share"))
   throw new Error("--share was removed. Use the Share switch on the installed host (/pe/share).");
 
+const config = resolveDesktopHostConfig();
+
 // Reject foreign spawn plumbing before claiming or evicting any checkout's host.
 if (
-  resolve(hostOwnership.sourceRoot ?? "").toLowerCase() !==
+  resolve(config.sourceRoot ?? "").toLowerCase() !==
   resolve(checkoutRootFrom(import.meta.dirname) ?? "").toLowerCase()
 )
   throw new Error("Dev host source identity does not match this checkout.");
@@ -98,8 +100,8 @@ const program = hostProgram(
               else
                 void publishDevTraySession({
                   schemaVersion: 1,
-                  sourceRoot: hostOwnership.sourceRoot!,
-                  serviceFile: serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+                  sourceRoot: config.sourceRoot!,
+                  serviceFile: serviceFilePath(config.rootPath, config.serviceName),
                   hostInstanceId: handle.serviceFile.instanceId,
                   frontendOrigin: frontend.url,
                   frontendPid: frontend.pid,
@@ -109,7 +111,7 @@ const program = hostProgram(
             child.send({
               port: handle.serviceFile.port,
               sourceRoot: handle.serviceFile.sourceRoot,
-              name: hostOwnership.serviceName,
+              name: config.serviceName,
             });
           }),
         catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
@@ -127,6 +129,8 @@ const program = hostProgram(
     if (process.connected) process.send?.("retired");
     else console.log("Dev session retiring after host shutdown.");
   },
+  undefined,
+  config,
 );
 
 // effect-edge: process-main

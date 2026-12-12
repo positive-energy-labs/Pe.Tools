@@ -19,7 +19,7 @@ import {
 import { Effect, Layer, Option, PubSub, Stream } from "effect";
 import { contentHomes, contentRootsReady, observeContentRoots } from "../content-roots.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "../desktop-config.ts";
-import { homeFileKind } from "../home-apply.ts";
+import { homeFileKind } from "../home-file-kind.ts";
 
 type ContentOp = "homes" | "locate" | "read" | "list" | "write" | "remove";
 

@@ -14,7 +14,7 @@ import {
 } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
-import { hostState } from "./host-ownership.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { z } from "zod";
 import type { PodExport, PodImport } from "@pe/host-contracts/operation-types";
 import { type PictureCaptures } from "./captures-route.ts";
@@ -30,9 +30,8 @@ import {
 import { productPodsRootPath } from "./product-paths.ts";
 import { activateImportedPackage, reconcilePackageChanges } from "./package-lifecycle.ts";
 import { sha256Hex as sha256, validatePageHtml, writeArtifact } from "./page-artifacts.ts";
-import { StepFailure } from "@pe/host-internal/command-executor";
 import { rollbackHomeMembers, type HomeMemberUndo } from "./settings.ts";
-import { homeFileKind } from "./home-apply.ts";
+import { homeFileKind } from "./home-file-kind.ts";
 
 export const archiveExportKind = homeKind({
   schema: z.unknown(),
@@ -63,11 +62,16 @@ export type TransferOptions = {
 };
 
 /** A transport refusal: the archive or pod cannot cross as asked. `status` maps to the HTTP answer. */
-export class TransferRefused extends StepFailure {
-  readonly name = "TransferRefused";
-  constructor(message: string, status: 400 | 404 | 409 | 422 = 422) {
+export class TransferRefused extends Error {
+  override readonly name = "TransferRefused";
+  readonly outcome = "refused" as const;
+  readonly problem = "pod.transfer-refused";
+  constructor(
+    message: string,
+    readonly status: 400 | 404 | 409 | 422 = 422,
+  ) {
     // These refusals precede publishing the archive/final Pod; staging is removed in finally.
-    super(message, status, "refused");
+    super(message);
   }
 }
 
@@ -79,7 +83,7 @@ export async function exportPod(
   return writePodExport(
     prepared,
     archiveExportKind.in(
-      stateTree(dirname((options.machine ?? hostState()).state)).home({
+      stateTree(dirname((options.machine ?? resolveDesktopHostConfig().stateTree()).state)).home({
         root: dirname(prepared.result.archivePath),
         tier: "user",
       }),
@@ -377,7 +381,7 @@ export async function installArchive(
   const archiveSha256 = sha256(archive);
   // Validate in machine state first. A crash during home publication can leave resumable members.
   const stagingStorage = stateDirectory(
-    options.machine ?? hostState(),
+    options.machine ?? resolveDesktopHostConfig().stateTree(),
     "pod-importing",
     randomUUID(),
   );
@@ -428,7 +432,7 @@ export async function installArchive(
         directories.add(parent);
       // A write may throw after creating bytes. Undo still uses only our intended hash.
       const file = homeFileKind.in(
-        stateTree(dirname((options.machine ?? hostState()).state)).home({
+        stateTree(dirname((options.machine ?? resolveDesktopHostConfig().stateTree()).state)).home({
           root: dirname(podsRoot),
           tier: "user",
         }),
@@ -492,7 +496,7 @@ const importRecordKind = stateKind({
   segments: (id: string) => ["pod-imports", `${id}.json`],
 });
 export const importRecordFile = (id: string, owner: Pick<TransferOptions, "machine"> = {}) =>
-  importRecordKind.in(owner.machine ?? hostState(), id);
+  importRecordKind.in(owner.machine ?? resolveDesktopHostConfig().stateTree(), id);
 
 /** The manifest id an archive claims; refuses an archive without a valid, unreserved one. */
 export function archiveId(entries: ReadonlyMap<string, Buffer>): string {

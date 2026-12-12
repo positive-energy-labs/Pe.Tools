@@ -6,7 +6,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Clock, Context, Deferred, Effect, Exit, Layer, Schedule } from "effect";
+import { Clock, Context, Deferred, Effect, Exit, Layer, Option, Schedule } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
@@ -22,7 +22,22 @@ import {
   type ServiceHostDescriptor,
   type ServiceHostHandle,
 } from "@pe/host-contracts/node/service-credentials";
-import { hostOwnership, type HostOwnership } from "./host-ownership.ts";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
+
+export type HostOwnership = Pick<
+  DesktopHostConfigValue,
+  | "executablePath"
+  | "lane"
+  | "processId"
+  | "serviceName"
+  | "sourceRoot"
+  | "installedRoot"
+  | "rootPath"
+>;
 import { trayExecutable } from "./installed-tray.ts";
 import { ListenedAt, type ClaimTelemetry } from "./claim-telemetry.ts";
 import {
@@ -169,7 +184,7 @@ function describeOccupant(occupant: PortOccupant): string {
 export async function prepareHostBinding(
   open: boolean,
   version: string,
-  ownership: HostOwnership = hostOwnership,
+  ownership: HostOwnership = resolveDesktopHostConfig(),
   dependencies = bindingDependencies,
   updatePort: number | null = null,
 ): Promise<number | ServiceFile> {
@@ -318,9 +333,11 @@ export class HostLifecycle extends Context.Service<
  * missing or unparsable manifest is fatal: reporting a placeholder version to `session list` would
  * be a lie about which build is serving. The source lane is "dev" and reads nothing.
  */
-export function resolveHostVersion(): string {
-  if (hostOwnership.lane !== "installed") return "dev";
-  const manifestPath = join(hostOwnership.rootPath, "product.payloads.json");
+export function resolveHostVersion(
+  ownership: Pick<DesktopHostConfigValue, "lane" | "rootPath"> = resolveDesktopHostConfig(),
+): string {
+  if (ownership.lane !== "installed") return "dev";
+  const manifestPath = join(ownership.rootPath, "product.payloads.json");
   let version: unknown;
   try {
     version = (JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown }).version;
@@ -339,14 +356,20 @@ export function resolveHostVersion(): string {
  * for installed reuse, and the receipt's PID belongs to the Node process holding the owner lock.
  * Dev receipts match by checkout instead of the runner's executable.
  */
-function buildHostDescriptor(port: number): ServiceHostDescriptor {
+function buildHostDescriptor(
+  port: number,
+  ownership: Pick<
+    DesktopHostConfigValue,
+    "serviceName" | "lane" | "executablePath" | "sourceRoot" | "rootPath"
+  >,
+): ServiceHostDescriptor {
   return {
-    name: hostOwnership.serviceName,
-    lane: hostOwnership.lane,
-    version: resolveHostVersion(),
+    name: ownership.serviceName,
+    lane: ownership.lane,
+    version: resolveHostVersion(ownership),
     port,
-    executablePath: hostOwnership.executablePath,
-    sourceRoot: hostOwnership.lane === "dev" ? (hostOwnership.sourceRoot ?? undefined) : undefined,
+    executablePath: ownership.executablePath,
+    sourceRoot: ownership.lane === "dev" ? (ownership.sourceRoot ?? undefined) : undefined,
     shutdown: hostProcessIdentity.shutdownPath,
     // Service-file schema 3: the relative path a READER may probe to decide this host is UP.
     // `pe-revit session list` narrates companion legs and never starts them, so without this it
@@ -355,7 +378,7 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
     health: hostProcessIdentity.healthPath,
     policy: {
       evicts:
-        hostOwnership.lane === "dev" && process.argv.includes(DEV_TAKEOVER_ARGUMENT) ? ["dev"] : [],
+        ownership.lane === "dev" && process.argv.includes(DEV_TAKEOVER_ARGUMENT) ? ["dev"] : [],
     },
   };
 }
@@ -376,13 +399,16 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
  */
 export const acquireHostServiceClaim = (port: number) =>
   Effect.gen(function* () {
+    const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
+      resolveDesktopHostConfig(),
+    );
     const { handle: handleDeferred, startTray, onBound, onClaimRefused } = yield* HostLifecycle;
     // The bind time is captured when the listener binds, before the routes build. Uptime now is
     // only the fallback for graphs that provide no server layer (standalone unit tests).
     const listenedAt = yield* Effect.serviceOption(ListenedAt);
     const bootToListenMs =
       listenedAt._tag === "Some" ? listenedAt.value.ms : Math.round(process.uptime() * 1000);
-    const appBase = hostOwnership.rootPath;
+    const appBase = ownership.rootPath;
     // Both variables describe a host that is RUNNING — a spawned child reads them to call back
     // into this process. They become lies the moment the claim releases, so they are scoped to it
     // and restored on the way out. (Unrestored, an in-process host inside a test run leaves its
@@ -396,7 +422,7 @@ export const acquireHostServiceClaim = (port: number) =>
             process.env[hostProcessIdentity.serviceNameVariable],
         };
         process.env[hostProcessIdentity.hostBaseUrlVariable] = `http://127.0.0.1:${port}`;
-        process.env[hostProcessIdentity.serviceNameVariable] = hostOwnership.serviceName;
+        process.env[hostProcessIdentity.serviceNameVariable] = ownership.serviceName;
         return previous;
       }),
       (previous) =>
@@ -407,16 +433,14 @@ export const acquireHostServiceClaim = (port: number) =>
         }),
     );
     console.log(
-      `pe-host service claim requested name=${hostOwnership.serviceName} leaseHandoff=${Boolean(process.env.PE_SERVICE_LEASE_PATH)}`,
+      `pe-host service claim requested name=${ownership.serviceName} leaseHandoff=${Boolean(process.env.PE_SERVICE_LEASE_PATH)}`,
     );
-    if (hostOwnership.lane === "dev") {
-      const existing = yield* Effect.promise(() =>
-        readServiceFile(appBase, hostOwnership.serviceName),
-      );
+    if (ownership.lane === "dev") {
+      const existing = yield* Effect.promise(() => readServiceFile(appBase, ownership.serviceName));
       if (existing) {
-        const rejection = runtimeOwnerRejection(hostOwnership, {
+        const rejection = runtimeOwnerRejection(ownership, {
           ...existing,
-          serviceName: hostOwnership.serviceName,
+          serviceName: ownership.serviceName,
         });
         if (rejection)
           return yield* Effect.die(new Error(`Dev host service claim refused: ${rejection}`));
@@ -434,7 +458,7 @@ export const acquireHostServiceClaim = (port: number) =>
     const acquireClaim = Effect.acquireRelease(
       Effect.promise(() => {
         claimAttempts++;
-        return claimServiceHost(appBase, buildHostDescriptor(port));
+        return claimServiceHost(appBase, buildHostDescriptor(port, ownership));
       }).pipe(
         Effect.flatMap((result) =>
           result.claimed ? Effect.succeed(result.handle) : Effect.fail(result.reason),
@@ -452,10 +476,8 @@ export const acquireHostServiceClaim = (port: number) =>
           // exact ones. Policy conflicts and owner refusals are never retried.
           // Lease contention: a disappearing lock can look unreadable at the boundary of an attempt.
           const busy =
-            hostOwnership.lane === "dev" &&
-            reason.startsWith(
-              `service '${hostOwnership.serviceName}' is busy in another supervisor (`,
-            );
+            ownership.lane === "dev" &&
+            reason.startsWith(`service '${ownership.serviceName}' is busy in another supervisor (`);
           if (busy) console.warn(`Dev host waiting to claim its service: ${reason}`);
           // The start-time probe spawns PowerShell under a 3s timeout, which post-install CPU load
           // can exceed on either lane (0.7.41 sandbox: 3.045s, host died with zero retries).
@@ -483,11 +505,11 @@ export const acquireHostServiceClaim = (port: number) =>
     // The owner's terminal context belongs to the claim holder alone: written after the claim,
     // removed with it. A host that loses the claim never touches the holder's file.
     yield* Effect.acquireRelease(
-      Effect.sync(() => writeTerminalContext(hostOwnership.serviceName)),
+      Effect.sync(() => writeTerminalContext(ownership.serviceName)),
       (terminal) => Effect.sync(() => terminal.retire()),
     );
     yield* Effect.result(
-      Effect.promise(() => rememberServicePort(appBase, hostOwnership.serviceName, port)),
+      Effect.promise(() => rememberServicePort(appBase, ownership.serviceName, port)),
     );
     // Hygiene: other worktrees' crashed hosts leave corpses; sweep dead host-source-* files (never
     // our own live claim, never the installed "host", never unreadable files — those are doctor's).
@@ -495,13 +517,13 @@ export const acquireHostServiceClaim = (port: number) =>
       Effect.promise(() =>
         sweepDeadServiceFiles(appBase, {
           prefix: `${hostProcessIdentity.serviceName}-source-`,
-          exclude: [hostOwnership.serviceName],
+          exclude: [ownership.serviceName],
         }),
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
     onBound?.(port, claim);
-    if (hostOwnership.lane === "installed" && startTray)
+    if (ownership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),
         (dispose) => Effect.promise(dispose),
@@ -531,7 +553,10 @@ export const adminShutdownRoute = HttpRouter.add(
   () => {
     const caller = currentCaller();
     return Effect.gen(function* () {
-      if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
+      const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
+        resolveDesktopHostConfig(),
+      );
+      if (caller.kind !== "service" || caller.service !== ownership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
       const { latch, requestShutdown } = yield* HostLifecycle;
 
@@ -541,13 +566,16 @@ export const adminShutdownRoute = HttpRouter.add(
           Effect.andThen(Effect.sync(() => requestShutdown?.())),
         ),
       );
-      return yield* Response.json({ shuttingDown: true, lane: hostOwnership.lane });
+      return yield* Response.json({ shuttingDown: true, lane: ownership.lane });
     });
   },
 );
 
 /** The native launcher owns PWA identity, registration and the browser's install flow. */
-export async function openWindow(port: number): Promise<void> {
+export async function openWindow(
+  port: number,
+  ownership: DesktopHostConfigValue = resolveDesktopHostConfig(),
+): Promise<void> {
   const backend = `http://127.0.0.1:${port}/`;
   const response = await fetch(backend, {
     headers: { Accept: "text/html" },
@@ -566,11 +594,11 @@ export async function openWindow(port: number): Promise<void> {
   )
     throw Error("Window page is not this local frontend.");
   await response.body?.cancel();
-  const executable = trayExecutable();
+  const executable = trayExecutable(ownership);
   if (!existsSync(executable)) throw Error("Native PWA launcher is not built for this runtime.");
   await execHostFile(
     executable,
-    [...trayOwnerArguments(hostOwnership), "--launch-window", destination.href],
+    [...trayOwnerArguments(ownership), "--launch-window", destination.href],
     {
       windowsHide: true,
       timeout: 10_000,
@@ -584,7 +612,10 @@ export const adminWindowRoute = HttpRouter.add(
   () => {
     const caller = currentCaller();
     return Effect.gen(function* () {
-      if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
+      const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
+        resolveDesktopHostConfig(),
+      );
+      if (caller.kind !== "service" || caller.service !== ownership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
       const polled = yield* Deferred.poll((yield* HostLifecycle).handle);
       if (polled._tag === "None")
@@ -593,7 +624,9 @@ export const adminWindowRoute = HttpRouter.add(
       if (!Exit.isSuccess(handleExit))
         return yield* Response.json({ error: "Host service claim failed." }, { status: 503 });
       const handle = handleExit.value;
-      const opened = yield* Effect.tryPromise(() => openWindow(handle.serviceFile.port)).pipe(
+      const opened = yield* Effect.tryPromise(() =>
+        openWindow(handle.serviceFile.port, ownership),
+      ).pipe(
         Effect.map(() => true),
         Effect.catch(() => Effect.succeed(false)),
       );

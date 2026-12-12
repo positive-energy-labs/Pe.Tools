@@ -8,10 +8,10 @@
  * marks the closed document: nothing can be known about a model we are not attached to, so every
  * Reading taken before that moment is changed until it is read again.
  */
-import { Clock, Context, Effect, Layer, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Schema, Stream } from "effect";
 import type { DocumentKey } from "@pe/host-contracts/agent";
+import { Refused, RevitFleet } from "@pe/host-core";
 import type { DoorFailure } from "@pe/host-internal/request-contracts";
-import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
@@ -96,7 +96,7 @@ const STALE_READ = "This read is no longer verified against Revit; read again, t
 export function assertFresh(marks: DocumentMarks, ref: DocumentKey, takenAt: string | null): void {
   const at = takenAt === null ? Number.NaN : Date.parse(takenAt);
   if (!Number.isFinite(at) || (marks.observedSince ?? 0) > at || (marks.changedAt(ref) ?? 0) > at)
-    throw new BridgeError(STALE_READ, 409, { notDispatched: true });
+    throw new Refused({ problem: "document.stale", status: 409, message: STALE_READ });
 }
 
 /** The one refusal a sealed write gets when its document's mark moved after the plan. */
@@ -105,7 +105,7 @@ const PLAN_CHANGED =
 
 /**
  * A sealed write rests on the mark its plan sealed. Waits for events already received but still
- * being applied (the tail awaits `bridge.list`), so a received change cannot hide behind the cache.
+ * being applied, so a received change cannot hide behind the cache.
  * Ceiling: a change Revit has not yet reported to the host is invisible here.
  */
 export async function assertSealed(
@@ -118,14 +118,13 @@ export async function assertSealed(
     (marks.observedSince ?? null) !== sealed.observedSince ||
     marks.changedAt(ref) !== sealed.changedAt
   )
-    throw new BridgeError(PLAN_CHANGED, 409, { notDispatched: true });
+    throw new Refused({ problem: "plan.changed", status: 409, message: PLAN_CHANGED });
 }
 
 /**
- * The host's one marks holder, fed by the bridge tap: the Reading observer and every apply share
- * it. `session` is whichever id a Target names: marks are recorded under both the broker session
- * id and the pe-revit session id the payload reported. Time is the layer's `Clock`; closing the
- * layer's scope unsubscribes from the bridge.
+ * The host's one marks holder, fed by `@pe/host-core` `RevitFleet.events`: the Reading observer
+ * and every apply share it. Time is the layer's `Clock`; closing the layer's scope ends the
+ * event fiber automatically.
  */
 export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMarks>()(
   "pe/DocumentMarks",
@@ -133,25 +132,16 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
   static readonly layer = Layer.effect(
     HostDocumentMarks,
     Effect.gen(function* () {
-      const bridge = yield* RevitBridge;
+      const fleet = yield* RevitFleet;
       const clock = yield* Clock.Clock;
       // ponytail: one row per key ever seen by this host process; evict on a size bound if it grows.
       const marks = new Map<DocumentKey, number>();
       const generations = new Map<DocumentKey, number>();
+      const openBySession = new Map<string, Set<DocumentKey>>();
       let generation = 0;
       const listeners = new Set<(changed: readonly DocumentKey[]) => void>();
       let tail = Promise.resolve();
-      const unsubscribe = bridge.subscribe((event) => {
-        const atMs = clock.currentTimeMillisUnsafe();
-        // The frame decoder already joined the wire's ids to the roster: an event names keys.
-        const keys =
-          event.kind === "disconnected"
-            ? (event.documents ?? [])
-            : event.kind === "state-sync"
-              ? (event.closedDocuments ?? [])
-              : event.kind === "event" && event.eventName === "document-changed"
-                ? (event.changedDocuments ?? event.documents ?? [])
-                : [];
+      const touch = (keys: readonly DocumentKey[], atMs: number) => {
         if (!keys.length) return;
         tail = tail.then(() => {
           const next = ++generation;
@@ -161,8 +151,43 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
           }
           for (const listener of listeners) listener(keys);
         });
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      };
+      yield* Effect.forkScoped(
+        Stream.runForEach(fleet.events, (event) =>
+          Effect.sync(() => {
+            const atMs = clock.currentTimeMillisUnsafe();
+            if (event.type === "document-changed") {
+              const set = openBySession.get(event.document.sessionId) ?? new Set<DocumentKey>();
+              set.add(event.document.act.key);
+              openBySession.set(event.document.sessionId, set);
+              touch([event.document.act.key], atMs);
+              return;
+            }
+            if (event.type === "session-ended") {
+              const prior = openBySession.get(event.sessionId);
+              openBySession.delete(event.sessionId);
+              if (prior?.size) touch([...prior], atMs);
+              return;
+            }
+            const nextBySession = new Map<string, Set<DocumentKey>>();
+            for (const doc of event.roster.documents) {
+              const set = nextBySession.get(doc.sessionId) ?? new Set<DocumentKey>();
+              set.add(doc.act.key);
+              nextBySession.set(doc.sessionId, set);
+            }
+            const closed: DocumentKey[] = [];
+            for (const [sessionId, prevKeys] of openBySession) {
+              const nextKeys = nextBySession.get(sessionId);
+              for (const key of prevKeys) {
+                if (!nextKeys?.has(key)) closed.push(key);
+              }
+            }
+            openBySession.clear();
+            for (const [sessionId, keys] of nextBySession) openBySession.set(sessionId, keys);
+            if (closed.length) touch(closed, atMs);
+          }),
+        ).pipe(Effect.ignore),
+      );
       return hostMarks({
         observedSince: clock.currentTimeMillisUnsafe(),
         changedAt: (ref) => marks.get(ref) ?? null,

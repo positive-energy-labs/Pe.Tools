@@ -2,7 +2,7 @@ import { nativeRequestSchema } from "@pe/host-contracts/decoders";
 import { Ajv, type ValidateFunction } from "ajv";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { workAdmissionSchema } from "@pe/host-contracts/agent";
-import { refused } from "@pe/host-internal/command-executor";
+import { Refused } from "@pe/host-core";
 import { z } from "zod";
 import type { HostOperationKey, OpRequestOf } from "@pe/host-contracts/operation-types";
 
@@ -34,7 +34,7 @@ function nativeInputProblem(key: string, input: unknown, json = contracts.get(ke
 
 export function validateNativeInput(key: string, input: unknown, json = contracts.get(key)): void {
   const problem = nativeInputProblem(key, input, json);
-  if (problem) throw refused(problem, "native.input");
+  if (problem) throw new Refused({ problem: "native.input", status: 409, message: problem });
 }
 
 /** Prepared payloads use the same generated DTO authority as the native dispatch boundary. */

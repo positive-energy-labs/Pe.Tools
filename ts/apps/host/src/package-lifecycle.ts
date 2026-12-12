@@ -13,7 +13,7 @@ import {
 } from "./packages.ts";
 import { readAsync, updateState, stateKind, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
-import { hostState } from "./host-ownership.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
 import { productPodsRootPath } from "./product-paths.ts";
 import { builtinPeaSkillSnapshots } from "@pe/product-catalog/node/skill-publication";
@@ -109,7 +109,10 @@ export async function requirePackageEnabled(
       clearTimeout(timer);
     }
   }
-  if ((await readDecisions(decisionsKind.in(hostState())))[`pod:${id}`] === false)
+  if (
+    (await readDecisions(decisionsKind.in(resolveDesktopHostConfig().stateTree())))[`pod:${id}`] ===
+    false
+  )
     throw Error(`Pod '${id}' is disabled`);
 }
 /** Inactive scopes stay visible through plugin inventory, never through their doors. */
@@ -139,7 +142,7 @@ export function createPackageLifecycle(
   const rootsOwner = options.packages ? undefined : acquireContentRoots();
   let inFlight: Promise<Awaited<ReturnType<typeof listPackages>>> | undefined;
   let closed = false;
-  const decisionsFile = decisionsKind.in(options.machine ?? hostState());
+  const decisionsFile = decisionsKind.in(options.machine ?? resolveDesktopHostConfig().stateTree());
   let installedSkills = false;
   let initialized = false;
   const signatures = new Map<string, string>();

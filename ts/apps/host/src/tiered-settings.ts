@@ -28,13 +28,14 @@ import { settingOwners } from "@pe/product-catalog/contracts";
  * content hash: `A -> B -> A` is three writes, each undone in turn.
  * The Settings route's file Work doors over it are `settings-file-work.ts`.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, watch } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, relative, resolve, sep } from "node:path";
 import type { Caller, HomeWriteRow, SettingTier } from "@pe/host-contracts/agent";
 import { projectHome, homes } from "@pe/host-contracts/node/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import type { Refused } from "@pe/host-core";
+import type { Refused, RequestIdentityValue } from "@pe/host-core";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 /** What a home write is, read from its logical address: a setting owner's file or a Pod member. */
@@ -190,15 +191,27 @@ export const homeWriteTimelineSource: TimelineSource = {
     const managed = ownerUndoRefusal(of);
     if (managed) throw Error(managed);
     if (of.kind === "setting") {
-      const undone = await undoHome(row.seq, caller);
+      // Upstream HTTP/MCP doors refuse read-only client sessions before reaching Timeline undo;
+      // non-human/non-pea callers still fail closed to readOnly: true (P-045).
+      const identity: RequestIdentityValue = {
+        requestId: randomUUID(),
+        caller,
+        readOnly: caller.kind !== "human" && caller.kind !== "pea",
+      };
+      const undone = await undoHome(row.seq, identity);
       if (!undone.ok) throw refusedError(undone.refused);
       for (const listener of listeners) listener({ tier: row.at.tier, owner: of.owner });
       return undone.value;
     }
     // A Pod member's undo passes the Pod write door, as its save did.
+    const identity: RequestIdentityValue = {
+      requestId: randomUUID(),
+      caller,
+      readOnly: caller.kind !== "human" && caller.kind !== "pea",
+    };
     // effect-edge: island, phase 5
     const undone = await Effect.runPromise(
-      throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(row.seq, caller)).pipe(
+      throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(row.seq, identity)).pipe(
         Effect.provide(NodeServices.layer),
       ),
     );
@@ -273,7 +286,9 @@ type SettingWriteRequest = {
 } & (SettingChange | { readonly changes: readonly SettingChange[] });
 type SettingWriteContext = {
   pointer?: string | null;
+  identity?: RequestIdentityValue;
   caller?: Caller;
+  readOnly?: boolean;
   writer?: string;
   now?: () => Date;
   expectedPath?: string;
@@ -285,7 +300,7 @@ type PreparedSettingWrite = {
   readonly file: HomeFileAt;
   readonly bytes: string;
   readonly expectedSha256: string | null;
-  readonly caller: Caller;
+  readonly identity: RequestIdentityValue;
   readonly done: (write: {
     readonly sha256: string | null;
     readonly priorSha256: string | null;
@@ -374,12 +389,21 @@ function prepareSettingWrite(
   }
   next.written = { by, at };
   const path = read.path;
+  const caller = context.identity?.caller ?? context.caller ?? { kind: "human", via: "local" };
+  // P-045: prefer the door's real RequestIdentity; callers that pass only `caller` carry explicit
+  // `readOnly` when available and fail closed for non-human/non-pea callers (HTTP doors refuse
+  // read-only `client` sessions upstream).
+  const identity: RequestIdentityValue = context.identity ?? {
+    requestId: randomUUID(),
+    caller,
+    readOnly: context.readOnly ?? (caller.kind !== "human" && caller.kind !== "pea"),
+  };
   return {
     ok: true,
     file: { tier: request.tier, root: read.home, path, pointer: context.pointer ?? null },
     bytes: `${JSON.stringify(next, null, 2)}\n`,
     expectedSha256: request.expectedSha256,
-    caller: context.caller ?? { kind: "human", via: "local" },
+    identity,
     done: (write) => {
       for (const listener of listeners) listener({ tier: request.tier, owner: request.owner });
       return {
@@ -415,7 +439,7 @@ export async function writeSettingTier(
     prepared.file,
     prepared.bytes,
     prepared.expectedSha256,
-    prepared.caller,
+    prepared.identity,
   );
   return wrote.ok ? prepared.done(wrote.value) : settingRefusal(prepared.file.path, wrote);
 }
@@ -438,7 +462,7 @@ export async function writeSettingTierThen<A>(
     prepared.file,
     prepared.bytes,
     prepared.expectedSha256,
-    prepared.caller,
+    prepared.identity,
     then,
     thenRefused,
   );

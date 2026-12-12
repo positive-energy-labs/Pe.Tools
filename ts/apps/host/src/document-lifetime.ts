@@ -1,77 +1,92 @@
 import { sameOpenFence, type DocumentActTarget, type DocumentKey } from "@pe/host-contracts/agent";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { refused } from "@pe/host-internal/command-executor";
+import { Refused, type FleetDocument, type RevitFleet } from "@pe/host-core";
+import { Effect } from "effect";
 import { readOriginalProcess, type NativeProcess } from "./native-receipts.ts";
-import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 
 type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
-async function documentScope(
-  bridge: RevitBridge["Service"],
+export interface ResolvedDocumentSession {
+  readonly sessionId: string;
+  readonly sdkSessionId: string | null;
+  readonly processId: number;
+  readonly processStartUtcUnixMs: number;
+  readonly year: number;
+  readonly document: FleetDocument & { readonly isFamilyDocument?: boolean };
+}
+
+const refused = (message: string, problem = "domain.refused") =>
+  new Refused({ problem, status: 409, message });
+
+async function matchDocument(
+  fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
-): Promise<
-  | { documentKey: DocumentKey }
-  | { documentKey: DocumentKey; documentFence: DocumentActTarget["fence"]; bridgeSessionId: string }
-> {
-  if (typeof target === "string") return { documentKey: target };
-  const sockets = await runSdkBoundary(bridge.list);
-  const session = sockets.find(
-    (socket) =>
-      socket.connected &&
-      (target.session === undefined || socket.sessionId === target.session) &&
-      socket.state?.openDocuments.some(
-        (row) => row.key === target.key && !!row.fence && sameOpenFence(row.fence, target.fence),
-      ),
+): Promise<ResolvedDocumentSession> {
+  // effect-edge: island, phase 5
+  const roster = await Effect.runPromise(fleet.roster);
+  const matches = roster.documents.filter((doc) =>
+    typeof target === "string"
+      ? doc.act.key === target
+      : doc.act.key === target.key &&
+        sameOpenFence(doc.act.fence, target.fence) &&
+        (target.session === undefined || doc.sessionId === target.session),
   );
-  if (!session?.sessionId) throw refused("The admitted document row is absent", "stale-fence");
+  if (matches.length === 0) {
+    throw refused(
+      typeof target === "string"
+        ? "The admitted document is absent"
+        : "The admitted document row is absent",
+      "stale-fence",
+    );
+  }
+  if (matches.length > 1) {
+    throw refused(
+      "Multiple open Revit documents match this key; specify session and fence.",
+      "ambiguous",
+    );
+  }
+  const doc = matches[0]!;
+  const session = roster.sessions.find((s) => s.sessionId === doc.sessionId);
+  if (!session)
+    throw refused("The session holding this document is no longer connected", "stale-fence");
   return {
-    documentKey: target.key,
-    documentFence: target.fence,
-    bridgeSessionId: session.sessionId,
+    sessionId: session.sessionId,
+    sdkSessionId: session.sdkSessionId,
+    processId: session.process.id,
+    processStartUtcUnixMs: session.process.startUtcUnixMs,
+    year: session.year,
+    document: doc,
   };
 }
 
 /** The session that holds this key, checked against the document kind and the admitted process. */
 export async function currentDocument(
-  bridge: RevitBridge["Service"],
+  fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
   requiredKind: boolean | "project",
   process?: NativeProcess,
-) {
-  const scope = await documentScope(bridge, target);
-  const session = await runSdkBoundary(
-    SdkSession.resolve(
-      bridge,
-      "bridgeSessionId" in scope ? { session: scope.bridgeSessionId } : scope,
-    ),
-  ).catch((error: unknown) => {
-    throw refused(error instanceof Error ? error.message : String(error));
-  });
-  const doc = session.state?.openDocuments.find((row) =>
-    typeof target === "string"
-      ? row.key === target
-      : row.key === target.key && !!row.fence && sameOpenFence(row.fence, target.fence),
-  );
+): Promise<ResolvedDocumentSession> {
+  const resolved = await matchDocument(fleet, target);
+  const isFamily = resolved.document.isFamilyDocument;
   if (
-    !doc ||
-    (requiredKind === true && !doc.isFamilyDocument) ||
-    (requiredKind === "project" && doc.isFamilyDocument) ||
+    (requiredKind === true && isFamily === false) ||
+    (requiredKind === "project" && isFamily === true) ||
     (process &&
-      (session.processId !== process.pid ||
-        session.processStartUtcUnixMs !== Date.parse(process.processStartUtc)))
-  )
+      (resolved.processId !== process.pid ||
+        resolved.processStartUtcUnixMs !== Date.parse(process.processStartUtc)))
+  ) {
     throw refused("The exact admitted document lifetime/process is no longer available");
-  return session;
+  }
+  return resolved;
 }
+
 export async function lifetime(
-  bridge: RevitBridge["Service"],
+  fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
   requiredKind: boolean | "project",
-) {
-  const session = await runSdkBoundary(sdkSession(bridge, await documentScope(bridge, target)));
-  await currentDocument(bridge, target, requiredKind);
+): Promise<{ readonly session: ResolvedDocumentSession; readonly process: NativeProcess }> {
+  const session = await currentDocument(fleet, target, requiredKind);
   if (!session.processId || session.processStartUtcUnixMs == null)
     throw refused("Original process identity unavailable");
   const process = await readOriginalProcess(session.processId, session.processStartUtcUnixMs);
-  return { session: await currentDocument(bridge, target, requiredKind, process), process };
+  return { session: await currentDocument(fleet, target, requiredKind, process), process };
 }

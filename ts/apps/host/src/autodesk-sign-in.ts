@@ -10,7 +10,7 @@ import { spawnHostChild } from "@pe/host-internal/host-child";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { Effect, Schema } from "effect";
 import { createInterface } from "node:readline";
-import { hostOwnership } from "./host-ownership.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { trayExecutable } from "./installed-tray.ts";
 
 type Operation = "status" | "login" | "logout" | "token";
@@ -37,11 +37,14 @@ const problems = {
   authFailed: [502, "Autodesk sign-in failed."],
 } as const;
 
-function startNativeAuth(mode: "serve" | "login") {
+function startNativeAuth(
+  mode: "serve" | "login",
+  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
+) {
   const child = spawnHostChild(
     "Autodesk sign-in",
-    trayExecutable(),
-    [...trayOwnerArguments(hostOwnership), "aps", mode],
+    trayExecutable(config),
+    [...trayOwnerArguments(config), "aps", mode],
     { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
   );
   const { stdin, stdout } = child;
