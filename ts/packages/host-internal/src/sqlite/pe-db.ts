@@ -16,7 +16,7 @@ import { drizzle } from "drizzle-orm/node-sqlite";
 import { PeSqliteError, toPeSqliteError } from "./error.ts";
 import { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
 import { kv, opAttempt } from "./pe-db.schema.ts";
-import { applyEmbeddedMigrations } from "./migrate.ts";
+import { applyEmbeddedMigrations, inspectSchemaFingerprint } from "./migrate.ts";
 import { openSqliteDatabase, type DrizzleDb, type OpenedSqliteDatabase } from "./open.ts";
 import { yieldEventLoop } from "./yield.ts";
 
@@ -227,6 +227,15 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   try {
     const opened = (handle = openSqliteDatabase({ path }));
     const { db, raw } = opened;
+    const schemaStatus = inspectSchemaFingerprint(raw, PE_DB_MIGRATIONS);
+    if (schemaStatus.kind === "mismatch") {
+      throw new PeSqliteError({
+        operation: "migrate:schema-check",
+        code: "SQLITE_SCHEMA_MISMATCH",
+        constraint: null,
+        message: `pe.db at ${path} has an incompatible schema (${schemaStatus.reason}). Reset this database while the host is stopped by deleting ${path} (and its -wal and -shm siblings) and the discard fence file ${fencePath}.`,
+      });
+    }
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
       const existing = getMeta(tx, "epoch");

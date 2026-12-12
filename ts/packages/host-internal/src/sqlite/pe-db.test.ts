@@ -28,6 +28,7 @@ import {
   moveSubjects,
   MAX_SAVED_BYTES,
   openPeDb,
+  peDbFencePath,
   peDbRouteDocumentStore,
   readSubject,
   resetPeDbDiscardFenceOffline,
@@ -285,7 +286,7 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
     ).toThrow(/op_attempt_outcome_immutable/);
   });
 
-  test("CHECK: home_write refuses OS paths in rel_path and home_id (Gate 4)", () => {
+  test("CHECK: home_write enforces logical paths, tier, and undo_of invariants (Gate 4)", () => {
     const db = open(tempDb());
     for (const bad of ["C:\\foo", "G:\\bar", "a\\b", "/abs", "../escape", "a/../b"]) {
       expect(() =>
@@ -303,6 +304,61 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
         )
         .run("C:\\Users\\pe"),
     ).toThrow(/CHECK constraint failed: home_write_home_id/);
+    // C1: invalid tier is rejected by home_write_tier CHECK.
+    expect(() =>
+      db.raw
+        .prepare(
+          "INSERT INTO home_write (tier, home_id, rel_path, sha256, at_ms, by_json, state) VALUES ('global', 'home_x', 'a.json', NULL, 1, '{}', 'applied')",
+        )
+        .run(),
+    ).toThrow(/CHECK constraint failed: home_write_tier/);
+    // C2: undo_of_seq must strictly precede seq (home_write_undo_of CHECK).
+    expect(() =>
+      db.raw
+        .prepare(
+          "INSERT INTO home_write (seq, tier, home_id, rel_path, sha256, at_ms, by_json, state, undo_of_seq) VALUES (1, 'user', 'home_x', 'a.json', NULL, 1, '{}', 'applied', 1)",
+        )
+        .run(),
+    ).toThrow(/CHECK constraint failed: home_write_undo_of/);
+  });
+
+  test("P-092: stale pe.db with incompatible migrations or schema fingerprint fails fast with reset instructions", () => {
+    // 1. Old multi-migration pe.db (extra migration IDs recorded).
+    const staleIdsPath = tempDb();
+    const first = open(staleIdsPath);
+    first.raw
+      .prepare(
+        "INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0002_native_evidence_and_prune', 2000)",
+      )
+      .run();
+    first.close();
+
+    let thrownIds: unknown;
+    try {
+      openPeDb(staleIdsPath);
+    } catch (error) {
+      thrownIds = error;
+    }
+    expect(thrownIds).toBeInstanceOf(PeSqliteError);
+    expect((thrownIds as PeSqliteError).code).toBe("SQLITE_SCHEMA_MISMATCH");
+    expect((thrownIds as PeSqliteError).message).toContain(staleIdsPath);
+    expect((thrownIds as PeSqliteError).message).toContain(peDbFencePath(staleIdsPath));
+
+    // 2. Modified schema fingerprint (e.g. old 0001_pe_db DDL with different SQL).
+    const staleHashPath = tempDb();
+    const second = open(staleHashPath);
+    second.raw.prepare("UPDATE _pe_schema SET fingerprint = 'stale-hash' WHERE id = 1").run();
+    second.close();
+
+    let thrownHash: unknown;
+    try {
+      openPeDb(staleHashPath);
+    } catch (error) {
+      thrownHash = error;
+    }
+    expect(thrownHash).toBeInstanceOf(PeSqliteError);
+    expect((thrownHash as PeSqliteError).code).toBe("SQLITE_SCHEMA_MISMATCH");
+    expect((thrownHash as PeSqliteError).message).toContain(staleHashPath);
   });
 });
 

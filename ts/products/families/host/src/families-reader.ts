@@ -31,14 +31,14 @@ type Family = Matrix["families"][number];
 type Source = NonNullable<Matrix["source"]>;
 type Item = Source["families"][number];
 type Sample = { ms: number; types: number };
-const MAX_COST_FAMILIES = 512;
+export const MAX_COST_FAMILIES = 512;
 const costsSchema = z.object({
   startupMs: z.number().min(1_000),
   families: z.record(z.string(), z.object({ ms: z.number(), types: z.number() })),
 });
 
 /** Merge family read timing samples with an LRU cap so the cached JSON stays bounded. */
-function mergeCostFamilies(
+export function mergeCostFamilies(
   prior: Readonly<Record<string, Sample>>,
   fresh: Readonly<Record<string, Sample>>,
 ): Record<string, Sample> {
