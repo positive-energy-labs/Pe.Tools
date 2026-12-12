@@ -1,8 +1,14 @@
+import { parseContributionKey, type DocumentActTarget } from "@pe/host-contracts/agent";
 import {
   scriptPodMemberBounds,
   scriptPodSourceBounds,
   type ScriptingExecute,
 } from "@pe/host-contracts/generated";
+import { Refused, RevitFleet, sha256Hex } from "@pe/host-core";
+import { Effect } from "effect";
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { projectPodIds, requirePackageEnabled } from "./package-lifecycle.ts";
 import {
   capturePackage,
   isCompilerInput,
@@ -11,25 +17,15 @@ import {
   listPackages,
   productPodsRoots,
 } from "./packages.ts";
-import { parseContributionKey } from "@pe/host-contracts/agent";
-import {
-  CommandRejected,
-  StepFailure,
-  nativeStep,
-  refused,
-  io,
-} from "@pe/host-internal/command-executor";
-import { Effect } from "effect";
-import { createHash } from "node:crypto";
-import { z } from "zod";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { podModelSchema, wrongPodModel } from "./pod-model.ts";
-import { projectPodIds, requirePackageEnabled } from "./package-lifecycle.ts";
 import {
   PackageDiscoveryExceeded,
   requireIndexedPackageAvailable,
   requireKnownPackageIdentity,
 } from "./pod-capture.ts";
+import { podModelSchema, wrongPodModel } from "./pod-model.ts";
+
+const scriptRefused = (message: string, problem = "script.refused", status = 409) =>
+  new Refused({ problem, message, status });
 
 /** Resolve one declared Do script and freeze its admitted source and mode together. */
 export async function resolvePodActScript(key: string, page?: string, pointer?: string | null) {
@@ -72,30 +68,87 @@ export const sourceBundleSchema = z.object({
 export const scriptNeedsDocument =
   "A script run needs one exact open document target; choose a document before running it.";
 
+const dispatchNativeOnFleet = Effect.fn("OperationScript.dispatchNative")(function* (
+  fleet: RevitFleet["Service"],
+  target: { readonly act: DocumentActTarget; readonly session?: string },
+  key: string,
+  body: unknown,
+  requestId: string,
+): Effect.fn.Return<unknown, Refused> {
+  let sessionId = target.session;
+  if (!sessionId) {
+    const roster = yield* fleet.roster;
+    const matches = roster.documents.filter((doc) => doc.act.key === target.act.key);
+    if (matches.length !== 1) {
+      return yield* scriptRefused(
+        matches.length > 1
+          ? "More than one open Revit document holds this document key."
+          : "No open Revit document holds this document key.",
+        matches.length > 1 ? "ambiguous" : "document-closed",
+        409,
+      );
+    }
+    sessionId = matches[0]!.sessionId;
+  }
+  const intentSha = sha256Hex(JSON.stringify({ sessionId, key, body, target: target.act }));
+  const dispatched = yield* fleet.dispatch({
+    requestId,
+    intentSha,
+    sessionId,
+    key,
+    body,
+    target: target.act,
+  });
+  switch (dispatched.outcome.kind) {
+    case "succeeded":
+      return dispatched.outcome.result;
+    case "failed":
+      return yield* new Refused({
+        problem: "native.failed",
+        message: dispatched.outcome.message,
+        status: dispatched.outcome.status,
+      });
+    case "refused":
+      return yield* new Refused({
+        problem: "native.refused",
+        message: dispatched.outcome.message,
+        status: 409,
+      });
+    case "cancelled":
+      return yield* new Refused({
+        problem: "native.cancelled",
+        message: "Native script step was cancelled",
+        status: 499,
+      });
+    case "unknown":
+      return yield* new Refused({
+        problem: "native.unknown",
+        message: dispatched.outcome.message,
+        status: 503,
+      });
+  }
+});
+
 /** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
-  bridge: RevitBridge["Service"],
+  fleet: RevitFleet["Service"],
   /** The run's exact act: its key says where, its fence says which open lifetime. */
-  target: { act: import("@pe/host-contracts/agent").DocumentActTarget; session?: string },
+  target: { act: DocumentActTarget; session?: string },
   input: Record<string, unknown>,
   requestId: string,
-) {
-  const step = { key: target.act.key, act: target.act, session: target.session };
+): Effect.Effect<unknown, Refused> {
   return Effect.gen(function* () {
     const captured =
       input.sourcePath != null
-        ? yield* io(() => freezeScript(input)).pipe(
-            Effect.mapError((error) =>
+        ? yield* Effect.tryPromise({
+            try: () => freezeScript(input),
+            catch: (error) =>
               error instanceof PackageDiscoveryExceeded
-                ? new CommandRejected(
-                    { kind: "domain", code: error.code, message: error.message },
-                    503,
-                  )
-                : error instanceof CommandRejected
+                ? new Refused({ problem: error.code, message: error.message, status: 503 })
+                : error instanceof Refused
                   ? error
-                  : refused(error instanceof Error ? error.message : String(error)),
-            ),
-          )
+                  : scriptRefused(error instanceof Error ? error.message : String(error)),
+          })
         : undefined;
     const sealedInput = captured ? { ...input, sourceBundle: captured.sourceBundle } : input;
     const model = yield* Effect.try({
@@ -111,26 +164,29 @@ export function runPodScript(
         return raw.for === undefined ? undefined : podModelSchema.parse(raw.for);
       },
       catch: () =>
-        new CommandRejected(
-          {
-            kind: "domain",
-            code: "script.input",
-            message: "Invalid Pod source bundle or model declaration",
-          },
-          400,
-        ),
+        new Refused({
+          problem: "script.input",
+          message: "Invalid Pod source bundle or model declaration",
+          status: 400,
+        }),
     });
     if (model) {
-      const detail = yield* nativeStep(bridge, step, "revit.detail.elements", {
-        query: {
-          kind: "ElementReferences",
-          elementIds: model.probes.map((probe) => probe.elementId),
+      const detail = yield* dispatchNativeOnFleet(
+        fleet,
+        target,
+        "revit.detail.elements",
+        {
+          query: {
+            kind: "ElementReferences",
+            elementIds: model.probes.map((probe) => probe.elementId),
+          },
         },
-      });
+        randomUUID(),
+      );
       const message = wrongPodModel(model, detail);
-      if (message) return yield* Effect.fail(refused(message, "wrong-model"));
+      if (message) return yield* scriptRefused(message, "wrong-model", 409);
     }
-    return yield* nativeStep(bridge, step, "scripting.execute", sealedInput, requestId);
+    return yield* dispatchNativeOnFleet(fleet, target, "scripting.execute", sealedInput, requestId);
   });
 }
 
@@ -153,12 +209,11 @@ export function requireScriptSuccess(value: unknown): void {
       typeof entry.message === "string",
   );
   const cause = first?.message.split(/\r?\n/, 1)[0]?.trim().slice(0, 300);
-  throw new StepFailure(
-    `Script execution ${typeof status === "string" ? status : "returned no valid status"}${cause ? `: ${cause}` : ""}`,
-    status === "Cancelled" ? 499 : 422,
-    status === "Cancelled" ? "cancelled" : "failed",
-    value,
-  );
+  throw new Refused({
+    problem: status === "Cancelled" ? "script.cancelled" : "script.failed",
+    message: `Script execution ${typeof status === "string" ? status : "returned no valid status"}${cause ? `: ${cause}` : ""}`,
+    status: status === "Cancelled" ? 499 : 422,
+  });
 }
 
 /**
@@ -220,7 +275,7 @@ export async function freezeScript(
           requireIndexedPackageAvailable(id);
         } catch (error) {
           throw error instanceof PackageDiscoveryExceeded
-            ? new CommandRejected({ kind: "domain", code: error.code, message: error.message }, 503)
+            ? new Refused({ problem: error.code, message: error.message, status: 503 })
             : error;
         }
         await requirePackageEnabled(id);
@@ -284,7 +339,7 @@ export async function freezeScript(
   // it: the Pod was not looked for, so "no admitted Pod" would be a guess.
   const listing = await listPackages().catch((error: unknown) => {
     throw error instanceof PackageDiscoveryExceeded
-      ? new CommandRejected({ kind: "domain", code: error.code, message: error.message }, 503)
+      ? new Refused({ problem: error.code, message: error.message, status: 503 })
       : error;
   });
   const pod = listing.packages.find((pod) => pod.folder === workspace);
@@ -294,7 +349,7 @@ export async function freezeScript(
     sourceBundle: (
       await capturePackage(pod).catch((error: unknown) => {
         throw error instanceof PackageDiscoveryExceeded
-          ? new CommandRejected({ kind: "domain", code: error.code, message: error.message }, 503)
+          ? new Refused({ problem: error.code, message: error.message, status: 503 })
           : error;
       })
     ).sourceBundle,
