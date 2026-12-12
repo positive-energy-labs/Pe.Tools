@@ -1,14 +1,14 @@
 /**
- * Environment and shell resource readings over `POST /pe/reading` + `#/work/feed` (canonical deps).
- * Chrome reads the same mounted seed as its route when `?fixture=` is active.
+ * Environment and shell resource readings over `POST /pe/reads/value` (`host.resource`) + `#/work/feed`.
+ * All canonical `deps` and `seq` come strictly from the host's `StatelessRead` answer — zero
+ * browser-side dep tables. Chrome reads the same mounted seed as its route when `?fixture=` is active.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  feedDep,
   readingKey,
   shellTransferSchema,
   staleUnder,
-  workKey,
+  statelessReadAnswer,
   type DocumentKey,
   type FeedDep,
   type FeedFact,
@@ -37,32 +37,6 @@ export const previousOf = <T>(reading: Reading<T>): T | undefined =>
       ? undefined
       : reading.previous;
 
-function resourceDeps(request: ReadingRequest): readonly FeedDep[] {
-  switch (request.kind) {
-    case "machine":
-      return [feedDep.machine];
-    case "inventory":
-    case "capabilities":
-      return [feedDep.inventory];
-    case "shell":
-      return [feedDep.shell];
-    case "field-options":
-      return [feedDep.inventory, feedDep.document(request.target)];
-    case "thread-work":
-      return [feedDep.inventory, feedDep.shell];
-    case "receipts": {
-      const target =
-        request.target ??
-        (request.scope?.target?.kind === "document" ? request.scope.target.key : undefined);
-      return target ? [feedDep.receipts(target), feedDep.shell] : [feedDep.shell];
-    }
-    case "work":
-      return [feedDep.work(workKey(request))];
-    default:
-      return [feedDep.shell];
-  }
-}
-
 function decodeResource(request: ReadingRequest, value: unknown): Reading<unknown> {
   if (request.kind === "inventory") {
     const decoded = Schema.decodeUnknownExit(bridgeSessionsListSchema)(value);
@@ -84,9 +58,10 @@ function decodeResource(request: ReadingRequest, value: unknown): Reading<unknow
 
 interface ResourceEntry {
   readonly key: string;
-  readonly deps: readonly FeedDep[];
+  deps: readonly FeedDep[];
   reading: Reading<unknown>;
-  seq: number;
+  seq: number | undefined;
+  failedAtSeq: number | null;
   refs: number;
   readonly listeners: Set<() => void>;
   inflight: AbortController | null;
@@ -98,15 +73,27 @@ interface ResourceEntry {
 
 const entries = new Map<string, ResourceEntry>();
 
+const isEntryStale = (entry: ResourceEntry, fact: FeedFact): boolean =>
+  entry.seq !== undefined
+    ? staleUnder({ seq: entry.seq, deps: entry.deps }, fact)
+    : entry.failedAtSeq !== null && fact.seq > entry.failedAtSeq;
+
+interface ResourceFetchResult {
+  readonly reading: Reading<unknown>;
+  readonly seq?: number;
+  readonly deps?: readonly FeedDep[];
+}
+
 function getEntry(request: ReadingRequest): ResourceEntry {
   const key = readingKey(request);
   const existing = entries.get(key);
   if (existing) return existing;
   const entry: ResourceEntry = {
     key,
-    deps: resourceDeps(request),
+    deps: [],
     reading: { state: "loading", requestId: key, deadline: Date.now() + 30_000 },
-    seq: 0,
+    seq: undefined,
+    failedAtSeq: null,
     refs: 0,
     listeners: new Set(),
     inflight: null,
@@ -118,44 +105,64 @@ function getEntry(request: ReadingRequest): ResourceEntry {
       let startedSeq = 0;
       void feed
         .ready()
-        .then(async (): Promise<Reading<unknown>> => {
+        .then(async (): Promise<ResourceFetchResult> => {
           startedSeq = feed.seq ?? 0;
-          const answer = await peClient.call(
-            "reading.get",
-            { body: request },
-            {
-              signal: controller.signal,
-            },
+          const response = await peClient.response(
+            "reads.value",
+            { body: { read: "host.resource", args: request } },
+            { signal: controller.signal },
           );
-          if (!answer.ok) {
+          if (!response.ok) {
+            const raw = (await response.json().catch(() => null)) as {
+              message?: unknown;
+              error?: unknown;
+            } | null;
             const prev = previousOf(entry.reading);
+            const detail =
+              typeof raw?.message === "string"
+                ? raw.message
+                : typeof raw?.error === "string"
+                  ? raw.error
+                  : `Resource read refused (${response.status})`;
             return {
-              state: "failed",
-              message: String(answer.error),
-              ...(prev === undefined ? {} : { previous: prev }),
+              reading: {
+                state: "failed",
+                message: detail,
+                ...(prev === undefined ? {} : { previous: prev }),
+              },
             };
           }
-          const next = decodeResource(request, answer.value);
-          return next.state === "ready" && typeof answer.changed === "boolean"
-            ? { ...next, changed: answer.changed }
-            : next;
+          const parsed = statelessReadAnswer.parse(await response.json());
+          return {
+            reading: decodeResource(request, parsed.value),
+            seq: parsed.seq,
+            deps: parsed.deps,
+          };
         })
-        .catch((error: unknown): Reading<unknown> => {
+        .catch((error: unknown): ResourceFetchResult => {
           const prev = previousOf(entry.reading);
           return {
-            state: "failed",
-            message: error instanceof Error ? error.message : String(error),
-            ...(prev === undefined ? {} : { previous: prev }),
+            reading: {
+              state: "failed",
+              message: error instanceof Error ? error.message : String(error),
+              ...(prev === undefined ? {} : { previous: prev }),
+            },
           };
         })
         .then((next) => {
           if (controller.signal.aborted) return;
           entry.inflight = null;
-          entry.seq = startedSeq;
-          const again = entry.missed || entry.arrived.some((fact) => staleUnder(entry, fact));
+          if (next.seq !== undefined && next.deps !== undefined) {
+            entry.seq = next.seq;
+            entry.deps = next.deps;
+            entry.failedAtSeq = null;
+          } else if (entry.seq === undefined) {
+            entry.failedAtSeq = startedSeq;
+          }
+          const again = entry.missed || entry.arrived.some((fact) => isEntryStale(entry, fact));
           entry.arrived = [];
           entry.missed = false;
-          entry.reading = next;
+          entry.reading = next.reading;
           for (const listener of entry.listeners) listener();
           if (again) entry.reload();
         });
@@ -173,7 +180,7 @@ function acquire(request: ReadingRequest, listener: () => void): () => void {
     entry.stop = feed.subscribe({
       fact(fact) {
         if (entry.inflight) entry.arrived.push(fact);
-        else if (staleUnder(entry, fact)) entry.reload();
+        else if (isEntryStale(entry, fact)) entry.reload();
       },
       gap() {
         if (entry.inflight) entry.missed = true;

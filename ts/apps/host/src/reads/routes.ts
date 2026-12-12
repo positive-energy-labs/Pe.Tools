@@ -9,12 +9,15 @@ import * as settingsHost from "../../../web/src/settings/host.ts";
 import {
   SHELL_TIMELINE_READ,
   WORK_TIMELINE_READ,
+  canonicalRouteInput,
   statelessReadRequest,
   type DocumentKey,
   type WorkAuthor,
 } from "@pe/host-contracts/agent";
+import { sha256Hex } from "@pe/host-core";
+import { hostResource } from "@pe/host-internal/builtin-read-handles";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { fingerprint, type Read } from "@pe/host-internal/reads/evaluator";
+import type { Read } from "@pe/host-internal/read-graph";
 import { z } from "zod";
 import { shellTimelineRead } from "./shell-timeline.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
@@ -25,7 +28,7 @@ export { graphRouteIds } from "../command-registry.ts";
 function bind<I>(definition: Read<I, unknown>, args: I) {
   return {
     name: definition.name,
-    key: fingerprint([definition.name, definition.input.parse(args)]),
+    key: sha256Hex(canonicalRouteInput([[definition.name, definition.input.parse(args)]])),
     args,
     definition,
   };
@@ -39,7 +42,13 @@ export const registeredReads: HostReadRegistry = readRegistry([
   pageHost,
   podsHost,
   settingsHost,
-  { reads: { [WORK_TIMELINE_READ]: workTimelineRead, [SHELL_TIMELINE_READ]: shellTimelineRead } },
+  {
+    reads: {
+      "host.resource": hostResource,
+      [WORK_TIMELINE_READ]: workTimelineRead,
+      [SHELL_TIMELINE_READ]: shellTimelineRead,
+    },
+  },
 ]);
 
 /** HTTP adapters select a read; composition and freshness belong to the evaluator. */

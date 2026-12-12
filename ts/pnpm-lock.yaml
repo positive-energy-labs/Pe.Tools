@@ -849,9 +849,15 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../../packages/host-internal
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
       zod:
         specifier: 4.3.6
         version: 4.3.6
@@ -988,6 +994,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../../packages/host-internal
@@ -1133,9 +1142,15 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../../packages/host-internal
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
       zod:
         specifier: 4.3.6
         version: 4.3.6
@@ -1229,6 +1244,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../../packages/host-internal

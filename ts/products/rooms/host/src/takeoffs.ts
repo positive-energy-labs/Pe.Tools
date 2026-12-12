@@ -1,8 +1,7 @@
 /** Plan seals record replacements for the native apply. */
 import { z } from "zod";
-import { createHash } from "node:crypto";
-import { win32 } from "node:path";
 import { Effect } from "effect";
+import { sha256Hex } from "@pe/host-core";
 import {
   nativeProcessSchema,
   workAdmissionSchema,
@@ -36,21 +35,49 @@ import {
 } from "@pe/host-internal/command-executor";
 import type { RhvacOverrides, RhvacRoots } from "./rhvac-ops.ts";
 import { commandFiles } from "./bodies.ts";
-import { captured, type CaptureKinds } from "@pe/host-internal/kept-captures";
 import type { CommandBody } from "@pe/host-internal/product";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 
+/** Pure Windows/POSIX basename helper (zero `node:path`). */
+const winBasename = (filePath: string): string => {
+  const trimmed = filePath.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] ?? filePath;
+};
+
 const { commands } = product;
+type CaptureStatus =
+  | { kind: "empty"; target: import("@pe/host-contracts/agent").DocumentKey }
+  | { kind: "reading"; target: import("@pe/host-contracts/agent").DocumentKey; previousId?: string }
+  | { kind: "ready"; target: import("@pe/host-contracts/agent").DocumentKey; captureId: string }
+  | {
+      kind: "failed";
+      target: import("@pe/host-contracts/agent").DocumentKey;
+      error: string;
+      previousId?: string;
+    };
+
+type CaptureKindsLike = {
+  of<T extends { readonly id: string }>(
+    kind: string,
+    schema: z.ZodType<T>,
+  ): {
+    status(target: import("@pe/host-contracts/agent").DocumentKey): CaptureStatus;
+    saved(id: string): Promise<T>;
+    savedText(id: string): Promise<{ path: string; text: string }>;
+    list(): Promise<T[]>;
+  };
+};
 export type Deps = Parameters<CommandBody>[1] &
   RhvacOverrides & {
     /** The kernel store; this product reads its one declared kind through `takeoffs`. */
-    captures: { readonly kept: CaptureKinds };
+    captures: { readonly kept: CaptureKindsLike };
     /** Where the host keeps its checkout and state: the RHVAC file lane runs its scripts from there. */
     roots: RhvacRoots;
   };
 
 export const takeoffs = (deps: Pick<Deps, "captures">) =>
-  captured(deps.captures, product, "takeoff");
+  deps.captures.kept.of("takeoff", product.captures.takeoff);
 
 /** Admission context is no native field. */
 const nativeRequestInput = (input: Record<string, unknown>): Record<string, unknown> =>
@@ -264,7 +291,7 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
           {
             kind: "file",
             probe: { path: artifact.path },
-            expected: createHash("sha256").update(artifact.text).digest("hex"),
+            expected: sha256Hex(artifact.text),
           },
           { kind: "file", probe: { path: input.path }, expected: input.fileVersion },
         ];
@@ -429,7 +456,7 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
                   uniqueId: room.guid,
                   link: {
                     identifier: -2147483648,
-                    fileIdentity: `${win32.basename(input.path)}#${"0".repeat(16)}`,
+                    fileIdentity: `${winBasename(input.path)}#${"0".repeat(16)}`,
                     syncedAt,
                     lastSyncedSqft: room.sqft,
                   },
