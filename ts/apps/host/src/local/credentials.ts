@@ -1,72 +1,78 @@
+import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { resolveKey, type KeyRole } from "@pe/host-contracts/node/shared-keys";
+import { resolveKey, type keyRoles } from "@pe/host-contracts/node/shared-keys";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
-import { CredentialError, Credentials } from "@pe/host-core";
+import { CredentialError, Credentials, type HostLane } from "@pe/host-core";
+import { readTier } from "@pe/host-internal/settings-files";
+import { analyticsConfig, type AnalyticsConfig } from "@pe/runtime/analytics";
 import { Effect, Layer } from "effect";
-import { apertureStatus } from "../aperture-gateway.ts";
-import { hostState } from "../host-ownership.ts";
-
-export interface CredentialSlotEntry {
-  readonly header: string;
-  readonly value: string;
-  readonly expired?: boolean;
-}
+import { hostOwnership, hostState } from "../host-ownership.ts";
 
 export interface DesktopCredentialsOptions {
   /** Machine state root for resolving firm `keys.json` (defaults to `hostState()`). */
   readonly stateRoot?: () => StateRoot;
   /** Environment map to read user API keys from (defaults to `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Optional explicit slot overrides (e.g. Aperture or test slots). Secrets never leave this adapter. */
-  readonly slots?: Readonly<Record<string, CredentialSlotEntry | undefined>>;
-  /** Optional custom Aperture gateway origin lookup (defaults to `apertureStatus()`). */
-  readonly resolveApertureOrigin?: () => Promise<string | null>;
+  /** Runtime lane for PostHog analytics config lookup (defaults to `hostOwnership.lane`). */
+  readonly lane?: HostLane;
+  /** Override PostHog analytics config reader (defaults to `analyticsConfig(lane)`). */
+  readonly readAnalyticsConfig?: () => AnalyticsConfig | null;
+  /** Override saved Aperture gateway origin reader (defaults to local `Settings/aperture.json` tiers, zero network I/O). */
+  readonly readApertureGateway?: () => string | null;
 }
 
-interface KeySlotSpec {
-  readonly role: KeyRole;
-  readonly envVar: string;
-  readonly header: string;
-  readonly prefix: string;
-}
+type SharedKeyRole = (typeof keyRoles)[number];
 
-const KEY_SLOTS: Readonly<Record<string, KeySlotSpec>> = {
-  "openai.api-key": {
-    role: "openai.api-key",
-    envVar: "OPENAI_API_KEY",
-    header: "authorization",
-    prefix: "Bearer ",
-  },
-  "anthropic.api-key": {
-    role: "anthropic.api-key",
-    envVar: "ANTHROPIC_API_KEY",
-    header: "x-api-key",
-    prefix: "",
-  },
+const SHARED_KEY_HEADERS: Readonly<
+  Record<
+    SharedKeyRole,
+    { readonly envVar: string; readonly header: string; readonly prefix: string }
+  >
+> = {
+  "openai.api-key": { envVar: "OPENAI_API_KEY", header: "authorization", prefix: "Bearer " },
+  "anthropic.api-key": { envVar: "ANTHROPIC_API_KEY", header: "x-api-key", prefix: "" },
   "llamaparse.api-key": {
-    role: "llamaparse.api-key",
     envVar: "LLAMA_CLOUD_API_KEY",
-    header: "authorization",
-    prefix: "Bearer ",
-  },
-  "posthog.api-key": {
-    role: "posthog.api-key",
-    envVar: "POSTHOG_API_KEY",
     header: "authorization",
     prefix: "Bearer ",
   },
 };
 
+function isSharedKeyRole(slot: string): slot is SharedKeyRole {
+  return Object.hasOwn(SHARED_KEY_HEADERS, slot);
+}
+
+/** Local config-only read of the saved Aperture gateway origin (never fires a live network probe). */
+function readSavedApertureGateway(): string | null {
+  const parseOrigin = (value: unknown): string | null => {
+    const parsed = apertureGatewaySchema.safeParse(value);
+    return parsed.success ? parsed.data.replace(/\/$/, "") : null;
+  };
+  const readTierValue = (tier: "user" | "firm"): unknown => {
+    const json = readTier(tier, "aperture", null).json;
+    return json && typeof json === "object" && "gateway" in json ? json.gateway : undefined;
+  };
+  const userValue = readTierValue("user");
+  if (userValue === false) return null;
+  if (userValue !== undefined && userValue !== null) return parseOrigin(userValue);
+  const firmValue = readTierValue("firm");
+  if (firmValue !== undefined && firmValue !== null && firmValue !== false) {
+    return parseOrigin(firmValue);
+  }
+  return null;
+}
+
 type SlotResolution =
   | { readonly state: "present"; readonly attach: (request: Request) => Request }
   | { readonly state: "absent" }
-  | { readonly state: "expired" }
   | { readonly state: "unavailable" };
 
 /**
- * Desktop `Credentials` Layer: resolves slots from explicit host overrides, Aperture gateway config,
- * user env vars, and firm `keys.json`. Attaches auth headers onto a cloned `Request` without ever
- * returning raw secrets to `@pe/host-core`.
+ * Desktop `Credentials` Layer wrapping the real credential owners:
+ * - `resolveKey` (`@pe/host-contracts/node/shared-keys`) for `openai.api-key`, `anthropic.api-key`, `llamaparse.api-key`
+ * - `analyticsConfig` (`@pe/runtime/analytics`) for `posthog.api-key`
+ * - local `Settings/aperture.json` tier config (`readTier`) for `aperture` / `aperture.gateway` (zero network probes)
+ * Attaches auth headers onto a cloned `Request` without ever returning raw secrets to `@pe/host-core`.
  */
 export function desktopCredentialsLayer(
   options: DesktopCredentialsOptions = {},
@@ -74,69 +80,69 @@ export function desktopCredentialsLayer(
   return Layer.sync(Credentials, () => {
     const readEnv = () => options.env ?? process.env;
     const readStateRoot = options.stateRoot ?? hostState;
-    const customSlots = options.slots;
-    const readApertureOrigin =
-      options.resolveApertureOrigin ??
-      (async () => {
-        const status = await apertureStatus();
-        return "refused" in status ? null : status.gateway;
-      });
+    const readAnalytics =
+      options.readAnalyticsConfig ?? (() => analyticsConfig(options.lane ?? hostOwnership.lane));
+    const readAperture = options.readApertureGateway ?? readSavedApertureGateway;
 
     const resolveSlot = (slot: string): Effect.Effect<SlotResolution> =>
-      Effect.gen(function* () {
-        const explicit = customSlots?.[slot];
-        if (explicit !== undefined) {
-          if (explicit.expired) return { state: "expired" as const };
+      Effect.sync((): SlotResolution => {
+        if (slot === "aperture" || slot === "aperture.gateway") {
+          try {
+            const origin = readAperture();
+            if (!origin) return { state: "absent" };
+            const gatewayOrigin = origin.replace(/\/$/, "");
+            return {
+              state: "present",
+              attach: (request: Request) => {
+                const incoming = new URL(request.url);
+                const rewritten = new URL(`${incoming.pathname}${incoming.search}`, gatewayOrigin);
+                return new Request(rewritten.toString(), request);
+              },
+            };
+          } catch {
+            return { state: "unavailable" };
+          }
+        }
+
+        if (slot === "posthog.api-key") {
+          try {
+            const cfg = readAnalytics();
+            if (!cfg) return { state: "absent" };
+            const secret = cfg.apiKey;
+            return {
+              state: "present",
+              attach: (request: Request) => {
+                const headers = new Headers(request.headers);
+                headers.set("authorization", `Bearer ${reveal(secret)}`);
+                return new Request(request, { headers });
+              },
+            };
+          } catch {
+            return { state: "unavailable" };
+          }
+        }
+
+        if (!isSharedKeyRole(slot)) return { state: "absent" };
+        const spec = SHARED_KEY_HEADERS[slot];
+        try {
+          const resolved = resolveKey(readEnv()[spec.envVar], slot, readStateRoot());
+          if ("refused" in resolved) {
+            return {
+              state: resolved.refused === "keys-unreadable" ? "unavailable" : "absent",
+            };
+          }
+          const secret = resolved.value;
           return {
-            state: "present" as const,
+            state: "present",
             attach: (request: Request) => {
               const headers = new Headers(request.headers);
-              headers.set(explicit.header, explicit.value);
+              headers.set(spec.header, `${spec.prefix}${reveal(secret)}`);
               return new Request(request, { headers });
             },
           };
+        } catch {
+          return { state: "unavailable" };
         }
-
-        if (slot === "aperture.gateway") {
-          const origin = yield* Effect.tryPromise({
-            try: () => readApertureOrigin(),
-            catch: () => "unavailable" as const,
-          }).pipe(Effect.result);
-          if (origin._tag === "Failure") return { state: "unavailable" as const };
-          if (!origin.success) return { state: "absent" as const };
-          const gatewayOrigin = origin.success.replace(/\/$/, "");
-          return {
-            state: "present" as const,
-            attach: (request: Request) => {
-              const incoming = new URL(request.url);
-              const rewritten = new URL(`${incoming.pathname}${incoming.search}`, gatewayOrigin);
-              return new Request(rewritten.toString(), request);
-            },
-          };
-        }
-
-        const spec = KEY_SLOTS[slot];
-        if (!spec) return { state: "absent" as const };
-
-        const resolved = yield* Effect.try({
-          try: () => resolveKey(readEnv()[spec.envVar], spec.role, readStateRoot()),
-          catch: () => "unavailable" as const,
-        }).pipe(Effect.result);
-        if (resolved._tag === "Failure") return { state: "unavailable" as const };
-        if ("refused" in resolved.success) {
-          return resolved.success.refused === "keys-unreadable"
-            ? { state: "unavailable" as const }
-            : { state: "absent" as const };
-        }
-        const secret = resolved.success.value;
-        return {
-          state: "present" as const,
-          attach: (request: Request) => {
-            const headers = new Headers(request.headers);
-            headers.set(spec.header, `${spec.prefix}${reveal(secret)}`);
-            return new Request(request, { headers });
-          },
-        };
       });
 
     const authorize = Effect.fn("DesktopCredentials.authorize")(function* (
@@ -152,9 +158,7 @@ export function desktopCredentialsLayer(
       slot: string,
     ): Effect.fn.Return<"present" | "absent" | "expired"> {
       const resolved = yield* resolveSlot(slot);
-      return resolved.state === "present" || resolved.state === "expired"
-        ? resolved.state
-        : "absent";
+      return resolved.state === "present" ? "present" : "absent";
     });
 
     return Credentials.of({ authorize, status });

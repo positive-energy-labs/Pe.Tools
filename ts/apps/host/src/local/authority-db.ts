@@ -1,15 +1,14 @@
 import { AuthorityDb, type AuthorityFence, type CoreDb, type Sync } from "@pe/host-core";
 import {
   createAsyncWalCheckpointer,
-  openPeDb,
+  sharedPeDb,
   type AsyncWalCheckpointer,
-  type OpenPeDbOptions,
   type PeDb,
 } from "@pe/host-internal/sqlite";
 import { type Duration, Effect, Layer } from "effect";
-import { runSyncDb } from "./sqlite-error.ts";
+import { runSyncDb, runSyncTx } from "./sqlite-error.ts";
 
-export interface DesktopAuthorityDbOptions extends OpenPeDbOptions {
+export interface DesktopAuthorityDbOptions {
   /** Periodic passive WAL checkpoint interval (off-thread worker). Omit or set `null` to disable background timer. */
   readonly walCheckpointInterval?: Duration.Input | null;
 }
@@ -24,23 +23,16 @@ export function makeDesktopAuthorityDb(
   const read = <A>(f: (db: CoreDb) => Sync<A>) => runSyncDb("authority", "read", () => f(peDb.db));
 
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
-    runSyncDb("authority", label, () => {
-      let result!: A;
-      peDb.db.transaction(
-        (txDb) => {
-          result = f(txDb);
-          if (result instanceof Promise) {
-            throw new TypeError(`authority.db tx "${label}" must finish synchronously`);
+    runSyncTx("authority", label, peDb.db, f).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          writeCount++;
+          if (checkpointer && writeCount % 250 === 0) {
+            void checkpointer.checkpoint().catch(() => {});
           }
-        },
-        { behavior: "immediate" },
-      );
-      writeCount++;
-      if (checkpointer && writeCount % 250 === 0) {
-        void checkpointer.checkpoint().catch(() => {});
-      }
-      return result;
-    });
+        }),
+      ),
+    );
 
   const fence = runSyncDb<AuthorityFence>("authority", "fence", () => {
     const admission = peDb.admission();
@@ -57,8 +49,9 @@ export function makeDesktopAuthorityDb(
 }
 
 /**
- * Scoped desktop `AuthorityDb` Layer over `pe.db`.
- * Preserves `synchronous=FULL`, external discard fence file, and off-thread passive WAL checkpointer.
+ * Scoped desktop `AuthorityDb` Layer over the process-singleton `sharedPeDb(path)` handle.
+ * Reusing `sharedPeDb` avoids minting a second incarnation (which would flip other incarnations'
+ * `dispatched` attempts to `open`). Closing remains owned by `closeSharedPeDb` / `closeAllSharedPeDbs`.
  */
 export function desktopAuthorityDbLayer(
   path: string,
@@ -67,10 +60,7 @@ export function desktopAuthorityDbLayer(
   return Layer.effect(
     AuthorityDb,
     Effect.gen(function* () {
-      const peDb = yield* Effect.acquireRelease(
-        Effect.sync(() => openPeDb(path, options)),
-        (db) => Effect.sync(() => db.close()),
-      );
+      const peDb = yield* Effect.sync(() => sharedPeDb(path));
       const checkpointer = yield* Effect.acquireRelease(
         Effect.sync(() => createAsyncWalCheckpointer(peDb.path)),
         (worker) => Effect.promise(() => worker.close()),

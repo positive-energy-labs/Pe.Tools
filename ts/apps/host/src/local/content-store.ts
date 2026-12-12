@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { readdir, readFile, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Home } from "@pe/host-contracts/homes";
+import { isStateTemporary, writeHome } from "@pe/host-contracts/node/kinds";
 import { resolveProjectHome } from "@pe/host-contracts/node/product-paths";
+import type { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ContentError,
   ContentStore,
@@ -17,6 +18,8 @@ import {
 } from "@pe/host-core";
 import { Effect, Layer, Option, PubSub, Stream } from "effect";
 import { contentHomes, contentRootsReady, observeContentRoots } from "../content-roots.ts";
+import { homeFileKind } from "../home-apply.ts";
+import { hostState } from "../host-ownership.ts";
 
 type ContentOp = "homes" | "locate" | "read" | "list" | "write" | "remove";
 
@@ -34,14 +37,14 @@ export interface DesktopContentStoreOptions {
   readonly locateProject?: (pointer: string) => Promise<ResolvedDesktopHome | null>;
   /** Subscribe to external root change notifications (defaults to `observeContentRoots`). */
   readonly subscribeChanges?: (listener: () => void) => () => void;
+  /** Override machine state tree for ADR 0037 rule-7 prior-byte resting (defaults to `hostState`). */
+  readonly stateRoot?: () => ReturnType<typeof stateTree>;
 }
 
 interface HomeRecord {
   readonly ref: HomeRef;
   readonly root: string;
 }
-
-const TEMP_FILE_PATTERN = /^\..+\.[0-9a-f-]{36}\.tmp$/i;
 
 const errnoOf = (error: unknown): string =>
   typeof error === "object" &&
@@ -116,7 +119,8 @@ async function readBytesOrNull(path: string): Promise<Uint8Array | null> {
 /**
  * Scoped desktop `ContentStore` Layer.
  * Mints opaque per-instance `homeId`s so raw OS paths never cross into `@pe/host-core`.
- * Every `write` stages a temp file, datasyncs, and atomically renames on both first-save and overwrite.
+ * Delegates writes to `@pe/host-contracts/node/kinds` `writeHome` (ADR 0037 rule-7 prior-byte
+ * blob resting, atomic `wx` first-save, and Windows transient-lock retries).
  */
 export function desktopContentStoreLayer(
   options: DesktopContentStoreOptions = {},
@@ -127,6 +131,7 @@ export function desktopContentStoreLayer(
       const idToRecord = new Map<string, HomeRecord>();
       const rootKeyToId = new Map<string, string>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
+      const readStateRoot = options.stateRoot ?? hostState;
 
       const registerHome = (home: ResolvedDesktopHome): HomeRecord => {
         const canonicalRoot = resolve(home.root);
@@ -268,7 +273,7 @@ export function desktopContentStoreLayer(
                 const full = join(dir, entry.name);
                 if (entry.isDirectory()) {
                   await walk(full, nextSegments);
-                } else if (entry.isFile() && !TEMP_FILE_PATTERN.test(entry.name)) {
+                } else if (entry.isFile() && !isStateTemporary(entry.name)) {
                   const bytes = await readBytesOrNull(full);
                   if (bytes === null) continue;
                   entries.push({
@@ -302,62 +307,43 @@ export function desktopContentStoreLayer(
         }
         const target = yield* resolveTargetPath("write", home, segments);
         const snapshot = new Uint8Array(bytes);
-        const nextSha256 = sha256Hex(snapshot);
 
         const result = yield* Effect.tryPromise({
           try: async () => {
-            const priorBytes = await readBytesOrNull(target);
-            const priorSha256: Sha256 | null = priorBytes === null ? null : sha256Hex(priorBytes);
-            if (expect !== "any" && expect.priorSha256 !== priorSha256) {
-              throw new ContentError({
-                op: "write",
-                code: "conflict",
-                actualSha256: priorSha256,
-              });
+            const file = homeFileKind.in(
+              readStateRoot().home({ root: home.root, tier: home.ref.tier }),
+              segments,
+            );
+            if (expect !== "any") {
+              const outcome = writeHome(file, snapshot, expect.priorSha256);
+              if (!outcome.ok) {
+                throw new ContentError({
+                  op: "write",
+                  code: "conflict",
+                  actualSha256: outcome.actualSha256,
+                });
+              }
+              return {
+                sha256: outcome.sha256 as Sha256,
+                sizeBytes: snapshot.byteLength,
+                priorSha256: outcome.priorSha256 as Sha256 | null,
+              };
             }
 
-            const parent = dirname(target);
-            await mkdir(parent, { recursive: true });
-            const tempPath = join(parent, `.${basename(target)}.${randomUUID()}.tmp`);
-            let renamed = false;
-            try {
-              const handle = await open(tempPath, "wx", 0o644);
-              try {
-                await handle.writeFile(snapshot);
-                await handle.datasync();
-              } finally {
-                await handle.close();
+            const initial = await readBytesOrNull(target);
+            let expected: string | null = initial === null ? null : sha256Hex(initial);
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const outcome = writeHome(file, snapshot, expected);
+              if (outcome.ok) {
+                return {
+                  sha256: outcome.sha256 as Sha256,
+                  sizeBytes: snapshot.byteLength,
+                  priorSha256: outcome.priorSha256 as Sha256 | null,
+                };
               }
-
-              // Re-check before atomic rename on first-save so a concurrent creator fails with conflict.
-              if (expect !== "any" && expect.priorSha256 === null) {
-                const raced = await lstat(target).then(
-                  () => true,
-                  (err) => (isMissing(err) ? false : Promise.reject(err)),
-                );
-                if (raced) {
-                  const actualBytes = await readBytesOrNull(target);
-                  throw new ContentError({
-                    op: "write",
-                    code: "conflict",
-                    actualSha256: actualBytes === null ? null : sha256Hex(actualBytes),
-                  });
-                }
-              }
-
-              await rename(tempPath, target);
-              renamed = true;
-            } finally {
-              if (!renamed) {
-                await unlink(tempPath).catch(() => {});
-              }
+              expected = outcome.actualSha256;
             }
-
-            return {
-              sha256: nextSha256,
-              sizeBytes: snapshot.byteLength,
-              priorSha256,
-            };
+            throw new ContentError({ op: "write", code: "conflict", actualSha256: expected });
           },
           catch: (error) => toContentError("write", error),
         });
@@ -403,9 +389,15 @@ export function desktopContentStoreLayer(
         yield* PubSub.publish(changesPubSub, at);
       });
 
-      const changes = Stream.fromPubSub(changesPubSub);
-
-      return ContentStore.of({ homes, locate, read, list, write, remove, changes });
+      return ContentStore.of({
+        homes,
+        locate,
+        read,
+        list,
+        write,
+        remove,
+        changes: Stream.fromPubSub(changesPubSub),
+      });
     }),
   );
 }

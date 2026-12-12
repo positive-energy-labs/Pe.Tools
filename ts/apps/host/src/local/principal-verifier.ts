@@ -7,18 +7,15 @@ import {
 } from "@pe/host-core";
 import { Effect, Layer, PubSub, Stream } from "effect";
 import type { T3McpSession, T3RunLifecycleEvent } from "../control.ts";
-import type { T3PluginAuthResult } from "../request-identity.ts";
-
-/** Extended T3 MCP session shape that may carry `initiator` when T3 propagates it. */
-export interface DesktopT3McpSession extends T3McpSession {
-  readonly initiator?: PersonRole;
-}
+import { isDirectLoopback, type T3PluginAuthResult } from "../request-identity.ts";
 
 export interface DesktopPrincipalVerifierOptions {
+  /** Bound loopback port of this host; required for direct-loopback T3 bearer admission. */
+  readonly port?: number | (() => number);
   /** `T3PluginHost.authenticateRequest` when mounted as a T3 plugin. */
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   /** `T3PluginHost.resolveMcpSession` when mounted as a T3 plugin. */
-  readonly resolveMcpSession?: (bearer: string) => Promise<DesktopT3McpSession | undefined>;
+  readonly resolveMcpSession?: (bearer: string) => Promise<T3McpSession | undefined>;
   /** `T3PluginHost.onRunLifecycle` when mounted as a T3 plugin. */
   readonly onRunLifecycle?: (cb: (event: T3RunLifecycleEvent) => void) => void | (() => void);
   /** Optional lookup mapping a Web `Request` back to the raw Node `IncomingMessage`. */
@@ -29,6 +26,23 @@ const BEARER = /^Bearer\s+(\S+)$/i;
 
 function isPersonRole(value: unknown): value is PersonRole {
   return value === "owner" || value === "client" || value === "guest";
+}
+
+function headersFromRequest(
+  request: Request,
+  raw: IncomingMessage | undefined,
+): Record<string, string | undefined> {
+  const headers: Record<string, string | undefined> = {};
+  request.headers.forEach((value, key) => {
+    headers[key.toLowerCase()] = value;
+  });
+  if (raw) {
+    for (const [key, value] of Object.entries(raw.headers)) {
+      if (value === undefined) continue;
+      headers[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : value;
+    }
+  }
+  return headers;
 }
 
 function toIncomingMessageShim(request: Request): IncomingMessage {
@@ -83,14 +97,26 @@ export function desktopPrincipalVerifierLayer(
         request: Request,
         via: "local" | "tailnet" | "lan" | "remote",
       ): Effect.fn.Return<Verified> {
-        const authHeader = request.headers.get("authorization");
-        const bearer = authHeader?.match(BEARER)?.[1];
+        const raw = options.rawRequestOf?.(request);
+        const wireHeaders = headersFromRequest(request, raw);
+        const bearer = wireHeaders.authorization?.match(BEARER)?.[1];
         if (bearer && options.resolveMcpSession) {
-          // A T3 thread bearer is honored only on local loopback and never from a browser request.
+          const boundPort = typeof options.port === "function" ? options.port() : options.port;
+          const peerAddress = raw
+            ? raw.socket?.remoteAddress
+            : via === "local"
+              ? "127.0.0.1"
+              : undefined;
+          // A T3 thread bearer is honored only on direct loopback (no proxy/forwarding headers,
+          // exact `127.0.0.1:<port>` Host) and never from a browser request.
           if (
             via !== "local" ||
-            request.headers.has("origin") ||
-            request.headers.has("sec-fetch-site")
+            boundPort === undefined ||
+            !Number.isInteger(boundPort) ||
+            boundPort <= 0 ||
+            !isDirectLoopback(wireHeaders, peerAddress, boundPort) ||
+            wireHeaders.origin !== undefined ||
+            wireHeaders["sec-fetch-site"] !== undefined
           ) {
             return { kind: "rejected" };
           }
@@ -102,13 +128,16 @@ export function desktopPrincipalVerifierLayer(
             return { kind: "rejected" };
           }
           const resolved = session.success;
+          if (!isPersonRole(resolved.initiatingRole)) {
+            return { kind: "rejected" };
+          }
           return {
             kind: "agent",
             thread: resolved.thread,
             turn: resolved.turn,
             stopRequested: resolved.stopRequested,
             ancestors: resolved.ancestors.map((a) => ({ thread: a.thread, turn: a.turn })),
-            initiator: isPersonRole(resolved.initiator) ? resolved.initiator : "owner",
+            initiator: resolved.initiatingRole,
           };
         }
 
@@ -116,7 +145,7 @@ export function desktopPrincipalVerifierLayer(
           return { kind: "absent" };
         }
 
-        const incoming = options.rawRequestOf?.(request) ?? toIncomingMessageShim(request);
+        const incoming = raw ?? toIncomingMessageShim(request);
         const auth = yield* Effect.tryPromise({
           try: () => options.authenticateRequest!(incoming),
           catch: () => ({ kind: "rejected" }) as const,
@@ -131,9 +160,7 @@ export function desktopPrincipalVerifierLayer(
         };
       });
 
-      const runs = Stream.fromPubSub(runsPubSub);
-
-      return PrincipalVerifier.of({ verify, runs });
+      return PrincipalVerifier.of({ verify, runs: Stream.fromPubSub(runsPubSub) });
     }),
   );
 }
