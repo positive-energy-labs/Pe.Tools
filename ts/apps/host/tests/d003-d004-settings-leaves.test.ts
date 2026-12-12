@@ -481,6 +481,124 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
     }
   });
 
+  test("D-003 (P-087 / DA4): concurrent edit B written after consumption and before retirement survives settings.apply retirement", async () => {
+    const host = await bootLiveHost();
+    const cliToken = mintContext({ kind: "human", via: "cli" });
+    const origin = bindHostOrigin(async (req) => {
+      const parsed = new URL(req.url);
+      const headers = new Headers(req.headers);
+      headers.set(HOST_CONTEXT_HEADER, reveal(cliToken));
+      const body =
+        req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      return fetch(`${host.baseUrl}${parsed.pathname}${parsed.search}`, {
+        method: req.method,
+        headers,
+        body,
+      });
+    });
+    let unsubscribe = () => {};
+    try {
+      const fileWork = bindFile({ home: "firm", path: "Settings/ducts.json" });
+      const workUrl = `${host.baseUrl}/pe/route-state/settings?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
+      const applyUrl = `${host.baseUrl}/pe/route-state/settings/apply?file=${encodeURIComponent("firm/Settings/ducts.json")}`;
+
+      // 1. Adopt settings basis.
+      const work0 = (await (await fetch(workUrl)).json()) as { revision: number };
+      const adoptReceipt = await runSemanticAction(
+        "settings.adopt",
+        { sha256: null, work: { key: fileWork, revision: work0.revision } },
+        { kind: "host" },
+        undefined,
+        origin.baseUrl,
+        () => randomUUID(),
+        10_000,
+      );
+      expect(adoptReceipt.state).toBe("succeeded");
+
+      // 2. Stage edit A on fields[""].
+      const afterAdopt = (await (await fetch(workUrl)).json()) as { revision: number };
+      const editA = JSON.stringify({ designFriction: 0.09 }, null, 2);
+      const editB = JSON.stringify({ designFriction: 0.14 }, null, 2);
+      const stageARes = await fetch(applyUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(cliToken),
+        },
+        body: JSON.stringify({
+          expectedRevision: afterAdopt.revision,
+          press: "press-da4-a",
+          label: "Stage edit A",
+          patches: [{ path: ["fields", "", "edit"], value: { value: editA } }],
+        }),
+      });
+      expect(stageARes.status).toBe(200);
+      const stagedA = (await stageARes.json()) as { ok: boolean; revision: number };
+      expect(stagedA.ok).toBe(true);
+
+      // 3. Before post-run retirement runs, enqueue a real Work write of edit B on the exact same
+      //    cell as soon as `settings.apply` publishes the updated basis (strictly after `consumedAt`
+      //    and strictly before `viewUncaptured` in `command-registry.ts` retirement via RouteWorkspace's
+      //    FIFO `#serialized` queue).
+      const workspace = host.readRuntime.workspace!;
+      let editBWrite: Promise<unknown> | undefined;
+      unsubscribe = workspace.subscribeUncaptured((event) => {
+        if (
+          editBWrite ||
+          event.route !== "settings" ||
+          !event.ok ||
+          event.action !== "publish" ||
+          event.revision !== stagedA.revision + 1
+        ) {
+          return;
+        }
+        editBWrite = workspace.write(
+          fileWork,
+          "settings",
+          { kind: "human", via: "local" },
+          {
+            kind: "apply",
+            expectedRevision: event.revision,
+            press: "press-da4-b",
+            label: "Stage concurrent edit B",
+            patches: [{ path: ["fields", "", "edit"], value: { value: editB } }],
+          },
+        );
+      });
+
+      // 4. Run settings.apply consuming edit A at `stagedA.revision`.
+      const applyReceipt = await runSemanticAction(
+        "settings.apply",
+        { work: { key: fileWork, revision: stagedA.revision } },
+        { kind: "host" },
+        undefined,
+        origin.baseUrl,
+        () => randomUUID(),
+        10_000,
+      );
+      expect(applyReceipt.state).toBe("succeeded");
+      expect(editBWrite).toBeDefined();
+      const editBResult = (await editBWrite) as { ok?: boolean };
+      expect(editBResult.ok).toBe(true);
+
+      // 5. Assert edit A landed on disk AND edit B is STILL staged in Work (not erased by retirement).
+      const persisted = JSON.parse(
+        readFileSync(join(host.firmHome, "Settings", "ducts.json"), "utf8"),
+      ) as { designFriction: number };
+      expect(persisted.designFriction).toBe(0.09);
+
+      const afterApply = (await (await fetch(workUrl)).json()) as {
+        doc: { fields?: Record<string, { edit?: { value?: unknown } | null }> };
+      };
+      expect(afterApply.doc.fields?.[""]?.edit?.value).toBe(editB);
+    } finally {
+      unsubscribe();
+      origin.release();
+      retireContext(cliToken);
+      await host.close();
+    }
+  });
+
   test("D-004: all 8 canonical read leaves + home:* projectHome resolution succeed via live POST /pe/reads/value (zero 501/404)", async () => {
     const viewImageRead = nativeRead("revit.context.view-image");
     const extraReads = new Map<string, Read<any, any>>([
