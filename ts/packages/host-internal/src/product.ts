@@ -15,16 +15,44 @@ import type {
   ProductDeclaration,
 } from "@pe/host-contracts/agent/product";
 import type { AttemptHost } from "./action-execution.ts";
-import type { RevitBridge } from "./bridge.ts";
-import type { CommandExecutor } from "./command-executor.ts";
+import type { CommandCache, CommandExecutor, CommandFleet } from "./command-primitives.ts";
 import { declareHome, type HomeFiles, type HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import type { RunPods } from "./pod-runner.ts";
-import { declareRetained } from "./sqlite/retained.ts";
 import type { HostNativeRead } from "./native-read.ts";
 import type { RequestIdentity } from "./request-contracts.d.ts";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { body, leaf, type LeafDep, type Read, type ReadContext } from "./reads/door.ts";
+
+export {
+  actFor,
+  bindingStep,
+  command,
+  CommandRejected,
+  commandSha256Hex,
+  fleetRosterRow,
+  io,
+  nativeStep,
+  refused,
+  StepFailure,
+  type CommandAttemptOutcome,
+  type CommandBinding,
+  type CommandCache,
+  type CommandContext,
+  type CommandDispatched,
+  type CommandExecutor,
+  type CommandFleet,
+  type CommandFleetDocument,
+  type CommandFleetRoster,
+  type CommandFleetSessionRef,
+  type CommandRegistry,
+  type CommandSha256,
+  type CommandWorkReads,
+  type RecordedOutcome,
+  type Retirement,
+  type RetirementDeclaration,
+  type StepRecovery,
+} from "./command-primitives.ts";
 
 /** What a host always holds, so every product body takes it whole, on every path. */
 export type HostOffer = {
@@ -43,6 +71,8 @@ export type HostOffers = HostOffer & {
   nativeRead?: HostNativeRead["Service"];
   projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
   runPods?: RunPods;
+  /** `@pe/host-core`'s `HeavyReadCache` for invalidating/storing product heavy reads (P-025). */
+  cache?: CommandCache;
 };
 /** A declared host file as a read input: its name and schemas come from the declaration. */
 export const hostFile = <F extends ProductDeclaration["files"], K extends keyof F & string>(
@@ -103,13 +133,10 @@ export const homeLeaf = <P extends Pick<ProductDeclaration, "homes">, T>(
       Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
   };
 };
-type Dependencies = Pick<HostOffers, "nativeRead" | "projectLifetime">;
+type Dependencies = Pick<HostOffers, "nativeRead" | "projectLifetime" | "cache">;
 
-/** A command's host body. The command registry calls it once with the services it owns. */
-export type CommandBody<D = Dependencies> = (
-  bridge: RevitBridge["Service"],
-  deps: D,
-) => CommandExecutor;
+/** A command's host body. The command registry calls it once with the `@pe/host-core` Fleet and services it owns. */
+export type CommandBody<D = Dependencies> = (fleet: CommandFleet, deps: D) => CommandExecutor;
 /** What a local operation's body answers with: the host's own services, and any failure. */
 export type LocalRun = Effect.Effect<unknown, unknown, AttemptHost>;
 /**
@@ -208,7 +235,6 @@ export function implement<D>(
     /** The host registers these from its product list; importing a product registers nothing. */
     register() {
       for (const [key, reader] of homes) declareHome(key, reader);
-      declareRetained(product);
     },
     executors: (...args: Parameters<CommandBody<D>>) =>
       Object.fromEntries(

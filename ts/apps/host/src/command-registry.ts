@@ -1,57 +1,87 @@
-import { bridgeOpenModels, fileHomes } from "./file-homes.ts";
-import { settingsFileExecutors } from "./settings-file-work.ts";
-import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
-import { FEED_PATH } from "@pe/host-contracts/agent";
+import { NodeHttpClient, NodeServices } from "@effect/platform-node";
+import {
+  catalogWorkSpecs,
+  FEED_PATH,
+  type ActionAdmission,
+  type ActionReceipt,
+  type ActionStep,
+  type DocumentActTarget,
+  type WriteBoundaryBinding,
+} from "@pe/host-contracts/agent";
 import { usesOf } from "@pe/host-contracts/agent/handle";
-import { bodyOf } from "@pe/host-internal/reads/evaluator";
-import { hostOffer } from "./host-ownership.ts";
-import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { recordRead } from "./read-fences.ts";
-import { readsOnly } from "./control.ts";
-import type { CacheReadings } from "@pe/host-internal/sqlite";
-import type { ActionJournal } from "./action-journal.ts";
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import {
+  ActionJournal,
+  FeedDeps,
+  HeavyReadCache,
+  HomeRead,
+  Refused,
+  RequestIdentity,
+  RevitFleet,
+  RevitRead,
+  WorkRead,
+  WorkWrite,
+  type Command as CoreCommand,
+  type CommandRetirementPlan,
+  type HeldActionKind,
+  type Writer,
+} from "@pe/host-core";
+import type { ActionExecution, AttemptServices } from "@pe/host-internal/action-execution";
+import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog-command-context";
+import type { HomeFiles } from "@pe/host-internal/home-files";
+import type { CaptureKinds } from "@pe/host-internal/kept-captures";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
 import {
-  commandResources,
+  bindingStep,
+  CommandRejected,
+  refused,
+  StepFailure,
+  type CommandContext,
+  type CommandExecutor,
+  type CommandFleet,
+  type CommandRegistry,
+  type HostOffer,
+  type HostOffers,
+  type RecordedOutcome,
+} from "@pe/host-internal/product";
+import { bodyOf } from "@pe/host-internal/reads/evaluator";
+import { commands } from "@pe/product-catalog/actions";
+import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
+import { isAnyOperationKey } from "@pe/product-catalog/operations";
+import { Effect, Layer, Scope, Stream } from "effect";
+import type { HttpRouter } from "effect/http";
+import { randomUUID } from "node:crypto";
+import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
+import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
+import { bootstrapExecutor } from "./bootstrap.ts";
+import { catalogWorkExecutors } from "./catalog-work-actions.ts";
+import {
   commandReadOwnership,
+  commandResources,
+  type CommandResources,
   type NativeReadTerminals,
 } from "./command-reads.ts";
-import { workStartExecutor } from "./work-start.ts";
-import { findingsExecutors } from "./slots/findings.ts";
-import { isAnyOperationKey } from "@pe/product-catalog/operations";
-import { workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
-import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog-command-context";
-import type { CommandExecutor, CommandRegistry } from "@pe/host-internal/command-executor";
-import { refused } from "@pe/host-internal/command-executor";
-import type { GatewayLocal } from "./gateway-actions.ts";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import { readsOnly } from "./control.ts";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
-import { podsExecutors } from "./pods-actions.ts";
+import { commandLeafRefusal, fleetLifetime, NativeReadRecorder } from "./fleet-helpers.ts";
+import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
-import { lifetime } from "./document-lifetime.ts";
-import { productExecutors } from "./product-executors.generated.ts";
-import type { HostOffers } from "@pe/host-internal/product";
-import { catalogWorkExecutors } from "./catalog-work-actions.ts";
-import { sheetExecutors } from "./slots/sheet.ts";
-import { gatewayExecutor } from "./gateway-actions.ts";
-import { bootstrapExecutor } from "./bootstrap.ts";
+import { readNativeReceipt } from "./native-receipts.ts";
+import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
 import { pageLibrary } from "./pages-route.ts";
-import { productPagesRoots } from "./page-libraries.ts";
-import { readNativeReceipt } from "./native-receipts.ts";
-import { Effect } from "effect";
-import type { HttpRouter } from "effect/http";
-import { commandLeafRefusal } from "./bridge.ts";
-import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
-import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/host-contracts/agent";
-import { commands } from "@pe/product-catalog/actions";
+import { podsExecutors } from "./pods-actions.ts";
+import { productExecutors } from "./product-executors.generated.ts";
+import { recordRead } from "./read-fences.ts";
+import { settingsFileExecutors } from "./settings-file-work.ts";
+import { findingsExecutors } from "./slots/findings.ts";
+import { sheetExecutors } from "./slots/sheet.ts";
+import { workStartExecutor } from "./work-start.ts";
+import { workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
 
 type HostDoorKind = "Reading" | "Act" | "Command" | "File";
 
-// These doors admit durable commands or dispatch a caller's operation. The remaining
-// non-reading Pe routes are caller-authorized acts with request-owned lifetimes.
 const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>> = {
   "actions.admit": "Command",
   "blobs.put": "File",
@@ -86,7 +116,6 @@ function sealPeDoor(id: keyof typeof peRoutes, expected: HostDoorKind) {
   if (!linkedCatalog().entries.has(`route:${id}`)) throw Error(`Unsealed host route: ${id}`);
   const isRead = readEffect(route);
   const kind = peDoorKind(id);
-  // File mounts still require their existing linked policy. They have no v1 Reading/Act/Command admission.
   if (kind !== "File" && ((kind === "Reading") !== isRead || (expected === "Reading") !== isRead)) {
     const article = expected === "Act" ? "an" : "a";
     throw Error(`Host route '${id}' declares ${route.catalog.effect} for ${article} ${expected}`);
@@ -102,7 +131,6 @@ export function hostDoor(id: string, kind: HostDoorKind) {
   return sealPeDoor(id, kind);
 }
 
-// Host-only mounts have no generated Pe policy. File is an explicit exemption from v1.
 function localMounts() {
   return [
     { method: "GET", path: FEED_PATH, kind: "Reading" },
@@ -223,13 +251,10 @@ export function readRegistry(modules: readonly HostReadModule[]): HostReadRegist
     const incoming = Object.values(definitions),
       names = new Set<string>();
     for (const definition of incoming) {
-      // Two routes of one product share one host module, so the same definition arrives twice.
       const held = reads.get(definition.name);
       if ((held && held !== definition) || names.has(definition.name))
         throw Error(`Duplicate host read ${definition.name}`);
       names.add(definition.name);
-      // A composition joins here, not at its first read: every key its contract uses has a body
-      // (a route's, registered when its module loaded, or the native door's), or it does not register.
       for (const key of definition.contract ? usesOf(definition.contract) : [])
         try {
           bodyOf({ key });
@@ -260,52 +285,71 @@ export function readRegistry(modules: readonly HostReadModule[]): HostReadRegist
   for (const module of modules) register(module.reads, module.leaves);
   return { reads, leaves, register };
 }
+
 type CommandDependencies = FamilyActionDependencies &
   Pick<HostOffers, "projectLifetime" | "runPods"> &
   InstancesActionDependencies & {
     nativeRead?: HostNativeRead["Service"];
   };
-/** The offer as this host's own executors take it: the capture store whole. */
-export type Offer = ReturnType<typeof hostOffer<CacheReadings>>;
+
+/** The offer as this host's own executors take it: `HeavyReadCache`, kept captures, roots, and files. */
+export interface Offer extends HostOffer {
+  readonly cache: HeavyReadCache["Service"];
+}
+
+/** Build a desktop host `Offer` over `@pe/host-core`'s `HeavyReadCache` and `DesktopHostConfigValue`. */
+export function makeHostOffer(
+  cache: HeavyReadCache["Service"],
+  files: HomeFiles["Service"],
+  captures: { readonly kept: CaptureKinds },
+  config: Pick<DesktopHostConfigValue, "sourceRoot" | "rootPath">,
+): Offer {
+  return {
+    cache,
+    captures,
+    files,
+    roots: { sourceRoot: config.sourceRoot, rootPath: config.rootPath },
+  };
+}
+
 /** Composed once for this exact runtime. Invocation-local facts live only in bind/prepare. */
-function commandRegistry(
-  bridge: RevitBridge["Service"],
+export function commandRegistry(
+  fleet: CommandFleet,
   offer: Offer,
   deps: CommandDependencies,
   local: GatewayLocal,
   origin?: () => string,
 ): CommandRegistry {
   const implementations: Record<string, CommandExecutor> = {
-    "work.start": workStartExecutor(deps.workspace),
-    "machine.bootstrap": bootstrapExecutor(),
+    "work.start": workStartExecutor(deps.workspace, deps.config),
+    "machine.bootstrap": bootstrapExecutor() as CommandExecutor,
     "page.publish": pagePublicationExecutor(
-      // Every home's Pages, read at publish time: a Page is published where its folder is.
       productPagesRoots,
-      // Read at publish time: the bound port is known only after the claim, and may not be 5180.
       origin ??
         (() =>
           process.env[hostProcessIdentity.hostBaseUrlVariable] ||
           hostProcessIdentity.defaultHostBaseUrl),
       pageLibrary,
       deps.pictures!,
+      { capturer: deps.pagePreviewCapturer, config: deps.config },
     ),
   };
-  // Product-owned sheet writes answer through the generic sheet dispatcher.
-  const products = productExecutors(bridge, {
+  const products = productExecutors(fleet, {
     ...deps,
     ...offer,
+    cache: offer.cache,
     runPods: (effect, options) => runPods(deps, effect, options),
-    projectLifetime: async (target) => (await lifetime(bridge, target, "project")).process,
+    projectLifetime: async (target) => (await fleetLifetime(fleet, target, "project")).process,
   });
   for (const group of [
-    familyExecutors(offer.captures, bridge, deps),
-    podsExecutors(bridge, deps),
+    familyExecutors(offer.cache, fleet, deps),
+    podsExecutors(fleet, deps),
     instancesExecutors(deps),
     products.executors,
-    sheetExecutors(bridge, deps, products.sheets),
-    catalogWorkExecutors(bridge, deps),
-    findingsExecutors(deps.workspace, bridge),
-    settingsFileExecutors(bridge),
+    sheetExecutors(fleet, deps, products.sheets),
+    catalogWorkExecutors(fleet, deps),
+    findingsExecutors(deps.workspace, fleet, deps.config),
+    settingsFileExecutors(fleet, { homeRead: deps.homeRead, homes: deps.homes }),
   ]) {
     for (const [key, factory] of Object.entries(group)) {
       if (Object.hasOwn(implementations, key)) throw Error(`Command '${key}' has two executors`);
@@ -313,18 +357,11 @@ function commandRegistry(
     }
   }
   const recover: NonNullable<CommandExecutor["recover"]> = async (step) => {
-    // A host file or publication step has no native receipt to read; it keeps its recorded state.
     if (step.kind !== "native") return { step, evidence: { reason: "No native step" } };
     if (!step.process) throw Error("No exact native process was captured for this step");
     return readNativeReceipt(step, step.process);
   };
-  // `cancelled: false` says only that Revit holds no in-flight request by this id (done, or not yet
-  // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
-  const cancel = (requestId: string) =>
-    Effect.map(
-      bridge.invoke("op.cancel", { requestId }, null, undefined, { kind: "none" }, undefined),
-      ({ value }) => value,
-    );
+  const cancel = (requestId: string) => fleet.cancel(requestId);
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
     const definition = entry.definition;
     return {
@@ -355,8 +392,6 @@ function commandRegistry(
       cancel: entry.cancel ?? cancel,
     };
   };
-  // A preview entry with no executor of its own is the write's executor bound in its preview phase:
-  // it runs the same bind/prepare and returns the sealed request without calling the write leaf.
   const ownExecutors = new Set(Object.keys(implementations));
   for (const [key, definition] of Object.entries(commands)) {
     const boundary = (definition as { writeBoundary?: WriteBoundaryBinding }).writeBoundary;
@@ -365,9 +400,6 @@ function commandRegistry(
     if (!write) throw Error(`Preview ${key} has no write executor ${boundary.key}`);
     implementations[key] = { ...write, definition };
   }
-  // The wrap is keyed on the catalog axis, never on a definition's shape: a ModelWrite whose
-  // definition carries no typed apply-phase `writeBoundary` is refused at boot instead of running unsealed.
-  // Plans (Read or rolled-back TransactRead) carry the preview phase and are wrapped too; every other command is untouched.
   for (const [key, entry] of Object.entries(implementations)) {
     if (!Object.hasOwn(commands, key) && !isPeRouteId(key) && !isAnyOperationKey(key))
       throw Error(`Undeclared host command '${key}'`);
@@ -383,19 +415,17 @@ function commandRegistry(
       throw Error(
         `ModelWrite ${key} has no typed apply writeBoundary; build it with workWriteCommands`,
       );
-    // A Work command with no seal (a SessionWrite capture) only derives its input from Work.
     const intent = "workIntent" in (typeof entry.definition === "function" ? {} : entry.definition);
     if (modelWrite !== (boundary?.phase === "apply"))
       throw Error(`${key}: the seal follows the axis; only ModelWrite has a write boundary`);
     const wrapped =
       !boundary && intent
-        ? workIntentBoundary(entry, bridge, deps)
+        ? workIntentBoundary(entry, fleet, deps)
         : boundary
           ? workWriteBoundary(
               entry,
-              bridge,
+              fleet,
               deps,
-              // A route-free catalog owner has no tool; its Work spec is the catalog entry's.
               catalogWorkSpecs[boundary.route as keyof typeof catalogWorkSpecs],
               ownExecutors.has(key) && boundary.phase === "preview" && !entry.sealOnly,
             )
@@ -410,10 +440,12 @@ function commandRegistry(
     const declared = Object.hasOwn(implementations, key) ? implementations[key] : undefined;
     if (declared) return declared;
     if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
-    const executor = gatewayExecutor(key, bridge, local, deps.pictures!);
+    const executor = gatewayExecutor(key, fleet, local, deps.pictures!, {
+      config: deps.config,
+      homeRead: deps.homeRead,
+    });
     if (!linkedCatalog().entries.get(key)?.internal)
       return (implementations[key] = complete(executor, key));
-    // A private leaf borrows only the catalog owner that actually submitted this admission.
     const provenance = catalogCommandContext.getStore();
     const refusal = commandLeafRefusal(key, provenance);
     return complete(
@@ -430,40 +462,330 @@ function commandRegistry(
   };
 }
 
-/** The HTTP host and embedded runtimes acquire the same registry and resource authority. */
+function toRefused(error: unknown): Refused {
+  if (error instanceof Refused) return error;
+  if (error instanceof CommandRejected) {
+    const problem =
+      error.refusal.kind === "domain"
+        ? error.refusal.code
+        : error.refusal.kind === "held"
+          ? "action.held"
+          : `action.${error.refusal.kind}`;
+    return new Refused({ problem, status: error.status, message: error.message });
+  }
+  if (error instanceof StepFailure) {
+    return new Refused({
+      problem: `step.${error.outcome}`,
+      status: error.status,
+      message: error.message,
+    });
+  }
+  return new Refused({
+    problem: "command.failed",
+    status: 500,
+    message: error instanceof Error ? error.message : String(error),
+  });
+}
+
+interface BoundExecutorPlan {
+  readonly context: CommandContext;
+  readonly prepared: unknown;
+  readonly by: Writer;
+  readonly workConsumedAt: number | null;
+}
+
+const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici);
+
+/**
+ * Adapt any registered `CommandExecutor` onto `@pe/host-core`'s typed `Command<ActionAdmission, P>`
+ * so `ActionJournal.execute(...)` owns claims, single-use receipts, held acts, step settlement, and
+ * conditional Work retirement.
+ */
+export function toCoreCommand(
+  executor: CommandExecutor,
+  key: string,
+  options: {
+    readonly journal: ActionJournal["Service"];
+    readonly workWrite?: WorkWrite["Service"];
+    readonly workspace?: FamilyActionDependencies["workspace"];
+  },
+): CoreCommand<ActionAdmission, BoundExecutorPlan> {
+  return {
+    key,
+    bind: (admission, { by }) =>
+      Effect.gen(function* () {
+        const receipts = yield* options.journal
+          .read({})
+          .pipe(Effect.provideService(RequestIdentity, by));
+        const consumed: CommandContext["consumed"] = [];
+        let workConsumedAt: number | null = null;
+        const workspace = options.workspace;
+        const workPort: CommandContext["work"] = {
+          read: (workKey, route) => {
+            if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
+            return workspace.read(workKey, route);
+          },
+          view: (workKey, route) => {
+            if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
+            return workspace.view(workKey, route);
+          },
+          publish: (workKey, route, patches, expectedRevision) => {
+            if (!workspace) return Promise.reject(refused("Work storage is unavailable"));
+            return workspace.publish(workKey, route, patches, expectedRevision);
+          },
+        };
+        const context: CommandContext = {
+          admission,
+          caller: by.caller,
+          act(): DocumentActTarget {
+            const target = admission.target;
+            if (target.kind !== "document" || !("fence" in target)) {
+              throw refused("Select an exact document lifetime", "missing");
+            }
+            return { key: target.key, fence: target.fence };
+          },
+          basis: null,
+          work: workPort,
+          consumed,
+          selectWork: async (spec, handle, select) => {
+            const viewed = await workPort.view(handle.key, spec.route);
+            if (!viewed) throw refused(`Work for ${spec.route} does not exist`, "work.unavailable");
+            if (viewed.revision !== handle.revision) {
+              throw new CommandRejected(
+                { kind: "stale_revision", handle, live: viewed.revision },
+                409,
+              );
+            }
+            workConsumedAt = viewed.revision;
+            const parsed = spec.schema.parse(viewed.doc);
+            const selected = select ? select(parsed, []) : {};
+            consumed.push({
+              kind: "work",
+              probe: {
+                handle,
+                paths: [...(selected.cells ?? [])],
+                ...(selected.edits ? { edits: [...selected.edits] } : {}),
+              },
+              expected: parsed,
+            } as unknown as CommandContext["consumed"][number]);
+            return parsed;
+          },
+          read: {
+            receipts: (id?: string) => (id ? receipts.filter((r) => r.id === id) : [...receipts]),
+          },
+          clock: { now: () => new Date().toISOString() },
+          ids: { mint: () => randomUUID() },
+        };
+
+        const boundExit = yield* Effect.result(
+          Effect.tryPromise({
+            try: () => executor.bind(context),
+            catch: (error) => error,
+          }),
+        );
+        if (boundExit._tag === "Failure") {
+          const err = boundExit.failure;
+          if (err instanceof CommandRejected && err.refusal.kind === "held") {
+            const held: { readonly kind: HeldActionKind; readonly message: string } = {
+              kind: err.refusal.act === "synchronize" ? "synchronize" : "discard",
+              message: err.refusal.message,
+            };
+            return {
+              prepared: { context, prepared: undefined, by, workConsumedAt },
+              claims: [],
+              consumes: [],
+              footprint: [],
+              target: admission.target,
+              held,
+              retire: null,
+            };
+          }
+          return yield* toRefused(err);
+        }
+        const bound = boundExit.success;
+
+        if (bound.preflight) {
+          yield* bindingStep(() => bound.preflight?.()).pipe(Effect.mapError(toRefused));
+        }
+        const rawPrepared = bound.prepare
+          ? yield* bindingStep(() => bound.prepare?.()).pipe(Effect.mapError(toRefused))
+          : undefined;
+        const prepared = yield* Effect.try({
+          try: () => executor.prepared.parse(rawPrepared),
+          catch: toRefused,
+        });
+
+        return {
+          prepared: { context, prepared, by, workConsumedAt },
+          claims: bound.claims ?? [],
+          consumes: [...consumed, ...(bound.consumes ?? [])],
+          footprint: bound.effects,
+          target: admission.target,
+          held: null,
+          retire: null,
+        };
+      }),
+
+    run: (boundPlan) =>
+      Effect.gen(function* () {
+        const outcomes: RecordedOutcome[] = [];
+        const steps: ActionStep[] = [];
+        const execution: ActionExecution = {
+          prepared: boundPlan.prepared,
+          recorded: (kind, stepKey) => steps.find((s) => s.kind === kind && s.key === stepKey),
+          effect: () => Effect.void,
+          publishWork: (workKey, route, patches) =>
+            Effect.gen(function* () {
+              if (options.workWrite) {
+                const live = options.workspace
+                  ? yield* Effect.promise(() => options.workspace!.view(workKey, route))
+                  : null;
+                const updated = yield* options.workWrite
+                  .put(workKey, { patches, expectedRevision: live?.revision ?? 0 }, boundPlan.by)
+                  .pipe(Effect.mapError(toRefused));
+                return {
+                  ok: true as const,
+                  revision: updated.revision,
+                  doc: updated.doc,
+                  envelope: { revision: updated.revision, doc: updated.doc },
+                } as unknown as Extract<
+                  import("@pe/host-contracts/agent").RouteStateWriteResult,
+                  { ok: true }
+                >;
+              }
+              if (!options.workspace)
+                return yield* Effect.fail(refused("Work storage is unavailable"));
+              const live = yield* Effect.promise(() => options.workspace!.view(workKey, route));
+              const res = yield* Effect.promise(() =>
+                options.workspace!.publish(workKey, route, [...patches], live?.revision ?? 0),
+              );
+              if (!res.ok) return yield* Effect.fail(refused("Work publish refused"));
+              return res;
+            }),
+          step: (kind, stepKey, input, execute, stepOptions) =>
+            Effect.gen(function* () {
+              const requestId = randomUUID();
+              const value = yield* execute(requestId);
+              if (stepOptions?.check) stepOptions.check(value);
+              const recordedStep = {
+                id: requestId,
+                key: stepKey,
+                kind,
+                input,
+                state: "succeeded",
+                result: value,
+              } as ActionStep;
+              steps.push(recordedStep);
+              if (kind === "native" || kind === "file") {
+                outcomes.push({ kind, key: stepKey, input, result: value });
+              }
+              return value;
+            }),
+        };
+
+        const result = yield* executor
+          .run(boundPlan.context, execution)
+          .pipe(
+            Effect.provide(attemptHostLayer as unknown as Layer.Layer<AttemptServices>),
+            Effect.mapError(toRefused),
+          );
+
+        let confirmedRetirement: CommandRetirementPlan | null = null;
+        if (executor.retire && boundPlan.workConsumedAt !== null) {
+          const declared = executor.retire(
+            boundPlan.prepared,
+            outcomes,
+            boundPlan.context.admission.input,
+          );
+          const first = declared.find((entry) => entry.paths.length > 0);
+          if (first) {
+            confirmedRetirement = {
+              key: first.work,
+              consumedAt: boundPlan.workConsumedAt,
+              paths: first.paths,
+            };
+          }
+        }
+        return { result, confirmedRetirement };
+      }),
+  };
+}
+
+export interface CommandRuntime {
+  readonly resolve: CommandRegistry;
+  readonly resources: CommandResources;
+  readonly readOwnership: ReturnType<typeof commandReadOwnership>["readOwnership"];
+  readonly execute: (
+    admission: ActionAdmission,
+    by: Writer,
+    options?: { readonly wait?: boolean },
+  ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
+  readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
+  readonly subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope>;
+}
+
+/** The HTTP host and embedded runtimes acquire the same command registry over `@pe/host-core`. */
 export function bindCommandRuntime(
-  owner: ActionJournal,
-  bridge: RevitBridge["Service"],
+  journal: ActionJournal["Service"],
+  fleet: RevitFleet["Service"],
   offer: Offer,
   deps: CommandDependencies & { nativeReads?: NativeReadTerminals },
   local: GatewayLocal,
   origin?: () => string,
-): void {
+): CommandRuntime {
   const owned = commandReadOwnership(deps.nativeRead, deps.nativeReads);
-  owner.bindCommands({
-    ...commandResources(bridge, deps, async (id) => (await owner.list(undefined, id))[0]),
-    readOwnership: owned.readOwnership,
-    // A `project:<id>` file admits through the model the bridge has open with that project home.
-    admitFile: fileHomes(() => bridgeOpenModels(bridge), deps.podsRoot).admit,
-    resolve: commandRegistry(
-      bridge,
-      offer,
-      { ...deps, nativeRead: owned.nativeRead },
-      local,
-      origin,
-    ),
+  const resources = commandResources(fleet, deps, async (id) => {
+    const systemIdentity = {
+      requestId: randomUUID(),
+      caller: { kind: "human" as const, via: "local" as const },
+      readOnly: true,
+    };
+    const rows = await Effect.runPromise(
+      journal.read({ id }).pipe(Effect.provideService(RequestIdentity, systemIdentity)),
+    );
+    return rows[0];
   });
-  // K1b: recover has no door, so the journal calls it itself: once at boot, then on each connect.
-  const reconcile = (session?: string) => {
-    void owner.reconcile(session).catch((error) => {
-      console.warn(
-        "Action journal reconciliation deferred:",
-        error instanceof Error ? error.message : String(error),
+  const resolve = commandRegistry(
+    fleet,
+    offer,
+    { ...deps, nativeRead: owned.nativeRead },
+    local,
+    origin,
+  );
+  const reconcile = (sessionId?: string) =>
+    journal
+      .reconcile(sessionId)
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(`Action journal reconciliation deferred: ${String(cause)}`),
+        ),
       );
+  const execute: CommandRuntime["execute"] = (admission, by, options) => {
+    const executor = resolve(admission.key);
+    const coreCommand = toCoreCommand(executor, admission.key, {
+      journal,
+      workWrite: deps.workWrite,
+      workspace: deps.workspace,
+    });
+    return journal.execute(coreCommand, admission, by, {
+      id: admission.id,
+      wait: options?.wait,
     });
   };
-  reconcile();
-  bridge.subscribe((event) => {
-    if (event.kind === "connected") reconcile(event.sessionId);
+  const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
+    yield* Effect.forkScoped(reconcile());
+    yield* Effect.forkScoped(
+      Stream.runForEach(fleet.events, (event) =>
+        event.type === "roster" ? reconcile() : Effect.void,
+      ).pipe(Effect.ignore),
+    );
   });
+  return {
+    resolve,
+    resources,
+    readOwnership: owned.readOwnership,
+    execute,
+    reconcile,
+    subscribeFleetReconcile,
+  };
 }

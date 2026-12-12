@@ -1,4 +1,3 @@
-import { hostState } from "../host-ownership.ts";
 import { Effect } from "effect";
 import { subjectName } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
@@ -30,11 +29,12 @@ import {
   refused,
   StepFailure,
   type CommandContext,
+  type CommandFleet,
   type CommandWorkReads,
-} from "@pe/host-internal/command-executor";
+} from "@pe/host-internal/product";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { currentDocument } from "../document-lifetime.ts";
+import type { DesktopHostConfigValue } from "../desktop-config.ts";
+import { fleetCurrentDocument } from "../fleet-helpers.ts";
 import { workActorOf } from "../control.ts";
 
 /*
@@ -114,11 +114,11 @@ async function write(
  */
 async function bound<I extends { work?: z.output<typeof workHandleSchema> }>(
   reads: Pick<CommandWorkReads, "view">,
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
   { target, input }: { target: ActionAdmission["target"]; input: I },
 ) {
   if (target.kind !== "document") throw refused("Findings are written on one open document");
-  await currentDocument(bridge, "fence" in target ? target : target.key, "project");
+  await fleetCurrentDocument(fleet, "fence" in target ? target : target.key, "project");
   const key = bindWork(FINDINGS_OWNER, target.key);
   const revision =
     input.work?.key.route === FINDINGS_OWNER
@@ -130,7 +130,8 @@ async function bound<I extends { work?: z.output<typeof workHandleSchema> }>(
 // What `bound` prepares always carries the findings handle, so each prepared schema requires it.
 export const findingsExecutors = (
   workspace: RouteWorkspace | undefined,
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
+  config?: Pick<DesktopHostConfigValue, "stateTree">,
 ) => {
   /** A write door's binding: a caller that is neither author is refused before admission. */
   const binding = async <I extends { work?: z.output<typeof workHandleSchema> }>(
@@ -139,9 +140,9 @@ export const findingsExecutors = (
   ) => {
     if (!workspace) throw refused("Work storage is unavailable");
     author(ctx.caller);
-    const input = await bound(ctx.work, bridge, admission);
+    const input = await bound(ctx.work, fleet, admission);
     return {
-      effects: [{ kind: "directory" as const, path: hostState().work }],
+      effects: config ? [{ kind: "directory" as const, path: config.stateTree().work }] : [],
       prepare: async () => input,
     };
   };
@@ -162,7 +163,7 @@ export const findingsExecutors = (
     [list]: command(commands[list], commands[list].input.required({ work: true }), {
       async bind({ admission, work }) {
         if (!workspace) throw refused("Work storage is unavailable");
-        const input = await bound(work, bridge, admission);
+        const input = await bound(work, fleet, admission);
         return { effects: [], prepare: async () => input };
       },
       run: (ctx, execution) =>

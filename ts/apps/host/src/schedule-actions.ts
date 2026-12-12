@@ -1,6 +1,3 @@
-import type { CacheReadings } from "@pe/host-internal/sqlite";
-import { runSdkBoundary } from "./sdk-session.ts";
-import { currentDocument, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
 import {
   scheduleReadingSchema,
@@ -12,13 +9,12 @@ import {
   type DocumentActTarget,
   type ScheduleReadKey,
 } from "@pe/host-contracts/agent";
-import {
-  type RevitDetailSchedules,
-  type RevitCatalogSchedules,
-} from "@pe/host-contracts/generated";
-import { readBridge } from "./bridge.ts";
-import { type RevitBridge } from "@pe/host-internal/bridge";
-import { refused } from "@pe/host-internal/command-executor";
+import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
+import type { HeavyReadCache } from "@pe/host-core";
+import { refused, type CommandFleet } from "@pe/host-internal/product";
+import { Effect } from "effect";
+import { fleetCurrentDocument, fleetLifetime, readFleet } from "./fleet-helpers.ts";
+import { makeScheduleHeavyStore } from "./heavy-read-stores.ts";
 
 const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
   `schedule:${createHash("sha256")
@@ -27,30 +23,31 @@ const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
 
 export async function readSchedule(
   raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
-  captures: CacheReadings,
-  bridge: RevitBridge["Service"],
+  cache: HeavyReadCache["Service"],
+  fleet: CommandFleet,
 ) {
   if (!Object.hasOwn(scheduleReads, raw.key)) throw refused("Unknown schedule read");
   const key = raw.key as ScheduleReadKey;
+  const store = makeScheduleHeavyStore(cache);
   if (key === "schedule.grid.saved")
-    return captures.schedule(scheduleReads[key].input.parse(raw.input).id);
+    return store.schedule(scheduleReads[key].input.parse(raw.input).id);
   if (key === "schedule.grid.history")
-    return captures.scheduleHistory(scheduleReads[key].input.parse(raw.input).workspaceId);
+    return store.scheduleHistory(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (key === "schedule.grid.work")
-    return captures.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
+    return store.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
   const target = raw.target;
   const document = target.key;
-  const { process } = await lifetime(bridge, target, "project");
+  const { process } = await fleetLifetime(fleet, target, "project");
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
-    const catalog = await runSdkBoundary(
-      readBridge<RevitCatalogSchedules.Res.Response>(bridge, target, "revit.catalog.schedules", {
+    const catalog = await Effect.runPromise(
+      readFleet<RevitCatalogSchedules.Res.Response>(fleet, target, "revit.catalog.schedules", {
         projection: { view: "Summary" },
         budget: { maxEntries: 500 },
       }),
     );
-    await currentDocument(bridge, target, "project", process);
+    await fleetCurrentDocument(fleet, target, "project", process);
     return scheduleCatalogSchema.parse({
       schedules: catalog.entries
         .filter((e) => !e.isTemplate)
@@ -80,8 +77,8 @@ export async function readSchedule(
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
-  const response = await runSdkBoundary(
-    readBridge<RevitDetailSchedules.Res.Response>(bridge, target, "revit.detail.schedules", {
+  const response = await Effect.runPromise(
+    readFleet<RevitDetailSchedules.Res.Response>(fleet, target, "revit.detail.schedules", {
       query,
     }),
   );
@@ -98,7 +95,7 @@ export async function readSchedule(
   });
   if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
   const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  await currentDocument(bridge, target, "project", process);
+  await fleetCurrentDocument(fleet, target, "project", process);
   const value = {
     target,
     process,
@@ -107,8 +104,9 @@ export async function readSchedule(
     snapshot,
     capturedAt,
   };
-  return scheduleReadingSchema.parse({
+  const reading = scheduleReadingSchema.parse({
     ...value,
     id: createHash("sha256").update(canonicalRouteInput(value)).digest("hex"),
   });
+  return store.saveSchedule(reading);
 }

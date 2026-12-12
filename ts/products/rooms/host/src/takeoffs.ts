@@ -25,17 +25,17 @@ import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import type { ActionExecution, Step } from "@pe/host-internal/action-execution";
 import { sameOpenFence } from "@pe/host-contracts/agent/target";
-import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
+  actFor,
   command,
   nativeStep,
-  actFor,
   refused,
+  type CommandBody,
   type CommandContext,
-} from "@pe/host-internal/command-executor";
+  type CommandFleet,
+} from "@pe/host-internal/product";
 import type { RhvacOverrides, RhvacRoots } from "./rhvac-ops.ts";
 import { commandFiles } from "./bodies.ts";
-import type { CommandBody } from "@pe/host-internal/product";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 
 /** Pure Windows/POSIX basename helper (zero `node:path`). */
@@ -118,12 +118,7 @@ async function bindModel(ctx: CommandContext, deps: Deps) {
 }
 
 const nativeFor =
-  (
-    ctx: CommandContext,
-    execution: ActionExecution,
-    bridge: RevitBridge["Service"],
-    process: NativeProcess,
-  ) =>
+  (ctx: CommandContext, execution: ActionExecution, bridge: CommandFleet, process: NativeProcess) =>
   <A = unknown>(key: string, input: unknown) =>
     execution.step(
       "native",
@@ -138,12 +133,12 @@ type Native = ReturnType<typeof nativeFor>;
 export const runModel = (
   ctx: CommandContext,
   execution: ActionExecution & { readonly prepared: { process: NativeProcess } },
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   perform: (native: Native) => Step<unknown>,
 ) => perform(nativeFor(ctx, execution, bridge, execution.prepared.process));
 
 /** What the plan saw of the records an apply may replace; the apply sends exactly that. */
-export const replacementEvidence = (bridge: RevitBridge["Service"], deps: Deps) => {
+export const replacementEvidence = (bridge: CommandFleet, deps: Deps) => {
   const replacementFor = async (ctx: CommandContext, registry = false) => {
     // The platform sheet pair plans under its own key, not a `.preview` twin.
     if (!ctx.admission.key.endsWith(".preview") && ctx.admission.key !== "sheet.plan") {
@@ -196,7 +191,7 @@ export const replacementEvidence = (bridge: RevitBridge["Service"], deps: Deps) 
   return { replacementFor, bind };
 };
 
-export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
+export function takeoffExecutors(bridge: CommandFleet, deps: Deps) {
   const { replacementFor, bind } = replacementEvidence(bridge, deps);
   const input = (ctx: CommandContext) => nativeRequestInput(ctx.admission.input);
   const value = (native: Native, key: string, input: unknown) =>

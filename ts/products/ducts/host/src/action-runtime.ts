@@ -10,24 +10,25 @@ import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { subjectOf, workHandleSchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
-import type { CommandBody } from "@pe/host-internal/product";
+import { HEAVY_READ_KINDS } from "@pe/host-core/cache";
+import {
+  actFor,
+  command,
+  fleetRosterRow,
+  io,
+  nativeStep,
+  refused,
+  type CommandBody,
+  type CommandCache,
+  type CommandContext,
+  type CommandFleet,
+} from "@pe/host-internal/product";
 import { Effect } from "effect";
 import { admittedCommandReadIdentity } from "@pe/host-internal/command-read-identity";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { z } from "zod";
-import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
-import {
-  command,
-  io,
-  nativeStep,
-  actFor,
-  refused,
-  type CommandContext,
-} from "@pe/host-internal/command-executor";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import { retainedReadings } from "@pe/host-internal/sqlite";
 import type { RunPods } from "@pe/host-internal/pod-runner";
 import type { DocumentActTarget, DocumentKey, NativeProcess } from "@pe/host-contracts/agent";
 import type { HomeFiles } from "@pe/host-internal/home-files";
@@ -46,6 +47,8 @@ export type DuctActionDependencies = {
   files: HomeFiles["Service"];
   nativeRead?: HostNativeRead["Service"];
   projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
+  projectPointer?: (target: DocumentKey) => Promise<string | null | undefined>;
+  cache?: CommandCache;
 };
 type ReadSnapshot = (selector: Record<string, unknown>) => Promise<DuctSnapshot>;
 type Intent = {
@@ -70,7 +73,7 @@ export interface DuctActionPreparation {
   pointer: string | null | undefined;
   deps: DuctActionDependencies;
   runPods: RunPods;
-  bridge: RevitBridge["Service"];
+  bridge: CommandFleet;
   appliedAt: string | undefined;
 }
 const ductCommands = {
@@ -173,7 +176,7 @@ export function ductActionBody(
 /** Work is the only authored input. Plan, rehearsal and apply share the same derivation and journal. */
 function ductActionExecutor(
   action: DuctAction,
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   deps: DuctActionDependencies,
   owner: typeof fansTool | typeof ductSystems.tool,
   kind: Kind,
@@ -264,7 +267,6 @@ function ductActionExecutor(
       ],
       effects: phase === "apply" ? [{ kind: "document" as const, key: target }] : [],
       prepare: Effect.fn("Ducts.prepare")(function* () {
-        const recorder = yield* NativeReadRecorder;
         const ductsScope = doc.writeIntent.edit?.value;
         const fanScope = fans.writeIntent.edit?.value;
         // The Work schema decoded each group SubjectRef; the engine speaks the group's own key.
@@ -275,7 +277,7 @@ function ductActionExecutor(
         };
         // 2b's refusal-aware layer over the owner-keyed firm file (the Pod firm door reads the same file).
         // The plan prices under the same tiers the sheet labels: the target model's project home, then the firm file.
-        const pointer = rosterRow(yield* bridge.list, target)?.document.projectHome;
+        const pointer = deps.projectPointer ? yield* io(() => deps.projectPointer!(target)) : null;
         const settings = readSettingTiers("ducts", pointer);
         const firm = firmLayer(
           resolveFirm(yield* deps.files.firm("ducts"), ductsFirmSchema, {}),
@@ -302,7 +304,6 @@ function ductActionExecutor(
                   .pipe(Effect.provideService(RequestIdentity, identity)),
               ),
               Effect.map((answer) => nativeResponseSchema(key).parse(answer.value)),
-              Effect.provideService(NativeReadRecorder, recorder ?? null),
             ),
           );
         const { flow } = yield* io(() =>
@@ -429,7 +430,7 @@ function ductActionExecutor(
   });
 }
 
-export const ductsRefresh: CommandBody = (bridge) =>
+export const ductsRefresh: CommandBody = (fleet, deps) =>
   command(ductSystems.tool.commands["ducts.refresh"], z.null(), {
     bind: async (ctx) => {
       targetOf(ctx);
@@ -439,8 +440,12 @@ export const ductsRefresh: CommandBody = (bridge) =>
       Effect.gen(function* () {
         const target = targetOf(ctx);
         // A refresh also retires the session-scoped bodies of the session that holds the document.
-        const session = rosterRow(yield* bridge.list, target)?.sessionId;
-        retainedReadings(bridge).refresh({ key: target, session });
+        const roster = yield* fleet.roster;
+        const session = fleetRosterRow(roster, target)?.sessionId;
+        if (deps.cache) {
+          yield* deps.cache.invalidateScope(target, HEAVY_READ_KINDS.ductsRetained);
+          if (session) yield* deps.cache.invalidateScope(session, HEAVY_READ_KINDS.ductsRetained);
+        }
         return { target, refreshed: true };
       }),
   });

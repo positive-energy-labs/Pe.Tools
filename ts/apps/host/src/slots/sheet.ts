@@ -11,15 +11,15 @@ import type {
   RevitApplyParameterValues,
   RevitDetailParameterValues,
 } from "@pe/host-contracts/generated";
-import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
-  command,
-  nativeStep,
   actFor,
   bindingStep,
+  command,
+  nativeStep,
   refused,
   type CommandExecutor,
-} from "@pe/host-internal/command-executor";
+  type CommandFleet,
+} from "@pe/host-internal/product";
 import { projectReader, type FamilyActionDependencies } from "../family-actions.ts";
 import type { SheetExecutors } from "../product-runtime.ts";
 
@@ -129,7 +129,7 @@ const prepared = z.object({
 
 /** The parameter half: one executor for every route whose sheet has `parameter` bindings. */
 function parameterExecutor(
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   deps: FamilyActionDependencies,
   key: (typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS],
 ): CommandExecutor {
@@ -211,7 +211,7 @@ const missingExecutor = (route: string) =>
   refused(`No sheet executor for Work route ${route}`, "sheet.executor-unknown");
 
 export function sheetExecutors(
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   deps: FamilyActionDependencies,
   sheets: SheetExecutors = new Map(),
 ): Record<string, CommandExecutor> {

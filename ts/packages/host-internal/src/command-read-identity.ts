@@ -1,8 +1,11 @@
 import { Effect } from "effect";
-import { actionAdmissionSchema } from "@pe/host-contracts/agent";
+import {
+  actionAdmissionSchema,
+  type ActionAdmission,
+  type Caller,
+  type CausalParentId,
+} from "@pe/host-contracts/agent";
 import type { RequestIdentityData } from "@pe/host-internal/request-contracts";
-import type { CausalParentId } from "@pe/host-contracts/agent";
-import type { CommandContext } from "./command-executor.ts";
 import { InvalidRead } from "./read-errors.ts";
 import { admittedRequestIdentity } from "./request-identity.ts";
 
@@ -10,9 +13,10 @@ import { admittedRequestIdentity } from "./request-identity.ts";
  * The identity of a native read an admitted command makes: its actual caller, the exact document
  * its admission targets, and the command itself as causal parent. A fresh child request owns it.
  */
-export const admittedCommandReadIdentity = (
-  context: Pick<CommandContext, "caller" | "admission">,
-): Effect.Effect<RequestIdentityData, InvalidRead> =>
+export const admittedCommandReadIdentity = (context: {
+  readonly caller: Caller;
+  readonly admission: ActionAdmission;
+}): Effect.Effect<RequestIdentityData, InvalidRead> =>
   Effect.gen(function* () {
     const admission = actionAdmissionSchema.safeParse(context.admission);
     if (!admission.success)

@@ -14,7 +14,7 @@ import { stagedValues } from "@pe/duct-systems-contract/ducts";
 
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-import { refused } from "@pe/host-internal/command-executor";
+import { refused } from "@pe/host-internal/product";
 
 import {
   buildCalc,
