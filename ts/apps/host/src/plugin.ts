@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import { readManifestPin, t3ArchiveRevision } from "../scripts/t3-runtime-pin.mjs";
 import { prepareAgentDirectory } from "./agent-directory.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { requireHostMount } from "./command-registry.ts";
@@ -60,6 +61,43 @@ export interface T3PluginHost {
   requestShutdown: () => void;
   // t3-pe: provider-instance settings seam (Aperture gateway lane); see aperture-gateway.ts.
   providerInstances: T3ProviderInstances;
+}
+
+const requiredHostMethods = [
+  "registerHttpHandler",
+  "registerWsUpgrade",
+  "authenticateRequest",
+  "registerMcpServer",
+  "resolveMcpSession",
+  "onRunLifecycle",
+  "issueDesktopSession",
+  "onListening",
+  "onShutdown",
+  "requestShutdown",
+] as const satisfies readonly (keyof T3PluginHost)[];
+
+function verifyT3PluginHost(host: T3PluginHost): void {
+  const missing: string[] = requiredHostMethods.filter(
+    (name) => typeof host?.[name] !== "function",
+  );
+  for (const name of ["read", "apply"] as const) {
+    if (typeof host?.providerInstances?.[name] !== "function")
+      missing.push(`providerInstances.${name}`);
+  }
+  if (!missing.length) return;
+
+  const { sourceRoot, installedRoot } = hostOwnership;
+  const root = sourceRoot ?? installedRoot;
+  const { archive } = readManifestPin(root ? join(root, "product.payloads.json") : undefined);
+  const revision = t3ArchiveRevision(archive);
+  const expected = revision
+    ? `p3 ${revision} from product.payloads.json`
+    : "p3 pinned by product.payloads.json";
+  throw new Error(
+    `T3 runtime version mismatch. Pe.Tools expects ${expected}. ` +
+      `T3PluginHost is missing: ${missing.join(", ")}. ` +
+      "Use the pinned runtime or rebuild your --t3-dir checkout at that revision.",
+  );
 }
 
 const PE_HTTP_EXACT_PATHS = new Set([
@@ -194,6 +232,7 @@ const fallbackFindRoute = HttpRouter.add(
  * `WS /pe/bridge`, `/host/status`, `/find`, Pe API & SPA) onto `T3PluginHost`.
  */
 export default async function registerPePlugin(host: T3PluginHost): Promise<void> {
+  verifyT3PluginHost(host);
   linkedCatalog();
   prepareAgentDirectory();
   // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.

@@ -334,12 +334,18 @@ host, then start T3 with both loaded:
 ```bash
 pnpm --dir ts --filter @pe/host build:plugin
 PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build   # PowerShell: $env:PE_WEB_CHECKOUT_HOST = "1" first
-node ts/apps/host/scripts/run-t3-pe.ts --t3-dir <t3code-pe checkout> [--port <n>] [--base-dir <dir>] [--dev <url>]
+node ts/apps/host/scripts/run-t3-pe.ts [--t3-dir <built p3 checkout>] [--port <n>] [--base-dir <dir>] [--dev <url>]
 ```
 
 A built web app names the one host it talks to (`dist/client/pe-web-build.json`), and that host
 refuses any other name. A plain `@pe/web` build names the installed host; `PE_WEB_CHECKOUT_HOST=1` names the
-checkout's. The launcher builds nothing and refuses a web build made for another host.
+checkout's. The launcher requires a web build made for this checkout.
+
+On Windows x64, the launcher verifies the archive pinned in `product.payloads.json` on first use and
+caches the extracted runtime under `%LOCALAPPDATA%/Positive Energy/Pe.Tools/cache/t3-runtime/<sha256>`.
+`python tools/acceptance.py setup <run> --web` prepares that runtime and builds the checkout's Pe
+plugin and web app. Use `--t3-dir` for a built p3 checkout when co-developing the fork. Linux needs
+that override until a Linux runtime archive is published and pinned.
 
 Package outputs:
 

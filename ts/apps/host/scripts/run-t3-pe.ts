@@ -2,10 +2,10 @@
  * Runs the single server from this checkout: the T3 server (`t3-pe`) with the Pe host plugin and
  * the built Pe web app loaded into it (ADR 0067, Contract 4).
  *
- *   node apps/host/scripts/run-t3-pe.ts --t3-dir <t3code-pe checkout> [--port <n>] [--base-dir <dir>] [--dev <url>]
+ *   node apps/host/scripts/run-t3-pe.ts [--t3-dir <p3 checkout>] [--port <n>] [--base-dir <dir>] [--dev <url>]
  *
- * It builds nothing and guesses nothing: each missing input is named with the command that makes
- * it. The server runs in desktop mode: a fresh secret goes to it on stdin (never argv, env, disk
+ * The published runtime is staged on first use. Build the Pe plugin and web app before running.
+ * The server runs in desktop mode: a fresh secret goes to it on stdin (never argv, env, disk
  * or logs), so this machine's own browser is signed in through Pe's sign-in door with no pairing. Everything else in the environment (`PE_TOOLS_PRODUCT_HOME`, `PE_HOST_LANE`, ...) passes
  * through untouched.
  */
@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { preparePinnedT3Runtime } from "./stage-t3-runtime.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -25,9 +26,10 @@ const { values } = parseArgs({
   },
 });
 
-const usage = `Usage: node apps/host/scripts/run-t3-pe.ts --t3-dir <path> [--port <n>] [--base-dir <dir>] [--dev <url>]
+const usage = `Usage: node apps/host/scripts/run-t3-pe.ts [--t3-dir <path>] [--port <n>] [--base-dir <dir>] [--dev <url>]
 
-  --t3-dir <path>    The t3code-pe checkout (or set T3CODE_PE_DIR). Its server must be built.
+  --t3-dir <path>    Use a built p3 checkout for co-development. Default: the Windows x64 runtime
+                     pinned by product.payloads.json, downloaded and verified on first use.
   --port <n>         Port for the one listener; T3's default (3773) when omitted.
   --base-dir <dir>   T3's own state directory (threads, auth); T3's default when omitted.
   --dev <url>        T3's web dev server (Vite), for hot reload under /_t3/. Start it yourself in
@@ -44,22 +46,29 @@ const fail = (message: string): never => {
 };
 
 const hostDir = resolve(import.meta.dirname, "..");
-const t3Dir = values["t3-dir"] ?? process.env.T3CODE_PE_DIR?.trim();
-if (!t3Dir) fail("no T3 checkout named: pass --t3-dir <path> or set T3CODE_PE_DIR.");
+const t3Dir = values["t3-dir"];
+if (t3Dir !== undefined && !t3Dir.trim()) fail("--t3-dir requires a p3 checkout path.");
 
 const port = values.port === undefined ? undefined : Number(values.port);
 if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536))
   fail(`--port must be a port number (got ${JSON.stringify(values.port)}).`);
 
 /** Each input the server needs, and the one command that produces it. */
+const runtime = t3Dir
+  ? { directory: resolve(t3Dir, "apps", "server"), revision: undefined }
+  : await preparePinnedT3Runtime().catch((error: Error) => fail(error.message));
+const bundledT3Web = join(runtime.directory, "dist", "client", "index.html");
 const inputs = {
   server: {
-    path: join(resolve(t3Dir!), "apps", "server", "dist", "bin.mjs"),
-    make: "build the server in the T3 checkout",
+    path: join(runtime.directory, "dist", "bin.mjs"),
+    make: "build the server in the p3 checkout",
   },
   t3Web: {
-    path: join(resolve(t3Dir!), "apps", "web", "dist", "index.html"),
-    make: "T3CODE_WEB_BASE=/_t3/ vp build in the T3 checkout's apps/web",
+    path:
+      t3Dir && !existsSync(bundledT3Web)
+        ? resolve(t3Dir, "apps", "web", "dist", "index.html")
+        : bundledT3Web,
+    make: "T3CODE_WEB_BASE=/_t3/ vp build in the p3 checkout's apps/web",
   },
   plugin: {
     path: join(hostDir, "dist", "pe-plugin.mjs"),
@@ -116,6 +125,7 @@ const env = {
 console.log(
   [
     `run-t3-pe: ${process.execPath} ${args.join(" ")}`,
+    ...(runtime.revision ? [`  Pinned p3 revision: ${runtime.revision}`] : []),
     `  T3CODE_PLUGIN_ENTRY=${env.T3CODE_PLUGIN_ENTRY}`,
     `  PE_TOOLS_WEB_DIST=${env.PE_TOOLS_WEB_DIST}`,
     ...(values.dev

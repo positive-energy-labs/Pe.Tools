@@ -12,7 +12,8 @@ The isolated dev product home lives under the system temp directory, outside the
 Without --model, setup copies the Chadds model from the main checkout's .artifacts/revit/detached, or refuses.
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
---web --t3-dir uses the built T3 runtime and Pe plugin on one listener, with private T3 state.
+--web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
+--t3-dir overrides the pin with a built p3 checkout for co-development.
 `who` is cli (this host's human/cli context), anon, or ctx:<token>.
 Setup snapshots existing processes and TCP listeners. SDK actions and host calls refuse
 protected targets. Use explicit SDK targets when another Revit was present at setup.
@@ -45,7 +46,7 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = Path(".artifacts/revit/detached/MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt")
 DEV_REVIT_YEAR = "2026"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
-LOCAL = Path(os.environ["LOCALAPPDATA"]) / "Positive Energy" / "Pe.Tools"
+LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Positive Energy" / "Pe.Tools"
 
 
 def run_dir(run: str) -> Path:
@@ -592,7 +593,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # The service file only authorizes requests to its own endpoint.
 
 
-def http(state: dict, who: str, method: str, path: str, body: bytes | None = None, *, svc=None) -> dict:
+def http(state: dict, who: str, method: str, path: str, body: bytes | None = None, *,
+         svc=None, timeout: float = 300) -> dict:
     if not path.startswith("/"):
         sys.exit("Host call path must begin with /")
     svc = svc or service(state)
@@ -608,7 +610,7 @@ def http(state: dict, who: str, method: str, path: str, body: bytes | None = Non
         headers["x-pe-service-token"] = svc["token"]
     request = urllib.request.Request(f"http://127.0.0.1:{svc['port']}{path}", data=body, method=method, headers=headers)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=300) as response:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             status, raw = response.status, response.read()
     except urllib.error.HTTPError as error:
         status, raw = error.code, error.read()
@@ -655,8 +657,9 @@ def setup(run: str, args: list[str]) -> None:
     require_setup_admission(kind, float(wait[0]) if wait else 0)  # Includes the host-timeout resume path, before discovery or acquisition.
     installed = "--installed" in args
     host_only = "--host-only" in args
+    web = "--web" in args
     t3_dirs = value_list(args, "--t3-dir")
-    if "--t3-dir" in args and (len(t3_dirs) != 1 or "--web" not in args or installed):
+    if "--t3-dir" in args and (len(t3_dirs) != 1 or not web or installed):
         sys.exit("--t3-dir requires one built T3 directory and the dev --web lane")
     t3_dir = Path(t3_dirs[0]).resolve() if t3_dirs else None
     if t3_dir and not (t3_dir / "apps/server/dist/bin.mjs").is_file():
@@ -664,16 +667,19 @@ def setup(run: str, args: list[str]) -> None:
     if host_only and (installed or "--model" in args):
         sys.exit("--host-only requires dev and takes no models")
     owner = None if host_only else owner_home()
-    if installed and "--web" in args:
+    if installed and web:
         sys.exit("--web is a checkout frontend option; installed serves its packaged frontend")
     installation = installed_identity() if installed else None
     root = run_dir(run)
     if root.exists() and any(p.name != "ev" for p in root.iterdir()):
         prior = load(run) if (root / "run.json").exists() else {}
         host = prior.get("host") or {}
-        if "launcher" in host and "pid" not in host and not prior["sessions"]:  # a wait that timed out
+        pending = "pid" not in host or prior.get("web") is True
+        if "launcher" in host and pending and not prior["sessions"]:
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
+            if bool(prior.get("t3Port")) != web:
+                sys.exit("Resume with the same --web setting as the original run")
             if prior.get("t3Dir") != (str(t3_dir) if t3_dir else None):
                 sys.exit("Resume with the same --t3-dir setting as the original run")
             log(run, f"resume: adopting the host of launcher {host['launcher']}")
@@ -687,6 +693,15 @@ def setup(run: str, args: list[str]) -> None:
         code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
         if code:
             sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
+    host_cwd = CHECKOUT / "ts" / "apps" / "host"
+    if web:
+        if not t3_dir and run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=host_cwd):
+            sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
+        if run_command("pnpm", "--filter", "@pe/host", "build:plugin", cwd=CHECKOUT / "ts"):
+            sys.exit("Pe plugin build failed; setup did not acquire resources.")
+        if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
+                       env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
+            sys.exit("Pe web build failed; setup did not acquire resources.")
     models = [] if host_only else pick_models(args, main_checkout() / DEFAULT_MODEL)
     existing_listeners = listeners()
     listener_pids = {row["pid"] for row in existing_listeners}
@@ -729,18 +744,18 @@ def setup(run: str, args: list[str]) -> None:
         "lane": "installed" if installed else "dev", "installation": installation,
         "productHomeIsolated": not installed, "detach": "--detach" in args, "modelCopies": model_copies,
         "ownerRoots": roots, "ownerBefore": str(before), "sessions": [], "host": None,
-        "web": "--web" in args, "hostOnly": host_only,
+        "web": web, "hostOnly": host_only,
         "commit": git("rev-parse", "HEAD"), "revitBefore": [p["ProcessId"] for p in owner_processes if is_revit(p)],
         "processesBefore": owner_processes, "listenersBefore": existing_listeners,
     }
     if installed:
         state["serviceBefore"] = service(state)
         state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "state" / "service")])
-    if t3_dir:
+    if web:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             state["t3Port"] = listener.getsockname()[1]
-        state["t3Dir"] = str(t3_dir)
+        state["t3Dir"] = str(t3_dir) if t3_dir else None
     save(run, state)
     log(run, f"setup {run} at {state['commit']}: home {home}, docs {docs}, Revit before {state['revitBefore']}")
 
@@ -748,15 +763,15 @@ def setup(run: str, args: list[str]) -> None:
         setup_installed(run, state, args)
         return
 
-    script = "attach" if state["web"] else "start"
-    command = [find_vp(), "run", script]
-    host_cwd = CHECKOUT / "ts" / "apps" / "host"
     host_env = env(state)
-    if t3_dir:
+    if web:
         host_env["PE_LANE"] = "dev"
         command = ["node", str(host_cwd / "scripts" / "run-t3-pe.ts"),
-                   "--t3-dir", str(t3_dir), "--port", str(state["t3Port"]),
+                   *(["--t3-dir", str(t3_dir)] if t3_dir else []),
+                   "--port", str(state["t3Port"]),
                    "--base-dir", str(home.parent / "t3")]
+    else:
+        command = [find_vp(), "run", "start"]
     with (root / "host.log").open("ab") as host_log:
         process = subprocess.Popen(
             command, cwd=host_cwd, env=host_env,
@@ -787,11 +802,12 @@ def find_vp(checkout: Path | None = None) -> str:
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
-    """Record the launcher, wait for its host to publish a service file, record the host.
+    """Record the launcher, wait for the host's service file and the T3 frontend when requested.
     On timeout with the launcher alive, exit leaving run.json resumable: `setup <run>` again adopts it."""
     root = run_dir(run)
-    web = state["web"]
-    state["host"] = {"launcher": launcher}  # before the wait: a timeout must not leave the host unrecorded
+    t3_port = state.get("t3Port")
+    if not state["host"]:
+        state["host"] = {"launcher": launcher}
     save(run, state)
     deadline = time.time() + patience
     while not (svc := service(state)) and time.time() < deadline and launcher_alive():
@@ -802,19 +818,28 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
         sys.exit(f"host launcher {launcher} {why}; see {root / 'host.log'}")
     refuse_owner(state, svc["pid"], svc["port"])
     state["host"] = {"launcher": launcher, "pid": svc["pid"], "port": svc["port"], "service": svc["file"]}
-    if t3_port := state.get("t3Port"):
+    save(run, state)  # teardown owns the host even if T3 is still starting
+    if t3_port:
         if svc["port"] != t3_port:
-            save(run, state)
             sys.exit("The single-server service receipt does not match the T3 listener port")
-        state["web"] = f"http://127.0.0.1:{t3_port}"
-    elif web:
-        # The registered frontend binds its checkout's own port; the attach launcher prints it.
-        found = None
-        while time.time() < deadline and not (found := re.search(r"Browser: (http\S+)", read_log(root))):
+        # The Pe service receipt can arrive before T3 finishes startup and starts serving its SPA.
+        status = None
+        while time.time() < deadline and launcher_alive():
+            try:
+                status = http(state, "anon", "GET", "/_t3/", svc=svc, timeout=2)["status"]
+            except (urllib.error.URLError, TimeoutError):
+                status = None
+            if status == 200:
+                break
+            if status not in (None, 503):
+                sys.exit(f"T3 frontend returned HTTP {status}; see {root / 'host.log'}")
             time.sleep(1)
-        state["web"] = found.group(1) if found else None
-    save(run, state)
-    log(run, f"host pid {svc['pid']} port {svc['port']} ({'attach' if web else 'start'}), frontend {state['web']}")
+        if status != 200:
+            resume = f"; run `setup {run}` again to resume" if launcher_alive() else ""
+            sys.exit(f"T3 frontend did not become ready{resume}; see {root / 'host.log'}")
+        state["web"] = f"http://127.0.0.1:{t3_port}"
+        save(run, state)
+    log(run, f"host pid {svc['pid']} port {svc['port']} ({'t3-pe' if t3_port else 'start'}), frontend {state['web']}")
 
 
 def dev_session(run: str, state: dict, args: list[str]) -> None:
@@ -1059,10 +1084,6 @@ def git(*args: str, cwd: Path | None = None) -> str:
                           text=True, check=True).stdout.rstrip("\r\n")
 
 
-def read_log(root: Path) -> str:
-    return (root / "host.log").read_text(encoding="utf8", errors="replace")
-
-
 def value_list(args: list[str], flag: str) -> list[str]:
     return [args[i + 1] for i, a in enumerate(args[:-1]) if a == flag]
 
@@ -1073,6 +1094,9 @@ def main(argv: list[str]) -> None:
         return
     if len(argv) < 2:
         sys.exit(__doc__)
+    if os.name != "nt":
+        sys.exit("Native acceptance requires Windows. To run t3-pe on this platform, use "
+                 "node ts/apps/host/scripts/run-t3-pe.ts --t3-dir <built p3 checkout>.")
     verb, run, rest = argv[0], argv[1], argv[2:]
     if verb == "sdk":
         sdk(run, rest[0], rest[1:])

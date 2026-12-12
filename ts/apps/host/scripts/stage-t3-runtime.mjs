@@ -16,12 +16,13 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
+import { defaultManifest, readManifestPin, t3ArchiveRevision } from "./t3-runtime-pin.mjs";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
-const defaultManifest = resolve(import.meta.dirname, "../../../..", "product.payloads.json");
 const monitor = "t3-resource-monitor.exe";
 const required = [
   "dist/bin.mjs",
@@ -164,18 +165,6 @@ function validateTarArchive(tar, archive) {
   }
 }
 
-function readManifestPin(manifestPath) {
-  if (!manifestPath || !existsSync(manifestPath)) return {};
-  const manifest = readJson(manifestPath);
-  const t3 = manifest.payloads?.find(
-    (payload) => payload.type === "VersionedApp" && payload.name === "t3",
-  );
-  const archive =
-    typeof t3?.archive === "string" && t3.archive.trim() ? t3.archive.trim() : undefined;
-  const sha256 = typeof t3?.sha256 === "string" && t3.sha256.trim() ? t3.sha256.trim() : undefined;
-  return { archive, sha256 };
-}
-
 function resolveRuntimeSource({ checkout, archive, sha256, manifest } = {}) {
   const explicitCheckout = checkout?.trim() || undefined;
   const explicitArchive = archive?.trim() || undefined;
@@ -228,6 +217,14 @@ async function stageArchive(input, sha256, scratch, destination) {
   });
 }
 
+function validateRuntimeFiles(directory) {
+  for (const file of required)
+    assert(
+      statSync(join(directory, file), { throwIfNoEntry: false })?.isFile(),
+      `Missing T3 runtime file: ${join(directory, file)}`,
+    );
+}
+
 export async function stageT3Runtime(output, options = {}) {
   const source = resolveRuntimeSource(options);
   output = resolve(output);
@@ -239,23 +236,71 @@ export async function stageT3Runtime(output, options = {}) {
     if (source.checkout) await stageCheckout(resolve(source.checkout), destination);
     else await stageArchive(source.archive, source.sha256, scratch, destination);
     assert.deepEqual(readdirSync(destination).sort(), ["dist", "node_modules", "resource-monitor"]);
-    for (const file of required)
-      assert(statSync(join(destination, file)).isFile(), `Missing T3 runtime file: ${file}`);
+    validateRuntimeFiles(destination);
     for (const entry of readdirSync(destination, { recursive: true, withFileTypes: true }))
       assert(entry.isFile() || entry.isDirectory(), `Non-portable T3 runtime entry: ${entry.name}`);
-    rmSync(output, { recursive: true, force: true });
-    renameSync(destination, output);
+    if (!options.keepExisting) rmSync(output, { recursive: true, force: true });
+    try {
+      renameSync(destination, output);
+    } catch (error) {
+      // A concurrent launch may have already published the same verified archive.
+      if (!options.keepExisting || !existsSync(output)) throw error;
+      validateRuntimeFiles(output);
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
+export async function preparePinnedT3Runtime() {
+  const { archive, sha256 } = readManifestPin(defaultManifest);
+  const revision = t3ArchiveRevision(archive);
+  assert(
+    revision &&
+      archive?.endsWith(`/t3-win-x64-${revision}.tar.gz`) &&
+      /^[0-9a-f]{64}$/i.test(sha256 ?? ""),
+    "The T3 payload in product.payloads.json must pin a Windows x64 archive and its SHA-256",
+  );
+  if (process.platform !== "win32" || process.arch !== "x64") {
+    throw new Error(
+      `product.payloads.json pins p3 ${revision} for Windows x64. ` +
+        `No pinned T3 runtime is published for ${process.platform}/${process.arch}. ` +
+        "Pass --t3-dir with a p3 checkout built for this platform.",
+    );
+  }
+  const appData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+  const output = join(
+    appData,
+    "Positive Energy",
+    "Pe.Tools",
+    "cache",
+    "t3-runtime",
+    sha256.toLowerCase(),
+  );
+  if (existsSync(output)) validateRuntimeFiles(output);
+  else await stageT3Runtime(output, { archive, sha256, keepExisting: true });
+  return { directory: output, revision };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  assert(process.argv.length === 3, "Usage: node stage-t3-runtime.mjs <payload output directory>");
+  assert(
+    process.argv.length === 3,
+    "Usage: node stage-t3-runtime.mjs <payload output directory | --cache>",
+  );
   const {
     T3CODE_PE_DIR: checkout,
     T3CODE_PE_ARCHIVE: archive,
     T3CODE_PE_ARCHIVE_SHA256: sha256,
   } = process.env;
-  await stageT3Runtime(process.argv[2], { checkout, archive, sha256, manifest: defaultManifest });
+  if (process.argv[2] === "--cache") {
+    try {
+      const { directory, revision } = await preparePinnedT3Runtime();
+      console.log(`Pinned p3 ${revision} is ready at ${directory}`);
+    } catch (error) {
+      console.error(`stage-t3-runtime: ${error.message}`);
+      process.exitCode = 1;
+    }
+  } else {
+    await stageT3Runtime(process.argv[2], { checkout, archive, sha256, manifest: defaultManifest });
+  }
 }
