@@ -16,7 +16,6 @@ import {
   AuthorityDb,
   BlobStore,
   ContentStore,
-  RequestIdentity,
   type BlobError,
   type ContentAddress,
   type ContentError,
@@ -26,6 +25,7 @@ import {
   type HomeTier,
   type Sha256,
   type Sync,
+  type Writer,
 } from "../ports.ts";
 import {
   FeedDeps,
@@ -364,17 +364,16 @@ const makeHomesService = Effect.gen(function* () {
       return writes;
     });
 
-  const callerOf = Effect.gen(function* () {
-    return (yield* RequestIdentity).caller;
-  });
+  const apply = (edits: ReadonlyArray<HomeEdit>, by: Writer) => applyAll(edits, by.caller);
 
-  const apply = (edits: ReadonlyArray<HomeEdit>) =>
-    Effect.flatMap(callerOf, (caller) => applyAll(edits, caller));
-
-  const applyThen = <A, R>(edits: ReadonlyArray<HomeEdit>, then: Effect.Effect<A, Refused, R>) =>
+  const applyThen = <A, R>(
+    edits: ReadonlyArray<HomeEdit>,
+    then: Effect.Effect<A, Refused, R>,
+    by: Writer,
+  ) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const caller = yield* callerOf;
+        const { caller } = by;
         const writes = yield* applyAll(edits, caller);
         const after = yield* Effect.exit(restore(then));
         if (Exit.isSuccess(after)) return { writes, result: after.value };
@@ -387,9 +386,9 @@ const makeHomesService = Effect.gen(function* () {
       }),
     );
 
-  const undo = (seq: number) =>
+  const undo = (seq: number, by: Writer) =>
     Effect.gen(function* () {
-      const caller = yield* callerOf;
+      const { caller } = by;
       yield* runs.assertRunAdmission(caller);
       const find = read((d) => d.select().from(homeWrite).where(eq(homeWrite.seq, seq)).get());
       const first = yield* find;

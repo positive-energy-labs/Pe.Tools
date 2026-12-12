@@ -1,7 +1,16 @@
 // Compile-only consumer probe: one line per cross-slice use the five writers will make.
 import { Effect, Layer, Option } from "effect";
-import type { DocumentKey } from "@pe/host-contracts/agent";
-import { RequestIdentity, type Sha256 } from "../src/ports.ts";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+import type { ActionAdmission, DocumentKey } from "@pe/host-contracts/agent";
+import {
+  RequestIdentity,
+  type RequestIdentityValue,
+  type Sha256,
+  type Writer,
+} from "../src/ports.ts";
+import { hostCoreLayer, type CorePorts, type CoreServices } from "../src/compose.ts";
+import { makeInProcDoor } from "../src/door.ts";
+import { identify, writer, writerFromContext } from "../src/identity.ts";
 import {
   ActionJournal,
   CheckpointHistory,
@@ -15,6 +24,7 @@ import {
   WorkRead,
   WorkWrite,
   type CacheCodec,
+  type Command,
   type ReadDefinition,
   type ReadR,
   Refused,
@@ -70,7 +80,7 @@ export const workWritingRead: ReadDefinition<void, number> = {
     // @ts-expect-error nor one that reaches Work writes
     Effect.gen(function* () {
       const w = yield* WorkWrite;
-      yield* w.remove({} as never);
+      yield* w.remove({} as never, {} as Writer);
       return 1;
     }),
 };
@@ -101,27 +111,90 @@ export const work = Effect.gen(function* () {
   return yield* w.get({} as never);
 });
 export const workWrite = Effect.gen(function* () {
+  const by = yield* writerFromContext;
   const w = yield* WorkWrite;
-  const seeded = yield* w.put({} as never, { doc: {}, expectedRevision: 0 });
-  const patched = yield* w.put({} as never, {
-    patches: [{ path: ["cells", "a"], value: 1 }],
-    expectedRevision: seeded.revision,
-    press: "press-1",
-  });
-  const undone = yield* w.undo({} as never, { expectedRevision: patched.revision });
-  const retired = yield* w.retire({} as never, {
-    consumedAt: undone.revision,
-    paths: [["cells", "a"]],
-    receiptId: "rcpt-1",
-  });
-  yield* w.remove({} as never, retired.revision);
+  const seeded = yield* w.put({} as never, { doc: {}, expectedRevision: 0 }, by);
+  const patched = yield* w.put(
+    {} as never,
+    {
+      patches: [{ path: ["cells", "a"], value: 1 }],
+      expectedRevision: seeded.revision,
+      press: "press-1",
+    },
+    by,
+  );
+  const undone = yield* w.undo({} as never, by, { expectedRevision: patched.revision });
+  const retired = yield* w.retire(
+    {} as never,
+    {
+      consumedAt: undone.revision,
+      paths: [["cells", "a"]],
+      receiptId: "rcpt-1",
+    },
+    by,
+  );
+  yield* w.remove({} as never, by, retired.revision);
   return retired;
 });
-const _w: Effect.Effect<unknown, Refused, WorkWrite | RequestIdentity> = workWrite;
+const _w: Effect.Effect<unknown, Refused, WorkWrite | RunRegistry | RequestIdentity> = workWrite;
 export const requestIdentity = Layer.succeed(RequestIdentity, {
   requestId: "req-1",
   caller: { kind: "human", via: "local" },
+  readOnly: false,
 });
+
+// P-021 compile proofs: raw RequestIdentityValue cannot satisfy Writer; minted Writer compiles.
+declare const rawIdentity: RequestIdentityValue;
+declare const sampleAdmission: ActionAdmission;
+export const rawIdentityCannotMutate = Effect.gen(function* () {
+  const journal = yield* ActionJournal;
+  const work = yield* WorkWrite;
+  const homes = yield* HomesService;
+  // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to ActionJournal.admit
+  yield* journal.admit(sampleAdmission, rawIdentity);
+  // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to WorkWrite.put
+  yield* work.put({} as never, { doc: {}, expectedRevision: 0 }, rawIdentity);
+  // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to HomesService.apply
+  yield* homes.apply([], rawIdentity);
+});
+
+export const mintedWriterCompiles = Effect.gen(function* () {
+  const id = yield* identify({ kind: "person", role: "owner" }, "req-2");
+  const by = yield* writer(id);
+  const journal = yield* ActionJournal;
+  const work = yield* WorkWrite;
+  const homes = yield* HomesService;
+  yield* journal.admit(sampleAdmission, by);
+  yield* work.put({} as never, { doc: {}, expectedRevision: 0 }, by);
+  yield* homes.apply([], by);
+});
+
+// Wave 4 Command<I, P>, InProcDoor, and hostCoreLayer seam compile probes.
+export const sampleCommand: Command<{ readonly n: number }, { readonly doubled: number }> = {
+  key: "sample.double",
+  bind: (input) =>
+    Effect.succeed({
+      prepared: { doubled: input.n * 2 },
+      claims: [],
+      consumes: [],
+      footprint: [],
+      held: null,
+      retire: null,
+    }),
+  run: (prepared) => Effect.succeed({ result: prepared.doubled }),
+};
+export const executeCommandProbe = Effect.gen(function* () {
+  const by = yield* writerFromContext;
+  const journal = yield* ActionJournal;
+  return yield* journal.execute(sampleCommand, { n: 21 }, by, { wait: true });
+});
+export const inProcDoorProbe = makeInProcDoor(
+  HttpRouter.add("GET", "/ping", HttpServerResponse.text("pong")),
+);
+export const composedCoreProbe: Layer.Layer<CoreServices, never, CorePorts> = hostCoreLayer({
+  reads: [loadedFamilies],
+});
+
 export type _ReadRHasNoWrites =
   Extract<ReadR, ActionJournal | HomesService | RevitFleet | RunRegistry | WorkWrite> extends never
     ? true

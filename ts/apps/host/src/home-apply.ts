@@ -18,6 +18,7 @@ import {
   Refused,
   RequestIdentity,
   RunRegistry,
+  writer,
   type ContentAddress,
   type ContentError,
   type HomeEdit,
@@ -135,7 +136,7 @@ const blobStore = () =>
 // ponytail: one runtime per process until the shell composes `HomesService` itself (MAP wave 4,
 // `w3-shell-boot-and-globals-purge`); its ports hold no state of their own.
 let runtime:
-  | ManagedRuntime.ManagedRuntime<HomesService | ContentStore | AuthorityDb, never>
+  | ManagedRuntime.ManagedRuntime<HomesService | ContentStore | AuthorityDb | RunRegistry, never>
   | undefined;
 const homesRuntime = () =>
   (runtime ??= ManagedRuntime.make(homesServiceLayer.pipe(Layer.provideMerge(ports()))));
@@ -147,13 +148,23 @@ export type HomeOutcome<A> =
 /** Runs one Homes effect as `caller`. A refusal is a value; a defect stays a rejection. */
 export async function runHomes<A>(
   caller: Caller,
-  effect: Effect.Effect<A, Refused, HomesService | ContentStore | AuthorityDb | RequestIdentity>,
+  effect: Effect.Effect<
+    A,
+    Refused,
+    HomesService | ContentStore | AuthorityDb | RunRegistry | RequestIdentity
+  >,
 ): Promise<HomeOutcome<A>> {
   // The app's Settings and Pod doors are Promise code until the shell composes HomesService
   // (MAP wave 4); the core service itself stays on the fiber.
   // effect-edge: island, phase 5
   const exit = await homesRuntime().runPromiseExit(
-    effect.pipe(Effect.provideService(RequestIdentity, { requestId: randomUUID(), caller })),
+    effect.pipe(
+      Effect.provideService(RequestIdentity, {
+        requestId: randomUUID(),
+        caller,
+        readOnly: false,
+      }),
+    ),
   );
   if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
   const failure = Cause.findErrorOption(exit.cause);
@@ -186,8 +197,9 @@ export const applyHome = (
   runHomes(
     caller,
     Effect.gen(function* () {
+      const by = yield* writer({ requestId: randomUUID(), caller, readOnly: false });
       const edit = yield* editAt(file, bytes, expectedSha256);
-      const [write] = yield* (yield* HomesService).apply([edit]);
+      const [write] = yield* (yield* HomesService).apply([edit], by);
       return write!;
     }),
   );
@@ -204,10 +216,12 @@ export const applyHomeThen = <A>(
   runHomes(
     caller,
     Effect.gen(function* () {
+      const by = yield* writer({ requestId: randomUUID(), caller, readOnly: false });
       const edit = yield* editAt(file, bytes, expectedSha256);
       const { writes, result } = yield* (yield* HomesService).applyThen(
         [edit],
         Effect.tryPromise({ try: then, catch: thenRefused }),
+        by,
       );
       return { write: writes[0]!, result };
     }),
@@ -218,7 +232,8 @@ export const undoHome = (seq: number, caller: Caller) =>
   runHomes(
     caller,
     Effect.gen(function* () {
-      return yield* (yield* HomesService).undo(seq);
+      const by = yield* writer({ requestId: randomUUID(), caller, readOnly: false });
+      return yield* (yield* HomesService).undo(seq, by);
     }),
   );
 

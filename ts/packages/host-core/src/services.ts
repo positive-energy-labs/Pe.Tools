@@ -6,9 +6,13 @@ import type {
   ActionAdmission,
   ActionReceipt,
   Caller,
+  Claim,
+  Consumed,
   DocumentActTarget,
   DocumentKey,
+  ExecutionTarget,
   FeedDep,
+  Footprint,
   NativeArgs,
   NativeValue,
   RouteStatePatch,
@@ -29,6 +33,7 @@ import type {
   RevitSessionRef,
   RunLifecycle,
   Sha256,
+  Writer,
 } from "./ports.ts";
 
 /** The one failure that crosses a slice boundary. Port errors (`DbError`, `BlobError`,
@@ -99,6 +104,71 @@ export class RevitRead extends Context.Service<
 >()("pe/RevitRead") {}
 
 /* ── 2. w2-journal-and-stop ───────────────────────────────────────────────────────────────── */
+/** Project-document acts held for the person (ADR 0038 / ADR 0052). */
+export type HeldActionKind = "synchronize" | "discard";
+export interface CommandRetirementPlan {
+  readonly key: WorkKey;
+  readonly consumedAt: number;
+  readonly paths: ReadonlyArray<WorkPath>;
+}
+export interface BindContext {
+  readonly by: Writer;
+  readonly requestId: string;
+}
+export interface Bound<P> {
+  readonly prepared: P;
+  readonly claims: ReadonlyArray<Claim>;
+  readonly consumes: ReadonlyArray<Consumed>;
+  readonly footprint: Footprint;
+  readonly target?: ExecutionTarget;
+  /** Held project-document acts (synchronize / discard — ADR 0038/0052) are refused unless explicitly released. */
+  readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
+  /** Optional declarative retirement plan applied against WorkWrite when the action confirms success. */
+  readonly retire?: CommandRetirementPlan | null;
+}
+export interface StepRunner {
+  readonly native: (step: {
+    readonly key: string;
+    readonly sessionId: string;
+    readonly body: unknown;
+    readonly target: DocumentActTarget | null;
+    readonly requestId?: string;
+  }) => Effect.Effect<Dispatched, Refused>;
+  readonly contributed: (step: {
+    readonly kind: string;
+    readonly key: string;
+    readonly input: unknown;
+    readonly requestId?: string;
+  }) => Effect.Effect<Dispatched, Refused>;
+}
+export interface StepRecovery {
+  readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched, Refused>;
+  readonly contributedOpState: (
+    kind: string,
+    requestId: string,
+  ) => Effect.Effect<Dispatched, Refused>;
+}
+export interface CommandRunResult {
+  readonly result?: unknown;
+  /** Optional per-family confirmed retirement override (falls back to `Bound.retire` when omitted). */
+  readonly confirmedRetirement?: CommandRetirementPlan | null;
+}
+export interface Command<I, P = unknown> {
+  readonly key: string;
+  readonly bind: (
+    input: I,
+    ctx: BindContext,
+  ) => Effect.Effect<
+    Bound<P>,
+    Refused,
+    RevitRead | WorkRead | HomeRead | FeedDeps | RequestIdentity
+  >;
+  readonly run: (prepared: P, step: StepRunner) => Effect.Effect<CommandRunResult, Refused>;
+  readonly recover?: (
+    prepared: P,
+    recovery: StepRecovery,
+  ) => Effect.Effect<CommandRunResult, Refused>;
+}
 export class ActionJournal extends Context.Service<
   ActionJournal,
   {
@@ -106,7 +176,15 @@ export class ActionJournal extends Context.Service<
      *  the row as admitted (running), or the stored row when `id` + intent replay. */
     readonly admit: (
       admission: ActionAdmission,
-    ) => Effect.Effect<ActionReceipt, Refused, RequestIdentity>;
+      by: Writer,
+    ) => Effect.Effect<ActionReceipt, Refused>;
+    /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
+    readonly execute: <I, P>(
+      command: Command<I, P>,
+      input: I,
+      by: Writer,
+      options?: { readonly id?: string; readonly intentSha?: Sha256; readonly wait?: boolean },
+    ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
     /** Resolves at the terminal row. Survives the caller's interruption: the journal owns the work. */
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;
     /** Only rows the caller may see. */
@@ -116,11 +194,8 @@ export class ActionJournal extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<ActionReceipt>, never, RequestIdentity>;
     readonly cancel: (
       id: string,
-    ) => Effect.Effect<
-      { readonly receipt: ActionReceipt; readonly signalled: boolean },
-      Refused,
-      RequestIdentity
-    >;
+      by: Writer,
+    ) => Effect.Effect<{ readonly receipt: ActionReceipt; readonly signalled: boolean }, Refused>;
     /** Stop: blocks every queued step and cancels every dispatched step of the run and its
      *  descendants (`RevitFleet.cancel` per step). Returns how many actions it touched. */
     readonly cancelRun: (run: AgentRunRef) => Effect.Effect<number>;
@@ -273,30 +348,26 @@ export class WorkWrite extends Context.Service<
     readonly put: (
       key: WorkKey,
       update: WorkPut,
-    ) => Effect.Effect<
-      { readonly doc: unknown; readonly revision: number },
-      Refused,
-      RequestIdentity
-    >;
+      by: Writer,
+    ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
     readonly remove: (
       key: WorkKey,
+      by: Writer,
       expectedRevision?: number,
-    ) => Effect.Effect<void, Refused, RequestIdentity>;
+    ) => Effect.Effect<void, Refused>;
     /** Restores the caller's own step (latest when `restoreOf` is omitted); refuses if a Revit write
      *  consumed the step or its paths moved since. */
     readonly undo: (
       key: WorkKey,
+      by: Writer,
       options?: { readonly expectedRevision?: number; readonly restoreOf?: number },
-    ) => Effect.Effect<
-      { readonly doc: unknown; readonly revision: number },
-      Refused,
-      RequestIdentity
-    >;
+    ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
     /** Conditionally retires consumed cell edits that have not moved since `consumedAt`. */
     readonly retire: (
       key: WorkKey,
       retirement: WorkRetirement,
-    ) => Effect.Effect<WorkRetirementResult, Refused, RequestIdentity>;
+      by: Writer,
+    ) => Effect.Effect<WorkRetirementResult, Refused>;
   }
 >()("pe/WorkWrite") {}
 export interface SettingTier {
@@ -378,19 +449,21 @@ export class HomesService extends Context.Service<
      *  retracts its row. `bytes: null` removes. Calls `RunRegistry.assertRunAdmission` itself. */
     readonly apply: (
       edits: ReadonlyArray<HomeEdit>,
-    ) => Effect.Effect<ReadonlyArray<HomeWrite>, Refused, RequestIdentity>;
+      by: Writer,
+    ) => Effect.Effect<ReadonlyArray<HomeWrite>, Refused>;
     /** File first: applies the edits, then runs `then`. If `then` fails the edits are undone and the
      *  failure says which files changed and which were restored; it never claims nothing changed. */
     readonly applyThen: <A, R>(
       edits: ReadonlyArray<HomeEdit>,
       then: Effect.Effect<A, Refused, R>,
+      by: Writer,
     ) => Effect.Effect<
       { readonly writes: ReadonlyArray<HomeWrite>; readonly result: A },
       Refused,
-      R | RequestIdentity
+      R
     >;
     /** Restores the bytes before write `seq` as a new write. Refuses `home.conflict` if the file moved since. */
-    readonly undo: (seq: number) => Effect.Effect<HomeWrite, Refused, RequestIdentity>;
+    readonly undo: (seq: number, by: Writer) => Effect.Effect<HomeWrite, Refused>;
     readonly history: (under: ContentAddress) => Effect.Effect<ReadonlyArray<HomeWrite>>;
   }
 >()("pe/HomesService") {}

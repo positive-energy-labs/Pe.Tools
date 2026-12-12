@@ -317,7 +317,7 @@ function makeTestReadHost(options: {
 }
 
 const withCaller = <A, E, R>(caller: Caller, requestId: string, effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.provideService(RequestIdentity, { requestId, caller }));
+  effect.pipe(Effect.provideService(RequestIdentity, { requestId, caller, readOnly: false }));
 
 describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
   effectTest(

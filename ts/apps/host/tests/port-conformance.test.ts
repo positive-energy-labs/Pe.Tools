@@ -1075,6 +1075,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           Effect.provideService(RequestIdentity, {
             requestId: "req-mcp-1",
             caller: { kind: "human", via: "local" },
+            readOnly: false,
           }),
         );
         expect(result).toEqual({ ok: true, title: "Snapshot" });

@@ -17,14 +17,15 @@ import {
   HomeRead,
   HomesService,
   Refused,
-  RequestIdentity,
   RunRegistry,
   sha256Hex,
+  writer,
   type ContentAddress,
   type HomeEdit,
   type HomeRef,
   type HomeTier,
   type Sha256,
+  type Writer,
 } from "../src/index.ts";
 import { homeReadLayer, homesServiceLayer, homeWrite } from "../src/homes/index.ts";
 import { effectTest } from "./effect-test.ts";
@@ -81,8 +82,13 @@ const bootHost = (
     const db = Context.get(ctx, AuthorityDb);
     const all = yield* content.homes;
     const home = (tier: HomeTier) => all.find((h) => h.tier === tier)!;
-    const as = (caller: Caller) =>
-      Effect.provideService(RequestIdentity, { requestId: crypto.randomUUID(), caller });
+    const write =
+      (caller: Caller) =>
+      <A>(fn: (by: Writer) => Effect.Effect<A, Refused>) =>
+        writer({ requestId: crypto.randomUUID(), caller, readOnly: false }).pipe(
+          Effect.flatMap(fn),
+          Effect.provide(ctx),
+        );
     const deps: FeedDep[] = [];
     const reading = Effect.provideService(FeedDeps, {
       record: (dep) => Effect.sync(() => void deps.push(dep)),
@@ -99,7 +105,8 @@ const bootHost = (
       content,
       db,
       home,
-      as,
+      write,
+      ctx,
       deps,
       reading,
       fileText,
@@ -136,9 +143,9 @@ describe("Gate 3: homes, settings and logical paths", () => {
       Effect.gen(function* () {
         const h = yield* bootHost("homes-aba");
         const fans = at(h.home("user"), "Settings/fans.json");
-        const [w1] = yield* h.homes.apply([put(fans, "A", null)]).pipe(h.as(human));
-        const [w2] = yield* h.homes.apply([put(fans, "B", "A")]).pipe(h.as(human));
-        const [w3] = yield* h.homes.apply([put(fans, "A", "B")]).pipe(h.as(human));
+        const [w1] = yield* h.write(human)((by) => h.homes.apply([put(fans, "A", null)], by));
+        const [w2] = yield* h.write(human)((by) => h.homes.apply([put(fans, "B", "A")], by));
+        const [w3] = yield* h.write(human)((by) => h.homes.apply([put(fans, "A", "B")], by));
         expect([w1!.seq, w2!.seq, w3!.seq]).toEqual([1, 2, 3]);
         // The file holds A again, as it did after write 1: all three writes stay visible and live.
         const history = yield* h.homes.history(fans);
@@ -149,22 +156,22 @@ describe("Gate 3: homes, settings and logical paths", () => {
         ]);
 
         // Write 2 moved since: write 3 is still in effect, even though the bytes equal write 1's.
-        expect(yield* refusal(h.homes.undo(2).pipe(h.as(human)))).toMatchObject({
+        expect(yield* refusal(h.write(human)((by) => h.homes.undo(2, by)))).toMatchObject({
           problem: "home.conflict",
           status: 409,
         });
-        expect(yield* refusal(h.homes.undo(1).pipe(h.as(human)))).toMatchObject({
+        expect(yield* refusal(h.write(human)((by) => h.homes.undo(1, by)))).toMatchObject({
           problem: "home.conflict",
         });
 
         // Undo walks back one seq at a time: 3 (A -> B), then 2 (B -> A), then 1 (A -> absent).
-        const u3 = yield* h.homes.undo(3).pipe(h.as(human));
+        const u3 = yield* h.write(human)((by) => h.homes.undo(3, by));
         expect(u3).toMatchObject({ seq: 4, sha256: sha256Hex("B"), priorSha256: sha256Hex("A") });
         expect(yield* h.fileText(fans)).toBe("B");
-        const u2 = yield* h.homes.undo(2).pipe(h.as(human));
+        const u2 = yield* h.write(human)((by) => h.homes.undo(2, by));
         expect(u2.seq).toBe(5);
         expect(yield* h.fileText(fans)).toBe("A");
-        const u1 = yield* h.homes.undo(1).pipe(h.as(human));
+        const u1 = yield* h.write(human)((by) => h.homes.undo(1, by));
         expect(u1).toMatchObject({ seq: 6, sha256: null, priorSha256: sha256Hex("A") });
         expect(yield* h.fileText(fans)).toBeNull();
         expect((yield* h.homes.history(fans)).map((w) => [w.seq, w.undoneBySeq])).toEqual([
@@ -175,11 +182,11 @@ describe("Gate 3: homes, settings and logical paths", () => {
           [5, null],
           [6, null],
         ]);
-        expect(yield* refusal(h.homes.undo(3).pipe(h.as(human)))).toMatchObject({
+        expect(yield* refusal(h.write(human)((by) => h.homes.undo(3, by)))).toMatchObject({
           problem: "home.undone",
         });
         // A restore is itself a write: undoing it (redo) lands A again.
-        yield* h.homes.undo(6).pipe(h.as(human));
+        yield* h.write(human)((by) => h.homes.undo(6, by));
         expect(yield* h.fileText(fans)).toBe("A");
       }),
   );
@@ -188,12 +195,12 @@ describe("Gate 3: homes, settings and logical paths", () => {
     Effect.gen(function* () {
       const h = yield* bootHost("homes-moved");
       const fans = at(h.home("user"), "Settings/fans.json");
-      yield* h.homes.apply([put(fans, "A", null)]).pipe(h.as(human));
-      const [w2] = yield* h.homes.apply([put(fans, "B", "A")]).pipe(h.as(human));
+      yield* h.write(human)((by) => h.homes.apply([put(fans, "A", null)], by));
+      const [w2] = yield* h.write(human)((by) => h.homes.apply([put(fans, "B", "A")], by));
       yield* h.content.write(fans, encoder.encode("edited by hand"), {
         priorSha256: sha256Hex("B"),
       });
-      expect(yield* refusal(h.homes.undo(w2!.seq).pipe(h.as(human)))).toEqual({
+      expect(yield* refusal(h.write(human)((by) => h.homes.undo(w2!.seq, by)))).toEqual({
         problem: "home.conflict",
         status: 409,
         message: "Settings/fans.json (user) moved since write 2. Nothing was written.",
@@ -205,7 +212,7 @@ describe("Gate 3: homes, settings and logical paths", () => {
         [2, null, "applied"],
       ]);
       // Only the save's author undoes it.
-      expect(yield* refusal(h.homes.undo(1).pipe(h.as(pea)))).toMatchObject({
+      expect(yield* refusal(h.write(pea)((by) => h.homes.undo(1, by)))).toMatchObject({
         problem: "home.not-author",
       });
     }),
@@ -219,17 +226,17 @@ describe("Gate 3: homes, settings and logical paths", () => {
       ]);
       const firm = at(h.home("firm"), "Settings/fans.json");
       const user = at(h.home("user"), "Settings/fans.json");
-      expect(yield* refusal(h.homes.apply([put(firm, "X", null)]).pipe(h.as(human)))).toMatchObject(
-        {
-          problem: "home.denied",
-          status: 403,
-        },
-      );
+      expect(
+        yield* refusal(h.write(human)((by) => h.homes.apply([put(firm, "X", null)], by))),
+      ).toMatchObject({
+        problem: "home.denied",
+        status: 403,
+      });
       expect(yield* h.rows).toEqual([]);
       // A batch whose second file fails puts the first back and says so; only seq-ordered rows remain.
       expect(
         yield* refusal(
-          h.homes.apply([put(user, "U", null), put(firm, "X", null)]).pipe(h.as(human)),
+          h.write(human)((by) => h.homes.apply([put(user, "U", null), put(firm, "X", null)], by)),
         ),
       ).toEqual({
         problem: "home.denied",
@@ -249,7 +256,9 @@ describe("Gate 3: homes, settings and logical paths", () => {
       // Gate 4 at the service: a path that is not inside a home is refused before any row.
       expect(
         yield* refusal(
-          h.homes.apply([put(at(h.home("user"), "../escape"), "X", null)]).pipe(h.as(human)),
+          h.write(human)((by) =>
+            h.homes.apply([put(at(h.home("user"), "../escape"), "X", null)], by),
+          ),
         ),
       ).toMatchObject({ problem: "home.invalid-path", status: 422 });
     }),
@@ -262,7 +271,7 @@ describe("Gate 3: homes, settings and logical paths", () => {
         const h = yield* bootHost("homes-then");
         const user = at(h.home("user"), "Settings/aperture.json");
         const firm = at(h.home("firm"), "Settings/aperture.json");
-        yield* h.homes.apply([put(user, "old-user", null)]).pipe(h.as(human));
+        yield* h.write(human)((by) => h.homes.apply([put(user, "old-user", null)], by));
         const t3Failed = new Refused({
           problem: "t3.unavailable",
           status: 503,
@@ -277,9 +286,13 @@ describe("Gate 3: homes, settings and logical paths", () => {
         });
         expect(
           yield* refusal(
-            h.homes
-              .applyThen([put(user, "new-user", "old-user"), put(firm, "new-firm", null)], failing)
-              .pipe(h.as(human)),
+            h.write(human)((by) =>
+              h.homes.applyThen(
+                [put(user, "new-user", "old-user"), put(firm, "new-firm", null)],
+                failing,
+                by,
+              ),
+            ),
           ),
         ).toEqual({
           problem: "t3.unavailable",
@@ -302,9 +315,13 @@ describe("Gate 3: homes, settings and logical paths", () => {
           return yield* t3Failed;
         });
         const partial = yield* refusal(
-          h.homes
-            .applyThen([put(user, "new-user", "old-user"), put(firm, "new-firm", null)], racing)
-            .pipe(h.as(human)),
+          h.write(human)((by) =>
+            h.homes.applyThen(
+              [put(user, "new-user", "old-user"), put(firm, "new-firm", null)],
+              racing,
+              by,
+            ),
+          ),
         );
         expect(partial.problem).toBe("home.rollback-incomplete");
         expect(partial.message).toBe(
@@ -317,9 +334,9 @@ describe("Gate 3: homes, settings and logical paths", () => {
         expect(yield* h.fileText(firm)).toBe("someone else");
 
         // Success returns both the writes and `then`'s value.
-        const ok = yield* h.homes
-          .applyThen([put(user, "saved", "old-user")], Effect.succeed("t3-applied"))
-          .pipe(h.as(human));
+        const ok = yield* h.write(human)((by) =>
+          h.homes.applyThen([put(user, "saved", "old-user")], Effect.succeed("t3-applied"), by),
+        );
         expect(ok.result).toBe("t3-applied");
         expect(ok.writes.map((w) => w.sha256)).toEqual([sha256Hex("saved")]);
       }),
@@ -329,25 +346,35 @@ describe("Gate 3: homes, settings and logical paths", () => {
     Effect.gen(function* () {
       const h = yield* bootHost("homes-stop");
       const fans = at(h.home("user"), "Settings/fans.json");
-      const [peaWrite] = yield* h.homes.apply([put(fans, "pea-1", null)]).pipe(h.as(pea));
+      const [peaWrite] = yield* h.write(pea)((by) => h.homes.apply([put(fans, "pea-1", null)], by));
       h.runs.stopped.add("thread-1");
       let thenRan = false;
-      const attempts: ReadonlyArray<Effect.Effect<unknown, Refused, RequestIdentity>> = [
-        h.homes.apply([put(fans, "pea-2", "pea-1")]),
-        h.homes.applyThen(
-          [put(fans, "pea-2", "pea-1")],
-          Effect.sync(() => void (thenRan = true)),
-        ),
-        h.homes.undo(peaWrite!.seq),
+      const attempts: ReadonlyArray<(by: Writer) => Effect.Effect<unknown, Refused>> = [
+        (by) => h.homes.apply([put(fans, "pea-2", "pea-1")], by),
+        (by) =>
+          h.homes.applyThen(
+            [put(fans, "pea-2", "pea-1")],
+            Effect.sync(() => void (thenRan = true)),
+            by,
+          ),
+        (by) => h.homes.undo(peaWrite!.seq, by),
       ];
       for (const attempt of attempts)
-        expect(yield* refusal(attempt.pipe(h.as(pea)))).toMatchObject({ problem: "run.stopped" });
+        expect(yield* refusal(h.write(pea)(attempt))).toMatchObject({ problem: "run.stopped" });
       expect(thenRan).toBe(false);
       expect(yield* h.fileText(fans)).toBe("pea-1");
       expect((yield* h.rows).map((r) => r.seq)).toEqual([1]);
       // A person is never stopped by a Pea run.
-      yield* h.homes.apply([put(fans, "human", "pea-1")]).pipe(h.as(human));
+      yield* h.write(human)((by) => h.homes.apply([put(fans, "human", "pea-1")], by));
       expect(yield* h.fileText(fans)).toBe("human");
+      // A read-only session cannot mint a Writer.
+      expect(
+        yield* refusal(
+          writer({ requestId: crypto.randomUUID(), caller: human, readOnly: true }).pipe(
+            Effect.provide(h.ctx),
+          ),
+        ),
+      ).toMatchObject({ problem: "auth.read-only", status: 403 });
     }),
   );
 
@@ -357,8 +384,8 @@ describe("Gate 3: homes, settings and logical paths", () => {
       Effect.gen(function* () {
         const h = yield* bootHost("homes-settle-retract");
         const fans = at(h.home("user"), "Settings/fans.json");
-        yield* h.homes.apply([put(fans, "A", null)]).pipe(h.as(human));
-        const [w2] = yield* h.homes.apply([put(fans, "B", "A")]).pipe(h.as(human));
+        yield* h.write(human)((by) => h.homes.apply([put(fans, "A", null)], by));
+        const [w2] = yield* h.write(human)((by) => h.homes.apply([put(fans, "B", "A")], by));
         // What a crashed undo of write 2 leaves: its row pending, write 2 marked undone by it,
         // and the file never moved (it still holds the undo's prior bytes, B).
         yield* h.db
@@ -400,7 +427,7 @@ describe("Gate 3: homes, settings and logical paths", () => {
           [1, "applied", null],
           [2, "applied", null],
         ]);
-        const undo = yield* h.homes.undo(w2!.seq).pipe(h.as(human));
+        const undo = yield* h.write(human)((by) => h.homes.undo(w2!.seq, by));
         expect(undo).toMatchObject({ seq: 4, sha256: sha256Hex("A"), priorSha256: sha256Hex("B") });
         expect(yield* h.fileText(fans)).toBe("A");
       }),
@@ -477,12 +504,15 @@ describe("Gate 3: homes, settings and logical paths", () => {
       });
       const document = documentKeySchema.parse("doc-1");
       h.pointers.set(document, "\\\\server\\Projects\\P1\\Pe");
-      yield* h.homes
-        .apply([
-          put(at(h.home("user"), "Settings/fans.json"), '{"rpm":1}', null),
-          put(at(project, "Settings/fans.json"), "not json", null),
-        ])
-        .pipe(h.as(human));
+      yield* h.write(human)((by) =>
+        h.homes.apply(
+          [
+            put(at(h.home("user"), "Settings/fans.json"), '{"rpm":1}', null),
+            put(at(project, "Settings/fans.json"), "not json", null),
+          ],
+          by,
+        ),
+      );
       const tiers = yield* h.reads.tiers("fans", document).pipe(h.reading);
       expect(tiers.map((t) => [t.home.tier, t.at.relPath, t.value, t.problem === null])).toEqual([
         ["user", "Settings/fans.json", { rpm: 1 }, true],
@@ -516,8 +546,8 @@ describe("Gate 3: homes, settings and logical paths", () => {
       const fansB = at(b.home("user"), "Settings/fans.json");
       yield* Effect.all(
         [
-          a.homes.apply([put(fansA, "from-a", null)]).pipe(a.as(human)),
-          b.homes.apply([put(fansB, "from-b", null)]).pipe(b.as(pea)),
+          a.write(human)((by) => a.homes.apply([put(fansA, "from-a", null)], by)),
+          b.write(pea)((by) => b.homes.apply([put(fansB, "from-b", null)], by)),
         ],
         { concurrency: "unbounded" },
       );
@@ -529,17 +559,16 @@ describe("Gate 3: homes, settings and logical paths", () => {
       expect((yield* b.rows).map((r) => [r.seq, r.homeId])).toEqual([[1, fansB.homeId]]);
       // Stop on host B's thread does not reach host A.
       b.runs.stopped.add("thread-1");
-      yield* a.homes.apply([put(fansA, "pea-on-a", "from-a")]).pipe(a.as(pea));
+      yield* a.write(pea)((by) => a.homes.apply([put(fansA, "pea-on-a", "from-a")], by));
       expect(
-        yield* refusal(b.homes.apply([put(fansB, "x", "from-b")]).pipe(b.as(pea))),
+        yield* refusal(b.write(pea)((by) => b.homes.apply([put(fansB, "x", "from-b")], by))),
       ).toMatchObject({
         problem: "run.stopped",
       });
       expect(
-        yield* a.homes.undo(2).pipe(
-          a.as(pea),
-          Effect.map((w) => w.seq),
-        ),
+        yield* a
+          .write(pea)((by) => a.homes.undo(2, by))
+          .pipe(Effect.map((w) => w.seq)),
       ).toBe(3);
       expect((yield* b.homes.history(fansB)).map((w) => w.seq)).toEqual([1]);
     }),

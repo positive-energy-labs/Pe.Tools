@@ -37,6 +37,7 @@ import {
   type Sha256,
   type StepContribution,
   type Sync,
+  type Writer,
 } from "../ports.ts";
 import {
   ActionJournal,
@@ -665,9 +666,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
       }).pipe(Effect.orDie);
 
     const journal = ActionJournal.of({
-      admit: (admission: ActionAdmission) =>
+      admit: (admission: ActionAdmission, by: Writer) =>
         Effect.gen(function* () {
-          const { caller } = yield* RequestIdentity;
+          const { caller } = by;
           const fence = yield* db.fence.pipe(Effect.mapError(storage));
           if (!fence.open)
             return yield* new Refused({
@@ -808,6 +809,15 @@ export const makeJournal = (options: JournalOptions = {}) =>
           return asReceipt(draft);
         }),
 
+      execute: (_command, _input, _by, _options) =>
+        Effect.fail(
+          new Refused({
+            problem: "command.unimplemented",
+            status: 501,
+            message: "ActionJournal.execute is implemented in w4-s1a-journal-commands.",
+          }),
+        ),
+
       wait: (id) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -848,9 +858,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
             .map(asReceipt);
         }),
 
-      cancel: (id) =>
+      cancel: (id, by) =>
         Effect.gen(function* () {
-          const { caller } = yield* RequestIdentity;
+          const { caller } = by;
           const at = yield* Clock.currentTimeMillis;
           const hit = yield* db
             .tx("journal.cancel", (tx) => {
@@ -911,10 +921,11 @@ export const makeJournal = (options: JournalOptions = {}) =>
     /** Every Work write checks its caller's run inside its own transaction (ADR 0038). */
     const guarded = <A>(
       label: string,
+      by: Writer,
       write: (tx: CoreDb, caller: Caller, at: number) => A | Refused,
     ) =>
       Effect.gen(function* () {
-        const { caller } = yield* RequestIdentity;
+        const { caller } = by;
         const at = yield* Clock.currentTimeMillis;
         const result = yield* db
           .tx(
@@ -928,28 +939,28 @@ export const makeJournal = (options: JournalOptions = {}) =>
       fact(tx, "work", null, { deps: [`work:${workAddress(key)}`] }, at);
 
     const workWrite = WorkWrite.of({
-      put: (key, update) =>
-        guarded("work.put", (tx, caller, at) => {
+      put: (key, update, by) =>
+        guarded("work.put", by, (tx, caller, at) => {
           const stored = putWork(tx, key, update, caller, at);
           if (stored instanceof Refused) return stored;
           published(tx, key, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
-      remove: (key, expectedRevision) =>
-        guarded("work.remove", (tx, _caller, at) => {
+      remove: (key, by, expectedRevision) =>
+        guarded("work.remove", by, (tx, _caller, at) => {
           const refusal = removeWork(tx, key, expectedRevision);
           if (!refusal) published(tx, key, at);
           return refusal ?? undefined;
         }),
-      undo: (key, options) =>
-        guarded("work.undo", (tx, caller, at) => {
+      undo: (key, by, options) =>
+        guarded("work.undo", by, (tx, caller, at) => {
           const stored = undoWork(tx, key, options ?? {}, caller, at);
           if (stored instanceof Refused) return stored;
           published(tx, key, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
-      retire: (key, retirement) =>
-        guarded("work.retire", (tx, _caller, at) => {
+      retire: (key, retirement, by) =>
+        guarded("work.retire", by, (tx, _caller, at) => {
           const result = retireWork(tx, key, retirement, at);
           if (result.retired.length) published(tx, key, at);
           return result;
