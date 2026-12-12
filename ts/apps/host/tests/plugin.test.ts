@@ -972,7 +972,18 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       initiatingRole: "owner",
     });
     expect((await post(inSession, list(3))).status).toBe(200);
-    // What Pea files is stamped with T3's thread and the turn live when it arrived (R2 now).
+    // What Pea files is stamped with T3's thread and the turn live when it arrived (R2 now),
+    // and the per-hop `x-pe-context` minted for nested calls is retired once the MCP hop finishes.
+    let capturedHopContext: string | undefined;
+    const captureNestedHop = (req: {
+      url?: string;
+      headers: Record<string, string | string[] | undefined>;
+    }) => {
+      if (req.url === "/pe/agent-feedback" && typeof req.headers["x-pe-context"] === "string") {
+        capturedHopContext = req.headers["x-pe-context"];
+      }
+    };
+    harness.server.on("request", captureNestedHop);
     const filed = await post(
       inSession,
       JSON.stringify({
@@ -985,9 +996,22 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
         },
       }),
     );
+    harness.server.off("request", captureNestedHop);
     const filedText = ((await filed.json()) as { result: { content: Array<{ text: string }> } })
       .result.content[0]!.text;
     const feedbackId = (JSON.parse(filedText) as { feedbackId: string }).feedbackId;
+    expect(capturedHopContext).toBeTruthy();
+    const replayedHop = await fetch(`${base}/pe/agent-feedback`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-pe-context": capturedHopContext!,
+      },
+      body: JSON.stringify({ surface: "replay-probe", expected: "refused", observed: "replayed" }),
+    });
+    expect(replayedHop.status).toBe(403);
+    expect(replayedHop.headers.get("x-pe-refusal")).toBe("context.unknown");
+    await replayedHop.body?.cancel();
     const db = new DatabaseSync(
       join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"),
       { readOnly: true },
