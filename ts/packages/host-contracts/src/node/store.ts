@@ -183,8 +183,10 @@ export function writeGenerated(file: GeneratedFile, bytes: Uint8Array | string):
 
 /**
  * The one way to write into a home (ADR 0037 rule 5): a compare-and-swap on SHA-256.
- * `expectSha256: null` means the file must not exist. Before an overwrite the prior bytes go to
- * `<blobRoot>/sha256/<hash>` on this machine (rule 7, the safety net), and the receipt names them.
+ * `expectSha256: null` means the file must not exist. When `blobRoot` is supplied, the prior bytes
+ * are rested at `<blobRoot>/sha256/<hash>` on this machine before an overwrite (rule 7, the safety
+ * net) and returned in `priorBlob`; callers that already rested prior bytes in `BlobStore` (such as
+ * `HomesService`) omit `blobRoot` (`restPrior: false`) to avoid duplicating the rest.
  */
 function writeHomeFile(
   path: string,
@@ -514,7 +516,11 @@ export async function readHomeAsync<T>(file: StoredFile<T, "home">, signal?: Abo
   }
 }
 
-/** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */
+/**
+ * The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the
+ * file must not exist). Pass `{ restPrior: false }` only when the caller has already rested the
+ * prior bytes durably in `BlobStore` (e.g. `HomesService`).
+ */
 export function writeHome<T>(
   file: StoredFile<T, "home">,
   bytes: Uint8Array | string,

@@ -48,7 +48,7 @@ import { bodyOf } from "@pe/host-internal/read-graph";
 import { commands } from "@pe/product-catalog/actions";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
-import { Effect, Layer, Scope, Stream } from "effect";
+import { type Context, Effect, Layer, Scope, Stream } from "effect";
 import type { HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
@@ -65,6 +65,7 @@ import { readsOnly } from "./gateway-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
 import { commandLeafRefusal, fleetLifetime } from "./fleet-helpers.ts";
+import type { HomesServices } from "./home-apply.ts";
 import { NativeReadRecorder } from "./native-reads.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
@@ -291,6 +292,7 @@ type CommandDependencies = FamilyActionDependencies &
   Pick<HostOffers, "projectLifetime" | "runPods"> &
   InstancesActionDependencies & {
     nativeRead?: HostNativeRead["Service"];
+    homesServices?: Context.Context<HomesServices>;
   };
 
 /** The offer as this host's own executors take it: `HeavyReadCache`, kept captures, roots, and files. */
@@ -349,7 +351,11 @@ function commandRegistry(
     sheetExecutors(fleet, deps, products.sheets),
     catalogWorkExecutors(fleet, deps),
     findingsExecutors(deps.workspace, fleet, deps.config),
-    settingsFileExecutors(fleet, { homeRead: deps.homeRead, homes: deps.homes }),
+    settingsFileExecutors(fleet, {
+      homeRead: deps.homeRead,
+      homes: deps.homes,
+      homesServices: deps.homesServices,
+    }),
   ]) {
     for (const [key, factory] of Object.entries(group)) {
       if (Object.hasOwn(implementations, key)) throw Error(`Command '${key}' has two executors`);
@@ -537,6 +543,7 @@ function toCoreCommand(
     readonly journal: ActionJournal["Service"];
     readonly workWrite?: WorkWrite["Service"];
     readonly workspace?: FamilyActionDependencies["workspace"];
+    readonly homesServices?: Context.Context<HomesServices>;
   },
 ): CoreCommand<ActionAdmission, BoundExecutorPlan> {
   return {
@@ -714,12 +721,19 @@ function toCoreCommand(
             }),
         };
 
-        const result = yield* executor
+        const baseRun = executor
           .run(boundPlan.context, execution)
           .pipe(
             Effect.provide(attemptHostLayer as unknown as Layer.Layer<AttemptServices>),
+            Effect.provideService(RequestIdentity, boundPlan.by),
             Effect.mapError(toRefused),
           );
+        const result = yield* options.homesServices
+          ? Effect.provideContext(
+              baseRun as Effect.Effect<unknown, Refused, HomesServices>,
+              options.homesServices,
+            )
+          : baseRun;
 
         let confirmedRetirement: CommandRetirementPlan | null = null;
         if (executor.retire && boundPlan.workConsumedAt !== null) {
@@ -749,7 +763,7 @@ export interface CommandRuntime {
   readonly execute: (
     admission: ActionAdmission,
     by: Writer,
-    options?: { readonly wait?: boolean },
+    options?: { readonly wait?: boolean; readonly resent?: boolean; readonly sentAt?: string },
   ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
   readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
   readonly subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope>;
@@ -798,7 +812,12 @@ export function bindCommandRuntime(
         bootstrapExecutor(deps.config) as unknown as CoreCommand<unknown, unknown>,
         admission.input,
         by,
-        { id: admission.id, wait: options?.wait },
+        {
+          id: admission.id,
+          wait: options?.wait,
+          resent: options?.resent,
+          sentAt: options?.sentAt,
+        },
       );
     }
     const executor = resolve(admission.key);
@@ -806,10 +825,13 @@ export function bindCommandRuntime(
       journal,
       workWrite: deps.workWrite,
       workspace: deps.workspace,
+      homesServices: deps.homesServices,
     });
     return journal.execute(coreCommand, admission, by, {
       id: admission.id,
       wait: options?.wait,
+      resent: options?.resent,
+      sentAt: options?.sentAt,
     });
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {

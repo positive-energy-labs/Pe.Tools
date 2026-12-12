@@ -73,10 +73,13 @@ function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[]
         hasActiveDocument: Boolean(active),
         activeDocumentKey: active?.act.key ?? null,
         activeDocumentTitle: active?.title ?? null,
-        activeDocumentPath: null,
-        activeDocumentIsFamilyDocument: false,
-        activeDocumentIsWorkshared: false,
-        activeDocumentIsModelInCloud: false,
+        activeDocumentPath: active?.path ?? null,
+        activeDocumentIsFamilyDocument: active?.isFamilyDocument ?? false,
+        activeDocumentIsWorkshared:
+          active?.persistence === "local-workshared" ||
+          active?.persistence === "cloud" ||
+          Boolean(active?.centralPath),
+        activeDocumentIsModelInCloud: active?.persistence === "cloud",
         activeDocumentCloudModelGuid: null,
         activeDocumentCloudModelUrn: null,
         activeDocumentCloudProjectGuid: null,
@@ -85,13 +88,21 @@ function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[]
         runtimeFramework: null,
         runtimeAssemblies: [],
         sharedParametersFilename: null,
+        ...(roster.lineage?.length ? { documentLineage: roster.lineage } : {}),
         openDocuments: docs.map((doc) => ({
           openId: doc.act.fence.openId,
           key: doc.act.key,
           fence: doc.act.fence,
           title: doc.title,
-          isFamilyDocument: false,
+          path: doc.path ?? null,
+          address: doc.address ?? null,
+          isFamilyDocument: doc.isFamilyDocument ?? false,
+          isWorkshared:
+            doc.persistence === "local-workshared" ||
+            doc.persistence === "cloud" ||
+            Boolean(doc.centralPath),
           isActive: doc.isActive,
+          ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
         })),
       } as unknown as BridgeStateSnapshot,
     };

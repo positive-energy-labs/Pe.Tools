@@ -11,6 +11,7 @@ import {
   ActionJournal,
   AuthorityDb,
   CheckpointHistory,
+  FactClock,
   HeavyReadCache,
   HomeRead,
   HomesService,
@@ -41,7 +42,7 @@ import { openShellState } from "./places.ts";
 import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/node/outward-sends";
 import type { ThreadPresence } from "@pe/host-contracts/pe-api";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
-import { Effect, FiberSet, Stream } from "effect";
+import { type Context, Effect, FiberSet, Stream } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
 import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
@@ -69,8 +70,13 @@ import {
 } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
+import type { HomesServices } from "./home-apply.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import { homeWriteTimelineSource, onSettingWritten, watchSettingTiers } from "./tiered-settings.ts";
+import {
+  createHomeWriteTimelineSource,
+  onSettingWritten,
+  watchSettingTiers,
+} from "./tiered-settings.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
@@ -91,8 +97,10 @@ export interface HostPeCore {
   readonly cache: HeavyReadCache["Service"];
   readonly history: CheckpointHistory["Service"];
   readonly readDoor: ReadDoor["Service"];
+  readonly factClock: FactClock["Service"];
   readonly homes: HomesService["Service"];
   readonly homeRead: HomeRead["Service"];
+  readonly homesServices: Context.Context<HomesServices>;
   readonly workRead: WorkRead["Service"];
   readonly workWrite: WorkWrite["Service"];
 }
@@ -123,8 +131,13 @@ function* hostPeRoutes(
     packageScanLog.in(hostState().directory("host", config.serviceName, "log")),
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
-  // The core journal commits `host_fact` rows; this tail is how they reach the Register (P-049).
-  const facts = yield* openHostFacts();
+  // The core journal commits `host_fact` rows; this tail is how they reach the Register (P-049),
+  // and every `HostFacts.append` advances `FactClock` with its exact committed seq (P-066).
+  const facts = yield* openHostFacts((entries) => {
+    for (const { dep, seq } of entries) {
+      forkCallback(core.factClock.commit(dep, seq));
+    }
+  });
   // Fleet changes, fanned out to the route callbacks that follow the open documents.
   // Also discover `projectHome` once per live non-family document opening via `project.home.get`
   // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.
@@ -435,7 +448,11 @@ function* hostPeRoutes(
   };
   const hostObserve = hostResourceObserver({
     fleet,
+    revitRead,
     journal,
+    cache: core.cache,
+    shell,
+    workspace: hostWork?.workspace,
     machine: hostMachineFace,
     catalogObserve: (request, publish) => {
       const key = readingKey(request);
@@ -443,6 +460,12 @@ function* hostPeRoutes(
         ...(request.session ? { bridgeSessionId: request.session } : {}),
         ...(request.doc ? { documentKey: request.doc } : {}),
       };
+      if (request.changesOnly) {
+        let revision = 0;
+        const emitChange = () => publish(resourceSnapshot(key, ++revision));
+        emitChange();
+        return catalog.observe(emitChange, scope);
+      }
       const emit = () => {
         void catalog
           .read(scope, false)
@@ -479,7 +502,19 @@ function* hostPeRoutes(
     registrations,
     ...(hostWork
       ? {}
-      : { store: peDbRouteDocumentStore(() => sharedPeDb(desktopPeDbPath(config))) }),
+      : {
+          store: peDbRouteDocumentStore(
+            () => sharedPeDb(desktopPeDbPath(config)),
+            Date.now,
+            (targetKey, seq) => {
+              try {
+                forkCallback(core.factClock.commit(feedDep.work(targetKey), seq));
+              } catch {
+                // Ignore unspellable route keys.
+              }
+            },
+          ),
+        }),
     stateRoot: config.rootPath,
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>
@@ -574,6 +609,7 @@ function* hostPeRoutes(
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     noticesPresence: (caller, presence) => register.beat(caller, presence),
+    homesServices: core.homesServices,
   });
   if (readRuntime) {
     readRuntime.observe = routes.observe;
@@ -614,7 +650,9 @@ function* hostPeRoutes(
     facts.append({ kind: "reading", key: WORK_TIMELINE_READ, dep: feedDep.shell });
   });
   // Home writes are a Timeline source of this host, registered here and released with it.
-  const stopHomeWriteTimeline = registerTimelineSource(homeWriteTimelineSource);
+  const stopHomeWriteTimeline = registerTimelineSource(
+    createHomeWriteTimelineSource(core.homesServices),
+  );
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();

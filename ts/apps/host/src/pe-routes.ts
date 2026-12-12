@@ -78,6 +78,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { ShellDomain } from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
+import type { HomesServices } from "./home-apply.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import {
   graphRouteIds,
@@ -86,6 +87,7 @@ import {
   requirePeMount,
 } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
+import { doorPermissionMiddleware } from "./door-permission.ts";
 import { refusalHeaders, workActorOf } from "./gateway-catalog.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { ThreadPointerPort } from "./thread-pointers.ts";
@@ -200,6 +202,7 @@ export interface PeRoutesOptions {
     identity?: RequestIdentityValue,
   ) => Promise<unknown>;
   noticesPresence?: (caller: string, presence: ThreadPresence) => void;
+  homesServices?: Context.Context<HomesServices>;
 }
 
 export interface PeRouteInvocation {
@@ -563,8 +566,18 @@ export function createPeRoutes(options: PeRoutesOptions) {
         : json(saved);
     },
 
-    "aperture.put": async ({ request }) => {
-      const saved = await saveApertureGateway(await request.json().catch(() => null));
+    "aperture.put": async ({ request, invocation }) => {
+      if (!options.homesServices || !invocation.identity) {
+        return json(
+          { error: { code: "aperture.refused", message: "Homes services are unavailable." } },
+          503,
+        );
+      }
+      const saved = await saveApertureGateway(
+        await request.json().catch(() => null),
+        options.homesServices,
+        invocation.identity,
+      );
       return "refused" in saved
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);
@@ -1089,42 +1102,6 @@ async function workKey(
     : invalid("Expected a document key");
 }
 
-/**
- * The declared permission at the door, before the body is read: `read` admits anyone; `caller` any
- * identified caller; `human`/`admin` a person; `human-or-pea`/`grant` a person or Pea. Every
- * non-GET door that declares more than `read`/`caller` mints a `Writer`, so a read-only identity or
- * a stopped Pea run is refused `auth.read-only`/`run.*` here and its handler never runs.
- */
-const admitRoute = (
-  permission: string,
-  method: string,
-  identity: RequestIdentityValue,
-  door: string,
-) =>
-  Effect.gen(function* () {
-    if (permission === "read") return;
-    const { caller } = identity;
-    const refuse = (problem: string, status: number, message: string) =>
-      Effect.fail(new Refused({ problem, status, message: `Refused at ${door}: ${message}` }));
-    if (caller.kind === "anonymous")
-      return yield* refuse("context.missing", 401, "anonymous callers are read-only.");
-    if ((permission === "human" || permission === "admin") && caller.kind !== "human")
-      return yield* refuse(
-        "human.only",
-        403,
-        `this route is human-only; ${caller.kind} calls are refused.`,
-      );
-    if (
-      (permission === "human-or-pea" || permission === "grant") &&
-      caller.kind !== "human" &&
-      caller.kind !== "pea"
-    )
-      return yield* refuse("human.only", 403, "only a human or Pea may act here.");
-    if (method !== "GET" && identity.readOnly)
-      return yield* refuse("auth.read-only", 403, "read-only sessions cannot write.");
-    if (method !== "GET" && permission !== "caller") yield* writer(identity);
-  });
-
 /** Marks error responses already normalized by `addPeHttpRoutes` so `peApiErrorsLayer` skips rebuild. */
 const normalizedPeResponses = new WeakSet<HttpServerResponse.HttpServerResponse>();
 
@@ -1152,20 +1129,6 @@ export const addPeHttpRoutes = (
               status: 409,
               problem: "history.read-only",
             });
-          const admitted = yield* admitRoute(
-            route.permission,
-            request.method,
-            Context.get(context, RequestIdentity),
-            path,
-          ).pipe(
-            Effect.as(undefined),
-            Effect.catch((refusal) => Effect.succeed(refusal)),
-          );
-          if (admitted) {
-            const refused = HttpServerResponse.fromWeb(refusalResponse(admitted));
-            normalizedPeResponses.add(refused);
-            return refused;
-          }
           let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
@@ -1248,8 +1211,9 @@ export const peCoreRoutes = (
   routes: ReturnType<typeof createPeRoutes>,
   invocation: PeInvocationFactory,
 ) =>
-  HttpRouter.use((router) =>
-    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }),
+  Layer.mergeAll(
+    HttpRouter.use((router) => addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) })),
+    doorPermissionMiddleware,
   ).pipe(Layer.provide(httpProblems));
 
 const invalidParamEncoding = () =>

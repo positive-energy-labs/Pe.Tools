@@ -13,7 +13,7 @@
  * rather than let a tool call back into its own MCP session.
  */
 import { Context, Effect, Layer, Scope } from "effect";
-import { HttpEffect, HttpRouter, type HttpServerRequest } from "effect/http";
+import { HttpEffect, HttpRouter, HttpServerRequest, type HttpServerResponse } from "effect/http";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import { RequestIdentity, type RequestIdentityValue } from "./ports.ts";
@@ -77,15 +77,25 @@ const toRequest = (input: RequestInfo | URL, init?: RequestInit): Request => {
   return request;
 };
 
+export interface SharedInProcDoor {
+  /** In-process client/fetch door backed by the single built inner `HttpRouter`. */
+  readonly door: InProcDoor;
+  /** Live HTTP handler backed by that exact same single built inner `HttpRouter` (zero double-build). */
+  readonly httpApp: Effect.Effect<
+    HttpServerResponse.HttpServerResponse,
+    unknown,
+    HttpServerRequest.HttpServerRequest | RequestIdentity | Scope.Scope
+  >;
+}
+
 /**
- * Builds a door over `routes` in the current `Scope`. The routes see the caller's own service
- * instances (the door captures the current context; it never builds a second host), and a route
- * layer that fails to build fails this effect with its typed error. Closing the `Scope` releases
- * the routes; a request after that is rejected.
+ * Builds `routes` ONCE into ONE `HttpRouter` in the current `Scope`, returning BOTH the in-process
+ * `InProcDoor` and the live `httpApp` handler backed by that exact same built router so external
+ * HTTP and in-process callers share ONE set of route layers, watchers, and subscriptions (P-070).
  */
-export const makeInProcDoor = <A, E, R>(
+export const makeSharedInProcDoor = <A, E, R>(
   routes: Layer.Layer<A, E, R>,
-): Effect.Effect<InProcDoor, E, Scope.Scope | InProcDoorServices<A, R>> =>
+): Effect.Effect<SharedInProcDoor, E, Scope.Scope | InProcDoorServices<A, R>> =>
   Effect.gen(function* () {
     const ambient = Context.omit(
       Scope.Scope,
@@ -101,10 +111,11 @@ export const makeInProcDoor = <A, E, R>(
     ) as Layer.Layer<A | HttpRouter.HttpRouter, E>;
     const freshMemoMap = yield* Layer.makeMemoMap;
     const built = yield* Layer.buildWithMemoMap(app, freshMemoMap, scope);
+    const innerEffect = Context.get(built, HttpRouter.HttpRouter).asHttpEffect();
     const dispatch = HttpEffect.toWebHandlerWith<
       A | HttpRouter.HttpRouter,
       Scope.Scope | HttpServerRequest.HttpServerRequest
-    >(built)(Context.get(built, HttpRouter.HttpRouter).asHttpEffect()) as (
+    >(built)(innerEffect) as (
       request: Request,
       context: Context.Context<RequestIdentity>,
     ) => Promise<Response>;
@@ -136,9 +147,42 @@ export const makeInProcDoor = <A, E, R>(
         }
       };
 
-    return {
+    const door: InProcDoor = {
       handle,
       fetch: (identity) => fetchFor(identity) as typeof globalThis.fetch,
       client: (identity) => createPeClient(IN_PROC_BASE_URL, fetchFor(identity)),
-    } satisfies InProcDoor;
+    };
+
+    const httpApp: SharedInProcDoor["httpApp"] = Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest;
+      const reqIdentity = yield* RequestIdentity;
+      const reqScope = yield* Scope.Scope;
+      const reqContext = Context.merge(
+        built,
+        Context.make(HttpServerRequest.HttpServerRequest, req).pipe(
+          Context.add(RequestIdentity, reqIdentity),
+          Context.add(Scope.Scope, reqScope),
+        ),
+      );
+      return yield* (
+        innerEffect as Effect.Effect<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          A | HttpRouter.HttpRouter | PerRequest
+        >
+      ).pipe(Effect.provideContext(reqContext));
+    });
+
+    return { door, httpApp };
   });
+
+/**
+ * Builds a door over `routes` in the current `Scope`. The routes see the caller's own service
+ * instances (the door captures the current context; it never builds a second host), and a route
+ * layer that fails to build fails this effect with its typed error. Closing the `Scope` releases
+ * the routes; a request after that is rejected.
+ */
+export const makeInProcDoor = <A, E, R>(
+  routes: Layer.Layer<A, E, R>,
+): Effect.Effect<InProcDoor, E, Scope.Scope | InProcDoorServices<A, R>> =>
+  Effect.map(makeSharedInProcDoor(routes), ({ door }) => door);

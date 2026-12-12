@@ -13,7 +13,8 @@
  */
 import type { FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { Effect, Layer, Stream } from "effect";
+import { Clock, Effect, Layer, Stream } from "effect";
+import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
@@ -24,8 +25,8 @@ import {
 import { homeReadLayer, homesServiceLayer, type HomeReadOptions } from "./homes/index.ts";
 import { journalLayer, type JournalOptions } from "./journal/index.ts";
 import {
+  AuthorityDb,
   ContentStore,
-  type AuthorityDb,
   type BlobStore,
   type CacheDb,
   type ContentAddress,
@@ -81,6 +82,7 @@ export type CoreServices =
   | HeavyReadCache
   | CheckpointHistory
   | ReadDoor
+  | FactClock
   | HomesService
   | HomeRead;
 
@@ -130,20 +132,58 @@ const openStamp = ({ act: { fence } }: FleetDocument) =>
 const factFeedLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const clock = yield* FactClock;
+    const db = yield* AuthorityDb;
     const fleet = yield* RevitFleet;
     const content = yield* ContentStore;
     const commit = (deps: Iterable<FeedDep>) =>
-      Effect.forEach(deps, (dep) => clock.commit(dep), { discard: true });
+      Effect.gen(function* () {
+        const list = [...deps];
+        if (!list.length) return;
+        const nowMs = yield* Clock.currentTimeMillis;
+        // Persist reading facts in `host_fact` so `ReadDoor.seq` and `/feed` share one monotonic
+        // sequence space (P-064) and every subsequent `/feed` fact has `fact.seq > held.seq`.
+        const committed = yield* db
+          .tx("fact-feed.commit", (tx) =>
+            list.map((dep) => ({
+              dep,
+              seq: tx
+                .insert(hostFact)
+                .values({
+                  kind: "reading",
+                  runRef: null,
+                  payloadJson: JSON.stringify({ kind: "reading", key: dep, dep }),
+                  createdMs: nowMs,
+                })
+                .returning({ seq: hostFact.seq })
+                .get()!.seq,
+            })),
+          )
+          .pipe(Effect.orElseSucceed(() => list.map((dep) => ({ dep, seq: undefined }))));
+        for (const entry of committed) {
+          yield* clock.commit(entry.dep, entry.seq);
+        }
+      });
 
     // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
     // ending is always followed by a roster without it, so the roster diff covers it.
     let opens = new Map<string, FleetDocument>();
+    let rosterInitialized = false;
     const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
+      if (
+        event.type === "roster" &&
+        !rosterInitialized &&
+        event.roster.sessions.length === 0 &&
+        event.roster.documents.length === 0
+      ) {
+        rosterInitialized = true;
+        return [];
+      }
       const moved = new Set<FeedDep>([feedDep.inventory]);
       const touch = (document: FleetDocument) =>
         spelled(() => feedDep.document(document.act.key)).forEach((dep) => moved.add(dep));
       if (event.type === "document-changed") touch(event.document);
       if (event.type === "roster") {
+        rosterInitialized = true;
         const next = new Map(event.roster.documents.map((row) => [slot(row), row]));
         for (const [key, before] of opens) {
           const now = next.get(key);
@@ -184,20 +224,22 @@ export function hostCoreLayer(
       )
     : fleetLayer;
 
-  // Build ONE FactClock per host instance before journal/homes so WorkWrite, ActionJournal,
-  // HomesService, RevitFleet, ContentStore, and ReadDoor all share the single monotonic clock (P-049).
-  const clock = FactClock.layer(options.factClockMaxDeps);
-  const journal = journalLayer(options.journal).pipe(
-    Layer.provideMerge(Layer.mergeAll(fleet, clock)),
-  );
-  const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
-    Layer.provideMerge(journal),
-  );
+  // Build ONE FactClock (with `externalSeq` backed by AuthorityDb `max(host_fact.seq)` for P-064)
+  // and Cache/History BEFORE journal/homes so WorkWrite, ActionJournal (including automatic
+  // after-write History checkpoints), HomesService, RevitFleet, ContentStore, and ReadDoor all
+  // share the single monotonic clock and history store (P-025, P-049, P-064).
+  const clock = FactClock.layerWithDb(options.factClockMaxDeps);
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
   );
-  const readDeps = Layer.mergeAll(homes, cacheAndHistory, ReadRegistry.from(options.reads ?? []));
+  const journal = journalLayer(options.journal).pipe(
+    Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
+  );
+  const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
+    Layer.provideMerge(journal),
+  );
+  const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
   const doorBase = ReadDoorLive.pipe(Layer.provideMerge(readDeps));
   const door =
     options.readDoorMaxRetries !== undefined

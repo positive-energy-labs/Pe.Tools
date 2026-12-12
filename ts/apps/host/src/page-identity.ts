@@ -66,6 +66,7 @@ export type PageLoad = {
     readonly surface: "revit-strip" | "revit-pane";
     readonly session: string;
   } | null;
+  readonly readOnly: boolean;
   readonly issuedAt: number;
   readonly lifetimeMs: number;
 };
@@ -128,6 +129,7 @@ export function mintPageLoad(
   target: DocumentKey | null,
   now = Date.now(),
   view: PageLoad["view"] = null,
+  readOnly = false,
 ) {
   const token = mintHostCredential("page-load");
   pageLoads.set(token, {
@@ -135,6 +137,7 @@ export function mintPageLoad(
     page,
     target,
     view,
+    readOnly,
     issuedAt: now,
     lifetimeMs: PAGE_LOAD_LIFETIME_MS,
   });
@@ -280,7 +283,6 @@ export const pagePreflight: Readonly<Record<string, string>> = {
  * Never trusts self-asserted client headers; returns `{ refusal }` on invalid/retired/browser tokens.
  */
 export function callerOf(
-  _principal: { readonly kind: "local" | "tailnet" },
   headers: Readonly<Record<string, string | undefined>>,
 ):
   | { readonly caller: Caller }

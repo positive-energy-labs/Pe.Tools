@@ -5,7 +5,7 @@
  * (Stop marks a thread; admission refuses its Pea calls), not a double of any call.
  */
 import { eq } from "drizzle-orm";
-import { Context, Effect, Exit, Layer, Option } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect";
 import { describe, expect } from "vite-plus/test";
 import type { Caller, FeedDep } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent";
@@ -13,10 +13,14 @@ import {
   AuthorityDb,
   ContentStore,
   DbError,
+  FactClock,
   FeedDeps,
   HomeRead,
   HomesService,
+  hostCoreLayer,
+  ReadDoor,
   Refused,
+  RequestIdentity,
   RunRegistry,
   sha256Hex,
   writer,
@@ -28,6 +32,8 @@ import {
   type Writer,
 } from "../src/index.ts";
 import { homeReadLayer, homesServiceLayer, homeWrite } from "../src/homes/index.ts";
+import { defineRead } from "../src/reads/index.ts";
+import { z } from "zod";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer } from "./in-memory-layer.ts";
 
@@ -572,5 +578,76 @@ describe("Gate 3: homes, settings and logical paths", () => {
       ).toBe(3);
       expect((yield* b.homes.history(fansB)).map((w) => w.seq)).toEqual([1]);
     }),
+  );
+
+  effectTest(
+    "C7: HomesService.apply advances FactClock synchronously and forces ReadDoor retry even without ContentStore.changes",
+    () =>
+      Effect.gen(function* () {
+        const host = createInMemoryTestLayer({ serviceName: "homes-c7" });
+        const runs = stoppableRuns();
+        const baseCtx = yield* Layer.build(Layer.mergeAll(host.layer, runs.layer));
+        const baseContent = Context.get(baseCtx, ContentStore);
+        // Silence ContentStore.changes so ONLY HomesService.apply's `commitContentDeps` can move FactClock.
+        const silentContent = ContentStore.of({ ...baseContent, changes: Stream.empty });
+        const ports = Layer.succeedContext(Context.add(baseCtx, ContentStore, silentContent));
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let attempts = 0;
+        const user = (yield* silentContent.homes).find((h) => h.tier === "user")!;
+        const fans = at(user, "Settings/fans.json");
+
+        const fansRead = defineRead({
+          key: "settings.fans",
+          input: z.object({}),
+          run: () =>
+            Effect.gen(function* () {
+              const hr = yield* HomeRead;
+              attempts++;
+              const tier = yield* hr.file(fans);
+              if (attempts === 1) {
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(release);
+              }
+              return Option.isSome(tier) ? decoder.decode(tier.value.bytes) : null;
+            }),
+        });
+        const services = hostCoreLayer({ reads: [fansRead] }).pipe(Layer.provideMerge(ports));
+        const ctx = yield* Layer.build(services);
+        const homes = Context.get(ctx, HomesService);
+        const readDoor = Context.get(ctx, ReadDoor);
+        const clock = Context.get(ctx, FactClock);
+
+        const seqBefore = yield* clock.last;
+
+        // Start a ReadDoor flight reading `Settings/fans.json`; while it is mid-flight, save via HomesService.apply.
+        const readFiber = yield* Effect.forkChild(
+          readDoor.value({ read: "settings.fans", args: {} }).pipe(
+            Effect.provideService(RequestIdentity, {
+              requestId: "c7-read",
+              caller: human,
+              readOnly: true,
+            }),
+            Effect.provide(ctx),
+          ),
+        );
+
+        yield* Deferred.await(entered);
+        const by = yield* writer({
+          requestId: "c7-req",
+          caller: human,
+          readOnly: false,
+        }).pipe(Effect.provide(ctx));
+        yield* homes.apply([put(fans, '{"rpm":42}', null)], by);
+        const seqAfter = yield* clock.last;
+        expect(seqAfter).toBeGreaterThan(seqBefore);
+
+        yield* Deferred.succeed(release, undefined);
+        const answer = yield* Fiber.join(readFiber);
+        // ReadDoor MUST have detected the FactClock drift from commitContentDeps and retried!
+        expect(attempts).toBe(2);
+        expect(answer.value).toBe('{"rpm":42}');
+        expect(answer.seq).toBeGreaterThanOrEqual(seqAfter);
+      }),
   );
 });

@@ -3,6 +3,9 @@ import {
   documentActTargetSchema,
   documentKeySchema,
   documentLineageEventSchema,
+  nativeReceiptSchema,
+  observedSchema,
+  touchedSchema,
   type Address,
   type DocumentActTarget,
   type DocumentLineageEvent,
@@ -14,7 +17,7 @@ import {
   BridgeWireVerdictsAll,
 } from "@pe/host-contracts/pe-revit-contract";
 import { Schema } from "effect";
-import type { AttemptOutcome } from "../ports.ts";
+import type { AttemptOutcome, NativeStepEvidence } from "../ports.ts";
 
 export const SDK_OP_BODY_LIMIT = 16 * 1024 * 1024;
 
@@ -51,6 +54,9 @@ const opWireBaseFields = {
   result: Schema.optional(Schema.Unknown),
   touched: Schema.optional(Schema.Unknown),
   evidence: Schema.optional(Schema.Unknown),
+  nativeEvidence: Schema.optional(Schema.Unknown),
+  opReceipt: Schema.optional(Schema.Unknown),
+  transport: Schema.optional(Schema.Literals(["bridge", "sdk"])),
   ranOn: Schema.optional(Schema.Unknown),
 } as const;
 
@@ -335,11 +341,56 @@ export function classifyWireReply(
     };
   }
 
+  function extractStepEvidence(effective: OpWireFrame): NativeStepEvidence {
+    const parsedTouched =
+      effective.touched !== undefined ? touchedSchema.safeParse(effective.touched) : null;
+    const rawEvidence = effective.nativeEvidence ?? effective.evidence;
+    const parsedEvidence = rawEvidence !== undefined ? observedSchema.safeParse(rawEvidence) : null;
+    const parsedReceipt =
+      effective.opReceipt !== undefined ? nativeReceiptSchema.safeParse(effective.opReceipt) : null;
+    const touched = parsedTouched?.success ? parsedTouched.data : undefined;
+    const nativeEvidence = parsedEvidence?.success ? parsedEvidence.data : undefined;
+    const opReceipt = parsedReceipt?.success ? parsedReceipt.data : undefined;
+    if (effective.transport === "bridge") {
+      const bridgeReply: NativeStepEvidence["bridgeReply"] =
+        effective.touched === undefined
+          ? "missing-touched"
+          : parsedTouched?.success
+            ? "touched"
+            : "invalid-touched";
+      return {
+        transport: "bridge",
+        bridgeReply,
+        ...(touched !== undefined ? { touched } : {}),
+        ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
+      };
+    }
+    if (opReceipt !== undefined && touched !== undefined) {
+      return {
+        ...(effective.transport ? { transport: effective.transport } : {}),
+        opReceipt,
+        touched,
+        ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
+      };
+    }
+    if (touched !== undefined || nativeEvidence !== undefined) {
+      return {
+        transport: "bridge",
+        bridgeReply: touched !== undefined ? "touched" : "missing-touched",
+        ...(touched !== undefined ? { touched } : {}),
+        ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
+      };
+    }
+    return effective.transport ? { transport: effective.transport } : {};
+  }
+
+  const stepEvidence = extractStepEvidence(effective);
   if (effective.verdict === "ok") {
     return {
       outcome: {
         kind: "succeeded",
         result: effective.result ?? null,
+        ...stepEvidence,
       },
       ranOn: parsedRanOn ?? expected.fallbackTarget,
       requiresEvidence: true,
@@ -350,7 +401,7 @@ export function classifyWireReply(
 
   if (effective.verdict === "cancelled") {
     return {
-      outcome: { kind: "cancelled" },
+      outcome: { kind: "cancelled", ...stepEvidence },
       ranOn: parsedRanOn ?? null,
       requiresEvidence: true,
       storeEvidence: true,
@@ -364,6 +415,7 @@ export function classifyWireReply(
       status: failureStatus(httpStatus, effective),
       message: effective.detail ?? `Revit answered ${effective.verdict}.`,
       ...(effective.result !== undefined ? { payload: effective.result } : {}),
+      ...stepEvidence,
     },
     ranOn: parsedRanOn ?? null,
     requiresEvidence: true,

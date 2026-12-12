@@ -12,6 +12,7 @@ import {
   HostConfig,
   hostCoreLayer,
   PagePreviewCapturer,
+  RevitTransport,
   RhvacRunner,
   type CorePorts,
   type CoreServices,
@@ -20,7 +21,7 @@ import {
   type StepContribution,
   type ToolContribution,
 } from "@pe/host-core";
-import { Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import {
   desktopBlobsRoot,
   desktopCacheDbPath,
@@ -68,6 +69,7 @@ export interface LocalPortsOptions {
   readonly blobs?: { readonly rootDir?: string };
   readonly contentStore?: DesktopContentStoreOptions;
   readonly revitTransport?: DesktopRevitTransportOptions;
+  readonly revitTransportLayer?: Layer.Layer<RevitTransport>;
   readonly principalVerifier?: DesktopPrincipalVerifierOptions;
   readonly credentials?: DesktopCredentialsOptions;
   readonly contributions?: {
@@ -114,10 +116,11 @@ export function localPortsLayer(
       stateRoot: config.stateTree,
       ...options.contentStore,
     }),
-    desktopRevitTransportLayer({
-      config,
-      ...options.revitTransport,
-    }),
+    options.revitTransportLayer ??
+      desktopRevitTransportLayer({
+        config,
+        ...options.revitTransport,
+      }),
     desktopPrincipalVerifierLayer(options.principalVerifier),
     desktopCredentialsLayer({
       config,
@@ -144,12 +147,27 @@ export function desktopHostLayer(
   options: DesktopHostOptions = {},
 ): Layer.Layer<DesktopHostServices> {
   const ports = localPortsLayer(config, options.ports);
-  const coreOptions: HostCoreOptions =
-    options.core?.reads !== undefined
-      ? options.core
-      : {
-          ...options.core,
-          reads: makeDesktopReadDefinitions(options.readRuntime ?? {}),
-        };
+  const readRuntime = options.readRuntime ?? {};
+  const projectPointer =
+    options.core?.homeRead?.projectPointer ??
+    ((document) =>
+      readRuntime.fleet
+        ? readRuntime.fleet.roster.pipe(
+            Effect.map((roster) => {
+              const found = roster.documents.find((d) => d.act.key === document)?.projectHome;
+              return found ? Option.some(found) : Option.none<string>();
+            }),
+          )
+        : Effect.succeed(Option.none<string>()));
+  const coreOptions: HostCoreOptions = {
+    ...options.core,
+    homeRead: {
+      ...options.core?.homeRead,
+      projectPointer,
+    },
+    ...(options.core?.reads !== undefined
+      ? {}
+      : { reads: makeDesktopReadDefinitions(readRuntime) }),
+  };
   return hostCoreLayer(coreOptions).pipe(Layer.provideMerge(ports));
 }

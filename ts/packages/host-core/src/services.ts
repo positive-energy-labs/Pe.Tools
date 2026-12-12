@@ -189,13 +189,20 @@ export class ActionJournal extends Context.Service<
     readonly admit: (
       admission: ActionAdmission,
       by: Writer,
+      options?: { readonly resent?: boolean; readonly sentAt?: string },
     ) => Effect.Effect<ActionReceipt, Refused>;
     /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
     readonly execute: <I, P>(
       command: Command<I, P>,
       input: I,
       by: Writer,
-      options?: { readonly id?: string; readonly intentSha?: Sha256; readonly wait?: boolean },
+      options?: {
+        readonly id?: string;
+        readonly intentSha?: Sha256;
+        readonly wait?: boolean;
+        readonly resent?: boolean;
+        readonly sentAt?: string;
+      },
     ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
     /** Resolves at the terminal row. Survives the caller's interruption: the journal owns the work. */
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;

@@ -26,11 +26,8 @@ import {
   type Writer,
 } from "@pe/host-core";
 import { homeWrite } from "@pe/host-core/homes";
-import { Cause, Context, Effect, Exit, Layer, ManagedRuntime, Option } from "effect";
-import { desktopHostLayer } from "./compose.ts";
-import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { Cause, Context, Effect, Exit, Option } from "effect";
 import { homeIdOf } from "./home-file-kind.ts";
-import { EMPTY_SDK_DISCOVERY } from "./local/revit-discovery.ts";
 
 export { homeFileKind, homeIdOf } from "./home-file-kind.ts";
 
@@ -82,74 +79,22 @@ export const addressOf = ({ tier, root, path, pointer }: HomeFileAt) =>
 
 export type HomesServices = HomesService | ContentStore | AuthorityDb | RunRegistry;
 
-let boundContext: Context.Context<HomesServices> | undefined;
-let standaloneRuntime:
-  | {
-      readonly key: string;
-      readonly runtime: ManagedRuntime.ManagedRuntime<HomesServices, never>;
-    }
-  | undefined;
-
-/**
- * Bind the booted host's single `@pe/host-core` service context so Promise-shaped home doors
- * (`tiered-settings.ts`, `settings.ts`) share the host's live `HomesService` and `RunRegistry`.
- */
-export function bindHomesServices(context: Context.Context<HomesServices> | undefined): () => void {
-  const previous = boundContext;
-  boundContext = context;
-  return () => {
-    if (boundContext === context) boundContext = previous;
-  };
-}
-
-function homesLayerFor(config: DesktopHostConfigValue): Layer.Layer<HomesServices> {
-  return desktopHostLayer(config, {
-    ports: {
-      revitTransport: { discover: EMPTY_SDK_DISCOVERY },
-    },
-  });
-}
-
-function resolveHomesRunner(): {
-  readonly runPromiseExit: <A, E>(
-    effect: Effect.Effect<A, E, HomesServices>,
-  ) => Promise<Exit.Exit<A, E>>;
-  readonly runPromise: <A, E>(effect: Effect.Effect<A, E, HomesServices>) => Promise<A>;
-} {
-  if (boundContext) {
-    const context = boundContext;
-    return {
-      // effect-edge: island, phase 5
-      runPromiseExit: (effect) => Effect.runPromiseExit(Effect.provideContext(effect, context)),
-      // effect-edge: island, phase 5
-      runPromise: (effect) => Effect.runPromise(Effect.provideContext(effect, context)),
-    };
-  }
-  const config = resolveDesktopHostConfig();
-  const key = `${config.lane}\0${config.serviceName}\0${config.rootPath}`;
-  if (!standaloneRuntime || standaloneRuntime.key !== key) {
-    const prior = standaloneRuntime?.runtime;
-    if (prior) void prior.dispose().catch(() => {});
-    standaloneRuntime = {
-      key,
-      runtime: ManagedRuntime.make(homesLayerFor(config)),
-    };
-  }
-  return standaloneRuntime.runtime;
-}
-
 export type HomeOutcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly refused: Refused };
 
-/** Runs one Homes effect under the caller's real `RequestIdentity` (never mints `readOnly: false`). */
+/**
+ * Runs one Homes effect against the booted host's single `@pe/host-core` service context under the
+ * caller's real `RequestIdentity` (zero module globals, zero second `desktopHostLayer`, P-030/P-070).
+ */
 export async function runHomes<A>(
+  services: Context.Context<HomesServices>,
   identity: RequestIdentityValue,
   effect: Effect.Effect<A, Refused, HomesServices | RequestIdentity>,
 ): Promise<HomeOutcome<A>> {
   // effect-edge: island, phase 5
-  const exit = await resolveHomesRunner().runPromiseExit(
-    Effect.provideService(effect, RequestIdentity, identity),
+  const exit = await Effect.runPromiseExit(
+    Effect.provideService(effect, RequestIdentity, identity).pipe(Effect.provideContext(services)),
   );
   if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
   const failure = Cause.findErrorOption(exit.cause);
@@ -212,12 +157,14 @@ const undoHomeWithWriter = (
 
 /** Save one file through `HomesService.apply` under the caller's real `RequestIdentity`. */
 export const applyHome = (
+  services: Context.Context<HomesServices>,
   file: HomeFileAt,
   bytes: Uint8Array | string,
   expectedSha256: string | null,
   identity: RequestIdentityValue,
 ): Promise<HomeOutcome<HomeWrite>> =>
   runHomes(
+    services,
     identity,
     Effect.gen(function* () {
       const by = yield* writerFromContext;
@@ -227,6 +174,7 @@ export const applyHome = (
 
 /** File first: save, then `then`; a failing `then` undoes the save and says what was restored. */
 export const applyHomeThen = <A>(
+  services: Context.Context<HomesServices>,
   file: HomeFileAt,
   bytes: Uint8Array | string,
   expectedSha256: string | null,
@@ -235,6 +183,7 @@ export const applyHomeThen = <A>(
   thenRefused: (error: unknown) => Refused,
 ): Promise<HomeOutcome<{ readonly write: HomeWrite; readonly result: A }>> =>
   runHomes(
+    services,
     identity,
     Effect.gen(function* () {
       const by = yield* writerFromContext;
@@ -249,8 +198,13 @@ export const applyHomeThen = <A>(
   );
 
 /** Undo write `seq` under the caller's real `RequestIdentity`. */
-export const undoHome = (seq: number, identity: RequestIdentityValue) =>
+export const undoHome = (
+  services: Context.Context<HomesServices>,
+  seq: number,
+  identity: RequestIdentityValue,
+) =>
   runHomes(
+    services,
     identity,
     Effect.gen(function* () {
       const by = yield* writerFromContext;
@@ -288,6 +242,8 @@ const homeWriteLogEffect: Effect.Effect<readonly HomeWriteRecord[], never, Autho
   );
 
 /** Every applied home write in `seq` order, with its author. */
-export const homeWriteLog = (): Promise<readonly HomeWriteRecord[]> =>
+export const homeWriteLog = (
+  services: Context.Context<AuthorityDb>,
+): Promise<readonly HomeWriteRecord[]> =>
   // effect-edge: island, phase 5
-  resolveHomesRunner().runPromise(homeWriteLogEffect);
+  Effect.runPromise(Effect.provideContext(homeWriteLogEffect, services));

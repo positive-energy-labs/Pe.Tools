@@ -1,4 +1,5 @@
 import {
+  ADMISSION_RESEND_HEADER,
   actionAdmissionSchema,
   blobUploadSchema,
   documentKeySchema,
@@ -21,6 +22,8 @@ import {
 import type { TsOnlyOperationKey, TsOnlyRequest } from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
+  AuthorityDb,
+  ContentStore,
   HeavyReadCache,
   HomeRead,
   HomesService,
@@ -30,7 +33,7 @@ import {
   RevitFleet,
   RevitRead,
   RhvacRunner,
-  WorkRead,
+  RunRegistry,
   WorkWrite,
   writer,
   type FleetRoster,
@@ -47,7 +50,8 @@ import {
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
-import { Effect, Layer, Option, Schema } from "effect";
+import { NodeFileSystem } from "@effect/platform-node";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
@@ -70,13 +74,12 @@ import type { FamiliesReader } from "./families-reader.ts";
 import {
   admitAnonymousCall,
   consentedRead,
-  readsOnly,
   refusalHeaders,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
-import { getHostStatus, openShellPath, tailLogs } from "./local-ops.ts";
+import { getHostStatus, listBridgeSessions, openShellPath, tailLogs } from "./local-ops.ts";
 import { capturePackage } from "./packages.ts";
 import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
 import { readSchedule } from "./schedule-actions.ts";
@@ -89,7 +92,7 @@ import {
   writeMember,
 } from "./settings.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
-import { settingsGatewayLocal, writeSettingTier } from "./tiered-settings.ts";
+import { settingsGatewayLocal } from "./tiered-settings.ts";
 
 /*
  * The browser/CLI wire over `@pe/host-core` (ADR 0072): `POST /call { key, request? }`, the
@@ -260,10 +263,6 @@ const pointerOwner = (pointers: ThreadPointers | undefined) =>
     ? Effect.succeed(pointers)
     : Effect.fail(refuse("pointers.unavailable", 409, "Pointers need this host's thread store."));
 
-/** A host-local write: the caller's Writer first (read-only identities refuse here). */
-const writes = <A, E, R>({ identity }: LocalCall, run: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(writerOf(identity), () => run);
-
 const rosterStatus = Effect.gen(function* () {
   const roster = yield* (yield* RevitFleet).roster;
   return yield* getHostStatus({
@@ -273,36 +272,18 @@ const rosterStatus = Effect.gen(function* () {
 });
 
 const sessionRows = Effect.gen(function* () {
-  const roster = yield* (yield* RevitFleet).roster;
-  return {
-    complete: roster.complete,
-    sessions: roster.sessions.map((session) => ({
-      ...session,
-      documents: roster.documents
-        .filter((document) => document.sessionId === session.sessionId)
-        .map(({ act, title, isActive, changeRevision }) => ({
-          key: act.key,
-          fence: act.fence,
-          title,
-          isActive,
-          changeRevision,
-        })),
-    })),
-  };
+  const fleet = yield* RevitFleet;
+  return yield* listBridgeSessions(fleet.roster);
 });
 
-const localEntries = {
-  "pointers.point": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.gen(function* () {
-        const input = yield* decodeRequest("pointers.point", call.request);
-        return (yield* pointerOwner(call.pointers)).point(
-          pointerThread(call.identity.caller, undefined),
-          input,
-        );
-      }),
-    ),
+/**
+ * Read-only host-local entries served directly on `/call`.
+ * Every mutating host-local op (`host.shell.open`, `settings.tiers.write`, `pod.member.write`,
+ * `pod.member.save`, `aps.auth.login`, `aps.auth.logout`, `pointers.point`, `pointers.dismiss`)
+ * is retired on `/call` and runs exclusively through `/actions` behind `ActionJournal` + `Writer`
+ * (P-062).
+ */
+const localReadEntries = {
   "pointers.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pointers.list", call.request);
@@ -310,17 +291,6 @@ const localEntries = {
         pointerThread(call.identity.caller, input.thread),
       );
     }),
-  "pointers.dismiss": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.gen(function* () {
-        const input = yield* decodeRequest("pointers.dismiss", call.request);
-        return (yield* pointerOwner(call.pointers)).dismiss(
-          pointerThread(call.identity.caller, input.thread),
-          input.id,
-        );
-      }),
-    ),
   "host.status": () => rosterStatus,
   "host.topology": () =>
     Effect.gen(function* () {
@@ -334,13 +304,6 @@ const localEntries = {
   "bridge.sessions.list": () => sessionRows,
   "logs.tail": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
-  "host.shell.open": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.flatMap(decodeRequest("host.shell.open", call.request), (input) =>
-        openShellPath(input),
-      ),
-    ),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pod.list", call.request);
@@ -366,28 +329,6 @@ const localEntries = {
       const { owner } = yield* decodeRequest("settings.tiers.read", call.request);
       return { tiers: readSettingTiers(owner, (yield* homesOf(call)).pointer) };
     }),
-  "settings.tiers.write": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.gen(function* () {
-        const input = yield* decodeRequest("settings.tiers.write", call.request);
-        const homes = yield* homesOf(call);
-        if (input.tier === "project" && !homes.pointer)
-          return yield* refuse(
-            "home.project-unavailable",
-            409,
-            "A project setting write requires an open document with a bound project home.",
-          );
-        const wrote = yield* Effect.tryPromise({
-          try: () =>
-            writeSettingTier(input, { pointer: homes.pointer, caller: call.identity.caller }),
-          catch: (error) => refuse("settings.write", 500, said(error)),
-        });
-        if (!wrote.ok) return yield* refuse("settings.write", wrote.status, wrote.message);
-        const { ok: _ok, ...written } = wrote;
-        return written;
-      }),
-    ),
   "pod.member.read": (call: LocalCall) =>
     Effect.gen(function* () {
       return yield* readMember(
@@ -395,38 +336,10 @@ const localEntries = {
         yield* homesOf(call),
       );
     }),
-  "pod.member.write": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.gen(function* () {
-        return yield* writeMember(
-          yield* decodeRequest("pod.member.write", call.request),
-          yield* homesOf(call),
-        );
-      }),
-    ),
-  "pod.member.save": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.gen(function* () {
-        return yield* saveMember(
-          yield* decodeRequest("pod.member.save", call.request),
-          yield* homesOf(call),
-        );
-      }),
-    ),
   "aps.auth.status": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("aps.auth.status", call.request), (input) =>
       autodeskCall(() => call.aps.status(input)),
     ),
-  "aps.auth.login": (call: LocalCall) =>
-    writes(
-      call,
-      Effect.flatMap(decodeRequest("aps.auth.login", call.request), (input) =>
-        autodeskCall(() => call.aps.login(input)),
-      ),
-    ),
-  "aps.auth.logout": (call: LocalCall) => writes(call, autodeskCall(call.aps.logout)),
   "aps.auth.token": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("aps.auth.token", call.request), (input) =>
       autodeskCall(() => call.aps.token(input)),
@@ -435,8 +348,8 @@ const localEntries = {
   Record<TsOnlyOperationKey, (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>>
 >;
 
-const hasLocalEntry = (key: string): key is keyof typeof localEntries =>
-  Object.hasOwn(localEntries, key);
+const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
+  Object.hasOwn(localReadEntries, key);
 
 /* ── /call ───────────────────────────────────────────────────────────────────────────────── */
 
@@ -554,13 +467,26 @@ const callHandler = (
 
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
+      if ((localOp.effects?.length ?? 0) > 0) {
+        if (caller.kind === "page") {
+          return yield* refuse(
+            "grant.context-cannot-hold",
+            403,
+            `Pages cannot invoke mutating operation '${key}' through /call.`,
+          );
+        }
+        return yield* refuse(
+          "operation.mutation",
+          409,
+          "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+        );
+      }
       const parsed = localOp.request
         ? yield* Schema.decodeUnknownEffect(
             localOp.request as Schema.Codec<unknown, unknown, never, never>,
             { onExcessProperty: "error" },
           )(request ?? {}).pipe(Effect.mapError((error) => invalid(key, error.message)))
         : (request ?? {});
-      if ((localOp.effects?.length ?? 0) > 0) yield* writerOf(identity);
       const rhvacRunner = yield* RhvacRunner;
       const value = yield* localOp
         .run(parsed as never, offer)
@@ -572,13 +498,29 @@ const callHandler = (
     }
 
     if (isTsOnlyOperationKey(key)) {
-      if (!hasLocalEntry(key))
+      if (
+        caller.kind === "page" &&
+        (!hasLocalReadEntry(key) || key.startsWith("aps.auth.") || key.startsWith("pointers."))
+      ) {
         return yield* refuse(
-          "operation.not-local",
-          409,
-          `${key} has no host-local body on /call; submit it to /actions.`,
+          "grant.context-cannot-hold",
+          403,
+          `Pages cannot invoke '${key}' through /call.`,
         );
-      const value = yield* localEntries[key]({ request, target: named, identity, aps, pointers });
+      }
+      if (!hasLocalReadEntry(key))
+        return yield* refuse(
+          "operation.mutation",
+          409,
+          "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+        );
+      const value = yield* localReadEntries[key]({
+        request,
+        target: named,
+        identity,
+        aps,
+        pointers,
+      });
       return Response.jsonUnsafe(value ?? null);
     }
 
@@ -654,8 +596,12 @@ const actionsAdmit = (runtime: CommandRuntime) =>
       try: () => actionAdmissionSchema.parse(body),
       catch: (error) => invalid("actions.admit", said(error)),
     });
+    const sentAt = req.headers[ADMISSION_RESEND_HEADER];
     const row = yield* runtime
-      .execute(admission, by, { wait: false })
+      .execute(admission, by, {
+        wait: false,
+        ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
+      })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
   });
@@ -740,20 +686,13 @@ const route = <E, R>(
   return HttpRouter.add(door.method, door.path, answered(handle));
 };
 
-/**
- * The `/call`, `/actions` and blob doors. The leading two arguments are the retired capture store
- * and action dependencies; compositions still pass `undefined` for them until K1 drops them.
- */
-export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
-  _captures?: undefined,
-  _actionDeps?: undefined,
-  composition?: {
-    readonly origin?: () => string;
-    readonly families?: FamiliesReader["Service"];
-    readonly pointers?: ThreadPointers;
-    readonly workspace?: import("@pe/runtime").RouteWorkspace;
-  },
-) {
+/** The `/call`, `/actions` and blob doors over `@pe/host-core` + the host's single Work/Pointers graph. */
+export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?: {
+  readonly origin?: () => string;
+  readonly families?: FamiliesReader["Service"];
+  readonly pointers?: ThreadPointers;
+  readonly workspace?: import("@pe/runtime").RouteWorkspace;
+}) {
   if (process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, ""))
     return yield* Effect.die(
       Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
@@ -767,9 +706,17 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
   const cache = yield* HeavyReadCache;
   const homeRead = yield* HomeRead;
   const homes = yield* HomesService;
+  const content = yield* ContentStore;
+  const authorityDb = yield* AuthorityDb;
+  const runs = yield* RunRegistry;
   const workWrite = yield* WorkWrite;
   const rhvac = yield* RhvacRunner;
   const pagePreviewCapturer = yield* PagePreviewCapturer;
+  const homesServices = Context.make(HomesService, homes).pipe(
+    Context.add(ContentStore, content),
+    Context.add(AuthorityDb, authorityDb),
+    Context.add(RunRegistry, runs),
+  );
   const marks = Option.getOrUndefined(yield* Effect.serviceOption(HostDocumentMarks));
   const pictures = Option.getOrUndefined(yield* Effect.serviceOption(PictureCaptureStore));
   const homeFiles =
@@ -778,45 +725,112 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
       Effect.provide(HomeFiles.layer(config.stateTree().home, { firm: null, homes: () => [] })),
     ));
   const kept = new CaptureKinds(config.stateTree().directory("captures"));
+  // Keep capture invalidation live with Revit document changes (P-069).
+  yield* kept.follow(fleet.events);
   const offer = makeHostOffer(cache, homeFiles, { kept }, config);
   const familiesStore = makeFamiliesHeavyStore(cache);
-  const localHandlers: Readonly<
-    Record<
-      string,
-      (
-        input: unknown,
-        scope: { readonly documentKey?: string } | undefined,
-        ctx: { readonly caller?: Caller } | undefined,
-      ) => Promise<unknown>
-    >
-  > = settingsGatewayLocal(async (scope) => {
+  const settingsLocal = settingsGatewayLocal(async (scope) => {
     // effect-edge: island, phase 5
     return (await Effect.runPromise(targetHomes(fleet, scope as never))).pointer ?? undefined;
-  });
+  }, homesServices);
+  type LocalWriteDispatch = (
+    localInput: unknown,
+    localScope: unknown,
+    identity: RequestIdentityValue,
+  ) => Effect.Effect<unknown, unknown>;
+
+  const homesCtxFor = (localScope: unknown) =>
+    Effect.gen(function* () {
+      const pointer = localScope
+        ? (yield* targetHomes(fleet, localScope as never)).pointer
+        : undefined;
+      return { pointer, homesServices };
+    });
+
+  const localWriteEntries: Partial<Record<TsOnlyOperationKey, LocalWriteDispatch>> = {
+    "host.shell.open": (localInput) =>
+      Effect.flatMap(decodeRequest("host.shell.open", localInput), (req) =>
+        openShellPath(req).pipe(Effect.provide(NodeFileSystem.layer)),
+      ),
+    "pointers.point": (localInput, _scope, identity) =>
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pointers.point", localInput);
+        return (yield* pointerOwner(composition?.pointers)).point(
+          pointerThread(identity.caller, undefined),
+          input,
+        );
+      }),
+    "pointers.dismiss": (localInput, _scope, identity) =>
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pointers.dismiss", localInput);
+        return (yield* pointerOwner(composition?.pointers)).dismiss(
+          pointerThread(identity.caller, input.thread),
+          input.id,
+        );
+      }),
+    "pod.member.write": (localInput, localScope, identity) =>
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pod.member.write", localInput);
+        const ctx = yield* homesCtxFor(localScope);
+        return yield* writeMember(input, ctx).pipe(
+          Effect.provideService(RequestIdentity, identity),
+        );
+      }),
+    "pod.member.save": (localInput, localScope, identity) =>
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pod.member.save", localInput);
+        const ctx = yield* homesCtxFor(localScope);
+        return yield* saveMember(input, ctx).pipe(Effect.provideService(RequestIdentity, identity));
+      }),
+    "aps.auth.login": (localInput) =>
+      Effect.flatMap(decodeRequest("aps.auth.login", localInput), (input) =>
+        autodeskCall(() => aps.login(input)),
+      ),
+    "aps.auth.logout": () => autodeskCall(aps.logout),
+  };
+
   const localDispatch: import("./gateway-actions.ts").GatewayLocal = (
     localKey,
     localInput,
     localScope,
     localCtx,
   ) =>
-    Effect.tryPromise({
-      try: async () => {
-        const run = Object.hasOwn(localHandlers, localKey) ? localHandlers[localKey] : undefined;
-        if (run) return run(localInput, localScope as never, localCtx);
-        throw refuse(
-          "operation.not-local",
-          409,
-          `${localKey} is not wired for gateway local dispatch`,
-        );
-      },
-      catch: (error) =>
-        error && typeof error === "object" && "problem" in error && "status" in error
-          ? refuse(
-              String((error as { problem: unknown }).problem),
-              Number((error as { status: unknown }).status),
-              said(error),
-            )
-          : error,
+    Effect.gen(function* () {
+      const caller = localCtx?.caller ?? ({ kind: "anonymous" } as const);
+      const identity: RequestIdentityValue = Option.getOrElse(
+        yield* Effect.serviceOption(RequestIdentity),
+        () => ({
+          requestId: "action-local",
+          caller,
+          readOnly: caller.kind !== "human" && caller.kind !== "pea",
+        }),
+      );
+      if (Object.hasOwn(settingsLocal, localKey)) {
+        return yield* Effect.tryPromise({
+          try: () =>
+            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope as never, {
+              caller: identity.caller,
+              identity,
+            }),
+          catch: (error) =>
+            error && typeof error === "object" && "problem" in error && "status" in error
+              ? refuse(
+                  String((error as { problem: unknown }).problem),
+                  Number((error as { status: unknown }).status),
+                  said(error),
+                )
+              : error,
+        });
+      }
+      const entry = Object.hasOwn(localWriteEntries, localKey)
+        ? localWriteEntries[localKey as keyof typeof localWriteEntries]
+        : undefined;
+      if (entry) return yield* entry(localInput, localScope, identity);
+      return yield* refuse(
+        "operation.not-local",
+        409,
+        `${localKey} is not wired for gateway local dispatch`,
+      );
     });
   const commandRuntime = bindCommandRuntime(
     journal,
@@ -830,6 +844,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
       families: composition?.families,
       homeRead,
       homes,
+      homesServices,
       workWrite,
       pagePreviewCapturer,
       rhvacRunner: rhvac,

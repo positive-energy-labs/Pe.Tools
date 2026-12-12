@@ -2,7 +2,10 @@ import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import type { ServiceFile, ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import {
   ActionJournal,
+  AuthorityDb,
   CheckpointHistory,
+  ContentStore,
+  FactClock,
   HeavyReadCache,
   HomeRead,
   HomesService,
@@ -27,7 +30,6 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
-import { bindHomesServices } from "./home-apply.ts";
 import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
 import { installedTrayArguments, startInstalledTray, trayExecutable } from "./installed-tray.ts";
@@ -111,8 +113,6 @@ export const hostProgram = (
       const coreContext = yield* Layer.build(
         desktopHostLayer(config, { ...hostOptions, readRuntime }),
       );
-      const releaseHomes = bindHomesServices(coreContext);
-      yield* Effect.addFinalizer(() => Effect.sync(releaseHomes));
       const coreLayer = Layer.succeedContext(coreContext);
       const telemetry = Context.get(
         yield* Layer.build(ReceiptExport.layer(stamps).pipe(Layer.provide(coreLayer))),
@@ -291,12 +291,20 @@ export const peRoutesLayer = (
       const cache = yield* HeavyReadCache;
       const history = yield* CheckpointHistory;
       const readDoor = yield* ReadDoor;
+      const factClock = yield* FactClock;
       const homes = yield* HomesService;
+      const content = yield* ContentStore;
+      const authorityDb = yield* AuthorityDb;
       const homeRead = yield* HomeRead;
       const workRead = yield* WorkRead;
       const workWrite = yield* WorkWrite;
       const update = yield* UpdateReader;
       const telemetry = yield* ReceiptExport;
+      const homesServices = Context.make(HomesService, homes).pipe(
+        Context.add(ContentStore, content),
+        Context.add(AuthorityDb, authorityDb),
+        Context.add(RunRegistry, runs),
+      );
 
       const core = {
         config,
@@ -307,8 +315,10 @@ export const peRoutesLayer = (
         cache,
         history,
         readDoor,
+        factClock,
         homes,
         homeRead,
+        homesServices,
         workRead,
         workWrite,
       };

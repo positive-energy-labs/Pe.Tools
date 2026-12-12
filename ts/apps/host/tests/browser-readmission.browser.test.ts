@@ -1,4 +1,7 @@
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { NodeHttpServer } from "@effect/platform-node";
@@ -6,12 +9,19 @@ import { expect } from "vite-plus/test";
 import { openBrowser } from "@pe/browser";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { RequestIdentity, RunRegistry } from "@pe/host-core";
 import { effectTest } from "./effect-test.ts";
-import { coreRequestIdentityMiddleware } from "../src/app.ts";
-import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { coreRequestIdentityMiddleware, makePeAppLayer } from "../src/app.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+} from "../src/desktop-config.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
 import { desktopPrincipalVerifierLayer } from "../src/local/principal-verifier.ts";
+import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 
 /**
  * The crossing the web's `readmit` (apps/web/src/host/runtime.ts) depends on, on real parts: a real
@@ -142,6 +152,173 @@ effectTest(
           // No script ran in the frame, and the page was not reloaded.
           expect(frame).toEqual({ ranScript: false, pageTitle: "the page that stayed" });
           expect(await write()).toEqual({ status: 200, body: { caller: "human" } });
+        } finally {
+          await browser.close();
+        }
+      });
+    }),
+  30_000,
+);
+
+effectTest(
+  "Drive 3 (P-064/P-066): real settings save against booted cutover host emits /feed fact.seq > held.seq and invalidates held read in real Chromium",
+  () =>
+    Effect.gen(function* () {
+      const isolatedDir = mkdtempSync(join(tmpdir(), "pe-browser-drive3-"));
+      const webRoot = join(isolatedDir, "web");
+      mkdtempSync(join(isolatedDir, "run-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => rmSync(isolatedDir, { recursive: true, force: true })),
+      );
+      const { mkdirSync } = yield* Effect.promise(() => import("node:fs"));
+      mkdirSync(webRoot, { recursive: true });
+      writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>drive3</title>");
+
+      const baseOwnership = resolveDesktopHostConfig();
+      const hostOwnership = {
+        ...baseOwnership,
+        rootPath: isolatedDir,
+        stateTree: () => stateTree(isolatedDir),
+      };
+      const server = createServer();
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()));
+      const port = () => (server.address() as import("node:net").AddressInfo).port;
+      const latch = yield* Deferred.make<void>();
+      const handle = yield* Deferred.make<ServiceHostHandle>();
+      const readRuntime: DesktopReadRuntime = {};
+      const coreLayer = desktopHostLayer(hostOwnership, {
+        readRuntime,
+        ports: {
+          authorityDb: { path: desktopPeDbPath(hostOwnership) },
+          cacheDb: { path: join(isolatedDir, "cache.db") },
+          blobs: { rootDir: join(isolatedDir, "blobs") },
+          principalVerifier: { port },
+        },
+      });
+      const { routes, services } = makePeAppLayer(
+        {
+          config: hostOwnership,
+          coreLayer,
+          readRuntime,
+          port: 0,
+          capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
+          lifecycle: { latch, handle },
+          webRoot,
+        },
+        port,
+      );
+      yield* Layer.build(
+        HttpRouter.serve(routes).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              services,
+              NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 }),
+            ),
+          ),
+        ),
+      );
+
+      yield* Effect.promise(async () => {
+        const base = `http://127.0.0.1:${port()}`;
+        const browser = await openBrowser({ mode: "headless" });
+        try {
+          const page = await browser.page();
+          await page.send("Page.enable");
+          const loaded = new Promise<void>((resolve) => {
+            const stop = page.subscribe((event) => {
+              if (event.method === "Page.loadEventFired") (stop(), resolve());
+            });
+          });
+          await page.send("Page.navigate", { url: `${base}/` });
+          await loaded;
+
+          const outcome = await page.evaluate(
+            async (header: string, service: string) => {
+              const readShell = async () => {
+                const res = await fetch("/pe/reads/value", {
+                  method: "POST",
+                  headers: { [header]: service, "content-type": "application/json" },
+                  body: JSON.stringify({ read: "host.resource", args: { kind: "shell" } }),
+                });
+                return { status: res.status, body: (await res.json()) as { seq: number } };
+              };
+              const held = await readShell();
+              const invalidated = new Promise<{ factSeq: number; eventKind: string }>(
+                (resolve, reject) => {
+                  const timer = setTimeout(() => {
+                    es.close();
+                    reject(new Error("Timed out waiting for /feed fact.seq > held.seq"));
+                  }, 8000);
+                  const es = new EventSource(
+                    `/feed?after=${held.body.seq}&service=${encodeURIComponent(service)}`,
+                  );
+                  es.addEventListener("fact", (ev) => {
+                    const parsed = JSON.parse((ev as MessageEvent).data) as {
+                      seq: number;
+                      event?: { kind?: string; state?: string; dep?: string };
+                    };
+                    if (
+                      parsed.seq > held.body.seq &&
+                      ((parsed.event?.kind === "command" && parsed.event.state === "succeeded") ||
+                        parsed.event?.dep?.includes("toolbar.json"))
+                    ) {
+                      clearTimeout(timer);
+                      es.close();
+                      resolve({ factSeq: parsed.seq, eventKind: parsed.event?.kind ?? "unknown" });
+                    }
+                  });
+                },
+              );
+              const saveRes = await fetch("/actions?wait=1", {
+                method: "POST",
+                headers: { [header]: service, "content-type": "application/json" },
+                body: JSON.stringify({
+                  id: "00000000-0000-4000-8000-000000000303",
+                  key: "settings.tiers.write",
+                  target: { kind: "host" },
+                  input: {
+                    owner: "toolbar",
+                    tier: "user",
+                    path: ["ribbon"],
+                    value: "page:@pages/chromium-drive3",
+                    expectedSha256: null,
+                  },
+                }),
+              });
+              const feedFact = await invalidated;
+              // Re-read after invalidation and read updated setting tier back!
+              const fresh = await readShell();
+              const settingRes = await fetch("/call", {
+                method: "POST",
+                headers: { [header]: service, "content-type": "application/json" },
+                body: JSON.stringify({ key: "settings.tiers.read", request: { owner: "toolbar" } }),
+              });
+              const settingBody = (await settingRes.json()) as {
+                tiers?: Array<{
+                  tier: string;
+                  json?: { ribbon?: string };
+                  value?: { ribbon?: string };
+                }>;
+              };
+              const userTier = settingBody.tiers?.find((t) => t.tier === "user");
+              return {
+                heldStatus: held.status,
+                heldSeq: held.body.seq,
+                saveStatus: saveRes.status,
+                factSeq: feedFact.factSeq,
+                freshSeq: fresh.body.seq,
+                ribbonValue: userTier?.value?.ribbon ?? userTier?.json?.ribbon ?? null,
+              };
+            },
+            HOST_RUNTIME_SERVICE_HEADER,
+            hostOwnership.serviceName,
+          );
+
+          expect(outcome.heldStatus).toBe(200);
+          expect([200, 202]).toContain(outcome.saveStatus);
+          expect(outcome.factSeq).toBeGreaterThan(outcome.heldSeq);
+          expect(outcome.freshSeq).toBeGreaterThan(outcome.heldSeq);
+          expect(outcome.ribbonValue).toBe("page:@pages/chromium-drive3");
         } finally {
           await browser.close();
         }

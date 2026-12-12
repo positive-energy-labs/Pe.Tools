@@ -43,8 +43,11 @@ const t3ThreadOf = (caller: Caller): string | undefined => {
   return undefined;
 };
 
-/** Who may keep using a session: a T3 thread, else exactly the transport caller that opened it. */
+/** Who may keep using a session: a paired device, a T3 thread, else the exact transport opener. */
 const principalKey = (caller: Caller) => {
+  const device =
+    caller.kind === "human" || caller.kind === "external-mcp" ? caller.device : undefined;
+  if (device) return JSON.stringify(["device", device]);
   const thread = t3ThreadOf(caller);
   return JSON.stringify(thread !== undefined ? ["t3", thread] : ["opener", caller]);
 };
@@ -76,10 +79,11 @@ type McpServer = Awaited<ReturnType<typeof createPeaMcpServer>>;
 type Session = {
   readonly principal: string;
   /**
-   * The identity every tool call of a non-T3 session runs under: an external MCP client, read
-   * only (an unpaired MCP client never writes, ADR 0062), named by the client it said it was.
+   * The identity every tool call of a non-T3 session runs under: an external MCP client (preserving
+   * paired `device` when the opener was a paired device; unpaired clients stay strictly read-only).
    */
   readonly external: RequestIdentityValue["caller"] | undefined;
+  readonly externalReadOnly: boolean;
   /** In-flight requests of this session, by JSON-RPC id: whose identity a tool call runs under. */
   readonly hops: Map<string | number, RequestIdentityValue>;
   readonly transport: WebStandardStreamableHTTPServerTransport;
@@ -94,7 +98,11 @@ const callIdentity = (
   engineCallId: string | undefined,
 ): RequestIdentityValue => {
   if (session.external)
-    return Object.freeze({ requestId: randomUUID(), caller: session.external, readOnly: true });
+    return Object.freeze({
+      requestId: randomUUID(),
+      caller: session.external,
+      readOnly: session.externalReadOnly || hop.readOnly,
+    });
   const caller = hop.caller;
   // T3's bearer proves the run; the engine's call id only names a call inside it.
   const named =
@@ -164,13 +172,16 @@ function createMcpDoor(
         // T3's thread bearer already named Pea or a read-only t3-client; any other opener becomes
         // an external MCP client of its own, labelled with the client it said it was.
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
+        const openerDevice = identity.caller.kind === "human" ? identity.caller.device : undefined;
         const external: Session["external"] = t3
           ? undefined
           : Object.freeze({
               kind: "external-mcp",
               context: randomUUID(),
               label: typeof info?.name === "string" ? info.name : "MCP client",
+              ...(openerDevice !== undefined ? { device: openerDevice } : {}),
             });
+        const externalReadOnly = !openerDevice || identity.readOnly;
         const hops: Session["hops"] = new Map();
         // Filled once the session object exists; tool calls only arrive after `connect`.
         let opened: Session | undefined;
@@ -201,6 +212,7 @@ function createMcpDoor(
         opened = session = {
           principal: principalKey(identity.caller),
           external,
+          externalReadOnly,
           hops,
           transport,
           server,

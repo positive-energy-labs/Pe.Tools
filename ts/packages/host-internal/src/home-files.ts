@@ -60,9 +60,12 @@ export const desktopHomeDirectorySource = {
       const entries = await readdir(realRoot, { withFileTypes: true });
       const folders: string[] = [];
       for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name.startsWith("."))
+          continue;
         const realEntry = await realpath(join(realRoot, entry.name)).catch(() => null);
         if (!realEntry || !isContainedIn(homeBase, realEntry)) continue;
+        const info = await stat(realEntry).catch(() => null);
+        if (!info?.isDirectory()) continue;
         folders.push(entry.name);
       }
       return { folders: folders.sort((a, b) => a.localeCompare(b)) };
@@ -119,7 +122,7 @@ export const desktopHomeDirectorySource = {
 
   async readFileBytes(home: Home, relPath: string): Promise<Uint8Array | null> {
     const segments = relPath.split("/").filter(Boolean);
-    if (segments.length === 0 || segments.some((s) => s === "." || s === "..")) return null;
+    if (segments.length === 0) return null;
     const base = await realpath(home.root).catch(() => resolve(home.root));
     const target = resolve(base, ...segments);
     const real = await realpath(target).catch(() => null);

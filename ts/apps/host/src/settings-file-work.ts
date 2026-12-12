@@ -4,7 +4,7 @@
  * through the tier writer (`writeSettingTier`).
  */
 import { readFileSync } from "node:fs";
-import { Effect, Option } from "effect";
+import { type Context, Effect, Option } from "effect";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -19,7 +19,8 @@ import {
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
-import type { HomeRead, HomesService } from "@pe/host-core";
+import { RequestIdentity, type HomeRead, type HomesService } from "@pe/host-core";
+import type { HomesServices } from "./home-apply.ts";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import {
   command,
@@ -37,6 +38,7 @@ import { writeSettingTier } from "./tiered-settings.ts";
 export interface SettingsFileDependencies {
   readonly homeRead?: HomeRead["Service"];
   readonly homes?: HomesService["Service"];
+  readonly homesServices?: Context.Context<HomesServices>;
   readonly projectPointers?: () => Promise<ReadonlyArray<string>>;
 }
 
@@ -284,20 +286,30 @@ export function settingsFileExecutors(
         const p = execution.prepared,
           { key } = handleOf(ctx);
         const written = yield* execution.step("file", "settings.tiers.write", p.request, () =>
-          Effect.promise(() =>
-            writeSettingTier(p.request, {
-              pointer: p.pointer,
+          Effect.gen(function* () {
+            if (!deps.homesServices) {
+              return yield* Effect.fail(
+                new StepFailure("Homes services are unavailable on this host.", 503, "refused"),
+              );
+            }
+            const identity = Option.getOrElse(yield* Effect.serviceOption(RequestIdentity), () => ({
+              requestId: ctx.admission.id,
               caller: ctx.caller,
-              expectedPath: p.path,
-            }),
-          ).pipe(
-            Effect.flatMap((wrote) => {
-              if (!wrote.ok)
-                return Effect.fail(new StepFailure(wrote.message, wrote.status, "refused"));
-              const { ok: _ok, ...file } = wrote;
-              return Effect.succeed(file);
-            }),
-          ),
+              readOnly: ctx.caller.kind !== "human" && ctx.caller.kind !== "pea",
+            }));
+            const wrote = yield* Effect.promise(() =>
+              writeSettingTier(p.request, {
+                services: deps.homesServices!,
+                identity,
+                pointer: p.pointer,
+                expectedPath: p.path,
+              }),
+            );
+            if (!wrote.ok)
+              return yield* Effect.fail(new StepFailure(wrote.message, wrote.status, "refused"));
+            const { ok: _ok, ...file } = wrote;
+            return file;
+          }),
         );
         // The written bytes are the next basis; a writer racing in between leaves the basis unset.
         const bytes = readFileSync(p.path, "utf8");

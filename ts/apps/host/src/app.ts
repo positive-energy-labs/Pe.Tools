@@ -4,7 +4,7 @@ import {
   NodeHttpServerRequest,
   NodeServices,
 } from "@effect/platform-node";
-import { catalogWorkSpecs } from "@pe/host-contracts/agent";
+import { catalogWorkSpecs, feedDep } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -16,8 +16,9 @@ import { authorizeShutdownFor } from "@pe/host-contracts/node/service-credential
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import {
   CheckpointHistory,
+  FactClock,
   identify,
-  makeInProcDoor,
+  makeSharedInProcDoor,
   PrincipalVerifier,
   RequestIdentity,
   RevitFleet,
@@ -28,11 +29,12 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
-import { hostLoadedFamilies } from "@pe/product-catalog/node/families-admission";
+import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
+import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
-import { type PeaRuntimeCapabilities } from "@pe/runtime";
+import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
-import { Deferred, Effect, Layer, Option, Stream } from "effect";
+import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -46,8 +48,13 @@ import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer, type DesktopHostOptions, type DesktopHostServices } from "./compose.ts";
 import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
-import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import {
+  DesktopHostConfig,
+  desktopPeDbPath,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
+import { doorPermissionMiddleware } from "./door-permission.ts";
 import { FamiliesReader } from "./families-reader.ts";
 import { feedRoute } from "./feed.ts";
 import { refusalHeaders } from "./gateway-catalog.ts";
@@ -59,7 +66,7 @@ import {
   ServiceFileLive,
 } from "./host-lifecycle.ts";
 import { peRoutesLayer } from "./host-program.ts";
-import { getHostStatus } from "./local-ops.ts";
+import { getHostStatus, listBridgeSessions } from "./local-ops.ts";
 import {
   isDirectLoopback,
   type T3McpSession,
@@ -83,8 +90,9 @@ import {
   pagePreflight,
 } from "./page-identity.ts";
 import { nativeViews } from "./page-native-view.ts";
-import { peApiErrorsLayer } from "./pe-routes.ts";
+import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { pagesRoute } from "./pages-route.ts";
+import { threadPointerPort } from "./thread-pointers.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
@@ -275,11 +283,24 @@ export const coreRequestIdentityMiddleware = (
           );
         }
 
-        // Direct-loopback service claim token (`x-pe-service-token`) for /admin/* custody doors.
+        // Direct-loopback service claim token (`x-pe-service-token`) strictly for `/admin/shutdown`
+        // and `/admin/window` custody doors (P-062(d): never blanket authority on any other path).
         // Before `onListening` publishes the service claim (S2 + L5), direct-loopback non-browser
         // owner/unclaimed shutdown requests are admitted so startup shutdown never hangs.
+        const isServiceAdminPath = pathname === "/admin/shutdown" || pathname === "/admin/window";
         const presentedServiceToken = flatHeaders["x-pe-service-token"];
-        if (directLoopback && !browser) {
+        if (presentedServiceToken !== undefined && !isServiceAdminPath) {
+          return Response.jsonUnsafe(
+            {
+              refusal: {
+                code: "grant.context-cannot-hold",
+                detail: "Service tokens are valid only on /admin/shutdown and /admin/window.",
+              },
+            },
+            { status: 403, headers: refusalHeaders("grant.context-cannot-hold") },
+          );
+        }
+        if (directLoopback && !browser && isServiceAdminPath) {
           const polled = yield* Deferred.poll(lifecycle.handle);
           const claimed =
             polled._tag === "Some"
@@ -367,7 +388,7 @@ export const coreRequestIdentityMiddleware = (
             const pageId: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: pageCaller,
-              readOnly: false,
+              readOnly: load.readOnly,
             };
             const response = yield* Effect.provideService(handler, RequestIdentity, pageId);
             return Response.setHeaders(response, pageCors);
@@ -684,6 +705,7 @@ function makeRevitComposition(
   spa: SpaFallback = () => emptyNotFound,
   origin?: () => string,
   _frontendReady = Effect.succeed(true),
+  hostWork?: Pick<HostWork, "workspace" | "pointers">,
 ) {
   return {
     routes: Layer.mergeAll(
@@ -696,7 +718,12 @@ function makeRevitComposition(
       Layer.unwrap(
         Effect.gen(function* () {
           const families = yield* FamiliesReader;
-          return yield* makeCallRoute(undefined, undefined, { origin, families });
+          return yield* makeCallRoute({
+            origin,
+            families,
+            workspace: hostWork?.workspace,
+            pointers: hostWork?.pointers,
+          });
         }),
       ),
     ),
@@ -778,13 +805,6 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
     UpdateReader,
     options.updateReader ?? makeInstalledUpdateReader(options.updateFact),
   );
-  const registrations = [
-    ...(options.routeRegistrations ?? createRouteRegistrations)({
-      loadedFamilies: (...args) => hostLoadedFamilies(`http://127.0.0.1:${port()}`)(...args),
-    }),
-    // Route-free catalog owners: Work with no Page (ADR 0030 rule 2). Pea's doors list them like any Work.
-    ...Object.values(catalogWorkSpecs).map((spec) => ({ spec })),
-  ];
   const webUrl = options.webUrl;
   // The dev frontend's URL settles after the layer is built.
   const frontendOrigin = webUrl
@@ -811,21 +831,6 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
   const revit = options.capabilities.revit;
   const views = nativeViews();
   const baseUrl = () => `http://127.0.0.1:${port()}`;
-  const composition = revit
-    ? (options.revitCompositionFactory ?? makeRevitComposition)(
-        spa,
-        baseUrl,
-        webUrl ? Deferred.isDone(webUrl) : Effect.succeed(true),
-      )
-    : {
-        routes: Layer.mergeAll(
-          noRevitBoundary(),
-          bridgeWsRoute,
-          Layer.unwrap(makeCallRoute(undefined, undefined, { origin: baseUrl })),
-          opsCatalogRoute(spa),
-          noRevitHostStatusRoute,
-        ),
-      };
 
   const readRuntime: DesktopReadRuntime = options.readRuntime ?? {};
   const identity = coreRequestIdentityMiddleware(
@@ -835,12 +840,123 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
     frontendOrigin,
   );
 
-  // Pe routes inner graph (everything except `/pe/mcp`) so `makeInProcDoor` serves in-process
-  // calls from `/pe/mcp` tools and `pagesRoute` `live.forward` with zero loopback HTTP (P-009).
+  // Build ONE shared inner router (everything except `/pe/mcp`), with ONE `RouteWorkspace`, ONE
+  // `ThreadPointerPort`, ONE `doorPermissionMiddleware`, and ONE `peRoutesLayer` (zero double-build
+  // and zero loopback HTTP — P-062, P-067, P-070, P-072).
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
       const history = yield* CheckpointHistory;
-      const peInnerRoutes = Layer.mergeAll(
+      const fleet = yield* RevitFleet;
+      const revitRead = yield* RevitRead;
+      const factClock = yield* FactClock;
+      const callbacks = yield* FiberSet.make();
+      const forkCallback = yield* FiberSet.runtime(callbacks)();
+      const runCallback = yield* FiberSet.runtimePromise(callbacks)();
+      const inProcHostCall: HostCall = (key, request, at) =>
+        runCallback(
+          Effect.gen(function* () {
+            if (key === "bridge.sessions.list") {
+              return (yield* listBridgeSessions(fleet.roster)) as never;
+            }
+            const roster = yield* fleet.roster;
+            const doc = at?.documentKey
+              ? roster.documents.find((entry) => entry.act.key === at.documentKey)
+              : (roster.documents.find((entry) => entry.isActive) ?? roster.documents[0]);
+            if (!doc) {
+              throw Error(
+                at?.documentKey ? `${at.documentKey} is not open` : "No open Revit document",
+              );
+            }
+            const answer = yield* revitRead
+              .native("revit.catalog.loaded-families", {
+                request: (request ?? {}) as never,
+                target: {
+                  kind: "document",
+                  key: doc.act.key,
+                  fence: doc.act.fence,
+                  session: doc.sessionId,
+                },
+              })
+              .pipe(
+                Effect.provide(FeedDepsNoopLayer),
+                Effect.provideService(RequestIdentity, {
+                  requestId: randomUUID(),
+                  caller: { kind: "human", via: "local" },
+                  readOnly: true,
+                }),
+              );
+            return answer.body as never;
+          }),
+        );
+      const registrations = [
+        ...(options.routeRegistrations ?? createRouteRegistrations)({
+          loadedFamilies: hostLoadedFamilies(undefined, inProcHostCall),
+        }),
+        // Route-free catalog owners: Work with no Page (ADR 0030 rule 2). Pea's doors list them like any Work.
+        ...Object.values(catalogWorkSpecs).map((spec) => ({ spec })),
+      ];
+      const workStore = peDbRouteDocumentStore(
+        () => sharedPeDb(desktopPeDbPath(options.config)),
+        Date.now,
+        (targetKey, seq) => {
+          try {
+            forkCallback(factClock.commit(feedDep.work(targetKey), seq));
+          } catch {
+            // Ignore unspellable route keys.
+          }
+        },
+      );
+      const workspace = new RouteWorkspace({
+        registrations,
+        store: workStore,
+        publicationActor: () => ({ kind: "human", via: "local" }),
+      });
+      yield* Effect.promise(() => workspace.ready);
+      const pointers = threadPointerPort();
+      const hostWork: HostWork = { workspace, registrations, pointers };
+
+      const composition = revit
+        ? (options.revitCompositionFactory ?? makeRevitComposition)(
+            spa,
+            baseUrl,
+            webUrl ? Deferred.isDone(webUrl) : Effect.succeed(true),
+            hostWork,
+          )
+        : {
+            routes: Layer.mergeAll(
+              noRevitBoundary(),
+              bridgeWsRoute,
+              Layer.unwrap(
+                makeCallRoute({
+                  origin: baseUrl,
+                  workspace: hostWork.workspace,
+                  pointers: hostWork.pointers,
+                }),
+              ),
+              opsCatalogRoute(spa),
+              noRevitHostStatusRoute,
+            ),
+          };
+
+      let liveInProc: InProcDoor | undefined;
+      const inProcProxy: InProcDoor = {
+        handle: (request, id) => {
+          if (!liveInProc)
+            return Promise.reject(new TypeError("The in-process Pe door is not ready."));
+          return liveInProc.handle(request, id);
+        },
+        fetch: (id) => (input, init) => {
+          if (!liveInProc)
+            return Promise.reject(new TypeError("The in-process Pe door is not ready."));
+          return liveInProc.fetch(id)(input, init);
+        },
+        client: (id) => {
+          if (!liveInProc) throw new TypeError("The in-process Pe door is not ready.");
+          return liveInProc.client(id);
+        },
+      };
+
+      const innerRoutes = Layer.mergeAll(
         composition.routes,
         capturesRoute,
         ...(revit ? [revitWindowCaptureRoute] : []),
@@ -850,19 +966,23 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
         adminWindowRoute,
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(options.routeRegistrations, undefined, undefined, baseUrl, readRuntime),
+        peRoutesLayer(options.routeRegistrations, hostWork, undefined, baseUrl, readRuntime),
         demoRoutes(),
+        pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
               isNavigation(req) ? spa(req) : emptyNotFound,
             )
           : staticSpaLayer(options.webRoot),
+        doorPermissionMiddleware,
+        peApiErrorsLayer,
       );
-      const inProc: InProcDoor = yield* makeInProcDoor(peInnerRoutes);
+      const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
+      liveInProc = inProc;
       return Layer.mergeAll(
-        peInnerRoutes,
         mcpRoute(inProc),
-        pagesRoute(undefined, undefined, frontendOrigin, views, inProc),
+        HttpRouter.add("*", "/", httpApp),
+        HttpRouter.add("*", "/*", httpApp),
       );
     }),
   );
@@ -912,7 +1032,6 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
   ).pipe(Layer.provideMerge(baseServices));
   const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(projectedServices));
   const services = FamiliesReader.layer.pipe(Layer.provideMerge(marksServices));
-  void registrations;
   return { routes, services };
 }
 

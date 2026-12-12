@@ -1952,4 +1952,35 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(r2.outcome.kind).toBe("cancelled");
       }),
   );
+
+  effectTest(
+    "14. C8: cancel before pending session arrives returns racedSettled.dispatched with zero POST /op/run",
+    () =>
+      Effect.gen(function* () {
+        const { controls, fleet } = yield* bootFleet("fleet-c8");
+        const attempt = {
+          requestId: "c8-pre-cancel",
+          intentSha: sha256Hex("c8-intent"),
+          sessionId: "s-pending-c8",
+          key: "duct.size",
+          body: { n: 1 },
+          target: null,
+        };
+
+        // Add session to transport roster without yielding so `dispatch` parks on `sessionWaiters`
+        // BEFORE `applyRoster` populates `sessions`.
+        yield* controls.revit.addSession(makeSession("s-pending-c8", 1302));
+        const dispatchFiber = yield* Effect.forkChild(fleet.dispatch(attempt), {
+          startImmediately: true,
+        });
+
+        // Cancel BEFORE the session finishes opening -> populates `settledAttempts` with
+        // `{ kind: "cancelled", notDispatched: true }`.
+        yield* fleet.cancel(attempt.requestId);
+
+        const result = yield* Fiber.join(dispatchFiber);
+        expect(result.outcome).toEqual({ kind: "cancelled", notDispatched: true });
+        expect(controls.revit.executionCount("s-pending-c8", attempt.requestId)).toBe(0);
+      }),
+  );
 });

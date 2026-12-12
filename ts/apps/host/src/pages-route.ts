@@ -1,5 +1,10 @@
 import { reveal } from "@pe/host-contracts/credential-read";
-import { peMountKind, requireHostMount, requirePeMount } from "./command-registry.ts";
+import {
+  operationDeclaration,
+  peMountKind,
+  requireHostMount,
+  requirePeMount,
+} from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import {
   acquireContentRoots,
@@ -35,6 +40,7 @@ import {
   addressSchema,
   capabilityActRequestSchema,
   capabilityActOutcomeSchema,
+  commandCatalogAxes,
   placesReadingSchema,
   defaultCapabilityIcon,
   DO_CAPABILITY_KINDS,
@@ -775,6 +781,7 @@ export function createPagesHandler(
     request: Request,
     view: PageLoad["view"],
     kept?: { prefix: string; members: readonly PackageMember[] },
+    readOnly = true,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -794,7 +801,7 @@ export function createPagesHandler(
           door: `/pages/${slug}/`,
           reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
         });
-      const load = mints ? mintPageLoad(page, target, undefined, view) : undefined;
+      const load = mints ? mintPageLoad(page, target, undefined, view, readOnly) : undefined;
       return pageFileBytes(
         withPageKey(
           raw.toString("utf8"),
@@ -1149,6 +1156,25 @@ export function createPagesHandler(
         const body = callBodySchema.safeParse(raw);
         if (!body.success)
           return problem(400, "a page call is { key, request?, expectedDocument? }");
+        const bare = bareOp(body.data.key);
+        const decl = operationDeclaration(bare);
+        const axes = commandCatalogAxes[bare as keyof typeof commandCatalogAxes];
+        if (
+          !decl ||
+          !axes ||
+          (axes.effect !== "Read" && axes.effect !== "TransactRead") ||
+          bare === "host.shell.open" ||
+          bare.startsWith("aps.auth.") ||
+          bare.startsWith("pointers.") ||
+          bare.startsWith("settings.tiers.") ||
+          bare.startsWith("pod.member.")
+        ) {
+          return refused({
+            code: "grant.context-cannot-hold",
+            door: at,
+            reason: `Refused at ${at}: Page /call allows only declared Read operations, not '${bare}'.`,
+          });
+        }
         const expected = body.data.expectedDocument;
         const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
         if (chosen instanceof Response) return chosen;
@@ -1159,6 +1185,11 @@ export function createPagesHandler(
         if (resolution.kind !== "resolved") return unresolved(at, resolution);
         const ref = lifetimeOf(resolution);
         if (expected && !sameAct(expected, ref)) return stalePageAct(at);
+        const readOnlyIdentity: RequestIdentityValue = {
+          requestId: identity?.requestId ?? randomUUID(),
+          caller,
+          readOnly: true,
+        };
         const response = await cross(
           request.signal,
           page,
@@ -1171,12 +1202,12 @@ export function createPagesHandler(
             }),
           },
           {
-            key: bareOp(body.data.key),
+            key: bare,
             ...(body.data.request === undefined ? {} : { request: body.data.request }),
           },
           undefined,
           undefined,
-          identity,
+          readOnlyIdentity,
         );
         if (expected && response.ok) {
           const answeredKey = response.headers.get("x-pe-resolved-document-key");
@@ -1460,6 +1491,11 @@ export function createPagesHandler(
     const verb = rest.length === 1 ? rest[0] : undefined;
     // Export writes a file, so it is POST only: a GET (a link, an image, a prefetch) never writes.
     if (verb === "export" && request.method === "POST") {
+      if (caller.kind === "anonymous")
+        return problem(401, "anonymous callers cannot export a Page");
+      if (effectiveIdentity.readOnly)
+        return problem(403, "read-only sessions cannot export a Page");
+      if (originOf(caller) === "agent") return problem(403, "only a Page or person exports a Page");
       const sent: unknown = await request.json().catch((error) => {
         console.error("pages-route: asynchronous operation failed", error);
         return undefined;
@@ -1534,6 +1570,10 @@ export function createPagesHandler(
       });
     }
     if (verb === "text" && request.method === "PUT") {
+      if (caller.kind === "anonymous")
+        return problem(401, "anonymous callers cannot publish Page text");
+      if (effectiveIdentity.readOnly)
+        return problem(403, "read-only sessions cannot publish Page text");
       if (originOf(caller) === "agent")
         return problem(403, "only a Page or person publishes its text");
       const parsed = peRoutes["page.text"].body.safeParse(await request.json().catch(() => null));
@@ -1543,6 +1583,10 @@ export function createPagesHandler(
       return new Response(null, { status: 204 });
     }
     if (verb === "events" && request.method === "POST") {
+      if (caller.kind === "anonymous")
+        return problem(401, "anonymous callers cannot append Page events");
+      if (effectiveIdentity.readOnly)
+        return problem(403, "read-only sessions cannot append Page events");
       const event: unknown = await request.json().catch((error) => {
         console.error("pages-route: asynchronous operation failed", error);
         return undefined;
@@ -1605,6 +1649,7 @@ export function createPagesHandler(
       request,
       view,
       where.kept,
+      effectiveIdentity.readOnly,
     );
   }
 }

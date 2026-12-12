@@ -11,11 +11,12 @@ import {
   undoHome,
   type HomeFileAt,
   type HomeOutcome,
+  type HomesServices,
   type HomeWriteRecord,
 } from "./home-apply.ts";
 import { fileHomes } from "./file-homes.ts";
 import { throughPodUndoDoor } from "./settings.ts";
-import { Effect } from "effect";
+import { type Context, Effect } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { reconcilePackageChanges } from "./package-lifecycle.ts";
 import { settingOwners } from "@pe/product-catalog/contracts";
@@ -114,112 +115,105 @@ const refusedError = (refused: Refused) =>
   Object.assign(Error(refused.message), { status: refused.status });
 
 /**
- * The home-write Timeline source (contract K-A5), registered by the host's composition, never on
- * import. Settings rows are this Place's tier files; a Pod member's file Work reads that member.
+ * The home-write Timeline source (contract K-A5), bound to the booted host's single `HomesServices`
+ * context (zero globals, P-070).
  */
-export const homeWriteTimelineSource: TimelineSource = {
-  async read(works, by, documents, settingsOwners) {
-    const homeIds = new Set(homes().map((home) => homeIdOf(home.tier, home.root)));
-    // ponytail: the Timeline source is handed open models but not the runtime's Pods root, so a Pod
-    // file resolves under the product's Pods roots; pass the runtime's `fileHomes` in when the
-    // Timeline composition carries one.
-    const resolver = fileHomes(() => documents);
-    const podFiles = new Set(
-      works.flatMap((work) =>
-        work.binding === "file" && work.route === "pods" && work.file.home.startsWith("pod:")
-          ? [`${work.file.home.slice(4)}/${work.file.path}`]
-          : [],
-      ),
-    );
-    for (const work of works) {
-      const document = documents.find(
-        (doc) => work.binding === "document" && doc.key === work.target,
+export function createHomeWriteTimelineSource(
+  services: Context.Context<HomesServices>,
+): TimelineSource {
+  return {
+    async read(works, by, documents, settingsOwners) {
+      const homeIds = new Set(homes().map((home) => homeIdOf(home.tier, home.root)));
+      const resolver = fileHomes(() => documents);
+      const podFiles = new Set(
+        works.flatMap((work) =>
+          work.binding === "file" && work.route === "pods" && work.file.home.startsWith("pod:")
+            ? [`${work.file.home.slice(4)}/${work.file.path}`]
+            : [],
+        ),
       );
-      const project = projectHome(document?.projectHome);
-      if (project) homeIds.add(homeIdOf("project", project));
-      // A Settings file Work names its home; a `project:<id>` one resolves through the open models.
-      if (work.binding === "file" && work.route === "settings") {
-        const root = await resolver.resolve(work.file.home);
-        const tier =
-          work.file.home === "user" || work.file.home === "firm" ? work.file.home : "project";
-        if (root) homeIds.add(homeIdOf(tier, root));
+      for (const work of works) {
+        const document = documents.find(
+          (doc) => work.binding === "document" && doc.key === work.target,
+        );
+        const project = projectHome(document?.projectHome);
+        if (project) homeIds.add(homeIdOf("project", project));
+        if (work.binding === "file" && work.route === "settings") {
+          const root = await resolver.resolve(work.file.home);
+          const tier =
+            work.file.home === "user" || work.file.home === "firm" ? work.file.home : "project";
+          if (root) homeIds.add(homeIdOf(tier, root));
+        }
       }
-    }
-    const owners = timelineSettingsOwners(works, settingsOwners);
-    const all = await homeWriteLog();
-    const log = all.flatMap((row) => {
-      const of = homeWriteOf(row);
-      if (!of) return [];
-      const shown =
-        of.kind === "setting"
-          ? owners.has(of.owner) && homeIds.has(row.at.homeId)
-          : podFiles.has(`${of.pod}/${of.member}`);
-      return shown ? [{ row, of }] : [];
-    });
-    const saves = log.filter(({ row }) => row.undoOfSeq === null && row.by.kind === by);
-    const latest = saves.findLast(({ row }) => row.undoneBySeq === null);
-    const undone = saves.findLast(({ row }) => row.undoneBySeq !== null);
-    const undoneAt = undone && all.find((row) => row.seq === undone.row.undoneBySeq)?.atMs;
-    return {
-      rows: log.map(({ row, of }) => ({
-        ...timelineRow(row, of),
-        undoable: row.undoOfSeq === null && undoRefusal(row, of, all) === null,
-      })),
-      undo: latest
-        ? {
-            ref: { homeWrite: latest.row.seq, label: placeOf(latest.row, latest.of) },
-            at: latest.row.atMs,
-            refusal: undoRefusal(latest.row, latest.of, all),
-          }
-        : null,
-      redo: undone
-        ? {
-            ref: { homeWrite: undone.row.seq, label: placeOf(undone.row, undone.of) },
-            at: undoneAt ?? undone.row.atMs,
-            refusal: "A home write is undone by saving again; redo is not supported.",
-          }
-        : null,
-    };
-  },
-  async step(direction, ref, caller) {
-    if (direction !== "undo" || !("homeWrite" in ref))
-      throw Error("Home writes support undo only.");
-    const row = (await homeWriteLog()).find((write) => write.seq === ref.homeWrite);
-    const of = row && homeWriteOf(row);
-    if (!row || !of)
-      throw Error("This home write is no longer available to undo. Re-read the Timeline.");
-    const managed = ownerUndoRefusal(of);
-    if (managed) throw Error(managed);
-    if (of.kind === "setting") {
-      // Upstream HTTP/MCP doors refuse read-only client sessions before reaching Timeline undo;
-      // non-human/non-pea callers still fail closed to readOnly: true (P-045).
+      const owners = timelineSettingsOwners(works, settingsOwners);
+      const all = await homeWriteLog(services);
+      const log = all.flatMap((row) => {
+        const of = homeWriteOf(row);
+        if (!of) return [];
+        const shown =
+          of.kind === "setting"
+            ? owners.has(of.owner) && homeIds.has(row.at.homeId)
+            : podFiles.has(`${of.pod}/${of.member}`);
+        return shown ? [{ row, of }] : [];
+      });
+      const saves = log.filter(({ row }) => row.undoOfSeq === null && row.by.kind === by);
+      const latest = saves.findLast(({ row }) => row.undoneBySeq === null);
+      const undone = saves.findLast(({ row }) => row.undoneBySeq !== null);
+      const undoneAt = undone && all.find((row) => row.seq === undone.row.undoneBySeq)?.atMs;
+      return {
+        rows: log.map(({ row, of }) => ({
+          ...timelineRow(row, of),
+          undoable: row.undoOfSeq === null && undoRefusal(row, of, all) === null,
+        })),
+        undo: latest
+          ? {
+              ref: { homeWrite: latest.row.seq, label: placeOf(latest.row, latest.of) },
+              at: latest.row.atMs,
+              refusal: undoRefusal(latest.row, latest.of, all),
+            }
+          : null,
+        redo: undone
+          ? {
+              ref: { homeWrite: undone.row.seq, label: placeOf(undone.row, undone.of) },
+              at: undoneAt ?? undone.row.atMs,
+              refusal: "A home write is undone by saving again; redo is not supported.",
+            }
+          : null,
+      };
+    },
+    async step(direction, ref, caller) {
+      if (direction !== "undo" || !("homeWrite" in ref))
+        throw Error("Home writes support undo only.");
+      const row = (await homeWriteLog(services)).find((write) => write.seq === ref.homeWrite);
+      const of = row && homeWriteOf(row);
+      if (!row || !of)
+        throw Error("This home write is no longer available to undo. Re-read the Timeline.");
+      const managed = ownerUndoRefusal(of);
+      if (managed) throw Error(managed);
       const identity: RequestIdentityValue = {
         requestId: randomUUID(),
         caller,
         readOnly: caller.kind !== "human" && caller.kind !== "pea",
       };
-      const undone = await undoHome(row.seq, identity);
+      if (of.kind === "setting") {
+        const undone = await undoHome(services, row.seq, identity);
+        if (!undone.ok) throw refusedError(undone.refused);
+        for (const listener of listeners) listener({ tier: row.at.tier, owner: of.owner });
+        return undone.value;
+      }
+      // A Pod member's undo passes the Pod write door, as its save did.
+      // effect-edge: island, phase 5
+      const undone = await Effect.runPromise(
+        throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(services, row.seq, identity), {
+          homesServices: services,
+        }).pipe(Effect.provide(NodeServices.layer)),
+      );
       if (!undone.ok) throw refusedError(undone.refused);
-      for (const listener of listeners) listener({ tier: row.at.tier, owner: of.owner });
+      await reconcilePackageChanges();
       return undone.value;
-    }
-    // A Pod member's undo passes the Pod write door, as its save did.
-    const identity: RequestIdentityValue = {
-      requestId: randomUUID(),
-      caller,
-      readOnly: caller.kind !== "human" && caller.kind !== "pea",
-    };
-    // effect-edge: island, phase 5
-    const undone = await Effect.runPromise(
-      throughPodUndoDoor(of.pod, of.member, row.at, () => undoHome(row.seq, identity)).pipe(
-        Effect.provide(NodeServices.layer),
-      ),
-    );
-    if (!undone.ok) throw refusedError(undone.refused);
-    await reconcilePackageChanges();
-    return undone.value;
-  },
-};
+    },
+  };
+}
 
 /** Watch the concrete user/project files consumed by this read owner, including absent files. */
 export function watchSettingTiers(changed: (tier: SettingTier, owner: string) => void) {
@@ -268,14 +262,24 @@ export const onSettingWritten = (listener: (written: SettingWritten) => void) =>
 /** Local gateway dispatcher for host-owned tiered settings writes (keeps `call-route.ts` key-free). */
 export const settingsGatewayLocal = (
   resolvePointer: (scope: { readonly documentKey?: string }) => Promise<string | undefined>,
+  services: Context.Context<HomesServices>,
 ) => ({
   "settings.tiers.write": async (
     input: unknown,
     scope: { readonly documentKey?: string } | undefined,
-    ctx: { readonly caller?: Caller } | undefined,
+    ctx: { readonly caller?: Caller; readonly identity?: RequestIdentityValue } | undefined,
   ) => {
     const pointer = scope ? await resolvePointer(scope) : undefined;
-    const wrote = await writeSettingTier(input as never, { pointer, caller: ctx?.caller });
+    const identity: RequestIdentityValue =
+      ctx?.identity ??
+      (ctx?.caller
+        ? {
+            requestId: randomUUID(),
+            caller: ctx.caller,
+            readOnly: ctx.caller.kind !== "human" && ctx.caller.kind !== "pea",
+          }
+        : { requestId: randomUUID(), caller: { kind: "anonymous" }, readOnly: true });
+    const wrote = await writeSettingTier(input as never, { pointer, identity, services });
     if (!wrote.ok)
       throw { status: wrote.status, message: wrote.message, problem: "settings.write" };
     return wrote;
@@ -302,10 +306,9 @@ type SettingWriteRequest = {
   readonly expectedHomeId?: string;
 } & (SettingChange | { readonly changes: readonly SettingChange[] });
 type SettingWriteContext = {
+  readonly services: Context.Context<HomesServices>;
+  readonly identity: RequestIdentityValue;
   pointer?: string | null;
-  identity?: RequestIdentityValue;
-  caller?: Caller;
-  readOnly?: boolean;
   writer?: string;
   now?: () => Date;
   expectedPath?: string;
@@ -406,15 +409,8 @@ function prepareSettingWrite(
   }
   next.written = { by, at };
   const path = read.path;
-  const caller = context.identity?.caller ?? context.caller ?? { kind: "human", via: "local" };
-  // P-045: prefer the door's real RequestIdentity; callers that pass only `caller` carry explicit
-  // `readOnly` when available and fail closed for non-human/non-pea callers (HTTP doors refuse
-  // read-only `client` sessions upstream).
-  const identity: RequestIdentityValue = context.identity ?? {
-    requestId: randomUUID(),
-    caller,
-    readOnly: context.readOnly ?? (caller.kind !== "human" && caller.kind !== "pea"),
-  };
+  // Explicit RequestIdentity is mandatory (P-045/P-072): never fabricate a local-human fallback.
+  const identity = context.identity;
   return {
     ok: true,
     file: { tier: request.tier, root: read.home, path, pointer: context.pointer ?? null },
@@ -448,11 +444,12 @@ const settingRefusal = (path: string, outcome: Extract<HomeOutcome<unknown>, { o
 /** Validate the full save and replace one file on the original SHA, with one `home_write` row. */
 export async function writeSettingTier(
   request: SettingWriteRequest,
-  context: SettingWriteContext = {},
+  context: SettingWriteContext,
 ): Promise<SettingWrite> {
   const prepared = prepareSettingWrite(request, context);
   if (!prepared.ok) return prepared;
   const wrote = await applyHome(
+    context.services,
     prepared.file,
     prepared.bytes,
     prepared.expectedSha256,
@@ -476,6 +473,7 @@ export async function writeSettingTierThen<A>(
   const prepared = prepareSettingWrite(request, context);
   if (!prepared.ok) return prepared;
   const wrote = await applyHomeThen(
+    context.services,
     prepared.file,
     prepared.bytes,
     prepared.expectedSha256,

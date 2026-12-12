@@ -211,11 +211,11 @@ export const fleetResolveSession = (
     };
   });
 
-/** Verify the admitted document is still open on the expected fleet session and process. */
+/** Verify the admitted document is still open on the expected fleet session, document kind, and process. */
 export async function fleetCurrentDocument(
   fleet: Pick<CommandFleet, "roster">,
   target: DocumentSelection,
-  _requiredKind: boolean | "project",
+  requiredKind: boolean | "project",
   process?: NativeProcess,
 ): Promise<{
   readonly session: RevitSessionRef;
@@ -227,7 +227,13 @@ export async function fleetCurrentDocument(
   const fence = typeof target === "string" ? undefined : target.fence;
   const sessionFilter = typeof target === "string" ? undefined : target.session;
   const row = fleetRosterRow(roster, key, fence, sessionFilter);
-  if (!row) throw refused("The exact admitted document lifetime/process is no longer available");
+  if (
+    !row ||
+    (requiredKind === true && row.isFamilyDocument !== true) ||
+    (requiredKind === "project" && row.isFamilyDocument === true)
+  ) {
+    throw refused("The exact admitted document lifetime/process is no longer available");
+  }
   const session = roster.sessions.find((s) => s.sessionId === row.sessionId);
   if (!session)
     throw refused("The exact admitted document lifetime/process is no longer available");

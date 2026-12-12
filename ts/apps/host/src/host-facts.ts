@@ -2,6 +2,7 @@ import {
   hostFactEntrySchema,
   persistedReceiptSchema,
   projectReceipt,
+  type FeedDep,
   type HostEvent,
   type HostFactEntry,
 } from "@pe/host-contracts/agent";
@@ -19,6 +20,9 @@ const PAGE = 1_000;
 const floorKey = { ns: "meta", key: "host_fact_floor" };
 const factBodyKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CORE_RECEIPT_FALLBACK_UUID = "00000000-0000-4000-8000-000000000000";
+
 const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknown) => {
   const legacy = persistedReceiptSchema.safeParse(payload);
   if (legacy.success) return { kind: "receipt", receipt: projectReceipt(legacy.data) };
@@ -30,13 +34,34 @@ const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknow
     typeof (payload as { id?: unknown }).id === "string"
   ) {
     const raw = payload as { readonly id: string; readonly receipt: unknown };
+    const value =
+      raw.receipt && typeof raw.receipt === "object" && "claims" in raw.receipt
+        ? (({ claims: _claims, ...rest }) => rest)(raw.receipt as Record<string, unknown>)
+        : raw.receipt;
+    const envelopeId = UUID_RE.test(raw.id) ? raw.id : CORE_RECEIPT_FALLBACK_UUID;
     const wrapped = persistedReceiptSchema.safeParse({
-      id: raw.id,
+      schema: 1,
+      id: envelopeId,
       revision: row.seq,
-      timestamp: new Date(row.createdMs).toISOString(),
-      body: { kind: "action", value: raw.receipt },
+      at: new Date(row.createdMs).toISOString(),
+      stamp: null,
+      join: { requestId: envelopeId },
+      body: { kind: "action", value },
     });
     if (wrapped.success) return { kind: "receipt", receipt: projectReceipt(wrapped.data) };
+  }
+  return null;
+};
+
+const decodeWorkPayload = (payload: unknown) => {
+  if (typeof payload !== "object" || payload === null) return null;
+  const raw = payload as {
+    readonly kind?: unknown;
+    readonly key?: unknown;
+    readonly revision?: unknown;
+  };
+  if (raw.kind === "work" && typeof raw.key === "string" && typeof raw.revision === "number") {
+    return { kind: "work" as const, key: raw.key, revision: raw.revision };
   }
   return null;
 };
@@ -44,7 +69,12 @@ const decodeReceiptPayload = (row: typeof hostFact.$inferSelect, payload: unknow
 const decode = (row: typeof hostFact.$inferSelect): HostFactEntry | null => {
   try {
     const payload: unknown = JSON.parse(row.payloadJson);
-    const event = row.kind === "receipt" ? decodeReceiptPayload(row, payload) : payload;
+    const event =
+      row.kind === "receipt"
+        ? decodeReceiptPayload(row, payload)
+        : row.kind === "work"
+          ? decodeWorkPayload(payload)
+          : payload;
     if (!event) return null;
     return hostFactEntrySchema.parse({
       seq: row.seq,
@@ -92,6 +122,10 @@ export class HostFacts {
   constructor(
     private readonly open: () => PeDb,
     private readonly now: () => number,
+    private readonly onCommitted?: (
+      entries: ReadonlyArray<{ readonly dep: FeedDep; readonly seq: number }>,
+    ) => void,
+    private readonly retention: { readonly retainFacts?: number; readonly page?: number } = {},
   ) {}
 
   private get handle(): PeDb {
@@ -128,16 +162,25 @@ export class HostFacts {
   appendAll(events: readonly AuthoredEvent[]): Promise<void> {
     if (!events.length) return Promise.resolve();
     const written = this.appended.then(async () => {
-      await this.handle.write("host-fact.append", (tx) => {
-        for (const event of events)
-          tx.insert(hostFact)
+      const committed = await this.handle.write("host-fact.append", (tx) => {
+        const landed: Array<{ readonly dep: FeedDep; readonly seq: number }> = [];
+        for (const event of events) {
+          const inserted = tx
+            .insert(hostFact)
             .values({
               kind: event.kind,
               payloadJson: JSON.stringify(event),
               createdMs: this.now(),
             })
-            .run();
+            .returning({ seq: hostFact.seq })
+            .get();
+          if (inserted && event.kind === "reading") {
+            landed.push({ dep: event.dep, seq: inserted.seq });
+          }
+        }
+        return landed;
       });
+      if (committed.length > 0) this.onCommitted?.(committed);
       this.publish();
     });
     this.appended = written.catch(() => {});
@@ -190,6 +233,8 @@ export class HostFacts {
   }
 
   private async deliver() {
+    const page = this.retention.page ?? PAGE;
+    const retainFacts = this.retention.retainFacts ?? RETAIN_FACTS;
     do {
       this.pending = false;
       const handle = this.handle;
@@ -198,7 +243,7 @@ export class HostFacts {
         .from(hostFact)
         .where(gt(hostFact.seq, this.delivered ?? 0))
         .orderBy(asc(hostFact.seq))
-        .limit(PAGE)
+        .limit(page)
         .all();
       for (const row of rows) {
         this.delivered = row.seq;
@@ -213,12 +258,12 @@ export class HostFacts {
         }
       }
       this.sincePrune += rows.length;
-      if (this.sincePrune >= PAGE) {
+      if (this.sincePrune >= page) {
         this.sincePrune = 0;
         let deleted = 0;
         do {
           deleted = await handle.write("host-fact.retain", (tx) => {
-            const cutoff = lastSeq(tx) - RETAIN_FACTS;
+            const cutoff = lastSeq(tx) - retainFacts;
             if (cutoff <= 0) return 0;
             // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
             const stale = tx
@@ -227,11 +272,15 @@ export class HostFacts {
               .where(
                 and(
                   lte(hostFact.seq, cutoff),
-                  or(sql`${hostFact.kind} <> 'receipt'`, eq(factBodyKind, "action")),
+                  or(
+                    sql`${hostFact.kind} <> 'receipt'`,
+                    eq(factBodyKind, "action"),
+                    sql`json_extract(${hostFact.payloadJson}, '$.receipt') IS NOT NULL`,
+                  ),
                 ),
               )
               .orderBy(hostFact.seq)
-              .limit(PAGE);
+              .limit(page);
             const removed = tx
               .delete(hostFact)
               .where(inArray(hostFact.seq, stale))
@@ -240,9 +289,9 @@ export class HostFacts {
             raiseFactFloor(tx, removed);
             return removed.length;
           });
-        } while (deleted === PAGE);
+        } while (deleted === page);
       }
-      if (rows.length === PAGE) {
+      if (rows.length === page) {
         this.pending = true;
         await yieldEventLoop();
       }

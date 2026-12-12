@@ -8,6 +8,8 @@
  * fiber-scoped `FeedDeps`, `FactClock` drift fencing, and `?at=` `CheckpointHistory`).
  */
 import {
+  actionStatusSchema,
+  documentKeySchema,
   feedDep,
   readingKey,
   receiptsForWork,
@@ -21,6 +23,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { commandTool } from "@pe/product-catalog/actions";
 import {
   ActionJournal,
   FeedDeps,
@@ -34,7 +37,7 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { productFiles } from "../product-executors.generated.ts";
-import { defineRead, type RegisteredRead } from "@pe/host-core/reads";
+import { defineRead, FeedDepsNoopLayer, type RegisteredRead } from "@pe/host-core/reads";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import {
   bodyOf,
@@ -46,12 +49,16 @@ import {
 } from "@pe/host-internal/read-graph";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import type { RouteWorkspace } from "@pe/runtime";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { z } from "zod";
 import { contentHomesFound } from "../content-roots.ts";
 import type { HostDocumentMarks, MarkFrame } from "../document-marks.ts";
+import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
 import { getHostStatus } from "../local-ops.ts";
 import type { hostMachineFace } from "../machine.ts";
+import { readWorkCensus } from "../navigation.ts";
+import type { openShellState } from "../places.ts";
+import { readSchedule } from "../schedule-actions.ts";
 import type { DocumentRow } from "../session-inventory.ts";
 import { coreProductReads, registeredReads } from "./routes.ts";
 import { projectShellTimeline } from "./shell-timeline.ts";
@@ -65,6 +72,7 @@ export type ResourceUpdate =
       readonly key: string;
       readonly value: unknown;
       readonly servedAt?: number;
+      readonly changed?: boolean;
     }
   | { readonly kind: "failure"; readonly key: string; readonly error: string };
 
@@ -121,18 +129,144 @@ export function observeResources(
   };
 }
 
-/** Wraps a resource observer with document-mark metadata when a reading targets a document. */
+const readingDocumentOf = (request: ReadingRequest): DocumentKey | null => {
+  if (request.kind === "schedule-reading" || request.kind === "families-matrix") {
+    return request.target ?? null;
+  }
+  if (request.kind === "family-readings") {
+    return "target" in request.work ? request.work.target : null;
+  }
+  if (request.kind === "field-options") {
+    return request.target;
+  }
+  return null;
+};
+
+const takenAtIn = (value: unknown): number | null => {
+  const record = value as
+    | {
+        doc?: { takenAt?: unknown } | null;
+        capturedAt?: unknown;
+        takenAt?: unknown;
+        snapshot?: { takenAt?: unknown };
+        reading?: { observedAt?: unknown };
+      }
+    | null
+    | undefined;
+  const iso =
+    record?.doc?.takenAt ??
+    record?.capturedAt ??
+    record?.snapshot?.takenAt ??
+    record?.reading?.observedAt ??
+    record?.takenAt;
+  const at = typeof iso === "string" ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(at) ? null : at;
+};
+
+const documentKeyInValue = (value: unknown): DocumentKey | null =>
+  documentKeySchema.safeParse((value as { target?: unknown } | null)?.target).data ?? null;
+
+/**
+ * Wraps a resource observer with document-mark metadata when a reading targets a document (P-069).
+ * Compares captured marks with the observation's source time before publication and updates
+ * `changed` when `marks.subscribe` notifies of later document edits.
+ */
 export function markReadings(
-  _marks: HostDocumentMarks["Service"],
-  _readFrame: (ref: DocumentKey | null, key: string, at?: number) => Promise<MarkFrame | null>,
+  marks: HostDocumentMarks["Service"],
+  readFrame: (ref: DocumentKey | null, key: string, at?: number) => Promise<MarkFrame | null>,
 ): (observe: ResourceObserver) => ResourceObserver {
-  return (observe) => observe;
+  return (observe) => (request, publish, after) => {
+    let closed = false;
+    let release = () => {};
+    let unwatch = () => {};
+    let bound = readingDocumentOf(request);
+    let latest: Extract<ResourceUpdate, { kind: "snapshot" }> | null = null;
+    let servedAt: number | undefined;
+    let emittedChanged: boolean | undefined;
+    let queued = 0;
+    let tail = Promise.resolve();
+
+    const end = () => {
+      if (closed) return;
+      closed = true;
+      const stopSource = release;
+      const stopMarks = unwatch;
+      release = () => {};
+      unwatch = () => {};
+      stopSource();
+      stopMarks();
+    };
+
+    const fail = (error: unknown) => {
+      if (closed) return;
+      publish({
+        kind: "failure",
+        key: readingKey(request),
+        error: error instanceof Error ? error.message : String(error),
+      });
+      end();
+    };
+
+    const enqueue = (frame: ResourceUpdate, update = false) => {
+      if (closed) return;
+      if (!update && frame.kind === "snapshot") latest = frame;
+      if (++queued > 64) {
+        fail(new Error("Mark-frame capture backlog exceeded its bound"));
+        return;
+      }
+      tail = tail
+        .then(async () => {
+          if (closed) return;
+          if (frame.kind !== "snapshot") {
+            publish(frame);
+            return;
+          }
+          bound ??= documentKeyInValue(frame.value);
+          const consumed = await readFrame(
+            bound,
+            readingKey(request),
+            update ? servedAt : (takenAtIn(frame.value) ?? undefined),
+          );
+          if (closed) return;
+          if (!consumed) {
+            publish(frame);
+            return;
+          }
+          if (!update) servedAt = consumed.servedAt;
+          const changed =
+            (consumed.marks.observedSince ?? 0) > consumed.servedAt ||
+            (consumed.marks.changedAt ?? 0) > consumed.servedAt;
+          if (update && changed === emittedChanged) return;
+          emittedChanged = changed;
+          publish({ ...frame, servedAt: consumed.servedAt, changed });
+        })
+        .catch(fail)
+        .finally(() => {
+          queued--;
+        });
+    };
+
+    unwatch = marks.subscribe(() => {
+      if (latest && bound) enqueue(latest, true);
+    });
+    try {
+      release = observe(request, (frame) => enqueue(frame, false), after);
+    } catch (error) {
+      fail(error);
+    }
+    if (closed) end();
+    return end;
+  };
 }
 
-/** Host-level resource observer over `@pe/host-core` `RevitFleet`, `ActionJournal`, `Machine`, and `Catalog`. */
+/** Host-level resource observer over `@pe/host-core` `RevitFleet`, `ActionJournal`, `HeavyReadCache`, `Machine`, and `Catalog`. */
 export function hostResourceObserver(ports: {
   readonly fleet: RevitFleet["Service"];
+  readonly revitRead?: RevitRead["Service"];
   readonly journal: ActionJournal["Service"];
+  readonly cache?: HeavyReadCache["Service"];
+  readonly shell?: ReturnType<typeof openShellState>;
+  readonly workspace?: RouteWorkspace;
   readonly machine: typeof hostMachineFace;
   readonly catalogObserve: (
     request: Extract<ReadingRequest, { kind: "capabilities" }>,
@@ -147,6 +281,7 @@ export function hostResourceObserver(ports: {
       caller: { kind: "human", via: "local" },
       readOnly: true,
     };
+  const familiesStore = ports.cache ? makeFamiliesHeavyStore(ports.cache) : undefined;
   return (request, publish) => {
     const key = readingKey(request);
     const emit = (value: unknown) => publish(resourceSnapshot(key, value));
@@ -186,13 +321,34 @@ export function hostResourceObserver(ports: {
         return () => {};
       }
       case "receipts": {
+        const query = {
+          ...(request.target ? { document: request.target } : {}),
+          ...(request.id ? { id: request.id } : {}),
+          ...(request.scope?.target?.kind === "document"
+            ? { document: request.scope.target.key }
+            : {}),
+        };
         void ports
           .runRouteEffect(
             ports.journal
-              .read(request.target ? { document: request.target } : {})
+              .read(query)
               .pipe(Effect.provideService(RequestIdentity, defaultIdentity())),
           )
-          .then((rows) => emit(request.work ? receiptsForWork([...rows], request.work) : rows))
+          .then((rows) => {
+            let filtered = request.work
+              ? receiptsForWork([...rows], request.work)
+              : request.scope
+                ? receiptsForWork([...rows], request.scope.key)
+                : [...rows];
+            if (request.tool) {
+              filtered = filtered.filter((row) => commandTool(row.key)?.name === request.tool);
+            }
+            const projected =
+              (request.id || request.work || request.scope) && request.detail !== "status"
+                ? filtered
+                : actionStatusSchema.array().parse(filtered);
+            emit(projected);
+          })
           .catch(fail);
         return () => {};
       }
@@ -225,8 +381,141 @@ export function hostResourceObserver(ports: {
           .catch(fail);
         return () => {};
       }
+      case "shell": {
+        if (!ports.shell) {
+          fail(new Error("Shell state is unavailable"));
+          return () => {};
+        }
+        emit(ports.shell.read());
+        return ports.shell.subscribe(() => emit(ports.shell!.read()));
+      }
+      case "thread-work": {
+        if (!ports.workspace) {
+          emit({ works: [] });
+          return () => {};
+        }
+        const readCensus = () => {
+          void readWorkCensus(ports.workspace!).then(emit, fail);
+        };
+        readCensus();
+        return ports.workspace.subscribeUncaptured(readCensus);
+      }
+      case "families-reading": {
+        if (!familiesStore) {
+          fail(new Error("Heavy read cache is unavailable"));
+          return () => {};
+        }
+        void familiesStore.latestFamilies(request.work).then(emit, fail);
+        return () => {};
+      }
+      case "family-readings": {
+        if (!familiesStore) {
+          fail(new Error("Heavy read cache is unavailable"));
+          return () => {};
+        }
+        void familiesStore.familyReadings(request.work).then(emit, fail);
+        return () => {};
+      }
+      case "families-matrix": {
+        if (!familiesStore) {
+          fail(new Error("Heavy read cache is unavailable"));
+          return () => {};
+        }
+        const scope = { binding: "document", route: "families", target: request.target } as const;
+        void familiesStore
+          .latestFamilies(scope)
+          .then((obs) =>
+            emit(
+              obs
+                ? {
+                    revision: obs.id,
+                    state: "ready",
+                    version: obs.completedAt,
+                    target: request.target,
+                    session: null,
+                  }
+                : {
+                    revision: "",
+                    state: "idle",
+                    version: null,
+                    target: request.target,
+                    session: null,
+                  },
+            ),
+          )
+          .catch(fail);
+        return () => {};
+      }
+      case "field-options": {
+        if (!ports.revitRead) {
+          fail(new Error("RevitRead is unavailable"));
+          return () => {};
+        }
+        void ports
+          .runRouteEffect(
+            ports.revitRead
+              .native("revit.catalog.field-options", {
+                request: { key: request.key, context: request.context },
+                target: { kind: "document", key: request.target },
+              })
+              .pipe(
+                Effect.provide(FeedDepsNoopLayer),
+                Effect.provideService(RequestIdentity, defaultIdentity()),
+              ),
+          )
+          .then((answer) => {
+            const value = answer.body as { descriptor?: { requiredRuntimeMode?: string } };
+            emit(
+              value?.descriptor?.requiredRuntimeMode === "LiveDocument"
+                ? { ...value, target: request.target }
+                : value,
+            );
+          }, fail);
+        return () => {};
+      }
+      case "schedule-reading": {
+        if (!ports.cache) {
+          fail(new Error("Heavy read cache is unavailable"));
+          return () => {};
+        }
+        void ports
+          .runRouteEffect(ports.fleet.roster)
+          .then((roster) => {
+            const doc = request.target
+              ? roster.documents.find((d) => d.act.key === request.target)
+              : undefined;
+            const target = doc ? { ...doc.act, session: doc.sessionId } : undefined;
+            return readSchedule(
+              {
+                key: `schedule.grid.${request.subject}`,
+                input:
+                  request.subject === "work" || request.subject === "history"
+                    ? { workspaceId: request.id }
+                    : request.subject === "saved"
+                      ? { id: request.id }
+                      : {},
+                target,
+              },
+              ports.cache!,
+              ports.fleet,
+            );
+          })
+          .then(emit, fail);
+        return () => {};
+      }
+      case "world": {
+        let stopped = false;
+        void ports.runRouteEffect(
+          Stream.runForEach(ports.fleet.events, (event) =>
+            stopped ? Effect.interrupt : Effect.sync(() => emit({ ...event, atMs: Date.now() })),
+          ).pipe(Effect.ignore),
+        );
+        return () => {
+          stopped = true;
+        };
+      }
       default: {
-        emit(null);
+        fail(new Error(`Resource '${(request as { kind: string }).kind}' is unavailable`));
         return () => {};
       }
     }
@@ -354,7 +643,6 @@ export function makeDesktopReadDefinitions(
             const revitRead = yield* RevitRead;
             const workRead = yield* WorkRead;
             const homeRead = yield* HomeRead;
-            const heavyCache = yield* HeavyReadCache;
             const feedDeps = yield* FeedDeps;
             const identity = yield* RequestIdentity;
 
@@ -552,7 +840,6 @@ export function makeDesktopReadDefinitions(
               compute: (schema, inputs, pure) => schema.parse(pure(inputs)),
             };
 
-            void heavyCache;
             return yield* Effect.tryPromise({
               try: async () => {
                 const result = await definition.run(ctx, parsedArgs);

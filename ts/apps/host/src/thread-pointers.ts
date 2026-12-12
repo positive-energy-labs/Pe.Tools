@@ -16,7 +16,7 @@ export interface ThreadPointers {
 }
 export type ThreadPointerPort = ReturnType<typeof threadPointerPort>;
 
-function threadPointerPort() {
+export function threadPointerPort() {
   let bound: ThreadPointers | null = null;
   const owner = () => {
     if (!bound) throw Error("Thread pointers are unavailable until the session roster has loaded.");

@@ -246,8 +246,12 @@ export const ReadDoorLive: Layer.Layer<
 
       let lastDeps: ReadonlyArray<FeedDep> = [];
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        // Capture seq strictly BEFORE evaluating: any fact committed mid-read has seq > captured.
+        // Capture both cursors strictly BEFORE evaluating:
+        // - `seq` (internal FactClock) fences every in-flight drift across fleet/content/homes/work.
+        // - `feedSeq` (`host_fact` max seq) is returned on the answer so every future `/feed` fact
+        //   carries `fact.seq > held.seq` (P-064).
         const seq = yield* factClock.last;
+        const feedSeq = yield* factClock.externalSeq;
         const flight = yield* runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq);
         lastDeps = flight.deps;
         const drifted = yield* factClock.moved(seq, flight.deps);
@@ -257,7 +261,7 @@ export const ReadDoorLive: Layer.Layer<
           );
           const answer: StatelessRead = {
             value: flight.value,
-            seq,
+            seq: feedSeq,
             deps: [...flight.deps],
             ranOn: { kind: "live", capturing: false },
             evaluation,

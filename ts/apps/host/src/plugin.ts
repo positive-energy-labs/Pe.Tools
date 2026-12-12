@@ -27,7 +27,6 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { bindHomesServices } from "./home-apply.ts";
 import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
 import { hostUpdateLifecycle } from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
@@ -312,8 +311,6 @@ export default async function registerPePlugin(
         },
       }),
     );
-    const releaseHomes = bindHomesServices(coreContext);
-    yield* Effect.addFinalizer(() => Effect.sync(releaseHomes));
     const coreLayer = Layer.succeedContext(coreContext);
     // Verify pe.db WAL is alive at plugin boot before serving requests.
     yield* Context.get(coreContext, AuthorityDb).fence;

@@ -134,6 +134,7 @@ export interface CommandFleetDocument {
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;
+  readonly isFamilyDocument?: boolean;
 }
 
 /** Structural contract matching `@pe/host-core`'s `FleetRoster`. */

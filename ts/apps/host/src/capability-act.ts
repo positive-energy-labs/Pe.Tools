@@ -33,7 +33,6 @@ import {
   runCapability,
 } from "@pe/product-catalog/node/admission";
 import { recoverAction } from "@pe/product-catalog/client/actions";
-import { Refused as LegacyRefused } from "@pe/host-internal/refused";
 import { Refused } from "@pe/host-core";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
@@ -302,7 +301,6 @@ export async function actCapability(
     return executionOutcome(key, raw, raw);
   } catch (error) {
     if (error instanceof Refused) return actRefusal(error.problem, error.message);
-    if (error instanceof LegacyRefused) return actRefusal(error.refusal.code, error.refusal.reason);
     if (
       error instanceof Error &&
       "notDispatched" in error &&

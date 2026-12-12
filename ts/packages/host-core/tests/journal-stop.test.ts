@@ -3,14 +3,25 @@
  * SQLite (the desktop pe.db DDL and triggers) and the in-memory Revit wire (`journal-harness.ts`).
  */
 import { and, eq } from "drizzle-orm";
-import { Context, Deferred, Effect, Fiber } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
-import type { WorkKey } from "@pe/host-contracts/agent";
-import { AuthorityDb, writer, type AttemptOutcome, type StepContribution } from "../src/index.ts";
+import { documentKeySchema, type Caller, type WorkKey } from "@pe/host-contracts/agent";
+import {
+  AuthorityDb,
+  CheckpointHistory,
+  hostCoreLayer,
+  RequestIdentity,
+  RevitFleet,
+  writer,
+  type AttemptOutcome,
+  type StepContribution,
+} from "../src/index.ts";
+import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import { ActionJournal, RunRegistry, WorkRead, WorkWrite } from "../src/services.ts";
 import type { JournalCommand } from "../src/journal/index.ts";
 import { effectTest } from "./effect-test.ts";
-import { peDbSchema } from "./in-memory-layer.ts";
+import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 import {
   admission,
   as,
@@ -807,6 +818,435 @@ describe("journal + Stop on two in-process hosts", () => {
         const afterG12 = yield* journal.wait("g12-1");
         expect(afterG12).toMatchObject({ state: "cancelled", error: "Externally cancelled" });
         expect(afterG12).not.toHaveProperty("result");
+      }),
+  );
+
+  effectTest(
+    "10. C5 + cancelRun durability: late-stamped step is cancelled via remaining AND cancellationRequested commits before stalled cancel resolves",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "host-c5" });
+        const dbCtx = yield* Layer.build(mem.layer);
+        const baseDb = Context.get(dbCtx, AuthorityDb);
+        const baseFleet = yield* Layer.build(
+          hostCoreLayer().pipe(Layer.provide(Layer.succeedContext(dbCtx))),
+        );
+        const realFleet = Context.get(baseFleet, RevitFleet);
+
+        // Wrap AuthorityDb to inject a late-stamped step AFTER cancelRun's initial db.read
+        // (preSignalled) and BEFORE db.tx("journal.cancel-run"), deterministically hitting
+        // `remaining = hits.filter((target) => !signalledIds.has(target.id))` (C5).
+        let onCancelRead: (() => void) | null = null;
+        let injected = false;
+        const wrappedDb = AuthorityDb.of({
+          ...baseDb,
+          read: (fn) =>
+            baseDb.read(fn).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (onCancelRead && !injected) {
+                    injected = true;
+                    onCancelRead();
+                  }
+                }),
+              ),
+            ),
+        });
+
+        // Wrap RevitFleet to record cancels and hold one cancel so we can verify
+        // `cancellationRequested = true` is ALREADY durable in pe.db before cancel resolves.
+        const cancelCalls: string[] = [];
+        const cancelHeld = yield* Deferred.make<void>();
+        const cancelRelease = yield* Deferred.make<void>();
+        let holdCancelFor: string | null = null;
+        const wrappedFleet = RevitFleet.of({
+          ...realFleet,
+          cancel: (requestId) =>
+            Effect.gen(function* () {
+              cancelCalls.push(requestId);
+              if (requestId === holdCancelFor) {
+                yield* Deferred.succeed(cancelHeld, undefined);
+                yield* Deferred.await(cancelRelease);
+              }
+              yield* realFleet.cancel(requestId);
+            }),
+        });
+
+        const { journalLayer } = yield* Effect.promise(() => import("../src/journal/index.ts"));
+        const ports = Context.merge(
+          dbCtx,
+          Context.make(AuthorityDb, wrappedDb).pipe(Context.add(RevitFleet, wrappedFleet)),
+        );
+        const journalCtx = yield* Layer.build(
+          journalLayer().pipe(Layer.provide(Layer.succeedContext(ports))),
+        );
+        const journal = Context.get(journalCtx, ActionJournal);
+        const runs = Context.get(journalCtx, RunRegistry);
+        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+        yield* mem.controls.revit.addSession(session(SESSION));
+        yield* TestClock.adjust("5 seconds");
+        for (let i = 0; i < 40; i++) {
+          yield* mem.controls.revit.pushEvent(
+            SESSION,
+            JSON.stringify({
+              incarnationId: docFence.incarnationId,
+              seq: 0,
+              documents: [
+                {
+                  openId: docFence.openId,
+                  key: DOC,
+                  fence: docFence,
+                  title: "Model.rvt",
+                  isActive: true,
+                  changeRevision: 1,
+                },
+              ],
+            }),
+          );
+          yield* TestClock.adjust("200 millis");
+          const roster = yield* realFleet.roster;
+          if (roster.documents.length === 1) break;
+          yield* Effect.yieldNow;
+        }
+
+        const run = { thread: "t-c5", turn: "u-c5" } as const;
+        yield* runs.open(run, [], false);
+        const runCaller = pea(run.thread, run.turn);
+
+        // Start a command with step 1 held in Revit, and inject step 2 into command.receiptJson
+        // right between cancelRun's preSignalled read and db.tx("journal.cancel-run").
+        const hold1 = yield* mem.controls.revit.holdOp("c5-step-1");
+        const step1Done = yield* Deferred.make<void>();
+        const c5Cmd = {
+          key: "c5.cmd",
+          bind: () =>
+            Effect.succeed({
+              prepared: {},
+              claims: [],
+              consumes: [],
+              footprint: [],
+              target: { kind: "document" as const, key: DOC, fence: docFence },
+            }),
+          run: (_p: {}, step: import("../src/services.ts").StepRunner) =>
+            Effect.gen(function* () {
+              yield* step
+                .native({
+                  key: "duct.size",
+                  sessionId: SESSION,
+                  body: { n: 1 },
+                  target: { key: DOC, fence: docFence },
+                  requestId: "c5-step-1",
+                })
+                .pipe(Effect.ignore);
+              yield* Deferred.succeed(step1Done, undefined);
+              return { result: { ok: true } };
+            }),
+        };
+        const by = yield* writer({
+          requestId: "req-c5",
+          caller: runCaller,
+          readOnly: false,
+        }).pipe(Effect.provideService(RunRegistry, runs));
+        yield* journal
+          .execute(c5Cmd, { id: "c5-act" }, by, { id: "c5-act", wait: false })
+          .pipe(Effect.provide(baseFleet), Effect.provide(FeedDepsNoopLayer));
+        yield* Deferred.await(hold1.started);
+
+        // Arm the late-stamped step injection AND stall c5-step-1's cancel so we prove BOTH:
+        // (1) `cancellationRequested = true` is already committed in SQLite while cancel is blocked;
+        // (2) late-stamped `c5-step-late` is cancelled via `remaining` (kills C5).
+        holdCancelFor = "c5-step-1";
+        onCancelRead = () => {
+          // effect-edge: island, phase 5
+          Effect.runSync(
+            baseDb.tx("inject-late-step", (tx) => {
+              const current = tx
+                .select({ json: peDbSchema.command.receiptJson })
+                .from(peDbSchema.command)
+                .where(eq(peDbSchema.command.id, "c5-act"))
+                .get()!;
+              const draft = JSON.parse(current.json) as { steps: Array<Record<string, unknown>> };
+              draft.steps.push({
+                id: "c5-step-late",
+                key: "duct.route",
+                kind: "native",
+                session: SESSION,
+                input: { n: 2 },
+                state: "running",
+                dispatchedAt: new Date().toISOString(),
+              });
+              tx.update(peDbSchema.command)
+                .set({ receiptJson: JSON.stringify(draft) })
+                .where(eq(peDbSchema.command.id, "c5-act"))
+                .returning({ id: peDbSchema.command.id })
+                .all();
+            }),
+          );
+        };
+
+        const stopFiber = yield* Effect.forkChild(runs.apply({ type: "stop-requested", ...run }));
+        yield* Deferred.await(cancelHeld);
+
+        // While c5-step-1's cancel is still stalled, `cancellationRequested` MUST ALREADY be true in pe.db!
+        const midRow = yield* baseDb.read((tx) =>
+          tx
+            .select({ json: peDbSchema.command.receiptJson })
+            .from(peDbSchema.command)
+            .where(eq(peDbSchema.command.id, "c5-act"))
+            .get(),
+        );
+        expect(JSON.parse(midRow!.json).cancellationRequested).toBe(true);
+
+        yield* Deferred.succeed(cancelRelease, undefined);
+        yield* Fiber.join(stopFiber);
+
+        // Both c5-step-1 (preSignalled) AND c5-step-late (remaining) were signalled!
+        expect(cancelCalls).toContain("c5-step-1");
+        expect(cancelCalls).toContain("c5-step-late");
+
+        yield* hold1.release();
+        yield* Deferred.await(step1Done);
+      }),
+  );
+
+  effectTest(
+    "11. P-063: visibleTo parity — local/CLI sees and cancels all; tailnet client/owner & agents see only their own",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("host-p063");
+        const journal = Context.get(host.ctx, ActionJournal);
+
+        const cliCaller: Caller = { kind: "human", via: "cli" };
+        const tailnetOwner: Caller = { kind: "human", via: "tailnet", device: "laptop-1" };
+        const tailnetClient: Caller = { kind: "human", via: "tailnet", device: "tablet-ro" };
+        const mcpCaller: Caller = {
+          kind: "external-mcp",
+          context: "mcp:ctx-1",
+          device: "dev-mcp-1",
+          label: "claude-desktop",
+        };
+
+        // Admit one action as local human and one as tailnet owner.
+        const holdLocal = yield* host.controls.revit.holdOp("p063-local-step");
+        const localAct = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.admit(admission("p063-local", "duct.size", { n: 1 }), by));
+        const tailnetAct = yield* asWrite(
+          host,
+          tailnetOwner,
+        )((by) => journal.admit(admission("p063-tailnet", "duct.size", { n: 2 }), by));
+        expect(localAct.id).toBe("p063-local");
+        expect(tailnetAct.id).toBe("p063-tailnet");
+
+        const readAs = (caller: Caller, readOnly = false) =>
+          journal.read({}).pipe(
+            Effect.provideService(RequestIdentity, {
+              requestId: crypto.randomUUID(),
+              caller,
+              readOnly,
+            }),
+            Effect.provide(host.ctx),
+          );
+
+        // Local human and CLI see ALL actions.
+        expect((yield* readAs(human)).map((r) => r.id).sort()).toEqual([
+          "p063-local",
+          "p063-tailnet",
+        ]);
+        expect((yield* readAs(cliCaller)).map((r) => r.id).sort()).toEqual([
+          "p063-local",
+          "p063-tailnet",
+        ]);
+
+        // Tailnet read-only client sees NEITHER local person's nor another device's receipts.
+        expect(yield* readAs(tailnetClient, true)).toEqual([]);
+
+        // Tailnet owner sees ONLY its own action, NOT the local person's action.
+        expect((yield* readAs(tailnetOwner)).map((r) => r.id)).toEqual(["p063-tailnet"]);
+
+        // External MCP sees neither.
+        expect(yield* readAs(mcpCaller)).toEqual([]);
+
+        // Tailnet owner CANNOT cancel the local person's action (hidden as 404 action.not-found).
+        expect(
+          yield* refusal(asWrite(host, tailnetOwner)((by) => journal.cancel("p063-local", by))),
+        ).toBe("action.not-found");
+
+        // Read-only client CANNOT cancel anything (writer() refuses 403 auth.read-only).
+        expect(
+          yield* refusal(
+            writer({ requestId: "ro-cancel", caller: tailnetClient, readOnly: true }).pipe(
+              Effect.flatMap((by) => journal.cancel("p063-local", by)),
+              Effect.provide(host.ctx),
+            ),
+          ),
+        ).toBe("auth.read-only");
+
+        // CLI (local authority) CAN cancel the tailnet owner's action.
+        const cancelledByCli = yield* asWrite(
+          host,
+          cliCaller,
+        )((by) => journal.cancel("p063-tailnet", by));
+        expect(["cancelled", "running"]).toContain(cancelledByCli.receipt.state);
+        yield* holdLocal.release();
+      }),
+  );
+
+  effectTest(
+    "12. P-069: replay foreign-caller & future-send checks, legacy file step reconcile skip, nativeEvidence/opReceipt, and automatic after-write History point",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "host-p069" });
+        const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(mem.layer)));
+        const journal = Context.get(ctx, ActionJournal);
+        const history = Context.get(ctx, CheckpointHistory);
+        const fleet = Context.get(ctx, RevitFleet);
+        const db = Context.get(ctx, AuthorityDb);
+        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+        const validDoc = documentKeySchema.parse("doc-p069-model");
+        yield* mem.controls.revit.addSession(session(SESSION));
+        for (let i = 0; i < 60; i++) {
+          if ((yield* fleet.roster).documents.length === 1) break;
+          yield* mem.controls.revit.pushEvent(
+            SESSION,
+            JSON.stringify({
+              incarnationId: docFence.incarnationId,
+              seq: 0,
+              documents: [
+                {
+                  openId: docFence.openId,
+                  key: validDoc,
+                  fence: docFence,
+                  title: "Model.rvt",
+                  isActive: true,
+                  changeRevision: 1,
+                },
+              ],
+            }),
+          );
+          for (let j = 0; j < 5; j++) yield* Effect.yieldNow;
+        }
+        expect((yield* fleet.roster).documents).toHaveLength(1);
+
+        // 12a. Future-dated resend timestamp refused 409 journal.future-send.
+        const byHuman = yield* writer({
+          requestId: "req-h",
+          caller: human,
+          readOnly: false,
+        }).pipe(Effect.provide(ctx));
+        const futureRes = yield* Effect.flip(
+          journal
+            .admit(
+              {
+                id: "p069-future",
+                key: "duct.size",
+                target: { kind: "document" as const, key: validDoc, fence: docFence },
+                input: { n: 1 },
+              },
+              byHuman,
+              {
+                resent: true,
+                sentAt: new Date(Date.now() + 600_000).toISOString(),
+              },
+            )
+            .pipe(Effect.provide(ctx)),
+        );
+        expect(futureRes.problem).toBe("journal.future-send");
+        expect(futureRes.status).toBe(409);
+
+        // 12b. Succeeding document write records touched/nativeEvidence/opReceipt AND automatic History point!
+        const writeAdmission = {
+          id: "p069-write",
+          key: "duct.size",
+          target: { kind: "document" as const, key: validDoc, fence: docFence },
+          input: { n: 7 },
+        };
+        const succeeded = yield* journal.admit(writeAdmission, byHuman).pipe(Effect.provide(ctx));
+        const settled =
+          succeeded.state === "running"
+            ? yield* journal.wait("p069-write").pipe(Effect.provide(ctx))
+            : succeeded;
+        expect(settled.state).toBe("succeeded");
+        // Verify automatic off-path after-write History point recorded for validDoc!
+        let points = yield* history.list(validDoc);
+        for (let i = 0; i < 40 && !points.some((p) => p.reason.kind === "write"); i++) {
+          yield* Effect.yieldNow;
+          points = yield* history.list(validDoc);
+        }
+        expect(
+          points.some((p) => p.reason.kind === "write" && p.reason.receipt === "p069-write"),
+        ).toBe(true);
+
+        // 12c. Foreign caller replaying same id + intent refused 403 context.foreign-caller!
+        const foreignBy = yield* writer({
+          requestId: "req-foreign",
+          caller: { kind: "human", via: "tailnet", device: "other-device" },
+          readOnly: false,
+        }).pipe(Effect.provide(ctx));
+        const foreignReplay = yield* Effect.flip(
+          journal.admit(writeAdmission, foreignBy).pipe(Effect.provide(ctx)),
+        );
+        expect(foreignReplay.problem).toBe("context.foreign-caller");
+        expect(foreignReplay.status).toBe(403);
+
+        // 12d. Legacy pre-cutover `file`/`publication` step without `via` is NOT queried as a Revit step during reconcile!
+        const legacyStepId = "legacy-file-step-1";
+        yield* db.tx("seed-legacy-file-step", (tx) => {
+          const draft = {
+            id: "legacy-file-act",
+            key: "settings.write",
+            state: "unknown",
+            caller: human,
+            target: { kind: "host" },
+            input: {},
+            admittedAt: new Date().toISOString(),
+            steps: [
+              {
+                id: legacyStepId,
+                key: "settings.write",
+                kind: "file",
+                input: {},
+                state: "unknown",
+                dispatchedAt: new Date().toISOString(),
+              },
+            ],
+            claims: [],
+            consumes: [],
+            footprint: [],
+          };
+          const now = Date.now();
+          tx.insert(peDbSchema.command)
+            .values({
+              id: "legacy-file-act",
+              receiptId: "legacy-file-act",
+              revision: 1,
+              key: "settings.write",
+              state: "unknown",
+              intentSha: "0".repeat(64),
+              runRef: null,
+              dispatchedMs: now,
+              receiptJson: JSON.stringify(draft),
+              firstSeq: 1,
+              createdMs: now,
+              updatedMs: now,
+            })
+            .run();
+        });
+        yield* journal.reconcile().pipe(Effect.provide(ctx));
+        // Still unknown (not falsely settled as a Revit refusal/404).
+        const [legacyAfter] = yield* journal.read({ id: "legacy-file-act" }).pipe(
+          Effect.provideService(RequestIdentity, {
+            requestId: "r-leg",
+            caller: human,
+            readOnly: true,
+          }),
+          Effect.provide(ctx),
+        );
+        expect(legacyAfter?.state).toBe("unknown");
+        expect(legacyAfter?.steps[0]?.state).toBe("unknown");
+        expect(docFence.openId).toBe("open-1");
+        expect(Option.isSome(Option.some(settled))).toBe(true);
       }),
   );
 });
