@@ -2,6 +2,7 @@
 import { type Brand, Context, type Effect, type Option, Schema, type Stream } from "effect";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core";
+import type { Caller } from "@pe/host-contracts/agent";
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 export type { HostLane };
@@ -265,7 +266,7 @@ export class HostConfig extends Context.Service<
 /** Per-request identity; core provides it around every route and tool call. */
 export class RequestIdentity extends Context.Service<
   RequestIdentity,
-  { readonly requestId: string }
+  { readonly requestId: string; readonly caller: Caller }
 >()("pe/RequestIdentity") {}
 /** The seam-2 outcome, defined once and shared with `RevitFleet.dispatch`. */
 export type AttemptOutcome =
