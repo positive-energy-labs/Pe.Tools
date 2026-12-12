@@ -48,3 +48,19 @@ A local Windows `Pe.Host` is already isomorphic to a single-instance Cloudflare 
 - Targets **−38K to −41K net prod LOC** while preserving 100% of MEP products, `@pe/browser`, Revit web scrapers, Timeline/History (`?at=`), and `@pe/ui` tactile components (tracked in [docs/features/host/MAP.md](../features/host/MAP.md)).
 - A future cloud backend (`ProjectDO` + `FirmDO` + R2 + Remote Revit Relay + Credential Proxy, deployed with Alchemy IaC) lands as ~2K–3.5K LOC of bottom-layer adapters with zero `@pe/host-core` rewrites, and cuts host/MCP wiring for Products #6–#50 by ~70%.
 - Intentionally breaks compile across deleted `hostPeDb()`, `hostState()`, `builtin-inputs.ts`, `reads/evaluator.ts`, `action-dispatch.ts`, and loopback `packages/mcps` fetchers so no dual paths survive.
+
+## Amendment (2026-12-12, Kickoff Refinement)
+
+This refines Decisions 1, 2 and 4 before any subsystem moves. Where it differs, it wins.
+
+1. **Ports first, rebuild once.** The ports, Gates 1, 2 and 4, and the Gate 3 harness skeleton land before any subsystem is rebuilt. Each subsystem (`ActionJournal`, `RevitFleet`, Heavy-Read Cache and Checkpoint History, the HTTP doors) is then rebuilt once, directly inside `@pe/host-core`, instead of being collapsed in `ts/apps/host` and moved a second time.
+2. **Five narrow bottom ports replace the seven layers.** [`ports.ts`](../../ts/packages/host-core/src/ports.ts) is the only contract a shell provides:
+   - `AuthorityDb` / `CacheDb`: one `Db` shape (`read`, `tx`) over a `CoreDb` that picks only Drizzle's query builders. Callbacks are `Sync<A>`, so a Promise-returning callback fails to compile, matching a Durable Object's `transactionSync`. Nested `.transaction()` and raw `.run()` are not reachable.
+   - `BlobStore`: SHA-256 CAS, verified on read. Content hashes are branded `Sha256` values, minted only by the sync pure-JS `sha256Hex` or by a `BlobStore`.
+   - `ContentStore`: person-authored files by logical `{ tier, homeId, relPath }`, with compare-and-swap writes and a hint-only `changes` stream.
+   - `RevitTransport`: roster plus a dumb wire (`exchange`, `events`); verdict decoding stays in core.
+   - `PrincipalVerifier` / `Credentials`: the auth edge. Core never holds a secret.
+   - `Clock` and `Tracer` are Effect 4.2 built-ins, not ports. `HostConfig` is a plain value with no OS path, pid or executable.
+3. **`HostContributions` is the only extension seam.** It is three lists (`routes`, `tools`, `steps`), and a route that clashes with a core prefix fails the boot. Desktop-only capabilities are typed optional service tags in [`contributions.ts`](../../ts/packages/host-core/src/contributions.ts): `PagePreviewCapturer` and `RhvacRunner`, each with an `unavailable` Layer for cloud and Gate 3. `@pe/browser`, the Revit web scrapers, RHVAC and the `pe-revit` CLI steps live only in `ts/apps/host/src/local/`.
+4. **Stop is core policy.** `RunRegistry` Stop enforcement is part of `@pe/host-core` and cannot be swapped. `PrincipalVerifier.verify` reports `stopRequested` at admission, and its `runs` stream only feeds cancellation.
+5. **The gates are mechanical.** Gate 1 is `packages/host-core/tsconfig.json` (`types: []`, `lib: ES2023 + WebWorker`) plus `ts/tests/repo-guards/src/host-core.guard.test.ts`. Gate 2 is `ts/scripts/check-neutral-bundle.ts`: Rolldown with `platform: "neutral"` and the workerd conditions, red on any Node builtin or unresolved import. Its product-host targets switch on in Wave 3. Gate 4 is the `pe-boundaries/host-core` oxlint rule plus the compile-only `tsconfig.do-compat.json` probe against `drizzle-orm/durable-sqlite` and `drizzle-orm/node-sqlite`. All of them run in `ts/scripts/gate.ts`.

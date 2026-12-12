@@ -1032,6 +1032,74 @@ const domainInvariantsRule = {
   },
 };
 
+const HOST_CORE_SRC = "packages/host-core/src/";
+/** Process globals the core replaces with ports; naming one means a global leaked back in. */
+const HOST_CORE_GLOBALS = new Set(["hostPeDb", "sharedPeDb", "hostState", "hostOwnership"]);
+
+/**
+ * ADR 0072 Gates 1/4 at the line: `@pe/host-core` source imports nothing Node-bound and reaches
+ * SQLite only through the `CoreDb` port. Gate 2 (neutral bundle) catches the same imports
+ * transitively; this names the offending line as it is typed.
+ */
+const hostCoreRule = {
+  meta: {
+    type: "problem",
+    schema: ROOT_SCHEMA,
+    docs: { description: "Keep @pe/host-core portable: no Node imports, no raw SQLite calls." },
+    messages: { violation: "{{message}}" },
+  },
+  create(context) {
+    const file = normalizePath(context.filename, context.options[0]?.root);
+    if (!file.startsWith(HOST_CORE_SRC)) return {};
+    const report = (node, message) =>
+      context.report({ node, messageId: "violation", data: { message } });
+    // `Stream.run(...)` and friends are Effect's, not a driver's.
+    const effectBindings = new Set();
+    const specVisitors = visitModuleSpecifiers(({ node, spec, kind }) => {
+      if (kind === "import" && (spec === "effect" || spec.startsWith("effect/")))
+        for (const s of node.specifiers ?? []) if (s.local?.name) effectBindings.add(s.local.name);
+      const target = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : spec;
+      if (
+        spec.startsWith("node:") ||
+        isBuiltin(spec) ||
+        /^@effect\/platform-node(?:-shared)?(?:\/|$)/.test(spec) ||
+        /^@pe\/(?:host-contracts|product-catalog)\/node(?:\/|$)/.test(spec) ||
+        /^@pe\/(?:browser|mcps|host|web)(?:\/|$)/.test(spec) ||
+        target === "apps" ||
+        target.startsWith("apps/")
+      )
+        report(node, `@pe/host-core cannot import "${spec}": the core runs without Node or apps.`);
+    });
+    const memberName = (callee) =>
+      callee.type === "MemberExpression" &&
+      !callee.computed &&
+      callee.property.type === "Identifier"
+        ? callee.property.name
+        : null;
+    return {
+      ...specVisitors,
+      CallExpression(node) {
+        specVisitors.CallExpression(node);
+        const name = memberName(node.callee);
+        if (name === "prepare")
+          report(node, "@pe/host-core reaches SQLite only through CoreDb; no raw .prepare().");
+        if (
+          name === "run" &&
+          !(node.callee.object.type === "Identifier" && effectBindings.has(node.callee.object.name))
+        )
+          report(
+            node,
+            "@pe/host-core cannot call .run(): drivers disagree on its result; use .returning() or .all().",
+          );
+      },
+      Identifier(node) {
+        if (HOST_CORE_GLOBALS.has(node.name))
+          report(node, `@pe/host-core cannot name process global "${node.name}"; take a port.`);
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "pe-boundaries" },
   rules: {
@@ -1039,5 +1107,6 @@ export default {
     "product-layers": productLayersRule,
     "route-boundaries": routeBoundariesRule,
     "domain-invariants": domainInvariantsRule,
+    "host-core": hostCoreRule,
   },
 };

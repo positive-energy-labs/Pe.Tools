@@ -73,6 +73,15 @@ function fullChecks(): Step[] {
         ]);
     }
   checks.push(
+    // ADR 0072 Gate 2: the portable core bundles for a Worker (no Node builtin, nothing unresolved).
+    ["neutral bundle", root, [process.execPath, "scripts/check-neutral-bundle.ts"]],
+    // ADR 0072 Gate 4: the core's Db ports accept both Drizzle SQLite drivers (desktop and Durable
+    // Object), compile-only; tsconfig.json above keeps `types: []` (Gate 1).
+    [
+      "do-sqlite compat",
+      resolve(root, "packages/host-core"),
+      [process.execPath, compiler, "--noEmit", "--singleThreaded", "-p", "tsconfig.do-compat.json"],
+    ],
     // PeRoutes.generated.cs derives from the route manifest.
     [
       "route links C#",
