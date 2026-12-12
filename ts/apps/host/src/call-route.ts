@@ -719,7 +719,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
   const authorityDb = yield* AuthorityDb;
   const runs = yield* RunRegistry;
   const workWrite = yield* WorkWrite;
-  const rhvac = yield* RhvacRunner;
   const pagePreviewCapturer = yield* PagePreviewCapturer;
   const homesServices = Context.make(HomesService, homes).pipe(
     Context.add(ContentStore, content),
@@ -951,7 +950,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
       homesServices,
       workWrite,
       pagePreviewCapturer,
-      rhvacRunner: rhvac,
       nativeRead: hostNativeRead,
       nativeReads: { kind: "recorded" },
     },

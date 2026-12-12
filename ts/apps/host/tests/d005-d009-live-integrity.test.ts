@@ -850,6 +850,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
       ),
     };
     const nativeReadsSeen: string[] = [];
+    let tablesFolder = "/ashrae";
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
@@ -872,7 +873,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
             key: opKey,
             verdict: "ok",
             result: {
-              folder: "/ashrae",
+              folder: tablesFolder,
               tables: {},
               missing: [],
               unsupported: {},
@@ -898,24 +899,34 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-009, zero mocks)", () => {
 
     const humanContext = mintContext({ kind: "human", via: "local" });
     try {
-      // ── Witness 7A: RevitRead.native produces a non-null observation version AND fans.calc succeeds 200 ──
-      const directNative = await settle(
-        host.revitRead
-          .native("ducts.tables", {
-            request: { ids: [] },
-            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
-          })
-          .pipe(
-            Effect.provide(FeedDepsNoopLayer),
-            Effect.provideService((await import("@pe/host-core")).RequestIdentity, {
-              requestId: randomUUID(),
-              caller: { kind: "human", via: "local" },
-              readOnly: true,
-            }),
-          ),
-      );
-      expect(typeof directNative.version).toBe("string");
-      expect(directNative.version!.length).toBeGreaterThan(0);
+      // ── Witness 7A: RevitRead.native produces a deterministic observation version (same body -> same version, changed body -> new version) AND fans.calc succeeds 200 ──
+      const { RequestIdentity: CoreRequestIdentity } = await import("@pe/host-core");
+      const readTablesDirect = () =>
+        settle(
+          host.revitRead
+            .native("ducts.tables", {
+              request: { ids: [] },
+              target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+            })
+            .pipe(
+              Effect.provide(FeedDepsNoopLayer),
+              Effect.provideService(CoreRequestIdentity, {
+                requestId: randomUUID(),
+                caller: { kind: "human", via: "local" },
+                readOnly: true,
+              }),
+            ),
+        );
+      const v1 = (await readTablesDirect()).version;
+      const v2 = (await readTablesDirect()).version;
+      expect(typeof v1).toBe("string");
+      expect(v1!.length).toBeGreaterThan(0);
+      expect(v1).toBe(v2);
+      tablesFolder = "/ashrae-v2";
+      const v3 = (await readTablesDirect()).version;
+      expect(typeof v3).toBe("string");
+      expect(v3).not.toBe(v1);
+      tablesFolder = "/ashrae";
 
       const apiHeaders = {
         "content-type": "application/json",

@@ -23,7 +23,6 @@ import {
   RequestIdentity,
   RevitFleet,
   RevitRead,
-  type RhvacRunner,
   WorkRead,
   WorkWrite,
   type Command as CoreCommand,
@@ -321,7 +320,6 @@ type CommandDependencies = CommandResourceDependencies &
     workWrite?: WorkWrite["Service"];
     nativeRead?: HostNativeRead["Service"];
     homesServices?: Context.Context<HomesServices>;
-    rhvacRunner?: RhvacRunner["Service"];
   };
 
 /** The offer as this host's own executors take it: `HeavyReadCache`, kept captures, roots, and files. */
@@ -806,35 +804,16 @@ function toCoreCommand(
           step: (kind, stepKey, input, execute, stepOptions) =>
             Effect.gen(function* () {
               const requestId = randomUUID();
-              const value =
-                kind === "file" || kind === "publication"
-                  ? yield* stepRunner.local({
-                      kind,
-                      key: stepKey,
-                      input,
-                      requestId,
-                      execute: (id) =>
-                        execute(id).pipe(
-                          Effect.tap((result) =>
-                            stepOptions?.check
-                              ? Effect.try({
-                                  try: () => stepOptions.check!(result),
-                                  catch: (error) => error,
-                                })
-                              : Effect.void,
-                          ),
-                        ),
-                    })
-                  : yield* execute(requestId).pipe(
-                      Effect.tap((result) =>
-                        stepOptions?.check
-                          ? Effect.try({
-                              try: () => stepOptions.check!(result),
-                              catch: (error) => error,
-                            })
-                          : Effect.void,
-                      ),
-                    );
+              const value = yield* execute(requestId).pipe(
+                Effect.tap((result) =>
+                  stepOptions?.check
+                    ? Effect.try({
+                        try: () => stepOptions.check!(result),
+                        catch: (error) => error,
+                      })
+                    : Effect.void,
+                ),
+              );
               const recordedStep = {
                 id: requestId,
                 key: stepKey,

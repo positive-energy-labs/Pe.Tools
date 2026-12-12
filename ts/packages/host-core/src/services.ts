@@ -152,14 +152,6 @@ export interface StepRunner {
     readonly input: unknown;
     readonly requestId?: string;
   }) => Effect.Effect<Dispatched, Refused>;
-  /** Execute a host-local (`file` or `publication`) step under journal ownership (`op_attempt` + Stop/Cancel fencing). */
-  readonly local: <A, E, R>(step: {
-    readonly kind: "file" | "publication";
-    readonly key: string;
-    readonly input: unknown;
-    readonly requestId?: string;
-    readonly execute: (requestId: string) => Effect.Effect<A, E, R>;
-  }) => Effect.Effect<A, E | Refused, R>;
 }
 export interface StepRecovery {
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched, Refused>;

@@ -7,7 +7,10 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect } from "vite-plus/test";
 import { openBrowser } from "@pe/browser";
-import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import {
+  HOST_RUNTIME_SERVICE_HEADER,
+  HOST_RUNTIME_SERVICE_QUERY,
+} from "@pe/host-contracts/contracts";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { RequestIdentity, RunRegistry } from "@pe/host-core";
@@ -241,7 +244,7 @@ effectTest(
           await loaded;
 
           const outcome = await page.evaluate(
-            async (header: string, service: string) => {
+            async (header: string, queryParam: string, service: string) => {
               const readSettings = async () => {
                 const res = await fetch("/pe/reads/value", {
                   method: "POST",
@@ -292,7 +295,7 @@ effectTest(
                   );
                 }, 8000);
                 const es = new EventSource(
-                  `/feed?after=${held.body.seq}&service=${encodeURIComponent(service)}`,
+                  `/feed?after=${held.body.seq}&${queryParam}=${encodeURIComponent(service)}`,
                 );
                 es.addEventListener("fact", (ev) => {
                   const parsed = JSON.parse((ev as MessageEvent).data) as {
@@ -351,6 +354,7 @@ effectTest(
               };
             },
             HOST_RUNTIME_SERVICE_HEADER,
+            HOST_RUNTIME_SERVICE_QUERY,
             hostOwnership.serviceName,
           );
 
