@@ -134,20 +134,68 @@ describe("F3 sibling rendering", () => {
   });
 });
 
-describe("F4 declared once across src/**/*.css", () => {
-  it("no custom property, class or attribute selector is declared in two files", () => {
-    const owners = new Map<string, string>();
-    for (const file of walk(src, /\.css$/)) {
+/**
+ * Every web stylesheet: `@pe/ui`'s, the app's, the kernel's and each product's. F4 and F5 hold
+ * across all of them, so a rule outside `packages/ui/src` cannot restyle a name another file owns.
+ */
+const webRoots = ["packages/ui/src", "apps/web/src", "packages/web-kernel/src"].concat(
+  readdirSync(join(TS, "products"))
+    .map((p) => `products/${p}/web/src`)
+    .filter((dir) => statSync(join(TS, dir), { throwIfNoEntry: false })?.isDirectory()),
+);
+const webCss = webRoots.flatMap((root) => walk(join(TS, root), /\.css$/));
+const rel = (file: string) => file.slice(TS.length + 1).replaceAll("\\", "/");
+
+/**
+ * A selector's names, by role. In each compound a class is its subject; a compound with no class
+ * has its first attribute as subject. Any other attribute modifies its compound's subject (a state
+ * such as `.pe-option[data-disabled]`), so two files may each qualify their own class by it.
+ */
+const selectorNames = (sel: string) => {
+  const [subjects, modifiers] = [new Set<string>(), new Set<string>()];
+  let compound: string[] = [];
+  const close = () => {
+    const lead = compound.find((t) => t.startsWith(".")) ?? compound[0];
+    for (const t of compound) (t.startsWith(".") || t === lead ? subjects : modifiers).add(t);
+    compound = [];
+  };
+  for (const [token] of sel.matchAll(/\.[a-z][\w-]*|\[[^\]]+\]|[\s>+~,()]+/g))
+    if (/^[\s>+~,()]+$/.test(token)) close();
+    else compound.push(token);
+  close();
+  return { subjects, modifiers };
+};
+
+describe("F4 declared once across every web stylesheet", () => {
+  it("reads compounds by role", () => {
+    const { subjects, modifiers } = selectorNames(
+      `.pe-option[data-disabled] > [data-line][data-compact] :is([data-shed="1"], .x)`,
+    );
+    expect([...subjects]).toEqual([".pe-option", "[data-line]", '[data-shed="1"]', ".x"]);
+    expect([...modifiers]).toEqual(["[data-disabled]", "[data-compact]"]);
+  });
+  it("no custom property, class or attribute is declared in two files", () => {
+    const [owners, used] = [new Map<string, string>(), new Map<string, Set<string>>()];
+    for (const file of webCss) {
       const text = uncomment(readFileSync(file, "utf8"));
-      const names = new Set([
+      const names = blocks(text).map(({ sel }) => selectorNames(sel));
+      const declared = new Set([
         ...[...text.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]!),
-        ...blocks(text).flatMap(({ sel }) => sel.match(/\.[a-z][\w-]*|\[[^\]]+\]/g) ?? []),
+        ...names.flatMap(({ subjects }) => [...subjects]),
       ]);
-      for (const name of names) {
-        expect(owners.get(name) ?? file, `${name} declared in two files`).toBe(file);
-        owners.set(name, file);
+      for (const name of declared) {
+        expect(owners.get(name) ?? rel(file), `${name} declared in two files`).toBe(rel(file));
+        owners.set(name, rel(file));
       }
+      for (const name of names.flatMap(({ modifiers }) => [...modifiers]))
+        used.set(name, (used.get(name) ?? new Set()).add(rel(file)));
     }
+    // A modifier may qualify many files' own classes, never a name another file declares bare.
+    for (const [name, files] of used)
+      for (const file of files)
+        expect(owners.get(name) ?? file, `${name} declared in one file, qualified in another`).toBe(
+          file,
+        );
   });
 });
 
@@ -173,11 +221,24 @@ describe("display voice and quiet scrollbars", () => {
 describe("F5 hover moves nothing", () => {
   const layout =
     /(^|[;\s])(width|height|margin[\w-]*|padding[\w-]*|inset[\w-]*|border(-[\w-]+)?-width|font-size|font-weight|letter-spacing|display)\s*:/;
-  it("no :hover/:focus/:active/[data-reach rule declares a layout property", () => {
-    for (const file of walk(src, /\.css$/))
+  it("no :hover/:focus/:active/[data-reach rule in any web stylesheet declares a layout property", () => {
+    expect(webCss.map(rel)).toContain("apps/web/src/frame/line.css");
+    for (const file of webCss)
       for (const { sel, body } of blocks(readFileSync(file, "utf8")))
         if (/:hover|:focus|:active|\[data-reach/.test(sel))
-          expect(body, `${file} ${sel}`).not.toMatch(layout);
+          expect(body, `${rel(file)} ${sel}`).not.toMatch(layout);
+  });
+});
+
+describe("F8 data-slot is the SDK's", () => {
+  // `@ui-sdk` names its parts with `data-slot` and its `layer.css` keys on it (a `[data-slot][hidden]`
+  // rule wins with `!important`), so app markers take their own attribute and never collide.
+  it("no web source authors a data-slot", () => {
+    for (const root of webRoots)
+      for (const file of walk(join(TS, root), /\.(tsx?|css)$/))
+        expect(readFileSync(file, "utf8"), rel(file)).not.toMatch(
+          /data-slot\s*=|["']data-slot["']\s*:|dataset\.slot/,
+        );
   });
 });
 

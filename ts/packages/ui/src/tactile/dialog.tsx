@@ -22,8 +22,8 @@ import { faced } from "./face.ts";
 export { Dialog, DialogClose, DialogTrigger } from "@ui-sdk/react/dialog";
 export { Drawer, DrawerClose, DrawerTrigger } from "@ui-sdk/react/drawer";
 
-const DialogPanel = faced(SdkDialogContent, "pe-dialog");
-const DrawerPanel = faced(SdkDrawerContent, "pe-drawer");
+const DialogPanel = faced(SdkDialogContent, "pe-dialog", "layer");
+const DrawerPanel = faced(SdkDrawerContent, "pe-drawer", "layer");
 
 export function DialogContent(props: ComponentProps<typeof SdkDialogContent>) {
   return (

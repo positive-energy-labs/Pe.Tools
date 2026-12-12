@@ -323,7 +323,7 @@ const inner = (p, o, id) => {
           const guides = Array.from(
             { length: depth },
             (_, c) =>
-              `<span class="rv-tree-col"${attrs({ "data-line": continues(p.rows, i, c) })}></span>`,
+              `<span class="rv-tree-col"${attrs({ "data-stem": continues(p.rows, i, c) })}></span>`,
           ).join("");
           const joint = `<span class="rv-tree-col" data-joint${attrs({ "data-up": i > 0, "data-down": continues(p.rows, i, depth) })}>${
             r.open === undefined
@@ -493,7 +493,7 @@ const titlebar = (
   /** @type {"help" | "close" | "full"} */ caption,
   /** @type {boolean} */ dock = false,
 ) =>
-  `<div class="rv-titlebar"${attrs({ "data-dock": dock })}><span class="rv-titlebar-text">${esc(title)}</span><span class="rv-caption">${
+  `<div class="rv-titlebar"${attrs({ "data-dockable": dock })}><span class="rv-titlebar-text">${esc(title)}</span><span class="rv-caption">${
     caption === "full" ? "<span>—</span><span>☐</span>" : caption === "help" ? "<span>?</span>" : ""
   }<span>${X}</span></span></div>`;
 

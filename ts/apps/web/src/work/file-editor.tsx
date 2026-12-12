@@ -125,21 +125,22 @@ export function FileEditor(p: {
   });
   const basis = p.work.doc?.basis;
   const stageTyping = (text: string) => send([edit("", { value: text })], `Edit ${p.label}`);
-  // An adoption this editor asked for; `prior` is the basis hash it replaces (undefined: none).
-  const [adopting, setAdopting] = useState<{
-    address: string;
-    prior: string | null | undefined;
-  } | null>(null);
-  const recorded = adopting?.address === address && basis && basis.sha256 !== adopting.prior;
+  // An adoption this editor asked for, pinned to `target`: the hash the host is asked to record
+  // (null: no file yet). It is recorded once the Work's basis shows that hash. Stage only adopts
+  // while the basis does not show it already, so a `null` target settles as surely as a hash.
+  const [adopting, setAdopting] = useState<{ address: string; target: string | null } | null>(null);
+  const recorded = adopting?.address === address && !!basis && basis.sha256 === adopting.target;
   useEffect(() => {
     if (!recorded) return;
     setAdopting(null);
     if (draft !== null) void stageTyping(draft);
-  });
+    // Fires on the adoption landing only; the draft it stages is the one on screen when it lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recorded]);
   const stageOnBasis = async (text: string) => {
     const over = typed?.address === address ? typed.over : (p.saved?.sha256 ?? null);
     if (basis && (stage.staged.length || basis.sha256 === over)) return stageTyping(text);
-    setAdopting({ address, prior: basis?.sha256 });
+    setAdopting({ address, target: over });
     const refusal = await p.adoptBasis(over);
     if (!refusal) return;
     setAdopting(null);
@@ -162,7 +163,7 @@ export function FileEditor(p: {
             label={`Stage ${p.label}`}
             refusal={
               closed ??
-              (adopting ? "Recording the saved file…" : null) ??
+              (adopting?.address === address ? "Recording the saved file…" : null) ??
               (draft === null ? "No typing to stage" : (problemsOf(draft)[0]?.message ?? null))
             }
             onPress={() => draft !== null && void stageOnBasis(draft)}

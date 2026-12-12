@@ -115,12 +115,12 @@
   font-size: var(--rv-type);
   gap: 8px;
 }
-.rv-titlebar[data-dock] {
+.rv-titlebar[data-dockable] {
   height: 22px;
   background: var(--rv-chrome);
   padding-left: 6px;
 }
-.rv-titlebar[data-dock] > .rv-caption > span {
+.rv-titlebar[data-dockable] > .rv-caption > span {
   width: 24px;
   height: 22px;
 }
@@ -147,7 +147,7 @@
   stroke: var(--rv-ink);
   stroke-width: 1;
 }
-.rv-titlebar[data-dock] .rv-caption svg {
+.rv-titlebar[data-dockable] .rv-caption svg {
   width: 8px;
   height: 8px;
 }
@@ -1063,7 +1063,7 @@
   position: relative;
 }
 /* Vertical dotted connector; `data-up`/`data-down` pick which half of the row it spans. */
-.rv-tree-col[data-line]::before,
+.rv-tree-col[data-stem]::before,
 .rv-tree-col[data-up]::before,
 .rv-tree-col[data-down]::before {
   content: "";

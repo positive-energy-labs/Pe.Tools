@@ -15,8 +15,8 @@ import { faced } from "./face.ts";
  */
 export { Menu, MenuGroup, MenuSub, MenuTrigger } from "@ui-sdk/react/menu";
 
-export const MenuContent = faced(SdkContent, "pe-float pe-menu");
-export const MenuSubContent = faced(SdkSubContent, "pe-float pe-menu");
+export const MenuContent = faced(SdkContent, "pe-float pe-menu", "layer");
+export const MenuSubContent = faced(SdkSubContent, "pe-float pe-menu", "layer");
 export const MenuItem = faced(SdkItem, "pe-option");
 /** A row that opens a submenu; the face draws its chevron. */
 export const MenuSubTrigger = faced(SdkSubTrigger, "pe-option pe-option-sub");

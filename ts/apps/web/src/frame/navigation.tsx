@@ -195,8 +195,27 @@ function placeActs(ports: PlacePorts) {
       }),
     retarget: (id: string, document: DocumentKey) =>
       inOrder(() => settle({ kind: "retarget-place", reads: {}, id, document, at: now() })),
-    close: (id: string) => settle({ kind: "close-place", reads: {}, id }),
+    /** A close lands after every move made on the Place before it, never ahead of them. */
+    close: (id: string) => inOrder(() => settle({ kind: "close-place", reads: {}, id })),
   };
+}
+
+/**
+ * The Place to show once Place `id` is gone: its nearest neighbour in `order` (after it first,
+ * then before it) that is still in `live`, the Places as they stand now, else any live Place.
+ * `order` only says where `id` sat, and may be partial (a window that read its Places mid-load
+ * knew only its own): a neighbour another window closed meanwhile is never chosen, and a Place
+ * opened since is chosen before the bare route, whose opener would seed a new Place.
+ */
+function besideOf(id: string, order: readonly Place[], live: readonly Place[]): Place | null {
+  const showable = (row: Place) => row.id !== id && placePath(row.route) !== null;
+  const at = order.findIndex((row) => row.id === id);
+  const near = at < 0 ? [] : [...order.slice(at + 1), ...order.slice(0, at).reverse()];
+  return (
+    near.flatMap((row) => live.filter((now) => now.id === row.id && showable(now)))[0] ??
+    live.find(showable) ??
+    null
+  );
 }
 
 /* ── The window ──────────────────────────────────────────────────────────────── */
@@ -330,7 +349,9 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const shown =
     tabs.find((tab) => tab.id === placeParam && placePath(tab.route) === location.pathname) ?? null;
   const lastShown = useRef<Place | null>(null);
-  if (shown) lastShown.current = shown;
+  /** The Places as they stood when `lastShown` was last on screen: where it sat among them. */
+  const shownAmong = useRef<readonly Place[]>([]);
+  if (shown) [lastShown.current, shownAmong.current] = [shown, tabs];
 
   const seenSaveAs = useRef(0);
   const inventory = cut?.Inventory.outcome;
@@ -405,20 +426,52 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     [router, settled],
   );
 
+  /** Move the address off gone Place `id` onto its live neighbour, else to the bare route. */
+  const leave = useCallback(
+    async (id: string, order: readonly Place[]): Promise<Landing> => {
+      const history = historyOf(router);
+      const beside = besideOf(id, order, rows.current);
+      const path = (beside && placePath(beside.route)) ?? history.location.pathname;
+      const next = placeQuery(rawQuery(router), beside?.id ?? "");
+      if (!beside) next.delete("place");
+      await commitAddress(captureVisit(history), router, path, next, { replace: true });
+      return { kind: "landed", href: addressHref(path, next) };
+    },
+    [router],
+  );
+
   // An address that names no Place of this route is an opener: followed once, then replaced. Once
-  // is per history entry, never per address: the same link followed again is a new entry.
+  // is per history entry, never per address: the same link followed again is a new entry. An
+  // address still naming the Place this entry showed is no opener: another window closed it, so
+  // the address moves to its neighbour as a close here would, instead of seeding a new Place.
   const followed = useRef<string | undefined>(undefined);
   const reading = fixture === null && stream === null;
   useEffect(() => {
     if (!route || !hasPlace(route) || shown || reading || followed.current === location.entry)
       return;
     followed.current = location.entry;
+    if (placeParam !== null && lastShown.current?.id === placeParam) {
+      void leave(placeParam, shownAmong.current);
+      return;
+    }
     const from = manifestEntry?.needs === "project" ? lastShown.current?.document : null;
     void land(captureVisit(historyOf(router)), acts.follow(route, search, from ?? null), {
       replace: true,
       point: true,
     });
-  }, [route, shown, reading, location, manifestEntry, search, acts, land, router]);
+  }, [
+    route,
+    shown,
+    reading,
+    location,
+    manifestEntry,
+    search,
+    placeParam,
+    acts,
+    land,
+    leave,
+    router,
+  ]);
 
   const open = useCallback<ShellNavigationValue["open"]>(
     (visit, nextRoute, opener, source) => {
@@ -450,7 +503,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
 
   const close = useCallback<ShellNavigationValue["close"]>(
     async (tab) => {
-      const before = rows.current;
+      // Where the tab sat, as the close began; its neighbour is chosen among the rows after it.
+      const order = rows.current;
       const history = historyOf(router);
       // The stream may drop the row before the host answers the close: until the address moves,
       // the entry that names the closing Place is no opener.
@@ -467,15 +521,9 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       if (query.get("place") !== tab.id) return { kind: "landed", href: history.location.href };
       // The address named the closed Place: it moves to the tab beside it, else to the bare route.
       // Left as it was, it would read as an opener and seed a new Place once the row is gone.
-      const at = before.findIndex((row) => row.id === tab.id);
-      const beside = [before[at + 1], before[at - 1]].find((row) => row && placePath(row.route));
-      const path = (beside && placePath(beside.route)) ?? history.location.pathname;
-      const next = placeQuery(query, beside?.id ?? "");
-      if (!beside) next.delete("place");
-      await commitAddress(captureVisit(history), router, path, next, { replace: true });
-      return { kind: "landed", href: addressHref(path, next) };
+      return leave(tab.id, order);
     },
-    [acts, settled, router],
+    [acts, settled, leave, router],
   );
 
   const retarget = useCallback<ShellNavigationValue["retarget"]>(

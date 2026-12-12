@@ -7,6 +7,11 @@
   container: pe-line / inline-size;
   box-shadow: var(--shadow-raised);
 }
+/* The line's controls take presses in a window-caption overlay (its drag region is frame.css's). */
+[data-line-shell] :is(button, a, input, [role="button"]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 [data-line] {
   display: flex;
   min-width: 0;
@@ -105,7 +110,7 @@
 [data-list-trigger="word"][data-unset] {
   color: var(--ink-2);
 }
-[data-list-trigger="word"][data-tone="caution"] {
+[data-list-trigger="word"][data-lost] {
   color: var(--caution);
 }
 [data-list-trigger="word"][data-must] {

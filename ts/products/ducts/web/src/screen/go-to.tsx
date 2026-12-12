@@ -153,9 +153,7 @@ export function GoToSubject({
   return (
     <span
       className="contents"
-      ref={(el) =>
-        void (pane.current = el?.closest<HTMLElement>(".pe-pane, [data-slot=pane]") ?? null)
-      }
+      ref={(el) => void (pane.current = el?.closest<HTMLElement>(".pe-pane") ?? null)}
     >
       <Menu
         id={id}
