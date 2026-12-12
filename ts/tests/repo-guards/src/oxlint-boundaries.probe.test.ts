@@ -98,6 +98,16 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     `export { readFileSync } from "node:fs";\n`,
     "import-boundaries",
   ],
+  "portable-contracts-import-node-relative": [
+    "packages/host-contracts/src/bad-relative.ts",
+    `export { appendLine } from "./node/kinds.ts";\n`,
+    "import-boundaries",
+  ],
+  "portable-registry-imports-node-relative": [
+    "packages/product-catalog/src/bad-relative.ts",
+    `export { routes } from "./node/routes.ts";\n`,
+    "import-boundaries",
+  ],
   "portable-registry-imports-node-adapter": [
     "packages/product-catalog/src/bad-store.ts",
     `export { read } from "@pe/host-contracts/node/kinds";\n`,
