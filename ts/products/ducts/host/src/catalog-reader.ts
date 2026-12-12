@@ -5,6 +5,7 @@
 import { catalogSchema, type CatalogTable } from "@pe/ducts-domain/catalog";
 import { ductCatalogReadingSchema } from "@pe/ducts-contract/duct-catalog";
 import { productPathNames } from "@pe/host-contracts/contracts";
+import type { Home } from "@pe/host-contracts/homes";
 import {
   ContentStore,
   HomeRead,
@@ -67,7 +68,7 @@ function catalogFolderOf(
 }
 
 function ingestCatalog(
-  home: HomeRef,
+  home: Pick<HomeRef, "tier">,
   folder: string,
   catalogPrefix: string,
   catalogRelPath: string,
@@ -254,3 +255,71 @@ export const readDuctCatalogsFromContentStore: Effect.Effect<
   }
   return { tables, findings };
 });
+
+/** Portable async directory source for reading duct catalogs without importing Node builtins. */
+export interface CatalogDirectorySource {
+  readonly listCatalogFolders: (
+    home: Home,
+    rootName: string,
+  ) => Promise<{ readonly folders: readonly string[]; readonly error?: string }>;
+  readonly listFolderFiles: (
+    home: Home,
+    rootName: string,
+    folder: string,
+  ) => Promise<ReadonlySet<string>>;
+  readonly readFileBytes: (home: Home, relPath: string) => Promise<Uint8Array | null>;
+}
+
+/**
+ * Portable duct catalog reader over an injected `CatalogDirectorySource`.
+ * Shared by the desktop `HomeFiles` registration (`duct-catalogs.ts`) so desktop hosts read real
+ * catalog files with zero `node:*` imports inside `@pe/ducts-host`.
+ */
+export async function readDuctCatalogsFromSource(
+  homes: readonly Home[],
+  source: CatalogDirectorySource,
+): Promise<CatalogReading> {
+  const rootName = productPathNames.catalogsDirectoryName;
+  const tables: Record<string, CatalogTable> = Object.create(null);
+  const findings: string[] = [];
+  const duplicates = new Set<string>();
+
+  for (const home of homes) {
+    const listed = await source.listCatalogFolders(home, rootName);
+    if (listed.error) {
+      findings.push(`Catalog root (${home.tier}): ${listed.error}`);
+      continue;
+    }
+    const folders = [...listed.folders]
+      .filter((folder) => folder.length > 0 && !folder.startsWith("."))
+      .sort((a, b) => a.localeCompare(b));
+    for (const folder of folders) {
+      const catalogPrefix = `${rootName}/${folder}`;
+      const catalogRelPath = `${catalogPrefix}/catalog.json`;
+      try {
+        const [files, bytes] = await Promise.all([
+          source.listFolderFiles(home, rootName, folder),
+          source.readFileBytes(home, catalogRelPath),
+        ]);
+        if (bytes === null) {
+          findings.push(`${folder}: catalog.json is missing`);
+          continue;
+        }
+        ingestCatalog(
+          home,
+          folder,
+          catalogPrefix,
+          catalogRelPath,
+          files,
+          bytes,
+          tables,
+          duplicates,
+          findings,
+        );
+      } catch (error) {
+        findings.push(`${folder}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return { tables, findings };
+}

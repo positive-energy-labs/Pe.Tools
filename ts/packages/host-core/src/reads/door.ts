@@ -189,11 +189,27 @@ export const ReadDoorLive: Layer.Layer<
       });
 
     const value: ReadDoor["Service"]["value"] = Effect.fn("ReadDoor.value")(function* (request) {
-      const canonicalArgs = canonicalArgsOf(request.args);
-      const argsDigest = sha256Hex(canonicalRouteInput([request.read, request.args ?? {}]));
+      const definition = registry.get(request.read);
+      let normalizedArgs: unknown = request.args;
+      if (definition?.input) {
+        const parsed = definition.input.safeParse(request.args);
+        if (parsed.success) {
+          normalizedArgs = parsed.data;
+        } else if (request.at === undefined) {
+          return yield* new Refused({
+            problem: "read.input",
+            status: 400,
+            message: parsed.error.issues.map((i) => i.message).join("; ") || "Invalid read args.",
+          });
+        }
+      }
+      const normalizedCanonical = canonicalArgsOf(normalizedArgs);
 
       // `?at=` answers solely from CheckpointHistory — zero live re-reads.
       if (request.at !== undefined) {
+        const rawCanonical = canonicalArgsOf(request.args);
+        const argsDigest = sha256Hex(canonicalRouteInput([request.read, normalizedArgs ?? {}]));
+        const rawDigest = sha256Hex(canonicalRouteInput([request.read, request.args ?? {}]));
         const stored = yield* history.at(request.at);
         if (Option.isNone(stored)) {
           return yield* new Refused({
@@ -205,7 +221,10 @@ export const ReadDoorLive: Layer.Layer<
         const matched = stored.value.publications.find(
           (pub) =>
             pub.read === request.read &&
-            (pub.argsKey === canonicalArgs || pub.argsKey === argsDigest),
+            (pub.argsKey === normalizedCanonical ||
+              pub.argsKey === rawCanonical ||
+              pub.argsKey === argsDigest ||
+              pub.argsKey === rawDigest),
         );
         if (!matched) {
           return yield* new Refused({
@@ -217,7 +236,6 @@ export const ReadDoorLive: Layer.Layer<
         return matched.answer;
       }
 
-      const definition = registry.get(request.read);
       if (!definition) {
         return yield* new Refused({
           problem: "read.input",
@@ -225,20 +243,6 @@ export const ReadDoorLive: Layer.Layer<
           message: `Host read is not registered: ${request.read}`,
         });
       }
-
-      let normalizedArgs: unknown = request.args;
-      if (definition.input) {
-        const parsed = definition.input.safeParse(request.args);
-        if (!parsed.success) {
-          return yield* new Refused({
-            problem: "read.input",
-            status: 400,
-            message: parsed.error.issues.map((i) => i.message).join("; ") || "Invalid read args.",
-          });
-        }
-        normalizedArgs = parsed.data;
-      }
-      const normalizedCanonical = canonicalArgsOf(normalizedArgs);
 
       let lastDeps: ReadonlyArray<FeedDep> = [];
       for (let attempt = 0; attempt <= maxRetries; attempt++) {

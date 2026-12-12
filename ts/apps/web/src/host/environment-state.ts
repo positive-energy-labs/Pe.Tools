@@ -68,9 +68,11 @@ interface ResourceEntry {
   arrived: FeedFact[];
   missed: boolean;
   stop?: () => void;
+  evictTimer?: ReturnType<typeof setTimeout>;
   reload(): void;
 }
 
+const EVICT_GRACE_MS = 500;
 const entries = new Map<string, ResourceEntry>();
 
 const isEntryStale = (entry: ResourceEntry, fact: FeedFact): boolean =>
@@ -174,9 +176,14 @@ function getEntry(request: ReadingRequest): ResourceEntry {
 
 function acquire(request: ReadingRequest, listener: () => void): () => void {
   const entry = getEntry(request);
+  if (entry.evictTimer !== undefined) {
+    clearTimeout(entry.evictTimer);
+    entry.evictTimer = undefined;
+  }
+  const wasInactive = entry.stop === undefined;
   entry.refs += 1;
   entry.listeners.add(listener);
-  if (entry.refs === 1) {
+  if (wasInactive) {
     entry.stop = feed.subscribe({
       fact(fact) {
         if (entry.inflight) entry.arrived.push(fact);
@@ -193,11 +200,17 @@ function acquire(request: ReadingRequest, listener: () => void): () => void {
     entry.listeners.delete(listener);
     entry.refs -= 1;
     if (entry.refs <= 0) {
-      entry.stop?.();
-      entry.stop = undefined;
-      entry.inflight?.abort();
-      entry.inflight = null;
-      entries.delete(entry.key);
+      entry.refs = 0;
+      if (entry.evictTimer !== undefined) clearTimeout(entry.evictTimer);
+      entry.evictTimer = setTimeout(() => {
+        entry.evictTimer = undefined;
+        if (entry.refs > 0) return;
+        entry.stop?.();
+        entry.stop = undefined;
+        entry.inflight?.abort();
+        entry.inflight = null;
+        entries.delete(entry.key);
+      }, EVICT_GRACE_MS);
     }
   };
 }

@@ -32,8 +32,6 @@ export interface SheetProps {
   readonly slot: SheetSlot;
   readonly work: WorkDoor | null;
   readonly read?: unknown;
-  /** The route subject's rows, from the read's arguments (the Place's subject fields). */
-  readonly rows?: readonly string[];
   readonly search?: Record<string, unknown>;
   readonly readOnly?: string | null;
   /** Where a setting cell is changed, when this sheet already sits in Settings. */

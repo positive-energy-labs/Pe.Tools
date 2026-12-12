@@ -43,6 +43,7 @@ import { makeHttpLive, resolveWebRoot } from "./app.ts";
 import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
 import { installedTrayArguments, trayExecutable, startInstalledTray } from "./installed-tray.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
+import { desktopRhvacRunnerLayer } from "./local/contributions.ts";
 import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
 import { readUpdateTimings } from "./update-timings.ts";
@@ -210,7 +211,9 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
  * open journal, and the journal's Layer is the one closer. Tests build these two, not their own copy.
  */
 export const openJournal = (stamp: ReceiptStamp | null, dir?: StateDirectory) =>
-  Layer.build(ActionJournalService.live(stamp, dir));
+  Layer.build(
+    ActionJournalService.live(stamp, dir).pipe(Layer.provideMerge(desktopRhvacRunnerLayer())),
+  );
 const launchOverJournal = <J, ROut, E, R>(
   journal: Context.Context<J>,
   launched: Layer.Layer<ROut, E, R>,

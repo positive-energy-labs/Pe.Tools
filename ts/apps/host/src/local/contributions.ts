@@ -25,14 +25,14 @@ import type {
   RhvacSyncRequest,
 } from "@pe/rooms-contract/local-operations";
 import {
-  rhvacAssemblies,
-  rhvacLaunch,
-  rhvacList,
-  rhvacOpen,
-  rhvacSync,
-  rhvacTakeoff,
+  rhvacAssembliesDesktop,
+  rhvacLaunchDesktop,
+  rhvacListDesktop,
+  rhvacOpenDesktop,
+  rhvacSyncDesktop,
+  rhvacTakeoffDesktop,
   type RhvacRoots,
-} from "@pe/rooms-host/rhvac";
+} from "./rhvac-runner.ts";
 import { withInvocationContext } from "@pe/runtime/context";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
@@ -106,7 +106,12 @@ export const desktopPagePreviewCapturerLayer: Layer.Layer<PagePreviewCapturer> =
 function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
   const status = error instanceof LocalOpError ? error.statusCode : undefined;
-  const message = error instanceof Error ? error.message : String(error);
+  const message =
+    error instanceof LocalOpError
+      ? error.note
+      : error instanceof Error
+        ? error.message
+        : String(error);
   if (status === 501 || /unavailable|32-bit PowerShell not found/i.test(message)) {
     return new RhvacError({ op, code: "unavailable", message });
   }
@@ -118,7 +123,7 @@ function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   return new RhvacError({ op, code: "failed", message });
 }
 
-/** Desktop `RhvacRunner` Layer wrapping `@pe/rooms-host/rhvac`. */
+/** Desktop `RhvacRunner` Layer executing the real desktop RHVAC runner (`./rhvac-runner.ts`). */
 export function desktopRhvacRunnerLayer(
   roots: RhvacRoots = { sourceRoot: hostOwnership.sourceRoot, rootPath: hostOwnership.rootPath },
 ): Layer.Layer<RhvacRunner> {
@@ -131,17 +136,21 @@ export function desktopRhvacRunnerLayer(
         const execute = (): Effect.Effect<unknown, LocalOpError, NodeServices.NodeServices> => {
           switch (request.op) {
             case "open":
-              return rhvacOpen(roots, request.input as RhvacPathRequest);
+              return rhvacOpenDesktop(roots, request.input as RhvacPathRequest);
             case "assemblies":
-              return rhvacAssemblies(roots, request.input as RhvacPathRequest);
+              return rhvacAssembliesDesktop(roots, request.input as RhvacPathRequest);
             case "sync":
-              return rhvacSync(roots, request.input as RhvacSyncRequest, request.expectedVersion);
+              return rhvacSyncDesktop(
+                roots,
+                request.input as RhvacSyncRequest,
+                request.expectedVersion,
+              );
             case "launch":
-              return rhvacLaunch(request.input as RhvacPathRequest);
+              return rhvacLaunchDesktop(request.input as RhvacPathRequest);
             case "list":
-              return rhvacList(request.input as RhvacListRequest);
+              return rhvacListDesktop(request.input as RhvacListRequest);
             case "takeoff":
-              return rhvacTakeoff(request.input as RhvacPathRequest);
+              return rhvacTakeoffDesktop(request.input as RhvacPathRequest);
           }
         };
         return yield* execute().pipe(

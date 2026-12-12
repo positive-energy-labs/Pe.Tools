@@ -122,7 +122,6 @@ function useRoomsScreen(s: WorkSurface<"rooms", typeof roomsWork.schema>): WorkV
                       slot={roomsSheetSlot}
                       work={work}
                       read={core.data}
-                      rows={subject.ids}
                       search={search}
                       readOnly={readOnly}
                       onWorkOutcome={s.onWorkOutcome}

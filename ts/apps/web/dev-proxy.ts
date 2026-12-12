@@ -5,7 +5,12 @@ import { pipeline } from "node:stream/promises";
 import { resolve } from "node:path";
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import { hostOpSafety } from "@pe/host-contracts/generated";
-import { familyReads, scheduleReads, type ReadingRequest } from "@pe/host-contracts/agent";
+import {
+  familyReads,
+  scheduleReads,
+  statelessReadRequest,
+  type ReadingRequest,
+} from "@pe/host-contracts/agent";
 import type { Plugin, ProxyOptions } from "vite-plus";
 import {
   HOST_RUNTIME_SERVICE_HEADER,
@@ -54,9 +59,14 @@ function readHostRequest(method: string, url: string, body?: unknown): boolean {
       Object.hasOwn(path === "/family/readings" ? familyReads : scheduleReads, key)
     );
   }
-  if (method === "POST" && path === "/pe/reading") {
-    const parsed = resourceReadingSchema.safeParse(body);
-    return parsed.success && readsOnly([parsed.data]);
+  if (method === "POST" && path === "/pe/reads/value") {
+    const parsed = statelessReadRequest.safeParse(body);
+    if (!parsed.success) return false;
+    if (parsed.data.read === "host.resource") {
+      const resource = resourceReadingSchema.safeParse(parsed.data.args);
+      return resource.success && readsOnly([resource.data]);
+    }
+    return true;
   }
   if (method !== "GET") return false;
   return (
@@ -251,7 +261,7 @@ async function checkoutMiddleware(
       let body: string | undefined;
       if (
         req.method === "POST" &&
-        ["/call", "/family/readings", "/schedules/readings", "/pe/reading"].includes(
+        ["/call", "/family/readings", "/schedules/readings", "/pe/reads/value"].includes(
           new URL(req.url!, target).pathname,
         )
       ) {

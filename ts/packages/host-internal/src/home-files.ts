@@ -7,8 +7,8 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import type { z } from "zod";
 import { existsSync, watch } from "node:fs";
-import { readdir } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DoorFailure } from "./request-contracts.d.ts";
 import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
 import type { Home } from "@pe/host-contracts/homes";
@@ -46,6 +46,95 @@ export function declareHome(home: string, reader: Declared) {
   if (readers.has(home)) throw Error(`Home '${home}' already has a reader`);
   readers.set(home, reader);
 }
+/**
+ * Node filesystem source for reading product-owned home directories (such as `Catalogs/`).
+ * Keeps `node:*` FS/path access inside `@pe/host-internal` so product hosts stay zero-Node.
+ */
+export const desktopHomeDirectorySource = {
+  async listCatalogFolders(
+    home: Home,
+    rootName: string,
+  ): Promise<{ readonly folders: readonly string[]; readonly error?: string }> {
+    const root = join(home.root, rootName);
+    try {
+      const entries = await readdir(root, { withFileTypes: true });
+      const folders: string[] = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        folders.push(entry.name);
+      }
+      return { folders: folders.sort((a, b) => a.localeCompare(b)) };
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "";
+      if (code === "ENOENT" || code === "ENOTDIR") return { folders: [] };
+      return {
+        folders: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  },
+
+  async listFolderFiles(
+    home: Home,
+    rootName: string,
+    folder: string,
+  ): Promise<ReadonlySet<string>> {
+    const folderPath = join(home.root, rootName, folder);
+    const dir = await realpath(folderPath);
+    const files = new Set<string>();
+    const visitedDirs = new Set<string>([dir]);
+    const walk = async (current: string) => {
+      const entries = await readdir(current, { withFileTypes: true });
+      for (const entry of entries) {
+        const full = join(current, entry.name);
+        const real = await realpath(full).catch(() => null);
+        if (!real) continue;
+        const child = relative(dir, real);
+        if (!child || child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child)) {
+          continue;
+        }
+        const info = await stat(real).catch(() => null);
+        if (!info) continue;
+        if (info.isDirectory()) {
+          if (visitedDirs.has(real)) continue;
+          visitedDirs.add(real);
+          await walk(real);
+        } else if (info.isFile()) {
+          const posixChild = child.split(sep).join("/");
+          files.add(`${rootName}/${folder}/${posixChild}`);
+        }
+      }
+    };
+    await walk(dir);
+    return files;
+  },
+
+  async readFileBytes(home: Home, relPath: string): Promise<Uint8Array | null> {
+    const segments = relPath.split("/").filter(Boolean);
+    if (segments.length === 0 || segments.some((s) => s === "." || s === "..")) return null;
+    const base = await realpath(home.root).catch(() => resolve(home.root));
+    const target = resolve(base, ...segments);
+    const real = await realpath(target).catch(() => null);
+    if (!real) return null;
+    const rel = relative(base, real);
+    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+    try {
+      const buf = await readFile(real);
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "";
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      throw error;
+    }
+  },
+};
+
 export const isProductHome = (home: string) => readers.has(home);
 const declared = (home: string) => {
   const reader = readers.get(home);
