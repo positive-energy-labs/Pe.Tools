@@ -49,7 +49,7 @@ import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { desktopPeDbPath, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
-import { runPods } from "./family-actions.ts";
+import { runPods } from "./pod-command-helpers.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { Effect, Option } from "effect";
-import { z } from "zod";
+import { Effect, Option, type FileSystem } from "effect";
+import { NodeFileSystem } from "@effect/platform-node";
 import type {
   DocumentActTarget,
   DocumentKey,
@@ -38,7 +38,7 @@ import {
   type PodContext,
 } from "./settings.ts";
 
-export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export type PodDependencies = {
   podsRoot?: string;
@@ -46,12 +46,29 @@ export type PodDependencies = {
   homeRead?: HomeRead["Service"];
 };
 
+/** Pod I/O runs against the product Pods root unless an owner (the demo lane) supplies its own. */
+export const runPods = <A, E>(
+  deps: PodDependencies,
+  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
+  options?: { signal?: AbortSignal },
+) =>
+  deps.runPods
+    ? deps.runPods(effect, options)
+    : // effect-edge: island, phase 5
+      Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)), options);
+
+export const sourceRunDirectory = (
+  pod: string | null | undefined,
+  deps: PodDependencies,
+  pods: PodContext = { podsRoot: deps.podsRoot },
+) => runPods(deps, sourceRunDirectoryEffect(pod, pods));
+
 /**
  * The run output a command declares and a native run writes: `state\Runs\<pod-id>`, or `_no-pod`
  * for a supplied draft (homes freeze shape 7). Pure: no write, and no pod is copied anywhere. The
  * pod must exist; its home does not matter, because a run never lands in a home.
  */
-export const sourceRunDirectoryEffect = Effect.fnUntraced(function* (
+const sourceRunDirectoryEffect = Effect.fnUntraced(function* (
   pod: string | null | undefined,
   pods: PodContext,
 ) {
@@ -72,15 +89,11 @@ export const writeMemberOnce = (
     ),
   );
 
-/** The `$schema` a family member carries: the library path, no origin. C# owns the shape (`SettingsSchemaUrl.Path`). */
-const familyModelSchema = "/schemas/settings/FamilyFoundry/models.json";
-export const familyPatchSchema = "/schemas/settings/FamilyFoundry/patches.json";
-
 /**
  * The composed member as authored, and the exact root and dependency bytes that one composition read.
- * A native run keeps those bytes; the C# family edge reads the spec's `$schema`.
+ * Native family and schedule runs keep those bytes with the composed spec.
  */
-export const familySpecEffect = Effect.fnUntraced(function* (
+export const sealPodSpec = Effect.fnUntraced(function* (
   member: PodMemberSource | PodDraftSource,
   pods: PodContext,
 ) {
@@ -90,21 +103,6 @@ export const familySpecEffect = Effect.fnUntraced(function* (
     source: { root: { ...source }, dependencies: dependencies.map((item) => ({ ...item })) },
   };
 });
-
-const capturedModelSchema = z.looseObject({ unmodeled: z.array(z.unknown()).optional() });
-
-/**
- * A captured family model becomes a member that says what it is. `unmodeled` is what the engine
- * saw and cannot execute; it is evidence, so it leaves the member and lands in the capture's run
- * (user verdict 2026-09-17). A member that kept it would fail its own plan.
- */
-export const familyMember = (modelJson: string) => {
-  const { unmodeled = [], ...model } = capturedModelSchema.parse(JSON.parse(modelJson));
-  return {
-    content: `${JSON.stringify({ $schema: familyModelSchema, ...model }, null, 2)}\n`,
-    unmodeled,
-  };
-};
 
 /** Document-scoped Pod context (target project home + read-only Fleet composition). */
 const podContext = (

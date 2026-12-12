@@ -1,3 +1,5 @@
+import type { FamiliesReader } from "@pe/families-host";
+import { familyExecutors } from "@pe/families-host/node";
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
   catalogWorkSpecs,
@@ -15,6 +17,8 @@ import {
   FeedDeps,
   HeavyReadCache,
   HomeRead,
+  type HomesService,
+  type PagePreviewCapturer,
   Refused,
   RequestIdentity,
   RevitFleet,
@@ -58,24 +62,41 @@ import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import {
   commandReadOwnership,
   commandResources,
+  type CommandResourceDependencies,
   type CommandResources,
   type NativeReadTerminals,
 } from "./command-reads.ts";
 import { readsOnly } from "./gateway-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
-import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
-import { commandLeafRefusal, fleetLifetime } from "./fleet-helpers.ts";
+import {
+  commandLeafRefusal,
+  fleetCurrentDocument,
+  fleetLifetime,
+  readFleet,
+} from "./fleet-helpers.ts";
+import type { PictureCaptureStore } from "./captures-route.ts";
+import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { NativeReadRecorder } from "./native-reads.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
+import { nativeInputSchema } from "./native-input.ts";
 import { readNativeReceipt } from "./native-receipts.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
 import { pageLibrary } from "./pages-route.ts";
+import {
+  createPodNativeRuntime,
+  runPods,
+  sealPodSpec,
+  sourceRunDirectory,
+  writeCaptureRun,
+  writeMemberOnce,
+} from "./pod-command-helpers.ts";
 import { podsExecutors } from "./pods-actions.ts";
 import { productExecutors } from "./product-executors.generated.ts";
 import { recordRead } from "./read-fences.ts";
+import { readMember } from "./settings.ts";
 import { settingsFileExecutors } from "./settings-file-work.ts";
 import { findingsExecutors } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
@@ -288,9 +309,14 @@ export function readRegistry(modules: readonly HostReadModule[]): HostReadRegist
   return { reads, leaves, register };
 }
 
-type CommandDependencies = FamilyActionDependencies &
+type CommandDependencies = CommandResourceDependencies &
   Pick<HostOffers, "projectLifetime" | "runPods"> &
   InstancesActionDependencies & {
+    families?: FamiliesReader["Service"];
+    homes?: HomesService["Service"];
+    pagePreviewCapturer?: PagePreviewCapturer["Service"];
+    pictures?: PictureCaptureStore["Service"];
+    workWrite?: WorkWrite["Service"];
     nativeRead?: HostNativeRead["Service"];
     homesServices?: Context.Context<HomesServices>;
   };
@@ -336,20 +362,36 @@ function commandRegistry(
       { capturer: deps.pagePreviewCapturer, config: deps.config },
     ),
   };
+  const run: NonNullable<HostOffers["runPods"]> = (effect, options) =>
+    runPods(deps, effect, options);
   const products = productExecutors(fleet, {
     ...deps,
     ...offer,
     cache: offer.cache,
-    runPods: (effect, options) => runPods(deps, effect, options),
+    runPods: run,
     projectLifetime: async (target) => (await fleetLifetime(fleet, target, "project")).process,
   });
   for (const group of [
-    familyExecutors(offer.cache, fleet, deps),
+    familyExecutors(offer.cache, fleet, {
+      ...createPodNativeRuntime(fleet, run, deps),
+      captures: makeFamiliesHeavyStore(offer.cache),
+      families: deps.families,
+      run,
+      readFleet,
+      nativeInputSchema,
+      projectDocument: async (target) => (await fleetLifetime(fleet, target, "project")).document,
+      currentProject: (target, process) => fleetCurrentDocument(fleet, target, "project", process),
+      sealPodSpec,
+      sourceRunDirectory: (pod, pods) => sourceRunDirectory(pod, deps, pods),
+      readMember,
+      writeCaptureRun,
+      writeMemberOnce,
+    }),
     podsExecutors(fleet, deps),
     instancesExecutors(deps),
     products.executors,
     sheetExecutors(fleet, deps, products.sheets),
-    catalogWorkExecutors(fleet, deps),
+    catalogWorkExecutors(fleet, deps.marks),
     findingsExecutors(deps.workspace, fleet, deps.config),
     settingsFileExecutors(fleet, {
       homeRead: deps.homeRead,
@@ -542,7 +584,7 @@ function toCoreCommand(
   options: {
     readonly journal: ActionJournal["Service"];
     readonly workWrite?: WorkWrite["Service"];
-    readonly workspace?: FamilyActionDependencies["workspace"];
+    readonly workspace?: CommandResourceDependencies["workspace"];
     readonly homesServices?: Context.Context<HomesServices>;
   },
 ): CoreCommand<ActionAdmission, BoundExecutorPlan> {

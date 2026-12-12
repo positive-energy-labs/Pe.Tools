@@ -20,7 +20,9 @@ import {
   type CommandExecutor,
   type CommandFleet,
 } from "@pe/host-internal/product";
-import { projectReader, type FamilyActionDependencies } from "../family-actions.ts";
+import type { RouteWorkspace } from "@pe/runtime";
+import type { DocumentMarks } from "../document-marks.ts";
+import { projectReader } from "../fleet-helpers.ts";
 import type { SheetExecutors } from "../product-runtime.ts";
 
 /*
@@ -127,10 +129,12 @@ const prepared = z.object({
   before: z.unknown(),
 });
 
+type SheetDependencies = { workspace?: RouteWorkspace; marks?: DocumentMarks };
+
 /** The parameter half: one executor for every route whose sheet has `parameter` bindings. */
 function parameterExecutor(
   bridge: CommandFleet,
-  deps: FamilyActionDependencies,
+  deps: SheetDependencies,
   key: (typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS],
 ): CommandExecutor {
   return command(commands[key], prepared, {
@@ -152,7 +156,7 @@ function parameterExecutor(
           const reader = yield* projectReader(
             bridge,
             "fence" in selection ? selection : target,
-            deps,
+            deps.marks,
           );
           const read = (yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
           const refusals = read.results.filter((r) => !r.ok);
@@ -212,7 +216,7 @@ const missingExecutor = (route: string) =>
 
 export function sheetExecutors(
   bridge: CommandFleet,
-  deps: FamilyActionDependencies,
+  deps: SheetDependencies,
   sheets: SheetExecutors = new Map(),
 ): Record<string, CommandExecutor> {
   return Object.fromEntries(

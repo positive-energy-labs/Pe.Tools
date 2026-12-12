@@ -29,6 +29,7 @@
     "@pe/duct-systems-host": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-host": "workspace:*",
+    "@pe/families-host": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-host": "workspace:*",
     "@pe/host-contracts": "workspace:*",

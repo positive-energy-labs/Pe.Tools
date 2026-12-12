@@ -26,12 +26,16 @@ import { RequestIdentity } from "@pe/host-internal/request-identity";
 import type { RouteWorkspace } from "@pe/runtime";
 import { get } from "./action-blobs.ts";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
-import { assertFresh, assertSealed } from "./document-marks.ts";
-import { runPods, type FamilyActionDependencies } from "./family-actions.ts";
+import { assertFresh, assertSealed, type DocumentMarks } from "./document-marks.ts";
+import { runPods, type PodDependencies } from "./pod-command-helpers.ts";
 import { fleetResolveSession } from "./fleet-helpers.ts";
 import { isDoorFailure } from "./http-problems.ts";
 import { readMachineSession, withinLifecycleCensus } from "./machine.ts";
-import { DesktopHostConfig, resolveDesktopHostConfig } from "./desktop-config.ts";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "./desktop-config.ts";
 import { readOriginalProcess } from "./native-receipts.ts";
 import { type NativeReads } from "./native-reads.ts";
 import { captureDirectory, listPackages, onePackage, type AdmittedPackage } from "./packages.ts";
@@ -125,10 +129,17 @@ export function commandReadOwnership(
 /** One gate pass's Pod reads, by Pod id; a pass is garbage once its gate returns. */
 const podReads = new WeakMap<object, Map<string, Promise<AdmittedPackage>>>();
 
+export type CommandResourceDependencies = PodDependencies & {
+  workspace?: RouteWorkspace;
+  workReads?: (admission: ActionAdmission) => CommandWorkReads;
+  marks?: DocumentMarks;
+  config?: DesktopHostConfigValue;
+};
+
 /** Current resource facts only. `@pe/host-core` `ActionJournal` owns comparisons and every async fence. */
 export function commandResources(
   fleet: Pick<CommandFleet, "roster">,
-  deps: FamilyActionDependencies,
+  deps: CommandResourceDependencies,
   readReceipt: (id: string) => Promise<ActionReceipt | undefined>,
 ): CommandResources {
   return {

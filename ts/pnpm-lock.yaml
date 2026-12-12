@@ -187,6 +187,9 @@ importers:
       '@pe/ducts-host':
         specifier: workspace:*
         version: link:../../products/ducts/host
+      '@pe/families-host':
+        specifier: workspace:*
+        version: link:../../products/families/host
       '@pe/fans-contract':
         specifier: workspace:*
         version: link:../../products/fans/contract
@@ -1061,6 +1064,40 @@ importers:
         version: 19.2.7(@types/react@19.2.17)(react@19.2.7)
       typescript:
         specifier: ^6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 'catalog:'
+        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  products/families/host:
+    dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../../packages/host-core
+      '@pe/host-internal':
+        specifier: workspace:*
+        version: link:../../../packages/host-internal
+      '@pe/product-catalog':
+        specifier: workspace:*
+        version: link:../../../packages/product-catalog
+      '@pe/runtime':
+        specifier: workspace:*
+        version: link:../../../packages/runtime
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 25.9.2
+      typescript:
+        specifier: 'catalog:'
         version: 6.0.3
       vite-plus:
         specifier: 'catalog:'

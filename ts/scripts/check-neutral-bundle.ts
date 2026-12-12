@@ -12,8 +12,7 @@ import type { Rolldown } from "vite-plus";
 const root = resolve(import.meta.dirname, "..");
 
 /**
- * The entries that must stay Worker-portable. Wave 3 adds all 4 ts/products/*\/host/src/index.ts
- * once ported: flip `productHosts` to true and every product host joins the gate.
+ * The core and product entries that must stay Worker-portable.
  */
 const productHosts = true;
 function neutralTargets(): string[] {
@@ -27,7 +26,7 @@ function neutralTargets(): string[] {
     "packages/host-core/src/homes/index.ts",
   ];
   if (productHosts)
-    for (const product of ["duct-systems", "ducts", "fans", "rooms"])
+    for (const product of ["duct-systems", "ducts", "families", "fans", "rooms"])
       targets.push(`products/${product}/host/src/index.ts`);
   return targets;
 }
