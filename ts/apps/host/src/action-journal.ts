@@ -1088,6 +1088,18 @@ export class ActionJournal implements ReceiptReader {
       if (step.transport && step.transport !== transport)
         throw Error("Dispatch cannot change a step's recorded transport");
       if (step.dispatchedAt) return false;
+      if (transport === "bridge") {
+        if (row.cancellationRequested)
+          throw new StepFailure("Action cancelled before dispatch", 499, "refused");
+        const executable = executableActionReceiptSchema.safeParse(row);
+        if (executable.success) {
+          try {
+            commandCheckpoint(originOf(executable.data.caller));
+          } catch (error) {
+            throw new StepFailure(messageOf(error), 499, "refused");
+          }
+        }
+      }
       await this.commit([
         {
           ...row,

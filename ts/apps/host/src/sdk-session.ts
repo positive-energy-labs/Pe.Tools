@@ -9,7 +9,7 @@ import {
   sdkSessionTargetSchema,
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Layer } from "effect";
-import type { Resolved } from "@pe/host-contracts/pe-revit-contract";
+import type { How, Resolved } from "@pe/host-contracts/pe-revit-contract";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
@@ -86,7 +86,7 @@ const resolveAttachment = Effect.fn("SdkSession.resolveAttachment")(function* (
   target: AttachmentTarget,
 ) {
   const sessions = yield* bridge.list;
-  const matches = sessions.filter((s) =>
+  let matches = sessions.filter((s) =>
     "session" in target
       ? s.sessionId === target.session
       : "documentKey" in target
@@ -96,6 +96,9 @@ const resolveAttachment = Effect.fn("SdkSession.resolveAttachment")(function* (
             ? s.sdkSessionId === target.sdkSession
             : s.sessionId === target.id || s.sdkSessionId === target.id),
   );
+  if (matches.length === 0 && "id" in target) {
+    matches = sessions.filter((s) => s.connected && s.state?.revitVersion === target.id);
+  }
   const match = matches[0];
   if (matches.length !== 1 || !match?.sessionId)
     return yield* new NoRevitSession({
@@ -112,14 +115,19 @@ const resolveAttachment = Effect.fn("SdkSession.resolveAttachment")(function* (
   return { ...match, sessionId: match.sessionId };
 });
 
-function toResolvedMeta(socket: BridgeSessionView & { sessionId: string }): Resolved {
+function toResolvedMeta(
+  socket: BridgeSessionView & { sessionId: string },
+  matchedByYear: boolean,
+): Resolved {
+  const how: How = !socket.sdkSessionId ? "observed" : matchedByYear ? "existing" : "pinned";
+  const observedMs = socket.state?.activeDocumentObservedAtUnixMs;
   return {
     buildStamp: socket.buildStamp ?? null,
-    how: null,
+    how,
     id: socket.sdkSessionId ?? null,
     installedRoot: socket.installedRoot ?? null,
-    observedAtUtc: null,
-    origin: null,
+    observedAtUtc: observedMs && observedMs > 0 ? new Date(observedMs).toISOString() : null,
+    origin: socket.sdkSessionId ? "bridge" : "observed",
     payload: socket.lane === "dev" ? "checkout" : (socket.lane ?? null),
     pid: socket.processId ?? null,
     processStartUtc:
@@ -178,7 +186,8 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     } => Boolean(s.connected && s.sessionId && s.processId && s.processStartUtcUnixMs),
   );
 
-  const candidates = connected.filter((s) => {
+  let matchedByYear = false;
+  let candidates = connected.filter((s) => {
     if (bridgeSessionId && s.sessionId !== bridgeSessionId) return false;
     if (!target) return true;
     if ("session" in target) {
@@ -190,10 +199,16 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     }
     if ("id" in target && target.id !== undefined) return s.sdkSessionId === target.id;
     if ("pid" in target && target.pid !== undefined) return s.processId === target.pid;
-    if ("year" in target && target.year !== undefined)
-      return s.state?.revitVersion === String(target.year);
     return false;
   });
+  if (candidates.length === 0 && target && "id" in target && target.id !== undefined) {
+    matchedByYear = true;
+    candidates = connected.filter(
+      (s) =>
+        (!bridgeSessionId || s.sessionId === bridgeSessionId) &&
+        s.state?.revitVersion === target.id,
+    );
+  }
 
   if (candidates.length !== 1) {
     if (target && "session" in target)
@@ -223,7 +238,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
 
   return {
     ...socket,
-    resolved: toResolvedMeta(socket),
+    resolved: toResolvedMeta(socket, matchedByYear),
     document: documentActTargetSchema.safeParse({ key: documentKey, fence: opening?.fence }).data,
     keyed: match !== undefined,
   };
