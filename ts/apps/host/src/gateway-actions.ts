@@ -5,9 +5,11 @@ import {
   type Footprint,
 } from "@pe/host-contracts/agent";
 import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
+import type { HomeRead } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
-import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   actFor,
   CommandRejected,
@@ -17,23 +19,23 @@ import {
   StepFailure,
   type CommandContext,
   type CommandExecutor,
-} from "@pe/host-internal/command-executor";
+  type CommandFleet,
+} from "@pe/host-internal/product";
 import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
-import { targetHomes } from "@pe/host-internal/target-homes";
 import { commands } from "@pe/product-catalog/actions";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { checkFailure } from "./action-journal.ts";
 import { directorySnapshot } from "./command-reads.ts";
 import { refreshProjectContent } from "./content-roots.ts";
 import { admitScript, consentedRead } from "./control.ts";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import { checkFailure, fleetResolveSession } from "./fleet-helpers.ts";
 import { preparedGatewaySchema, stepCheck, successorOf } from "./gateway-action-contract.ts";
 import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
 import { scriptCallerEvidence } from "./guards.ts";
-import { hostState } from "./host-ownership.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
 import { readNativeReceipt, readOriginalProcess, type NativeProcess } from "./native-receipts.ts";
@@ -62,7 +64,6 @@ import {
   projectFolderSchema,
   projectHomeOperation,
 } from "./project-home-action.ts";
-import { runSdkBoundary, sdkSession } from "./sdk-session.ts";
 
 /** The gateway observes availability before invoking a public native action. */
 const gatewayNativeLeaves = (key: string): readonly string[] =>
@@ -86,9 +87,13 @@ export type GatewayLocal = (
 /** Generated native metadata is the fallback contract; public semantic implementations are hidden. */
 export function gatewayExecutor(
   key: string,
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   local: GatewayLocal,
   pictures: import("./captures-route.ts").PictureCaptures,
+  options?: {
+    readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
+    readonly homeRead?: HomeRead["Service"];
+  },
 ): CommandExecutor {
   const observe = async ({ admission }: CommandContext) => {
     if (
@@ -104,8 +109,8 @@ export function gatewayExecutor(
     const session =
       admission.target.kind === "host" || isTsOnlyOperationKey(key)
         ? undefined
-        : await runSdkBoundary(
-            sdkSession(
+        : await Effect.runPromise(
+            fleetResolveSession(
               bridge,
               target.kind === "document"
                 ? {
@@ -116,7 +121,7 @@ export function gatewayExecutor(
                 : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
             ),
           );
-    return { session, metadata: await operationDefinition(key, bridge, session) };
+    return { session, metadata: await operationDefinition(key, bridge as never, session as never) };
   };
   const validateInput = (
     input: unknown,
@@ -173,7 +178,7 @@ export function gatewayExecutor(
         (key === "settings.tiers.write" ||
           (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
           ? { kind: "document" as const, key: target.key }
-          : gatewayTarget(key, metadata.needs, session, target?.key);
+          : gatewayTarget(key, metadata.needs, session as never, target?.key);
       const actual = admission.target;
       if (expected.kind === "document" && actual.kind === "document") {
         if (expected.key !== actual.key) throw refused("Target does not match operation needs");
@@ -236,14 +241,17 @@ export function gatewayExecutor(
         switch (key) {
           case "settings.tiers.write": {
             // Host-owned settings use the document pointer, without dispatching a native operation.
-            const act = authored.tier === "project" ? ctx.act() : undefined;
-            const { pointer } = await runSdkBoundary(
-              targetHomes(bridge, {
-                documentKey: target?.key,
-                documentFence: act?.fence,
-                bridgeSessionId: target?.session,
-              }),
-            );
+            if (authored.tier === "project") ctx.act();
+            const home =
+              target && options?.homeRead
+                ? await Effect.runPromise(
+                    options.homeRead.projectHome(target.key).pipe(
+                      Effect.provide(FeedDepsNoopLayer),
+                      Effect.orElseSucceed(() => Option.none()),
+                    ),
+                  )
+                : Option.none();
+            const pointer = Option.isSome(home) ? home.value.label : undefined;
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
             );
@@ -447,10 +455,13 @@ export function gatewayExecutor(
                 if (exported)
                   return io(() => {
                     const captured = exported as Awaited<ReturnType<typeof preparePodExport>>;
+                    const tree = options?.config
+                      ? options.config.stateTree()
+                      : stateTree(dirname(captured.result.archivePath));
                     return writePodExport(
                       captured,
                       archiveExportKind.in(
-                        hostState().home({
+                        tree.home({
                           root: dirname(captured.result.archivePath),
                           tier: "user",
                         }),
@@ -474,15 +485,15 @@ export function gatewayExecutor(
                 );
               }
               const target = admission.target;
-              const step =
+              const step: Effect.Effect<unknown, unknown, AttemptHost> =
                 target.kind === "document"
                   ? key === "scripting.execute"
-                    ? runPodScript(
-                        bridge,
+                    ? (runPodScript(
+                        bridge as never,
                         { act: ctx.act(), session: target.session },
                         input,
                         requestId,
-                      )
+                      ) as Effect.Effect<unknown, unknown, AttemptHost>)
                     : nativeStep(
                         bridge,
                         { key: target.key, act: actFor(ctx, key), session: target.session },
@@ -515,11 +526,18 @@ export function gatewayExecutor(
                         caller,
                       ),
                     ),
-                    Effect.mapError((error) =>
-                      error instanceof StepFailure
-                        ? error
-                        : new StepFailure(error.message, error.status, "failed"),
-                    ),
+                    Effect.mapError((error) => {
+                      if (error instanceof StepFailure) return error;
+                      const message = error instanceof Error ? error.message : String(error);
+                      const status =
+                        typeof error === "object" &&
+                        error !== null &&
+                        "status" in error &&
+                        typeof error.status === "number"
+                          ? error.status
+                          : 500;
+                      return new StepFailure(message, status, "failed");
+                    }),
                   )
                 : step;
             },

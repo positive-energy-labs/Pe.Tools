@@ -9,8 +9,8 @@ import {
 import { native } from "@pe/host-contracts/agent/handle";
 import type { HostBodies } from "@pe/host-contracts/agent/product";
 import { readZoneMeta } from "./takeoff-adoption.ts";
-import { BridgeError } from "@pe/host-internal/bridge";
-import { hostFile } from "@pe/host-internal/product";
+import { Refused } from "@pe/host-core";
+import { hostFile, StepFailure } from "@pe/host-internal/product";
 import { leaf, type ReadContext } from "@pe/host-internal/read-graph";
 import { workBinding, workRead } from "@pe/host-internal/reads/work";
 import { stateCells } from "@pe/host-contracts/agent/slots";
@@ -18,9 +18,20 @@ import { product, regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract
 import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 
 const doc = (key: DocumentKey) => ({ kind: "document" as const, key });
-const planGone = (error: unknown): error is BridgeError =>
-  error instanceof BridgeError &&
-  (error.evidence.issues?.some((issue) => issue.code === "RoomsViewMissing") ?? false);
+const planGone = (error: unknown): error is Error => {
+  if (error instanceof Refused) {
+    return error.problem === "rooms.view-missing" || error.message.includes("RoomsViewMissing");
+  }
+  if (error instanceof StepFailure) {
+    return error.details?.issues?.some((issue) => issue.code === "RoomsViewMissing") ?? false;
+  }
+  if (error && typeof error === "object" && "evidence" in error) {
+    const evidence = (error as { evidence?: { issues?: ReadonlyArray<{ code?: string }> } })
+      .evidence;
+    return evidence?.issues?.some((issue) => issue.code === "RoomsViewMissing") ?? false;
+  }
+  return false;
+};
 const point2 = z.tuple([z.number(), z.number()]);
 /** A native point is a list; fewer than two numbers is refused, never read as zero. */
 const xy = (point: readonly number[]) => point2.parse(point.slice(0, 2));

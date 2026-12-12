@@ -18,14 +18,14 @@ import {
   type CatalogWork,
   type Command,
 } from "@pe/host-contracts/agent";
-import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
+  actFor,
   command,
   nativeStep,
-  actFor,
   refused,
   type CommandExecutor,
-} from "@pe/host-internal/command-executor";
+  type CommandFleet,
+} from "@pe/host-internal/product";
 import { projectReader, type FamilyActionDependencies } from "./family-actions.ts";
 
 type Owner = keyof typeof catalogWorks;
@@ -42,7 +42,7 @@ const prepared = z.object({
 
 /** One executor per generated apply entry; the registry gives each its plan entry and wraps both in the boundary. */
 export function catalogWorkExecutors(
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   deps: FamilyActionDependencies = {},
   definitions: Record<
     string,

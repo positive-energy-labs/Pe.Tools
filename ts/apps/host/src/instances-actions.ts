@@ -1,28 +1,28 @@
-import { hostState } from "./host-ownership.ts";
 import {
   nativeProcessSchema,
   sdkSessionSelectionSchema,
+  type ActionStep,
+  type Basis,
   type Consumed,
+  type DocumentActTarget,
   type Footprint,
   instancesLaunchSchema,
   instancesStartSchema,
-  type NativeProcess,
   launchUnsynced,
+  type NativeProcess,
   type SdkSessionSelection,
-  type DocumentActTarget,
-  type Basis,
 } from "@pe/host-contracts/agent";
 import { commands } from "@pe/product-catalog/actions";
-import type { ActionStep } from "@pe/host-contracts/agent";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   command,
   io,
   refused,
-  type CommandContext,
+  StepFailure,
   type CommandBinding,
-} from "@pe/host-internal/command-executor";
+  type CommandContext,
+} from "@pe/host-internal/product";
 import { Effect } from "effect";
 import { createReadStream, existsSync } from "node:fs";
 import {
@@ -44,24 +44,35 @@ import {
   type DocListResult,
   docOpenArgv,
   docSaveArgv,
+  opResultArgv,
   sessionDialogsArgv,
   sessionHrArgv,
   sessionListArgv,
   sessionResetArgv,
   sessionStartArgv,
   sessionStopArgv,
+  type ControlledObservation,
   type Envelope,
   type Resolved,
-  type SessionListResult,
   type SessionDialogsResult,
+  type SessionListResult,
   type SessionObservation,
   type SessionStartResult,
-  type ControlledObservation,
 } from "@pe/host-contracts/pe-revit-contract";
-import { ActionIncomplete } from "./action-journal.ts";
-import { type ActionExecution } from "@pe/host-internal/action-execution";
+import { type ActionExecution, type StepOptions } from "@pe/host-internal/action-execution";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { ActionIncomplete } from "./fleet-helpers.ts";
 import { guardDiscard, guardSave, guards, type GuardedDocument } from "./guards.ts";
-import { hostOwnership, hostRevitState } from "./host-ownership.ts";
+import {
+  cancelSdkStep,
+  classifySdkEnvelope,
+  classifySdkOpState,
+  SDK_REQUEST_ID as REQUEST_ID,
+  sdkEnvelope as sdkEnvelopeEffect,
+  type SdkCliLaunchConfig,
+  type SdkOpRead,
+  type SdkStepInput as StepInput,
+} from "./local/index.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
 import { worksharingHint } from "./pea-source.ts";
 import {
@@ -89,22 +100,183 @@ import {
 } from "./machine.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
 import type { CloudVersionDownloader } from "./cloud-version.ts";
-import {
-  sdkEnvelope,
-  runSdk,
-  namedSdkSession,
-  checkSdkAdoption,
-  recoverSdkStep,
-  cancelSdkStep,
-  SDK_REQUEST_ID as REQUEST_ID,
-  type SdkStepInput as StepInput,
-} from "./sdk-dispatch.ts";
 
 export type InstancesActionDependencies = {
+  /** Immutable desktop host configuration (replaces deleted `host-ownership.ts` globals). */
+  config?: DesktopHostConfigValue;
   /** Where Pea's copies go; the product's pea-work folder by default. */
   peaWork?: string;
   downloadVersion?: CloudVersionDownloader;
 };
+
+const sdkEnvelope = <T, R = unknown>(
+  config: SdkCliLaunchConfig,
+  args: readonly string[],
+  signal?: AbortSignal,
+  limit: "2 minutes" | "15 minutes" = "15 minutes",
+) =>
+  Effect.runPromise(sdkEnvelopeEffect<T, R>(config, args, limit), signal ? { signal } : undefined);
+
+const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string() });
+const namedSession = z.object({
+  id: z.string(),
+  receipt: z.object({
+    payload: z.string(),
+    receiptPath: z.string(),
+  }),
+});
+const sdkAdoption = z.object({
+  resolved: processIdentity.extend({ id: z.string().nullish() }),
+  result: z.object({
+    id: z.string(),
+    session: namedSession.extend({
+      case: z.literal("controlled-active"),
+      process: processIdentity,
+    }),
+  }),
+});
+
+function checkSdkAdoption(
+  expected: z.infer<typeof processIdentity> | undefined,
+  response: unknown,
+) {
+  const answer = sdkAdoption.safeParse(response).data;
+  if (!expected || !answer) throw refused("SDK adoption did not attest the original process");
+  const { resolved, result } = answer;
+  const { id, process, receipt } = result.session;
+  if (
+    [resolved, process].some(
+      (row) => row.pid !== expected.pid || row.processStartUtc !== expected.processStartUtc,
+    ) ||
+    resolved.id !== id ||
+    result.id !== id ||
+    receipt.payload === "unrecognised" ||
+    receipt.receiptPath === "absent"
+  )
+    throw refused("SDK adoption did not return the original process and a controlled receipt");
+}
+
+const namedSessionResult = z.object({
+  sessions: z
+    .array(
+      z.discriminatedUnion("case", [
+        namedSession.extend({ case: z.literal("controlled-active"), process: nativeProcessSchema }),
+        namedSession.extend({
+          case: z.enum([
+            "controlled-pending",
+            "gone-receipt",
+            "stopped-receipt",
+            "unverifiable-receipt",
+            "failed-receipt",
+          ]),
+        }),
+      ]),
+    )
+    .max(1),
+});
+
+async function namedSdkSession(config: SdkCliLaunchConfig, id: string) {
+  const envelope = await sdkEnvelope<unknown>(config, sessionListArgv({ id }));
+  const parsed = namedSessionResult.safeParse(envelope.result);
+  return parsed.success ? (parsed.data.sessions[0] ?? null) : null;
+}
+
+function runSdk<T = unknown>(
+  config: SdkCliLaunchConfig,
+  execution: ActionExecution,
+  key: string,
+  input: StepInput,
+  options?: StepOptions<T>,
+  keepEnvelope = false,
+  beforeSend?: () => Promise<void>,
+  limit: "2 minutes" | "15 minutes" = "15 minutes",
+) {
+  return execution.step<T>(
+    "native",
+    key,
+    input,
+    (requestId) =>
+      Effect.gen(function* () {
+        if (beforeSend) yield* io(beforeSend);
+        const args = input.argv.map((arg) => (arg === REQUEST_ID ? requestId : arg));
+        const envelope = yield* sdkEnvelopeEffect<unknown>(config, args, limit).pipe(
+          Effect.mapError((error) => new StepFailure(error.message, 504, "unknown")),
+        );
+        const classified = classifySdkEnvelope(input, args, requestId, envelope, keepEnvelope);
+        switch (classified.kind) {
+          case "ok":
+            return classified.value as T;
+          case "terminal-error":
+            return yield* Effect.fail(
+              new StepFailure(
+                classified.message,
+                classified.status,
+                classified.outcome,
+                classified.payload,
+              ),
+            );
+          case "refused":
+            return yield* Effect.fail(
+              new StepFailure(classified.message, classified.status, "refused", classified.payload),
+            );
+          case "unknown":
+            return yield* Effect.fail(
+              new StepFailure(classified.message, classified.status, "unknown", classified.payload),
+            );
+        }
+      }),
+    options,
+  );
+}
+
+async function recoverSdkStep(config: SdkCliLaunchConfig, step: ActionStep) {
+  if (step.state === "succeeded" && step.result && typeof step.result === "object")
+    return { step, evidence: { recordedNativeOutcome: true } };
+  const envelope = await sdkEnvelope<SdkOpRead>(config, opResultArgv({ requestId: step.id }));
+  const classified = classifySdkOpState(step.id, envelope);
+  const intent = {
+    id: step.id,
+    key: step.key,
+    kind: step.kind,
+    input: step.input,
+    transport: "sdk" as const,
+  };
+  switch (classified.kind) {
+    case "succeeded":
+      return {
+        step: { ...intent, state: "succeeded" as const, result: classified.result },
+        evidence: envelope,
+      };
+    case "cancelled":
+      return {
+        step: { ...intent, state: "cancelled" as const, error: "Cancelled", status: 499 },
+        evidence: envelope,
+      };
+    case "refused":
+      return {
+        step: {
+          ...intent,
+          state: "failed" as const,
+          error: classified.message,
+          status: 409,
+          notDispatched: true as const,
+        },
+        evidence: envelope,
+      };
+    case "failed":
+      return {
+        step: {
+          ...intent,
+          state: "failed" as const,
+          error: classified.message,
+          status: classified.status,
+        },
+        evidence: envelope,
+      };
+    case "unknown":
+      return { step, evidence: envelope };
+  }
+}
 
 type Incarnation = {
   selection: SdkSessionSelection;
@@ -239,22 +411,25 @@ function sessionReceiptPath(session: ControlledObservation) {
  * pid/start pair is refused: a mutable session name alone never selects a restarted Revit.
  */
 async function readTarget(
+  config: SdkCliLaunchConfig,
   selection: SdkSessionSelection,
   expected: Pick<Target["process"], "pid" | "processStartUtc"> | undefined,
   signal?: AbortSignal,
 ): Promise<Target>;
 async function readTarget(
+  config: SdkCliLaunchConfig,
   selection: null,
   expected: Pick<Target["process"], "pid" | "processStartUtc">,
   signal?: AbortSignal,
 ): Promise<Target | null>;
 async function readTarget(
+  config: SdkCliLaunchConfig,
   selection: SdkSessionSelection | null,
   expected: Pick<Target["process"], "pid" | "processStartUtc"> | undefined,
   signal?: AbortSignal,
 ): Promise<Target | null> {
   const args = sessionListArgv(selection ?? {});
-  const envelope = await sdkEnvelope<SessionListResult>(args, signal);
+  const envelope = await sdkEnvelope<SessionListResult>(config, args, signal);
   // A refused list (`session.no-match` for a gone name) answers `result: {}`, with no sessions.
   const observed = envelope.diagnostics.length ? [] : envelope.result.sessions;
   if (observed.some((row) => row.case === "unrecognised"))
@@ -289,6 +464,7 @@ async function readTarget(
 
 /** The SDK documents of exactly one process incarnation; any other answer refuses. */
 async function listDocuments(
+  config: SdkCliLaunchConfig,
   selection: SdkSessionSelection,
   process: { pid: number; processStartUtc: string },
   signal?: AbortSignal,
@@ -300,7 +476,7 @@ async function listDocuments(
       documents: readonly (DocListResult["documents"][number] & Pick<GuardedDocument, "key">)[];
     },
     Resolved | null
-  >(argv, signal);
+  >(config, argv, signal);
   if (
     envelope.exitCode !== 0 ||
     envelope.result.state !== "ok" ||
@@ -399,13 +575,14 @@ const beforeDocumentSend =
 
 /** One complete census provides both resource aliases. The engine alone checks caller trust. */
 async function observeLifecycle(
+  config: SdkCliLaunchConfig,
   ctx: CommandContext,
   selection?: SdkSessionSelection,
   expected?: Incarnation["process"],
   document?: DocumentActTarget,
   signal?: AbortSignal,
 ) {
-  const target = selection ? await readTarget(selection, expected, signal) : null;
+  const target = selection ? await readTarget(config, selection, expected, signal) : null;
   const effects: Footprint = [];
   const consumes: Consumed[] = [];
   let basis = ctx.basis;
@@ -478,7 +655,7 @@ async function observeLifecycle(
     }
     if (document && selection) {
       // The SDK's own list names an open by the id the fence carries.
-      const listed = await listDocuments(selection, target.process, signal);
+      const listed = await listDocuments(config, selection, target.process, signal);
       if (!listed.some((doc) => doc.openId === document.fence.openId))
         throw refused("The SDK document lifetime is not open in the original process");
     }
@@ -491,6 +668,7 @@ async function observeLifecycle(
  * a held act throws here, so its caller hears "held" at once (ADR 0038 rule 4).
  */
 async function bindControl(
+  config: SdkCliLaunchConfig,
   ctx: CommandContext,
   session: Incarnation,
   document: DocumentActTarget | undefined,
@@ -498,6 +676,7 @@ async function bindControl(
   signal?: AbortSignal,
 ): Promise<CommandBinding> {
   const { target, ...facts } = await observeLifecycle(
+    config,
     ctx,
     session.selection,
     session.process,
@@ -509,7 +688,7 @@ async function bindControl(
   // A list that cannot be read stands as one unread document, so the act is held.
   if (guards(ctx.caller))
     guard(
-      await listDocuments(session.selection, target.process, signal).then(
+      await listDocuments(config, session.selection, target.process, signal).then(
         (docs): GuardedDocument[] =>
           docs.filter((doc) => !document || doc.openId === document.fence.openId),
         (): GuardedDocument[] => [{}],
@@ -519,7 +698,12 @@ async function bindControl(
 }
 
 /** Adoption is the SDK's operation. Its exact response must keep the originally observed process. */
-function controlledRequest(ctx: CommandContext, execution: ActionExecution, target: Target) {
+function controlledRequest(
+  config: SdkCliLaunchConfig,
+  ctx: CommandContext,
+  execution: ActionExecution,
+  target: Target,
+) {
   return Effect.gen(function* () {
     const key = ctx.admission.key;
     const prior = execution.recorded("native", key);
@@ -535,6 +719,7 @@ function controlledRequest(ctx: CommandContext, execution: ActionExecution, targ
         ? (adoption.input as StepInput)
         : { argv: sessionStartArgv({ ...selection, requestId: REQUEST_ID }) };
       const answer = yield* runSdk<{ result: SessionStartResult; resolved: Resolved | null }>(
+        config,
         execution,
         `${key}.adopt`,
         input,
@@ -566,6 +751,7 @@ function physicalEffects(execution: ActionExecution, native: unknown) {
 }
 
 function controlRun(
+  config: SdkCliLaunchConfig,
   ctx: CommandContext,
   execution: ActionExecution,
   argv: (session: Effect.Success<ReturnType<typeof controlledRequest>>) => readonly string[],
@@ -573,8 +759,9 @@ function controlRun(
 ) {
   return Effect.gen(function* () {
     const { target } = execution.prepared as z.infer<typeof controlledPreparedSchema>;
-    const session = yield* controlledRequest(ctx, execution, target);
+    const session = yield* controlledRequest(config, ctx, execution, target);
     const result = yield* runSdk(
+      config,
       execution,
       ctx.admission.key,
       { expectSession: session.expectSession, argv: argv(session), document },
@@ -588,15 +775,14 @@ function controlRun(
 }
 
 async function prepareAcquisition(
+  config: DesktopHostConfigValue,
   ctx: CommandContext,
   deps: InstancesActionDependencies,
   target: Target | null,
   start: z.infer<typeof instancesStartSchema> | null,
   launch: z.infer<typeof instancesLaunchSchema> | null,
 ) {
-  const project = start
-    ? (resolveStartProject(hostOwnership.lane, hostOwnership.sourceRoot) ?? null)
-    : null;
+  const project = start ? (resolveStartProject(config.lane, config.sourceRoot) ?? null) : null;
   const held = target ? heldProcess(foldAcquisitions(ctx.read.receipts()), target.process) : null;
   const process: AcquisitionIntent["process"] | null = start
     ? start.owner === "pea"
@@ -629,7 +815,7 @@ async function prepareAcquisition(
       project,
       acquisition: planAcquisition(
         ctx.admission.id,
-        deps.peaWork ?? hostState().peaWork,
+        deps.peaWork ?? config.stateTree().peaWork,
         process,
         launch,
         hint,
@@ -641,6 +827,7 @@ async function prepareAcquisition(
 }
 
 async function bindLaunch(
+  config: DesktopHostConfigValue,
   ctx: CommandContext,
   deps: InstancesActionDependencies,
   start: z.infer<typeof instancesStartSchema> | null,
@@ -649,7 +836,7 @@ async function bindLaunch(
   const source =
     launch && !launch.template && !launch.reload
       ? await resolveHomeRecent(
-          hostRevitState.kind === "isolated" ? hostRevitState.recentsFile : undefined,
+          config.revitState.kind === "isolated" ? config.revitState.recentsFile : undefined,
           launch.source,
           start?.year,
         ).catch((error: unknown) => {
@@ -661,7 +848,13 @@ async function bindLaunch(
   const selection = launch && "session" in launch.into ? launch.into.session : undefined;
   if (launch?.reload && !selection)
     throw refused("Reload requires an existing Revit session", "stale-fence");
-  const { target, ...facts } = await observeLifecycle(ctx, selection, undefined, launch?.reload);
+  const { target, ...facts } = await observeLifecycle(
+    config,
+    ctx,
+    selection,
+    undefined,
+    launch?.reload,
+  );
   if (!target && start) facts.effects.push({ kind: "session", session: `new:${ctx.admission.id}` });
   if (launch && isAbsolute(launch.source))
     facts.consumes.push({
@@ -672,7 +865,7 @@ async function bindLaunch(
   if (start?.owner === "pea" || launch)
     facts.effects.push({
       kind: "directory",
-      path: acquisitionRoot(deps.peaWork ?? hostState().peaWork, ctx.admission.id),
+      path: acquisitionRoot(deps.peaWork ?? config.stateTree().peaWork, ctx.admission.id),
     });
   return {
     ...facts,
@@ -689,7 +882,7 @@ async function bindLaunch(
         ]
       : [],
     prepare: async () => ({
-      ...(await prepareAcquisition(ctx, deps, target, start, launch)),
+      ...(await prepareAcquisition(config, ctx, deps, target, start, launch)),
       ...(resolvedSource ? { source: resolvedSource } : {}),
     }),
   };
@@ -736,6 +929,7 @@ function allocateDocument(
 }
 
 function startSession(
+  config: SdkCliLaunchConfig,
   execution: ActionExecution,
   start: z.infer<typeof instancesStartSchema>,
   key: string,
@@ -751,8 +945,8 @@ function startSession(
     const prior = execution.recorded("native", key);
     const expectSession =
       created && prior?.state === "failed"
-        ? ((yield* io(() => namedSdkSession(acquisitionSessionId(acquisition!.id))))?.receipt
-            .receiptPath ?? "absent")
+        ? ((yield* io(() => namedSdkSession(config, acquisitionSessionId(acquisition!.id))))
+            ?.receipt.receiptPath ?? "absent")
         : prior
           ? ((prior.input as StepInput).expectSession ?? "absent")
           : (target?.expectSession ?? "absent");
@@ -771,7 +965,7 @@ function startSession(
         expectSession,
       }),
     };
-    const result = yield* runSdk<SessionStartResult>(execution, key, input, {
+    const result = yield* runSdk<SessionStartResult>(config, execution, key, input, {
       process: target?.process,
       check,
     });
@@ -811,31 +1005,36 @@ const releaseBasis = (ctx: CommandContext, id: string): Basis =>
     ? { kind: "human" }
     : { kind: "acquisition", id, scope: { kind: "release" } };
 
-async function releaseTarget(acquired: Acquisition) {
+async function releaseTarget(config: SdkCliLaunchConfig, acquired: Acquisition) {
   const process = acquired.document?.process ?? acquired.process;
-  const target = process ? await readTarget(null, process) : null;
+  const target = process ? await readTarget(config, null, process) : null;
   if (target && !target.expectSession)
     throw refused("The acquired Revit is not a controlled SDK session");
   return target;
 }
 
 export function instancesExecutors(deps: InstancesActionDependencies = {}) {
+  let cachedConfig: DesktopHostConfigValue | undefined = deps.config;
+  const getConfig = (): DesktopHostConfigValue => (cachedConfig ??= resolveDesktopHostConfig());
+
   const entries = {
     "instances.restart": command(commands["instances.restart"], controlledPreparedSchema, {
       bind: (ctx) =>
-        bindControl(ctx, ctx.admission.input.session, undefined, (docs) =>
+        bindControl(getConfig(), ctx, ctx.admission.input.session, undefined, (docs) =>
           guardDiscard(ctx.caller, docs, "restart"),
         ),
       run: (ctx, execution) =>
-        controlRun(ctx, execution, (session) => sessionHrArgv({ ...session, restart: true })),
+        controlRun(getConfig(), ctx, execution, (session) =>
+          sessionHrArgv({ ...session, restart: true }),
+        ),
     }),
     "instances.reset": command(commands["instances.reset"], controlledPreparedSchema, {
       bind: (ctx) =>
-        bindControl(ctx, ctx.admission.input.session, undefined, (docs) =>
+        bindControl(getConfig(), ctx, ctx.admission.input.session, undefined, (docs) =>
           guardDiscard(ctx.caller, docs, "reset"),
         ),
       run: (ctx, execution) =>
-        controlRun(ctx, execution, (session) =>
+        controlRun(getConfig(), ctx, execution, (session) =>
           sessionResetArgv({
             ...session,
             unsaved: ctx.admission.input.unsaved,
@@ -847,11 +1046,13 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
     "instances.stop": command(commands["instances.stop"], stopPreparedSchema, {
       bind: (ctx) =>
         withinLifecycleCensus(async (signal) => {
+          const config = getConfig();
           const { session } = ctx.admission.input;
-          const census = await sdkEnvelope<SessionListResult>(stopCensus, signal);
+          const census = await sdkEnvelope<SessionListResult>(config, stopCensus, signal);
           if (processGone(census, session.process))
             return { effects: [], prepare: async () => ({ gone: session.process }) };
           return bindControl(
+            config,
             ctx,
             session,
             undefined,
@@ -860,9 +1061,11 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           );
         }),
       run: (ctx, execution) => {
+        const config = getConfig();
         if ("gone" in execution.prepared) {
           const { gone } = execution.prepared;
           return runSdk<Envelope<SessionListResult>>(
+            config,
             execution,
             "instances.stop.gone",
             { argv: stopCensus },
@@ -875,7 +1078,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             true,
           ).pipe(Effect.as({ state: "ok", phase: "already-gone" }));
         }
-        return controlRun(ctx, execution, (session) =>
+        return controlRun(config, ctx, execution, (session) =>
           sessionStopArgv({
             ...session,
             unsaved: ctx.admission.input.unsaved,
@@ -886,11 +1089,16 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
     }),
     "instances.close": command(commands["instances.close"], controlledPreparedSchema, {
       bind: (ctx) =>
-        bindControl(ctx, ctx.admission.input.session, ctx.admission.input.document, (docs) =>
-          guardDiscard(ctx.caller, docs, "close"),
+        bindControl(
+          getConfig(),
+          ctx,
+          ctx.admission.input.session,
+          ctx.admission.input.document,
+          (docs) => guardDiscard(ctx.caller, docs, "close"),
         ),
       run: (ctx, execution) =>
         controlRun(
+          getConfig(),
           ctx,
           execution,
           (session) =>
@@ -907,6 +1115,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
     "instances.save": command(commands["instances.save"], controlledPreparedSchema, {
       bind: async (ctx) => {
         const binding = await bindControl(
+          getConfig(),
           ctx,
           ctx.admission.input.session,
           ctx.admission.input.document,
@@ -936,6 +1145,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         Effect.gen(function* () {
           const { document, to, release } = ctx.admission.input;
           const result = yield* controlRun(
+            getConfig(),
             ctx,
             execution,
             (session) =>
@@ -960,21 +1170,18 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         }),
     }),
     "instances.dialogs": command(commands["instances.dialogs"], controlledPreparedSchema, {
-      // Nothing to guard (ADR 0038): `--dismiss` sends the window WM_CLOSE and presses no button
-      // (pe-revit SDK `Pe.Revit.Loader/DialogDispatch.cs`, `SendMessage(target, 0x10, 0, 0)`). A
-      // "Save changes?" or "Synchronize?" prompt answers WM_CLOSE as Cancel, or ignores it when
-      // it has no Cancel, so Pea cannot save or discard through it. A dismiss that named a
-      // button would need `guardSave`/`guardDiscard` here.
-      bind: (ctx) => bindControl(ctx, ctx.admission.input.session, undefined, () => {}),
+      bind: (ctx) =>
+        bindControl(getConfig(), ctx, ctx.admission.input.session, undefined, () => {}),
       run: (ctx, execution) =>
         Effect.gen(function* () {
+          const config = getConfig();
           const { target } = execution.prepared;
           let input = execution.recorded("native", "instances.dialogs")?.input as
             | StepInput
             | undefined;
           if (!input) {
             const args = sessionDialogsArgv({ pid: target.process.pid });
-            const { result } = yield* io(() => sdkEnvelope<SessionDialogsResult>(args));
+            const { result } = yield* io(() => sdkEnvelope<SessionDialogsResult>(config, args));
             if (
               result.state !== "ok" ||
               result.pid !== target.process.pid ||
@@ -995,18 +1202,20 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               }),
             };
           }
-          return yield* runSdk(execution, "instances.dialogs", input, {
+          return yield* runSdk(config, execution, "instances.dialogs", input, {
             process: target.process,
           });
         }),
     }),
     "instances.start": command(commands["instances.start"], preparedInstancesSchema, {
-      bind: (ctx) => bindLaunch(ctx, deps, ctx.admission.input, null),
-      run: (ctx, execution) => startSession(execution, ctx.admission.input, "instances.start"),
+      bind: (ctx) => bindLaunch(getConfig(), ctx, deps, ctx.admission.input, null),
+      run: (ctx, execution) =>
+        startSession(getConfig(), execution, ctx.admission.input, "instances.start"),
     }),
     "instances.open": command(commands["instances.open"], preparedInstancesSchema, {
       bind: (ctx) =>
         bindLaunch(
+          getConfig(),
           ctx,
           deps,
           "start" in ctx.admission.input.into ? ctx.admission.input.into.start : null,
@@ -1014,6 +1223,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         ),
       run: (ctx, execution) =>
         Effect.gen(function* () {
+          const config = getConfig();
           const source = execution.prepared.source;
           const spec = source ? { ...ctx.admission.input, source } : ctx.admission.input;
           const { target, acquisition } = execution.prepared;
@@ -1026,6 +1236,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           let process: NativeProcess;
           if ("start" in spec.into) {
             started = yield* startSession(
+              config,
               execution,
               spec.into.start,
               "instances.open.start",
@@ -1047,7 +1258,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             process = nativeProcessSchema.parse(active.process);
           } else {
             if (!target) throw refused("Exact open destination process is unavailable");
-            selected = yield* controlledRequest(ctx, execution, target);
+            selected = yield* controlledRequest(config, ctx, execution, target);
             process = target.process;
           }
           const input = {
@@ -1070,6 +1281,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             }),
           };
           const document = yield* runSdk(
+            config,
             execution,
             "instances.open",
             input,
@@ -1088,18 +1300,21 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           };
         }),
     }),
-    "instances.handover": handoverCommand(),
-    "instances.cleanup": cleanupCommand(deps.peaWork ?? hostState().peaWork),
+    "instances.handover": handoverCommand(getConfig),
+    "instances.cleanup": cleanupCommand(
+      getConfig,
+      () => deps.peaWork ?? getConfig().stateTree().peaWork,
+    ),
   };
   const controls = {
-    recover: (step: ActionStep) => recoverSdkStep(step),
-    cancel: (id: string) => io(() => cancelSdkStep(id)),
+    recover: (step: ActionStep) => recoverSdkStep(getConfig(), step),
+    cancel: (id: string) => cancelSdkStep(getConfig(), id),
   };
   for (const entry of Object.values(entries)) Object.assign(entry, controls);
   return entries;
 }
 
-function handoverCommand() {
+function handoverCommand(getConfig: () => DesktopHostConfigValue) {
   return command(commands["instances.handover"], releasePreparedSchema, {
     bind: async (ctx) => {
       const id = ctx.admission.input.acquisition;
@@ -1151,7 +1366,7 @@ function handoverCommand() {
           { kind: "file", path: acquired.intent.document!.diffPlan },
         ],
         prepare: async () => {
-          const target = await releaseTarget(acquired);
+          const target = await releaseTarget(getConfig(), acquired);
           if (!target) throw refused("The acquired Revit is no longer running");
           if (existsSync(acquired.intent.document!.result))
             throw refused(
@@ -1163,6 +1378,7 @@ function handoverCommand() {
     },
     run: (ctx, execution) =>
       Effect.gen(function* () {
+        const config = getConfig();
         const { target, acquired } = execution.prepared;
         const id = ctx.admission.input.acquisition;
         const document = acquired.document!.act;
@@ -1189,6 +1405,7 @@ function handoverCommand() {
           }),
         };
         yield* runSdk(
+          config,
           execution,
           "instances.handover.save",
           save,
@@ -1233,18 +1450,19 @@ function handoverCommand() {
   });
 }
 
-function cleanupCommand(peaWork: string) {
+function cleanupCommand(getConfig: () => DesktopHostConfigValue, getPeaWork: () => string) {
   return command(commands["instances.cleanup"], releasePreparedSchema, {
     bind: async (ctx) => {
+      const config = getConfig();
       const { acquisition: id, unsaved } = ctx.admission.input;
       const acquired = heldAcquisition(ctx, id);
       const removals = temporaryFiles(acquired).filter((path) => existsSync(path));
       // Guard 2 (ADR 0038), read here so a held cleanup answers at once: discarding is the person's
       // act while the acquisition's open project document has unsaved changes.
       if (unsaved === "discard" && acquired.document && guards(ctx.caller)) {
-        const target = await releaseTarget(acquired);
+        const target = await releaseTarget(config, acquired);
         const open = target
-          ? (await listDocuments(target.selection, target.process)).find(
+          ? (await listDocuments(config, target.selection, target.process)).find(
               (doc) => doc.openId === acquired.document!.act.fence.openId,
             )
           : undefined;
@@ -1268,10 +1486,10 @@ function cleanupCommand(peaWork: string) {
           ...removals.map((path) => ({ kind: "file" as const, path })),
         ],
         prepare: async () => {
-          const target = await releaseTarget(acquired);
+          const target = await releaseTarget(config, acquired);
           const listed =
             target && acquired.document
-              ? await listDocuments(target.selection, target.process)
+              ? await listDocuments(config, target.selection, target.process)
               : [];
           const act = acquired.document?.act;
           const held = listed.find((doc) => doc.openId === act?.fence.openId);
@@ -1309,6 +1527,7 @@ function cleanupCommand(peaWork: string) {
     },
     run: (ctx, execution) =>
       Effect.gen(function* () {
+        const config = getConfig();
         const { target, open, acquired, removals } = execution.prepared;
         const { acquisition: id, unsaved } = ctx.admission.input;
         const document = acquired.document?.act;
@@ -1334,6 +1553,7 @@ function cleanupCommand(peaWork: string) {
             }),
           };
           yield* runSdk(
+            config,
             execution,
             "instances.cleanup.close",
             close,
@@ -1349,10 +1569,12 @@ function cleanupCommand(peaWork: string) {
           );
           if (removed.removed) outcome.removed.push(path);
         }
-        outcome.kept = yield* io(() => removeEmptyAcquisitionRoot(peaWork, acquired.intent.root));
+        outcome.kept = yield* io(() =>
+          removeEmptyAcquisitionRoot(getPeaWork(), acquired.intent.root),
+        );
         if (acquired.process && target) {
           // Only the Revit this acquisition started, and only once nothing else is open there.
-          const left = yield* io(() => listDocuments(target.selection, target.process));
+          const left = yield* io(() => listDocuments(config, target.selection, target.process));
           if (left.length)
             throw new ActionIncomplete(
               `Kept the Revit acquisition '${id}' started: ${left.length} other document(s) are open there`,
@@ -1367,7 +1589,7 @@ function cleanupCommand(peaWork: string) {
               expectSession,
             }),
           };
-          yield* runSdk(execution, "instances.cleanup.stop", stop, {
+          yield* runSdk(config, execution, "instances.cleanup.stop", stop, {
             process: target.process,
           });
           outcome.stopped = acquired.process;

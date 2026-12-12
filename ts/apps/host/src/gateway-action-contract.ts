@@ -1,12 +1,11 @@
 import { nativeProcessSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { refused, StepFailure } from "@pe/host-internal/command-executor";
+import { refused, StepFailure, type CommandFleet } from "@pe/host-internal/product";
 import { Effect } from "effect";
 import { z } from "zod";
+import { fleetResolveSession } from "./fleet-helpers.ts";
 import { requireScriptSuccess } from "./operation-script.ts";
 import { projectFolderSchema } from "./project-home-action.ts";
-import { runSdkBoundary, SdkSession } from "./sdk-session.ts";
 
 const capturedArchiveSchema = z.strictObject({
   bytesBase64: z.string(),
@@ -69,17 +68,17 @@ function temporarySucceeded(value: unknown): boolean {
   return status === "acquired" || status === "borrowed" || status === "released";
 }
 
-/** The bridge session now serving the original's SDK session, whatever process it runs in. */
-export async function successorOf(bridge: RevitBridge["Service"] | undefined, sdkSession: unknown) {
-  if (!bridge || typeof sdkSession !== "string") return undefined;
-  const view = await runSdkBoundary(
-    SdkSession.resolve(bridge, { sdkSession }).pipe(Effect.orElseSucceed(() => undefined)),
+/** The fleet session now serving the original's SDK session, whatever process it runs in. */
+export async function successorOf(fleet: CommandFleet | undefined, sdkSession: unknown) {
+  if (!fleet || typeof sdkSession !== "string") return undefined;
+  const view = await Effect.runPromise(
+    fleetResolveSession(fleet, { sdkSession }).pipe(Effect.orElseSucceed(() => undefined)),
   );
-  return view?.processId !== undefined
+  return view
     ? {
         sdkSessionId: sdkSession,
         pid: view.processId,
-        processStartUtcUnixMs: view.processStartUtcUnixMs ?? null,
+        processStartUtcUnixMs: view.processStartUtcUnixMs,
       }
     : undefined;
 }

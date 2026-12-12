@@ -1,9 +1,7 @@
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { type DocumentMarks } from "./document-marks.ts";
-import { openAct } from "./read-fences.ts";
-import { lifetime } from "./document-lifetime.ts";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import { fleetLifetime, fleetOpenAct } from "./fleet-helpers.ts";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -27,8 +25,9 @@ import {
   io,
   type CommandContext,
   type CommandExecutor,
+  type CommandFleet,
   type RetirementDeclaration,
-} from "@pe/host-internal/command-executor";
+} from "@pe/host-internal/product";
 
 const hash = (value: unknown) =>
   createHash("sha256").update(canonicalRouteInput(value)).digest("hex");
@@ -127,7 +126,7 @@ async function deriveFromWork(
   definition: import("@pe/host-contracts/agent").Command,
   hooks: WorkIntentBinding,
   specOf: (handle: WorkHandle) => WorkSpec,
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
 ) {
   const { work, readWorks } = workAdmissionSchema.parse(
     definition.input.parse(ctx.admission.input),
@@ -136,8 +135,9 @@ async function deriveFromWork(
   if (selected.kind !== "document") throw refused("Exact document required");
   const target = selected.key;
   const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
-  const observed = await lifetime(bridge, "fence" in selected ? selected : target, false);
-  const act = admitted ?? openAct(observed.session.state?.openDocuments, target);
+  const observed = await fleetLifetime(fleet, "fence" in selected ? selected : target, false);
+  const roster = await Effect.runPromise(fleet.roster);
+  const act = admitted ?? fleetOpenAct(roster, target, observed.session.sessionId);
   if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
   // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
   const spec = specOf(work);
@@ -164,7 +164,7 @@ const intentPrepared = z.object({ input: z.record(z.string(), z.unknown()), valu
  */
 export function workIntentBoundary(
   executor: CommandExecutor,
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   _deps: { marks?: DocumentMarks } = {},
 ): CommandExecutor {
   const definition = executor.definition as import("@pe/host-contracts/agent").Command & {
@@ -221,7 +221,7 @@ const retireWith = (
 /** Keep native derivation/recovery in its owner; admit only authored, revisioned Work. */
 export function workWriteBoundary(
   executor: CommandExecutor,
-  bridge: RevitBridge["Service"],
+  bridge: CommandFleet,
   deps: { marks?: DocumentMarks; workspace?: Workspace } = {},
   registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
   /** The preview entry has its own executor (a native plan leaf); otherwise it is synthesized. */

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { z } from "zod";
 import type {
   DocumentActTarget,
@@ -13,22 +13,21 @@ import type {
   PodMemberWriteRequest,
   PodMemberWritten,
 } from "@pe/host-contracts/operation-types";
+import type { HomeRead } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import { LocalOpError } from "@pe/host-internal/local-error";
+import type { RunPods } from "@pe/host-internal/pod-runner";
 import {
   actFor,
   nativeStep,
   refused,
   StepFailure,
   type CommandContext,
-} from "@pe/host-internal/command-executor";
-import { LocalOpError } from "@pe/host-internal/local-error";
-import type { RunPods } from "@pe/host-internal/pod-runner";
-import { targetHomes } from "@pe/host-internal/target-homes";
-import { readBridge } from "./bridge.ts";
-import { lifetime } from "./document-lifetime.ts";
+  type CommandFleet,
+} from "@pe/host-internal/product";
+import { fleetLifetime, fleetResolveSession, readFleet } from "./fleet-helpers.ts";
 import type { NativeProcess } from "./native-receipts.ts";
-import { sdkSession } from "./sdk-session.ts";
 import {
   composedSpec,
   podFolder,
@@ -44,6 +43,7 @@ export const digest = (value: string) => createHash("sha256").update(value).dige
 export type PodDependencies = {
   podsRoot?: string;
   runPods?: RunPods;
+  homeRead?: HomeRead["Service"];
 };
 
 /**
@@ -106,35 +106,40 @@ export const familyMember = (modelJson: string) => {
   };
 };
 
-/** Document-scoped Pod context (target homes + read-only bridge composition). */
+/** Document-scoped Pod context (target project home + read-only Fleet composition). */
 const podContext = (
   deps: PodDependencies,
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
   target: DocumentKey,
 ): Effect.Effect<PodContext> =>
-  targetHomes(bridge, { documentKey: target }).pipe(
-    Effect.map((resolved) => ({
-      ...resolved,
+  Effect.gen(function* () {
+    const project = deps.homeRead
+      ? yield* deps.homeRead.projectHome(target).pipe(
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.orElseSucceed(() => Option.none()),
+        )
+      : Option.none();
+    return {
+      ...(Option.isSome(project) ? { pointer: project.value.label } : {}),
       podsRoot: deps.podsRoot,
-      invokeBridge: (key: string, input: unknown) =>
-        readBridge(bridge, { key: target }, key, input),
-    })),
-  );
+      invokeBridge: (key: string, input: unknown) => readFleet(fleet, { key: target }, key, input),
+    };
+  });
 
-/** A session-less host composes schema-only; it never pretends a bridge is there. */
+/** A session-less host composes schema-only; it never pretends a fleet session is there. */
 export const scopePodContext = Effect.fnUntraced(function* (
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
   scope: HostSessionScope | undefined,
 ) {
   if (!scope?.session && !scope?.bridgeSessionId) return {} satisfies PodContext;
-  const session = yield* sdkSession(bridge, scope);
-  if (!session.connected || !session.sessionId) return {} satisfies PodContext;
+  const resolved = yield* fleetResolveSession(fleet, scope).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!resolved) return {} satisfies PodContext;
   return {
     invokeBridge: (key, payload) =>
       // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
-      bridge
-        .invoke(key, payload, null, session.sessionId, { kind: "none" }, undefined)
-        .pipe(Effect.map((result) => result.value)),
+      nativeStep(fleet, { session: resolved.sessionId, act: null }, key, payload),
   } satisfies PodContext;
 });
 
@@ -181,13 +186,13 @@ export const writeCaptureRun = (
 
 /** Shared native-step and Pod-capture runtime used by family-actions and pods-actions. */
 export function createPodNativeRuntime(
-  bridge: RevitBridge["Service"],
+  fleet: CommandFleet,
   run: RunPods,
   deps: PodDependencies = {},
 ) {
   const podsForEffect = (ctx: CommandContext): Effect.Effect<PodContext> =>
     ctx.admission.target.kind === "document"
-      ? podContext(deps, bridge, ctx.admission.target.key)
+      ? podContext(deps, fleet, ctx.admission.target.key)
       : Effect.succeed({ podsRoot: deps.podsRoot });
 
   const podsFor = (ctx: CommandContext) => run(podsForEffect(ctx));
@@ -209,8 +214,8 @@ export function createPodNativeRuntime(
   const nativeBinding = async (ctx: CommandContext, requiredKind: true | "project" = "project") => {
     const act = lifetimeOf(ctx);
     const selected = ctx.admission.target;
-    const { session, process } = await lifetime(
-      bridge,
+    const { session, process } = await fleetLifetime(
+      fleet,
       selected.kind === "document" ? { ...act, session: selected.session } : act,
       requiredKind,
     );
@@ -244,7 +249,7 @@ export function createPodNativeRuntime(
       key,
       prepared.input,
       (id) =>
-        nativeStep(bridge, { key: targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
+        nativeStep(fleet, { key: targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
       { process: prepared.process, ...(check ? { check } : {}) },
     );
 

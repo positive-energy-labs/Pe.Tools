@@ -4,7 +4,7 @@
  * through the tier writer (`writeSettingTier`).
  */
 import { readFileSync } from "node:fs";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -19,22 +19,33 @@ import {
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import type { HomeRead, HomesService } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import {
   command,
   refused,
   StepFailure,
   type CommandContext,
-} from "@pe/host-internal/command-executor";
+  type CommandFleet,
+} from "@pe/host-internal/product";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { commands, tools } from "@pe/product-catalog/actions";
 import { settingOwners } from "@pe/product-catalog/contracts";
-import { bridgeOpenModels } from "./file-homes.ts";
 import { resolveRibbonPage } from "./ribbon-settings.ts";
 import { writeSettingTier } from "./tiered-settings.ts";
 
+export interface SettingsFileDependencies {
+  readonly homeRead?: HomeRead["Service"];
+  readonly homes?: HomesService["Service"];
+  readonly projectPointers?: () => Promise<ReadonlyArray<string>>;
+}
+
 /** A Settings file Work's tier file: its declared owner, its tier, and the pointer its home names. */
-async function settingsFileOf(file: FileAddress, bridge: Pick<RevitBridge["Service"], "list">) {
+async function settingsFileOf(
+  file: FileAddress,
+  fleet: Pick<CommandFleet, "roster">,
+  deps: SettingsFileDependencies = {},
+) {
   const owner = HOME_SETTINGS_FILE.exec(file.path)?.[1] ?? "";
   if (!Object.hasOwn(settingOwners, owner))
     throw refused(
@@ -44,9 +55,26 @@ async function settingsFileOf(file: FileAddress, bridge: Pick<RevitBridge["Servi
     return { owner, tier: file.home, pointer: null, expectedHomeId: undefined };
   // The settings route never holds a `pod:` file (`fileWorkRoute`); what is left is a project home.
   const id = file.home.slice("project:".length);
-  const pointer = (await bridgeOpenModels(bridge)).find(
-    ({ projectHome }) => projectHome && projectSettingsHomeId(projectHome) === id,
-  )?.projectHome;
+  let pointer: string | undefined;
+  if (deps.projectPointers) {
+    const pointers = await deps.projectPointers();
+    pointer = pointers.find((p) => projectSettingsHomeId(p) === id);
+  }
+  if (!pointer && deps.homeRead) {
+    const roster = await Effect.runPromise(fleet.roster);
+    for (const doc of roster.documents) {
+      const home = await Effect.runPromise(
+        deps.homeRead.projectHome(doc.act.key).pipe(
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.orElseSucceed(() => Option.none()),
+        ),
+      );
+      if (Option.isSome(home) && home.value.homeId === id) {
+        pointer = home.value.label;
+        break;
+      }
+    }
+  }
   if (!pointer) throw refused(`The ${file.home} home does not resolve here; open its model first.`);
   return { owner, tier: "project" as const, pointer, expectedHomeId: id };
 }
@@ -136,7 +164,10 @@ const appliedSchema = z.strictObject({
  * declared-owner validation, the basis SHA check, the `home_write` row and the atomic rename are the
  * tier writer's, and the Timeline undoes the write like any other Settings save.
  */
-export function settingsFileExecutors(bridge: Pick<RevitBridge["Service"], "list">) {
+export function settingsFileExecutors(
+  fleet: Pick<CommandFleet, "roster">,
+  deps: SettingsFileDependencies = {},
+) {
   const adopt = command(commands["settings.adopt"], adoptedSchema, {
     bind: async (ctx) => {
       const input = ctx.admission.input,
@@ -145,7 +176,7 @@ export function settingsFileExecutors(bridge: Pick<RevitBridge["Service"], "list
           cells: [],
           facts: [["basis"], ["fields"]],
         }));
-      const saved = settingsFileBytes(await settingsFileOf(handle.key.file, bridge));
+      const saved = settingsFileBytes(await settingsFileOf(handle.key.file, fleet, deps));
       if (input.sha256 !== undefined && input.sha256 !== saved.sha256)
         throw refused("The settings file changed; read it and adopt the current bytes");
       if (!input.replaceEdits && Object.values(doc.fields).some((cell) => cell.edit))
@@ -195,7 +226,7 @@ export function settingsFileExecutors(bridge: Pick<RevitBridge["Service"], "list
         );
       if (canonicalRouteInput(basis.file) !== canonicalRouteInput(handle.key.file))
         throw refused("The Work's basis is another file");
-      const at = await settingsFileOf(handle.key.file, bridge),
+      const at = await settingsFileOf(handle.key.file, fleet, deps),
         owner = settingOwners[at.owner]!;
       if (owner.managedBy)
         throw refused(
