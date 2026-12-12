@@ -6,11 +6,7 @@ import { peRoutes } from "@pe/product-catalog/catalog";
 import { pagePublicationSchema, pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
 import { scriptSourceBundleRevision } from "@pe/host-contracts/node/script-revision";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import {
-  carriesCallerContext,
-  contextFetch as fetch,
-  invocationContext,
-} from "@pe/runtime/context";
+import { contextFetch as fetch } from "@pe/runtime/context";
 import {
   sdkSessionSelectionSchema,
   type JsonValue,
@@ -41,7 +37,7 @@ import {
   resolveOpenDocument,
   type CapabilityIntent,
 } from "@pe/product-catalog/node/admission";
-import { createTool } from "../shared/tool.ts";
+import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
 import z from "zod";
 import {
   capabilityCatalogSchema,
@@ -74,14 +70,7 @@ import {
 } from "@pe/product-catalog/node/host-rpc-caller";
 import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
 import { coerceJsonObject } from "../shared/coerce.ts";
-import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import { peSourceTree } from "./source-tree.ts";
-
-function base(): string {
-  // Hosted tools inherit the authority already admitted by the host middleware.
-  return (invocationContext()?.hostBaseUrl ?? resolveHostBaseUrl()).replace(/\/$/, "");
-}
-export const peaHostBaseUrl = base;
 
 /** A request carries no evidence of which session answered. */
 const unresolvedTarget = (): ResolvedTarget => ({ session: null });
@@ -132,10 +121,11 @@ function fileWorkKey(address: string, route: string) {
 }
 
 async function routeWorkScope(
+  host: PeaToolHost,
   target: DocumentRequest,
 ): Promise<{ query: string; target: ResolvedTarget }> {
   const scope = await resolveOpenDocument(target.key, {
-    hostBaseUrl: base(),
+    hostBaseUrl: host.baseUrl,
     bridgeSessionId: target.session,
   });
   return {
@@ -159,11 +149,11 @@ export const peFind = createTool({
     mutates: z.boolean().optional(),
     limit: z.number().int().min(1).max(50).default(8),
   }),
-  execute: async (input) => {
-    const catalog = await readCatalog();
+  execute: async (input, { host }) => {
+    const catalog = await readCatalog(host.baseUrl);
     if ("isError" in catalog) return catalog;
     // A human-only row is the person's press, never Pea's move: it is not offered at all.
-    const principal = invocationContext()?.caller?.kind ?? "pea";
+    const principal = host.caller?.kind ?? "pea";
     const offered = catalog.capabilities.filter(
       (row) => principal !== "anonymous" && row.principal.includes(principal),
     );
@@ -324,7 +314,7 @@ export const peDo = createTool({
           target: { kind: "host" },
           input: pagePublicationSchema.parse(input),
         },
-        base(),
+        context.host.baseUrl,
       );
       if (row.state !== "succeeded")
         throw Error(
@@ -346,7 +336,7 @@ export const peDo = createTool({
       });
     try {
       const seed = parsed.actionId ?? requestIdentity(context);
-      const principal = invocationContext()?.caller;
+      const principal = context.host.caller;
       const namespace = principal?.kind === "pea" ? principal.thread : (principal?.kind ?? "cli");
       const digest = await crypto.subtle.digest(
         "SHA-256",
@@ -358,7 +348,7 @@ export const peDo = createTool({
       const id =
         z.uuid().safeParse(seed).data ??
         `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-      const client = createPeClient(base(), fetch);
+      const client = createPeClient(context.host.baseUrl, fetch);
       const body = capabilityActRequestSchema.parse({
         key,
         input: coerceJsonObject(parsed.input),
@@ -417,8 +407,8 @@ export const pePageAppend = createTool({
     documentKey: z.string().min(1).optional(),
   }),
   // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
-  execute: ({ key, event, documentKey }) =>
-    createPeClient(base(), fetch).call("page.append", {
+  execute: ({ key, event, documentKey }, { host }) =>
+    createPeClient(host.baseUrl, fetch).call("page.append", {
       params: { slug: pageSlugOf(key)! },
       body: event,
       ...(documentKey ? { query: { target: documentKey } } : {}),
@@ -427,9 +417,10 @@ export const pePageAppend = createTool({
 
 async function executeTool(
   input: RunInput,
-  context: unknown,
+  context: McpToolContext,
   gate: (row: Capability) => string | null,
 ): Promise<Record<string, unknown>> {
+  const { host } = context;
   if (
     (input.target && (input.documentKey !== undefined || input.session !== undefined)) ||
     (input.session && !input.documentKey)
@@ -451,7 +442,7 @@ async function executeTool(
         throw Error("family.temporary.acquire has no turn-owned release on the harness lane.");
       let intent: CapabilityIntent | undefined;
       {
-        const catalog = await readCatalog(transportScope(input.target));
+        const catalog = await readCatalog(host.baseUrl, transportScope(input.target));
         if ("isError" in catalog) return catalog;
         const row = catalog.capabilities.find((row) => row.key === input.key);
         if (!row) throw Error(`Unknown capability '${input.key}'. Find keys with pe_find.`);
@@ -459,7 +450,7 @@ async function executeTool(
         if (refused) throw Error(refused);
         intent = await readCapabilityIntent(
           key,
-          { hostBaseUrl: base(), ...transportScope(input.target) },
+          { hostBaseUrl: host.baseUrl, ...transportScope(input.target) },
           { needs: row.needs, mutates: row.mutates },
         );
       }
@@ -467,14 +458,14 @@ async function executeTool(
         key,
         (coerceJsonObject(input.input) ?? {}) as Record<string, unknown>,
         {
-          hostBaseUrl: base(),
+          hostBaseUrl: host.baseUrl,
           actionId: requestId,
           receipt: true,
           timeoutMs: input.timeoutSeconds * 1000,
           ...transportScope(input.target),
           resolveTarget: async ({ needs, door: selectedDoor }) => {
             door = selectedDoor;
-            const selected = await operationTarget(needs, input.target);
+            const selected = await operationTarget(host, needs, input.target);
             target = { session: selected.bridgeSessionId ?? null };
             return selected;
           },
@@ -527,13 +518,13 @@ async function executeTool(
       input.key,
       "Legacy or malformed contribution key; obtain a canonical key with pe_find.",
     );
-  const catalog = await readCatalog(transportScope(input.target));
+  const catalog = await readCatalog(host.baseUrl, transportScope(input.target));
   if ("isError" in catalog) return catalog;
   const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
   const row = !found || found.kind === "document" ? readDocumentMention(catalog, input.key) : found;
   if (row?.kind === "ambiguous") return refuse(input.key, "ambiguous");
   if (!row && contribution?.kind === "member" && !input.target) {
-    const response = await createPeClient(base(), fetch).response("contributions.read", {
+    const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
       query: { key: input.key },
     });
     const result = await response.json();
@@ -547,8 +538,8 @@ async function executeTool(
   // TODO: docs/features/routes/LEDGER.md#s7-6f559ec645 with no Target, a row that needs a document is absent from the catalog and refuses as
   // "Unknown capability" instead of "no document" (ACP spike 2026-09-26, REPORT2.md reduced run).
   if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
-  const principal = invocationContext()?.caller?.kind ?? "pea";
-  const caller = invocationContext()?.caller;
+  const caller = host.caller;
+  const principal = caller?.kind ?? "pea";
   const pairedOperation =
     caller?.kind === "external-mcp" &&
     caller.device &&
@@ -589,11 +580,11 @@ async function executeTool(
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
-    const caller = invocationContext()?.caller;
     const outcome = await dispatch(
+      host,
       row,
       input,
-      caller?.kind === "pea" ? caller.thread : carriesCallerContext() ? "self" : undefined,
+      caller?.kind === "pea" ? caller.thread : host.carriesContext ? "self" : undefined,
       catalog,
     );
     return {
@@ -628,6 +619,7 @@ type Outcome = {
 };
 
 async function dispatch(
+  host: PeaToolHost,
   row: Capability,
   input: RunInput,
   viewThread?: string,
@@ -639,10 +631,11 @@ async function dispatch(
   const scopeTarget = unresolvedTarget();
   // Linked catalog, not row.kind, owns execution; `op:` keys returned earlier, so this is a Pe route.
   if (linkedCatalog().entries.get(row.key)?.discovery?.key === row.key) {
-    const response = await callCatalogRoute(base(), row.key, payload, fetch);
+    const response = await callCatalogRoute(host.baseUrl, row.key, payload, fetch);
     const result = await response.json();
+    // A link the model may hand on names the host's real address, never the call's private origin.
     if (response.ok && result.artifact?.url)
-      result.artifact.url = new URL(result.artifact.url, base()).toString();
+      result.artifact.url = new URL(result.artifact.url, host.publicBaseUrl).toString();
     return {
       ok: response.ok,
       target:
@@ -668,7 +661,7 @@ async function dispatch(
       if (input.target) throw Error("A Page shelf takes no Revit target override.");
       const slug = pageSlugOf(row.key);
       if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
-      const client = createPeClient(base(), fetch);
+      const client = createPeClient(host.baseUrl, fetch);
       const params = { slug };
       const read = async (response: Response) => ({
         ok: response.ok,
@@ -682,7 +675,7 @@ async function dispatch(
     }
     case "skill":
     case "member": {
-      const answer = await contributionRead(row);
+      const answer = await contributionRead(host, row);
       return {
         ok: true,
         target: scopeTarget,
@@ -693,7 +686,7 @@ async function dispatch(
     }
     case "script": {
       const document = documentTarget(input.target);
-      const outcome = await createPeClient(base(), fetch).call("capabilities.act", {
+      const outcome = await createPeClient(host.baseUrl, fetch).call("capabilities.act", {
         body: capabilityActRequestSchema.parse({
           key: row.key,
           input: payload,
@@ -721,7 +714,7 @@ async function dispatch(
       const route = view?.[1];
       if (view && route) {
         if (!viewThread) throw Error("This MCP server has no thread (no harness context).");
-        const client = createPeClient(base(), fetch);
+        const client = createPeClient(host.baseUrl, fetch);
         const read = (instance: unknown) =>
           client.response("view.get", {
             params: { route },
@@ -792,7 +785,7 @@ async function dispatch(
         const context = (result.context ?? {}) as Record<string, unknown>;
         if (route === "families" && response.ok && typeof context.readingId === "string") {
           const reference = await fetch(
-            `${base()}/families/readings?id=${encodeURIComponent(context.readingId)}&format=reference`,
+            `${host.baseUrl}/families/readings?id=${encodeURIComponent(context.readingId)}&format=reference`,
           );
           if (reference.ok) {
             const reading = (await reference.json()) as Record<string, unknown>;
@@ -804,7 +797,7 @@ async function dispatch(
               )
                 (entry as { url: string }).url = new URL(
                   (entry as { url: string }).url,
-                  base(),
+                  host.publicBaseUrl,
                 ).toString();
             };
             absolute(reading.artifact);
@@ -825,7 +818,7 @@ async function dispatch(
       }
       const parsed = parseRouteKey(row.key);
       if (parsed && row.source === "route graph")
-        return { ok: true, target: scopeTarget, result: await routeGraph(parsed.route) };
+        return { ok: true, target: scopeTarget, result: await routeGraph(host, parsed.route) };
       if (!parsed) throw new Error(`Malformed route key '${row.key}'.`);
       // A route whose Work is one file (`routeNeeds` "nothing") is named by that file, not a document.
       const fileWork = row.needs === "nothing";
@@ -840,11 +833,11 @@ async function dispatch(
       const scope = file
         ? { query: new URLSearchParams(workQuery(file)).toString(), target: unresolvedTarget() }
         : document
-          ? await routeWorkScope(document)
+          ? await routeWorkScope(host, document)
           : { query: "", target: unresolvedTarget() };
       if (parsed.member === undefined) {
         const result = peaWorkValue(
-          await routeFetch(parsed.route, scope.query),
+          await routeFetch(host, parsed.route, scope.query),
           payload.schema === true,
         );
         if (parsed.route === familiesRouteState.route && !("isError" in result))
@@ -866,9 +859,9 @@ async function dispatch(
             (candidate) => candidate.key === "op:revit.catalog.loaded-families",
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
-          const target = await operationTarget(catalogRow.needs, input.target);
+          const target = await operationTarget(host, catalogRow.needs, input.target);
           const catalogResult = await new HostRpcCaller({
-            hostBaseUrl: base(),
+            hostBaseUrl: host.baseUrl,
             ...target,
             timeoutMs: input.timeoutSeconds * 1000,
           }).callOperation("revit.catalog.loaded-families", familyCatalogRequest(familyScope));
@@ -903,6 +896,7 @@ async function dispatch(
               `route:${parsed.route}.history needs payload {direction: undo | redo}.`,
             );
           const result = await timelineStep(
+            host,
             parsed.route,
             scope.query,
             direction,
@@ -911,7 +905,7 @@ async function dispatch(
           );
           return { ok: !("isError" in result), target: scope.target, result };
         }
-        return routeWrite(parsed.route, scope, input.expectedRevision, {
+        return routeWrite(host, parsed.route, scope, input.expectedRevision, {
           patches: Array.isArray(payload.patches) ? payload.patches : [],
         });
       }
@@ -935,7 +929,7 @@ function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
   };
 }
 
-async function contributionRead(row: Capability) {
+async function contributionRead(host: PeaToolHost, row: Capability) {
   if (!row.package) throw Error("Contribution has no admitted source");
   // Named runs follow edits even while the inventory row is cached. Explicit HTTP pins
   // and sealed Work keep their revision; a named run validates the current whole bundle.
@@ -944,7 +938,7 @@ async function contributionRead(row: Capability) {
     key: row.key,
     ...(!script ? { sha256: row.package.sha256 } : {}),
   });
-  const response = await createPeClient(base(), fetch).response("contributions.read", {
+  const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
     query: Object.fromEntries(query),
   });
   const answer = (await response.json()) as {
@@ -1010,6 +1004,7 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
 }
 
 async function operationTarget(
+  host: PeaToolHost,
   needs: string,
   override: RunInput["target"],
 ): Promise<HostSessionScope> {
@@ -1025,20 +1020,21 @@ async function operationTarget(
   if (!document) throw Error("Target choose: missing. Pass documentKey from pe_find.");
   return resolveDocumentScope(
     document.key,
-    { hostBaseUrl: base(), bridgeSessionId: document.session },
+    { hostBaseUrl: host.baseUrl, bridgeSessionId: document.session },
     capabilityNeedsSchema.parse(needs),
   );
 }
 
 /** An authored patch uses the revision observed by its caller. */
 async function routeWrite(
+  host: PeaToolHost,
   route: string,
   scope: Awaited<ReturnType<typeof routeWorkScope>>,
   expectedRevision: number,
   body: Record<string, unknown>,
 ): Promise<Outcome> {
   const { query } = scope;
-  const result = await routeFetch(route, query, {
+  const result = await routeFetch(host, route, query, {
     ...body,
     expectedRevision,
     press: null,
@@ -1070,8 +1066,8 @@ function parseTarget(value: unknown): ResolvedTarget | null {
  * One stateless evaluation of a registered host read (`reads.value`): its value and the Works it
  * read (its `work:` deps). The host holds nothing for Pea afterwards.
  */
-async function valueOnce(read: string, args: unknown) {
-  const response = await createPeClient(base(), fetch).response("reads.value", {
+async function valueOnce(host: PeaToolHost, read: string, args: unknown) {
+  const response = await createPeClient(host.baseUrl, fetch).response("reads.value", {
     body: { read, args },
   });
   const answer = statelessReadResponse(z.unknown()).safeParse(await response.json()).data;
@@ -1084,13 +1080,14 @@ async function valueOnce(read: string, args: unknown) {
  * last step, refuses one a Revit write already consumed, and adds the findings Work itself.
  */
 async function timelineStep(
+  host: PeaToolHost,
   route: string,
   queryString: string,
   direction: "undo" | "redo",
   expectedRevision: number,
   target: ResolvedTarget,
 ): Promise<Record<string, unknown>> {
-  const view = await routeFetch(route, queryString);
+  const view = await routeFetch(host, route, queryString);
   const key = workHandleSchema.safeParse(view.handle).data?.key;
   if (!key || view.revision !== expectedRevision)
     throw new Error(
@@ -1101,11 +1098,12 @@ async function timelineStep(
   const place = timelineReads[route];
   const read =
     place && target.documentKey
-      ? ((await valueOnce(place, { target: target.documentKey }).catch(() => null))?.works ?? [])
+      ? ((await valueOnce(host, place, { target: target.documentKey }).catch(() => null))?.works ??
+        [])
       : [];
   // The owner first: a duplicate read key must not replace it.
   const works = [...new Map([key, ...read].map((member) => [workKey(member), member])).values()];
-  const { status, value } = await valueOnce(WORK_TIMELINE_READ, { works });
+  const { status, value } = await valueOnce(host, WORK_TIMELINE_READ, { works });
   const timeline = workTimelineSchema.safeParse(value).data;
   if (!timeline) throw new Error(`The Timeline for route:${route} could not be read (${status}).`);
   const expected = timeline[direction];
@@ -1113,11 +1111,11 @@ async function timelineStep(
     throw new Error(
       timeline.refusal[direction] ?? `Nothing of Pea's to ${direction} on route:${route}.`,
     );
-  return routeFetch(route, queryString, { direction, works, expected }, "work.history");
+  return routeFetch(host, route, queryString, { direction, works, expected }, "work.history");
 }
 
-async function routeGraph(route: string): Promise<unknown> {
-  const response = await createPeClient(base(), fetch).response("reads.value", {
+async function routeGraph(host: PeaToolHost, route: string): Promise<unknown> {
+  const response = await createPeClient(host.baseUrl, fetch).response("reads.value", {
     body: { read: `route:${route}`, args: {} },
   });
   if (!response.ok) throw Error(`Route graph ${route} unavailable: ${await response.text()}`);
@@ -1125,12 +1123,13 @@ async function routeGraph(route: string): Promise<unknown> {
 }
 
 async function routeFetch(
+  host: PeaToolHost,
   route: string,
   queryString: string,
   body?: unknown,
   write: "work.apply" | "work.history" = "work.apply",
 ): Promise<Record<string, unknown>> {
-  const client = createPeClient(base(), fetch);
+  const client = createPeClient(host.baseUrl, fetch);
   const params = { route };
   const query = Object.fromEntries(new URLSearchParams(queryString));
   const response =
@@ -1148,7 +1147,7 @@ async function routeFetch(
           })
       : await client.response("work.get", { params, query });
   const wire = (await response.json()) as Record<string, unknown>;
-  if (body === undefined && response.ok) wire.graph = await routeGraph(route);
+  if (body === undefined && response.ok) wire.graph = await routeGraph(host, route);
   const payload = response.ok
     ? wire
     : ((wire.error as { details?: Record<string, unknown> })?.details ?? wire);
@@ -1165,12 +1164,10 @@ async function routeFetch(
 
 /** The one capability read: `GET /pe/capabilities`. Shared by the three doors and `pea host operations`. */
 export async function readCatalog(
+  url: string,
   scope: HostSessionScope = {},
-  hostBaseUrl?: string,
 ): Promise<CapabilityCatalog | { isError: true; content: string }> {
-  let url = hostBaseUrl;
   try {
-    url ??= base();
     const query = new URLSearchParams();
     const { documentKey } = scope;
     if (documentKey) query.set("target", documentKey);
@@ -1186,7 +1183,7 @@ export async function readCatalog(
   } catch (error) {
     return {
       isError: true,
-      content: `Couldn't reach the host at ${url ?? "(unresolved)"} (${message(error)}). Is the host running?`,
+      content: `Couldn't reach the host at ${url} (${message(error)}). Is the host running?`,
     };
   }
 }
@@ -1196,14 +1193,10 @@ function refuse(key: string, content: string) {
   return { isError: true, ok: false, key, content, target: unresolvedTarget() };
 }
 
-function requestIdentity(context: unknown): string {
-  const record = (context ?? {}) as {
-    agent?: { toolCallId?: string };
-    mcp?: { extra?: { requestId?: string | number } };
-  };
-  const agentId = record.agent?.toolCallId?.trim();
+function requestIdentity(context: McpToolContext): string {
+  const agentId = context.agent.toolCallId.trim();
   if (agentId) return agentId;
-  const mcpId = record.mcp?.extra?.requestId;
+  const mcpId = context.mcp.extra.requestId;
   if (mcpId !== undefined && String(mcpId).trim()) return String(mcpId);
   return crypto.randomUUID();
 }
@@ -1217,9 +1210,9 @@ export const peFeedback = createTool({
   description:
     "Report a defect or gap in Pea's own tooling to the Pe.Tools maintainers: a tool that returned something false, a failure whose error did not explain itself, a description or doc that misled you, a capability you needed and could not find, a slow or flaky path, or a workaround you had to invent. File it the moment you notice, then keep working; it never blocks the turn and never reaches the user as a question. Name the surface exactly (tool name, op key, route, skill, or repo path:line from the shipped source tree), say what you expected and what happened, and attach any receipt or request ids you hold. The host stamps commit, install, thread and turn; never fill those. Never include personal information (names, emails, usernames, machine names) or model, document or project content; describe the tooling, not the work. Not for the user's model, drawing or design problems, and not for asking the user anything: the reply owns those. Not a substitute for reading a failure before retrying. Returns a feedbackId. One report per distinct defect per thread.",
   inputSchema: peRoutes["agent-feedback.submit"].body,
-  execute: async (input) => {
+  execute: async (input, { host }) => {
     try {
-      const response = await createPeClient(base(), fetch).response("agent-feedback.submit", {
+      const response = await createPeClient(host.baseUrl, fetch).response("agent-feedback.submit", {
         body: input,
       });
       const answer = (await response.json()) as { feedbackId?: unknown };

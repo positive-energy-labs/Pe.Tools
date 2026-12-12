@@ -1,1815 +1,709 @@
-import { documentKeySchema, sameOpenFence } from "@pe/host-contracts/agent";
-import { recordRead } from "./read-fences.ts";
-import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { hostCaptureStoreLayer, hostOffer } from "./host-ownership.ts";
-import type { HostOffers } from "@pe/host-internal/product";
-import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
-import { HomeFiles } from "@pe/host-internal/home-files";
 import {
-  CaptureStore,
-  RETAINED_REUSED_HEADER,
-  isRetainedReadFailure,
-  retainedCallSubject,
-  retainedReadings,
-  type CacheReadings,
-  type createRetainedBasis,
-  type RetainedReadings,
-  type NativeResult,
-} from "@pe/host-internal/sqlite";
-import { blobUploadSchema } from "@pe/host-contracts/agent";
-import { put as putBlob } from "./action-blobs.ts";
-import { captureReceiptSchema } from "@pe/host-contracts/agent";
-import { canonicalRouteInput, nativePrincipals } from "@pe/host-contracts/agent";
-import { runPodScript, scriptNeedsDocument } from "./operation-script.ts";
-import { scriptCallerEvidence } from "./guards.ts";
-import { NATIVE_BODY_VERSION_HEADER } from "@pe/host-contracts/agent";
-import { readingBasisHeaders } from "@pe/product-catalog/contracts";
-import { receiptsForWork } from "@pe/host-contracts/agent";
-import { commands, commandTool } from "@pe/product-catalog/actions";
-import type { Caller, DocumentActTarget } from "@pe/host-contracts/agent";
-import {
-  ADMISSION_RESEND_HEADER,
   actionAdmissionSchema,
+  blobUploadSchema,
+  documentKeySchema,
+  nativePrincipals,
+  receiptsForWork,
+  actionStatusSchema,
+  sdkSessionSelectionSchema,
   workKeySchema,
+  type ActionReceipt,
+  type Caller,
+  type ExecutionTarget,
 } from "@pe/host-contracts/agent";
-import { addressSchema, actionStatusSchema } from "@pe/host-contracts/agent";
-
-import type { HostErrorKind } from "@pe/host-contracts/contracts";
-import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
-import { isAnyOperationKey } from "@pe/product-catalog/operations";
+import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
-  type TsOnlyOperationKey,
-  type TsOnlyRequest,
-  type HostSessionScope,
-} from "@pe/host-contracts/operation-types";
+  HOST_RPC_SDK_SESSION_HEADER,
+} from "@pe/host-contracts/contracts";
+import type { TsOnlyOperationKey, TsOnlyRequest } from "@pe/host-contracts/operation-types";
 import {
+  ActionJournal,
+  Refused,
+  RequestIdentity,
+  RevitFleet,
+  RevitRead,
+  writer,
+  type FleetRoster,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { commandTool } from "@pe/product-catalog/actions";
+import {
+  isAnyOperationKey,
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
-  type TsOnlyOperationKey as LocalOperationKey,
 } from "@pe/product-catalog/operations";
-
-import { HostNativeRead } from "@pe/host-internal/native-read";
-import { NativeReads } from "./native-reads.ts";
-import type { NativeReadInput } from "@pe/host-internal/native-read";
-
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
-import { randomUUID } from "node:crypto";
-import { z } from "zod";
-import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
-import { ActionJournal } from "./action-journal.ts";
-import { commandLeafRefusal } from "./bridge.ts";
+import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
-import { cloudVersionDownloader } from "./cloud-version.ts";
-import { RevitBridge, BridgeError, NoRevitSession } from "@pe/host-internal/bridge";
-import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
-import { CommandRejected, StepFailure } from "@pe/host-internal/command-executor";
+import { hostDoor, nativeDispatchDeclaration, operationDeclaration } from "./command-registry.ts";
+import type { FamiliesReader } from "./families-reader.ts";
 import {
-  bindCommandRuntime,
-  hostDoor,
-  nativeDispatchDeclaration,
-  operationDeclaration,
-  requireHostMount,
-  requirePeMount,
-  type Offer,
-} from "./command-registry.ts";
-import { ActionJournalService } from "./receipt-services.ts";
-import type { AttemptHost } from "@pe/host-internal/action-execution";
-import type { GatewayLocal, GatewayLocalContext } from "./gateway-actions.ts";
-import {
-  admitCrossing,
-  admitScript,
+  admitAnonymousCall,
   consentedRead,
   readsOnly,
   refusalHeaders,
-  admitAnonymousCall,
-  assertRunAdmission,
-  originOf,
-} from "./control.ts";
-import { Refused } from "@pe/host-internal/refused";
-import { HostDocumentMarks } from "./document-marks.ts";
-
-import type { FamiliesReader } from "./families-reader.ts";
-import { readFamily, type FamilyActionDependencies } from "./family-actions.ts";
-import {
-  assertExplicitDocumentKey,
-  operationDefinition,
-  gatewayTarget,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
-import { readRibbon, resolveRibbonPage } from "./ribbon-settings.ts";
-import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
-import type { InstancesActionDependencies } from "./instances-actions.ts";
-import { LocalOpError, localOpHttpStatus } from "@pe/host-internal/local-error";
-import {
-  getBridgeSessionSummary,
-  getHostStatus,
-  listBridgeSessions,
-  openShellPath,
-  tailLogs,
-} from "./local-ops.ts";
-import { admitNativeCaller } from "./native-read-policy.ts";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import { validateNativeInput } from "./native-input.ts";
+import { getHostStatus, openShellPath, tailLogs } from "./local-ops.ts";
 import { capturePackage } from "./packages.ts";
-import { PackageDiscoveryExceeded } from "./pod-capture.ts";
-import { recordHostFact } from "./receipt-export.ts";
-import { ReadFreshness } from "./request-services.ts";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { readSchedule } from "./schedule-actions.ts";
-import { readSessionScope, sdkSession, SdkSession } from "./sdk-session.ts";
-import type { HostSessionInventory } from "./session-inventory.ts";
 import {
-  composeMember,
   listPods,
-  resolvePodIdentity,
   listRuns,
   readMember,
+  resolvePodIdentity,
   saveMember,
   writeMember,
 } from "./settings.ts";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
-import { writeSettingTier } from "./tiered-settings.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
+import { writeSettingTier } from "./tiered-settings.ts";
 
-/** A door refusal: 403, named, and never dispatched. */
+/*
+ * The browser/CLI wire over `@pe/host-core` (ADR 0072): `POST /call { key, request? }`, the
+ * `/actions` journal doors and blob staging. Every request runs under the door's
+ * `RequestIdentity`; every write mints a `Writer` first, so a read-only identity (a paired client
+ * person, a T3 client turn, an anonymous caller) is refused `auth.read-only` before anything runs.
+ *
+ * Not here any more (their owners were deleted by the K0 keystone; each awaits its slice):
+ * retained native readings, recorded replay and `/native-read/resolve` (the retained read cache,
+ * D4), product snapshot/local/http bodies and the Families, Family and Schedule reading doors
+ * (product `Offer` and `CacheReadings`, D1). A key on one of those paths refuses, named, with
+ * `notDispatched`; it never falls through to some other dispatch.
+ */
+
+const HISTORY_POINT_HEADER = "x-pe-history-point";
+
+/** A refusal at a door: its status, its dotted code in `x-pe-refusal`, and never dispatched. */
 const refusedResponse = (error: Refused) =>
   Response.jsonUnsafe(
-    { error: error.message, message: error.message, refusal: error.refusal, notDispatched: true },
-    { status: 403, headers: refusalHeaders(error.refusal.code) },
+    {
+      error: error.message,
+      message: error.message,
+      refusal: { code: error.problem, reason: error.message },
+      notDispatched: true,
+    },
+    { status: error.status, headers: refusalHeaders(error.problem) },
   );
 
-/** A refusal's own words. `BridgeError` is a plain class, so `String()` would say [object Object]. */
+const refuse = (problem: string, status: number, message: string) =>
+  new Refused({ problem, status, message });
+
+const historyReadOnly = () =>
+  Response.jsonUnsafe(
+    { error: { code: "history.read-only", message: "needs live Revit" } },
+    { status: 409 },
+  );
+
+/** A failure's own words: a plain class's `String()` says [object Object]. */
 const said = (error: unknown): string =>
   error !== null && typeof error === "object" && "message" in error
     ? String((error as { message: unknown }).message)
     : String(error);
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** Any failure as the `/call` problem body; a `Refused` keeps its own status and code. */
+const problemResponse = (error: unknown) => {
+  if (error instanceof Refused) return refusedResponse(error);
+  const status =
+    isRecord(error) && typeof error.status === "number" && error.status >= 400
+      ? error.status
+      : isRecord(error) && typeof error.statusCode === "number"
+        ? error.statusCode
+        : 500;
+  return Response.jsonUnsafe(
+    { kind: status < 500 ? "InvalidRequest" : "HostFailure", message: said(error), status },
+    { status, headers: { "content-type": "application/problem+json" } },
+  );
+};
+
+/** The Writer of this request, or its refusal: the one gate in front of every write here. */
+const writerOf = (identity: RequestIdentityValue) => writer(identity);
+
+/* ── Targets ─────────────────────────────────────────────────────────────────────────────── */
+
+/** What the request's transport headers name (never its body): a document, a session, or none. */
+function headerTarget(
+  headers: Readonly<Record<string, string | undefined>>,
+): ExecutionTarget | undefined {
+  const rawKey = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  const session = headers[HOST_RPC_BRIDGE_SESSION_HEADER]?.trim() || undefined;
+  if (rawKey) {
+    const key = documentKeySchema.parse(decodeURIComponent(rawKey));
+    return { kind: "document", key, ...(session ? { session } : {}) };
+  }
+  if (session) return { kind: "session", session };
+  const sdk = headers[HOST_RPC_SDK_SESSION_HEADER];
+  if (sdk)
+    return { kind: "sdk-session", selection: sdkSessionSelectionSchema.parse(JSON.parse(sdk)) };
+  return undefined;
+}
+
 /**
- * The entire browser/CLI-facing wire: POST /call { key, request? } → JSON.
- * TS-only ops dispatch locally. Native Reads require generated metadata, Schema admission,
- * and an exact SDK target before sharing. Unadmitted Pod queries refuse at this door.
- * Native failures use the typed problem mapper; remaining local handlers migrate with I.
+ * The target a native read runs on. A named target is taken as named (core resolves it against the
+ * roster and refuses a closed or ambiguous one); an unnamed one is the sole connected session, or
+ * nothing at all for a document read: there is no active-document fallback.
  */
-
-/** The offer as this host's own operations take it: the capture store whole. */
-export type CallRouteDispatch = (
-  ...args: Parameters<typeof dispatchTsOnlyOperation>
-) => Effect.Effect<
-  unknown,
-  Effect.Error<ReturnType<typeof dispatchTsOnlyOperation>>,
-  Effect.Services<ReturnType<typeof dispatchTsOnlyOperation>>
->;
-
-/** The `/call` and `/actions` routes over the runtime's one journal service. */
-export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
-  ...args: Parameters<typeof callRoutes> extends [unknown, unknown, ...infer Rest] ? Rest : never
-) {
-  const aps = makeAutodeskSignIn();
-  yield* Effect.addFinalizer(() => Effect.sync(aps.close));
-  return callRoutes(yield* ActionJournalService, aps, ...args);
-});
-
-const recordTurnDocumentRead = (
-  journal: ActionJournal,
-  caller: Caller,
-  target: DocumentActTarget,
-) =>
-  caller.kind === "pea" && caller.run
-    ? Effect.tryPromise({
-        try: () => journal.recordTurnDocumentRead(caller, target),
-        catch: (error) => error,
-      }).pipe(
-        Effect.catch((error) => Effect.logWarning("Turn document read could not be kept", error)),
-      )
-    : Effect.void;
-
-function callRoutes(
-  operations: ActionJournal,
-  aps: ReturnType<typeof makeAutodeskSignIn>,
-  captures?: CacheReadings,
-  actionDeps: FamilyActionDependencies &
-    Partial<HostOffers> &
-    InstancesActionDependencies & {
-      launchShell?: (path: string) => Promise<void>;
-    } = {},
-  composition?: {
-    readonly dispatch?: CallRouteDispatch;
-    readonly origin?: () => string;
-    readonly captureHostOp?: typeof recordHostOp;
-    readonly local?: GatewayLocal;
-    /** The Families reader the host's layer built; absent where no Revit composition exists. */
-    readonly families?: FamiliesReader["Service"];
-    /** Pointer ops use this thread pointer store. */
-    readonly pointers?: ThreadPointers;
-    readonly retainedRead?: (
-      input: NativeReadInput,
-      options: { version?: string; refresh?: string },
-      onRead?: (target: DocumentActTarget) => Effect.Effect<void>,
-    ) => ReturnType<typeof retainedNativeRead>;
-    readonly nativeBody?: (
-      input: NativeReadInput,
-      read: ReturnType<typeof readNativeCall>,
-    ) => Effect.Effect<
-      {
-        answer: Effect.Success<ReturnType<typeof readNativeCall>>;
-      },
-      Effect.Error<ReturnType<typeof readNativeCall>>,
-      Effect.Services<ReturnType<typeof readNativeCall>>
-    >;
-  },
-) {
-  if (process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, ""))
-    throw Error(
-      "Host forwarding is disabled: execution requires this runtime's own host and Revit.",
+function nativeTarget(
+  needs: string,
+  named: ExecutionTarget | undefined,
+  roster: FleetRoster,
+): ExecutionTarget {
+  if (named) return named;
+  if (needs !== "nothing" && needs !== "session")
+    throw refuse(
+      "read.target",
+      409,
+      "A matching exact open document lifetime is required; no active-document fallback",
     );
-  const recordOperation = composition?.captureHostOp ?? recordHostOp;
-  const dispatch: CallRouteDispatch = (...args) =>
-    (composition?.dispatch ?? dispatchTsOnlyOperation)(...args);
-  // The injected store, else the `CaptureStore` of the layer that builds these routes (set below,
-  // before any handler can run).
-  const observations = (): CacheReadings => {
-    if (!captures) throw Error("Captures are read before the call route layer is built.");
-    return captures;
-  };
-  // What every product body takes: built once by this layer, and the same value on every path.
-  let offer: Offer | undefined;
-  const offered = (): Offer => {
-    if (!offer) throw Error("The offer is read before the call route layer is built.");
-    return offer;
-  };
-  const owner = () => operations;
-  const post = operationCallRoute((req) => {
-    let captureId: string | undefined;
-    let admissionRequestId: string = randomUUID();
-    // Set once dispatch begins so the catch below can attribute failures to the op.
-    let op:
-      | {
-          key: string;
-          tsOnly: boolean;
-          startedAt: number;
-          origin: string;
-          originClass: "human" | "pea" | "page" | "external" | "system";
-          requestId: string;
-        }
-      | undefined;
-    return Effect.gen(function* () {
-      const identity = yield* RequestIdentity;
-      const caller = identity.caller;
-      const requestId = identity.requestId;
-      admissionRequestId = requestId;
-      // Lenient by ruling (queue-provenance §1): origin is attribution, not authorization —
-      // a missing header is counted as "unknown", never rejected. No registry, no validation.
-      const origin = req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown";
-      const originClass =
-        caller.kind === "human"
-          ? "human"
-          : caller.kind === "pea"
-            ? "pea"
-            : caller.kind === "page"
-              ? "page"
-              : caller.kind === "external-mcp"
-                ? "external"
-                : "system";
-      const body = yield* nativeCallBody(req);
-      const key = body.key;
-      if (key.startsWith("pod.") && !isAnyOperationKey(key))
-        return yield* Effect.fail(
-          new Refused({
-            code: "permission.undeclared",
-            door: "/call",
-            reason: `Pod query has no admitted route: ${key}`,
-          }),
-        );
-      const entry = operationDeclaration(key) ?? {};
-      yield* Effect.try({ try: () => admitAnonymousCall(caller, key), catch: (error) => error });
-      const request = "request" in body ? body.request : undefined;
-      let scope: HostSessionScope = identity.scope;
-      if (
-        entry.canonicalSession &&
-        !scope.documentKey &&
-        scope.bridgeSessionId &&
-        !(entry.reading && composition?.retainedRead)
-      ) {
-        const bridgeForScope = yield* RevitBridge;
-        const canonicalSession = yield* SdkSession.resolve(bridgeForScope, {
-          id: scope.bridgeSessionId,
-        }).pipe(
-          Effect.mapError((error) => new BridgeError(error.message, 409, { notDispatched: true })),
-        );
-        scope = { ...scope, bridgeSessionId: canonicalSession.sessionId };
-      }
-      let bridgeSessionId = scope.bridgeSessionId;
-      // The document this call names: its key, null for a host-only op, undefined when unnamed.
-      let documentKey: string | null | undefined = scope.documentKey;
-      // The exact lifetime read admission resolved; a consented read-only script pins it.
-      let admittedAct: DocumentActTarget | undefined;
-
-      if (entry.saved) {
-        op = { key, tsOnly: true, startedAt: Date.now(), origin, originClass, requestId };
-        const value = yield* productLocalCall(key, request, offered());
-        recordOperation(op, { ok: true });
-        return Response.jsonUnsafe(value);
-      }
-
-      if (entry.reading && composition?.retainedRead) {
-        const response = yield* composition.retainedRead(
-          { key, input: request ?? {}, scope },
-          readingBasisHeaders(req.headers),
-          (target) => recordTurnDocumentRead(operations, caller, target),
-        );
-        recordOperation(
-          { key, tsOnly: false, startedAt: Date.now(), origin, originClass, requestId },
-          { ok: true },
-        );
-        return response;
-      }
-      if (entry.hostOnly) documentKey = null;
-      if (
-        !isTsOnlyOperationKey(key) &&
-        !entry.cancel &&
-        entry.admission !== "intrinsic" &&
-        !entry.snapshot
-      ) {
-        const native = nativeDispatchDeclaration(key);
-        if (native && !documentKey) {
-          if (
-            native.effect !== "Read" &&
-            native.effect !== "TransactRead" &&
-            !consentedRead(caller, key, request, undefined)
-          )
-            return yield* Effect.fail(
-              new BridgeError(
-                "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-                409,
-                { notDispatched: true },
-              ),
-            );
-          yield* Effect.try({
-            try: () => assertExplicitDocumentKey(key, native.needs, documentKey),
-            catch: (error) => error,
-          });
-        }
-      }
-      const bridge = yield* RevitBridge;
-      const resolvedSession =
-        !isTsOnlyOperationKey(key) && !entry.cancel
-          ? yield* (yield* SdkSession).resolve(scope)
-          : undefined;
-      bridgeSessionId = resolvedSession?.sessionId ?? bridgeSessionId;
-      op = {
-        key,
-        tsOnly: isTsOnlyOperationKey(key),
-        startedAt: Date.now(),
-        origin,
-        originClass,
-        requestId,
-      };
-      let effect: string | undefined;
-      // A snapshot's product body takes both leaves through HostNativeRead, which admits them.
-      if (entry.admission !== "intrinsic" && !entry.snapshot) {
-        const definition = isTsOnlyOperationKey(key)
-          ? yield* Effect.tryPromise({
-              try: () => operationDefinition(key, bridge, resolvedSession),
-              catch: (error) => error,
-            })
-          : yield* Effect.try({
-              try: () => {
-                const definition = nativeDispatchDeclaration(key);
-                if (!definition)
-                  throw new InvalidRead({
-                    message: "No generated native operation contract",
-                    status: 404,
-                    problem: "read.contract",
-                  });
-                return { ...definition, principal: nativePrincipals(definition.actor) };
-              },
-              catch: (error) => error,
-            });
-        const ref = typeof documentKey === "string" ? resolvedSession?.document : undefined;
-        effect = consentedRead(caller, key, request, ref) ? "Read" : definition.effect;
-        if (effect !== "Read" && effect !== "TransactRead") {
-          return yield* Effect.fail(
-            new BridgeError(
-              "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-              409,
-              { notDispatched: true },
-            ),
-          );
-        }
-        yield* Effect.try({
-          try: () => requireEligibleCaller(definition, caller, "/call"),
-          catch: (error) => error,
-        });
-        if (!isTsOnlyOperationKey(key)) {
-          const target = yield* Effect.try({
-            try: () =>
-              gatewayTarget(key, definition.needs, resolvedSession, documentKey ?? undefined),
-            catch: (error) => error,
-          });
-          // gatewayTarget answers a document from the resolved session's own roster row.
-          if (target.kind === "session") bridgeSessionId = target.session;
-          documentKey = target.kind === "document" ? target.key : null;
-          if (target.kind === "document" && "fence" in target)
-            admittedAct = { key: target.key, fence: target.fence };
-          if (entry.script) {
-            // Defence in depth: `scripting.execute` needs a document today, so `gatewayTarget` never answers a
-            // session for it. This admission must not depend on that, nor on `runPodScript` refusing later.
-            if (target.kind !== "document")
-              return yield* Effect.fail(
-                new BridgeError(scriptNeedsDocument, 409, { notDispatched: true }),
-              );
-            yield* Effect.try({
-              try: () => admitScript(caller, target, "/call", readsOnly(key, request)),
-              catch: (error) => error,
-            });
-          }
-        }
-      }
-      if (entry.reading) {
-        const response = yield* retainedNativeRead(
-          retainedReadings(bridge),
-          {
-            key,
-            input: request ?? {},
-            scope: {
-              ...scope,
-              bridgeSessionId: documentKey ? scope.bridgeSessionId : bridgeSessionId,
-              documentKey: documentKey ?? undefined,
-              documentFence: admittedAct?.fence,
-            },
-          },
-          readingBasisHeaders(req.headers),
-          {
-            basis: undefined,
-            onRead: (target) => recordTurnDocumentRead(operations, caller, target),
-            document: (ref) =>
-              Effect.suspend(() => {
-                const document = resolvedSession?.state?.openDocuments.find(
-                  (doc) => doc.key === ref,
-                );
-                return document && resolvedSession?.sessionId
-                  ? Effect.succeed({
-                      key: ref,
-                      session: resolvedSession.sessionId,
-                      fence: document.fence ?? null,
-                      address: addressSchema.nullable().parse(document.address ?? null),
-                    })
-                  : Effect.fail(
-                      new InvalidRead({
-                        message: "Exact open document is unavailable",
-                        status: 409,
-                        problem: "read.target",
-                      }),
-                    );
-              }),
-          },
-        );
-        recordOperation(op, { ok: true });
-        return response;
-      }
-      const result = isTsOnlyOperationKey(key)
-        ? {
-            value: yield* dispatch(key, request, scope, bridge, offered(), {
-              caller,
-              pointers: composition?.pointers,
-              aps,
-            }),
-            target: null,
-          }
-        : entry.snapshot
-          ? yield* Effect.gen(function* () {
-              const target = documentKeySchema.parse(documentKey);
-              const sessions = yield* SdkSession;
-              const readScope = {
-                ...scope,
-                documentKey: target,
-                documentFence: admittedAct?.fence,
-              };
-              const selected = Effect.map(sessions.resolve(readScope), (session) =>
-                session.state?.openDocuments.find((doc) => doc.key === target),
-              );
-              const emitter = productEmitters[key];
-              if (!emitter)
-                return yield* new BridgeError(`${key} has no host body`, 409, {
-                  notDispatched: true,
-                });
-              // The kernel keeps what the body returns: the body holds no store. A target that
-              // moved, or a model change, withdraws the answer before it is published.
-              const before = (yield* selected)?.address;
-              const published = yield* observations()
-                .kept.of(emitter.kind, emitter.schema)
-                .refresh(
-                  target,
-                  emitter.run({ target, key, request, scope: readScope, selected }, offered()),
-                  Effect.map(selected, (now) => !!now?.address && now.address === before),
-                );
-              captureId = published.capture.id;
-              const { capture: _, ...result } = published.result;
-              return result;
-            }).pipe(
-              Effect.mapError((error) =>
-                isDoorFailure(error) || error instanceof BridgeError
-                  ? error
-                  : new BridgeError(String(error), 409),
-              ),
-            )
-          : (effect === "Read" || effect === "TransactRead") && !entry.script
-            ? yield* Effect.gen(function* () {
-                if (!resolvedSession || !bridgeSessionId)
-                  return yield* new InvalidRead({
-                    message: "Native read needs an exact SDK incarnation",
-                    status: 409,
-                    problem: "read.target",
-                  });
-                const input = {
-                  key,
-                  input: request ?? {},
-                  scope: {
-                    ...scope,
-                    bridgeSessionId: documentKey ? scope.bridgeSessionId : bridgeSessionId,
-                    documentKey: documentKey ?? undefined,
-                    documentFence: admittedAct?.fence,
-                  },
-                };
-                const read = readNativeCall(key, input.input, input.scope);
-                const captured = composition?.nativeBody
-                  ? yield* composition.nativeBody(input, read)
-                  : { answer: yield* read };
-                const answer = captured.answer;
-                if (
-                  answer.actualTarget.processIncarnation.pid !== resolvedSession.processId ||
-                  answer.actualTarget.processIncarnation.startedAt !==
-                    resolvedSession.processStartUtcUnixMs
-                )
-                  return yield* new InvalidRead({
-                    message: "Native read incarnation changed during admission",
-                    status: 409,
-                    problem: "read.target",
-                  });
-                const ranOn =
-                  "key" in answer.actualTarget.openDocumentLifetime
-                    ? answer.actualTarget.openDocumentLifetime
-                    : null;
-                return {
-                  value: answer.value,
-                  nativeRequestId: answer.nativeRequestId,
-                  target: {
-                    session: bridgeSessionId,
-                    document:
-                      (ranOn &&
-                        resolvedSession.state?.openDocuments.find((doc) => doc.key === ranOn.key)
-                          ?.address) ??
-                      null,
-                    documentKey: ranOn?.key ?? null,
-                    ranOn,
-                  },
-                };
-              })
-            : entry.script
-              ? {
-                  value: yield* runPodScript(
-                    bridge,
-                    {
-                      // /call admits only consented read-only scripts; the act pins the open it reads.
-                      session: scope.bridgeSessionId,
-                      act:
-                        admittedAct ??
-                        (yield* new BridgeError(scriptNeedsDocument, 409, { notDispatched: true })),
-                    },
-                    yield* Effect.try({
-                      try: () => ({
-                        ...z.record(z.string(), z.unknown()).parse(request ?? {}),
-                        ...scriptCallerEvidence(caller),
-                      }),
-                      catch: () =>
-                        new CommandRejected(
-                          {
-                            kind: "domain",
-                            code: "script.input",
-                            message: "Script input must be an object",
-                          },
-                          400,
-                        ),
-                    }),
-                    requestId,
-                  ).pipe(
-                    Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
-                  ),
-                }
-              : yield* bridge.invoke(
-                  key,
-                  request ?? {},
-                  // Only intrinsic leaves (`host.ops.catalog`, `op.cancel`) reach here; they act on no document.
-                  null,
-                  bridgeSessionId,
-                  { kind: "none" },
-                  requestId,
-                );
-      const ranOn = "target" in result ? result.target?.ranOn : entry.script ? admittedAct : null;
-      if (ranOn) yield* recordTurnDocumentRead(operations, caller, ranOn);
-      // A joined Read names the dispatch that actually ran, never this caller's unsent id.
-      const nativeRequestId =
-        "nativeRequestId" in result && typeof result.nativeRequestId === "string"
-          ? result.nativeRequestId
-          : requestId;
-      const kept = captureReceiptSchema.safeParse(
-        (result.value as { capture?: unknown } | null)?.capture,
-      ).data;
-      recordOperation(op, { ok: true });
-      // Every /call response names the target it actually ran against, so a tool card can show
-      // what was touched rather than the selector that was typed. Headers, not a payload wrapper.
-      // A TS-only op touched no Revit, so it stamps nothing rather than the latest session.
-      const headers =
-        "target" in result && result.target ? resolvedTargetHeaders(result.target) : {};
-      if (!op.tsOnly && !entry.cancel) headers["x-pe-native-request-id"] = nativeRequestId;
-      // One header for both stores: a kept reading's id, or the picture taken by this call.
-      if (captureId) headers["x-pe-capture-id"] = captureId;
-      if (kept)
-        Object.assign(headers, { "x-pe-capture-id": kept.id, "x-pe-capture-url": kept.url });
-      return Response.jsonUnsafe(result.value ?? null, { headers });
-    }).pipe(
-      Effect.catch((error) => {
-        if (
-          isDoorFailure(error) &&
-          !(error instanceof BridgeError || error instanceof NoRevitSession)
-        )
-          return Effect.fail(error);
-        const problem = toProblem(error);
-        if (op) recordOperation(op, { ok: false, problem });
-        else if (problem.status >= 500)
-          recordHostFact(
-            {
-              kind: "usage",
-              event: "host_fault",
-              counters: { routeCode: "call", faultCode: "host.failed", status: problem.status },
-            },
-            { requestId: admissionRequestId },
-          );
-        return Effect.succeed(
-          error instanceof Refused
-            ? refusedResponse(error)
-            : Response.jsonUnsafe(problem, {
-                status: problem.status,
-                headers: { "content-type": "application/problem+json" },
-              }),
-        );
-      }),
+  const [only, ...more] = roster.sessions;
+  if (!only) throw refuse("no-revit-session", 503, "No Revit session is connected.");
+  if (more.length)
+    throw refuse(
+      "session-ambiguous",
+      409,
+      `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
     );
-  });
-  const familiesDoor = requireHostMount("GET", "/families/readings", "Reading");
-  const familiesReadings = HttpRouter.add(familiesDoor.method, familiesDoor.path, (req) => {
-    return RevitBridge.use(() =>
-      Effect.tryPromise({
-        try: async () => {
-          if (req.method === "GET") {
-            const query = new URL(req.url, "http://host").searchParams;
-            const id = query.get("id");
-            const raw = query.get("work");
-            const format = query.get("format");
-            const record = query.get("record");
-            if (record)
-              return Response.uint8Array(await observations().familyRecord(record), {
-                contentType: "application/json",
-              });
-            if (id && raw) throw Error("Choose one Families reading lookup");
-            if (format) {
-              if (!id) throw Error("A Families reading ID is required for an artifact reference");
-              if (format === "parts")
-                return Response.jsonUnsafe(await observations().familiesParts(id));
-              if (format === "reference")
-                return Response.jsonUnsafe(await observations().familiesReference(id));
-              if (format === "artifact")
-                return Response.uint8Array(await observations().familiesArtifact(id), {
-                  contentType: "application/json",
-                });
-              if (format === "parameters-cache")
-                return Response.uint8Array(
-                  await observations().apsParameterCacheArtifact(id, query.get("sha256") ?? ""),
-                  { contentType: "application/json" },
-                );
-              throw Error(`Unknown Families reading format '${format}'`);
-            }
-            if (id) return Response.jsonUnsafe(await observations().families(id));
-            if (!raw) return Response.jsonUnsafe(await observations().familiesReadings());
-            const work = workKeySchema
-              .and(z.object({ route: z.literal("families") }))
-              .parse(JSON.parse(raw));
-            return Response.jsonUnsafe(await observations().displayedFamilies(work));
-          }
-          throw Error("Unsupported Families reading method");
-        },
-        catch: (error) => error,
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(Response.jsonUnsafe({ error: said(error) }, { status: 409 })),
-        ),
-      ),
-    );
-  });
-  // Every `http` route a product declares, mounted from its declaration: the body gets the declared
-  // input, the query and the bridge target headers, and a thrown error is a 400.
-  const declared = productHttp.map(({ route, run }) => {
-    const door = requirePeMount(route.method, route.path, "Reading");
-    return HttpRouter.add(door.method, door.path, (req) =>
-      Effect.gen(function* () {
-        const body = route.method === "GET" ? undefined : yield* req.json;
-        return Response.jsonUnsafe(
-          yield* Effect.tryPromise({
-            try: async () =>
-              run(
-                {
-                  input: route.input.shape.body.parse(body),
-                  query: new URL(req.url, "http://host").searchParams,
-                  session: req.headers[HOST_RPC_BRIDGE_SESSION_HEADER],
-                  documentKey: documentKeySchema.safeParse(
-                    readSessionScope(req.headers).documentKey,
-                  ).data,
-                },
-                offered(),
-              ),
-            catch: (error) => error,
-          }),
-        );
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 400 })),
-        ),
-      ),
-    );
-  });
-  const uploadDoor = hostDoor("blobs.put", "File");
-  const uploads = HttpRouter.add(uploadDoor.method, uploadDoor.path, (req) =>
-    Effect.gen(function* () {
-      const { caller } = yield* RequestIdentity;
-      if (caller.kind !== "human" && caller.kind !== "pea")
-        return Response.jsonUnsafe(
-          { error: "Upload requires a human or Pea caller" },
-          { status: 403 },
-        );
-      // A stopped or ended Pea turn stages nothing (ADR 0038).
-      try {
-        assertRunAdmission(originOf(caller), uploadDoor.path);
-      } catch (error) {
-        if (error instanceof Refused) return refusedResponse(error);
-        throw error;
-      }
-      if (req.headers["x-pe-history-point"])
-        return Response.jsonUnsafe({ error: "History is read-only" }, { status: 409 });
-      const body = yield* req.json;
-      const input = yield* Effect.try({
-        try: () => blobUploadSchema.parse(body),
-        catch: (error) => error,
-      });
-      return Response.jsonUnsafe(
-        yield* Effect.promise(() => putBlob(Buffer.from(input.base64, "base64"), input.fileName)),
-      );
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 400 })),
-      ),
-    ),
-  );
-  const admitDoor = hostDoor("actions.admit", "Command");
-  const actions = HttpRouter.add(admitDoor.method, admitDoor.path, (req) =>
-    Effect.gen(function* () {
-      if (req.headers["x-pe-history-point"])
-        return Response.jsonUnsafe(
-          { error: { code: "history.read-only", message: "needs live Revit" } },
-          { status: 409 },
-        );
-      const sentAt = req.headers[ADMISSION_RESEND_HEADER];
-      const body = yield* req.json;
-      // The submitting request is the command's causal parent; the journal owns the attempt.
-      const { caller, requestId } = yield* RequestIdentity;
-      const row = yield* Effect.tryPromise({
-        try: () => {
-          const input = actionAdmissionSchema.parse(body);
-          // A registered journal command can share its key with an Internal native leaf.
-          const refusal = Object.hasOwn(commands, input.key)
-            ? null
-            : commandLeafRefusal(input.key, undefined);
-          if (refusal)
-            throw new CommandRejected({
-              kind: "domain",
-              code: "capability.not-actionable",
-              message: refusal,
-            });
-          return owner().invoke(
-            input,
-            { caller, parent: requestId, resent: sentAt !== undefined, sentAt, basis: null },
-            () =>
-              admitCrossing(caller, input.target, "/actions", readsOnly(input.key, input.input)),
-          );
-        },
-        catch: (error) => error,
-      });
-      return Response.jsonUnsafe(row, {
-        status: row.state === "running" ? 202 : 200,
-      });
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.succeed(
-          error instanceof Refused
-            ? refusedResponse(error)
-            : Response.jsonUnsafe(
-                {
-                  error: error instanceof Error ? error.message : String(error),
-                  ...(error instanceof CommandRejected && "code" in error.refusal
-                    ? { code: error.refusal.code }
-                    : {}),
-                  message:
-                    typeof error === "object" && error && "message" in error
-                      ? String(error.message)
-                      : String(error),
-                  // A command rejected before admission ran nothing, so the caller may let go of
-                  // the bytes it retained for a retry.
-                  ...(error instanceof CommandRejected ? { notDispatched: true } : {}),
-                },
-                { status: 409 },
-              ),
-        ),
-      ),
-    ),
-  );
-  const readDoor = hostDoor("actions.read", "Reading");
-  const readActions = Effect.fn("Actions.read")(function* (
-    req: HttpServerRequest.HttpServerRequest,
-  ) {
-    const { caller } = yield* RequestIdentity;
-    return yield* Effect.tryPromise({
-      try: async () => {
-        const query = new URL(req.url, "http://host").searchParams;
-        // Exported inputs by original action ID; the receipt, not this, says how the action settled.
-        if (query.has("output")) {
-          const visible = await owner().readFor(caller, undefined, query.get("output")!);
-          if (!visible.length) throw Error("No retained command owns this output");
-          return Response.jsonUnsafe(await owner().outputs(query.get("output")!));
-        }
-        // Receipts are matched by document key, so they still answer after a reopen (ADR 0060).
-        const named = readSessionScope(req.headers).documentKey;
-        const target = named ? documentKeySchema.parse(named) : undefined;
-        const id = query.get("id") ?? undefined;
-        let rows = await owner().readFor(caller, target, id);
-        const wait = Number(query.get("wait") ?? 0);
-        if (id && rows.length && Number.isFinite(wait) && wait > 0) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            await Promise.race([
-              owner().wait(id),
-              new Promise<void>((resolve) => {
-                timer = setTimeout(resolve, Math.min(wait, 30_000));
-              }),
-            ]);
-          } finally {
-            if (timer) clearTimeout(timer);
-          }
-          rows = await owner().readFor(caller, target, id);
-        }
-        if (query.has("work")) {
-          rows = receiptsForWork(rows, workKeySchema.parse(JSON.parse(query.get("work")!)));
-        }
-        if (query.has("tool"))
-          rows = rows.filter((row) => commandTool(row.key)?.name === query.get("tool"));
-        return Response.jsonUnsafe(query.has("id") ? rows : actionStatusSchema.array().parse(rows));
-      },
-      catch: (error) => error,
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.succeed(
-          error instanceof Refused
-            ? refusedResponse(error)
-            : Response.jsonUnsafe({ error: String(error) }, { status: 400 }),
-        ),
-      ),
-    );
-  });
-  const actionReads = HttpRouter.add(readDoor.method, readDoor.path, readActions);
-  // action.read is GET /actions; Stop is the one write control (K1b deleted Recover and Resume).
-  const cancelDoor = hostDoor("action.cancel", "Act");
-  const cancelControl = HttpRouter.add(cancelDoor.method, cancelDoor.path, (req) => {
-    if (req.headers["x-pe-history-point"])
-      return Effect.succeed(
-        Response.jsonUnsafe(
-          { error: { code: "history.read-only", message: "needs live Revit" } },
-          { status: 409 },
-        ),
-      );
-    return RequestIdentity.use(({ caller }) =>
-      Effect.flatMap(req.json, (body) =>
-        Effect.tryPromise({
-          try: async () => {
-            if (!isRecord(body) || typeof body.id !== "string")
-              throw Error("An original action ID is required");
-            const controlled = (await owner().readFor(caller, undefined, body.id))[0];
-            if (!controlled) throw Error(`Action '${body.id}' has no admitted receipt`);
-            const { receipt, signalled } = await owner().cancel(body.id);
-            // 202: a cancel reached a running native request; 200: saved, nothing was signalled to Revit.
-            return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
-          },
-          catch: (error) => error,
-        }),
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(
-            error instanceof Refused
-              ? refusedResponse(error)
-              : Response.jsonUnsafe({ error: said(error) }, { status: 409 }),
-          ),
-        ),
-      ),
-    );
-  });
-  const captureTarget = (raw: unknown) =>
-    Effect.gen(function* () {
-      if (raw === undefined) return undefined;
-      const key = yield* Effect.try(() => documentKeySchema.parse(raw));
-      const { scope } = yield* RequestIdentity;
-      const selected = yield* (yield* SdkSession).resolve({ ...scope, documentKey: key });
-      if (!selected.document)
-        return yield* new BridgeError("Exact open document is unavailable", 409, {
-          notDispatched: true,
-        });
-      return { ...selected.document, session: scope.bridgeSessionId };
-    });
-  const familyDoor = requireHostMount("*", "/family/readings", "Reading");
-  const familyReadings = HttpRouter.add(familyDoor.method, familyDoor.path, (req) =>
-    RevitBridge.use((bridge) =>
-      Effect.flatMap(req.method === "POST" ? req.json : Effect.succeed<Schema.Json>(null), (body) =>
-        Effect.flatMap(captureTarget(isRecord(body) ? body.target : undefined), (target) =>
-          Effect.tryPromise({
-            try: async () => {
-              if (req.method === "POST") {
-                if (!isRecord(body) || typeof body.key !== "string")
-                  throw Error("A Family read key is required");
-                return Response.jsonUnsafe(
-                  await readFamily(
-                    { ...body, key: body.key, scope: body.scope, target },
-                    observations(),
-                    bridge,
-                    actionDeps,
-                  ),
-                );
-              }
-              const query = new URL(req.url, "http://host").searchParams;
-              if (query.has("id"))
-                return Response.jsonUnsafe(await observations().family(query.get("id")!));
-              const scope = workKeySchema.parse(JSON.parse(query.get("scope") ?? "{}"));
-              return Response.jsonUnsafe(await observations().familyReadings(scope));
-            },
-            catch: (error) => error,
-          }),
-        ),
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(Response.jsonUnsafe({ error: said(error) }, { status: 409 })),
-        ),
-      ),
-    ),
-  );
-  const scheduleDoor = requireHostMount("POST", "/schedules/readings", "Reading");
-  const scheduleReadings = HttpRouter.add(scheduleDoor.method, scheduleDoor.path, (req) =>
-    RevitBridge.use((bridge) =>
-      Effect.flatMap(req.json, (body) =>
-        Effect.flatMap(captureTarget(isRecord(body) ? body.target : undefined), (target) =>
-          Effect.tryPromise({
-            try: async () => {
-              if (!isRecord(body) || typeof body.key !== "string")
-                throw Error("Schedule read key required");
-              return Response.jsonUnsafe(
-                await readSchedule(
-                  { key: body.key, input: body.input, target },
-                  observations(),
-                  bridge,
-                ),
-              );
-            },
-            catch: (error) => error,
-          }),
-        ),
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(Response.jsonUnsafe({ error: said(error) }, { status: 409 })),
-        ),
-      ),
-    ),
-  );
-  return Layer.mergeAll(
-    Layer.effectDiscard(
-      RevitBridge.use((bridge) =>
-        Effect.gen(function* () {
-          // The host provides one store for the whole app; a composition with none owns its own,
-          // closed with this layer's scope.
-          captures ??=
-            Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore)) ??
-            Context.get(yield* Layer.build(hostCaptureStoreLayer()), CaptureStore);
-          const files = yield* HomeFiles;
-          actionDeps = {
-            ...actionDeps,
-            downloadVersion: actionDeps.downloadVersion ?? cloudVersionDownloader(aps),
-            marks: yield* HostDocumentMarks,
-            pictures: yield* PictureCaptureStore,
-            files,
-          };
-          offer = hostOffer(captures, files);
-          // A changed or closed document retires its captures in the kernel, for every product.
-          yield* Effect.acquireRelease(
-            Effect.sync(() => observations().kept.follow(bridge)),
-            (release) => Effect.sync(release),
-          );
-          const freshness = yield* ReadFreshness;
-          yield* Effect.acquireRelease(
-            // Queue/native-read telemetry must not invalidate an in-flight read's identity.
-            Effect.sync(() =>
-              operations.subscribe({ kinds: ["action"] }, () => freshness.advance()),
-            ),
-            (release) => Effect.sync(release),
-          );
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              bridge.subscribe((event) => {
-                // Queue/progress notifications and unchanged state snapshots are not writes.
-                if (
-                  event.kind === "connected" ||
-                  event.kind === "disconnected" ||
-                  (event.kind === "state-sync" && event.docChanged) ||
-                  (event.kind === "event" && event.eventName === "document-changed")
-                )
-                  freshness.advance();
-              }),
-            ),
-            (release) => Effect.sync(release),
-          );
-          const nativeReads = Option.getOrUndefined(yield* Effect.serviceOption(NativeReads));
-          const source = yield* HostInputContext;
-          if (source.lane.kind === "live" && !nativeReads)
-            return yield* Effect.die(
-              Error("Live command reads require native terminal observation"),
-            );
-          bindCommandRuntime(
-            operations,
-            bridge,
-            offer,
-            {
-              ...actionDeps,
-              families: composition?.families,
-              nativeRead: yield* HostNativeRead,
-              nativeReads: nativeReads ?? { kind: "recorded" },
-            },
-            composition?.local ??
-              ((key, input, scope, context) =>
-                executeGatewayLocal(
-                  key,
-                  input,
-                  bridge,
-                  offered(),
-                  actionDeps.pictures!,
-                  aps,
-                  actionDeps.launchShell,
-                  scope,
-                  context,
-                  composition?.pointers,
-                )),
-            composition?.origin,
-          );
-        }),
-      ),
-    ),
-    post.pipe(Layer.provide(httpProblems)),
-    nativeReadResolveRoute.pipe(Layer.provide(httpProblems)),
-    familiesReadings,
-    ...declared,
-    uploads,
-    actions,
-    actionReads,
-    familyReadings,
-    scheduleReadings,
-    cancelControl,
-  ).pipe(
-    HttpRouter.provideRequest(Layer.effect(PictureCaptureStore, PictureCaptureStore)),
-    HttpRouter.provideRequest(
-      Layer.effectContext(
-        Effect.gen(function* () {
-          return Context.make(HostNativeRead, yield* HostNativeRead).pipe(
-            Context.add(SdkSession, yield* SdkSession),
-          );
-        }),
-      ),
-    ),
-  );
+  return { kind: "session", session: only.sessionId };
 }
 
-/** Reads are observations joined to the exact dispatch UUID; inputs and errors stay local. */
-function recordHostOp(
-  op: {
-    key: string;
-    tsOnly: boolean;
-    startedAt: number;
-    origin: string;
-    originClass: "human" | "pea" | "page" | "external" | "system";
-    requestId: string;
-  },
-  outcome: { ok: true } | { ok: false; problem: { kind: string; message: string; status: number } },
-): void {
-  const refused = !outcome.ok && outcome.problem.status >= 400 && outcome.problem.status < 500;
-  const join = { requestId: op.requestId };
-  recordHostFact(
-    {
-      kind: "usage",
-      event: "host_op",
-      counters: {
-        op: op.key,
-        originClass: op.originClass,
-        tsOnly: op.tsOnly,
-        outcome: outcome.ok ? "succeeded" : refused ? "refused" : "failed",
-        ...(outcome.ok || refused ? {} : { faultCode: "host.failed" as const }),
-        durationMs: Date.now() - op.startedAt,
-      },
-    },
-    join,
-  );
-  if (!outcome.ok && !refused)
-    recordHostFact(
-      {
-        kind: "usage",
-        event: "host_fault",
-        counters: { routeCode: "call", faultCode: "host.failed", status: outcome.problem.status },
-      },
-      join,
-    );
-}
-
-const RESOLVED_SESSION_HEADER = "x-pe-resolved-session";
-
-/** What the call ran on: the session, the document key, and the exact lifetime the reply confirmed. */
-function resolvedTargetHeaders({
-  session,
-  documentKey,
-  ranOn,
-}: Pick<NativeResult["target"], "session" | "documentKey" | "ranOn">): Record<string, string> {
-  const headers: Record<string, string> = {};
-  headers[RESOLVED_SESSION_HEADER] = session;
-  const key = ranOn?.key ?? documentKey;
-  if (key) headers["x-pe-resolved-document-key"] = encodeURIComponent(key);
-  if (ranOn) headers["x-pe-resolved-fence"] = encodeURIComponent(JSON.stringify(ranOn.fence));
-  return headers;
-}
-
-class InvalidHostRequest {
-  readonly _tag = "InvalidHostRequest";
-  constructor(
-    readonly key: string,
-    readonly message: string,
-  ) {}
-}
-
-function invalidBody(message: string) {
-  return new InvalidHostRequest("host.call", message);
-}
-
-function unknownBodyKeyMessage(key: string): string {
-  const base = `unknown top-level body key '${key}'; the /call envelope is exactly { key, request? }`;
-  return key === "bridgeSessionId"
-    ? `${base}. Session targeting is not a body field — pass it in the '${HOST_RPC_BRIDGE_SESSION_HEADER}' header.`
-    : `${base}.`;
-}
-
-const dispatchTsOnlyOperation = Effect.fnUntraced(function* (
-  // Every local key, a product's included: the generated table declares them, not host-contracts.
-  key: LocalOperationKey,
-  request: unknown,
-  scope: HostSessionScope | undefined,
-  bridge: RevitBridge["Service"],
-  offer: Offer,
-  via: {
-    caller: Caller;
-    aps: ReturnType<typeof makeAutodeskSignIn>;
-    pointers?: ThreadPointers;
-    action?: GatewayLocalContext;
-  },
-) {
-  // pod.export, pod.import and pod.promote have no local entry: the gateway runs their prepared
-  // archive inline (gateway-actions.ts host-leaf), and /call refuses them as mutations.
-  if (Object.hasOwn(productLocal, key)) return yield* productLocalCall(key, request, offer);
-  if (!hasLocalEntry(key))
-    return yield* Effect.fail(
-      new BridgeError(`${key} runs only through /actions`, 409, { notDispatched: true }),
-    );
-  return yield* localEntries[key]({ request, scope, bridge, captures: offer.captures, ...via });
-});
-const hasLocalEntry = (key: string): key is keyof typeof localEntries =>
-  Object.hasOwn(localEntries, key);
-
-type LocalCall = {
-  request: unknown;
-  scope: HostSessionScope | undefined;
-  bridge: RevitBridge["Service"];
-  captures: CacheReadings;
-  caller: Caller;
-  aps: ReturnType<typeof makeAutodeskSignIn>;
-  pointers?: ThreadPointers;
-  action?: GatewayLocalContext;
-};
-const pointerOwner = (pointers: ThreadPointers | undefined) => {
-  if (!pointers) throw Error("Pointers need this host's thread store.");
-  return pointers;
-};
-const localEntries = {
-  "pointers.point": Effect.fnUntraced(function* ({ request, caller, pointers }: LocalCall) {
-    const input = yield* decodeRequest("pointers.point", request);
-    return pointerOwner(pointers).point(pointerThread(caller, undefined), input);
-  }),
-  "pointers.list": Effect.fnUntraced(function* ({ request, caller, pointers }: LocalCall) {
-    const input = yield* decodeRequest("pointers.list", request);
-    return pointerOwner(pointers).read(pointerThread(caller, input.thread));
-  }),
-  "pointers.dismiss": Effect.fnUntraced(function* ({ request, caller, pointers }: LocalCall) {
-    const input = yield* decodeRequest("pointers.dismiss", request);
-    return pointerOwner(pointers).dismiss(pointerThread(caller, input.thread), input.id);
-  }),
-  "host.status": Effect.fnUntraced(function* ({ bridge }: LocalCall) {
-    return yield* Effect.flatMap(
-      Effect.map(bridge.list, (sessions) => ({ connected: sessions.some((s) => s.connected) })),
-      (snapshot) => getHostStatus(snapshot),
-    );
-  }),
-  "host.topology": Effect.fnUntraced(function* ({ bridge }: LocalCall) {
-    // The operator's map: host identity + all sessions in one snapshot (ADR 0003).
-    const host = yield* Effect.flatMap(
-      Effect.map(bridge.list, (sessions) => ({ connected: sessions.some((s) => s.connected) })),
-      (snapshot) => getHostStatus(snapshot),
-    );
-    // TODO: migrate live-only topology inventory to HostSessionInventory; historical mount omits localEntries.
-    const sessions = yield* listBridgeSessions(bridge.list);
+/** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
+function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
+  if (target.kind === "document")
     return {
-      observedAtUtc: new Date().toISOString(),
-      host,
-      sessions: sessions.sessions,
+      ...(target.session ? { "x-pe-resolved-session": target.session } : {}),
+      "x-pe-resolved-document-key": encodeURIComponent(target.key),
+      ...("fence" in target && target.fence
+        ? { "x-pe-resolved-fence": encodeURIComponent(JSON.stringify(target.fence)) }
+        : {}),
     };
-  }),
-  "bridge.sessions.summary": Effect.fnUntraced(function* ({ scope, bridge }: LocalCall) {
-    return yield* Effect.flatMap(sdkSession(bridge, scope), getBridgeSessionSummary);
-  }),
-  "bridge.sessions.list": Effect.fnUntraced(function* ({ bridge }: LocalCall) {
-    // TODO: migrate this live-only caller to HostSessionInventory; historical /call never dispatches localEntries.
-    return yield* listBridgeSessions(bridge.list);
-  }),
-  "logs.tail": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* tailLogs(yield* decodeRequest("logs.tail", request));
-  }),
-  "host.shell.open": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* openShellPath(yield* decodeRequest("host.shell.open", request));
-  }),
-  "pod.list": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    const input = yield* decodeRequest("pod.list", request);
-    const homes = yield* targetHomes(bridge, scope);
-    return input.projection === "identity"
-      ? yield* resolvePodIdentity(input.folder, homes)
-      : yield* listPods(homes);
-  }),
-  "pod.capture": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    const { pod } = yield* decodeRequest("pod.capture", request);
-    return yield* Effect.tryPromise({
-      try: () => capturePackage(pod),
-      catch: (error) => packageError("pod.capture", error),
-    }).pipe(
-      Effect.map(
-        ({ id, folder, directory, entrypoints, contributions, memberBundle, sourceBundle }) => ({
-          id,
-          folder,
-          directory,
-          entrypoints,
-          contributions,
-          memberBundle,
-          sourceBundle,
-        }),
-      ),
-    );
-  }),
-  "pod.runs": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* listRuns(yield* decodeRequest("pod.runs", request));
-  }),
-  "settings.tiers.read": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    const { owner } = yield* decodeRequest("settings.tiers.read", request);
-    return { tiers: readSettingTiers(owner, (yield* targetHomes(bridge, scope)).pointer) };
-  }),
-  "toolbar.ribbon.read": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    const key = "toolbar.ribbon.read";
-    return yield* readRibbon(yield* decodeRequest(key, request), scope, bridge);
-  }),
-  "settings.tiers.write": Effect.fnUntraced(function* ({
-    request,
-    scope,
-    bridge,
-    action,
-    caller,
-  }: LocalCall) {
-    const key = "settings.tiers.write";
-    const input = yield* decodeRequest(key, request);
-    if (input.tier === "project" && (!scope?.documentKey || !scope.documentFence))
-      return yield* Effect.fail(
-        new StepFailure("Project settings require an exact document act", 409, "refused"),
-      );
-    const { pointer } = yield* targetHomes(bridge, scope);
-    if (input.tier === "project" && pointer === undefined)
-      return yield* Effect.fail(
-        new StepFailure("The project document's admitted opening is unavailable", 409, "refused"),
-      );
-    if (input.owner === "toolbar") {
-      const changes = "changes" in input ? input.changes : [input];
-      for (const { value } of changes)
-        if (value !== null)
-          yield* Effect.tryPromise({
-            try: () => resolveRibbonPage(input.tier, value, pointer),
-            catch: (error) =>
-              new StepFailure(
-                error instanceof Error ? error.message : String(error),
-                422,
-                "refused",
-              ),
-          });
-    }
-    const wrote = yield* Effect.tryPromise({
-      try: () =>
-        writeSettingTier(input, {
-          pointer,
-          caller,
-          expectedPath: action?.settingPath,
-        }),
-      catch: (error) =>
-        new LocalOpError(key, error instanceof Error ? error.message : String(error), 500),
-    });
-    if (!wrote.ok)
-      return yield* Effect.fail(new StepFailure(wrote.message, wrote.status, "refused"));
-    const { ok: _ok, ...written } = wrote;
-    return written;
-  }),
-  "pod.member.read": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    return yield* readMember(
-      yield* decodeRequest("pod.member.read", request),
-      yield* targetHomes(bridge, scope),
-    );
-  }),
-  "pod.member.write": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    return yield* writeMember(
-      yield* decodeRequest("pod.member.write", request),
-      yield* targetHomes(bridge, scope),
-    );
-  }),
-  "pod.member.save": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    return yield* saveMember(
-      yield* decodeRequest("pod.member.save", request),
-      yield* targetHomes(bridge, scope),
-    );
-  }),
-  "pod.member.compose": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
-    return yield* composeMember(yield* decodeRequest("pod.member.compose", request), {
-      ...(yield* scopePodContext(bridge, scope)),
-      ...(yield* targetHomes(bridge, scope)),
-    });
-  }),
-  "aps.auth.status": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
-    const input = yield* decodeRequest("aps.auth.status", request);
-    return yield* autodeskCall(() => aps.status(input));
-  }),
-  "aps.auth.login": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
-    const input = yield* decodeRequest("aps.auth.login", request);
-    return yield* autodeskCall(() => aps.login(input));
-  }),
-  "aps.auth.logout": Effect.fnUntraced(function* ({ aps }: LocalCall) {
-    return yield* autodeskCall(aps.logout);
-  }),
-  "aps.auth.token": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
-    const input = yield* decodeRequest("aps.auth.token", request);
-    return yield* autodeskCall(() => aps.token(input));
-  }),
-};
+  if (target.kind === "session") return { "x-pe-resolved-session": target.session };
+  return {};
+}
 
-/** A package refusal keeps its own words; identity misses are 404, twins 409, bad members 422. */
-const packageError = (key: string, error: unknown) => {
-  if (error instanceof PackageDiscoveryExceeded) return error;
-  const note = error instanceof Error ? error.message : String(error);
-  return new LocalOpError(
-    key,
-    note,
-    note.startsWith("No installed pod") ? 404 : note.includes("is claimed by") ? 409 : 422,
-  );
-};
+/* ── Host-local operations ───────────────────────────────────────────────────────────────── */
 
-import { targetHomes } from "@pe/host-internal/target-homes";
-import { scopePodContext } from "./pod-command-helpers.ts";
+class InvalidHostRequest extends Schema.TaggedError<InvalidHostRequest>()("InvalidHostRequest", {
+  key: Schema.String,
+  message: Schema.String,
+  status: Schema.Number,
+}) {}
+const invalid = (key: string, message: string) =>
+  new InvalidHostRequest({ key, message, status: 400 });
 
 const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>(
   key: K,
   request: unknown,
 ) {
   const schemas = tsOnlyOperationSchemas[key] as { request?: Schema.Codec<unknown> };
-  if (!schemas.request) return {} as never;
+  if (!schemas.request) return {} as TsOnlyRequest<K>;
   return (yield* Schema.decodeUnknownEffect(schemas.request, { onExcessProperty: "error" })(
     request ?? {},
-  ).pipe(
-    Effect.mapError((error) => new InvalidHostRequest(key, error.message)),
-  )) as TsOnlyRequest<K>;
-});
-/** A product's local operation: the kernel decodes the request it declared, then calls its body. */
-const productLocalCall = Effect.fnUntraced(function* (key: string, request: unknown, offer: Offer) {
-  const declared = productLocal[key];
-  if (!declared)
-    return yield* new BridgeError(`${key} has no host body`, 409, { notDispatched: true });
-  const input = declared.request
-    ? yield* Schema.decodeUnknownEffect(declared.request as Schema.Codec<unknown>, {
-        onExcessProperty: "error",
-      })(request ?? {}).pipe(Effect.mapError((error) => new InvalidHostRequest(key, error.message)))
-    : {};
-  return yield* declared.run(input, offer);
+  ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
 
-function toProblem(error: unknown): {
-  kind: HostErrorKind;
-  message: string;
-  status: number;
-  code?: string;
-  nativeOutcome?: string;
-  issues?: BridgeError["evidence"]["issues"];
-  notDispatched?: true;
-  result?: unknown;
-  resolvedTarget?: BridgeError["evidence"]["resolvedTarget"];
-} {
-  if (error instanceof PackageDiscoveryExceeded)
-    return {
-      kind: "HostFailure",
-      code: error.code,
-      message: error.message,
-      status: 503,
-      notDispatched: true,
-    };
-  if (
-    error &&
-    typeof error === "object" &&
-    !(error instanceof BridgeError || error instanceof NoRevitSession) &&
-    "problem" in error &&
-    "status" in error &&
-    "message" in error
-  )
-    return {
-      kind: "InvalidRequest",
-      message: String(error.message),
-      status: Number(error.status),
-    };
-  if (error instanceof CommandRejected)
-    return { kind: "InvalidRequest", message: error.message, status: error.status };
-  if (error instanceof NoRevitSession)
-    return { kind: "Disconnected", message: error.message, status: 503 };
-  if (error instanceof StepFailure)
-    return {
-      kind: "HostFailure",
-      message: error.message,
-      status: error.status,
-      ...(error.outcome === "refused" ? { notDispatched: true } : {}),
-      result: error.result,
-      nativeOutcome: error.details?.nativeOutcome,
-      issues: error.details?.issues,
-    };
-  if (error instanceof PictureStoreFull)
-    return { kind: "HostFailure", message: error.message, status: 409 };
-  if (error instanceof Refused)
-    return { kind: "InvalidRequest", message: error.message, status: 403, notDispatched: true };
-  // BridgeError is a Schema.TaggedError (an Error) since ADR 0029 phase 3b; its _tag branch below owns it.
-  if (error instanceof Error && !(error instanceof BridgeError))
-    return { kind: "HostFailure", message: error.message, status: 500 };
-  if (
-    !(
-      error instanceof BridgeError ||
-      error instanceof InvalidHostRequest ||
-      error instanceof LocalOpError
-    )
-  )
-    return { kind: "HostFailure", message: String(error), status: 500 };
-  switch (error._tag) {
-    case "InvalidHostRequest":
-      return { kind: "InvalidRequest", message: error.message, status: 400 };
-    case "BridgeError":
-      return {
-        kind:
-          error.statusCode === 423 &&
-          (error.evidence.notDispatched || error.nativeCode === BridgeWireCodes.QueueUnresponsive)
-            ? "BridgeBusy"
-            : error.statusCode === 503
-              ? "Disconnected"
-              : error.statusCode === 400
-                ? "InvalidRequest"
-                : "HostFailure",
-        message: error.message,
-        status: error.statusCode,
-        nativeOutcome: error.nativeCode,
-        issues: error.evidence.issues,
-        notDispatched: error.evidence.dispatched ? undefined : error.evidence.notDispatched,
-        result: error.evidence.result,
-        resolvedTarget: error.evidence.resolvedTarget,
-      };
-    case "LocalOpError":
-      return { kind: "HostFailure", message: error.message, status: localOpHttpStatus(error) };
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function executeGatewayLocal(
-  key: string,
-  input: unknown,
-  bridge: RevitBridge["Service"],
-  offer: Offer,
-  pictures: PictureCaptureStore["Service"],
-  aps: ReturnType<typeof makeAutodeskSignIn>,
-  launch?: (path: string) => Promise<void>,
-  scope?: HostSessionScope,
-  action?: GatewayLocalContext,
-  pointers?: ThreadPointers,
-): Effect.Effect<unknown, unknown, AttemptHost> {
-  if (!isTsOnlyOperationKey(key))
-    return Effect.fail(new BridgeError("Unknown host operation", 409, { notDispatched: true }));
-  // The journal Layer holds the node and HTTP services; the picture store is this route's value.
-  if (!operationDeclaration(key)?.shell)
-    return dispatchTsOnlyOperation(key, input, scope, bridge, offer, {
-      caller: action?.caller ?? { kind: "anonymous" },
-      aps,
-      action,
-      pointers,
-    }).pipe(Effect.provideService(PictureCaptureStore, pictures));
-  return Effect.flatMap(decodeRequest("host.shell.open", input), (input) =>
-    openShellPath(input, launch),
-  );
-}
-
-const nativeReadDoor = requireHostMount(
-  nativeReadResolveEndpoint.method,
-  nativeReadResolveEndpoint.path,
-  "Reading",
-);
-export const nativeReadResolveRoute = HttpRouter.add(
-  nativeReadDoor.method,
-  nativeReadDoor.path,
-  (req) =>
-    Effect.gen(function* () {
-      const identity = yield* RequestIdentity;
-      const input = yield* req.json.pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(nativeReadResolveEndpoint.body)),
-        Effect.mapError(
-          () =>
-            new InvalidRead({
-              message: "Invalid native read resolution request",
-              status: 400,
-              problem: "read.input",
-            }),
-        ),
-      );
-      const descriptor = yield* (yield* HostNativeRead).resolve({
-        key: input.operationKey,
-        input: input.input,
-        scope: identity.scope,
-      });
-      return Response.jsonUnsafe(descriptor);
-    }).pipe(
-      Effect.catch((error) => {
-        if (isDoorFailure(error)) return Effect.fail(error);
-        const problem = toProblem(error);
-        return Effect.succeed(
-          Response.jsonUnsafe(
-            {
-              kind: "refused",
-              failure: { code: "ReadResolutionRefused", message: problem.message },
-            },
-            { status: problem.status },
-          ),
-        );
-      }),
-    ),
-);
-
-/** One native read operation path; callers keep their existing RequestIdentity. */
-const readNativeCall = (key: string, input: unknown, scope: HostSessionScope) =>
-  HostNativeRead.use((reads) => reads.read({ key, input, scope }));
-
-/** The retained acquisition path shared by live /call and explicit historical read sets. */
-export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
-  owner: RetainedReadings,
-  rawInput: NativeReadInput,
-  options: { version?: string; refresh?: string },
-  source: {
-    document: HostSessionInventory["Service"]["document"];
-    basis: ReturnType<typeof createRetainedBasis> | undefined;
-    onRead?: (target: DocumentActTarget) => Effect.Effect<void>;
-  },
-) {
-  const native = yield* HostNativeRead;
-  const { caller } = yield* RequestIdentity;
-  // An absent override records for the caller. An explicitly supplied null suppresses recording.
-  const recorder = Context.getOrUndefined(yield* Effect.context(), NativeReadRecorder);
-  const input: NativeReadInput = { ...rawInput, scope: JSON.parse(JSON.stringify(rawInput.scope)) };
-  // Replay admits the caller before reading a failed basis; it has no native acquisition to resolve.
-  const replaying = source.basis?.replaying;
-  if (replaying) yield* admitNativeCaller(input.key);
-  const resolved = !replaying ? yield* native.resolve(input) : undefined;
-  const subject = yield* Effect.try({
-    try: () => retainedCallSubject(input),
-    catch: (error) =>
-      isDoorFailure(error)
-        ? error
-        : new InvalidRead({ message: said(error), status: 400, problem: "read.input" }),
-  });
-  const basis = source.basis ? yield* source.basis.prepare(input, subject) : undefined;
-  const admitted = resolved ?? (yield* native.resolve(input));
-  const target = {
-    processIncarnation: admitted.processIncarnation,
-    openDocumentLifetime: admitted.openDocumentLifetime,
-  };
-  const namedSession = input.scope.documentKey ? input.scope.bridgeSessionId : undefined;
-  const shared = yield* owner
-    .read(
-      subject,
-      Effect.gen(function* () {
-        let ranOn: DocumentActTarget | null = null;
-        const answer = yield* native
-          .read({
-            ...input,
-            admittedFence:
-              "fence" in target.openDocumentLifetime
-                ? target.openDocumentLifetime.fence
-                : undefined,
-          })
-          .pipe(
-            Effect.provideService(NativeReadRecorder, (act) => {
-              ranOn = act;
-            }),
-          );
-        if (canonicalRouteInput(answer.actualTarget) !== canonicalRouteInput(target))
-          return yield* new InvalidRead({
-            message: "Retained response changed its admitted target",
-            status: 409,
-            problem: "read.target",
-          });
-        const actual = answer.actualTarget.openDocumentLifetime;
-        // A cold historical owner reconstructs the original retained body, including its admitted
-        // target metadata. A live hit did not consume another inventory row to record for this child.
-        const capturedTarget = basis?.recorded?.target;
-        const document =
-          !capturedTarget && "key" in actual
-            ? yield* source.document(actual.key, namedSession)
-            : undefined;
-        if (
-          document &&
-          (!document.fence || !("fence" in actual) || !sameOpenFence(document.fence, actual.fence))
-        )
-          return yield* new InvalidRead({
-            message: "The retained document opening changed after dispatch",
-            status: 409,
-            problem: "read.target",
-          });
-        const nativeTakingId = basis ? yield* basis.link(answer) : undefined;
-        return {
-          value: answer.value,
-          nativeRequestId: answer.nativeRequestId,
-          nativeTakingId,
-          ranOn,
-          target: capturedTarget ?? {
-            // A keyed read names no session; the roster row that holds the key does.
-            session: document?.session ?? input.scope.bridgeSessionId!,
-            document: document?.address ?? null,
-            documentKey: document?.key ?? null,
-            ranOn: "key" in actual ? actual : null,
-          },
-        };
-      }),
-      {
-        ...options,
-        namedSession,
-        ...(basis
-          ? {
-              source: {
-                revision: basis.recorded?.version,
-                beforeReady: (body) => basis.consume(body, target),
-              },
-            }
-          : {}),
-      },
-    )
-    .pipe(
-      Effect.catch((error) =>
-        basis && options.version && isRetainedReadFailure(error)
-          ? basis.refuse(error)
-          : Effect.fail(error),
-      ),
-    );
-  if (
-    ("fence" in target.openDocumentLifetime &&
-      (!shared.target.ranOn ||
-        !sameOpenFence(shared.target.ranOn.fence, target.openDocumentLifetime.fence))) ||
-    (namedSession !== undefined && shared.target.session !== namedSession)
-  )
-    return yield* new InvalidRead({
-      message: "Retained response belongs to another document opening",
-      status: 409,
-      problem: "read.target",
-    });
-  if (basis && shared.reused) yield* basis.consume(shared, target);
-  yield* Effect.try({
-    try: () => owner.assertCurrent(subject, shared.version, namedSession),
-    catch: retainedReadFailure,
-  });
-  if (!replaying && shared.ranOn) {
-    if (recorder === undefined) recordRead(caller, shared.ranOn);
-    else recorder?.(shared.ranOn);
-    if (source.onRead) yield* source.onRead(shared.ranOn);
-  }
-  return Response.text(shared.json, {
-    headers: {
-      "content-type": "application/json",
-      ...resolvedTargetHeaders(shared.target),
-      "x-pe-native-request-id": shared.nativeRequestId,
-      [NATIVE_BODY_VERSION_HEADER]: shared.version,
-      [RETAINED_REUSED_HEADER]: String(shared.reused),
-    },
-  });
-});
-
-// Translate the bridge status code to the HTTP problem status.
-const retainedReadFailure = (error: unknown) =>
-  isDoorFailure(error)
-    ? error
-    : new InvalidRead({
-        message: said(error),
-        status: error instanceof BridgeError ? error.statusCode : 409,
-        problem: "read.retained",
-      });
-
-const operationCallRoute = <E, R>(
-  handle: (
-    request: HttpServerRequest.HttpServerRequest,
-  ) => Effect.Effect<Response.HttpServerResponse, E, R>,
-) => {
-  const door = hostDoor("operation.call", "Command");
-  return HttpRouter.add(door.method, door.path, (req) =>
-    req.headers["x-pe-history-point"]
-      ? Effect.succeed(
-          Response.jsonUnsafe(
-            { error: { code: "history.read-only", message: "needs live Revit" } },
-            { status: 409 },
-          ),
-        )
-      : handle(req),
-  );
+type LocalCall = {
+  readonly request: unknown;
+  readonly target: ExecutionTarget | undefined;
+  readonly identity: RequestIdentityValue;
+  readonly aps: ReturnType<typeof makeAutodeskSignIn>;
+  readonly pointers: ThreadPointers | undefined;
 };
 
-/** Native replay uses the same route without the live host's command and target services. */
-export const replayOperationCall = (
-  retained: (
-    input: NativeReadInput,
-    options: { version?: string; refresh?: string },
-  ) => ReturnType<typeof retainedNativeRead>,
-  normal: (input: NativeReadInput) => ReturnType<typeof retainedNativeRead>,
-) =>
-  operationCallRoute((req) =>
-    Effect.gen(function* () {
-      const identity = yield* RequestIdentity;
-      const body = yield* nativeCallBody(req);
-      const input = { key: body.key, input: body.request ?? {}, scope: identity.scope };
-      return operationDeclaration(body.key)?.reading
-        ? yield* retained(input, readingBasisHeaders(req.headers))
-        : yield* normal(input);
-    }).pipe(
-      Effect.catch((error) => {
-        if (isDoorFailure(error)) return Effect.fail(error);
-        const problem = toProblem(error);
-        return Effect.succeed(
-          Response.jsonUnsafe(problem, {
-            status: problem.status,
-            headers: { "content-type": "application/problem+json" },
-          }),
+/**
+ * The homes a host-local call reads. Only the user and firm tiers are answerable here: a call that
+ * names a document needs that document's project home, which no longer comes from a bridge
+ * snapshot and is not yet read through `HomeRead` on this door, so it refuses rather than read the
+ * wrong tiers.
+ */
+const homesOf = ({ target }: LocalCall) =>
+  target?.kind === "document"
+    ? Effect.fail(
+        refuse(
+          "home.project-unavailable",
+          409,
+          "A document's project home is not readable through /call yet; call without a document for the user and firm tiers.",
+        ),
+      )
+    : Effect.succeed({} as { readonly pointer?: string | null });
+
+const pointerOwner = (pointers: ThreadPointers | undefined) =>
+  pointers
+    ? Effect.succeed(pointers)
+    : Effect.fail(refuse("pointers.unavailable", 409, "Pointers need this host's thread store."));
+
+/** A host-local write: the caller's Writer first (read-only identities refuse here). */
+const writes = <A, E, R>({ identity }: LocalCall, run: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(writerOf(identity), () => run);
+
+const rosterStatus = Effect.gen(function* () {
+  const roster = yield* (yield* RevitFleet).roster;
+  return yield* getHostStatus({
+    connected: roster.sessions.length > 0,
+    runtimeMatch: roster.complete ? "verified" : "unknown",
+  });
+});
+
+const sessionRows = Effect.gen(function* () {
+  const roster = yield* (yield* RevitFleet).roster;
+  return {
+    complete: roster.complete,
+    sessions: roster.sessions.map((session) => ({
+      ...session,
+      documents: roster.documents
+        .filter((document) => document.sessionId === session.sessionId)
+        .map(({ act, title, isActive, changeRevision }) => ({
+          key: act.key,
+          fence: act.fence,
+          title,
+          isActive,
+          changeRevision,
+        })),
+    })),
+  };
+});
+
+const localEntries = {
+  "pointers.point": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pointers.point", call.request);
+        return (yield* pointerOwner(call.pointers)).point(
+          pointerThread(call.identity.caller, undefined),
+          input,
         );
       }),
     ),
-  );
+  "pointers.list": (call: LocalCall) =>
+    Effect.gen(function* () {
+      const input = yield* decodeRequest("pointers.list", call.request);
+      return (yield* pointerOwner(call.pointers)).read(
+        pointerThread(call.identity.caller, input.thread),
+      );
+    }),
+  "pointers.dismiss": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pointers.dismiss", call.request);
+        return (yield* pointerOwner(call.pointers)).dismiss(
+          pointerThread(call.identity.caller, input.thread),
+          input.id,
+        );
+      }),
+    ),
+  "host.status": () => rosterStatus,
+  "host.topology": () =>
+    Effect.gen(function* () {
+      // The operator's map: host identity + all sessions in one snapshot (ADR 0003).
+      return {
+        observedAtUtc: new Date().toISOString(),
+        host: yield* rosterStatus,
+        sessions: (yield* sessionRows).sessions,
+      };
+    }),
+  "bridge.sessions.list": () => sessionRows,
+  "logs.tail": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
+  "host.shell.open": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.flatMap(decodeRequest("host.shell.open", call.request), (input) =>
+        openShellPath(input),
+      ),
+    ),
+  "pod.list": (call: LocalCall) =>
+    Effect.gen(function* () {
+      const input = yield* decodeRequest("pod.list", call.request);
+      const homes = yield* homesOf(call);
+      return input.projection === "identity"
+        ? yield* resolvePodIdentity(input.folder, homes)
+        : yield* listPods(homes);
+    }),
+  "pod.capture": (call: LocalCall) =>
+    Effect.gen(function* () {
+      const { pod } = yield* decodeRequest("pod.capture", call.request);
+      const { id, folder, directory, entrypoints, contributions, memberBundle, sourceBundle } =
+        yield* Effect.tryPromise({
+          try: () => capturePackage(pod),
+          catch: (error) => error,
+        });
+      return { id, folder, directory, entrypoints, contributions, memberBundle, sourceBundle };
+    }),
+  "pod.runs": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("pod.runs", call.request), listRuns),
+  "settings.tiers.read": (call: LocalCall) =>
+    Effect.gen(function* () {
+      const { owner } = yield* decodeRequest("settings.tiers.read", call.request);
+      return { tiers: readSettingTiers(owner, (yield* homesOf(call)).pointer) };
+    }),
+  "settings.tiers.write": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("settings.tiers.write", call.request);
+        if (input.tier === "project")
+          return yield* refuse(
+            "home.project-unavailable",
+            409,
+            "Project settings are written through the project's home, not /call.",
+          );
+        const wrote = yield* Effect.tryPromise({
+          try: () => writeSettingTier(input, { pointer: undefined, caller: call.identity.caller }),
+          catch: (error) => refuse("settings.write", 500, said(error)),
+        });
+        if (!wrote.ok) return yield* refuse("settings.write", wrote.status, wrote.message);
+        const { ok: _ok, ...written } = wrote;
+        return written;
+      }),
+    ),
+  "pod.member.read": (call: LocalCall) =>
+    Effect.gen(function* () {
+      return yield* readMember(
+        yield* decodeRequest("pod.member.read", call.request),
+        yield* homesOf(call),
+      );
+    }),
+  "pod.member.write": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.gen(function* () {
+        return yield* writeMember(
+          yield* decodeRequest("pod.member.write", call.request),
+          yield* homesOf(call),
+        );
+      }),
+    ),
+  "pod.member.save": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.gen(function* () {
+        return yield* saveMember(
+          yield* decodeRequest("pod.member.save", call.request),
+          yield* homesOf(call),
+        );
+      }),
+    ),
+  "aps.auth.status": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("aps.auth.status", call.request), (input) =>
+      autodeskCall(() => call.aps.status(input)),
+    ),
+  "aps.auth.login": (call: LocalCall) =>
+    writes(
+      call,
+      Effect.flatMap(decodeRequest("aps.auth.login", call.request), (input) =>
+        autodeskCall(() => call.aps.login(input)),
+      ),
+    ),
+  "aps.auth.logout": (call: LocalCall) => writes(call, autodeskCall(call.aps.logout)),
+  "aps.auth.token": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("aps.auth.token", call.request), (input) =>
+      autodeskCall(() => call.aps.token(input)),
+    ),
+} satisfies Partial<
+  Record<TsOnlyOperationKey, (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>>
+>;
 
-const nativeCallBody = (req: HttpServerRequest.HttpServerRequest) =>
+const hasLocalEntry = (key: string): key is keyof typeof localEntries =>
+  Object.hasOwn(localEntries, key);
+
+/* ── /call ───────────────────────────────────────────────────────────────────────────────── */
+
+const unknownBodyKeyMessage = (key: string) => {
+  const base = `unknown top-level body key '${key}'; the /call envelope is exactly { key, request? }`;
+  return key === "bridgeSessionId"
+    ? `${base}. Session targeting is not a body field — pass it in the '${HOST_RPC_BRIDGE_SESSION_HEADER}' header.`
+    : `${base}.`;
+};
+
+const callBody = (req: HttpServerRequest.HttpServerRequest) =>
   Effect.gen(function* () {
-    const body = yield* req.json.pipe(Effect.mapError(() => invalidBody("unreadable JSON body")));
+    const body = yield* req.json.pipe(
+      Effect.mapError(() => invalid("host.call", "unreadable JSON body")),
+    );
     if (!isRecord(body) || typeof body.key !== "string")
-      return yield* Effect.fail(invalidBody("body must be { key: string, request?: object }"));
-    const unknown = Object.keys(body).find((key) => key !== "key" && key !== "request");
-    if (unknown) return yield* Effect.fail(invalidBody(unknownBodyKeyMessage(unknown)));
-    const key = body.key;
-    if (!isTsOnlyOperationKey(key))
-      yield* Effect.try({
-        try: () => validateNativeInput(key, body.request ?? {}),
-        catch: (error) => new InvalidHostRequest(key, said(error)),
-      });
+      return yield* invalid("host.call", "body must be { key: string, request?: object }");
+    const extra = Object.keys(body).find((key) => key !== "key" && key !== "request");
+    if (extra) return yield* invalid("host.call", unknownBodyKeyMessage(extra));
     const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
-    const refusal = inputs?.check({ kind: "native", key });
+    const refusal = inputs?.check({ kind: "native", key: body.key });
     if (refusal) return yield* refusal;
     return { key: body.key, request: body.request };
   });
+
+/** A native read through `RevitRead` (the core's only Revit read door), under this identity. */
+const nativeRead = (
+  key: string,
+  needs: string,
+  request: unknown,
+  named: ExecutionTarget | undefined,
+) =>
+  Effect.gen(function* () {
+    const roster = yield* (yield* RevitFleet).roster;
+    const target = nativeTarget(needs, named, roster);
+    const answer = yield* (yield* RevitRead)
+      .native(key as CatalogReadKey, { request: (request ?? {}) as never, target })
+      .pipe(Effect.provide(FeedDepsNoopLayer));
+    return { value: answer.body as unknown, target };
+  });
+
+/**
+ * A consented read-only script (`scripting.execute` in ReadOnly mode): Revit rolls its changes back,
+ * so it reads, but it is not a declared native Read. It goes through the journal like every other
+ * dispatch, as this caller's own action, and the answer is its receipt's result.
+ */
+const readOnlyScript = (
+  identity: RequestIdentityValue,
+  key: string,
+  request: unknown,
+  target: ExecutionTarget | undefined,
+) =>
+  Effect.gen(function* () {
+    if (target?.kind !== "document")
+      return yield* refuse(
+        "script.target",
+        409,
+        "A script runs on one exact open document: name it in the document key header.",
+      );
+    const journal = yield* ActionJournal;
+    const by = yield* writerOf(identity);
+    const admitted = yield* journal.admit(
+      actionAdmissionSchema.parse({
+        id: identity.requestId,
+        key,
+        target,
+        input: isRecord(request) ? request : {},
+      }),
+      by,
+    );
+    const settled = admitted.state === "running" ? yield* journal.wait(admitted.id) : admitted;
+    if (settled.state !== "succeeded")
+      return yield* refuse(
+        "script.failed",
+        409,
+        `Script action '${settled.id}' ended ${settled.state}${"error" in settled && settled.error ? `: ${settled.error}` : ""}.`,
+      );
+    return { value: "result" in settled ? settled.result : null, target };
+  });
+
+const originClass = (caller: Caller) =>
+  caller.kind === "human"
+    ? "human"
+    : caller.kind === "pea"
+      ? "pea"
+      : caller.kind === "page"
+        ? "page"
+        : caller.kind === "external-mcp"
+          ? "external"
+          : "system";
+
+const callHandler = (
+  aps: ReturnType<typeof makeAutodeskSignIn>,
+  pointers: ThreadPointers | undefined,
+) =>
+  Effect.fn("Call.operation")(function* (req: HttpServerRequest.HttpServerRequest) {
+    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    const identity = yield* RequestIdentity;
+    const { caller } = identity;
+    // Lenient by ruling (queue-provenance §1): origin is attribution, not authorization.
+    yield* Effect.annotateCurrentSpan({
+      origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
+      originClass: originClass(caller),
+    });
+    const { key, request } = yield* callBody(req);
+    if (key.startsWith("pod.") && !isAnyOperationKey(key))
+      return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
+    yield* Effect.try({
+      try: () => admitAnonymousCall(caller, key),
+      catch: (error) => error,
+    });
+    const entry = operationDeclaration(key) ?? {};
+    const named = yield* Effect.try({
+      try: () => headerTarget(req.headers),
+      catch: (error) => invalid(key, said(error)),
+    });
+
+    if (isTsOnlyOperationKey(key)) {
+      if (!hasLocalEntry(key))
+        return yield* refuse(
+          "operation.not-local",
+          409,
+          `${key} has no host-local body on /call; submit it to /actions.`,
+        );
+      const value = yield* localEntries[key]({ request, target: named, identity, aps, pointers });
+      return Response.jsonUnsafe(value ?? null);
+    }
+
+    if (entry.saved || entry.snapshot)
+      return yield* refuse(
+        "operation.unavailable",
+        409,
+        `${key} is a product body that is not served on this host yet.`,
+      );
+
+    const native = nativeDispatchDeclaration(key);
+    if (!native)
+      return yield* refuse(
+        "read.contract",
+        404,
+        `No generated native operation contract for ${key}`,
+      );
+    yield* Effect.try({
+      try: () =>
+        requireEligibleCaller({ key, principal: nativePrincipals(native.actor) }, caller, "/call"),
+      catch: (error) => error,
+    });
+    const reads = native.effect === "Read" || native.effect === "TransactRead";
+    const result = reads
+      ? yield* nativeRead(key, native.needs, request, named)
+      : entry.script &&
+          consentedRead(caller, key, request, named?.kind === "document" ? named : undefined)
+        ? yield* readOnlyScript(identity, key, request, named)
+        : yield* refuse(
+            "operation.mutation",
+            409,
+            "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+          );
+    return Response.jsonUnsafe(result.value ?? null, {
+      headers: {
+        ...resolvedTargetHeaders(result.target),
+        "x-pe-native-request-id": identity.requestId,
+      },
+    });
+  });
+
+/* ── /actions ────────────────────────────────────────────────────────────────────────────── */
+
+const actionsAdmit = Effect.fn("Actions.admit")(function* (
+  req: HttpServerRequest.HttpServerRequest,
+) {
+  if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+  const identity = yield* RequestIdentity;
+  const body = yield* req.json;
+  const admission = yield* Effect.try({
+    try: () => actionAdmissionSchema.parse(body),
+    catch: (error) => invalid("actions.admit", said(error)),
+  });
+  // A read-only identity never reaches the journal; a Writer proves it was not read-only.
+  const by = yield* writerOf(identity);
+  const row = yield* (yield* ActionJournal).admit(admission, by);
+  return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
+});
+
+const WAIT_MAX_MS = 30_000;
+
+const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.HttpServerRequest) {
+  const journal = yield* ActionJournal;
+  const query = new URL(req.url, "http://host").searchParams;
+  // Receipts are matched by document key, so they still answer after a reopen (ADR 0060).
+  const named = headerTarget(req.headers);
+  const document = named?.kind === "document" ? named.key : undefined;
+  const id = query.get("id") ?? undefined;
+  const read = journal.read({ ...(id ? { id } : {}), ...(document ? { document } : {}) });
+  let rows: ReadonlyArray<ActionReceipt> = yield* read;
+  const wait = Number(query.get("wait") ?? 0);
+  if (id && rows.length && Number.isFinite(wait) && wait > 0) {
+    yield* journal.wait(id).pipe(Effect.timeoutOption(Math.min(wait, WAIT_MAX_MS)), Effect.ignore);
+    rows = yield* read;
+  }
+  if (query.has("work"))
+    rows = receiptsForWork([...rows], workKeySchema.parse(JSON.parse(query.get("work")!)));
+  if (query.has("tool"))
+    rows = rows.filter((row) => commandTool(row.key)?.name === query.get("tool"));
+  return Response.jsonUnsafe(id ? rows : actionStatusSchema.array().parse(rows));
+});
+
+const actionCancel = Effect.fn("Actions.cancel")(function* (
+  req: HttpServerRequest.HttpServerRequest,
+) {
+  if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+  const identity = yield* RequestIdentity;
+  const body = yield* req.json;
+  if (!isRecord(body) || typeof body.id !== "string")
+    return yield* invalid("action.cancel", "An original action ID is required");
+  const journal = yield* ActionJournal;
+  // Only a receipt this caller may see can be stopped by it.
+  const [visible] = yield* journal.read({ id: body.id });
+  if (!visible)
+    return yield* refuse("action.unknown", 404, `Action '${body.id}' has no admitted receipt`);
+  const { receipt, signalled } = yield* journal.cancel(body.id, yield* writerOf(identity));
+  // 202: a cancel reached a running native request; 200: settled, nothing was signalled to Revit.
+  return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
+});
+
+const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.HttpServerRequest) {
+  if (req.headers[HISTORY_POINT_HEADER])
+    return Response.jsonUnsafe({ error: "History is read-only" }, { status: 409 });
+  const identity = yield* RequestIdentity;
+  if (identity.caller.kind !== "human" && identity.caller.kind !== "pea")
+    return yield* refuse("upload.caller", 403, "Upload requires a human or Pea caller");
+  // A read-only session, or a stopped or ended Pea turn, stages nothing (ADR 0038).
+  yield* writerOf(identity);
+  const body = yield* req.json;
+  const input = yield* Effect.try({
+    try: () => blobUploadSchema.parse(body),
+    catch: (error) => invalid("blobs.put", said(error)),
+  });
+  return Response.jsonUnsafe(
+    yield* Effect.promise(() => putBlob(Buffer.from(input.base64, "base64"), input.fileName)),
+  );
+});
+
+/** Every door here answers a failure as its problem body; a `Refused` keeps its code. */
+const answered =
+  <E, R>(
+    handle: (
+      req: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<Response.HttpServerResponse, E, R>,
+  ) =>
+  (req: HttpServerRequest.HttpServerRequest) =>
+    handle(req).pipe(Effect.catch((error) => Effect.succeed(problemResponse(error))));
+
+const route = <E, R>(
+  id: string,
+  kind: Parameters<typeof hostDoor>[1],
+  handle: (
+    req: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<Response.HttpServerResponse, E, R>,
+) => {
+  const door = hostDoor(id, kind);
+  return HttpRouter.add(door.method, door.path, answered(handle));
+};
+
+/**
+ * The `/call`, `/actions` and blob doors. The leading two arguments are the retired capture store
+ * and action dependencies; compositions still pass `undefined` for them until K1 drops them.
+ */
+export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
+  _captures?: undefined,
+  _actionDeps?: undefined,
+  composition?: {
+    readonly origin?: () => string;
+    /** The Families reader the host's layer built; its reading doors await the D1 cutover. */
+    readonly families?: FamiliesReader["Service"];
+    /** Pointer ops use this thread pointer store. */
+    readonly pointers?: ThreadPointers;
+  },
+) {
+  if (process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, ""))
+    return yield* Effect.die(
+      Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
+    );
+  const aps = makeAutodeskSignIn();
+  yield* Effect.addFinalizer(() => Effect.sync(aps.close));
+  return Layer.mergeAll(
+    route("operation.call", "Command", callHandler(aps, composition?.pointers)),
+    route("actions.admit", "Command", actionsAdmit),
+    route("actions.read", "Reading", actionsRead),
+    route("action.cancel", "Act", actionCancel),
+    route("blobs.put", "File", blobUpload),
+  );
+});

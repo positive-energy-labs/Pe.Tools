@@ -18,7 +18,7 @@ import {
 import { noteLlamaSend, requireLlamaCloudKey, runtimeMachine } from "./llama-key.ts";
 import { LLAMA_TIER, parseWithLlamaCloud } from "./llama-parse.ts";
 import { officeExtensions, readOfficeText } from "./read-office.ts";
-import { createTool } from "./tool.ts";
+import { createTool, type PeaToolHost } from "./tool.ts";
 
 /** Fraction of the page cut away from each side, top-left origin: LiteParse's own `cropBox`. */
 const cropSchema = z
@@ -266,7 +266,8 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   return { text: `${header}\n\n${text}${note}`, images, ...(warnings.length ? { warnings } : {}) };
 }
 
-export const createReadDocumentTool = (projectHomeOf: ProjectHomeOf) =>
+/** `projectHomeOf` answers for the host of each call (P-009: no ambient host). */
+export const createReadDocumentTool = (projectHomeOf: (host: PeaToolHost) => ProjectHomeOf) =>
   createTool({
     id: "read_document",
     description: [
@@ -276,7 +277,7 @@ export const createReadDocumentTool = (projectHomeOf: ProjectHomeOf) =>
       "Not for Revit model facts; use pe_find for those.",
     ].join("\n"),
     inputSchema,
-    execute: (input: ReadDocumentInput) => runReadDocument(input, projectHomeOf),
+    execute: (input: ReadDocumentInput, { host }) => runReadDocument(input, projectHomeOf(host)),
     toModelOutput: (output) => {
       const result = output as ReadDocumentResult;
       return {

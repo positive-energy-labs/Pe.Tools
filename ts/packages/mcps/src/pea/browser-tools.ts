@@ -1,7 +1,6 @@
 import { browserAgentPath, browserInputs } from "@pe/host-contracts/agent/browser";
-import { contextFetch, invocationContext } from "@pe/runtime/context";
+import { contextFetch } from "@pe/runtime/context";
 import { createTool } from "../shared/tool.ts";
-import { peaHostBaseUrl } from "./capability-tools.ts";
 
 const descriptions = {
   open: "Open a website in Pea's visible browser window, or attach to the existing PE Tools pane in controlled Revit. For the pane, use the SDK session from capture_view's window observation and the exact open model's document key.",
@@ -21,12 +20,12 @@ const browserTool = <K extends keyof typeof browserInputs>(kind: K) =>
     id: `browser_${kind}` as const,
     description: descriptions[kind],
     inputSchema: browserInputs[kind],
-    async execute(input) {
-      const response = await contextFetch(new URL(browserAgentPath, peaHostBaseUrl()), {
+    async execute(input, { host }) {
+      const response = await contextFetch(new URL(browserAgentPath, host.baseUrl), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind, input }),
-        signal: invocationContext()?.signal,
+        signal: host.signal,
       });
       if (response.status === 403)
         throw new Error("Pea's browser requires a running turn on this computer.");

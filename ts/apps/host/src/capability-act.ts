@@ -33,10 +33,16 @@ import {
   runCapability,
 } from "@pe/product-catalog/node/admission";
 import { recoverAction } from "@pe/product-catalog/client/actions";
-import { Refused } from "@pe/host-internal/refused";
-import { commandLeafRefusal } from "./bridge.ts";
+import { Refused as LegacyRefused } from "@pe/host-internal/refused";
+import { Refused } from "@pe/host-core";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
-import { pagePressOf } from "./control.ts";
+
+/** An Internal native leaf is never a Do key of its own: only the command that declares it runs it. */
+const internalLeafRefusal = (operationKey: string): string | null =>
+  linkedCatalog().entries.get(operationKey)?.internal
+    ? `Command '(none)' does not declare Internal leaf '${operationKey}'`
+    : null;
 
 export const actRefusal = (
   code: string,
@@ -140,6 +146,11 @@ export type CapabilityActPorts = {
     request: CapabilityActRequest,
     caller: Caller,
   ): Promise<CapabilityActOutcome>;
+  /**
+   * Whether this caller is a Page's pane press, which acts under its own fresh action id and is
+   * never recovered by id. The page door owns pane presses; absent, no caller is one.
+   */
+  panePress?(caller: Caller): boolean;
 };
 
 export async function actCapability(
@@ -150,14 +161,12 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
-  const panePress = pagePressOf(caller);
+  const panePress = ports.panePress?.(caller) ?? false;
   if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
   // A registered journal command can share its key with an Internal native leaf.
   const privateLeaf =
-    kind === "op" &&
-    !Object.hasOwn(commands, operation) &&
-    commandLeafRefusal(operation, undefined);
+    kind === "op" && !Object.hasOwn(commands, operation) && internalLeafRefusal(operation);
   if (privateLeaf) return actRefusal("capability.not-actionable", privateLeaf);
   if (
     kind === "revit" &&
@@ -292,7 +301,8 @@ export async function actCapability(
     }
     return executionOutcome(key, raw, raw);
   } catch (error) {
-    if (error instanceof Refused) return actRefusal(error.refusal.code, error.refusal.reason);
+    if (error instanceof Refused) return actRefusal(error.problem, error.message);
+    if (error instanceof LegacyRefused) return actRefusal(error.refusal.code, error.refusal.reason);
     if (
       error instanceof Error &&
       "notDispatched" in error &&

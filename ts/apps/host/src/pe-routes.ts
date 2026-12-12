@@ -20,8 +20,11 @@ import {
   routeAddress,
   routeFacingSchema,
   routeOf,
+  documentActTargetSchema,
   sdkSessionSelectionSchema,
+  sdkSessionTargetSchema,
   shellRefusalText,
+  shellTimelineActor,
   viewOpenFields,
   viewRoute,
   type Caller,
@@ -38,6 +41,17 @@ import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
+  HOST_RPC_DOCUMENT_KEY_HEADER,
+  HOST_RPC_SDK_SESSION_HEADER,
+} from "@pe/host-contracts/contracts";
+import {
+  Refused,
+  RequestIdentity,
+  RunRegistry,
+  writer,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import {
   normalizePeError,
   peProblem,
   serveDeclaredRoute,
@@ -45,13 +59,8 @@ import {
   type ParsedPeInput,
   type ThreadPresence,
 } from "@pe/host-contracts/pe-api";
-import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import type {
-  DoorFailure,
-  RequestIdentity as RequestIdentityKey,
-} from "@pe/host-internal/request-contracts";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
+import type { DoorFailure } from "@pe/host-internal/request-contracts";
 import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import {
@@ -68,7 +77,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ShellDomain } from "../../../packages/host-contracts/src/agent/shell-state.ts";
-import type { ActionJournal } from "./action-journal.ts";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { alignBootstrap } from "./bootstrap.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
@@ -79,18 +87,9 @@ import {
   requirePeMount,
 } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
-import {
-  callerThread,
-  currentCaller,
-  pageCatalogSession,
-  refusalHeaders,
-  workActorOf,
-  workAuthorOf,
-  workCallerRefusal,
-} from "./control.ts";
+import { refusalHeaders } from "./gateway-catalog.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { hostOwnership } from "./host-ownership.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
@@ -100,9 +99,53 @@ import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { observeResources, resourceSnapshot, type ResourceObserver } from "./resource-adapters.ts";
-import { readSessionScope } from "./sdk-session.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
 import type { ShellState } from "./shell-state.ts";
+
+type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
+
+const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
+
+/** The document and SDK session a request's transport headers name (never its body). */
+function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
+  const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
+  const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  const fence = headers[HOST_RPC_DOCUMENT_FENCE_HEADER];
+  if (key !== undefined && !key) throw Error("Pass one document key");
+  return {
+    ...(key === undefined ? {} : { documentKey: decodeURIComponent(key) }),
+    ...(fence === undefined
+      ? {}
+      : {
+          documentFence: documentActTargetSchema.parse({
+            key: key && decodeURIComponent(key),
+            fence: JSON.parse(decodeURIComponent(fence)),
+          }).fence,
+        }),
+    ...(raw === undefined ? {} : { session: sdkSessionTargetSchema.parse(JSON.parse(raw)) }),
+  };
+}
+
+const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
+
+/** A refusal as the door's 403/409 body, its dotted code in `x-pe-refusal`. */
+const refusalResponse = (error: Refused) =>
+  Response.json(
+    { ok: false, kind: "error", error: error.message, refusal: { code: error.problem } },
+    { status: error.status, headers: refusalHeaders(error.problem) },
+  );
+
+/** Only an authenticated human or Pea authors shared Work; trust adapters cannot author as Pea. */
+const workActorOf = (caller: Caller) => {
+  const actor = shellTimelineActor(caller);
+  if (actor.kind === "human" || actor.kind === "pea") return actor;
+  throw new Refused({
+    problem: caller.kind === "page" ? "page.use-page-door" : "context.missing",
+    status: 403,
+    message:
+      "Shared Work edits require a human or Pea invocation; trust-adapter callers cannot author as Pea",
+  });
+};
 
 export interface HostWork {
   workspace: RouteWorkspace;
@@ -117,7 +160,11 @@ export interface PeRoutesOptions {
   shell?: ShellState;
   inputs?: HostInputContext["Service"];
   /** The receipt owner for a confirmed document-reader send. */
-  journal?: ActionJournal;
+  journal?: Parameters<typeof timelineReceipts>[0];
+  /** The host's state root; scene artifacts are read from `<root>/cache/space-scenes`. */
+  stateRoot?: string;
+  /** The native session a Page's catalog reads are pinned to; the page door owns it. */
+  pageCatalogSession?: (caller: Caller) => string | undefined;
   /** The Timeline's receipts, when they do not come from `journal` (a host whose journal is reopened). */
   timelineReceipts?: TimelineReceipts;
   workspace?: RouteWorkspace;
@@ -128,7 +175,16 @@ export interface PeRoutesOptions {
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog?: Pick<CapabilityCatalogSource, "read" | "search">;
-  capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages" | "postRevit">;
+  capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages"> & {
+    /** Posts a Revit command press under the pressing request's own identity (its `Writer`). */
+    postRevit(
+      id: string,
+      target: Parameters<CapabilityActPorts["postRevit"]>[1],
+      commandId: string,
+      identity: RequestIdentityValue,
+      parent?: string,
+    ): ReturnType<CapabilityActPorts["postRevit"]>;
+  };
   podIconPackages?: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
   revitCommandIcon?: (hash: string) => Buffer | null;
   contributionRead?: (key: string, sha256?: string) => unknown;
@@ -152,6 +208,10 @@ export interface PeRouteInvocation {
   readonly closeResources?: () => void;
   readonly resourceOwner?: string | null;
   readonly work?: import("@pe/runtime").WorkReadContext;
+  /** The identity the door admitted this request under (core `RequestIdentity`). */
+  readonly identity?: RequestIdentityValue;
+  /** This request's write admission: undefined when its `Writer` mints, else the refusal. */
+  readonly admitWrite?: () => Promise<Response | undefined>;
   readonly finish?: (result: { response: Response } | { error: unknown }) => Promise<void>;
 }
 
@@ -163,7 +223,7 @@ type PeMatchedRoute = {
 };
 
 export type PeInvocationFactory = (
-  context: Context.Context<RequestIdentityKey>,
+  context: RequestContext,
   request: Request,
   fallback: ResourceObserver,
   matched: PeMatchedRoute,
@@ -171,7 +231,7 @@ export type PeInvocationFactory = (
 
 export type PeOwnerRouteHandler = (
   request: Request,
-  context: Context.Context<RequestIdentityKey>,
+  context: RequestContext,
   matched: PeMatchedRoute,
 ) => Promise<Response>;
 
@@ -239,8 +299,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
     options.workspace ??
     new RouteWorkspace({
       registrations: options.registrations,
+      // No `publicationActor`: trusted publication needs an admitted caller, which only the
+      // host's composed workspace has; this standalone one refuses publish (fails closed).
       store: options.store!,
-      publicationActor: () => workActorOf(currentCaller()),
     });
 
   async function openPlace(
@@ -336,15 +397,31 @@ export function createPeRoutes(options: PeRoutesOptions) {
         write: T,
       ) => Promise<unknown>,
     ): RouteHandler<T> =>
-    async ({ params, url, request, caller, body }) => {
+    async ({ params, url, request, caller, body, invocation }) => {
       const route = params.route;
       if (!route) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-      const callerRefusal = workCallerRefusal(caller, url.pathname);
-      if (callerRefusal) return callerRefusal;
+      let by: "pea" | "human";
+      try {
+        by = workActorOf(caller).kind;
+      } catch (error) {
+        if (error instanceof Refused) return refusalResponse(error);
+        throw error;
+      }
+      // A read-only identity, or a stopped or ended Pea run, writes no Work: no Writer, no write.
+      const writeRefusal = invocation.admitWrite
+        ? await invocation.admitWrite()
+        : refusalResponse(
+            new Refused({
+              problem: "context.missing",
+              status: 403,
+              message: "No write admission.",
+            }),
+          );
+      if (writeRefusal) return writeRefusal;
       const scope = await workKey(url, route, "write", homes);
       if (scope instanceof Response) return scope;
       try {
-        return json(await run({ scope, route, by: workAuthorOf(caller), caller }, body));
+        return json(await run({ scope, route, by, caller }, body));
       } catch (error) {
         return json(
           {
@@ -403,9 +480,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "space.scene-artifact": async ({ params }) => {
       const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
+      if (!options.stateRoot) return json({ error: "Scene artifacts are unavailable" }, 503);
       try {
         const bytes = await readFile(
-          join(hostOwnership.rootPath, "cache", "space-scenes", `${id}.bin`),
+          join(options.stateRoot ?? "", "cache", "space-scenes", `${id}.bin`),
         );
         if (createHash("sha256").update(bytes).digest("hex") !== id)
           return json({ error: "Scene artifact integrity failed" }, 409);
@@ -569,10 +647,22 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return json(actRefusal("capability.unavailable", "The act resolver is unavailable."));
       const outcome = await actCapability(body, caller, {
         ...capabilityAct,
-        postRevit: (actionId, target, commandId, actCaller) =>
-          catalogCommandContext.run(`route:${id}`, () =>
-            capabilityAct.postRevit(actionId, target, commandId, actCaller, invocation.requestId),
-          ),
+        postRevit: (actionId, target, commandId) =>
+          invocation.identity
+            ? capabilityAct.postRevit(
+                actionId,
+                target,
+                commandId,
+                invocation.identity,
+                invocation.requestId,
+              )
+            : Promise.reject(
+                new Refused({
+                  problem: "context.missing",
+                  status: 403,
+                  message: "A Revit command press needs its request's identity.",
+                }),
+              ),
         tool: (route) => {
           const builtin = appRouteByKey(route);
           return builtin
@@ -628,7 +718,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
-        const nativeSession = pageCatalogSession(caller);
+        const nativeSession = options.pageCatalogSession?.(caller);
         const selected = {
           bridgeSessionId: nativeSession ?? session,
           documentKey: target,
@@ -912,7 +1002,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const handler = routeHandlers[id as PeRouteId] as RouteHandler | undefined;
     const url = new URL(request.url);
     if (!handler) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-    return handler({ id, params, body, request, url, caller: currentCaller(), invocation });
+    const caller: Caller = invocation.identity?.caller ?? { kind: "anonymous" };
+    return handler({ id, params, body, request, url, caller, invocation });
   }
 
   /** Direct Request entrypoint for unit tests: the same validate/dispatch/output-check path the router serves. */
@@ -980,6 +1071,40 @@ async function workKey(
     : invalid("Expected a document key");
 }
 
+/**
+ * The declared permission at the door, before the body is read: `read` admits anyone; `caller` any
+ * identified caller; `human`/`admin` a person; `human-or-pea`/`grant` a person or Pea. Every
+ * non-GET door that declares more than `read`/`caller` mints a `Writer`, so a read-only identity or
+ * a stopped Pea run is refused `auth.read-only`/`run.*` here and its handler never runs.
+ */
+const admitRoute = (
+  permission: string,
+  method: string,
+  identity: RequestIdentityValue,
+  door: string,
+) =>
+  Effect.gen(function* () {
+    if (permission === "read") return;
+    const { caller } = identity;
+    const refuse = (problem: string, status: number, message: string) =>
+      Effect.fail(new Refused({ problem, status, message: `Refused at ${door}: ${message}` }));
+    if (caller.kind === "anonymous")
+      return yield* refuse("context.missing", 401, "anonymous callers are read-only.");
+    if ((permission === "human" || permission === "admin") && caller.kind !== "human")
+      return yield* refuse(
+        "human.only",
+        403,
+        `this route is human-only; ${caller.kind} calls are refused.`,
+      );
+    if (
+      (permission === "human-or-pea" || permission === "grant") &&
+      caller.kind !== "human" &&
+      caller.kind !== "pea"
+    )
+      return yield* refuse("human.only", 403, "only a human or Pea may act here.");
+    if (method !== "GET" && permission !== "caller") yield* writer(identity);
+  });
+
 /** Marks error responses already normalized by `addPeHttpRoutes` so `peApiErrorsLayer` skips rebuild. */
 const normalizedPeResponses = new WeakSet<HttpServerResponse.HttpServerResponse>();
 
@@ -1000,7 +1125,7 @@ export const addPeHttpRoutes = (
       );
       yield* router.add(method, path, (request) =>
         Effect.gen(function* () {
-          const context = yield* Effect.context<RequestIdentityKey>();
+          const context = yield* Effect.context<RequestIdentity | RunRegistry>();
           const rawParams = yield* HttpRouter.params;
           if (request.headers["x-pe-history-point"] && !HISTORICAL_PE_ROUTES.has(id))
             return yield* new InvalidRead({
@@ -1010,6 +1135,20 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
+          const admitted = yield* admitRoute(
+            route.permission,
+            request.method,
+            Context.get(context, RequestIdentity),
+            path,
+          ).pipe(
+            Effect.as(undefined),
+            Effect.catch((refusal) => Effect.succeed(refusal)),
+          );
+          if (admitted) {
+            const refused = HttpServerResponse.fromWeb(refusalResponse(admitted));
+            normalizedPeResponses.add(refused);
+            return refused;
+          }
           let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
@@ -1041,12 +1180,23 @@ export const peOwnerHandler =
   ): PeOwnerRouteHandler =>
   async (request, context, matched) => {
     const ports = await invocation?.(context, request, routes.observe, matched);
+    const identity = Context.get(context, RequestIdentity);
+    const admitWrite = () =>
+      Effect.runPromise(
+        writer(identity).pipe(
+          Effect.as(undefined),
+          Effect.catch((error) => Effect.succeed(refusalResponse(error))),
+          Effect.provideContext(context),
+        ),
+      );
     let result: { response: Response } | { error: unknown };
     try {
       result = {
         response: await routes.dispatch(matched.id, matched.input, request, {
           ...ports,
-          requestId: Context.get(context, RequestIdentity).requestId,
+          requestId: identity.requestId,
+          identity,
+          admitWrite,
         }),
       };
     } catch (error) {

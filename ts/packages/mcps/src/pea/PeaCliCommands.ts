@@ -191,12 +191,9 @@ export class PeaCliCommands {
         // `fetch failed` with no URL was the 2026-08-19/20 dead end.
         const hostBaseUrl = this.resolveHostBaseUrl(ctx.values.host);
         console.error(`host ${hostBaseUrl}`);
-        const catalog = await readCatalog(
-          {
-            bridgeSessionId: asOptionalString(ctx.values.bridgeSessionId),
-          },
-          hostBaseUrl,
-        );
+        const catalog = await readCatalog(hostBaseUrl, {
+          bridgeSessionId: asOptionalString(ctx.values.bridgeSessionId),
+        });
         if ("isError" in catalog) throw new Error(catalog.content);
         for (const diagnostic of catalog.diagnostics)
           console.error(`${diagnostic.code}: ${diagnostic.message}`);
