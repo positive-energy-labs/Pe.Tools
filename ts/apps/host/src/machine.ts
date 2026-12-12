@@ -304,12 +304,18 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let sessions: readonly SessionObservation[] | null = null;
   let attachments: readonly AttachmentRead[] = [];
   const yearsState = options.yearsState;
+  const yearsLegacyPath = yearsState && filesystemPath.join(yearsState.path, "revit-years.json");
   const readStoredYears = (): z.infer<typeof installedYearsSchema> | null => {
     if (!yearsState) return null;
     try {
       return (
-        readKvJson(yearsState, INSTALLED_YEARS_NS, INSTALLED_YEARS_KEY, installedYearsSchema) ??
-        null
+        readKvJson(
+          yearsState,
+          INSTALLED_YEARS_NS,
+          INSTALLED_YEARS_KEY,
+          installedYearsSchema,
+          yearsLegacyPath,
+        ) ?? null
       );
     } catch {
       return null;

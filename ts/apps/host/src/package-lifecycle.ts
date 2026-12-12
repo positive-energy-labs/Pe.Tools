@@ -51,7 +51,7 @@ export async function activateImportedPackage(pod: string | AdmittedPackage, pod
   await lifecycle.setEnabled(`pod:${pod}`, true);
 }
 const readDecisions = async (root: StateRoot) =>
-  readKvJson(root, DECISIONS_NS, DECISIONS_KEY, decisionsSchema) ?? {};
+  readKvJson(root, DECISIONS_NS, DECISIONS_KEY, decisionsSchema, root.pluginDecisions) ?? {};
 /**
  * Ids of the Pods in the project home a target document's pointer names. The start census has no
  * document, so these are outside it: only a person's off choice gates one.
@@ -148,10 +148,17 @@ export function createPackageLifecycle(
   };
   const runtime = createPluginRuntime<Contribution>({
     persist: async (id, enabled) => {
-      updateKvJson(decisionsRoot, DECISIONS_NS, DECISIONS_KEY, decisionsSchema, (current) => ({
-        ...current,
-        [id]: enabled,
-      }));
+      updateKvJson(
+        decisionsRoot,
+        DECISIONS_NS,
+        DECISIONS_KEY,
+        decisionsSchema,
+        (current) => ({
+          ...current,
+          [id]: enabled,
+        }),
+        decisionsRoot.pluginDecisions,
+      );
     },
   });
   const ready = initialize().catch((error) => {

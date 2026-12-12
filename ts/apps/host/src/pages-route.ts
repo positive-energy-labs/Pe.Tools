@@ -420,6 +420,8 @@ export class PageState {
   private readonly listeners = new Set<Listener>();
   private readonly signals = new Set<Signal>();
   private readonly scope: string;
+  private readonly legacyEventsPath: string;
+  private readonly legacyTextPath: string;
   private unwatch: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   constructor(
@@ -427,9 +429,14 @@ export class PageState {
     private readonly storage: StateDirectory,
   ) {
     this.scope = stateScopeKey(storage);
+    this.legacyEventsPath = join(storage.path, "events.jsonl");
+    this.legacyTextPath = join(storage.path, "text.json");
   }
   async rows(): Promise<PageEventRow[]> {
-    return readKvLog(this.storage, PAGE_EVENTS_NS, this.scope, pageEventRowSchema);
+    return readKvLog(this.storage, PAGE_EVENTS_NS, this.scope, pageEventRowSchema, {
+      legacyPath: this.legacyEventsPath,
+      seqOf: (row) => row.seq,
+    });
   }
   append(event: unknown, origin: string, document: DocumentKey | null): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
@@ -447,6 +454,7 @@ export class PageState {
             value: { seq, at: new Date().toISOString(), origin, document, event },
           };
         },
+        { legacyPath: this.legacyEventsPath, seqOf: (entry) => entry.seq },
       );
       for (const listen of this.listeners) listen(row);
       return row;
@@ -459,8 +467,13 @@ export class PageState {
   }
   projection() {
     return (
-      readKvJson(this.storage, PAGE_TEXT_NS, this.scope, peRoutes["page.text"].body.nullable()) ??
-      null
+      readKvJson(
+        this.storage,
+        PAGE_TEXT_NS,
+        this.scope,
+        peRoutes["page.text"].body.nullable(),
+        this.legacyTextPath,
+      ) ?? null
     );
   }
   /** Authored content, never machine state: imports and unopened Pages declare the same events. */

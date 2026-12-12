@@ -486,13 +486,16 @@ const importRecordSchema = z.object({
   archive: z.string().optional(),
   date: z.string().optional(),
 });
-export const readImportRecord = (id: string, owner: Pick<TransferOptions, "machine"> = {}) =>
-  readKvJson(
-    owner.machine ?? resolveDesktopHostConfig().stateTree(),
+export const readImportRecord = (id: string, owner: Pick<TransferOptions, "machine"> = {}) => {
+  const root = owner.machine ?? resolveDesktopHostConfig().stateTree();
+  return readKvJson(
+    root,
     IMPORT_RECORDS_NS,
     id,
     importRecordSchema,
+    join(root.state, "pod-imports", `${id}.json`),
   );
+};
 export const writeImportRecord = (
   id: string,
   record: { archiveSha256: string; archive: string; date?: string },

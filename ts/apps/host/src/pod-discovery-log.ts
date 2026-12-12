@@ -1,6 +1,7 @@
 import type { StateDirectory, StateRoot, StoredLog } from "@pe/host-contracts/storage-types";
+import { join } from "node:path";
 import { getSystemErrorMap } from "node:util";
-import { appendKvLogBounded } from "./pe-db-kv.ts";
+import { appendKvLogBounded, migrateKvLogBounded } from "./pe-db-kv.ts";
 
 const POD_DISCOVERY_LOG_NS = "pod-discovery-log";
 const packageScanLogLineLimit = 1_000;
@@ -86,6 +87,24 @@ export function bindPackageScanLogger(
   file?: PackageScanLogTarget | StoredLog<string>,
 ) {
   const target = file ? ("root" in file ? file.root : file.machine) : undefined;
+  const legacyPath = file
+    ? "root" in file
+      ? join("path" in file.root ? file.root.path : file.root.state, "pod-discovery.jsonl")
+      : file.path
+    : undefined;
+  if (target && legacyPath) {
+    try {
+      migrateKvLogBounded(
+        target,
+        POD_DISCOVERY_LOG_NS,
+        "tail",
+        legacyPath,
+        packageScanLogLineLimit,
+      );
+    } catch (error) {
+      log(`Pod scan log migration failed: ${String(error)}`);
+    }
+  }
   let queued: string[] = [];
   let writing: Promise<void> | undefined;
   const flush = async () => {
@@ -99,6 +118,7 @@ export function bindPackageScanLogger(
           "tail",
           batch,
           packageScanLogLineLimit,
+          legacyPath,
         )
           .catch((error) => log(`Pod scan log append failed: ${String(error)}`))
           .finally(() => {

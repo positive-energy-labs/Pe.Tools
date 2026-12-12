@@ -7,6 +7,7 @@ import {
   type AdmittedRoutes,
   type Place,
 } from "@pe/host-contracts/agent";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
@@ -64,6 +65,9 @@ export function openShellState(
   admittedRoutes?: AdmittedRoutes,
   complete = admittedRoutes === undefined,
 ) {
+  const placesLegacy = join(root.state, "places.json");
+  const noticesLegacy = join(root.state, "notices.json");
+  const incarnationLegacy = join(root.state, "shell-incarnation.json");
   let incarnation = Date.now();
   try {
     updateKvJson(
@@ -72,6 +76,7 @@ export function openShellState(
       "incarnation",
       incarnationSchema,
       (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)),
+      incarnationLegacy,
     );
   } catch {
     // The reading order is separate from the random in-memory open identity.
@@ -83,10 +88,17 @@ export function openShellState(
   };
 
   try {
-    updateKvJson(root, SHELL_NS, "places", storedSchema, (stored) => {
-      if (!stored?.places.length) return undefined;
-      return normalized(stored);
-    });
+    updateKvJson(
+      root,
+      SHELL_NS,
+      "places",
+      storedSchema,
+      (stored) => {
+        if (!stored?.places.length) return undefined;
+        return normalized(stored);
+      },
+      placesLegacy,
+    );
   } catch {
     // Reads still project the valid rows when the state cannot be rewritten.
   }
@@ -94,7 +106,9 @@ export function openShellState(
   // Read state is loaded once, here; after that memory is its one owner and pe.db only follows
   // it. A write that fails is never worth stopping the host for: it warns once and the latest
   // state is written again on the next reload or commit, and the row is never read back.
-  let held: Notices = readKvJson(root, SHELL_NS, "notices", noticesSchema) ?? { seen: {} };
+  let held: Notices = readKvJson(root, SHELL_NS, "notices", noticesSchema, noticesLegacy) ?? {
+    seen: {},
+  };
   let unsaved = false;
   let warned = false;
   const save = () => {
@@ -120,24 +134,31 @@ export function openShellState(
     initial: unpack(),
     load: () => {
       if (unsaved) save();
-      return unpack(readKvJson(root, SHELL_NS, "places", storedSchema));
+      return unpack(readKvJson(root, SHELL_NS, "places", storedSchema, placesLegacy));
     },
     persist: (state, previous) => {
       if (!isDeepStrictEqual(placesOf(state), placesOf(previous)))
-        updateKvJson(root, SHELL_NS, "places", storedSchema, (stored) => {
-          if (!isDeepStrictEqual(placesOf(unpack(stored)), placesOf(previous)))
-            throw new StateUnavailable(
-              root.state,
-              Error("Saved tabs changed since the last reading"),
-            );
-          return {
-            format: PLACES_FORMAT,
-            ...state.places,
-            lineage: { ...state.lineage },
-            lineageThrough: { ...(state.lineageThrough ?? {}) },
-            saveAs: [...(state.saveAs ?? [])],
-          };
-        });
+        updateKvJson(
+          root,
+          SHELL_NS,
+          "places",
+          storedSchema,
+          (stored) => {
+            if (!isDeepStrictEqual(placesOf(unpack(stored)), placesOf(previous)))
+              throw new StateUnavailable(
+                root.state,
+                Error("Saved tabs changed since the last reading"),
+              );
+            return {
+              format: PLACES_FORMAT,
+              ...state.places,
+              lineage: { ...state.lineage },
+              lineageThrough: { ...(state.lineageThrough ?? {}) },
+              saveAs: [...(state.saveAs ?? [])],
+            };
+          },
+          placesLegacy,
+        );
       if (!isDeepStrictEqual(noticesOf(state), held)) {
         held = noticesOf(state);
         save();

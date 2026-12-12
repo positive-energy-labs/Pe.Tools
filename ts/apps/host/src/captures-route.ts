@@ -44,6 +44,7 @@ const PICTURE_STORE_MAX_BYTES = 1024 ** 3;
 export class PictureCaptures {
   private readonly blobs: string;
   private readonly scope: string;
+  private readonly legacyReceipts: string;
   /** Bytes on disk plus every reservation. Two concurrent takings of one new sha both count it: refused early, never written past the bound. */
   private used: Promise<number> | undefined;
   constructor(
@@ -53,6 +54,7 @@ export class PictureCaptures {
   ) {
     this.blobs = dirname(pictureKind.in(storage, "0".repeat(64)).path);
     this.scope = stateScopeKey(storage);
+    this.legacyReceipts = join(storage.path, "receipts.jsonl");
   }
 
   /** Reserve `bytes` against the bound before anything is written, or refuse. */
@@ -66,7 +68,9 @@ export class PictureCaptures {
       .then((blobs) =>
         blobs.reduce(
           (sum, size) => sum + size,
-          kvLogBytes(this.storage, CAPTURE_RECEIPTS_NS, this.scope),
+          kvLogBytes(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, {
+            legacyPath: this.legacyReceipts,
+          }),
         ),
       );
     const used = await this.used;
@@ -119,9 +123,16 @@ export class PictureCaptures {
     // Every taking keeps its own receipt; only the blob is shared by sha.
     await this.reserve(((await this.isNew(sha)) ? bytes.length : 0) + lineBytes);
     await this.write(sha, bytes);
-    appendKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, () => ({
-      value: receipt,
-    }));
+    appendKvLog(
+      this.storage,
+      CAPTURE_RECEIPTS_NS,
+      this.scope,
+      captureReceiptSchema,
+      () => ({
+        value: receipt,
+      }),
+      { legacyPath: this.legacyReceipts },
+    );
     return receipt;
   }
 
@@ -138,7 +149,9 @@ export class PictureCaptures {
 
   /** Every current receipt, newest first. */
   async list(): Promise<CaptureReceipt[]> {
-    return readKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema).reverse();
+    return readKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema, {
+      legacyPath: this.legacyReceipts,
+    }).reverse();
   }
 
   async blob(sha: string): Promise<Buffer | null> {

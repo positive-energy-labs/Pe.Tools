@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { z } from "zod";
 import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
 import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";
-import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
+import { migrateKvRecord, readKvJson, stateScopeKey, updateKvJson } from "./pe-db-kv.ts";
 
 /**
  * The pointer surface (ADR 0030 rule 10), injected into the call route. Session
@@ -52,9 +53,14 @@ export function openThreadPointers(
   root: StateRoot | StateDirectory,
   knownSession: (id: string) => boolean,
 ) {
+  const legacyPath = join("path" in root ? root.path : root.state, "thread-pointers.json");
+  const markerScope = stateScopeKey(root);
+  const ensureMigrated = () =>
+    migrateKvRecord(root, POINTERS_NS, markerScope, legacyPath, pointerListSchema);
   const listeners = new Map<string, Set<(value: DemandValue<Pointers>) => void>>();
   const current = (threadId: string): Pointers => {
     if (!knownSession(threadId)) throw Error("Unknown session");
+    ensureMigrated();
     return {
       threadId,
       pointers: readKvJson(root, POINTERS_NS, threadId, pointerListSchema) ?? [],
@@ -62,6 +68,7 @@ export function openThreadPointers(
   };
   const change = (threadId: string, edit: (rows: Pointer[]) => Pointer[]) => {
     if (!knownSession(threadId)) throw Error("Unknown session");
+    ensureMigrated();
     let changed = false;
     const pointers =
       updateKvJson(root, POINTERS_NS, threadId, pointerListSchema, (stored) => {

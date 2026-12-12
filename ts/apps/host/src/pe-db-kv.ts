@@ -2,8 +2,13 @@
  * Typed JSON and log state stored in `pe.db` `kv` (`WITHOUT ROWID`, primary key `(ns, key)`).
  * Shares the host's one `sharedPeDb` handle under `<state>/host/<serviceName>/pe.db`, falling
  * back to `<state>/pe.db` for standalone synthetic `StateRoot` fixtures.
+ *
+ * One-time upgrade migration: when a `kv` row/log is absent and has no `kv-migrated` marker, an
+ * existing legacy disk file at its exact pre-fold path is imported once in a single transaction
+ * (`onConflictDoNothing`), never clobbering existing `kv` rows and never re-importing after writes
+ * or deletes.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { and, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
@@ -16,10 +21,11 @@ import {
   type PeDb,
   type PeDbConnection,
 } from "@pe/host-internal/sqlite";
-import type { z } from "zod";
+import { z } from "zod";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "./desktop-config.ts";
 
 const { kv } = peDbSchema;
+const MIGRATED_NS = "kv-migrated";
 const warned = new Set<string>();
 
 const statePathOf = (root: StateRoot | StateDirectory): StatePath =>
@@ -107,6 +113,103 @@ const upsertRow = (db: PeDbConnection, ns: string, key: string, value: string): 
     .run();
 };
 
+const markerOf = (ns: string, key: string) => `${ns}/${key}`;
+const isMigrated = (db: PeDbConnection, marker: string) =>
+  readRow(db, MIGRATED_NS, marker) !== undefined;
+const markMigrated = (db: PeDbConnection, marker: string) =>
+  upsertRow(db, MIGRATED_NS, marker, "1");
+
+type LegacyRead =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unreadable" };
+
+const readLegacyFile = (legacyPath: string): LegacyRead => {
+  try {
+    return { kind: "ok", text: readFileSync(legacyPath, "utf8") };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    warnInvalid("legacy-file", legacyPath, error);
+    return { kind: "unreadable" };
+  }
+};
+
+function ensureJsonMigrated<T>(
+  root: StateRoot | StateDirectory,
+  ns: string,
+  key: string,
+  schema: z.ZodType<T>,
+  legacyPath?: string,
+): void {
+  if (!legacyPath) return;
+  const marker = markerOf(ns, key);
+  const existing = openForRead(root);
+  if (existing) {
+    try {
+      if (readRow(existing.db, ns, key) !== undefined || isMigrated(existing.db, marker)) return;
+    } catch (error) {
+      throw new StateUnavailable(statePathOf(root), error);
+    }
+  }
+  if (!existsSync(legacyPath)) return;
+  const legacy = readLegacyFile(legacyPath);
+  if (legacy.kind !== "ok") return;
+  const parsed = decodeJson(ns, key, legacy.text, schema);
+  const db = openForWrite(root);
+  try {
+    db.transaction(`kv.migrate.${ns}`, (tx) => {
+      if (isMigrated(tx, marker)) return;
+      if (parsed !== undefined && readRow(tx, ns, key) === undefined) {
+        upsertRow(tx, ns, key, JSON.stringify(parsed));
+      }
+      markMigrated(tx, marker);
+    });
+  } catch (error) {
+    throw new StateUnavailable(statePathOf(root), error);
+  }
+}
+
+/** One-time migration of a legacy `Record<string, T>` JSON file into per-key `kv` rows. */
+export function migrateKvRecord<T>(
+  root: StateRoot | StateDirectory,
+  ns: string,
+  markerScope: string,
+  legacyPath: string,
+  valueSchema: z.ZodType<T>,
+): void {
+  const marker = markerOf(ns, markerScope);
+  const existing = openForRead(root);
+  if (existing) {
+    try {
+      if (isMigrated(existing.db, marker)) return;
+    } catch (error) {
+      throw new StateUnavailable(statePathOf(root), error);
+    }
+  }
+  if (!existsSync(legacyPath)) return;
+  const legacy = readLegacyFile(legacyPath);
+  if (legacy.kind !== "ok") return;
+  const parsed = decodeJson(ns, markerScope, legacy.text, z.record(z.string(), valueSchema));
+  const db = openForWrite(root);
+  try {
+    db.transaction(`kv.migrate.${ns}`, (tx) => {
+      if (isMigrated(tx, marker)) return;
+      if (parsed !== undefined) {
+        for (const [entryKey, entryValue] of Object.entries(parsed)) {
+          tx.insert(kv)
+            .values({ ns, key: entryKey, value: JSON.stringify(entryValue) })
+            .onConflictDoNothing({ target: [kv.ns, kv.key] })
+            .run();
+        }
+      }
+      markMigrated(tx, marker);
+    });
+  } catch (error) {
+    throw new StateUnavailable(statePathOf(root), error);
+  }
+}
+
 /** Portable POSIX relative scope key under `state` (no drive letters or backslashes). */
 export function stateScopeKey(root: StateRoot | StateDirectory): string {
   if (!("path" in root)) return "root";
@@ -119,7 +222,9 @@ export function readKvJson<T>(
   ns: string,
   key: string,
   schema: z.ZodType<T>,
+  legacyPath?: string,
 ): T | undefined {
+  ensureJsonMigrated(root, ns, key, schema, legacyPath);
   const db = openForRead(root);
   if (!db) return undefined;
   let raw: string | undefined;
@@ -142,7 +247,10 @@ export function writeKvJson<T>(
   const serialized = JSON.stringify(valid);
   const db = openForWrite(root);
   try {
-    db.transaction(`kv.${ns}`, (tx) => upsertRow(tx, ns, key, serialized));
+    db.transaction(`kv.${ns}`, (tx) => {
+      upsertRow(tx, ns, key, serialized);
+      markMigrated(tx, markerOf(ns, key));
+    });
   } catch (error) {
     throw new StateUnavailable(statePathOf(root), error);
   }
@@ -155,7 +263,9 @@ export function updateKvJson<T>(
   key: string,
   schema: z.ZodType<T>,
   edit: (current: T | undefined) => T | undefined,
+  legacyPath?: string,
 ): T | undefined {
+  ensureJsonMigrated(root, ns, key, schema, legacyPath);
   const db = openForWrite(root);
   let callerError: unknown;
   let hasCallerError = false;
@@ -174,6 +284,7 @@ export function updateKvJson<T>(
       if (next === undefined || next === current) return current;
       const valid = schema.parse(next);
       upsertRow(tx, ns, key, JSON.stringify(valid));
+      markMigrated(tx, markerOf(ns, key));
       return valid;
     });
   } catch (error) {
@@ -200,12 +311,77 @@ const lastLogSeq = (db: PeDbConnection, ns: string, prefix: string, upper: strin
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
 };
 
+export interface LegacyLogMigration<T> {
+  readonly legacyPath?: string;
+  readonly seqOf?: (row: T) => number;
+  readonly maxLines?: number;
+}
+
+function ensureLogMigrated<T>(
+  root: StateRoot | StateDirectory,
+  ns: string,
+  scope: string,
+  schema: z.ZodType<T>,
+  migration?: LegacyLogMigration<T>,
+): void {
+  const legacyPath = migration?.legacyPath;
+  if (!legacyPath) return;
+  const marker = markerOf(ns, scope);
+  const { prefix, upper } = logRange(scope);
+  const existing = openForRead(root);
+  if (existing) {
+    try {
+      if (isMigrated(existing.db, marker) || lastLogSeq(existing.db, ns, prefix, upper) > 0) return;
+    } catch (error) {
+      throw new StateUnavailable(statePathOf(root), error);
+    }
+  }
+  if (!existsSync(legacyPath)) return;
+  const legacy = readLegacyFile(legacyPath);
+  if (legacy.kind !== "ok") return;
+  const decoded: T[] = [];
+  for (const [index, rawLine] of legacy.text.split(/\r?\n/).entries()) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const parsed = decodeJson(ns, `${scope}:legacy:${index + 1}`, trimmed, schema);
+    if (parsed !== undefined) decoded.push(parsed);
+  }
+  const rows = migration.maxLines ? decoded.slice(-migration.maxLines) : decoded;
+  const db = openForWrite(root);
+  try {
+    db.transaction(`kv.migrate.${ns}`, (tx) => {
+      if (isMigrated(tx, marker) || lastLogSeq(tx, ns, prefix, upper) > 0) {
+        markMigrated(tx, marker);
+        return;
+      }
+      let nextSeq = 0;
+      for (const row of rows) {
+        const candidate = migration.seqOf?.(row);
+        const seq =
+          candidate !== undefined && Number.isSafeInteger(candidate) && candidate > 0
+            ? candidate
+            : nextSeq + 1;
+        nextSeq = Math.max(nextSeq, seq);
+        tx.insert(kv)
+          .values({ ns, key: logKey(prefix, seq), value: JSON.stringify(row) })
+          .onConflictDoNothing({ target: [kv.ns, kv.key] })
+          .run();
+      }
+      markMigrated(tx, marker);
+    });
+  } catch (error) {
+    throw new StateUnavailable(statePathOf(root), error);
+  }
+}
+
 export function readKvLog<T>(
   root: StateRoot | StateDirectory,
   ns: string,
   scope: string,
   schema: z.ZodType<T>,
+  migration?: LegacyLogMigration<T>,
 ): T[] {
+  ensureLogMigrated(root, ns, scope, schema, migration);
   const db = openForRead(root);
   if (!db) return [];
   const { prefix, upper } = logRange(scope);
@@ -234,7 +410,9 @@ export function appendKvLog<T>(
   scope: string,
   schema: z.ZodType<T>,
   build: (lastSeq: number) => { readonly seq?: number; readonly value: T },
+  migration?: LegacyLogMigration<T>,
 ): T {
+  ensureLogMigrated(root, ns, scope, schema, migration);
   const db = openForWrite(root);
   const { prefix, upper } = logRange(scope);
   let callerError: unknown;
@@ -253,6 +431,7 @@ export function appendKvLog<T>(
       const seq = built.seq ?? last + 1;
       const valid = schema.parse(built.value);
       upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(valid));
+      markMigrated(tx, markerOf(ns, scope));
       return valid;
     });
   } catch (error) {
@@ -261,7 +440,14 @@ export function appendKvLog<T>(
   }
 }
 
-export function kvLogBytes(root: StateRoot | StateDirectory, ns: string, scope: string): number {
+export function kvLogBytes<T>(
+  root: StateRoot | StateDirectory,
+  ns: string,
+  scope: string,
+  schema?: z.ZodType<T>,
+  migration?: LegacyLogMigration<T>,
+): number {
+  if (schema && migration?.legacyPath) ensureLogMigrated(root, ns, scope, schema, migration);
   const db = openForRead(root);
   if (!db) return 0;
   const { prefix, upper } = logRange(scope);
@@ -282,13 +468,27 @@ export function kvLogBytes(root: StateRoot | StateDirectory, ns: string, scope: 
   }
 }
 
+const stringSchema = z.string();
+
+export function migrateKvLogBounded(
+  root: StateRoot | StateDirectory,
+  ns: string,
+  scope: string,
+  legacyPath: string,
+  maxLines: number,
+): void {
+  ensureLogMigrated(root, ns, scope, stringSchema, { legacyPath, maxLines });
+}
+
 export async function appendKvLogBounded(
   root: StateRoot | StateDirectory,
   ns: string,
   scope: string,
   lines: readonly string[],
   maxLines: number,
+  legacyPath?: string,
 ): Promise<void> {
+  if (legacyPath) ensureLogMigrated(root, ns, scope, stringSchema, { legacyPath, maxLines });
   if (!lines.length) return;
   const db = openForWrite(root);
   const { prefix, upper } = logRange(scope);
@@ -304,5 +504,6 @@ export async function appendKvLogBounded(
         .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lte(kv.key, logKey(prefix, seq - maxLines))))
         .run();
     }
+    markMigrated(tx, markerOf(ns, scope));
   });
 }
