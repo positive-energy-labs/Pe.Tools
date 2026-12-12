@@ -489,6 +489,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const identityLayer = Layer.succeed(RequestIdentity, {
           requestId: "req-read-1",
           caller: { kind: "human", via: "local" },
+          readOnly: false,
         });
         const readEnv = Layer.mergeAll(depsLayer, identityLayer);
 

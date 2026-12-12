@@ -263,11 +263,18 @@ export class HostConfig extends Context.Service<
 >()("pe/HostConfig") {}
 
 /* ── 7. HostContributions: what a shell adds ──────────────────────────────────────────────── */
+/** Value carried by `RequestIdentity`: who crossed the door, under which request, and whether writes are forbidden. */
+export interface RequestIdentityValue {
+  readonly requestId: string;
+  readonly caller: Caller;
+  readonly readOnly: boolean;
+}
 /** Per-request identity; core provides it around every route and tool call. */
-export class RequestIdentity extends Context.Service<
-  RequestIdentity,
-  { readonly requestId: string; readonly caller: Caller }
->()("pe/RequestIdentity") {}
+export class RequestIdentity extends Context.Service<RequestIdentity, RequestIdentityValue>()(
+  "pe/RequestIdentity",
+) {}
+/** Branded write-capable identity. Minted only by `writer(id)` in `src/identity.ts` after checking `readOnly` and `RunRegistry`. */
+export type Writer = RequestIdentityValue & Brand.Brand<"Writer">;
 /** The seam-2 outcome, defined once and shared with `RevitFleet.dispatch`. */
 export type AttemptOutcome =
   | { readonly kind: "succeeded"; readonly result: unknown }
