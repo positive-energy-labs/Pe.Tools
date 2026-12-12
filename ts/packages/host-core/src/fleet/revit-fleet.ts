@@ -1,5 +1,5 @@
 import type { DocumentLineageEvent } from "@pe/host-contracts/agent";
-import { BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import { BridgeWireFields, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
 import {
   Context,
   Deferred,
@@ -740,11 +740,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       ): Effect.fn.Return<Dispatched> {
         let wireBody: string;
         try {
+          const via = attempt.via?.trim();
           wireBody = JSON.stringify({
-            requestId: attempt.requestId,
-            key: attempt.key,
-            body: attempt.body ?? {},
-            ...(attempt.target ? { target: attempt.target } : {}),
+            [BridgeWireFields.RequestId]: attempt.requestId,
+            [BridgeWireFields.Key]: attempt.key,
+            [BridgeWireFields.Body]: attempt.body ?? {},
+            ...(attempt.target ? { [BridgeWireFields.Target]: attempt.target } : {}),
+            ...(via ? { [BridgeWireFields.Via]: via } : {}),
           });
         } catch {
           return refusedDispatched("Attempt payload could not be serialized as JSON.");

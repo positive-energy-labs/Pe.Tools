@@ -81,6 +81,8 @@ export interface Attempt {
   readonly key: string;
   readonly body: unknown;
   readonly target: DocumentActTarget | null;
+  /** Derived command provenance forwarded on `/op` for `Internal == true` ops (`null` for direct `/call` and `RevitRead.native`). */
+  readonly via: string | null;
 }
 export interface Dispatched {
   readonly outcome: AttemptOutcome;
@@ -145,6 +147,8 @@ export interface StepRunner {
     readonly body: unknown;
     readonly target: DocumentActTarget | null;
     readonly requestId?: string;
+    /** Optional override for derived command provenance; omitted stamps the owning command's `key`. */
+    readonly via?: string | null;
   }) => Effect.Effect<Dispatched, Refused>;
   readonly contributed: (step: {
     readonly kind: string;

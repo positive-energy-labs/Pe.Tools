@@ -99,6 +99,15 @@ export const command = Effect.gen(function* () {
   const stored = yield* history.at(point.id);
   yield* journal.cancelRun({ thread: "t", turn: "u" });
   yield* fleet.cancel("req-1");
+  // @ts-expect-error `via` is required on `Attempt` (`null` for direct dispatch, command key for derived commands — D-012).
+  yield* fleet.dispatch({
+    requestId: "req-no-via",
+    intentSha: digest,
+    sessionId: "s1",
+    key: "ducts.apply",
+    body: {},
+    target: null,
+  });
   return { sessions: roster.sessions.length, kept: Option.isSome(stored) };
 });
 const _r: Effect.Effect<

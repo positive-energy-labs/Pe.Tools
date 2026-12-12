@@ -48,6 +48,8 @@ import {
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTRACT_VERSION,
+  HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
   PE_MCP_PATH,
@@ -388,7 +390,7 @@ async function bootLiveHost(options: {
   };
 }
 
-describe("Wave 5 Live-Integrity Witnesses (D-005..D-011, zero mocks)", () => {
+describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
   test("D-005: Pea MCP pe_do routes capabilityAct purely in-process with zero loopback HTTP, records Pea receipt in pe.db, and refuses read-only client turns", async () => {
     const dispatchedOps: Array<{ key: string; requestId: string; body: unknown }> = [];
     const mcpSessions = new Map<string, T3McpSession>([
@@ -1506,6 +1508,395 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-011, zero mocks)", () => {
           target: { key: DOC_KEY, fence: DOC_FENCE },
         },
       ]);
+    } finally {
+      retireContext(humanContext);
+      await host.close();
+    }
+  });
+
+  test("D-012: POST /actions sheet.apply forwards via='sheet.apply' on /op/run through OpCallGate, while direct POST /call cannot forge via", async () => {
+    const ductsSnapshot = {
+      ...structuredClone(ductSliceSnapshot),
+      nodes: ductSliceSnapshot.nodes.map((node) =>
+        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+      ),
+    };
+    const internalDispatches: Array<{
+      readonly key: string;
+      readonly hasViaKey: boolean;
+      readonly via: unknown;
+    }> = [];
+
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        const hasViaKey = Object.hasOwn(body, "via");
+        const via = body.via;
+
+        // Mirror Revit's `OpCallGate.Require(op.Definition, via, body)` for Internal == true ops!
+        if (opKey === "ducts.apply" || opKey === "revit.detail.parameter-values") {
+          internalDispatches.push({ key: opKey, hasViaKey, via });
+          if (typeof via !== "string" || via.trim().length === 0) {
+            return jsonReply(
+              {
+                requestId,
+                key: opKey,
+                verdict: "failed",
+                code: "BadRequest",
+                detail: `'${opKey}' is internal; invoke its derived command.`,
+              },
+              400,
+            );
+          }
+        }
+
+        if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: ductsSnapshot,
+          });
+        }
+        if (opKey === "ducts.tables") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
+          });
+        }
+        if (opKey === "ducts.apply.plan") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            ranOn: body.target,
+            result: {
+              previewOnly: true,
+              writes: [{ kind: "store", id: 0, outcome: "planned" }],
+              counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
+              storeRevision: 1,
+            },
+          });
+        }
+        if (opKey === "ducts.apply") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            ranOn: body.target,
+            touched: { kind: "wrote", created: [], modified: [0], deleted: [] },
+            result: {
+              previewOnly: false,
+              writes: [{ kind: "store", id: 0, outcome: "written" }],
+              counts: { planned: 0, written: 1, refused: 0, unchanged: 0 },
+              storeRevision: 2,
+            },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+
+      // Stage one rule table edit on `duct-systems` so `sheet.plan` + `sheet.apply` dispatch `ducts.apply`!
+      const ws = host.readRuntime.workspace!;
+      const fansWorkKey = bindWork("fans", DOC_KEY);
+      const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
+      expect(
+        (await ws.start(fansWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
+      ).toBe(true);
+      expect(
+        (await ws.start(ductsWorkKey, {}, { kind: "human", via: "local" }, randomUUID())).ok,
+      ).toBe(true);
+      const ductsInitial = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      expect(ductsInitial).not.toBeNull();
+      const stagedRule = await ws.write(
+        ductsWorkKey,
+        "duct-systems",
+        { kind: "human", via: "local" },
+        {
+          kind: "apply",
+          expectedRevision: ductsInitial!.revision,
+          press: "press-d012-apply",
+          label: "Stage round elbow rule table for D-012 witness",
+          patches: [
+            {
+              path: ["rules", "elbow-round-smooth", "edit"],
+              value: { value: { table: "CD3-21" } },
+            },
+          ],
+        },
+      );
+      expect(stagedRule.ok).toBe(true);
+      const ductsViewed = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      expect(ductsViewed).not.toBeNull();
+
+      // 1. Run `sheet.plan`, then `sheet.apply` -> `ducts.apply` MUST carry `via: "sheet.apply"` and succeed!
+      const planId = randomUUID();
+      const planRes = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: planId,
+          key: "sheet.plan",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: { work: { key: ductsWorkKey, revision: ductsViewed!.revision } },
+        }),
+      });
+      expect(planRes.status).toBe(202);
+      const settledPlan = await settle(host.journal.wait(planId));
+      expect(settledPlan.state).toBe("succeeded");
+
+      const applyId = randomUUID();
+      const applyRes = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: applyId,
+          key: "sheet.apply",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: {
+            work: { key: ductsWorkKey, revision: ductsViewed!.revision },
+          },
+        }),
+      });
+      expect(applyRes.status, `sheet.apply response: ${applyRes.text}`).toBe(202);
+      const settledApply = await settle(host.journal.wait(applyId));
+      expect(settledApply.state).toBe("succeeded");
+      expect(
+        settledApply.steps.some((s) => s.key === "ducts.apply" && s.state === "succeeded"),
+      ).toBe(true);
+      expect(internalDispatches).toEqual([
+        { key: "ducts.apply", hasViaKey: true, via: "sheet.apply" },
+      ]);
+
+      // 2. Direct `POST /call` for `ducts.apply` MUST be refused (raw mutation retired on `/call`, never forges `via`).
+      const directApplyCall = await rawHttp(`${host.baseUrl}/call`, {
+        method: "POST",
+        headers: {
+          ...apiHeaders,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: DOC_KEY,
+          [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID,
+        },
+        body: JSON.stringify({ key: "ducts.apply", request: {} }),
+      });
+      expect(directApplyCall.status).toBe(409);
+      expect(internalDispatches).toHaveLength(1);
+
+      // 3. Direct `POST /call` for an Internal == true Read op (`revit.detail.parameter-values`) MUST
+      //    omit `via` on the wire so Revit's `OpCallGate.Require` refuses it with 400!
+      const directInternalRead = await rawHttp(`${host.baseUrl}/call`, {
+        method: "POST",
+        headers: {
+          ...apiHeaders,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: DOC_KEY,
+          [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID,
+        },
+        body: JSON.stringify({
+          key: "revit.detail.parameter-values",
+          request: { edits: [{ elementId: 101, parameterName: "Mark", value: "M1" }] },
+        }),
+      });
+      expect(directInternalRead.status).toBe(400);
+      expect(directInternalRead.text).toContain(
+        "'revit.detail.parameter-values' is internal; invoke its derived command.",
+      );
+      expect(internalDispatches).toEqual([
+        { key: "ducts.apply", hasViaKey: true, via: "sheet.apply" },
+        { key: "revit.detail.parameter-values", hasViaKey: false, via: undefined },
+      ]);
+    } finally {
+      retireContext(humanContext);
+      await host.close();
+    }
+  });
+
+  test("D-013: Staging Work via POST /pe/route-state/duct-systems/apply keeps POST /pe/reads/value fans.roster 200 and reflects staged Work", async () => {
+    const ductsSnapshot = {
+      ...structuredClone(ductSliceSnapshot),
+      nodes: ductSliceSnapshot.nodes.map((node) =>
+        node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+      ),
+    };
+    const seenRosterLabelParams: Array<string | undefined> = [];
+
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        if (opKey === "ducts.snapshot.roster" || opKey === "ducts.snapshot.walk") {
+          if (opKey === "ducts.snapshot.roster") {
+            seenRosterLabelParams.push(
+              (body.body as { labelParameter?: string } | undefined)?.labelParameter,
+            );
+          }
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: ductsSnapshot,
+          });
+        }
+        if (opKey === "ducts.tables") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+
+      // 1. Read initial revisions for `duct-systems` and `fans` Work via HTTP.
+      const getDucts0 = await rawHttp(
+        `${host.baseUrl}/pe/route-state/duct-systems?target=${encodeURIComponent(DOC_KEY)}`,
+        { method: "GET", headers: apiHeaders },
+      );
+      expect(getDucts0.status).toBe(200);
+      const initialDucts = JSON.parse(getDucts0.text) as { revision: number };
+
+      const getFans0 = await rawHttp(
+        `${host.baseUrl}/pe/route-state/fans?target=${encodeURIComponent(DOC_KEY)}`,
+        { method: "GET", headers: apiHeaders },
+      );
+      expect(getFans0.status).toBe(200);
+      const initialFans = JSON.parse(getFans0.text) as { revision: number };
+
+      // 2. Stage real Work via `POST /pe/route-state/duct-systems/apply?target=<DOC_KEY>` and
+      //    `POST /pe/route-state/fans/apply?target=<DOC_KEY>`
+      //    (writes real RouteWorkspace `{ version: 1, schemaVersion, revision, doc }` envelopes into pe.db).
+      const applyDuctsRes = await rawHttp(
+        `${host.baseUrl}/pe/route-state/duct-systems/apply?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: apiHeaders,
+          body: JSON.stringify({
+            expectedRevision: initialDucts.revision,
+            press: "press-d013-stage-ducts",
+            label: "Stage rule table and labelParameter for D-013 witness",
+            patches: [
+              {
+                path: ["rules", "elbow-round-smooth", "edit"],
+                value: { value: { table: "CD3-21" } },
+              },
+              {
+                path: ["labelParameter", "edit"],
+                value: { value: "PE_Equipment_Mark" },
+              },
+            ],
+          }),
+        },
+      );
+      expect(applyDuctsRes.status).toBe(200);
+      const stagedDucts = JSON.parse(applyDuctsRes.text) as { ok?: boolean; revision: number };
+      expect(stagedDucts.ok).toBe(true);
+      expect(stagedDucts.revision).toBe(initialDucts.revision + 1);
+
+      const fanSubjectCode = subjectCode({
+        keyKind: "UniqueId",
+        key: uniqueIdSchema.parse("fixture:100"),
+      });
+      const applyFansRes = await rawHttp(
+        `${host.baseUrl}/pe/route-state/fans/apply?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: apiHeaders,
+          body: JSON.stringify({
+            expectedRevision: initialFans.revision,
+            press: "press-d013-stage-fans",
+            label: "Stage ratedEsp for D-013 witness",
+            patches: [
+              {
+                path: ["ratedEsp", fanSubjectCode, "edit"],
+                value: { value: { inWg: 1.75 } },
+              },
+            ],
+          }),
+        },
+      );
+      expect(applyFansRes.status).toBe(200);
+      const stagedFans = JSON.parse(applyFansRes.text) as { ok?: boolean; revision: number };
+      expect(stagedFans.ok).toBe(true);
+      expect(stagedFans.revision).toBe(initialFans.revision + 1);
+
+      // Prove pe.db actually stores the RouteWorkspace envelope (`version`, `schemaVersion`, `revision`, `doc`).
+      const inspectDb = new DatabaseSync(host.dbPath, { readOnly: true });
+      try {
+        for (const [kind, expectedRev] of [
+          ["duct-systems", stagedDucts.revision],
+          ["fans", stagedFans.revision],
+        ] as const) {
+          const row = inspectDb
+            .prepare("SELECT revision, doc_json FROM subject WHERE kind = ?")
+            .get(kind) as { revision: number; doc_json: string } | undefined;
+          expect(row).toBeDefined();
+          expect(row!.revision).toBe(expectedRev);
+          const rawEnvelope = JSON.parse(row!.doc_json) as Record<string, unknown>;
+          expect(rawEnvelope.version).toBe(1);
+          expect(rawEnvelope.revision).toBe(expectedRev);
+          expect(typeof rawEnvelope.schemaVersion).toBe("number");
+          expect(rawEnvelope.doc).toBeDefined();
+        }
+      } finally {
+        inspectDb.close();
+      }
+
+      // 3. Call real `POST /pe/reads/value` `fans.roster` (invokes `ductsCoreReads.designLayers` -> `WorkRead` -> `ductsDocumentSchema.parse`).
+      //    MUST return HTTP 200 (zero 500 `Unrecognized keys: "version", "schemaVersion", "revision", "doc"`)
+      //    AND reflect the staged `ratedEsp` (1.75 in-wg) in the returned roster!
+      const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.roster",
+          args: { target: DOC_KEY },
+        }),
+      });
+      expect(rosterRes.status).toBe(200);
+      expect(rosterRes.text).not.toContain("Unrecognized keys");
+      const rosterJson = JSON.parse(rosterRes.text) as {
+        value: {
+          rows: Array<{ unitId: number; ratedEspInWg: number | null }>;
+        };
+      };
+      const fanRow = rosterJson.value.rows.find((r) => r.unitId === 100);
+      expect(fanRow).toBeDefined();
+      expect(fanRow!.ratedEspInWg).toBe(1.75);
+
+      // 4. Also call `ducts.overview` to verify `ductsCoreReads.designLayers` feeds staged `labelParameter`!
+      seenRosterLabelParams.length = 0;
+      const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "ducts.overview",
+          args: { target: DOC_KEY },
+        }),
+      });
+      expect(overviewRes.status).toBe(200);
+      expect(seenRosterLabelParams).toContain("PE_Equipment_Mark");
     } finally {
       retireContext(humanContext);
       await host.close();

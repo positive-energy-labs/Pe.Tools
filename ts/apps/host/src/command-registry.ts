@@ -602,6 +602,7 @@ function withJournaledDispatch(fleet: RevitFleet["Service"]): RevitFleet["Servic
             target: attempt.target,
             body: attempt.body,
             requestId: attempt.requestId,
+            ...(attempt.via !== null ? { via: attempt.via } : {}),
           })
           .pipe(
             Effect.catch((refusal) =>

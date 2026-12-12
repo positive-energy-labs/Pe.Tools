@@ -583,14 +583,13 @@ function retireCells(
   at: number,
   onFact?: FactCollector,
 ): ActionReceipt["retirements"] {
-  const { fulfilled } = retireWork(
+  const { fulfilled, revision } = retireWork(
     db,
     plan.key,
     { consumedAt: plan.consumedAt, paths: plan.paths, receiptId },
     at,
   );
   const address = workAddress(plan.key);
-  const revision = readWork(db, plan.key).revision;
   const deps: ReadonlyArray<FeedDep> = [feedDep.work(address)];
   fact(
     db,
@@ -930,6 +929,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           step: { ...step },
           intentSha: row.intentSha as Sha256,
           act: actOf(row.draft.target),
+          commandVia: row.draft.key,
           route,
         };
       });
@@ -939,6 +939,8 @@ export const makeJournal = (options: JournalOptions = {}) =>
       readonly step: Step;
       readonly intentSha: Sha256;
       readonly act: DocumentActTarget | null;
+      /** Derived command provenance forwarded on `/op` (`null` suppresses `via`). */
+      readonly commandVia: string | null;
       readonly route: StepRoute;
     }
     const send = (id: string, begun: Begun) =>
@@ -962,6 +964,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 key: step.key,
                 body: step.input,
                 target: begun.act,
+                via: begun.commandVia,
               });
         const fiber = yield* Effect.forkChild(
           Effect.sync(() => {
@@ -1091,6 +1094,8 @@ export const makeJournal = (options: JournalOptions = {}) =>
         /** Who sends it, or why nothing on this host can. */
         readonly route: StepRoute | Refused;
         readonly via?: string;
+        /** Derived command provenance for native Revit dispatches (`undefined` stamps `draft.key`). */
+        readonly commandVia?: string | null;
         readonly act: DocumentActTarget | null;
       },
     ) =>
@@ -1158,9 +1163,14 @@ export const makeJournal = (options: JournalOptions = {}) =>
             row.draft.steps.push(step);
             save(tx, row, at, undefined, onFact);
             if (refusal) return refusal;
+            const commandVia = spec.commandVia === undefined ? row.draft.key : spec.commandVia;
+            const stepIntentSha =
+              commandVia === row.draft.key
+                ? (row.intentSha as Sha256)
+                : sha256Hex(canonicalJson({ intentSha: row.intentSha, via: commandVia }));
             return route instanceof Refused
               ? route
-              : { step: { ...step }, intentSha: row.intentSha as Sha256, act: spec.act, route };
+              : { step: { ...step }, intentSha: stepIntentSha, act: spec.act, commandVia, route };
           })
           .pipe(Effect.mapError(storage));
         yield* announce([id]);
@@ -1189,6 +1199,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 message: "A Revit step needs a session id",
                 status: 422,
               }),
+          commandVia: step.via,
           act: step.target,
         }),
       contributed: (step) => {
@@ -1909,10 +1920,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
         Effect.gen(function* () {
           // The dep is recorded before the read, so a write racing it moves the reader's seq.
           yield* (yield* FeedDeps).record(`work:${workAddress(key)}` as FeedDep);
-          const { doc, revision } = yield* db
-            .read((tx) => readWork(tx, key))
-            .pipe(Effect.mapError(storage));
-          return { doc, revision };
+          const stored = yield* db.read((tx) => readWork(tx, key)).pipe(Effect.mapError(storage));
+          if (stored instanceof Refused) return yield* stored;
+          return { doc: stored.doc, revision: stored.revision };
         }),
     });
 
@@ -1969,7 +1979,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       retire: (key, retirement, by) =>
         guarded("work.retire", by, (tx, _caller, at) => {
           const result = retireWork(tx, key, retirement, at);
-          if (result.retired.length) published(tx, key, readWork(tx, key).revision, at);
+          if (result.retired.length) published(tx, key, result.revision, at);
           return result;
         }),
     });

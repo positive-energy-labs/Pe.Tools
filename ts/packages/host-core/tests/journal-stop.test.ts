@@ -6,7 +6,13 @@ import { and, eq } from "drizzle-orm";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
-import { documentKeySchema, type Caller, type WorkKey } from "@pe/host-contracts/agent";
+import {
+  bindWork,
+  documentKeySchema,
+  workKey,
+  type Caller,
+  type WorkKey,
+} from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
   CheckpointHistory,
@@ -1250,6 +1256,105 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(foreignReplay.status).toBe(403);
         expect(docFence.openId).toBe("open-1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
+      }),
+  );
+
+  effectTest(
+    "13. D-013: WorkRead.get unwraps RouteWorkspace envelopes, preserves plain non-envelope docs, and refuses malformed envelopes",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("d013-work-unwrap");
+        const db = Context.get(host.ctx, AuthorityDb);
+        const workRead = Context.get(host.ctx, WorkRead);
+
+        const ductsKey = bindWork("duct-systems", DOC);
+        const plainKey = bindWork("fans", DOC);
+        const badVersionKey = bindWork("families", DOC);
+        const badExtraKey = bindWork("takeoffs", DOC);
+
+        const stagedDuctsDoc = {
+          rules: { "elbow-round-smooth": { edit: { value: { table: "CD3-21" } } } },
+        };
+        const plainDoc = { cells: { fanA: { cfm: 1200 } } };
+
+        yield* db.tx("seed-d013", (tx) => {
+          tx.insert(peDbSchema.subject)
+            .values([
+              {
+                kind: ductsKey.route,
+                scopeKey: workKey(ductsKey),
+                revision: 3,
+                history: 1,
+                sink: "work",
+                docJson: JSON.stringify({
+                  version: 1,
+                  schemaVersion: 4,
+                  revision: 3,
+                  doc: stagedDuctsDoc,
+                }),
+                updatedMs: 1_700_000_000_000,
+              },
+              {
+                kind: plainKey.route,
+                scopeKey: workKey(plainKey),
+                revision: 2,
+                history: 1,
+                sink: "work",
+                docJson: JSON.stringify(plainDoc),
+                updatedMs: 1_700_000_000_000,
+              },
+              {
+                kind: badVersionKey.route,
+                scopeKey: workKey(badVersionKey),
+                revision: 1,
+                history: 1,
+                sink: "work",
+                docJson: JSON.stringify({
+                  version: 99,
+                  revision: 1,
+                  doc: { stale: true },
+                }),
+                updatedMs: 1_700_000_000_000,
+              },
+              {
+                kind: badExtraKey.route,
+                scopeKey: workKey(badExtraKey),
+                revision: 1,
+                history: 1,
+                sink: "work",
+                docJson: JSON.stringify({
+                  version: 1,
+                  revision: 1,
+                  doc: {},
+                  unexpected: true,
+                }),
+                updatedMs: 1_700_000_000_000,
+              },
+            ])
+            .returning({ id: peDbSchema.subject.id })
+            .all();
+        });
+
+        // 1. Valid RouteWorkspace envelope unwraps `.doc` and `.revision`.
+        const unwrapped = yield* workRead.get(ductsKey).pipe(Effect.provide(FeedDepsNoopLayer));
+        expect(unwrapped).toEqual({ doc: stagedDuctsDoc, revision: 3 });
+
+        // 2. Plain non-envelope Work doc passes through untouched with its subject.revision.
+        const plain = yield* workRead.get(plainKey).pipe(Effect.provide(FeedDepsNoopLayer));
+        expect(plain).toEqual({ doc: plainDoc, revision: 2 });
+
+        // 3. Malformed envelopes refuse with `work.corrupt` (zero silent fallback).
+        const badVer = yield* Effect.flip(
+          workRead.get(badVersionKey).pipe(Effect.provide(FeedDepsNoopLayer)),
+        );
+        expect(badVer.problem).toBe("work.corrupt");
+        expect(badVer.status).toBe(500);
+
+        const badExtra = yield* Effect.flip(
+          workRead.get(badExtraKey).pipe(Effect.provide(FeedDepsNoopLayer)),
+        );
+        expect(badExtra.problem).toBe("work.corrupt");
+        expect(badExtra.status).toBe(500);
       }),
   );
 });

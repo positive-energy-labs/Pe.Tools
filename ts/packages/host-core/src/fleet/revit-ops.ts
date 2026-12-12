@@ -38,6 +38,7 @@ export interface RevitOpsClient {
       readonly sessionId: string;
       readonly body: RevitOpRequest<K>;
       readonly target: DocumentActTarget | null;
+      readonly via?: string | null;
     },
   ) => Effect.Effect<TypedDispatched<K>>;
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched>;
@@ -58,9 +59,11 @@ export const makeRevitOps: Effect.Effect<RevitOpsClient, never, RevitFleet | Rev
           readonly sessionId: string;
           readonly body: RevitOpRequest<K>;
           readonly target: DocumentActTarget | null;
+          readonly via?: string | null;
         },
-      ): Effect.Effect<TypedDispatched<K>> =>
-        fleet
+      ): Effect.Effect<TypedDispatched<K>> => {
+        const via = options.via ?? null;
+        return fleet
           .dispatch({
             requestId: options.requestId,
             intentSha: sha256Hex(
@@ -69,14 +72,17 @@ export const makeRevitOps: Effect.Effect<RevitOpsClient, never, RevitFleet | Rev
                 key,
                 body: options.body,
                 target: options.target,
+                ...(via !== null ? { via } : {}),
               }),
             ),
             sessionId: options.sessionId,
             key,
             body: options.body,
             target: options.target,
+            via,
           })
-          .pipe(Effect.map((dispatched) => dispatched as TypedDispatched<K>)),
+          .pipe(Effect.map((dispatched) => dispatched as TypedDispatched<K>));
+      },
       opState: fleet.opState,
       cancel: fleet.cancel,
     };
