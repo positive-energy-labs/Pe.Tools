@@ -2,9 +2,18 @@
  * Single portable composition root for `@pe/host-core` (ADR 0072).
  *
  * Composes every core service (`CoreServices`) from the frozen bottom ports (`CorePorts`) with
- * zero module-level state so multiple independent host instances can run concurrently in one process.
+ * zero module-level state, so independent host instances run side by side in one process: every
+ * map, clock, PubSub and fiber below is allocated when the layer builds and ends with its `Scope`.
+ *
+ * Background work each build starts, and who owns it:
+ * - `PrincipalVerifier.runs` → `RunRegistry.apply` (Stop cancels the run's actions): the journal
+ *   slice, inside `journalLayer`, together with boot `ActionJournal.reconcile()`. Not repeated here.
+ * - `RevitFleet.events` and `ContentStore.changes` → `FactClock`: here (`factFeedLayer`). Neither
+ *   source knows the read door exists; the composition root is where they meet.
  */
-import { Layer } from "effect";
+import type { FeedDep } from "@pe/host-contracts/agent";
+import { feedDep } from "@pe/host-contracts/agent/feed";
+import { Effect, Layer, Stream } from "effect";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
@@ -14,16 +23,17 @@ import {
 } from "./history/index.ts";
 import { homeReadLayer, homesServiceLayer, type HomeReadOptions } from "./homes/index.ts";
 import { journalLayer, type JournalOptions } from "./journal/index.ts";
-import type {
-  AuthorityDb,
-  BlobStore,
-  CacheDb,
+import {
   ContentStore,
-  Credentials,
-  HostConfig,
-  HostContributions,
-  PrincipalVerifier,
-  RevitTransport,
+  type AuthorityDb,
+  type BlobStore,
+  type CacheDb,
+  type ContentAddress,
+  type Credentials,
+  type HostConfig,
+  type HostContributions,
+  type PrincipalVerifier,
+  type RevitTransport,
 } from "./ports.ts";
 import {
   FactClock,
@@ -32,18 +42,20 @@ import {
   ReadRegistry,
   type RegisteredRead,
 } from "./reads/index.ts";
-import type {
-  ActionJournal,
-  CheckpointHistory,
-  HeavyReadCache,
-  HomeRead,
-  HomesService,
-  ReadDoor,
+import {
   RevitFleet,
-  RevitRead,
-  RunRegistry,
-  WorkRead,
-  WorkWrite,
+  type ActionJournal,
+  type CheckpointHistory,
+  type FleetDocument,
+  type FleetEvent,
+  type HeavyReadCache,
+  type HomeRead,
+  type HomesService,
+  type ReadDoor,
+  type RevitRead,
+  type RunRegistry,
+  type WorkRead,
+  type WorkWrite,
 } from "./services.ts";
 
 /** Every bottom port a shell (desktop, Cloudflare Worker/DO, or Gate 3 in-memory test) provides. */
@@ -82,7 +94,82 @@ export interface HostCoreOptions {
   readonly factClockMaxDeps?: number;
 }
 
-/** Composes the full portable `@pe/host-core` service graph from `CorePorts`. */
+/** A dep the clock can hold, or none: an adapter-minted id a dep cannot spell is one no read recorded. */
+const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
+  try {
+    return [spell()];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * What one content hint moves, matching what `HomeRead` records: the file, every directory that
+ * lists it, and the home root. A whole-home hint (`relPath: ""`) moves the home root only: the
+ * clock matches deps exactly, so a read of one file under that home is not fenced by it.
+ */
+const contentDeps = ({ homeId, relPath }: ContentAddress): ReadonlyArray<FeedDep> => {
+  const segments = relPath.split("/").filter((segment) => segment !== "");
+  const paths = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  return [
+    ...paths.flatMap((path) => spelled(() => feedDep.file(homeId, path))),
+    ...spelled(() => feedDep.home(homeId)),
+  ];
+};
+
+const slot = (document: FleetDocument) => `${document.sessionId}\0${document.act.key}`;
+/** Which opening a roster row is. A new revision of the same opening arrives as `document-changed`. */
+const openStamp = ({ act: { fence } }: FleetDocument) =>
+  [fence.incarnationId, fence.openId, fence.keyEpoch].join("\0");
+
+/**
+ * Moves `FactClock` from Revit and content changes, so a read whose deps move mid-evaluation
+ * retries (and a later caller never joins a flight that started before the change). One fiber per
+ * source, subscribed before the build returns, ended by the layer's `Scope`.
+ */
+const factFeedLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const clock = yield* FactClock;
+    const fleet = yield* RevitFleet;
+    const content = yield* ContentStore;
+    const commit = (deps: Iterable<FeedDep>) =>
+      Effect.forEach(deps, (dep) => clock.commit(dep), { discard: true });
+
+    // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
+    // ending is always followed by a roster without it, so the roster diff covers it.
+    let opens = new Map<string, FleetDocument>();
+    const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
+      const moved = new Set<FeedDep>([feedDep.inventory]);
+      const touch = (document: FleetDocument) =>
+        spelled(() => feedDep.document(document.act.key)).forEach((dep) => moved.add(dep));
+      if (event.type === "document-changed") touch(event.document);
+      if (event.type === "roster") {
+        const next = new Map(event.roster.documents.map((row) => [slot(row), row]));
+        for (const [key, before] of opens) {
+          const now = next.get(key);
+          if (!now || openStamp(now) !== openStamp(before)) touch(before);
+        }
+        for (const [key, now] of next) if (!opens.has(key)) touch(now);
+        opens = next;
+      }
+      return [...moved];
+    };
+
+    yield* Effect.forkScoped(
+      Stream.runForEach(fleet.events, (event) => commit(fleetDeps(event))),
+      { startImmediately: true },
+    );
+    yield* Effect.forkScoped(
+      Stream.runForEach(content.changes, (address) => commit(contentDeps(address))),
+      { startImmediately: true },
+    );
+  }),
+);
+
+/**
+ * Composes the full portable `@pe/host-core` service graph from `CorePorts`. Every call builds one
+ * independent host: two calls never share a service instance, whatever memo map builds them.
+ */
 export function hostCoreLayer(
   options: HostCoreOptions = {},
 ): Layer.Layer<CoreServices, never, CorePorts> {
@@ -108,6 +195,7 @@ export function hostCoreLayer(
   const readDeps = Layer.mergeAll(
     homes,
     cacheAndHistory,
+    // One clock per build: `ReadDoorLive` fences on it and `factFeedLayer` moves it.
     FactClock.layer(options.factClockMaxDeps),
     ReadRegistry.from(options.reads ?? []),
   );
@@ -117,5 +205,9 @@ export function hostCoreLayer(
       ? doorBase.pipe(Layer.provide(Layer.succeed(ReadDoorMaxRetries, options.readDoorMaxRetries)))
       : doorBase;
 
-  return door as Layer.Layer<CoreServices, never, CorePorts>;
+  // No cast: the compiler proves every requirement is a `CorePort`. `fresh`: the slice layers are
+  // module constants and Effect memoizes layers by reference (a forked memo map reads its parent's
+  // entries), so without it a second host built through the same memo map would reuse the first
+  // host's fleet, journal and clock. Each call is one host; sharing inside it is unchanged.
+  return Layer.fresh(factFeedLayer.pipe(Layer.provideMerge(door)));
 }
