@@ -631,7 +631,8 @@ export async function verifyTwoTabPlacePersistenceAndClose(options: {
 
 /**
  * Invariant 6: Live History `?at=` read-only view (`Recorded ...` banner + `409 history.read-only`
- * write fence), `"Compare to now"` (`?compare=now`), `"Restore"` (`onRestore`), and `"Live"` return.
+ * write fence), two-document cross-target mismatch refusal (UI + Host `409 history.document-mismatch`
+ * + readback), retained-Place isolation, `"Compare to now"`, `"Restore"`, and `"Live"` return.
  */
 export async function verifyLiveHistoryCompareAndRestore(options: {
   readonly browser: BrowserSession;
@@ -641,16 +642,28 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
   readonly runtimeService: string;
 }): Promise<void> {
   const { browser, origin, page, exceptions, runtimeService } = options;
-  const docKey = "doc:e2e-history-checkpoint-test";
+  const docA = "doc:e2e-history-doc-a";
+  const docB = "doc:e2e-history-doc-b";
   const instance = "takeoffs-main";
-  const workReadUrl = `/pe/route-state/takeoffs?target=${encodeURIComponent(docKey)}`;
-  const workApplyUrl = `/pe/route-state/takeoffs/apply?target=${encodeURIComponent(docKey)}`;
+  const readUrlOf = (doc: string) => `/pe/route-state/takeoffs?target=${encodeURIComponent(doc)}`;
+  const applyUrlOf = (doc: string) =>
+    `/pe/route-state/takeoffs/apply?target=${encodeURIComponent(doc)}`;
 
-  const view0 = JSON.parse((await fetchJsonInPage(page, workReadUrl, runtimeService)).text) as {
-    revision: number;
+  const readWork = async (doc: string) => {
+    const res = await fetchJsonInPage(page, readUrlOf(doc), runtimeService);
+    assert.equal(res.status, 200, `work.get(${doc}) failed: ${res.text}`);
+    const view = JSON.parse(res.text) as {
+      revision: number;
+      doc?: { edits?: Record<string, { edit?: { value?: unknown } }> };
+    };
+    return {
+      revision: view.revision,
+      value: view.doc?.edits?.["room-1:name"]?.edit?.value,
+    };
   };
-  const applyEdit = async (expectedRevision: number, value: string, label: string) => {
-    const res = await fetchJsonInPage(page, workApplyUrl, runtimeService, {
+
+  const applyEdit = async (doc: string, expectedRevision: number, value: string, label: string) => {
+    const res = await fetchJsonInPage(page, applyUrlOf(doc), runtimeService, {
       method: "POST",
       body: {
         patches: [{ path: ["edits", "room-1:name", "edit"], value: { value } }],
@@ -665,79 +678,153 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     return body.revision!;
   };
 
-  const rev1 = await applyEdit(view0.revision, "checkpoint-v1", "Seed checkpoint work");
+  // Seed two distinct documents: Doc A (rev 1) and Doc B (rev 1 -> checkpoint pointB -> rev 2).
+  const revA1 = await applyEdit(docA, (await readWork(docA)).revision, "docA-v1", "Seed Doc A");
+  const revB1 = await applyEdit(
+    docB,
+    (await readWork(docB)).revision,
+    "docB-checkpoint-v1",
+    "Seed Doc B checkpoint",
+  );
   const poseRes = await fetchJsonInPage(page, "/pe/history", runtimeService, {
     method: "POST",
     body: {
       kind: "page",
-      document: docKey,
+      document: docB,
       pose: { instance, route: "takeoffs", page: {}, href: "/takeoffs" },
     },
   });
   assert.equal(poseRes.status, 200, `POST /pe/history pose failed: ${poseRes.text}`);
-
   const capRes = await fetchJsonInPage(page, "/pe/history", runtimeService, {
     method: "POST",
-    body: { kind: "captured", document: docKey },
+    body: { kind: "captured", document: docB },
   });
   assert.equal(capRes.status, 200, `POST /pe/history captured failed: ${capRes.text}`);
-  const pointId = (JSON.parse(capRes.text) as { id: string }).id;
-  const rev2 = await applyEdit(rev1, "live-v2", "Advance live work past checkpoint");
+  const pointB = (JSON.parse(capRes.text) as { id: string }).id;
+  const revB2 = await applyEdit(docB, revB1, "docB-live-v2", "Advance Doc B past checkpoint");
 
   await withPage(browser, async (historyPage, historyExceptions) => {
-    const url =
-      `${origin}/takeoffs?at=${encodeURIComponent(pointId)}` +
-      `&target=${encodeURIComponent(docKey)}&atInstance=${encodeURIComponent(instance)}`;
-    const nav = await historyPage.send("Page.navigate", { url });
-    assert.equal(nav.errorText, undefined);
-
     const input = gestures(historyPage);
+    const click = async (name: string) => {
+      const res = await input.click({ role: "button", name });
+      assert.equal(res.outcome, "done", `click(${name}) failed: ${JSON.stringify(res)}`);
+    };
+    let loadResolvers: Array<() => void> = [];
+    historyPage.subscribe(({ method }) => {
+      if (method === "Page.loadEventFired") {
+        const pending = loadResolvers;
+        loadResolvers = [];
+        for (const resolve of pending) resolve();
+      }
+    });
+    await historyPage.send("Page.enable");
+
+    const navigateAndWaitHistoryBtn = async (url: string, label: string) => {
+      loadResolvers = [];
+      const loaded = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timed out loading ${label}`)), 30_000);
+        loadResolvers.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      const nav = await historyPage.send("Page.navigate", { url });
+      assert.equal(nav.errorText, undefined);
+      await loaded;
+      await wait(
+        async () => {
+          assert.deepEqual(historyExceptions, [], `browser threw opening ${label}`);
+          const s = await historyPage.evaluate(() => ({
+            ready: document.readyState,
+            hasHistory: !!document.querySelector('button[aria-label="History"]'),
+          }));
+          return s.ready === "complete" && s.hasHistory ? s : undefined;
+        },
+        `History button rendered on ${label}`,
+        30_000,
+      );
+    };
+
+    // Establish a retained live Place in this tab before opening historical checkpoints (I-005).
+    const settingsNav = await historyPage.send("Page.navigate", { url: `${origin}/settings` });
+    assert.equal(settingsNav.errorText, undefined);
     await wait(
       async () => {
-        assert.deepEqual(historyExceptions, [], "browser threw opening ?at= checkpoint");
+        assert.deepEqual(historyExceptions, [], "browser threw establishing live Place");
         const s = await historyPage.evaluate(() => ({
           ready: document.readyState,
-          hasHistory: !!document.querySelector('button[aria-label="History"]'),
-          alert: document.querySelector('[role="alert"]')?.textContent ?? null,
+          hasPlace: new URLSearchParams(location.search).has("place"),
         }));
-        if (s.alert) throw new Error(`?at= checkpoint rendered alert: ${s.alert}`);
-        return s.ready === "complete" && s.hasHistory ? s : undefined;
+        return s.ready === "complete" && s.hasPlace ? s : undefined;
       },
-      "History button rendered on ?at= checkpoint",
+      "live Place established prior to ?at= navigation",
       30_000,
     );
 
-    await input.click({ role: "button", name: "History" });
-    const recordedBanner = await wait(
+    // Witness A (I-005 cross-document mismatch): open Doc B's checkpoint against Doc A's target.
+    const mismatchUrl =
+      `${origin}/takeoffs?at=${encodeURIComponent(pointB)}` +
+      `&target=${encodeURIComponent(docA)}&atInstance=${encodeURIComponent(instance)}`;
+    await navigateAndWaitHistoryBtn(mismatchUrl, "mismatched ?at=pointB&target=docA");
+    await click("History");
+    await wait(
       async () => {
-        assert.deepEqual(historyExceptions, [], "browser threw opening History popover");
+        assert.deepEqual(historyExceptions, [], "browser threw opening mismatched History popover");
         const found = await historyPage.evaluate(() => {
+          const shown = (el: Element | null) =>
+            !!el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
           const text = [
             ...document.querySelectorAll('[aria-label="Timeline controls"] [data-tone="caution"]'),
           ]
+            .filter(shown)
             .map((el) => el.textContent?.trim() ?? "")
             .find((t) => t.startsWith("Recorded "));
-          const hasControls =
-            !!document.querySelector('button[aria-label="Compare to now"]') &&
-            !!document.querySelector('button[aria-label="Restore recorded Work"]') &&
-            !!document.querySelector('button[aria-label="Return to live"]');
-          return text && hasControls ? text : null;
+          const hasLive = shown(document.querySelector('button[aria-label="Return to live"]'));
+          const hasRestore = !!document.querySelector('button[aria-label="Restore recorded Work"]');
+          return text && hasLive ? { text, hasRestore } : null;
         });
-        return found ?? undefined;
+        if (!found) return undefined;
+        assert.equal(
+          found.hasRestore,
+          false,
+          "Cross-document checkpoint must NOT offer Restore recorded Work button",
+        );
+        return found;
       },
-      "Recorded banner & Compare/Restore/Live controls",
+      "mismatched Recorded banner with Restore withheld",
       15_000,
     );
-    assert.match(recordedBanner, /^Recorded /);
 
-    // Every write carrying x-pe-history-point must fail closed with 409 history.read-only.
+    // Host defense-in-depth: forged Restore write against Doc A carrying pointB must fail closed 409.
+    const forgedRestore = await fetchJsonInPage(historyPage, applyUrlOf(docA), runtimeService, {
+      method: "POST",
+      body: {
+        patches: [
+          { path: ["edits", "room-1:name", "edit"], value: { value: "docB-checkpoint-v1" } },
+        ],
+        expectedRevision: revA1,
+        press: crypto.randomUUID(),
+      },
+      extraHeaders: {
+        "x-pe-history-point": pointB,
+        "x-pe-history-restore": pointB,
+      },
+    });
+    assert.equal(
+      forgedRestore.status,
+      409,
+      `Expected 409 history.document-mismatch on cross-doc Restore, got ${forgedRestore.status}: ${forgedRestore.text}`,
+    );
+    assert.match(forgedRestore.text, /history\.document-mismatch/);
+
+    // Every ordinary write carrying x-pe-history-point must fail closed with 409 history.read-only.
     for (const [targetUrl, body] of [
-      ["/pe/history", { kind: "captured", document: docKey }],
+      ["/pe/history", { kind: "captured", document: docB }],
       [
-        workApplyUrl,
+        applyUrlOf(docB),
         {
           patches: [{ path: ["edits", "room-1:name", "edit"], value: { value: "blocked" } }],
-          expectedRevision: 0,
+          expectedRevision: revB2,
           press: crypto.randomUUID(),
         },
       ],
@@ -749,13 +836,48 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
       const fenced = await fetchJsonInPage(historyPage, targetUrl, runtimeService, {
         method: "POST",
         body,
-        extraHeaders: { "x-pe-history-point": pointId },
+        extraHeaders: { "x-pe-history-point": pointB },
       });
       assert.equal(fenced.status, 409, `Expected 409 on ${targetUrl}, got ${fenced.status}`);
       assert.match(fenced.text, /history\.read-only/);
     }
 
-    await input.click({ role: "button", name: "Compare to now" });
+    // Independent readback: neither Doc A nor Doc B changed after mismatch & fenced probes.
+    assert.deepEqual(await readWork(docA), { revision: revA1, value: "docA-v1" });
+    assert.deepEqual(await readWork(docB), { revision: revB2, value: "docB-live-v2" });
+
+    // Witness B (matching Restore + Compare-now + Live return + Doc A isolation readback):
+    const matchUrl =
+      `${origin}/takeoffs?at=${encodeURIComponent(pointB)}` +
+      `&target=${encodeURIComponent(docB)}&atInstance=${encodeURIComponent(instance)}`;
+    await navigateAndWaitHistoryBtn(matchUrl, "matching ?at=pointB&target=docB");
+    await click("History");
+    const recordedBanner = await wait(
+      async () => {
+        assert.deepEqual(historyExceptions, [], "browser threw opening matching History popover");
+        const found = await historyPage.evaluate(() => {
+          const shown = (el: Element | null) =>
+            !!el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+          const text = [
+            ...document.querySelectorAll('[aria-label="Timeline controls"] [data-tone="caution"]'),
+          ]
+            .filter(shown)
+            .map((el) => el.textContent?.trim() ?? "")
+            .find((t) => t.startsWith("Recorded "));
+          const hasControls =
+            shown(document.querySelector('button[aria-label="Compare to now"]')) &&
+            shown(document.querySelector('button[aria-label="Restore recorded Work"]')) &&
+            shown(document.querySelector('button[aria-label="Return to live"]'));
+          return text && hasControls ? text : null;
+        });
+        return found ?? undefined;
+      },
+      "Recorded banner & Compare/Restore/Live controls",
+      15_000,
+    );
+    assert.match(recordedBanner, /^Recorded /);
+
+    await click("Compare to now");
     const compareBanner = await wait(
       async () => {
         assert.deepEqual(historyExceptions, [], "browser threw toggling Compare to now");
@@ -775,28 +897,28 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     );
     assert.match(compareBanner, /^Now · comparing to /);
 
-    await input.click({ role: "button", name: "Restore recorded Work" });
+    await click("Restore recorded Work");
     const restored = await wait(
       async () => {
         assert.deepEqual(historyExceptions, [], "browser threw during Restore");
-        const res = await fetchJsonInPage(page, workReadUrl, runtimeService);
-        if (res.status !== 200) return undefined;
-        const view = JSON.parse(res.text) as {
-          revision: number;
-          doc?: { edits?: Record<string, { edit?: { value?: unknown } }> };
-        };
-        const value = view.doc?.edits?.["room-1:name"]?.edit?.value;
-        return view.revision > rev2 && value === "checkpoint-v1"
-          ? { revision: view.revision, value }
+        const currentB = await readWork(docB);
+        return currentB.revision > revB2 && currentB.value === "docB-checkpoint-v1"
+          ? currentB
           : undefined;
       },
-      "Restore persisted recorded Work back onto live Work",
+      "Restore persisted Doc B recorded Work back onto live Doc B",
       15_000,
     );
-    assert.equal(restored.value, "checkpoint-v1");
-    assert.ok(restored.revision > rev2);
+    assert.equal(restored.value, "docB-checkpoint-v1");
+    assert.ok(restored.revision > revB2);
+    // Independent readback: Doc A must remain completely untouched after Doc B's Restore!
+    assert.deepEqual(
+      await readWork(docA),
+      { revision: revA1, value: "docA-v1" },
+      "Doc B Restore must never mutate Doc A's live Work",
+    );
 
-    await input.click({ role: "button", name: "Return to live" });
+    await click("Return to live");
     await wait(
       async () => {
         assert.deepEqual(historyExceptions, [], "browser threw returning to Live");
@@ -812,7 +934,7 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     assert.deepEqual(exceptions, [], "main page threw during History check");
     assert.deepEqual(historyExceptions, [], "history page threw during History check");
     console.log(
-      `  [ok] 6. live History ?at= read-only (3x 409 fence), compare-now, Restore (r${rev2}->r${restored.revision}), Live return`,
+      `  [ok] 6. live History ?at= read-only (3x 409 fence + cross-doc 409 mismatch), compare-now, Restore Doc B (r${revB2}->r${restored.revision}, Doc A r${revA1} untouched), Live return`,
     );
   });
 }

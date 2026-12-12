@@ -56,7 +56,7 @@ export interface WorkDoor {
   readonly apply: (patches: readonly RouteStatePatch[], edit?: WorkEdit) => Promise<WorkOutcome>;
   readonly restore: (
     patches: readonly RouteStatePatch[],
-    edit?: Omit<WorkEdit, "kind">,
+    edit: Omit<WorkEdit, "kind"> & { readonly pointId: string },
   ) => Promise<WorkOutcome>;
   readonly undo: () => Promise<WorkOutcome>;
   readonly redo: () => Promise<WorkOutcome>;
@@ -253,9 +253,16 @@ function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
-    restore: (patches: readonly RouteStatePatch[], edit: Omit<WorkEdit, "kind"> = {}) =>
+    restore: (
+      patches: readonly RouteStatePatch[],
+      { pointId, ...edit }: Omit<WorkEdit, "kind"> & { readonly pointId: string },
+    ) =>
       write<WorkOutcome>(async (held) => {
         if (!held) return unloaded;
+        // History checkpoint Restore writes recorded Work back onto live Work as a forward
+        // `"apply"` edit (undoable on the live Timeline, unlike `kind: "restore"` inverse replay).
+        // `hostFetch` always keeps `x-pe-history-point` intact; `x-pe-history-restore` proves
+        // Restore intent so the host verifies `point.document === target` before admitting.
         const response = await client.response(
           "work.apply",
           {
@@ -268,8 +275,7 @@ function openWork<TSchema extends z.ZodType>(
               press: crypto.randomUUID(),
             },
           },
-          // Explicit Restore writes recorded Work back onto live Work while viewing ?at=.
-          { headers: { "x-pe-history-point": "" } },
+          { headers: { "x-pe-history-restore": pointId } },
         );
         return adopt(held, await writeResult(response));
       }),

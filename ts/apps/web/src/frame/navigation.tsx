@@ -697,16 +697,18 @@ export function usePlace<R extends RouteKey>(route: R) {
     }),
   });
   // A retained route keeps the Place it last showed while another route is on top.
+  // When viewing a recorded checkpoint (?at=), never let a retained Place supply another document
+  // or file-scoped Work.
   const held = useRef<Place | null>(null);
   if (nav?.active?.route === route) held.current = nav.active;
-  const row = held.current;
+  const row = at ? null : held.current;
   const address = routeAddress(route);
   const path = address.path;
   const fields = row?.fields;
   const page = useMemo(() => address.pageOf(fields ?? {}), [address, fields]);
   const historicalDocument = at ? (documentKeySchema.safeParse(queryTarget).data ?? null) : null;
-  const document = row?.document ?? historicalDocument;
-  const work = row?.work ?? null;
+  const document = at ? historicalDocument : (row?.document ?? null);
+  const work = at ? null : (row?.work ?? null);
   const target = useMemo<ExecutionTarget | null>(
     () => (document ? { kind: "document", key: document } : null),
     [document],

@@ -350,6 +350,6 @@ export const peRoutesLayer = (
         plugins: plugins.fetch,
       };
       yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(router, handlers);
+      yield* addPeHttpRoutes(router, handlers, history);
     }),
   ).pipe(Layer.provide(httpProblems));

@@ -45,6 +45,7 @@ import {
 } from "@pe/host-contracts/contracts";
 import {
   ActionJournal,
+  CheckpointHistory,
   Refused,
   RequestIdentity,
   RunRegistry,
@@ -70,7 +71,7 @@ import {
   type RouteWorkspaceRegistration,
   type TimelineReceipts,
 } from "@pe/runtime";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -100,6 +101,7 @@ import {
   resourceSnapshot,
   type ResourceObserver,
 } from "./reads/desktop-reads.ts";
+import { localHistory } from "./reads/history-routes.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
@@ -1113,6 +1115,7 @@ const normalizedPeResponses = new WeakSet<HttpServerResponse.HttpServerResponse>
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
   handlers: Readonly<Record<string, PeOwnerRouteHandler>>,
+  history?: CheckpointHistory["Service"],
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1127,12 +1130,45 @@ export const addPeHttpRoutes = (
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentity | RunRegistry>();
           const rawParams = yield* HttpRouter.params;
-          if (request.headers["x-pe-history-point"] && !HISTORICAL_PE_ROUTES.has(id))
-            return yield* new InvalidRead({
-              message: "needs live Revit",
-              status: 409,
-              problem: "history.read-only",
-            });
+          const historyPoint = request.headers["x-pe-history-point"];
+          if (historyPoint && !HISTORICAL_PE_ROUTES.has(id)) {
+            const restorePoint = request.headers["x-pe-history-restore"];
+            if (id === "work.apply" && restorePoint === historyPoint && history) {
+              const identity = Context.get(context, RequestIdentity);
+              yield* localHistory(identity.caller);
+              const query = new URL(request.originalUrl, "http://host").searchParams;
+              const requestedTarget =
+                !query.has("file") && !query.has("open") && !query.has("work")
+                  ? documentKeySchema.safeParse(query.get("target")).data
+                  : undefined;
+              const requestedRoute = rawParams.route;
+              const snapshot = yield* history.at(historyPoint);
+              if (
+                !requestedTarget ||
+                !requestedRoute ||
+                Option.isNone(snapshot) ||
+                snapshot.value.point.document !== requestedTarget ||
+                !snapshot.value.work.some(
+                  (entry) =>
+                    entry.key.binding === "document" &&
+                    entry.key.route === requestedRoute &&
+                    entry.key.target === requestedTarget,
+                )
+              ) {
+                return yield* new InvalidRead({
+                  message: "History checkpoint does not match the target document",
+                  status: 409,
+                  problem: "history.document-mismatch",
+                });
+              }
+            } else {
+              return yield* new InvalidRead({
+                message: "needs live Revit",
+                status: 409,
+                problem: "history.read-only",
+              });
+            }
+          }
           let failure: DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
