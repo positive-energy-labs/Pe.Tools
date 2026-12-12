@@ -1332,7 +1332,7 @@ const localEntries = {
               ),
           });
     }
-    const wrote = yield* Effect.try({
+    const wrote = yield* Effect.tryPromise({
       try: () =>
         writeSettingTier(input, {
           pointer,

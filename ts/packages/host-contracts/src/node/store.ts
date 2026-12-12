@@ -124,9 +124,15 @@ function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) 
   }
 }
 
+/** A file system with no hard links (a synced drive such as Google Drive) refuses `link` with one of these. */
+const NO_HARD_LINK = new Set(["ENOTSUP", "ENOSYS", "EOPNOTSUPP", "EXDEV"]);
+const alreadyExists = (path: string) =>
+  Object.assign(new Error(`${path} already exists`), { code: "EEXIST" });
+
 /**
- * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
- * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
+ * A temp file in the same directory, then one publish step: a rename over the target, or with
+ * `exclusive` a hard link that fails `EEXIST` when the target exists. A reader sees the old bytes
+ * or the new ones, never a torn file, first save included. Creates the parent directory.
  */
 function writeAtomic(
   path: string,
@@ -138,6 +144,7 @@ function writeAtomic(
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
+  let linkable = true;
   try {
     const file = openSync(temporary, "wx", 0o600);
     try {
@@ -149,9 +156,21 @@ function writeAtomic(
     for (let attempt = 0; ; attempt++) {
       try {
         if (!exclusive) return renameSync(temporary, path);
-        linkSync(temporary, path);
-        return removeFile(temporary);
+        if (linkable) {
+          linkSync(temporary, path);
+          return removeFile(temporary);
+        }
+        // ponytail: with no hard link, the absence check and the rename are two steps, so a
+        // creator landing between them is overwritten. Ceiling: one machine, a synced drive, a
+        // window of microseconds; the temp file still keeps the target from ever being torn.
+        if (readOrNull(path) !== null) throw alreadyExists(path);
+        return renameSync(temporary, path);
       } catch (error) {
+        if (linkable && NO_HARD_LINK.has(errno(error))) {
+          linkable = false;
+          attempt--;
+          continue;
+        }
         if (attempt >= 5 || !TRANSIENT.has(errno(error))) throw error;
         pause(25 * 2 ** attempt);
       }
@@ -193,25 +212,18 @@ function writeHomeFile(
     actualSha256,
   });
   if (opts.expectSha256 === null) {
-    ensureParent(path);
+    const present = readOrNull(path);
+    if (present) return conflict(sha256Hex(present));
+    const sha256 = sha256Hex(next);
     try {
-      // ponytail: exclusive create straight onto the target, because a synced drive has no hard
-      // link to publish a temp file with. A crash mid-write leaves a torn file, which the keep
-      // policy then lists as "can't read, kept". Publish by link if homes ever sit on NTFS only.
-      writeFileSync(path, next, { flag: "wx" });
+      writeAtomic(path, next, true, () => opts.staged?.({ sha256, priorSha256: null }));
     } catch (error) {
       if (errno(error) !== "EEXIST") throw error;
+      // The caller recorded the write in `staged`; a conflict result tells it to retract.
       const actual = readOrNull(path);
       return conflict(actual && sha256Hex(actual));
     }
-    // With no temp file to hold, a new file is recorded once it exists; a failed record removes it.
-    try {
-      opts.staged?.({ sha256: sha256Hex(next), priorSha256: null });
-    } catch (error) {
-      removeFile(path);
-      throw error;
-    }
-    return { ok: true, sha256: sha256Hex(next), priorSha256: null, priorBlob: null };
+    return { ok: true, sha256, priorSha256: null, priorBlob: null };
   }
   const prior = readOrNull(path);
   const priorSha256 = prior && sha256Hex(prior);

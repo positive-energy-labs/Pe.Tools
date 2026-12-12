@@ -1,2 +1,580 @@
-// Owned by Wave 3 slice `w2-homes-and-settings`.
-export {};
+/**
+ * Homes, Settings and logical paths (ADR 0072 seam 5; MAP slice `w2-homes-and-settings`).
+ *
+ * Every person-authored home file moves through `HomesService`, by logical address only. One write
+ * is: prior and next bytes into `BlobStore` (durable), the `home_write` row (`pending`), the file
+ * (`ContentStore`, compare-and-swap on the bytes this write read), then `applied`. A failed file
+ * step deletes its row. Undo and the Timeline key on the row's integer `seq`, never on a content
+ * hash, so `A -> B -> A` stays three writes. An undo is its own later write (`undo_of_seq`) that
+ * marks the write it restores (`undone_by_seq`).
+ */
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { Cause, Clock, Effect, Exit, Layer, Option } from "effect";
+import type { Caller, DocumentKey, FeedDep } from "@pe/host-contracts/agent";
+import { feedDep } from "@pe/host-contracts/agent/feed";
+import {
+  AuthorityDb,
+  BlobStore,
+  ContentStore,
+  RequestIdentity,
+  type BlobError,
+  type ContentAddress,
+  type ContentError,
+  type CoreDb,
+  type DbError,
+  type HomeRef,
+  type HomeTier,
+  type Sha256,
+  type Sync,
+} from "../ports.ts";
+import {
+  FeedDeps,
+  HomeRead,
+  HomesService,
+  Refused,
+  RunRegistry,
+  type HomeEdit,
+  type HomeWrite,
+  type SettingTier,
+} from "../services.ts";
+import { homeWrite } from "./schema.ts";
+
+export { homeWrite } from "./schema.ts";
+
+/* ── Addresses and refusals ───────────────────────────────────────────────────────────────── */
+
+/** The `home_write` CHECK, spelled for a refusal before the database sees it. */
+export const isLogicalRelPath = (relPath: string): boolean =>
+  relPath.length > 0 &&
+  !relPath.includes("\\") &&
+  !relPath.includes("\0") &&
+  !/^[A-Za-z]:/.test(relPath) &&
+  relPath === relPath.normalize("NFC") &&
+  relPath.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+
+const describe = (at: ContentAddress) => `${at.relPath} (${at.tier})`;
+const refused = (problem: string, status: number, message: string) =>
+  new Refused({ problem, status, message });
+
+const fromContent =
+  (at: ContentAddress | null) =>
+  (error: ContentError): Refused => {
+    const what = at ? describe(at) : "the home";
+    switch (error.code) {
+      case "conflict":
+        return refused(
+          "home.conflict",
+          409,
+          `${what} changed since it was read. Nothing was written.`,
+        );
+      case "home-unavailable":
+        return refused("home.unavailable", 503, `${what}: its home is not available.`);
+      case "invalid-path":
+        return refused("home.invalid-path", 422, `${what} is not a path inside a home.`);
+      case "denied":
+        return refused("home.denied", 403, `${what}: the home refused access.`);
+      case "io":
+        return refused("home.io", 500, `${what} could not be read or written.`);
+    }
+  };
+const fromBlob = (error: BlobError): Refused =>
+  error.code === "corrupt"
+    ? refused("home.blob-corrupt", 500, `Stored bytes ${error.sha256 ?? ""} are damaged.`)
+    : refused("home.blob-unavailable", 503, "The blob store is unavailable.");
+const fromDb = (error: DbError): Refused =>
+  refused("home.db", error.code === "busy" ? 503 : 500, `pe.db ${error.label}: ${error.code}.`);
+
+/* ── Rows ─────────────────────────────────────────────────────────────────────────────────── */
+
+type Row = typeof homeWrite.$inferSelect;
+const addressOf = (row: Row): ContentAddress => ({
+  tier: row.tier as HomeTier,
+  homeId: row.homeId,
+  relPath: row.relPath,
+});
+const toWrite = (row: Row): HomeWrite => ({
+  seq: row.seq,
+  at: addressOf(row),
+  sha256: row.sha256 as Sha256 | null,
+  priorSha256: row.priorSha256 as Sha256 | null,
+  atMs: row.atMs,
+  undoneBySeq: row.undoneBySeq,
+});
+const sameAddress = (at: ContentAddress) =>
+  and(
+    eq(homeWrite.tier, at.tier),
+    eq(homeWrite.homeId, at.homeId),
+    eq(homeWrite.relPath, at.relPath),
+  );
+/** Every file under `under`; `relPath: ""` is the whole home. */
+const underAddress = (under: ContentAddress) =>
+  and(
+    eq(homeWrite.tier, under.tier),
+    eq(homeWrite.homeId, under.homeId),
+    under.relPath === ""
+      ? sql`1`
+      : sql`(${homeWrite.relPath} = ${under.relPath} OR substr(${homeWrite.relPath}, 1, ${under.relPath.length + 1}) = ${`${under.relPath}/`})`,
+  );
+const byKind = (row: Row): string => {
+  const by = JSON.parse(row.byJson) as { readonly kind?: unknown };
+  return typeof by.kind === "string" ? by.kind : "";
+};
+
+/* ── HomesService ─────────────────────────────────────────────────────────────────────────── */
+
+/** What `applyOne` lands, and why. `undoOf` names the write a restore undoes. */
+interface Landing {
+  readonly edit: HomeEdit;
+  readonly caller: Caller;
+  /** False only for compensation: putting back what this same call just changed. */
+  readonly admit: boolean;
+  readonly undoOf: number | null;
+}
+
+const makeHomesService = Effect.gen(function* () {
+  const db = yield* AuthorityDb;
+  const blobs = yield* BlobStore;
+  const content = yield* ContentStore;
+  const runs = yield* RunRegistry;
+  /** Rows this instance recorded and has not settled; recovery never touches them. */
+  const inflight = new Set<number>();
+
+  const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
+    db.tx(label, f).pipe(Effect.mapError(fromDb));
+  const read = <A>(f: (db: CoreDb) => Sync<A>) => db.read(f).pipe(Effect.mapError(fromDb));
+
+  const applyOne = ({ edit, caller, admit, undoOf }: Landing) =>
+    Effect.gen(function* () {
+      const { at } = edit;
+      if (!isLogicalRelPath(at.relPath))
+        return yield* refused(
+          "home.invalid-path",
+          422,
+          `${at.relPath} is not a path inside a home.`,
+        );
+      const current = yield* content.read(at).pipe(Effect.mapError(fromContent(at)));
+      const currentSha = Option.isSome(current) ? current.value.sha256 : null;
+      if (edit.expect !== "any" && edit.expect.priorSha256 !== currentSha)
+        return yield* refused(
+          "home.conflict",
+          409,
+          `${describe(at)} changed since it was read. Nothing was written.`,
+        );
+      if (edit.bytes === null && currentSha === null)
+        return yield* refused(
+          "home.absent",
+          404,
+          `${describe(at)} does not exist. Nothing was removed.`,
+        );
+      // Blob first: the prior bytes an undo restores, and the bytes this write lands.
+      if (Option.isSome(current))
+        yield* blobs.put(current.value.bytes, true).pipe(Effect.mapError(fromBlob));
+      const next =
+        edit.bytes === null
+          ? null
+          : yield* blobs.put(edit.bytes, true).pipe(Effect.mapError(fromBlob));
+      const atMs = yield* Clock.currentTimeMillis;
+      // Synchronous from here to the row: a Stop cannot land between the check and the write.
+      if (admit) yield* runs.assertRunAdmission(caller);
+      const recorded = yield* tx("home-write", (t) => {
+        if (undoOf !== null) {
+          const target = t
+            .select({ undoneBySeq: homeWrite.undoneBySeq })
+            .from(homeWrite)
+            .where(eq(homeWrite.seq, undoOf))
+            .get();
+          if (!target || target.undoneBySeq !== null) return null;
+        }
+        const { seq } = t
+          .insert(homeWrite)
+          .values({
+            tier: at.tier,
+            homeId: at.homeId,
+            relPath: at.relPath,
+            sha256: next?.sha256 ?? null,
+            priorSha256: currentSha,
+            atMs,
+            byJson: JSON.stringify(caller),
+            state: "pending",
+            undoOfSeq: undoOf,
+          })
+          .returning({ seq: homeWrite.seq })
+          .get()!;
+        if (undoOf !== null)
+          t.update(homeWrite)
+            .set({ undoneBySeq: seq })
+            .where(eq(homeWrite.seq, undoOf))
+            .returning({ seq: homeWrite.seq })
+            .all();
+        return seq;
+      });
+      if (recorded === null)
+        return yield* refused("home.undone", 409, `Write ${undoOf} was already undone.`);
+      inflight.add(recorded);
+      const expect = { priorSha256: currentSha };
+      const landed = yield* Effect.exit(
+        edit.bytes === null ? content.remove(at, expect) : content.write(at, edit.bytes, expect),
+      );
+      if (Exit.isFailure(landed)) {
+        // The file did not move: the row is taken back, and so is the undo mark it set.
+        yield* tx("home-write-retract", (t) => {
+          t.delete(homeWrite).where(eq(homeWrite.seq, recorded)).returning().all();
+          if (undoOf !== null)
+            t.update(homeWrite)
+              .set({ undoneBySeq: null })
+              .where(and(eq(homeWrite.seq, undoOf), eq(homeWrite.undoneBySeq, recorded)))
+              .returning()
+              .all();
+        }).pipe(Effect.ensuring(Effect.sync(() => inflight.delete(recorded))));
+        const error = Cause.findErrorOption(landed.cause);
+        return yield* Option.isSome(error)
+          ? Effect.fail(fromContent(at)(error.value))
+          : Effect.failCause(landed.cause as Cause.Cause<never>);
+      }
+      const row = yield* tx("home-write-applied", (t) =>
+        t
+          .update(homeWrite)
+          .set({ state: "applied" })
+          .where(eq(homeWrite.seq, recorded))
+          .returning()
+          .get(),
+      ).pipe(
+        Effect.ensuring(Effect.sync(() => inflight.delete(recorded))),
+        Effect.mapError(() =>
+          refused(
+            "home.db",
+            500,
+            `${describe(at)} was written, but pe.db could not mark write ${recorded} applied; the next read settles it.`,
+          ),
+        ),
+      );
+      return toWrite(row!);
+    }).pipe(Effect.uninterruptible);
+
+  /** A row a crash left `pending`: applied if its bytes are there, gone if the prior bytes are. */
+  const settle = (rows: ReadonlyArray<Row>) =>
+    Effect.forEach(
+      rows.filter((row) => row.state === "pending" && !inflight.has(row.seq)),
+      (row) =>
+        content.read(addressOf(row)).pipe(
+          Effect.flatMap((file) => {
+            const sha = Option.isSome(file) ? file.value.sha256 : null;
+            if (sha === row.sha256)
+              return tx("home-write-settle", (t) =>
+                t
+                  .update(homeWrite)
+                  .set({ state: "applied" })
+                  .where(and(eq(homeWrite.seq, row.seq), eq(homeWrite.state, "pending")))
+                  .returning()
+                  .all(),
+              );
+            if (sha === row.priorSha256)
+              return tx("home-write-settle", (t) => {
+                t.delete(homeWrite)
+                  .where(and(eq(homeWrite.seq, row.seq), eq(homeWrite.state, "pending")))
+                  .returning()
+                  .all();
+                t.update(homeWrite)
+                  .set({ undoneBySeq: null })
+                  .where(eq(homeWrite.undoneBySeq, row.seq))
+                  .returning()
+                  .all();
+              });
+            // Neither: someone else moved the file. The row stays pending, which history never shows.
+            return Effect.void;
+          }),
+          Effect.ignore,
+        ),
+      { discard: true },
+    );
+
+  /** Puts back what `writes` changed, newest first. Never admission-checked: it is the same call's own repair. */
+  const compensate = (writes: ReadonlyArray<HomeWrite>, caller: Caller) =>
+    Effect.forEach([...writes].reverse(), (write) =>
+      Effect.gen(function* () {
+        const bytes =
+          write.priorSha256 === null
+            ? null
+            : yield* blobs.get(write.priorSha256).pipe(
+                Effect.mapError(fromBlob),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () =>
+                      Effect.fail(
+                        refused("home.prior-unavailable", 410, "The prior bytes are gone."),
+                      ),
+                    onSome: Effect.succeed,
+                  }),
+                ),
+              );
+        return yield* applyOne({
+          edit: { at: write.at, bytes, expect: { priorSha256: write.sha256 } },
+          caller,
+          admit: false,
+          undoOf: write.seq,
+        });
+      }).pipe(
+        Effect.match({
+          onSuccess: () => ({ write, kept: null }),
+          onFailure: (error) => ({ write, kept: error.message }),
+        }),
+      ),
+    );
+
+  /** The honest refusal after a failure that followed applied writes: which changed, which came back. */
+  const afterRollback = (
+    failure: Refused,
+    rolled: ReadonlyArray<{ readonly write: HomeWrite; readonly kept: string | null }>,
+  ): Refused => {
+    if (rolled.length === 0) return failure;
+    const restored = rolled.filter((r) => r.kept === null).map((r) => describe(r.write.at));
+    const kept = rolled.filter((r) => r.kept !== null);
+    if (kept.length === 0)
+      return refused(
+        failure.problem,
+        failure.status,
+        `${failure.message} The file changes were undone: ${restored.join(", ")} restored.`,
+      );
+    return refused(
+      "home.rollback-incomplete",
+      500,
+      `${failure.message} Changed: ${rolled.map((r) => describe(r.write.at)).join(", ")}. ` +
+        `Restored: ${restored.length ? restored.join(", ") : "none"}. ` +
+        `Still changed: ${kept.map((r) => `${describe(r.write.at)} (${r.kept})`).join(", ")}.`,
+    );
+  };
+
+  /** Lands each edit in order; a failure undoes the earlier ones and says so. */
+  const applyAll = (edits: ReadonlyArray<HomeEdit>, caller: Caller) =>
+    Effect.gen(function* () {
+      yield* runs.assertRunAdmission(caller);
+      const writes: HomeWrite[] = [];
+      for (const edit of edits) {
+        const landed = yield* Effect.exit(applyOne({ edit, caller, admit: true, undoOf: null }));
+        if (Exit.isSuccess(landed)) {
+          writes.push(landed.value);
+          continue;
+        }
+        const rolled = yield* compensate(writes, caller);
+        const error = Cause.findErrorOption(landed.cause);
+        return yield* Option.isSome(error)
+          ? Effect.fail(afterRollback(error.value, rolled))
+          : Effect.failCause(landed.cause);
+      }
+      return writes;
+    });
+
+  const callerOf = Effect.gen(function* () {
+    return (yield* RequestIdentity).caller;
+  });
+
+  const apply = (edits: ReadonlyArray<HomeEdit>) =>
+    Effect.flatMap(callerOf, (caller) => applyAll(edits, caller));
+
+  const applyThen = <A, R>(edits: ReadonlyArray<HomeEdit>, then: Effect.Effect<A, Refused, R>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const caller = yield* callerOf;
+        const writes = yield* applyAll(edits, caller);
+        const after = yield* Effect.exit(restore(then));
+        if (Exit.isSuccess(after)) return { writes, result: after.value };
+        const rolled = yield* compensate(writes, caller);
+        const error = Cause.findErrorOption(after.cause);
+        // A defect or an interruption still puts the files back; it then propagates as it was.
+        return yield* Option.isSome(error)
+          ? Effect.fail(afterRollback(error.value, rolled))
+          : Effect.failCause(after.cause as Cause.Cause<never>);
+      }),
+    );
+
+  const undo = (seq: number) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf;
+      yield* runs.assertRunAdmission(caller);
+      const find = read((d) => d.select().from(homeWrite).where(eq(homeWrite.seq, seq)).get());
+      const first = yield* find;
+      if (!first) return yield* refused("home.undo-unknown", 404, `There is no home write ${seq}.`);
+      if (first.state === "pending") yield* settle([first]);
+      const row = yield* find;
+      if (!row || row.state !== "applied")
+        return yield* refused("home.undo-unknown", 404, `Home write ${seq} never landed.`);
+      if (row.undoneBySeq !== null)
+        return yield* refused(
+          "home.undone",
+          409,
+          `Write ${seq} was already undone by write ${row.undoneBySeq}.`,
+        );
+      if (byKind(row) !== caller.kind)
+        return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
+      const at = addressOf(row);
+      // Moved since `seq`: a later write of this file that is still in effect. A later write that
+      // was undone, or the restore that undid it, leaves the file as `seq` left it.
+      const later = yield* read((d) =>
+        d
+          .select({ seq: homeWrite.seq })
+          .from(homeWrite)
+          .where(
+            and(
+              sameAddress(at),
+              gt(homeWrite.seq, seq),
+              isNull(homeWrite.undoneBySeq),
+              sql`(${homeWrite.undoOfSeq} IS NULL OR ${homeWrite.undoOfSeq} < ${seq})`,
+            ),
+          )
+          .orderBy(asc(homeWrite.seq))
+          .all(),
+      );
+      if (later.length > 0)
+        return yield* refused(
+          "home.conflict",
+          409,
+          `${describe(at)} moved since write ${seq} (write ${later[0]!.seq}). Nothing was written.`,
+        );
+      const bytes =
+        row.priorSha256 === null
+          ? null
+          : yield* blobs.get(row.priorSha256 as Sha256).pipe(
+              Effect.mapError(fromBlob),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    Effect.fail(
+                      refused(
+                        "home.prior-unavailable",
+                        410,
+                        `The bytes before write ${seq} are unavailable. The file is kept.`,
+                      ),
+                    ),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            );
+      return yield* applyOne({
+        edit: { at, bytes, expect: { priorSha256: row.sha256 as Sha256 | null } },
+        caller,
+        admit: true,
+        undoOf: seq,
+      }).pipe(
+        Effect.mapError((error) =>
+          error.problem === "home.conflict"
+            ? refused(
+                "home.conflict",
+                409,
+                `${describe(at)} moved since write ${seq}. Nothing was written.`,
+              )
+            : error,
+        ),
+      );
+    });
+
+  const history = (under: ContentAddress): Effect.Effect<ReadonlyArray<HomeWrite>> =>
+    Effect.gen(function* () {
+      const rows = read((d) =>
+        d.select().from(homeWrite).where(underAddress(under)).orderBy(asc(homeWrite.seq)).all(),
+      );
+      const first = yield* rows;
+      const settled = first.some((row) => row.state === "pending")
+        ? yield* settle(first).pipe(Effect.andThen(rows))
+        : first;
+      // A row still pending did not land as far as anyone can tell: history never shows it.
+      return settled.filter((row) => row.state === "applied").map(toWrite);
+    }).pipe(Effect.orDie);
+
+  return HomesService.of({ apply, applyThen, undo, history });
+});
+
+/** `HomesService` over the core's ports. Needs `RunRegistry` from `w2-journal-and-stop`. */
+export const homesServiceLayer = Layer.effect(HomesService, makeHomesService);
+
+/* ── HomeRead ─────────────────────────────────────────────────────────────────────────────── */
+
+export interface HomeReadOptions {
+  /**
+   * What Revit reports as a document's project-home pointer. The Fleet's documents do not carry it
+   * yet, so the shell supplies it; absent, no document has a project home.
+   */
+  readonly projectPointer?: (document: DocumentKey) => Effect.Effect<Option.Option<string>>;
+}
+
+const SETTINGS_DIRECTORY = "Settings";
+const settingOwner = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+const decodeSetting = (
+  bytes: Uint8Array,
+): { readonly value: unknown; readonly problem: string | null } => {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes).replace(/^﻿/, ""));
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+      ? { value, problem: null }
+      : { value: null, problem: "The file is not a JSON object" };
+  } catch (error) {
+    return { value: null, problem: String(error) };
+  }
+};
+
+const makeHomeRead = (options: HomeReadOptions) =>
+  Effect.gen(function* () {
+    const content = yield* ContentStore;
+    const record = (dep: FeedDep) =>
+      Effect.gen(function* () {
+        yield* (yield* FeedDeps).record(dep);
+      });
+
+    const file = (at: ContentAddress) =>
+      Effect.gen(function* () {
+        yield* record(feedDep.file(at.homeId, at.relPath));
+        return yield* content.read(at).pipe(Effect.mapError(fromContent(at)));
+      });
+
+    const list = (under: ContentAddress) =>
+      Effect.gen(function* () {
+        yield* record(
+          under.relPath === ""
+            ? feedDep.home(under.homeId)
+            : feedDep.file(under.homeId, under.relPath),
+        );
+        return yield* content.list(under).pipe(Effect.mapError(fromContent(under)));
+      });
+
+    const projectHome = (document: DocumentKey) =>
+      Effect.gen(function* () {
+        yield* record(feedDep.document(document));
+        const pointer = options.projectPointer
+          ? yield* options.projectPointer(document)
+          : Option.none<string>();
+        if (Option.isNone(pointer)) return Option.none<HomeRef>();
+        return yield* content.locate(pointer.value).pipe(Effect.mapError(fromContent(null)));
+      });
+
+    const tiers = (owner: string, document: DocumentKey | null) =>
+      Effect.gen(function* () {
+        if (!settingOwner.test(owner))
+          return yield* refused("home.invalid-owner", 422, `${owner} is not a settings owner.`);
+        const homes = yield* content.homes.pipe(Effect.mapError(fromContent(null)));
+        const project = document === null ? Option.none<HomeRef>() : yield* projectHome(document);
+        const ordered = [
+          homes.find((home) => home.tier === "user"),
+          Option.getOrUndefined(project),
+          homes.find((home) => home.tier === "firm"),
+        ].filter((home): home is HomeRef => home !== undefined);
+        return yield* Effect.forEach(ordered, (home) =>
+          Effect.gen(function* () {
+            const at: ContentAddress = {
+              tier: home.tier,
+              homeId: home.homeId,
+              relPath: `${SETTINGS_DIRECTORY}/${owner}.json`,
+            };
+            const found = yield* file(at);
+            if (Option.isNone(found))
+              return { home, at, sha256: null, value: null, problem: null } satisfies SettingTier;
+            return { home, at, sha256: found.value.sha256, ...decodeSetting(found.value.bytes) };
+          }),
+        );
+      });
+
+    return HomeRead.of({ file, list, tiers, projectHome });
+  });
+
+/** `HomeRead` over `ContentStore`: every call records its canonical dep into the read's `FeedDeps`. */
+export const homeReadLayer = (options: HomeReadOptions = {}) =>
+  Layer.effect(HomeRead, makeHomeRead(options));

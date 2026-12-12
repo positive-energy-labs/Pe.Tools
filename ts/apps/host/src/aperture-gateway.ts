@@ -3,7 +3,9 @@
  * URL (`Settings/aperture.json`, user tier over firm tier). From `GET <gateway>/v1/models` it derives
  * one T3 provider instance per wire family (`/v1/messages` -> Claude, `/v1/responses` -> Codex) and
  * writes them through T3's own settings path (`T3PluginHost.providerInstances`). The model list is a
- * reading, never stored. A gateway that does not answer changes nothing.
+ * reading, never stored. A gateway that does not answer changes nothing. A save is file first
+ * (ADR 0072 seam 5): the tier file lands, then T3 is changed; when T3 refuses, the file is put
+ * back and the answer says so, so an error never leaves T3 changed behind "Nothing changed".
  *
  * MCP: this T3 fork has no settings-held MCP servers yet (upstream added `mcpServers` after the
  * fork base), so the Aperture MCP (`<gateway>/v1/mcp`, named `aperture`) rides each Aperture
@@ -21,7 +23,8 @@ import {
   type ApertureStatus,
 } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
-import { writeSettingTier } from "./tiered-settings.ts";
+import { Refused } from "@pe/host-core";
+import { writeSettingTierThen } from "./tiered-settings.ts";
 
 /** The T3 plugin-host seam, as `t3code-pe` serves it: plain JSON, decoded on T3's side. */
 export interface T3ProviderInstances {
@@ -385,7 +388,7 @@ export async function apertureStatus(
 
 export type ApertureRefusal = {
   refused: true;
-  status: 400 | 409 | 422 | 502 | 503;
+  status: number;
   message: string;
 };
 /** T3 answers its settings only once they have loaded (a few seconds after start). */
@@ -422,46 +425,58 @@ export async function saveApertureGateway(
     return { refused: true, status: 400, message: "Enter an http(s) address with no path." };
   if (!t3)
     return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+  const t3Refused = (error: unknown) =>
+    new Refused({
+      problem: "t3.unavailable",
+      status: 503,
+      message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  /** File first: keep `value` at the user tier, then `change` T3; a T3 failure puts the file back. */
+  const keepThen = async (
+    value: string | false,
+    change: () => Promise<Readonly<Record<string, unknown>>>,
+    keep = true,
+  ): Promise<{ ok: true; current: Readonly<Record<string, unknown>> } | ApertureRefusal> => {
+    const user = readTier("user", "aperture", null);
+    const userGateway =
+      user.json !== null && typeof user.json === "object" && "gateway" in user.json
+        ? user.json.gateway
+        : undefined;
+    if (!keep || userGateway === value)
+      return change().then(
+        (current) => ({ ok: true as const, current }),
+        (error: unknown) => t3Unavailable(error),
+      );
+    const wrote = await writeSettingTierThen(
+      {
+        owner: "aperture",
+        tier: "user",
+        path: ["gateway"],
+        value,
+        expectedSha256: user.sha256,
+      },
+      { managedBy: "PUT /pe/aperture" },
+      change,
+      t3Refused,
+    );
+    return wrote.ok
+      ? { ok: true, current: wrote.result }
+      : { refused: true, status: wrote.status, message: wrote.message };
+  };
   if (parsed.data.gateway === null) {
     return withApertureLock(async () => {
       const seam = t3;
       if (!seam)
         return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
-      let current: Readonly<Record<string, unknown>>;
-      try {
+      const current = await keepThen(false, async () => {
         const existing = await seam.read();
         const removals = Object.keys(existing)
           .filter((id) => ownedId.test(id))
           .toSorted()
           .map((instanceId) => ({ operation: "remove", instanceId }));
-        current = removals.length ? await seam.apply(removals) : existing;
-      } catch (error) {
-        return t3Unavailable(error);
-      }
-      const user = readTier("user", "aperture", null);
-      const userGateway =
-        user.json !== null && typeof user.json === "object" && "gateway" in user.json
-          ? user.json.gateway
-          : undefined;
-      if (userGateway !== false) {
-        const wrote = writeSettingTier(
-          {
-            owner: "aperture",
-            tier: "user",
-            path: ["gateway"],
-            value: false,
-            expectedSha256: user.sha256,
-          },
-          { managedBy: "PUT /pe/aperture" },
-        );
-        if (!wrote.ok)
-          return {
-            refused: true,
-            status: wrote.status === 409 ? 409 : 422,
-            message: wrote.message,
-          };
-      }
-      return statusOf(savedGateway(), null, current);
+        return removals.length ? seam.apply(removals) : existing;
+      });
+      return "ok" in current ? statusOf(savedGateway(), null, current.current) : current;
     });
   }
   const gateway = parsed.data.gateway.replace(/\/$/, "");
@@ -472,31 +487,17 @@ export async function saveApertureGateway(
     if (!seam)
       return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
     const saved = savedGateway();
-    let current: Readonly<Record<string, unknown>>;
-    try {
-      const mutations = planAperture(gateway, reading.models, await seam.read(), {
-        remove: saved.gateway !== gateway ? "all" : "other-gateways",
-      });
-      current = mutations.length ? await seam.apply(mutations) : await seam.read();
-    } catch (error) {
-      return t3Unavailable(error);
-    }
-    if (saved.gateway !== gateway) {
-      const user = readTier("user", "aperture", null);
-      const wrote = writeSettingTier(
-        {
-          owner: "aperture",
-          tier: "user",
-          path: ["gateway"],
-          value: gateway,
-          expectedSha256: user.sha256,
-        },
-        { managedBy: "PUT /pe/aperture" },
-      );
-      if (!wrote.ok)
-        return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
-    }
-    return statusOf(savedGateway(), reading, current);
+    const current = await keepThen(
+      gateway,
+      async () => {
+        const mutations = planAperture(gateway, reading.models, await seam.read(), {
+          remove: saved.gateway !== gateway ? "all" : "other-gateways",
+        });
+        return mutations.length ? seam.apply(mutations) : seam.read();
+      },
+      saved.gateway !== gateway,
+    );
+    return "ok" in current ? statusOf(savedGateway(), reading, current.current) : current;
   });
 }
 

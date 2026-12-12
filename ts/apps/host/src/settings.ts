@@ -3,7 +3,7 @@ import { lstat, stat } from "node:fs/promises";
 import { readFileSync, unlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
-import { basename, dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { Effect, FileSystem, Semaphore } from "effect";
 import type {
@@ -48,7 +48,8 @@ import { LocalOpError } from "@pe/host-internal/local-error";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
 import { hostState } from "./host-ownership.ts";
-import { applyHomeFile, homeFileKind } from "./home-apply.ts";
+import type { ContentAddress } from "@pe/host-core";
+import { addressOf, applyHome, homeFileKind, runHomes, type HomeOutcome } from "./home-apply.ts";
 import { fileWorkRefusal } from "./file-homes.ts";
 import { invocationContext } from "@pe/runtime/context";
 import {
@@ -495,10 +496,12 @@ export const writeMember = (request: PodMemberWriteRequest, ctx: PodContext = {}
       const key = "pod.member.write";
       const target = yield* writablePath(request, ctx, key);
       const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(key, target, request, content, null);
+      const wrote = yield* throughDoor(key, target, request, content, null, ctx.pointer);
       if (!wrote.ok)
         return yield* Effect.fail(
-          new LocalOpError(key, `Member '${request.path}' already exists.`, 409),
+          wrote.refused.problem === "home.conflict"
+            ? new LocalOpError(key, `Member '${request.path}' already exists.`, 409)
+            : new LocalOpError(key, wrote.refused.message, wrote.refused.status),
         );
       return written({ ...request, content });
     }),
@@ -514,33 +517,41 @@ export const saveMember = (request: PodMemberSaveRequest, ctx: PodContext = {}) 
       const key = "pod.member.save";
       const target = yield* writablePath(request, ctx, key);
       const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(key, target, request, content, request.expectedSha256);
+      const wrote = yield* throughDoor(
+        key,
+        target,
+        request,
+        content,
+        request.expectedSha256,
+        ctx.pointer,
+      );
       if (!wrote.ok)
         return yield* Effect.fail(
-          new LocalOpError(key, `Member '${request.path}' changed since it was read.`, 409),
+          wrote.refused.problem === "home.conflict"
+            ? new LocalOpError(key, `Member '${request.path}' changed since it was read.`, 409)
+            : new LocalOpError(key, wrote.refused.message, wrote.refused.status),
         );
       return written({ ...request, content });
     }),
   );
 
-/** A member write lands in the pod's own home, in place, through the one file Apply door. */
+/** A member write lands in the pod's own home, in place, through the one Homes door. */
 const throughDoor = (
   key: string,
   { file, root, tier }: { file: StoredFile<unknown, "home">; root: string; tier: SettingTier },
-  member: PodMember,
+  _member: PodMember,
   content: string,
   expectSha256: string | null,
+  pointer: string | null | undefined,
 ) =>
   Effect.tryPromise({
     try: async () => {
-      const wrote = applyHomeFile(file, content, expectSha256, {
-        place: `${member.pod} ${normalizeMemberPath(member.path)}`,
-        home: root,
-        owner: member.pod,
-        tier,
-        by: invocationContext()?.caller ?? { kind: "anonymous" },
-        at: new Date().toISOString(),
-      });
+      const wrote = await applyHome(
+        { tier, root, path: file.path, pointer: pointer ?? null },
+        content,
+        expectSha256,
+        invocationContext()?.caller ?? { kind: "anonymous" },
+      );
       if (wrote.ok) await reconcilePackageChanges();
       return wrote;
     },
@@ -594,36 +605,47 @@ const memberTarget = Effect.fnUntraced(function* (
 });
 
 /**
- * Pod undo (ADR 0071 Seam 3) through the Pod write door: under its write lock, `path` must still
- * be a member of the enabled Pod at the place it was saved, and pass every member write check;
- * then `restore` writes the door's own file for it. A Pod that moved, was disabled, or now reaches the file through a link
- * keeps the file.
+ * Pod undo (ADR 0071 Seam 3) through the Pod write door: under its write lock, `member` must still
+ * be a member of the enabled Pod, pass every member write check, and still sit at the logical
+ * address it was saved at; then `undo` runs. A Pod that moved, was disabled, or now reaches the
+ * file through a link keeps the file.
  */
 export const throughPodUndoDoor = <A>(
   pod: string,
-  path: string,
-  restore: (file: StoredFile<unknown, "home">) => A,
+  member: string,
+  at: ContentAddress,
+  undo: () => Promise<HomeOutcome<A>>,
   ctx: PodContext = {},
 ) =>
   writeLock.withPermit(
     Effect.gen(function* () {
       const key = "pod.member.undo";
-      const directory = yield* podFolder(pod, ctx, true);
-      const under = relative(directory, path);
-      if (!under || isAbsolute(under) || under.split(sep)[0] === "..")
+      const target = yield* memberTarget({ pod, path: member }, ctx, key);
+      const now = yield* Effect.promise(() =>
+        runHomes(
+          { kind: "human", via: "local" },
+          addressOf({
+            tier: target.tier,
+            root: target.root,
+            path: target.file.path,
+            pointer: ctx.pointer ?? null,
+          }),
+        ),
+      );
+      if (
+        !now.ok ||
+        now.value.tier !== at.tier ||
+        now.value.homeId !== at.homeId ||
+        now.value.relPath !== at.relPath
+      )
         return yield* Effect.fail(
           new LocalOpError(
             key,
-            `${path} is no longer a member of Pod '${pod}'. The file is kept.`,
+            `${member} no longer names that member of Pod '${pod}'. The file is kept.`,
             409,
           ),
         );
-      const target = yield* memberTarget({ pod, path: under.split(sep).join("/") }, ctx, key);
-      if (target.file.path !== path)
-        return yield* Effect.fail(
-          new LocalOpError(key, `${path} no longer names that member. The file is kept.`, 409),
-        );
-      return restore(target.file);
+      return yield* Effect.promise(undo);
     }),
   );
 

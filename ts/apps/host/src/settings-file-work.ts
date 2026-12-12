@@ -251,17 +251,20 @@ export function settingsFileExecutors(bridge: Pick<RevitBridge["Service"], "list
         const p = execution.prepared,
           { key } = handleOf(ctx);
         const written = yield* execution.step("file", "settings.tiers.write", p.request, () =>
-          Effect.suspend(() => {
-            const wrote = writeSettingTier(p.request, {
+          Effect.promise(() =>
+            writeSettingTier(p.request, {
               pointer: p.pointer,
               caller: ctx.caller,
               expectedPath: p.path,
-            });
-            if (!wrote.ok)
-              return Effect.fail(new StepFailure(wrote.message, wrote.status, "refused"));
-            const { ok: _ok, ...file } = wrote;
-            return Effect.succeed(file);
-          }),
+            }),
+          ).pipe(
+            Effect.flatMap((wrote) => {
+              if (!wrote.ok)
+                return Effect.fail(new StepFailure(wrote.message, wrote.status, "refused"));
+              const { ok: _ok, ...file } = wrote;
+              return Effect.succeed(file);
+            }),
+          ),
         );
         // The written bytes are the next basis; a writer racing in between leaves the basis unset.
         const bytes = readFileSync(p.path, "utf8");

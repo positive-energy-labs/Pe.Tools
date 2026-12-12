@@ -15,6 +15,8 @@ import type { Home } from "@pe/host-contracts/homes";
 import type { HomeRoot } from "@pe/host-contracts/storage-types";
 import { firmFileSchema, firmOwner, type FirmFile } from "./reads/evaluator.ts";
 import { readSettingsFile } from "./settings-files.ts";
+// The desktop home id (one formula for `ContentStore`, migration 0004 and the app's Homes door).
+export { desktopHomeId } from "./sqlite/pe-db.migrations.ts";
 import {
   captureSelector,
   replaySelector,
