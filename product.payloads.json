@@ -138,8 +138,8 @@
       "name": "t3",
       "source": ".artifacts/publish/installer/t3",
       "entry": "dist/bin.mjs",
-      "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-54d30acf5b/t3-win-x64-54d30acf5b9b504dc56564e57bdec2bb74c3bc39.tar.gz",
-      "sha256": "c5920c2f613e6bed0eac3d0f7332d61f5880616d95fa56489e4abe466bc2a60f"
+      "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-1d73d5816c/t3-win-x64-1d73d5816c6ba3d3e8e9d92fcce51bec1b8d5171.tar.gz",
+      "sha256": "b1598af46d79a875a1386b87065ac6d495a6369025c8a990b699ae583d0a1d07"
     },
     {
       "type": "VersionedApp",
