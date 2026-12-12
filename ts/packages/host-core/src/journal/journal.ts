@@ -86,7 +86,6 @@ import {
   moveWorks,
   putWork,
   readWork,
-  removeWork,
   restoreWork,
   retireRoutes,
   retireWork,
@@ -2020,12 +2019,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
           if (stored.revision !== before) published(tx, key, stored.revision, at);
           return { doc: stored.doc, revision: stored.revision };
         }),
-      remove: (key, by, expectedRevision) =>
-        guarded("work.remove", by, (tx, _caller, at) => {
-          const refusal = removeWork(tx, key, expectedRevision, workRoutes);
-          if (!refusal) published(tx, key, 0, at);
-          return refusal ?? undefined;
-        }),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
           const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);
@@ -2048,9 +2041,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
             .pipe(Effect.mapError(storage));
         }),
       retireRoutes: (routes) =>
-        db
-          .tx("work.retire-routes", (tx) => retireRoutes(tx, routes))
-          .pipe(Effect.mapError(storage)),
+        Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis;
+          yield* db
+            .tx("work.retire-routes", (tx) => retireRoutes(tx, routes, at))
+            .pipe(Effect.mapError(storage));
+        }),
     });
 
     // Stop reaches the journal from the verifier's lifecycle stream as well as from the doors.

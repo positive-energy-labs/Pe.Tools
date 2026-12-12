@@ -4,7 +4,7 @@
  * Every function runs inside the caller's sync `AuthorityDb` transaction; a domain refusal is a
  * returned `Refused`, never a throw.
  */
-import { and, asc, eq, inArray, isNull, lt, max } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, max, ne, sql } from "drizzle-orm";
 import {
   shellTimelineActor,
   workEditRecordSchema,
@@ -33,6 +33,12 @@ import {
 
 /** Retained edits per Work; older edits fall off (their revisions then retire nothing). */
 const RETAINED_EDITS = 256;
+/**
+ * A key that held Work and now holds none (its Work moved by Save As, or its route retired). The
+ * row stays so the key's revisions never repeat: a retirement bound to an earlier Work at this key
+ * (`consumedAt`) can then never match a later one (ABA, P-113).
+ */
+const VACANT = "null";
 
 type Routes = Pick<WorkRoutes["Service"], "check" | "schemaVersion">;
 type Change = WorkEditRecord["changes"][number];
@@ -42,6 +48,8 @@ export interface Stored {
   readonly id: number | null;
   readonly doc: unknown;
   readonly revision: number;
+  /** The highest revision this key ever held; the next write is `floor + 1`, never reused. */
+  readonly floor: number;
 }
 
 const refuse = (problem: string, message: string, status = 409) =>
@@ -80,14 +88,16 @@ const subjectRow = (db: CoreDb, key: WorkKey) =>
     .get();
 
 /**
- * The Work as stored, or absent. A row written under another schema stamp than the route's current
- * one reads as absent (no migration): the next put replaces it and its edits.
+ * The Work as stored, or absent at revision 0. A vacant key, or a row written under another schema
+ * stamp than the route's current one, reads as absent (no migration): the next put replaces it and
+ * its edits, numbering on from the key's `floor`.
  */
 export function readWork(db: CoreDb, key: WorkKey, routes: Routes): Stored {
   const row = subjectRow(db, key);
-  if (!row || row.schemaVersion !== routes.schemaVersion(key.route))
-    return { id: null, doc: null, revision: 0 };
-  return { id: row.id, doc: JSON.parse(row.docJson) as unknown, revision: row.revision };
+  const floor = row?.revision ?? 0;
+  if (!row || row.docJson === VACANT || row.schemaVersion !== routes.schemaVersion(key.route))
+    return { id: null, doc: null, revision: 0, floor };
+  return { id: row.id, doc: JSON.parse(row.docJson) as unknown, revision: row.revision, floor };
 }
 
 const rows = (db: CoreDb, subjectId: number): Row[] =>
@@ -129,8 +139,8 @@ function commit(
   author: string,
   routes: Routes,
 ): Stored {
-  const docJson = JSON.stringify(doc ?? null);
-  const revision = stored.revision + 1;
+  const docJson = JSON.stringify(doc);
+  const revision = stored.floor + 1;
   const address = workAddress(key);
   const set = {
     revision,
@@ -145,7 +155,7 @@ function commit(
     .onConflictDoUpdate({ target: [subject.kind, subject.scopeKey], set })
     .returning({ id: subject.id })
     .get()!;
-  // A Work that read as absent (another schema stamp) starts its history over.
+  // A Work that read as absent (vacant, or another schema stamp) starts its history over.
   if (stored.id === null)
     db.delete(workEdit).where(eq(workEdit.subjectId, id)).returning({ id: workEdit.id }).all();
   const last = db
@@ -159,7 +169,7 @@ function commit(
       subjectId: id,
       ord,
       revision,
-      base: stored.revision,
+      base: stored.floor,
       by: author,
       recordJson: JSON.stringify(workEditRecordSchema.parse(record)),
     })
@@ -169,7 +179,7 @@ function commit(
     .where(and(eq(workEdit.subjectId, id), lt(workEdit.ord, ord - RETAINED_EDITS + 1)))
     .returning({ id: workEdit.id })
     .all();
-  return { id, doc: JSON.parse(docJson) as unknown, revision };
+  return { id, doc: JSON.parse(docJson) as unknown, revision, floor: revision };
 }
 
 const fence = (stored: Stored, expected: number | undefined) =>
@@ -205,7 +215,9 @@ export function putWork(
           stored.doc,
         )
       : update.doc;
-  if (doc === undefined) return refuse("work.invalid", "A Work document must be JSON", 422);
+  // `null` is a vacant key's mark, never a Work document.
+  if (doc === undefined || doc === null)
+    return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
   const invalid = routes.check(key.route, doc);
   if (invalid) return invalid;
   const changes = changesBetween(stored.doc, doc);
@@ -228,21 +240,6 @@ export function putWork(
     authorOf(caller),
     routes,
   );
-}
-
-export function removeWork(
-  db: CoreDb,
-  key: WorkKey,
-  expectedRevision: number | undefined,
-  routes: Routes,
-): Refused | null {
-  const stored = readWork(db, key, routes);
-  if (stored.id === null) return null;
-  const stale = fence(stored, expectedRevision);
-  if (stale) return stale;
-  db.delete(workEdit).where(eq(workEdit.subjectId, stored.id)).returning({ id: workEdit.id }).all();
-  db.delete(subject).where(eq(subject.id, stored.id)).returning({ id: subject.id }).all();
-  return null;
 }
 
 const rewrite = (db: CoreDb, edit: Row, record: WorkEditRecord) =>
@@ -398,7 +395,7 @@ export function documentWorks(
       docJson: subject.docJson,
     })
     .from(subject)
-    .where(eq(subject.sink, "work"))
+    .where(and(eq(subject.sink, "work"), ne(subject.docJson, VACANT)))
     .orderBy(asc(subject.scopeKey))
     .all()
     .flatMap((row) => {
@@ -415,7 +412,7 @@ export function documentWorks(
 const LIST_ROWS = 2000;
 const LIST_BYTES = 32 * 1024 * 1024;
 
-/** Every stored Work, for the census; stale-stamped rows are listed so the census can say so. */
+/** Every stored Work, for the census; stale-stamped rows are listed so the census can say so; vacant keys are not. */
 export function listWorks(
   db: CoreDb,
   routes: Routes,
@@ -438,6 +435,7 @@ export function listWorks(
       docJson: subject.docJson,
     })
     .from(subject)
+    .where(ne(subject.docJson, VACANT))
     .orderBy(subject.id)
     .limit(LIST_ROWS + 1)
     .all();
@@ -461,13 +459,22 @@ export function listWorks(
   return { records, truncated };
 }
 
-/** Deletes every Work of retired routes, unread (their schema is gone). */
-export function retireRoutes(db: CoreDb, routes: ReadonlyArray<string>): void {
-  if (routes.length)
-    db.delete(subject)
-      .where(inArray(subject.kind, [...routes]))
-      .returning({ id: subject.id })
-      .all();
+/** Empties every Work of retired routes, unread (their schema is gone); each key stays vacant. */
+export function retireRoutes(db: CoreDb, routes: ReadonlyArray<string>, now: number): void {
+  if (!routes.length) return;
+  const ids = db
+    .select({ id: subject.id })
+    .from(subject)
+    .where(and(inArray(subject.kind, [...routes]), ne(subject.docJson, VACANT)))
+    .all()
+    .map((row) => row.id);
+  if (!ids.length) return;
+  db.delete(workEdit).where(inArray(workEdit.subjectId, ids)).returning({ id: workEdit.id }).all();
+  db.update(subject)
+    .set({ docJson: VACANT, revision: sql`${subject.revision} + 1`, updatedMs: now })
+    .where(inArray(subject.id, ids))
+    .returning({ id: subject.id })
+    .all();
 }
 
 export interface WorkMove {
@@ -481,7 +488,8 @@ export interface WorkMove {
 /**
  * One Save As: compare every source and vacant destination, then rekey every route's Work and
  * record each lineage event, in the caller's one transaction. A refused compare moves nothing
- * (WorkCommit.tla NoSplit).
+ * (WorkCommit.tla NoSplit). Revisions stay monotonic per key (P-113): the source is left vacant one
+ * past its last revision, and a Work moved onto a vacant key numbers on above that key's floor.
  */
 export function moveWorks(
   db: CoreDb,
@@ -491,20 +499,61 @@ export function moveWorks(
   if (!input.moves.length || !input.lineages.length) return false;
   const at = (route: string, address: string) =>
     db
-      .select({ revision: subject.revision })
+      .select({
+        id: subject.id,
+        revision: subject.revision,
+        schemaVersion: subject.schemaVersion,
+        sink: subject.sink,
+        docJson: subject.docJson,
+      })
       .from(subject)
       .where(and(eq(subject.kind, route), eq(subject.scopeKey, address)))
       .get();
   for (const { route, fromAddress, toAddress, expectedRevision } of input.moves) {
-    if (fromAddress === toAddress || at(route, toAddress)) return false;
-    if (at(route, fromAddress)?.revision !== expectedRevision) return false;
+    const from = at(route, fromAddress);
+    const to = at(route, toAddress);
+    if (fromAddress === toAddress || (to && to.docJson !== VACANT)) return false;
+    if (!from || from.docJson === VACANT || from.revision !== expectedRevision) return false;
   }
-  for (const { route, fromAddress, toAddress } of input.moves)
+  for (const { route, fromAddress, toAddress } of input.moves) {
+    const from = at(route, fromAddress)!;
+    const vacant = at(route, toAddress);
+    const lift = vacant?.revision ?? 0;
+    if (vacant)
+      db.delete(subject).where(eq(subject.id, vacant.id)).returning({ id: subject.id }).all();
     db.update(subject)
-      .set({ scopeKey: toAddress, updatedMs: now })
-      .where(and(eq(subject.kind, route), eq(subject.scopeKey, fromAddress)))
+      .set({ scopeKey: toAddress, revision: from.revision + lift, updatedMs: now })
+      .where(eq(subject.id, from.id))
       .returning({ id: subject.id })
       .all();
+    if (lift)
+      for (const edit of rows(db, from.id))
+        db.update(workEdit)
+          .set({
+            revision: edit.revision + lift,
+            base: edit.base + lift,
+            recordJson: JSON.stringify(
+              edit.record.restores === undefined
+                ? edit.record
+                : { ...edit.record, restores: edit.record.restores + lift },
+            ),
+          })
+          .where(eq(workEdit.id, edit.id))
+          .returning({ id: workEdit.id })
+          .all();
+    db.insert(subject)
+      .values({
+        kind: route,
+        scopeKey: fromAddress,
+        revision: from.revision + 1,
+        schemaVersion: from.schemaVersion,
+        sink: from.sink,
+        docJson: VACANT,
+        updatedMs: now,
+      })
+      .returning({ id: subject.id })
+      .all();
+  }
   for (const lineageId of input.lineages)
     db.insert(documentLineage)
       .values({ lineageId, landedMs: now })

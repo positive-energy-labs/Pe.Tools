@@ -80,7 +80,7 @@ export const workWritingRead: ReadDefinition<void, number> = {
     // @ts-expect-error nor one that reaches Work writes
     Effect.gen(function* () {
       const w = yield* WorkWrite;
-      yield* w.remove({} as never, {} as Writer);
+      yield* w.put({} as never, { doc: {}, expectedRevision: 0 }, {} as Writer);
       return 1;
     }),
 };
@@ -133,7 +133,6 @@ export const workWrite = Effect.gen(function* () {
     by,
   );
   const undone = yield* w.undo({} as never, by, { expectedRevision: patched.revision });
-  yield* w.remove({} as never, by, undone.revision);
   return undone;
 });
 const _w: Effect.Effect<unknown, Refused, WorkWrite | RunRegistry | RequestIdentity> = workWrite;

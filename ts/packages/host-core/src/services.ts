@@ -407,11 +407,6 @@ export class WorkWrite extends Context.Service<
       update: WorkPut,
       by: Writer,
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
-    readonly remove: (
-      key: WorkKey,
-      by: Writer,
-      expectedRevision?: number,
-    ) => Effect.Effect<void, Refused>;
     /** Steps an edit back (`restoreOf`; the caller's own latest step when omitted); refuses if a
      *  Revit write consumed it, a publication touched it, or its values moved since. */
     readonly undo: (
@@ -425,7 +420,7 @@ export class WorkWrite extends Context.Service<
       readonly moves: ReadonlyArray<WorkMove>;
     }) => Effect.Effect<boolean, Refused>;
     readonly settleMove: (lineage: string) => Effect.Effect<void, Refused>;
-    /** Deletes every Work of retired routes, unread. */
+    /** Empties every Work of retired routes, unread; their keys stay vacant (never renumbered). */
     readonly retireRoutes: (routes: ReadonlyArray<string>) => Effect.Effect<void, Refused>;
   }
 >()("pe/WorkWrite") {}

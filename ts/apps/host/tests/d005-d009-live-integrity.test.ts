@@ -74,6 +74,7 @@ import { openPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
+import { SaveAsOccupied } from "@pe/runtime";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -2154,17 +2155,20 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       db.exec(`CREATE TRIGGER w5_abort_retire BEFORE INSERT ON work_edit
         WHEN json_extract(NEW.record_json, '$.kind') = 'retire'
         BEGIN SELECT RAISE(ABORT, 'w5: injected settle failure'); END`);
+      let armed = true;
       try {
         resume();
         // The step settles in its own transaction; the settle that follows it fails whole.
+        const landed = (row: ReturnType<typeof storedReceipt>) =>
+          row?.receipt.steps.some(
+            (step) => step.key === "ducts.apply" && step.state === "succeeded",
+          );
         let last = storedReceipt(abortedId);
-        for (let i = 0; i < 200; i++) {
-          const steps = last?.receipt.steps;
-          if (steps?.some((step) => step.key === "ducts.apply" && step.state === "succeeded"))
-            break;
+        for (let i = 0; i < 200 && !landed(last); i++) {
           await new Promise((r) => setTimeout(r, 10));
           last = storedReceipt(abortedId);
         }
+        expect(landed(last), "the Revit step settled before the window").toBe(true);
         await new Promise((r) => setTimeout(r, 500));
         const held = storedReceipt(abortedId)!;
         expect(held).toEqual(last);
@@ -2173,8 +2177,100 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         expect((await current()).doc.rules?.["elbow-round-smooth"]?.edit?.value).toEqual({
           table: "CD3-21",
         });
-      } finally {
+        // The settle already ran and failed, rather than not having run yet: with the fault gone,
+        // nothing retries it in this process, so the row and Work stay exactly as they were.
         db.exec("DROP TRIGGER w5_abort_retire");
+        armed = false;
+        await new Promise((r) => setTimeout(r, 500));
+        expect(storedReceipt(abortedId)).toEqual(held);
+        expect(workDigest()).toBe(before);
+      } finally {
+        if (armed) db.exec("DROP TRIGGER w5_abort_retire");
+      }
+    } finally {
+      db.close();
+      await host.close();
+    }
+  });
+  test("W5 Save As (P-115): applyDocumentLineage rekeys every route's Work, or refuses an occupied destination and moves nothing", async () => {
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
+        return jsonReply({ requestId: body.requestId, key: body.key, verdict: "ok", result: {} });
+      },
+    });
+    const db = new DatabaseSync(host.dbPath, { readOnly: true });
+    const rows = () =>
+      JSON.stringify([
+        db.prepare("SELECT kind, scope_key, revision, doc_json FROM subject ORDER BY id").all(),
+        db.prepare("SELECT subject_id, revision, record_json FROM work_edit ORDER BY id").all(),
+        db.prepare("SELECT lineage_id FROM document_lineage ORDER BY lineage_id").all(),
+      ]);
+    const vacant = (route: string, document: DocumentKey) =>
+      db
+        .prepare("SELECT revision, doc_json FROM subject WHERE kind = ? AND scope_key = ?")
+        .get(route, `${route}/document:${document}`) as
+        | { revision: number; doc_json: string }
+        | undefined;
+    try {
+      const ws = host.readRuntime.workspace!;
+      const OTHER = documentKeySchema.parse("doc-w5-save-as-other");
+      const THIRD = documentKeySchema.parse("doc-w5-save-as-third");
+      for (const route of ["fans", "duct-systems"])
+        expect((await ws.start(bindWork(route, DOC_KEY), {}, localWriter(), randomUUID())).ok).toBe(
+          true,
+        );
+      const ducts = bindWork("duct-systems", DOC_KEY);
+      const staged = await ws.write(ducts, "duct-systems", localWriter(), {
+        kind: "apply",
+        expectedRevision: (await ws.viewUncaptured(ducts, "duct-systems"))!.revision,
+        press: "press-w5-save-as",
+        label: "Stage a rule table before Save As",
+        patches: [
+          { path: ["rules", "elbow-round-smooth", "edit"], value: { value: { table: "CD3-21" } } },
+        ],
+      });
+      if (!staged.ok) throw Error(`staging refused: ${JSON.stringify(staged)}`);
+
+      // 1. Another Work already holds the destination for one route: nothing moves, for any route.
+      expect(
+        (await ws.start(bindWork("duct-systems", OTHER), {}, localWriter(), randomUUID())).ok,
+      ).toBe(true);
+      const before = rows();
+      let published = 0;
+      const occupied = await ws
+        .applyDocumentLineage(
+          [{ id: "lin-occupied#1", from: DOC_KEY, to: OTHER }],
+          () => published++,
+        )
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
+      expect(occupied).toBeInstanceOf(SaveAsOccupied);
+      expect((occupied as SaveAsOccupied).routes).toEqual(["duct-systems"]);
+      expect(rows()).toBe(before);
+      expect(published).toBe(0);
+
+      // 2. A free destination: every route's Work moves with its edits; each source is left vacant.
+      const history = (await ws.viewUncaptured(ducts, "duct-systems"))!.history!.acks;
+      await ws.applyDocumentLineage(
+        [{ id: "lin-free#1", from: DOC_KEY, to: THIRD }],
+        () => published++,
+      );
+      expect(published).toBe(1);
+      const moved = (await ws.viewUncaptured(bindWork("duct-systems", THIRD), "duct-systems"))!;
+      expect(moved.doc).toMatchObject({
+        rules: { "elbow-round-smooth": { edit: { value: { table: "CD3-21" } } } },
+      });
+      expect(moved.history!.acks.map((ack) => [ack.revision, ack.press])).toEqual(
+        history.map((ack) => [ack.revision, ack.press]),
+      );
+      expect((await ws.viewUncaptured(bindWork("fans", THIRD), "fans"))!.revision).toBe(1);
+      for (const route of ["fans", "duct-systems"]) {
+        const left = vacant(route, DOC_KEY)!;
+        expect(left.doc_json).toBe("null");
+        expect(left.revision).toBeGreaterThan(route === "fans" ? 1 : staged.revision);
       }
     } finally {
       db.close();
