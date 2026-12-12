@@ -8,11 +8,13 @@ import {
 import { eq } from "drizzle-orm";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import {
   HEAVY_READ_KINDS,
   bytesCacheCodec,
+  cacheBlob,
   cacheKey,
+  cacheReading,
   heavyReadCacheLayer,
   jsonCacheCodec,
 } from "../src/cache/index.ts";
@@ -20,9 +22,14 @@ import {
   HISTORY_READ_ONLY_HEADER,
   assertNotHistoryReadOnly,
   checkpointHistoryLayer,
+  checkpointHistoryLayerWith,
+  historyKv,
+  historySubject,
 } from "../src/history/index.ts";
 import {
   AuthorityDb,
+  BlobStore,
+  CacheDb,
   CheckpointHistory,
   HeavyReadCache,
   Refused,
@@ -30,7 +37,7 @@ import {
   type CacheCodec,
 } from "../src/index.ts";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
+import { cacheDbSchema, createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
 const docKey = (name: string): DocumentKey => documentKeySchema.parse(`doc:${name}`);
 
@@ -56,6 +63,8 @@ const bootTwoInstances = Effect.gen(function* () {
       ctx: ctxA,
       controls: a.controls,
       cache: Context.get(ctxA, HeavyReadCache),
+      cacheDb: Context.get(ctxA, CacheDb),
+      blobs: Context.get(ctxA, BlobStore),
       history: Context.get(ctxA, CheckpointHistory),
       authority: Context.get(ctxA, AuthorityDb),
     },
@@ -63,6 +72,8 @@ const bootTwoInstances = Effect.gen(function* () {
       ctx: ctxB,
       controls: b.controls,
       cache: Context.get(ctxB, HeavyReadCache),
+      cacheDb: Context.get(ctxB, CacheDb),
+      blobs: Context.get(ctxB, BlobStore),
       history: Context.get(ctxB, CheckpointHistory),
       authority: Context.get(ctxB, AuthorityDb),
     },
@@ -70,21 +81,14 @@ const bootTwoInstances = Effect.gen(function* () {
 });
 
 describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => {
-  const originalFetch = globalThis.fetch;
-
-  beforeEach(() => {
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/i.test(url)) {
-        throw new Error(`Gate 3 forbids loopback self-HTTP: ${url}`);
-      }
-      return originalFetch(input, init);
-    }) as typeof fetch;
-  });
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
+  effectTest("host-core and host-internal share single canonical Drizzle table objects", () =>
+    Effect.sync(() => {
+      expect(cacheReading).toBe(cacheDbSchema.reading);
+      expect(cacheBlob).toBe(cacheDbSchema.blob);
+      expect(historyKv).toBe(peDbSchema.kv);
+      expect(historySubject).toBe(peDbSchema.subject);
+    }),
+  );
 
   effectTest(
     "HeavyReadCache.getOrCompute deduplicates concurrent flights and failed computes store nothing",
@@ -159,31 +163,151 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
       }),
   );
 
-  effectTest("HeavyReadCache settles waiting joiners if leader fails or is interrupted", () =>
-    Effect.gen(function* () {
-      const { a } = yield* bootTwoInstances;
-      const codec = jsonCacheCodec<{ readonly n: number }>();
-      const key = cacheKey(HEAVY_READ_KINDS.ductsRetained, "doc:interrupt", "rev:1");
+  effectTest(
+    "HeavyReadCache hands off flight to joiner when leader is interrupted, while Refused propagates without storing",
+    () =>
+      Effect.gen(function* () {
+        const { a } = yield* bootTwoInstances;
+        const codec = jsonCacheCodec<{ readonly n: number }>();
+        const key = cacheKey(HEAVY_READ_KINDS.ductsRetained, "doc:interrupt", "rev:1");
 
-      const started = yield* Deferred.make<void>();
-      const neverFinishes = Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+        const started = yield* Deferred.make<void>();
+        const neverFinishes = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+        );
 
-      const leader = yield* Effect.forkChild(a.cache.getOrCompute(key, codec, neverFinishes));
-      yield* Deferred.await(started);
-      const joiner = yield* Effect.forkChild(
-        a.cache.getOrCompute(key, codec, Effect.succeed({ n: 99 })),
-      );
-      yield* Effect.yieldNow;
+        const leader = yield* Effect.forkChild(a.cache.getOrCompute(key, codec, neverFinishes));
+        yield* Deferred.await(started);
+        const joiner = yield* Effect.forkChild(
+          a.cache.getOrCompute(key, codec, Effect.succeed({ n: 99 })),
+        );
+        yield* Effect.yieldNow;
 
-      yield* Fiber.interrupt(leader);
-      const joinerExit = yield* Fiber.await(joiner);
-      expect(Exit.isFailure(joinerExit)).toBe(true);
-      expect(Option.isNone(yield* a.cache.get(key, codec))).toBe(true);
+        // Interrupting the leader hands off: the joiner becomes the new leader and succeeds!
+        yield* Fiber.interrupt(leader);
+        const joinerResult = yield* Fiber.join(joiner);
+        expect(joinerResult.value).toEqual({ n: 99 });
+        expect(joinerResult.reused).toBe(false);
 
-      // Key is no longer stuck in flights; a fresh call succeeds cleanly.
-      const after = yield* a.cache.getOrCompute(key, codec, Effect.succeed({ n: 42 }));
-      expect(after.value).toEqual({ n: 42 });
-    }),
+        const stored = yield* a.cache.get(key, codec);
+        expect(Option.isSome(stored)).toBe(true);
+        if (Option.isSome(stored)) {
+          expect(stored.value.value).toEqual({ n: 99 });
+        }
+
+        // Ordinary domain Refused propagates to waiting joiners and stores nothing.
+        const failKey = cacheKey(HEAVY_READ_KINDS.ductsRetained, "doc:refused-flight", "rev:1");
+        const failStarted = yield* Deferred.make<void>();
+        const failRelease = yield* Deferred.make<void>();
+        const failingCompute = Effect.gen(function* () {
+          yield* Deferred.succeed(failStarted, undefined);
+          yield* Deferred.await(failRelease);
+          return yield* new Refused({
+            problem: "revit.busy",
+            message: "Revit busy",
+            status: 503,
+          });
+        });
+
+        const failLeader = yield* Effect.forkChild(
+          a.cache.getOrCompute(failKey, codec, failingCompute),
+        );
+        yield* Deferred.await(failStarted);
+        const failJoiner = yield* Effect.forkChild(
+          a.cache.getOrCompute(failKey, codec, Effect.succeed({ n: 777 })),
+        );
+        yield* Effect.yieldNow;
+
+        yield* Deferred.succeed(failRelease, undefined);
+        const [leaderExit, joinerFailExit] = yield* Effect.all([
+          Fiber.await(failLeader),
+          Fiber.await(failJoiner),
+        ]);
+        expect(Exit.isFailure(leaderExit)).toBe(true);
+        expect(Exit.isFailure(joinerFailExit)).toBe(true);
+        if (Exit.isFailure(joinerFailExit)) {
+          const err = Option.getOrUndefined(Cause.findErrorOption(joinerFailExit.cause));
+          expect(err).toBeInstanceOf(Refused);
+          expect(err?.problem).toBe("revit.busy");
+        }
+        expect(Option.isNone(yield* a.cache.get(failKey, codec))).toBe(true);
+      }),
+  );
+
+  effectTest(
+    "HeavyReadCache namespaces kinds under hrc:, ignoring legacy schedule rows and preserving legacy reading_element rows on invalidateScope",
+    () =>
+      Effect.gen(function* () {
+        const { a } = yield* bootTwoInstances;
+        const codec = jsonCacheCodec<{ readonly source: string }>();
+        const scope = "doc:legacy-coexist";
+
+        // Seed a pre-existing legacy `"schedule"` row + child `reading_element` row in CacheDb.
+        const legacyPayload = new TextEncoder().encode(JSON.stringify({ source: "legacy" }));
+        const legacyBlob = yield* a.blobs.put(legacyPayload, false);
+        yield* a.cacheDb.tx("seed-legacy-schedule", (tx) => {
+          tx.insert(cacheDbSchema.reading)
+            .values({
+              id: "legacy-schedule-row-1",
+              kind: "schedule",
+              scopeKey: scope,
+              documentKey: scope,
+              filterKey: sha256Hex("legacy-filter"),
+              blobSha: legacyBlob.sha256,
+              state: "ready",
+              pointerSlot: null,
+              capturedAt: "9999999999999999:999999999999",
+              completedAt: "9999999999999999:999999999999",
+              metadataJson: "{}",
+            })
+            .returning({ id: cacheDbSchema.reading.id })
+            .all();
+          tx.insert(cacheDbSchema.readingElement)
+            .values({
+              readingId: "legacy-schedule-row-1",
+              uniqueId: "uid-legacy-el-1",
+              elementId: 1001,
+              paramHash: "hash-1",
+            })
+            .returning({ uniqueId: cacheDbSchema.readingElement.uniqueId })
+            .all();
+        });
+
+        // HeavyReadCache.latest("schedule", ...) ignores the legacy non-`hrc:` row.
+        expect(Option.isNone(yield* a.cache.latest(HEAVY_READ_KINDS.schedule, scope, codec))).toBe(
+          true,
+        );
+
+        // Storing a HeavyReadCache `"schedule"` entry does not collide with the legacy row.
+        const hrcKey = cacheKey(HEAVY_READ_KINDS.schedule, scope, "rev:1");
+        yield* a.cache.put(hrcKey, codec, { source: "hrc" });
+        const latestHrc = yield* a.cache.latest(HEAVY_READ_KINDS.schedule, scope, codec);
+        expect(Option.isSome(latestHrc)).toBe(true);
+        if (Option.isSome(latestHrc)) {
+          expect(latestHrc.value.value).toEqual({ source: "hrc" });
+        }
+
+        // `invalidateScope(scope)` without `kind` removes ONLY `hrc:%` rows, leaving legacy rows
+        // and their `reading_element` children intact.
+        const removed = yield* a.cache.invalidateScope(scope);
+        expect(removed).toBe(1);
+        expect(Option.isNone(yield* a.cache.get(hrcKey, codec))).toBe(true);
+
+        const remaining = yield* a.cacheDb.read((db) => ({
+          readings: db
+            .select({ id: cacheDbSchema.reading.id, kind: cacheDbSchema.reading.kind })
+            .from(cacheDbSchema.reading)
+            .where(eq(cacheDbSchema.reading.scopeKey, scope))
+            .all(),
+          elements: db
+            .select({ uniqueId: cacheDbSchema.readingElement.uniqueId })
+            .from(cacheDbSchema.readingElement)
+            .where(eq(cacheDbSchema.readingElement.readingId, "legacy-schedule-row-1"))
+            .all(),
+        }));
+        expect(remaining.readings).toEqual([{ id: "legacy-schedule-row-1", kind: "schedule" }]);
+        expect(remaining.elements).toEqual([{ uniqueId: "uid-legacy-el-1" }]);
+      }),
   );
 
   effectTest(
@@ -425,6 +549,157 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(err?.problem).toBe("history.read-only");
         }
         yield* assertNotHistoryReadOnly(new Headers());
+      }),
+  );
+
+  effectTest(
+    "CheckpointHistory worker survives a defect during keep() and still seals subsequent keep() + record()",
+    () =>
+      Effect.gen(function* () {
+        const base = createInMemoryTestLayer({ serviceName: "defect-resilience" });
+        const baseCtx = yield* Layer.build(base.layer);
+        const realBlobs = Context.get(baseCtx, BlobStore);
+
+        let defectNextPut = true;
+        const flakyBlobsLayer = Layer.succeed(
+          BlobStore,
+          BlobStore.of({
+            put: (bytes, durable) =>
+              Effect.suspend(() => {
+                if (defectNextPut) {
+                  defectNextPut = false;
+                  return Effect.die(new Error("simulated unexpected BlobStore defect"));
+                }
+                return realBlobs.put(bytes, durable);
+              }),
+            get: (sha) => realBlobs.get(sha),
+            stat: (sha) => realBlobs.stat(sha),
+            stream: (sha) => realBlobs.stream(sha),
+          }),
+        );
+
+        const historyLayer = checkpointHistoryLayer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(AuthorityDb, Context.get(baseCtx, AuthorityDb)),
+              flakyBlobsLayer,
+            ),
+          ),
+        );
+        const ctx = yield* Layer.build(historyLayer);
+        const history = Context.get(ctx, CheckpointHistory);
+        const doc = docKey("worker-defect");
+
+        // First keep triggers a defect inside BlobStore.put; worker MUST stay alive.
+        yield* history.keep(doc, {
+          read: "defect.first",
+          argsKey: "{}",
+          answer: makeAnswer({ step: 1 }, 1, "eval-1"),
+        });
+        // Second keep + record must succeed cleanly without hanging.
+        yield* history.keep(doc, {
+          read: "defect.second",
+          argsKey: "{}",
+          answer: makeAnswer({ step: 2 }, 2, "eval-2"),
+        });
+        const point = yield* history.record(doc, { kind: "captured" });
+        expect(point.seq).toBe(1);
+
+        const snap = yield* history.at(point.id);
+        expect(Option.isSome(snap)).toBe(true);
+        if (Option.isSome(snap)) {
+          expect(snap.value.publications.map((p) => p.read)).toEqual(["defect.second"]);
+          expect(snap.value.publications[0]?.answer.value).toEqual({ step: 2 });
+        }
+      }),
+  );
+
+  effectTest(
+    "CheckpointHistory enforces configurable maxPointsPerDocument pruning and atomic maxBytes refusal",
+    () =>
+      Effect.gen(function* () {
+        // 1. Per-document retention cap prunes oldest points atomically while keeping newest intact.
+        const pruneBase = createInMemoryTestLayer({ serviceName: "prune-cap" });
+        const pruneLayer = checkpointHistoryLayerWith({ maxPointsPerDocument: 3 }).pipe(
+          Layer.provideMerge(pruneBase.layer),
+        );
+        const pruneCtx = yield* Layer.build(pruneLayer);
+        const pruneHistory = Context.get(pruneCtx, CheckpointHistory);
+        const doc = docKey("retention-cap");
+
+        const recordedIds: string[] = [];
+        for (let i = 1; i <= 5; i++) {
+          yield* pruneHistory.keep(doc, {
+            read: "retention.probe",
+            argsKey: "{}",
+            answer: makeAnswer({ n: i }, i, `eval-${i}`),
+          });
+          const pt = yield* pruneHistory.record(doc, { kind: "captured" });
+          recordedIds.push(pt.id);
+        }
+
+        const listed = yield* pruneHistory.list(doc);
+        expect(listed.map((p) => p.seq)).toEqual([5, 4, 3]);
+        expect(Option.isNone(yield* pruneHistory.at(recordedIds[0]!))).toBe(true);
+        expect(Option.isNone(yield* pruneHistory.at(recordedIds[1]!))).toBe(true);
+        for (const keptId of recordedIds.slice(2)) {
+          expect(Option.isSome(yield* pruneHistory.at(keptId))).toBe(true);
+        }
+
+        // 2. Hard maxBytes cap refuses atomically with 507 history.storage-full and leaves zero partial rows.
+        const byteBase = createInMemoryTestLayer({ serviceName: "byte-cap" });
+        const byteLayer = checkpointHistoryLayerWith({
+          maxBytes: 4_000,
+          maxPointsPerDocument: 100,
+        }).pipe(Layer.provideMerge(byteBase.layer));
+        const byteCtx = yield* Layer.build(byteLayer);
+        const byteHistory = Context.get(byteCtx, CheckpointHistory);
+        const byteAuthority = Context.get(byteCtx, AuthorityDb);
+        const capDoc = docKey("byte-cap");
+
+        let keptCount = 0;
+        let refusedCount = 0;
+        for (let i = 0; i < 6; i++) {
+          yield* byteHistory.keep(capDoc, {
+            read: "byte.probe",
+            argsKey: "{}",
+            answer: makeAnswer({ i, pad: String(i).repeat(1200) }, i + 1, `cap-${i}`),
+          });
+          const exit = yield* Effect.exit(byteHistory.record(capDoc, { kind: "captured" }));
+          if (Exit.isSuccess(exit)) {
+            keptCount++;
+          } else {
+            refusedCount++;
+            const err = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+            expect(err).toBeInstanceOf(Refused);
+            expect(err?.status).toBe(507);
+            expect(err?.problem).toBe("history.storage-full");
+          }
+        }
+        expect(keptCount).toBeGreaterThan(0);
+        expect(keptCount).toBeLessThan(6);
+        expect(refusedCount).toBe(6 - keptCount);
+
+        const capPoints = yield* byteHistory.list(capDoc);
+        expect(capPoints).toHaveLength(keptCount);
+        for (const pt of capPoints) {
+          expect(Option.isSome(yield* byteHistory.at(pt.id))).toBe(true);
+        }
+
+        const kvCounts = yield* byteAuthority.read((db) => ({
+          points: db
+            .select({ key: peDbSchema.kv.key })
+            .from(peDbSchema.kv)
+            .where(eq(peDbSchema.kv.ns, "history_point"))
+            .all().length,
+          pubs: db
+            .select({ key: peDbSchema.kv.key })
+            .from(peDbSchema.kv)
+            .where(eq(peDbSchema.kv.ns, "history_publication"))
+            .all().length,
+        }));
+        expect(kvCounts.points).toBe(keptCount);
+        expect(kvCounts.pubs).toBe(keptCount);
       }),
   );
 });

@@ -1,9 +1,8 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
- * Portable Drizzle definitions for `cache.db` tables owned by `HeavyReadCache`.
- * Matches `ts/packages/host-internal/src/sqlite/cache-db.schema.ts` without importing Node or
- * `@pe/host-internal`.
+ * Canonical portable Drizzle definitions for `cache.db` `reading` and `blob` tables
+ * (re-exported by `@pe/host-internal/sqlite` so there is one table definition across the repo).
  */
 export const cacheReading = sqliteTable(
   "reading",
