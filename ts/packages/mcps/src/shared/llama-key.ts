@@ -5,10 +5,10 @@ import { readCredential, type Secret } from "@pe/host-contracts/credential-read"
  * no node-only import, so nothing that reaches it reaches the key resolver or the notice store
  * (host-build-boundary guard). No web module imports it since the web parse route was deleted.
  */
-import type { StateRoot } from "@pe/host-contracts/kinds";
-import { recordOutwardSend } from "@pe/host-contracts/outward-sends";
-import { keyRefusalText, resolveKey } from "@pe/host-contracts/shared-keys";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
+import { recordOutwardSend } from "@pe/host-contracts/node/outward-sends";
+import { keyRefusalText, resolveKey } from "@pe/host-contracts/node/shared-keys";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { LLAMA_CLOUD_KEY_VAR, type LlamaSend } from "./llama-parse.ts";
 

@@ -16,7 +16,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'tools'))
 import workstation  # noqa: E402  (the one owner of per-clone wiring)
 
-PEA_CORE_OUT = os.path.join(REPO, 'ts', 'packages', 'mcps', 'src', 'pea', 'core-skills.generated.ts')
+PEA_CORE_OUT = os.path.join(REPO, 'ts', 'packages', 'product-catalog', 'src', 'core-skills.generated.ts')
 
 SCOPES = ('core', 'general', 'repo')
 DIR_RE = re.compile(r'^[a-z][a-z0-9-]*$')

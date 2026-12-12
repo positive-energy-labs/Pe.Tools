@@ -13,8 +13,8 @@ import { createHash } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { z } from "zod";
 import { actionAdmissionSchema } from "@pe/host-contracts/agent";
-import { read as readFile, stateKind, updateState } from "@pe/host-contracts/kinds";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { InvocationContext } from "./invocation-context.browser.ts";
 export type {
   InvocationContext,

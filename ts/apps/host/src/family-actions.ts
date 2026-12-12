@@ -53,7 +53,7 @@ import {
   type FamiliesRouteDocument,
   type WorkPath,
 } from "@pe/host-contracts/agent";
-import { commands, tools } from "@pe/mcps/product-actions";
+import { commands, tools } from "@pe/product-catalog/actions";
 import type { PodMemberWritten } from "@pe/host-contracts/operation-types";
 import type {
   FamiliesApply,

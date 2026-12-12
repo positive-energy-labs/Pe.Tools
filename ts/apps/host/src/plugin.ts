@@ -1,7 +1,8 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
-import { linkedCatalog } from "@pe/mcps/product-catalog";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { existsSync } from "node:fs";
@@ -285,8 +286,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
       ReceiptExport,
     );
     const latch = yield* Deferred.make<void>();
-    const handle =
-      yield* Deferred.make<import("@pe/host-contracts/pe-service-host").ServiceHostHandle>();
+    const handle = yield* Deferred.make<ServiceHostHandle>();
     const webRoot = resolveWebRoot();
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =

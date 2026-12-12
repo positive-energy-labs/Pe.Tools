@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { tsOnlyOperationCatalog } from "../src/pea/product-operations.generated.ts";
-import { hostActions } from "../src/pea/product-actions.generated.ts";
+import { tsOnlyOperationCatalog } from "../src/product-operations.generated.ts";
+import { hostActions } from "../src/product-actions.generated.ts";
 import type { Command } from "@pe/host-contracts/agent";
 import { nativeAxes, type CatalogAxes } from "@pe/host-contracts/agent/catalog";
 import { effects } from "@pe/host-contracts/agent/command-handle";
@@ -126,7 +126,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const source = commandTableSource();
   if (process.argv.includes("--check")) {
     if (readFileSync(destination, "utf8").replace(/\r\n/g, "\n") !== source) {
-      throw Error("Command metadata is stale. Run @pe/mcps codegen.");
+      throw Error("Command metadata is stale. Run pnpm codegen from ts.");
     }
   } else writeFileSync(destination, source);
 }

@@ -4,7 +4,7 @@ import {
   documentRequestSchema,
   statelessReadRequest,
 } from "@pe/host-contracts/agent";
-import { resourceReadingSchema } from "@pe/mcps/product-contracts";
+import { resourceReadingSchema } from "@pe/product-catalog/contracts";
 import { currentCaller, workActorOf } from "./control.ts";
 import {
   contentHomes,
@@ -81,7 +81,7 @@ import {
 import { readingKey } from "@pe/host-contracts/agent";
 import { canonicalJson, HostNativeRead, type NativeReadInput } from "@pe/host-internal/native-read";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
-import { createRouteRegistrations } from "@pe/mcps";
+import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import {
   Demand,
   RouteWorkspace,

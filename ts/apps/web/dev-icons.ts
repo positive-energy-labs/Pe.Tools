@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Plugin } from "vite-plus";
-import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
+import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { devManifest } from "./dev-manifest.ts";
 
 /** The dev server marks the same leaf; packaged production assets stay unchanged. */

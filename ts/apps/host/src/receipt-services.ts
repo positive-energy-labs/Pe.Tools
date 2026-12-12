@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { StateDirectory } from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Clock, Context, Effect, FiberMap, Layer, Option } from "effect";
 import { NodeFileSystem, NodeHttpClient, NodePath } from "@effect/platform-node";

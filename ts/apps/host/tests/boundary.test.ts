@@ -5,14 +5,14 @@ import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/requ
 import { memoryLanding } from "@pe/runtime";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
-import { linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
+import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
 import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
 import { effectTest, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { readFileSync } from "node:fs";
-import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
+import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +22,8 @@ import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-typ
 import { makeHttpLive } from "../src/app.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
-import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { readServiceFile } from "@pe/host-contracts/pe-service";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),

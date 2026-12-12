@@ -9,7 +9,7 @@ import {
   type DocumentActTarget,
   type Touched,
 } from "@pe/host-contracts/agent";
-import { recoverAction } from "./action-client.ts";
+import { recoverAction } from "../client/action-client.ts";
 import { runCapability, CANCEL_KEY, opWrites } from "./admission.ts";
 import { Effect } from "effect";
 import { resolveHostBaseUrl } from "./host-config.ts";
@@ -66,7 +66,10 @@ function schemaTitle(schemaJson: string | undefined): string | undefined {
     const parsed = JSON.parse(schemaJson) as { title?: unknown };
     return typeof parsed.title === "string" ? parsed.title : undefined;
   } catch (error) {
-    console.warn("ts/packages/mcps/src/shared/host-rpc-caller.ts: fallback after failure", error);
+    console.warn(
+      "ts/packages/product-catalog/src/node/host-rpc-caller.ts: fallback after failure",
+      error,
+    );
     return undefined;
   }
 }
@@ -364,7 +367,10 @@ function readResolvedTarget(response: Response): ResolvedTarget | undefined {
       });
       if (act.success) nativeObservation = { source: "native", document: act.data, requestId };
     } catch (error) {
-      console.warn("ts/packages/mcps/src/shared/host-rpc-caller.ts: fallback after failure", error);
+      console.warn(
+        "ts/packages/product-catalog/src/node/host-rpc-caller.ts: fallback after failure",
+        error,
+      );
       // Malformed provenance leaves the read visible but unavailable for native actions.
     }
   }

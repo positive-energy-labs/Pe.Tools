@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Effect, Schema } from "effect";
 import { captured } from "@pe/host-internal/input-recording";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
 
 const { values } = parseArgs({

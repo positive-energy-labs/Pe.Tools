@@ -5,7 +5,7 @@ import {
   apsTokenResultSchema,
   type ApsTokenRequest,
 } from "@pe/host-contracts/operation-types";
-import { trayOwnerArguments } from "@pe/host-contracts/service-identity";
+import { trayOwnerArguments } from "@pe/host-contracts/node/service-identity";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { Effect, Schema } from "effect";

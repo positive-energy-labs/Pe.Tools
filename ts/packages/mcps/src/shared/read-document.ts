@@ -3,11 +3,11 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PNG } from "pngjs";
-import { productScratchPath } from "@pe/host-contracts/service-identity";
+import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import z from "zod";
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
-import { derivedKey, writeDerivedIn } from "@pe/host-contracts/kinds";
+import { derivedKey, writeDerivedIn } from "@pe/host-contracts/node/kinds";
 import {
   llamaParser,
   parsedPagesSchema,

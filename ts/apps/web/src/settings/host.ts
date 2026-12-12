@@ -2,7 +2,7 @@ import * as contracts from "./contract.ts";
 import { body } from "@pe/host-internal/read-graph";
 import { resources } from "@pe/host-internal/builtin-read-handles";
 
-import { settingOwners } from "@pe/mcps/product-contracts";
+import { settingOwners } from "@pe/product-catalog/contracts";
 
 export const reads = {
   machine: body(contracts.machine, async function (ctx) {

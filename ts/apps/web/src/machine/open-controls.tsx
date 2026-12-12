@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { commandTarget } from "@pe/mcps/product-actions";
+import { commandTarget } from "@pe/product-catalog/actions";
 import { useCommand } from "#/work/use-command";
 import { OpenOwnerContext, type OpenOutcome, type OpenOwner } from "./context";
 

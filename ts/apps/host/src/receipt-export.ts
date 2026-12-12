@@ -3,7 +3,7 @@ import { and, eq, notInArray } from "drizzle-orm";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
-import { peRoutes } from "@pe/mcps/product-catalog";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import { Context, Effect, Layer } from "effect";
 import { randomUUID } from "node:crypto";
 import { receiptBuildStamp } from "./build-stamp.ts";
@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { maskSerializedSecrets } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
-import type { StateDirectory } from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
 import { join as joinPath } from "node:path";
 import {
@@ -27,7 +27,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { Lane } from "@pe/host-contracts/contracts";
 import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
-import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/mcps/product-operations";
+import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import { ActionJournal } from "./action-journal.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";

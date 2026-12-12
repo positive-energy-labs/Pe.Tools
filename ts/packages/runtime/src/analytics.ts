@@ -3,10 +3,10 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { redactDiagnosticLines } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { join } from "node:path";
 import { z } from "zod";
-import { resolveKey } from "@pe/host-contracts/shared-keys";
+import { resolveKey } from "@pe/host-contracts/node/shared-keys";
 import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
-import { read as readFile, stateKind, updateState } from "@pe/host-contracts/kinds";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "./runtime-owner.ts";
 
 export interface AnalyticsConfig {

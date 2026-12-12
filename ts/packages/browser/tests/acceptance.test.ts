@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { Effect } from "effect";
-import { osUserProductRoot } from "../../host-contracts/src/service-identity.ts";
+import { osUserProductRoot } from "../../host-contracts/src/node/service-identity.ts";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
@@ -105,10 +105,10 @@ async function sourceHashes() {
     "../../../tests/isolated-home/setup.ts",
     "../../../pnpm-lock.yaml",
     "../../../tests/e2e/cdp.ts",
-    "../../host-contracts/src/service-identity.ts",
-    "../../host-contracts/src/product-paths.ts",
+    "../../host-contracts/src/node/service-identity.ts",
+    "../../host-contracts/src/node/product-paths.ts",
     "../../host-contracts/src/contracts/product.ts",
-    "../../host-contracts/src/service-credentials.ts",
+    "../../host-contracts/src/node/service-credentials.ts",
     "../../host-contracts/src/vendor/generated/product.g.ts",
   ];
   const contractsRequire = createRequire(

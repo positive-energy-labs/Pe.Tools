@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { derivedFor } from "@pe/host-contracts/service-identity";
-import { readDerivedIn, type DerivedDir } from "@pe/host-contracts/kinds";
+import { derivedFor } from "@pe/host-contracts/node/service-identity";
+import { readDerivedIn } from "@pe/host-contracts/node/kinds";
+import type { DerivedDir } from "@pe/host-contracts/storage-types";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { LLAMA_TIER } from "./llama-parse.ts";
 

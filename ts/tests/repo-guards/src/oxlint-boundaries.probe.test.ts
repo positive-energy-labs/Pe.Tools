@@ -85,7 +85,22 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
   ],
   "shared-pkg-imports-mcps": [
     "packages/runtime/src/bad-mcps.ts",
-    `import { x } from "@pe/mcps/product-actions";\nexport { x };\n`,
+    `import { x } from "@pe/mcps/server";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "lower-pkg-imports-product-catalog": [
+    "packages/runtime/src/bad-catalog.ts",
+    `import { x } from "@pe/product-catalog/actions";\nexport { x };\n`,
+    "import-boundaries",
+  ],
+  "portable-contracts-import-node-builtin": [
+    "packages/host-contracts/src/bad-fs.ts",
+    `export { readFileSync } from "node:fs";\n`,
+    "import-boundaries",
+  ],
+  "portable-registry-imports-node-adapter": [
+    "packages/product-catalog/src/bad-store.ts",
+    `export { read } from "@pe/host-contracts/node/kinds";\n`,
     "import-boundaries",
   ],
   "product-imports-app": [
@@ -224,7 +239,7 @@ const allowed: Record<string, [relPath: string, source: string]> = {
   ],
   "host-door-inert-action-client": [
     "apps/web/src/open/ok-action.ts",
-    `import { actionResult, type DetachedAction } from "../../../../packages/mcps/src/shared/action-client";\nexport { actionResult, type DetachedAction };\n`,
+    `import { actionResult, type DetachedAction } from "../../../../packages/product-catalog/src/client/action-client";\nexport { actionResult, type DetachedAction };\n`,
   ],
   "selection-boolean-and-dom-ref": [
     "apps/web/src/families/ok-sel.tsx",

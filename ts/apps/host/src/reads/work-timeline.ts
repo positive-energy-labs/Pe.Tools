@@ -1,7 +1,7 @@
 import { authorSchema } from "@pe/host-contracts/agent";
 import { workActorOf } from "../control.ts";
 import { z } from "zod";
-import { settingOwners } from "@pe/mcps/product-contracts";
+import { settingOwners } from "@pe/product-catalog/contracts";
 import {
   actionStatusSchema,
   isFileWorkRoute,

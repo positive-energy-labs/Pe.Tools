@@ -1,4 +1,4 @@
-import { stateKind } from "@pe/host-contracts/kinds";
+import { stateKind } from "@pe/host-contracts/node/kinds";
 import { z } from "zod";
 
 /** Native evidence and host output share this tree and preserve prior bytes on replacement. */

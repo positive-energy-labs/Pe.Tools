@@ -14,7 +14,7 @@ import { Deferred, Effect, FiberMap } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { z } from "zod";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { command } from "@pe/host-internal/command-executor";
 import type { AttemptHost } from "@pe/host-internal/action-execution";
 import { openPeDb, peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";

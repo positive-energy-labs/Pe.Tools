@@ -14,11 +14,11 @@ import {
   writeHome,
   updateState,
   stateKind,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+} from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { sha256Hex, validatePageHtml, writeArtifact } from "./page-artifacts.ts";
 import { scriptingWorkspaceIdentity } from "@pe/host-contracts/contracts";
-import { stateDirectory, stateTree, stateSegments } from "@pe/host-contracts/service-identity";
+import { stateDirectory, stateTree, stateSegments } from "@pe/host-contracts/node/service-identity";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { recordStartup } from "./update-startup.ts";
 import {

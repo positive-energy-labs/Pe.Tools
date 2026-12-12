@@ -11,7 +11,7 @@ import {
   respondToUpdate,
   resumeAutomaticUpdate,
 } from "#/host/install";
-import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
+import { automaticUpdatesRpc } from "@pe/product-catalog/client/automatic-updates";
 
 import {
   blockersOf,

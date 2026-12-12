@@ -26,7 +26,7 @@ import { appRouteByPath } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";
 import { HintHost } from "@pe/ui/overlay";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
-import { submitAction } from "@pe/mcps/actions";
+import { submitAction } from "@pe/product-catalog/client/actions";
 import { R4Frame } from "#/frame/r4";
 import { T3Absent } from "#/frame/t3-embed";
 import { useRouteActivity } from "@pe/web-kernel/shell/activity";

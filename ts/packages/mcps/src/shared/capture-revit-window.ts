@@ -7,7 +7,7 @@ import {
 import { contextFetch, invocationContext } from "@pe/runtime/context";
 import { z } from "zod";
 import { deliverCapturePng } from "./capture-png.ts";
-import { resolveHostBaseUrl } from "./host-config.ts";
+import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import type { ReadImageResult } from "./read-image.ts";
 
 const answerSchema = z.object({

@@ -1,6 +1,6 @@
 import { basename } from "node:path";
-import { stateKind, updateState } from "@pe/host-contracts/kinds";
-import { serviceFilePath } from "@pe/host-contracts/pe-service";
+import { stateKind, updateState } from "@pe/host-contracts/node/kinds";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { z } from "zod";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 

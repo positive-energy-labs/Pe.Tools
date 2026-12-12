@@ -6,11 +6,11 @@ import {
   SESSION_FILES_ROOT_ENV,
   sessionListArgv,
 } from "@pe/host-contracts/pe-revit-contract";
-import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
+import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { Context, Effect, FileSystem } from "effect";
 import { join } from "node:path";
 import { z } from "zod";
-import { osLocalAppDataRoot } from "@pe/host-contracts/service-identity";
+import { osLocalAppDataRoot } from "@pe/host-contracts/node/service-identity";
 import { hostCapabilities, hostOwnership, hostRevitState } from "./host-ownership.ts";
 import { SdkDriver, SdkDriverLive } from "./sdk-session.ts";
 import { sdkBridgeJson, type SdkEndpoint } from "./sdk-bridge-transport.ts";

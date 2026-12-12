@@ -127,7 +127,7 @@ export interface SessionReceipt {
 export interface KeeperConfig {
   id: string;
   token: string;
-  home: import("@pe/host-contracts/kinds").StateDirectory;
+  home: import("@pe/host-contracts/storage-types").StateDirectory;
   open?: OpenBrowserOptions;
   attach?: AttachBrowserOptions;
   lifetime: "caller" | "session";

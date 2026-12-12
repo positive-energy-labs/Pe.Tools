@@ -18,8 +18,8 @@ import { guardianFileName, assertPackagedProfileAvailable } from "../src/native-
 import { launchGuarded, type Guardian } from "../src/platform.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: { directory: null as string | null } }));
-vi.mock("@pe/host-contracts/service-identity", async (original) => ({
-  ...(await original<typeof import("@pe/host-contracts/service-identity")>()),
+vi.mock("@pe/host-contracts/node/service-identity", async (original) => ({
+  ...(await original<typeof import("@pe/host-contracts/node/service-identity")>()),
   installedNodeApp: () => (runtime.directory ? { directory: runtime.directory } : null),
 }));
 const roots: string[] = [];

@@ -1,8 +1,9 @@
 import { productInstallLayout, productPathNames } from "@pe/host-contracts/contracts";
-import type { StateDirectory } from "@pe/host-contracts/kinds";
-import { toldHome } from "@pe/host-contracts/product-paths";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import { toldHome } from "@pe/host-contracts/node/product-paths";
 import { join } from "node:path";
-import { stateTree, type HostLane } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type { HostLane } from "@pe/host-contracts/runtime-owner";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
 import type { HostOffer } from "@pe/host-internal/product";
@@ -10,7 +11,7 @@ import { CaptureStore } from "@pe/host-internal/sqlite";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 
-export type { HostLane } from "@pe/host-contracts/service-identity";
+export type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 export type HostOwnership = {
   readonly executablePath: string;

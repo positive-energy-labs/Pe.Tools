@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
-import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
+import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 

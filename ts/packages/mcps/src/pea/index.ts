@@ -1,4 +1,4 @@
-import { HostRpcCaller } from "../shared/host-rpc-caller.js";
+import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
 import { readImage } from "../shared/read-image.ts";
 import { createReadDocumentTool } from "../shared/read-document.ts";
 import { createCaptureViewTool } from "../shared/capture-view.ts";
@@ -12,22 +12,10 @@ import {
   peRead,
   peaHostBaseUrl,
 } from "./capability-tools.ts";
-import { resolveDocumentScope } from "../shared/admission.ts";
+import { resolveDocumentScope } from "@pe/product-catalog/node/admission";
 import { browserTools } from "./browser-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
-export {
-  buildCapabilities,
-  createCapabilityCatalogSource,
-  type CapabilityCatalogSource,
-} from "./capabilities.ts";
-export { type RouteRegistration, createRouteRegistrations } from "./routes.ts";
 export { PeaCliCommands } from "./PeaCliCommands.ts";
-export {
-  bundledPeaSkills,
-  publishPeaSkills,
-  resolvePeaProductHomePath,
-  peaStandardSkillsRoot,
-} from "./skills.ts";
 
 const captureView = createCaptureViewTool(async (documentKey, session) => {
   const hostBaseUrl = peaHostBaseUrl();

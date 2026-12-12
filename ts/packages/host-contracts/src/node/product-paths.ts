@@ -14,18 +14,24 @@ import { promisify } from "node:util";
 import { lstatSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { filesystemPath, productPath, windowsPath } from "./windows-path.ts";
-import { productIdentity, productPathNames } from "./contracts/product.ts";
-import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
+import { productIdentity, productPathNames } from "../contracts/product.ts";
+import { homesConfigSchema, type HomesConfig } from "../homes-config.ts";
 import { createStateCache, stateValue, stateKind, type StoredFile } from "./kinds.ts";
-import { stableProjectSegment } from "./project-pointer.ts";
+import { stableProjectSegment } from "../homes.ts";
+import type {
+  FirmHome,
+  FoundHome,
+  Home,
+  HomeEntry,
+  HomeFacts,
+  HomeFound,
+  HomesInput,
+  HomeTier,
+  ProjectHomeAcceptance,
+  ProjectHomeRefusal,
+  ResolveHomesOptions,
+} from "../homes.ts";
 export { portableProjectPath } from "./project-pointer.ts";
-export {
-  homesConfigSchema,
-  homesPatchSchema,
-  homesStatusSchema,
-  type HomesConfig,
-  type HomesStatus,
-} from "./homes-config.ts";
 
 const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
@@ -138,22 +144,6 @@ export function documentsUserRoot(): string {
   return filesystemPath.join((cached ??= resolveDocumentsPath()), productIdentity.productName);
 }
 
-export type HomeTier = "user" | "project" | "firm";
-export type Home = { readonly tier: HomeTier; readonly root: string };
-
-/** What one path is, read without following a link at that path. */
-export type HomeEntry = "missing" | "directory" | "file" | "link" | "unreadable";
-
-/** What the resolver reads from the machine. A test, and the fixture shared with C#, supply their own. */
-export type HomeFacts = {
-  /** The firm home rule: the folder is a directory, links followed. */
-  readonly exists: (folder: string) => boolean;
-  /** The entry at a path itself (a junction or symlink is `link`, never followed). */
-  readonly entry: (path: string) => HomeEntry;
-  /** The folder's canonical path with every link resolved; null when it cannot be resolved. */
-  readonly real: (folder: string) => string | null;
-};
-
 const entryOf = (info: { isSymbolicLink(): boolean; isDirectory(): boolean }): HomeEntry =>
   info.isSymbolicLink() ? "link" : info.isDirectory() ? "directory" : "file";
 const failedEntry = (error: unknown): HomeEntry =>
@@ -186,8 +176,6 @@ export const machineFacts = (): HomeFacts => ({
 });
 
 export const defaultFirmHome = String.raw`G:\Shared drives\PE Team Folder\04 PE Software Files\Pe.Tools`;
-export type FirmHome = { readonly root: string | null; readonly looked: readonly string[] };
-
 /** Settings, else the literal default. The environment path is retained for dev/test isolation. */
 export function firmHome(facts: HomeFacts = machineFacts()): FirmHome {
   const root = toldHome("firm")?.path ?? defaultFirmHome;
@@ -212,27 +200,6 @@ export function sharedDriveRootOf(firm: string | null): string | null {
   const parent = dirname(firm);
   return dirname(parent) === parent ? null : dirname(parent);
 }
-
-/** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
-export type ProjectHomeRefusal =
-  | "no-pointer"
-  | "no-firm-home"
-  | "invalid-pointer"
-  | "project-missing"
-  | "outside-shared-root"
-  | "child-file"
-  | "child-link"
-  | "child-unreadable"
-  | "firm-alias";
-
-/**
- * Whether a pointer names a project home. `root` is `<shared drive root>\<pointer>\Pe.Tools`;
- * `identity` is its canonical path (the real project folder plus `Pe.Tools`), which exists before
- * the child does and stays the same once it is created.
- */
-export type ProjectHomeAcceptance =
-  | { readonly kind: "bound"; readonly root: string; readonly identity: string }
-  | { readonly kind: "refused"; readonly reason: ProjectHomeRefusal };
 
 const refused = (reason: ProjectHomeRefusal): ProjectHomeAcceptance => ({
   kind: "refused",
@@ -382,13 +349,6 @@ export async function resolveProjectHome(
   return accepted.kind === "bound" ? accepted.root : null;
 }
 
-export type HomesInput = {
-  /** `data.path` of the target document's project-home blob; absent or unusable is unbound. */
-  readonly pointer?: string | null;
-  /** Replaces the machine's facts (tests, the shared fixture). */
-  readonly facts?: HomeFacts;
-};
-
 /** The home list: user, the target document's project home, firm. A pod id is unique across it. */
 export function homes(input: HomesInput = {}): Home[] {
   const project = projectHome(input.pointer, input.facts);
@@ -399,10 +359,6 @@ export function homes(input: HomesInput = {}): Home[] {
     ...(firm ? [{ tier: "firm" as const, root: firm }] : []),
   ];
 }
-
-/** How a home was found. */
-export type HomeFound = "documents" | "override" | "config" | "pointer" | "default";
-export type FoundHome = Home & { readonly found: HomeFound };
 
 /** The home list with how each was found, and the firm home's absence in words when there is none. */
 export function homesFound(input: HomesInput = {}): {
@@ -431,12 +387,6 @@ export const homeDirs = (name: string, input?: HomesInput): string[] =>
   homes(input).map((home) => productPath(home.root).join(home.root, name));
 
 /** Async machine read for long-lived owners. Never probes the network on a request's stack. */
-export type ResolveHomesOptions = {
-  signal?: AbortSignal;
-  onUser?: (root: string) => void;
-  onFirm?: (firm: FirmHome) => void;
-  onPending?: (paths: readonly string[]) => void;
-};
 const missingHomePath = (error: unknown) =>
   error instanceof Error &&
   "code" in error &&

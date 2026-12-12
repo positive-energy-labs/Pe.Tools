@@ -1,9 +1,9 @@
-import { resourceReadingSchema } from "@pe/mcps/product-contracts";
+import { resourceReadingSchema } from "@pe/product-catalog/contracts";
 import { FEED_PATH } from "@pe/host-contracts/agent";
 import { request, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { resolve } from "node:path";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { matchPeRoute } from "@pe/product-catalog/catalog";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { familyReads, scheduleReads, type ReadingRequest } from "@pe/host-contracts/agent";
 import type { Plugin, ProxyOptions } from "vite-plus";
@@ -11,9 +11,8 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
-  sourceHostServiceName,
-  checkoutRootFrom,
-} from "@pe/host-contracts/service-identity";
+} from "@pe/host-contracts/contracts";
+import { sourceHostServiceName, checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { checkoutRoot } from "./checkout-paths.ts";
 
 /** Web-only exception: borrow another checkout's reads, never its host lifecycle or writes. */

@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-
-export const isCompilerSource = (path: string) => /\.csx?$/i.test(path);
-export const isCompilerInput = (path: string) =>
-  path === "pod.json" || path === "PeScripts.csproj" || isCompilerSource(path);
+import { isCompilerInput } from "../script-inputs.ts";
 
 /** Commit to every compiler input's exact path and byte digest in canonical path order. */
 export function scriptSourceRevision(members: readonly { path: string; sha256: string }[]): string {

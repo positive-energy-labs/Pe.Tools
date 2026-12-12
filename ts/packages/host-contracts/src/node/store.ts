@@ -28,16 +28,12 @@ import { basename, dirname, join } from "node:path";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import {
-  derivedStoreOf,
-  sha256Hex,
-  derivedName,
-  type HomeWrite,
-  type DerivedStore,
-} from "./store-values.ts";
-export { sha256Hex, derivedKey, derivedName, type HomeWrite } from "./store-values.ts";
-import { mintStatePath } from "./store-paths.ts";
+import { derivedStoreOf, sha256Hex, derivedName, type DerivedStore } from "./store-values.ts";
+export { sha256Hex, derivedKey, derivedName } from "./store-values.ts";
+import { mintStatePath } from "../store-paths.ts";
 import { GeneratedFile, StoredFile } from "./kinds.ts";
+import type { HomeWrite } from "../storage-types.ts";
+import type { DerivedFile } from "./kinds.ts";
 import type {
   At,
   HomePath,
@@ -46,8 +42,7 @@ import type {
   Stored,
   StoredLog,
   DerivedDir,
-  DerivedFile,
-} from "./kinds.ts";
+} from "../storage-types.ts";
 
 const errno = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"

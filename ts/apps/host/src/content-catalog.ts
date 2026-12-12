@@ -7,18 +7,18 @@ import {
 } from "@pe/host-contracts/agent";
 import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 
-import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
-import { publishPeaSkills } from "@pe/mcps";
+import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { CapabilityContent } from "../../../packages/mcps/src/pea/capabilities.ts";
+import type { CapabilityContent } from "@pe/product-catalog/node/capabilities";
 import {
   personalSkillDirectories,
-  skillSnapshot,
-} from "../../../packages/mcps/src/pea/skill-publication.ts";
+  publishPeaSkills,
+} from "@pe/product-catalog/node/skill-publication";
+import { skillSnapshot } from "@pe/product-catalog/skill-snapshot";
 
-import { userRoot } from "@pe/host-contracts/product-paths";
+import { userRoot } from "@pe/host-contracts/node/product-paths";
 import { activePackages, createPackageLifecycle } from "./package-lifecycle.ts";
 import {
   captureDirectory,
@@ -44,7 +44,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** Discovery and publication of Pages, Pods, and skills from the visible content homes. */
 export function createContributionContent(options: {
   /** The agent's working directory: the harness skill projections land here, never in a home. */
-  worldRoot: import("@pe/host-contracts/kinds").StateDirectory;
+  worldRoot: import("@pe/host-contracts/storage-types").StateDirectory;
   /** The user home that authors `Skills/` and, by default, `Pages/`; the user root when omitted. */
   homeRoot?: string | (() => string | undefined);
   /** Scratch Pages in read order; the home's `Pages` when omitted (an isolated test world). */
@@ -53,7 +53,7 @@ export function createContributionContent(options: {
   pages?: (packages: readonly AdmittedPackage[]) => Promise<readonly PageDescriptor[]>;
   /** Runs beside the census. Honor cancellation before home writes; shutdown never joins it. */
   bootstrap?: (signal: AbortSignal) => Promise<unknown>;
-  decisionsMachine?: import("@pe/host-contracts/kinds").StateRoot;
+  decisionsMachine?: import("@pe/host-contracts/storage-types").StateRoot;
   changed?: () => void;
 }) {
   const homeRoot = () =>

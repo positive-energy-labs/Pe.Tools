@@ -35,7 +35,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
 import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
-import { StateUnavailable } from "@pe/host-contracts/kinds";
+import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   normalizePeError,
@@ -52,9 +52,9 @@ import type {
   RequestIdentity as RequestIdentityKey,
 } from "@pe/host-internal/request-contracts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { type CapabilityCatalogSource } from "@pe/mcps";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
-import { resourceReadingSchema } from "@pe/mcps/product-contracts";
+import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
+import { matchPeRoute } from "@pe/product-catalog/catalog";
+import { resourceReadingSchema } from "@pe/product-catalog/contracts";
 import {
   Demand,
   RouteWorkspace,

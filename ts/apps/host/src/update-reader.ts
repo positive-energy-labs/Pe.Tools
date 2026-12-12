@@ -12,7 +12,7 @@ import {
   stateMarker,
   StateRejected,
   updateFence,
-} from "@pe/host-contracts/kinds";
+} from "@pe/host-contracts/node/kinds";
 import { updateApplyArgv, updateCheckArgv } from "@pe/host-contracts/pe-revit-contract";
 import { Context } from "effect";
 import { randomUUID } from "node:crypto";

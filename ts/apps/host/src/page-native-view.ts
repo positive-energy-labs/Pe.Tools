@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { z } from "zod";
-import type { peRoutes } from "@pe/mcps/product-catalog";
+import type { peRoutes } from "@pe/product-catalog/catalog";
 import {
   canonicalRouteInput,
   sameOpenFence,

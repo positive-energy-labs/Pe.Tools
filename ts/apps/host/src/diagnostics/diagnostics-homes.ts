@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { win32 } from "node:path";
-import { stateKind, updateState } from "@pe/host-contracts/kinds";
-import { firmHome } from "@pe/host-contracts/product-paths";
+import { stateKind, updateState } from "@pe/host-contracts/node/kinds";
+import { firmHome } from "@pe/host-contracts/node/product-paths";
 import { z } from "zod";
 import { hostState } from "../host-ownership.ts";
 

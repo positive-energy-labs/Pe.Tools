@@ -7,8 +7,8 @@ import {
   documentKeySchema,
   readingKey,
 } from "@pe/host-contracts/agent";
-import { homeLogLines } from "@pe/host-contracts/product-paths";
-import { stateScope } from "@pe/host-contracts/service-identity";
+import { homeLogLines } from "@pe/host-contracts/node/product-paths";
+import { stateScope } from "@pe/host-contracts/node/service-identity";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { settleOnce } from "@pe/runtime/obligation";
@@ -22,10 +22,10 @@ import {
 import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
-import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/outward-sends";
+import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/node/outward-sends";
 import type { ThreadPresence } from "@pe/host-contracts/pe-api";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { createRouteRegistrations } from "@pe/mcps";
+import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { Effect, FiberSet } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
 import { PictureCaptureStore } from "./captures-route.ts";

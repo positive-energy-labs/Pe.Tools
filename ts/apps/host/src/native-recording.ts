@@ -23,7 +23,7 @@ import {
   type RecordingPoint,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import type { StateDirectory } from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { createCasStore, type CasPutResult } from "@pe/host-internal/cas";
 import { inputIdentity } from "@pe/host-internal/input-occurrence";
 import {

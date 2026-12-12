@@ -3,19 +3,21 @@ import { isAbsolute, relative, resolve } from "node:path";
 import {
   homesConfigPath,
   homesConfigKind,
-  homesPatchSchema,
   knownUserRoot,
   refreshHomesConfig,
   resolveHomes,
   resolveProjectHome,
   noFirmHomeText,
   knownToldHome,
+} from "@pe/host-contracts/node/product-paths";
+import {
+  homesPatchSchema,
   type FirmHome,
   type Home,
   type FoundHome,
   type HomesStatus,
-} from "@pe/host-contracts/product-paths";
-import { patchState } from "@pe/host-contracts/kinds";
+} from "@pe/host-contracts/homes";
+import { patchState } from "@pe/host-contracts/node/kinds";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 
 export const contentRootsRefreshMs = 30_000;

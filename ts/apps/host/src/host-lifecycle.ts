@@ -14,18 +14,21 @@ import {
   readServiceFile,
   sweepDeadServiceFiles,
   type ServiceFile,
-} from "@pe/host-contracts/pe-service";
+} from "@pe/host-contracts/node/service-credentials";
 import {
   claimServiceHost,
   chooseServicePort,
   rememberServicePort,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
-} from "@pe/host-contracts/pe-service-host";
+} from "@pe/host-contracts/node/service-credentials";
 import { hostOwnership, type HostOwnership } from "./host-ownership.ts";
 import { trayExecutable } from "./installed-tray.ts";
 import { ListenedAt, type ClaimTelemetry } from "./claim-telemetry.ts";
-import { runtimeOwnerRejection, trayOwnerArguments } from "@pe/host-contracts/service-identity";
+import {
+  runtimeOwnerRejection,
+  trayOwnerArguments,
+} from "@pe/host-contracts/node/service-identity";
 import { currentCaller, writeTerminalContext } from "./control.ts";
 
 /** The SDK's refusal when the host's own start time could not be read in time; transient under load. */

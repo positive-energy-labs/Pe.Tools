@@ -21,7 +21,7 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
-import { submitAction } from "@pe/mcps/actions";
+import { submitAction } from "@pe/product-catalog/client/actions";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { opResponseSchema } from "#/host/catalog-client";
 

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import type { SessionObservation } from "../sdk-contract.ts";
-import type { HostLane } from "../service-identity.ts";
+import type { HostLane } from "../runtime-owner.ts";
 
 // 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.
 export const HOST_CONTRACT_VERSION = 58 as const;

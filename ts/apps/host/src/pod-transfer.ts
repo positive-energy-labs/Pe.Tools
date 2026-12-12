@@ -10,10 +10,10 @@ import {
   updateState,
   homeKind,
   stateKind,
-  type StateRoot,
   type StoredFile,
-} from "@pe/host-contracts/kinds";
-import { stateDirectory, stateTree } from "@pe/host-contracts/service-identity";
+} from "@pe/host-contracts/node/kinds";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
+import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
 import { hostState } from "./host-ownership.ts";
 import { z } from "zod";
 import type { PodExport, PodImport } from "@pe/host-contracts/operation-types";

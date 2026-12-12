@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import ts from "typescript";
-import { productAssemblyPaths } from "../../../apps/web/scripts/product-assembly.ts";
+import { productAssemblyPaths } from "../../../packages/product-catalog/scripts/product-assembly.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 

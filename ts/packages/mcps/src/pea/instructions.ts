@@ -1,4 +1,4 @@
-import { productGuides } from "./guides.generated.ts";
+import { productGuides } from "@pe/product-catalog/guides";
 // The static kernel: identity, authority, evidence, loop, voice, and the one exact wire protocol.
 // Pe's T3 provider homes project this into Claude's system prompt and Codex's developer message.
 // Tool descriptions own routing, skills own workflows, and the host owns the run registry and the two guards. Connections

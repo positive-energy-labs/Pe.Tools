@@ -156,4 +156,5 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
     sql: migration0002Sql,
   },
   { id: "0003_retire_host_and_workspace_work", sql: migration0003Sql },
+  // Reserved next: 0004_home_write_logical_paths. Register it with the home-write schema change.
 ];

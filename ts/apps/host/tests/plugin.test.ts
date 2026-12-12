@@ -1,9 +1,9 @@
 import { reveal } from "@pe/host-contracts/credential-read";
-import { readServiceFile } from "@pe/host-contracts/pe-service";
-import { claimServiceHost } from "@pe/host-contracts/pe-service-host";
-import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
+import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
+import { claimServiceHost } from "@pe/host-contracts/node/service-credentials";
+import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
-import { peRoutes } from "@pe/mcps/product-catalog";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";

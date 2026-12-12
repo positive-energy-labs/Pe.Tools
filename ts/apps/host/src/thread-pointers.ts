@@ -1,13 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import {
-  stateKind,
-  read,
-  stateValue,
-  updateState,
-  type StateRoot,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import { stateKind, read, stateValue, updateState } from "@pe/host-contracts/node/kinds";
+import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
 import type { HostInputContext } from "./input-context.ts";
 import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";

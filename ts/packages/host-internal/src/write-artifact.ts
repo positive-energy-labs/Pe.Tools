@@ -1,12 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import {
-  publishStateArtifact,
-  sha256Hex,
-  type At,
-  type StoredFile,
-} from "@pe/host-contracts/kinds";
+import { publishStateArtifact, sha256Hex, type StoredFile } from "@pe/host-contracts/node/kinds";
+import type { At } from "@pe/host-contracts/storage-types";
 
 export function artifactRelative(root: string, path: string) {
   const from = relative(resolve(root), resolve(path));

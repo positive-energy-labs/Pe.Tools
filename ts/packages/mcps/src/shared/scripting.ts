@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import z from "zod";
 import type { HostOpResponse } from "@pe/host-contracts/operation-types";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { runCapability, type AdmissionContext } from "./admission.ts";
+import { runCapability, type AdmissionContext } from "@pe/product-catalog/node/admission";
 
 // Defaults live in the C# request DTO (ExecuteRevitScriptRequest) — this layer passes values
 // through untouched so there is exactly one source of truth for scripting semantics.

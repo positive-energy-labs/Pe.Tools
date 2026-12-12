@@ -24,7 +24,7 @@ import {
   type ScheduleReading,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import type { StateDirectory } from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { Demand, type DemandValue } from "@pe/runtime";
 import { createCasStore, type CasStore } from "../cas/index.ts";
 import { CaptureKinds } from "../kept-captures.ts";

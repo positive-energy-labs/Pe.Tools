@@ -10,8 +10,9 @@ import { existsSync, watch } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { DoorFailure } from "./request-contracts.d.ts";
-import { firmSettingsDir, homes, type Home } from "@pe/host-contracts/product-paths";
-import type { HomeRoot } from "@pe/host-contracts/kinds";
+import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
+import type { Home } from "@pe/host-contracts/homes";
+import type { HomeRoot } from "@pe/host-contracts/storage-types";
 import { firmFileSchema, firmOwner, type FirmFile } from "./reads/evaluator.ts";
 import { readSettingsFile } from "./settings-files.ts";
 import {

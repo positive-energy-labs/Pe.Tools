@@ -12,7 +12,7 @@ import {
   type DocumentActTarget,
   type Basis,
 } from "@pe/host-contracts/agent";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 import type { ActionStep } from "@pe/host-contracts/agent";
 import { createHash } from "node:crypto";
 import { z } from "zod";

@@ -1,30 +1,15 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  read as readStoredFile,
-  updateState,
-  stateKind,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
-import { stateDirectory } from "@pe/host-contracts/service-identity";
-import { contributionKey, type ContributionSource } from "@pe/host-contracts/agent";
+import { read as readStoredFile, updateState, stateKind } from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { z } from "zod";
-import {
-  bundledPeaSkills,
-  retiredPeaSkillNames,
-  resolvePeaProductHomePath,
-  type PeaProductHomeOptions,
-} from "./skills.ts";
+import { bundledPeaSkills, retiredPeaSkillNames } from "../skills.ts";
+import { resolvePeaProductHomePath, type PeaProductHomeOptions } from "./skill-home.ts";
 
-export type SkillFile = { path: string; bytes: Uint8Array; sha256: string };
-export type SkillSnapshot = {
-  key: string;
-  name: string;
-  content: string;
-  files: SkillFile[];
-  package: ContributionSource;
-};
+import { skillSnapshot, type SkillFile, type SkillSnapshot } from "../skill-snapshot.ts";
+
 type SkillDirectoryCapture = (
   directory: string,
 ) => Promise<{ members: SkillFile[]; diagnostics: { severity: string; message: string }[] }>;
@@ -46,18 +31,6 @@ const projectionReceiptKind = stateKind({
   place: () => "Skill projection receipt",
   segments: () => [receiptName],
 });
-
-export function skillSnapshot(packageId: string, name: string, files: SkillFile[]): SkillSnapshot {
-  const entry = files.find((f) => f.path === "SKILL.md");
-  if (!entry) throw Error(`Skill ${name} has no SKILL.md`);
-  return {
-    key: contributionKey({ kind: "skill", packageId, path: `skills/${name}` }),
-    name,
-    content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(entry.bytes),
-    files,
-    package: { id: packageId, path: `skills/${name}/SKILL.md`, sha256: entry.sha256 },
-  };
-}
 
 export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
   return bundledPeaSkills.map((s) => {

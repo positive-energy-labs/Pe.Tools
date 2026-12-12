@@ -6,7 +6,7 @@ import {
   portableProjectPath,
   projectHomeRefusalText,
   sharedDriveRootOf,
-} from "@pe/host-contracts/product-paths";
+} from "@pe/host-contracts/node/product-paths";
 import { contentFirmHome, contentRootsReady } from "./content-roots.ts";
 
 export const projectHomeOperation = "project.home.set";

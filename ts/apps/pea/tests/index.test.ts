@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "vite-plus/test";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { peaStandardSkillsRoot } from "@pe/mcps";
+import { peaStandardSkillsRoot } from "@pe/product-catalog/node/skill-home";
 
 const peaProductHomeEnvVar = productPathNames.productHomeVariable;
 

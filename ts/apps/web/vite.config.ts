@@ -12,7 +12,8 @@ import {
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
 import { localMaxWorkers } from "../../tests/local-workers.ts";
 import { chromiumCss } from "../../tools/chromium-css.ts";
-import { devFrontendPort, hostProcessIdentity } from "@pe/host-contracts/service-identity";
+import { devFrontendPort } from "@pe/host-contracts/node/service-identity";
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { devtools } from "@tanstack/devtools-vite";

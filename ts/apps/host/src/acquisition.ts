@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { productPath, windowsPath } from "@pe/host-contracts/windows-path";
+import { productPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { z } from "zod";
 import {
   cloudVersionSchema,

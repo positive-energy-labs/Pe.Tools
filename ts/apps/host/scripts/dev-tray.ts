@@ -1,4 +1,4 @@
-import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
+import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { createDevTraySupervisor } from "./dev-tray-supervisor.ts";
 
 const root = checkoutRootFrom(import.meta.dirname);

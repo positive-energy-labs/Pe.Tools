@@ -11,7 +11,7 @@ import {
 import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
-import { settingOwners } from "@pe/mcps/product-contracts";
+import { settingOwners } from "@pe/product-catalog/contracts";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, Switcher } from "@pe/ui/write";
 import { SettingsBody } from "#/machine/body";

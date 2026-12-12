@@ -23,8 +23,8 @@ import {
   stateValue,
   stateKind,
   stateLog,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+} from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
 
 const pictureKind = stateKind({

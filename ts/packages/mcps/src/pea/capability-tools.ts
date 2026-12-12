@@ -1,10 +1,10 @@
-import { timelineReads } from "./product-contracts.generated.ts";
+import { timelineReads } from "@pe/product-catalog/contracts";
 import { callCatalogRoute } from "@pe/host-contracts/agent/pe-api";
-import { linkedCatalog } from "./product-catalog.generated.ts";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
-import { peRoutes } from "./product-catalog.generated.ts";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import { pagePublicationSchema, pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
-import { scriptSourceBundleRevision } from "@pe/host-contracts/script-revision";
+import { scriptSourceBundleRevision } from "@pe/host-contracts/node/script-revision";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   carriesCallerContext,
@@ -32,7 +32,7 @@ import {
   type DetachedAction,
   actionReceiptSchema,
 } from "@pe/host-contracts/agent";
-import { receiptForModel, submitAction } from "../shared/action-client.ts";
+import { receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
 import {
   runCapability,
   readCapabilityIntent,
@@ -40,7 +40,7 @@ import {
   resolveDocumentScope,
   resolveOpenDocument,
   type CapabilityIntent,
-} from "../shared/admission.ts";
+} from "@pe/product-catalog/node/admission";
 import { createTool } from "../shared/tool.ts";
 import z from "zod";
 import {
@@ -71,10 +71,10 @@ import {
   HostRpcCaller,
   type HostOperationCallResult,
   type ResolvedTarget,
-} from "../shared/host-rpc-caller.ts";
+} from "@pe/product-catalog/node/host-rpc-caller";
 import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
 import { coerceJsonObject } from "../shared/coerce.ts";
-import { resolveHostBaseUrl } from "../shared/host-config.ts";
+import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import { peSourceTree } from "./source-tree.ts";
 
 function base(): string {

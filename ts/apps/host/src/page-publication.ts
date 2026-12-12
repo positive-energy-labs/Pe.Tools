@@ -17,7 +17,7 @@ import {
 } from "@pe/host-contracts/pe-api";
 import { PAGE_MEDIA, validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
-import { writeHome, homeKind } from "@pe/host-contracts/kinds";
+import { writeHome, homeKind } from "@pe/host-contracts/node/kinds";
 import { hostState } from "./host-ownership.ts";
 const pageIndexKind = homeKind({
   schema: z.string(),

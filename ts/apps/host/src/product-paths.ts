@@ -1,4 +1,4 @@
-import { productPath } from "@pe/host-contracts/windows-path";
+import { productPath } from "@pe/host-contracts/node/windows-path";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
 

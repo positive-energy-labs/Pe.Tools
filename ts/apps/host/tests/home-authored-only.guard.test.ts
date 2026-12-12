@@ -18,7 +18,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
-import { stateDirectory } from "@pe/host-contracts/service-identity";
+import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";

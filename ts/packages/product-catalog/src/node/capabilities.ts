@@ -8,8 +8,9 @@ import {
   type Machine,
 } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
 import { isDeepStrictEqual } from "node:util";
-import { podCapabilities } from "./capability-projections.ts";
+import { podCapabilities } from "../capability-projections.ts";
 import {
   emptyContent,
   hasCatalogTarget,
@@ -28,8 +29,7 @@ import {
 import type { RouteRegistration } from "./routes.ts";
 
 import { fetchOps, recentsSource } from "./capability-readings.ts";
-import { buildCapabilities, type CapabilitySources } from "./capability-rows.ts";
-export { buildCapabilities, type CapabilitySources } from "./capability-rows.ts";
+import { buildCapabilities, type CapabilitySources } from "../capability-rows.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
 // The Revit command list is read on Revit's UI thread, so it is not re-read on every model change or
@@ -333,16 +333,19 @@ export function createCapabilityCatalogSource(options: {
         checkingPages,
         availabilityKnown,
         routes: routeKey,
-        rows: buildCapabilities({
-          ...content,
-          pages: checkingPages
-            ? pageRows?.map((page) => ({ ...page, availability: checkingStatus }))
-            : pageRows,
-          ops: availabilityKnown ? (native.operations ?? []) : [],
-          availabilityKnown,
-          routes,
-          admittedRoutes: () => admitted,
-        }),
+        rows: buildCapabilities(
+          {
+            ...content,
+            pages: checkingPages
+              ? pageRows?.map((page) => ({ ...page, availability: checkingStatus }))
+              : pageRows,
+            ops: availabilityKnown ? (native.operations ?? []) : [],
+            availabilityKnown,
+            routes,
+            admittedRoutes: () => admitted,
+          },
+          scriptSourceRevision,
+        ),
       };
     }
     return {

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { statSync, watch } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { checkoutRootFrom, productRoot } from "@pe/host-contracts/service-identity";
+import { checkoutRootFrom, productRoot } from "@pe/host-contracts/node/service-identity";
 import { createDevTraySupervisor } from "./dev-tray-supervisor.ts";
 import { createDevDependencyRepair, devWatchRoots } from "./dev-watch-roots.ts";
 

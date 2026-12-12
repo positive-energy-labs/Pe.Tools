@@ -14,7 +14,7 @@ import {
   type SessionSeeResult,
   type VerbResults,
 } from "@pe/host-contracts/pe-revit-contract";
-import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
+import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { Context, Effect, Layer, Option, Schema } from "effect";

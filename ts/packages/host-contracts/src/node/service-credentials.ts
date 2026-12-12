@@ -15,7 +15,7 @@ import {
   claimServiceHost as sdkClaimServiceHost,
   type ServiceHostDescriptor as SdkServiceHostDescriptor,
 } from "@pe/revit-client/pe-service-host";
-import { readCredential, releaseCredential, reveal, type Secret } from "./credential-read.ts";
+import { readCredential, releaseCredential, reveal, type Secret } from "../credential-read.ts";
 
 export { normalizeSourceRoot, serviceFilePath } from "@pe/revit-client/pe-service";
 export { chooseServicePort, rememberServicePort } from "@pe/revit-client/pe-service-host";

@@ -9,13 +9,13 @@ import {
   productAssemblyPaths,
   productDependencyChanges,
   renderProductAssembly,
-} from "../../../apps/web/scripts/product-assembly.ts";
+} from "../../../packages/product-catalog/scripts/product-assembly.ts";
 import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   commandTableSource,
   generateCommandTable,
-} from "../../../packages/mcps/scripts/command-axes.ts";
+} from "../../../packages/product-catalog/scripts/command-axes.ts";
 import { execFileSync } from "node:child_process";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
@@ -108,7 +108,7 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
   const assembly = renderProductAssembly(root);
   for (const [file, source] of Object.entries(assembly.outputs)) write(file, source);
   for (const helper of [
-    "ts/packages/mcps/src/pea/assembly-checks.ts",
+    "ts/packages/product-catalog/src/assembly-checks.ts",
     "ts/apps/host/src/product-runtime.ts",
   ])
     copyFileSync(join(checkout, helper), join(root, helper));
@@ -183,7 +183,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     const { assembly, authored, write } = writeAssemblyFixture(root);
     console.log("Fixture authored only " + authored.join(", "));
     const { load } = loadFixtureModules(root);
-    const actions = await load<typeof import("@pe/mcps/product-actions")>(
+    const actions = await load<typeof import("@pe/product-catalog/actions")>(
       productAssemblyPaths.actions,
     );
     await expect(load(productAssemblyPaths.catalog).then(() => undefined)).rejects.toThrow(
@@ -192,10 +192,10 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     const table = "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts";
     write(table, commandTableSource(generateCommandTable(actions.hostActions)));
     const { load: loadWithGeneratedTable } = loadFixtureModules(root, join(root, table));
-    const catalog = await loadWithGeneratedTable<typeof import("@pe/mcps/product-catalog")>(
+    const catalog = await loadWithGeneratedTable<typeof import("@pe/product-catalog/catalog")>(
       productAssemblyPaths.catalog,
     );
-    const contracts = await load<typeof import("@pe/mcps/product-contracts")>(
+    const contracts = await load<typeof import("@pe/product-catalog/contracts")>(
       productAssemblyPaths.contracts,
     );
     const guides = await load<{ productGuides: readonly { instructions: string }[] }>(
@@ -243,7 +243,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       }),
     ).toMatchObject({ text: "fixture" });
     expect(assembly.dependencies).toEqual({
-      "ts/packages/mcps/package.json": ["@pe/proof-contract"],
+      "ts/packages/product-catalog/package.json": ["@pe/proof-contract"],
       "ts/apps/host/package.json": ["@pe/proof-contract", "@pe/proof-host"],
       "ts/apps/web/package.json": ["@pe/proof-contract", "@pe/proof-web"],
     });

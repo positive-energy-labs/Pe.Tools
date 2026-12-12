@@ -5,7 +5,7 @@ import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { BrowserError, errnoCode } from "./errors.ts";
 import { windowsGuardianExecutable, assertPackagedProfileAvailable } from "./native-guardian.ts";
-import { installedNodeApp } from "@pe/host-contracts/service-identity";
+import { installedNodeApp } from "@pe/host-contracts/node/service-identity";
 import { Readable, Writable } from "node:stream";
 import { CLOSE_BUDGET_MS } from "./receipts.ts";
 import type { PipeEndpoint } from "./cdp.ts";
@@ -14,7 +14,7 @@ import { logChildStreamErrors } from "@pe/runtime/node-child-streams";
 import { browserWorkerCommand } from "./worker.ts";
 import type { GuardianConfig } from "./posix-guardian.ts";
 
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 export const browserHome = (home?: string) => stateTree(home ?? runtimeRoot()).directory("browser");
 export const defaultChromeProfile = () =>
   process.platform === "win32"

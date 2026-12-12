@@ -11,7 +11,7 @@ import { throughPodUndoDoor } from "./settings.ts";
 import { Effect } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { reconcilePackageChanges } from "./package-lifecycle.ts";
-import { settingOwners } from "@pe/mcps/product-contracts";
+import { settingOwners } from "@pe/product-catalog/contracts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
  * the target model's project home and the firm home. A read returns every tier's file as it stands
@@ -25,11 +25,12 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Caller, HomeWriteRow, SettingTier } from "@pe/host-contracts/agent";
 import { homeWriteRowSchema } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import { projectHome, homes } from "@pe/host-contracts/product-paths";
+import { projectHome, homes } from "@pe/host-contracts/node/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { sha256Hex } from "@pe/host-contracts/kinds";
+import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import { firmOwner } from "@pe/host-internal/read-graph";
-import { homeKind, rested, type HomeWrite, type StoredFile } from "@pe/host-contracts/kinds";
+import { homeKind, rested, type StoredFile } from "@pe/host-contracts/node/kinds";
+import type { HomeWrite } from "@pe/host-contracts/storage-types";
 import { hostPeDb, hostState } from "./host-ownership.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 const tierFileKind = homeKind({

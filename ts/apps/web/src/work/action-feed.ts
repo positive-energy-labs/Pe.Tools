@@ -1,5 +1,5 @@
 import { actionReceiptSchema } from "@pe/host-contracts/agent";
-import { bindActionObserver } from "@pe/mcps/actions";
+import { bindActionObserver } from "@pe/product-catalog/client/actions";
 import { peClient } from "#/host/pe-client";
 import { browserAddress } from "#/route/url";
 import { feed, type FeedClient } from "./feed";

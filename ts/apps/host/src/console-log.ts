@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendStateLine } from "@pe/host-contracts/kinds";
+import { appendStateLine } from "@pe/host-contracts/node/kinds";
 import { renameSync, rmSync, statSync } from "node:fs";
 import { extname } from "node:path";
 

@@ -8,39 +8,26 @@ import {
   productIdentity,
   productInstallLayout,
   productPathNames,
-} from "./contracts/product.ts";
+} from "../contracts/product.ts";
 import {
   documentsUserRoot,
   firmHome,
   insideTestRoot,
   useHomesConfig,
   homesConfigKind,
-  type Home,
 } from "./product-paths.ts";
-import { mintStatePath } from "./store-paths.ts";
-import {
-  derivedIn,
-  type DerivedDir,
-  type HomeRoot,
-  type StateDirectory,
-  type StateRoot,
-  type StatePath,
-} from "./kinds.ts";
-export {
-  HOST_RUNTIME_SERVICE_HEADER,
-  HOST_RUNTIME_SERVICE_QUERY,
-  hostProcessIdentity,
-} from "./contracts/product.ts";
+import type { Home } from "../homes.ts";
+import type { HostLane, RuntimeOwner } from "../runtime-owner.ts";
+import { mintStatePath } from "../store-paths.ts";
+import { derivedIn } from "./kinds.ts";
+import type {
+  DerivedDir,
+  HomeRoot,
+  StateDirectory,
+  StatePath,
+  StateRoot,
+} from "../storage-types.ts";
 import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-service";
-
-export type HostLane = "dev" | "installed";
-
-/** What a process was told about itself: by its parent's env/argv, the SDK, or its install manifest. */
-export type RuntimeOwner = {
-  readonly lane: HostLane;
-  readonly sourceRoot: string | null;
-  readonly installedRoot: string | null;
-};
 
 /**
  * Pure state root for a told owner: `<home>\.local-state` under a product home override, else the dev
