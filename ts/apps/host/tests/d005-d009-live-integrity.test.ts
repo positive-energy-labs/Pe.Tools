@@ -26,6 +26,9 @@
  *   `x-pe-runtime-service` header) returns `200 text/event-stream` and delivers an initial SSE frame;
  *   missing `peRuntimeService` refuses `403 runtime.owner-missing`; wrong `peRuntimeService` refuses
  *   `403 runtime.owner-mismatch`.
+ * - D-015: the capability catalogue reads Revit's `Internal = true` command list with
+ *   `via: "route:capabilities.find"` past a gate that mirrors `OpCallGate.Require`, while a direct
+ *   `POST /call` for the same op sends no `via` and is refused.
  */
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -39,6 +42,7 @@ import { snapshot as ductSliceSnapshot } from "../../../products/ducts/domain/sr
 import {
   actionReceiptSchema,
   bindWork,
+  capabilityCatalogSchema,
   documentKeySchema,
   subjectCode,
   uniqueIdSchema,
@@ -937,6 +941,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         settle(
           host.revitRead
             .native("ducts.tables", {
+              via: null,
               request: { ids: [] },
               target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
             })
@@ -1241,6 +1246,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         settle(
           host.revitRead
             .native("ducts.snapshot.walk", {
+              via: null,
               request: { selector: { kind: "roster" } } as never,
               target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
             })
@@ -1892,6 +1898,125 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       await host.close();
     }
   });
+  test("D-015: the capability catalogue reads Revit's internal command list with via='route:capabilities.find' through OpCallGate, while direct POST /call cannot", async () => {
+    const commandListDispatches: Array<{ readonly hasViaKey: boolean; readonly via: unknown }> = [];
+    const host = await bootLiveHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        if (opKey === "revit.read.commands.list") {
+          commandListDispatches.push({ hasViaKey: Object.hasOwn(body, "via"), via: body.via });
+          // Mirror Revit's `OpCallGate.Require`: `Internal = true` (RevitDataRequestService.cs).
+          if (typeof body.via !== "string" || body.via.trim().length === 0)
+            return jsonReply(
+              {
+                requestId,
+                key: opKey,
+                verdict: "failed",
+                code: "BadRequest",
+                detail: `'${opKey}' is internal; invoke its derived command.`,
+              },
+              400,
+            );
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: {
+              rows: [
+                {
+                  id: "ID_OBJECTS_WALL",
+                  title: "Wall",
+                  path: "Architecture > Build > Wall",
+                  shortcut: "WA",
+                  canPost: true,
+                  iconPngBase64: null,
+                },
+                { id: "ID_FILE_SAVE", title: "Save", path: null, shortcut: null, canPost: false },
+              ],
+              page: { totalCount: 2, returnedCount: 2, isTruncated: false },
+            },
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+    const humanContext = mintContext({ kind: "human", via: "local" });
+    try {
+      const apiHeaders = {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(humanContext),
+      };
+
+      // (a) Direct `POST /call` names no derived command: `via` never crosses the wire, so the gate
+      //     refuses it. No browser or Pea caller can reach the internal list around the catalogue.
+      const direct = await rawHttp(`${host.baseUrl}/call`, {
+        method: "POST",
+        headers: {
+          ...apiHeaders,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: DOC_KEY,
+          [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID,
+        },
+        body: JSON.stringify({ key: "revit.read.commands.list", request: {} }),
+      });
+      expect(direct.status).toBe(400);
+      expect(direct.text).toContain(
+        "'revit.read.commands.list' is internal; invoke its derived command.",
+      );
+      expect(commandListDispatches).toEqual([{ hasViaKey: false, via: undefined }]);
+
+      // (b) The catalogue door One Find and Pea's find read (`host.resource` `capabilities` for one
+      //     open document) sends the route's provenance, passes the gate, and projects the rows.
+      const res = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "host.resource",
+          args: { kind: "capabilities", doc: DOC_KEY, session: SESSION_ID },
+        }),
+      });
+      expect(res.status, res.text).toBe(200);
+      const catalog = capabilityCatalogSchema.parse(
+        (JSON.parse(res.text) as { value: unknown }).value,
+      );
+      expect(catalog.sources["Revit commands"]).toEqual({ state: "ready" });
+      expect(
+        catalog.capabilities
+          .filter((row) => row.kind === "revit")
+          .map(({ key, title, description, finds, availability }) => ({
+            key,
+            title,
+            description,
+            finds,
+            availability: availability?.state,
+          })),
+      ).toEqual([
+        {
+          key: "revit:ID_OBJECTS_WALL",
+          title: "Wall",
+          description: "Architecture > Build > Wall",
+          finds: ["Architecture > Build > Wall", "WA"],
+          availability: "available",
+        },
+        {
+          key: "revit:ID_FILE_SAVE",
+          title: "Save",
+          description: "Post this command in Revit.",
+          finds: [],
+          availability: "unavailable",
+        },
+      ]);
+      expect(commandListDispatches.slice(1)).toEqual([
+        { hasViaKey: true, via: "route:capabilities.find" },
+      ]);
+    } finally {
+      retireContext(humanContext);
+      await host.close();
+    }
+  });
+
   test("W5 Work unification: sheet.apply retires consumed duct-systems cells in its settle transaction, keeps a later edit, stamps the receipt, and rolls back whole", async () => {
     const ductsSnapshot = {
       ...structuredClone(ductSliceSnapshot),

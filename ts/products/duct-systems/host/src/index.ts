@@ -31,6 +31,7 @@ const rosterRead = defineRead({
       const acquired = yield* acquireSnapshotInputsEffect(layers.settings, (slots) =>
         revit
           .native("ducts.snapshot.roster", {
+            via: null,
             role: "acquire",
             target: { kind: "document", key: target },
             request: {
@@ -106,6 +107,7 @@ export const ductSystemsCoreReads = {
         for (let i = 0; i < wanted.length; i += SYSTEMS_PER_READ) {
           const systemIds = wanted.slice(i, i + SYSTEMS_PER_READ);
           const response = yield* revit.native("ducts.snapshot.walk", {
+            via: null,
             role: "acquire",
             target: { kind: "document", key: args.target },
             request: {

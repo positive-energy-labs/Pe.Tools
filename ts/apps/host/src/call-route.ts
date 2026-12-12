@@ -392,8 +392,9 @@ const nativeRead = (
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
     const target = nativeTarget(needs, named, roster);
+    // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
-      .native(key as CatalogReadKey, { request: (request ?? {}) as never, target })
+      .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     return { value: answer.body as unknown, target };
   });
@@ -903,8 +904,10 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
           caller: internalIdentity.caller as Caller,
           readOnly: true,
         };
+        // A route or command read through `HostNativeRead` names no derived command (D-015).
         const answer = yield* revitRead
           .native(request.key as CatalogReadKey, {
+            via: null,
             request: (request.input ?? {}) as never,
             target,
           })

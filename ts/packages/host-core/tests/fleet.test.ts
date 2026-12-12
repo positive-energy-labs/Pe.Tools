@@ -5,6 +5,8 @@ import {
   type DocumentKey,
   type FeedDep,
 } from "@pe/host-contracts/agent";
+import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
+import { BridgeWireFields, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
 import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
@@ -550,6 +552,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* Ref.set(recordedDeps, []);
         const nativeAnswer = yield* read
           .native("revit.read.commands.list", {
+            via: "route:capabilities.find",
             request: {},
             target: { kind: "document", key: DOC_KEY_1 },
           })
@@ -561,6 +564,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const stale = yield* Effect.result(
           read
             .native("revit.read.commands.list", {
+              via: "route:capabilities.find",
               request: {},
               target: {
                 kind: "document",
@@ -2117,12 +2121,14 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         const r1 = yield* read
           .native("ducts.snapshot.walk", {
+            via: null,
             request: {} as never,
             target: { kind: "document", key: DOC_KEY_1 },
           })
           .pipe(Effect.provide(readEnv));
         const r2 = yield* read
           .native("ducts.snapshot.walk", {
+            via: null,
             request: {} as never,
             target: { kind: "document", key: DOC_KEY_1 },
           })
@@ -2159,6 +2165,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         const r3 = yield* read
           .native("ducts.snapshot.walk", {
+            via: null,
             request: {} as never,
             target: { kind: "document", key: DOC_KEY_1 },
           })
@@ -2172,6 +2179,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         const sessionRead = yield* read
           .native("revit.read.commands.list", {
+            via: "route:capabilities.find",
             request: {},
             target: { kind: "session", session: s1.sessionId },
           })
@@ -2267,6 +2275,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const inFlightFiber = yield* Effect.forkChild(
           read
             .native("ducts.snapshot.walk", {
+              via: null,
               request: {} as never,
               target: { kind: "document", key: DOC_KEY_1 },
             })
@@ -2308,6 +2317,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         // A subsequent read admitted after DocumentChanged carries `:2`, distinct from the in-flight read.
         const postChangeAnswer = yield* read
           .native("ducts.snapshot.walk", {
+            via: null,
             request: {} as never,
             target: { kind: "document", key: DOC_KEY_1 },
           })
@@ -2406,6 +2416,146 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(capturedWireBodies[0]!.via).toBe("sheet.apply");
         expect(Object.hasOwn(capturedWireBodies[1]!, "via")).toBe(false);
         expect(Object.hasOwn(capturedWireBodies[2]!, "via")).toBe(false);
+      }),
+  );
+
+  effectTest(
+    "18. D-015: RevitRead.native forwards its caller's via onto the /op/run wire (Revit's OpCallGate admits the internal command list) and omits it for via: null",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d015" });
+        const encoder = new TextEncoder();
+        const sseQueue = yield* Queue.unbounded<string>();
+        const s1 = makeSession("s-d015", 1601);
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot("inc-d015", 0, [
+            {
+              openId: "open-d015",
+              key: DOC_KEY_1,
+              title: "Clinic.rvt",
+              isActive: true,
+              changeRevision: 1,
+              keyEpoch: 1,
+            },
+          ]),
+        );
+        const sent: Array<{ path: string; key: unknown; hasVia: boolean; via: unknown }> = [];
+        const gatedTransport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [s1], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.fromQueue(sseQueue),
+            exchange: (_sessionId, request) => {
+              const wire = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
+              const via = wire[BridgeWireFields.Via];
+              sent.push({
+                path: request.path,
+                key: wire[BridgeWireFields.Key],
+                hasVia: Object.hasOwn(wire, BridgeWireFields.Via),
+                via,
+              });
+              // Revit's `OpCallGate.Require` for `Internal = true` (RevitDataRequestService.cs).
+              const internal = wire[BridgeWireFields.Key] === "revit.read.commands.list";
+              const admitted = !internal || (typeof via === "string" && via.trim() !== "");
+              return Effect.succeed({
+                status: admitted ? 200 : 400,
+                body: encoder.encode(
+                  JSON.stringify(
+                    admitted
+                      ? {
+                          requestId: wire[BridgeWireFields.RequestId],
+                          key: wire[BridgeWireFields.Key],
+                          verdict: "ok",
+                          result: { seenVia: via ?? null },
+                        }
+                      : {
+                          requestId: wire[BridgeWireFields.RequestId],
+                          key: wire[BridgeWireFields.Key],
+                          verdict: "failed",
+                          code: "BadRequest",
+                          detail:
+                            "'revit.read.commands.list' is internal; invoke its derived command.",
+                        },
+                  ),
+                ),
+              });
+            },
+          }),
+        );
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, gatedTransport))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        const read = Context.get(ctx, RevitRead);
+        const eventQueue = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
+        );
+        const readEnv = Layer.mergeAll(
+          Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void })),
+          Layer.succeed(RequestIdentity, {
+            requestId: "req-d015",
+            caller: { kind: "human", via: "local" },
+            readOnly: true,
+          }),
+        );
+        const target = { kind: "document", key: DOC_KEY_1 } as const;
+
+        // 1. The catalogue's provenance crosses the wire and the gate admits the internal read.
+        const admitted = yield* read
+          .native("revit.read.commands.list", {
+            request: {},
+            target,
+            via: "route:capabilities.find",
+          })
+          .pipe(Effect.provide(readEnv));
+        expect(admitted.body).toEqual({ seenVia: "route:capabilities.find" });
+
+        // 2. `via: null` (a public read, or a dynamic `/call`) omits the field entirely...
+        const publicRead = yield* read
+          .native("rooms.roster", { request: {}, target, via: null })
+          .pipe(Effect.provide(readEnv));
+        expect(publicRead.body).toEqual({ seenVia: null });
+
+        // 3. ...so the same internal read without provenance is refused by the gate, not bypassed.
+        const refused = yield* Effect.result(
+          read
+            .native("revit.read.commands.list" as CatalogReadKey, {
+              request: {} as never,
+              target,
+              via: null,
+            })
+            .pipe(Effect.provide(readEnv)),
+        );
+        expect(refused._tag).toBe("Failure");
+        if (refused._tag === "Failure") {
+          expect(refused.failure.problem).toBe("native.failed");
+          expect(refused.failure.message).toContain("is internal; invoke its derived command.");
+        }
+
+        expect(sent).toEqual([
+          {
+            path: BridgeWireRoutes.OpRun,
+            key: "revit.read.commands.list",
+            hasVia: true,
+            via: "route:capabilities.find",
+          },
+          { path: BridgeWireRoutes.OpRun, key: "rooms.roster", hasVia: false, via: undefined },
+          {
+            path: BridgeWireRoutes.OpRun,
+            key: "revit.read.commands.list",
+            hasVia: false,
+            via: undefined,
+          },
+        ]);
       }),
   );
 });

@@ -165,6 +165,7 @@ function* hostPeRoutes(
             forkCallback(
               revitRead
                 .native("project.home.get", {
+                  via: null,
                   request: {},
                   target: {
                     kind: "document",
@@ -531,6 +532,7 @@ function* hostPeRoutes(
         readJournalTurnElementNames(request, (operation, req, target) =>
           revitRead
             .native(operation, {
+              via: null,
               request: req,
               target: { kind: "document", key: target.key, fence: target.fence },
             })

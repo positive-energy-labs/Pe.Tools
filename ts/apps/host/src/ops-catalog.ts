@@ -107,6 +107,7 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
 
           const answer = yield* revitRead
             .native("host.ops.catalog", {
+              via: null,
               request: {},
               target: { kind: "session", session: sessionId },
             })

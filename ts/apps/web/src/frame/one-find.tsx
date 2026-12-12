@@ -5,10 +5,16 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { documentKeySchema, openFenceSchema } from "@pe/host-contracts/agent";
+import {
+  documentKeySchema,
+  openFenceSchema,
+  type Capability,
+  type CapabilityCatalog,
+} from "@pe/host-contracts/agent";
 import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-search";
 import { Palette, useCollection, type Node } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
+import { previousOf, useResourceReading } from "#/host/environment-state";
 import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
 
 /** One Find's four Revit groups; a facet chip is the address's one `group` pill. */
@@ -141,7 +147,7 @@ export function OneFind(props: {
   const rows = [
     ...(props.rows ?? []),
     ...(target && text ? [placeMatchingFamilies] : []),
-    ...(text || facet ? (revit.snapshot?.rows ?? []) : revit.recent),
+    ...(text || facet ? [...revit.commands, ...(revit.snapshot?.rows ?? [])] : revit.recent),
     ...revit.elements,
   ].toSorted((a, b) => (b.near ?? 0) - (a.near ?? 0));
   // A pasted link's row stands alone; every other row sits under its group's head.
@@ -157,7 +163,7 @@ export function OneFind(props: {
     }),
   ];
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const said = notice ?? revit.snapshot?.notice;
+  const said = notice ?? revit.snapshot?.notice ?? revit.commandsNotice;
   const pick = async (row: FindRow) => {
     if (row.open) return row.open();
     const outcome = await row.op(target);
@@ -340,7 +346,10 @@ function useRevitRows(
       clearTimeout(timer);
     };
   }, [scope, key, session, show, text, searchElements]);
+  const commands = useRevitCommands(key, session);
   return {
+    commands: commands.rows,
+    commandsNotice: commands.notice,
     snapshot: snapshot?.scope === scope ? snapshot : null,
     recent: recent?.scope === scope && recent.show === show ? recent.rows : [],
     elements:
@@ -360,8 +369,7 @@ function guarded(run: (live: () => boolean) => unknown) {
 }
 
 async function readSnapshot(scope: string, target: FindTarget): Promise<SnapshotRows> {
-  const [commands, browser, families] = await Promise.all([
-    runOp("revit.read.commands.list", {}, target),
+  const [browser, families] = await Promise.all([
     runOp("revit.catalog.project-browser", { view: "Items", budget: { maxEntries: 5000 } }, target),
     runOp(
       "revit.catalog.loaded-families",
@@ -369,7 +377,7 @@ async function readSnapshot(scope: string, target: FindTarget): Promise<Snapshot
       target,
     ),
   ]);
-  const failed = [commands, browser, families].find((read) => !read.ok);
+  const failed = [browser, families].find((read) => !read.ok);
   return {
     scope,
     familyTypeCount: families.ok ? families.result.summary.totalTypes : null,
@@ -381,17 +389,6 @@ async function readSnapshot(scope: string, target: FindTarget): Promise<Snapshot
           }
         : null,
     rows: [
-      ...(commands.ok ? commands.result.rows : []).map(
-        (row): FindRow => ({
-          key: `command:${row.id}`,
-          group: "Commands",
-          title: row.title,
-          sub: row.path,
-          aside: row.shortcut ?? undefined,
-          words: "command",
-          op: findOp("revit.apply.command.execute", { commandId: row.id }),
-        }),
-      ),
       ...(browser.ok ? browser.result.items : []).flatMap(
         ({ handle: { elementId, label }, browserPath }) =>
           elementId ? [viewRow("Views", elementId, label, browserPath.pathLabel)] : [],
@@ -409,6 +406,46 @@ async function readSnapshot(scope: string, target: FindTarget): Promise<Snapshot
         ),
       ),
     ],
+  };
+}
+
+/**
+ * Revit's ribbon commands from the host's capability catalogue, the same rows Pea finds. The host
+ * reads Revit's internal command list under the catalogue's own provenance (D-015); the browser
+ * never calls it directly, so `/call` refusing an internal op never reaches this lane.
+ */
+function useRevitCommands(key: string | undefined, session: string | null) {
+  const reading = useResourceReading<CapabilityCatalog>(
+    key ? { kind: "capabilities", doc: key, ...(session ? { session } : {}) } : null,
+  );
+  const catalog = previousOf(reading);
+  const status = catalog?.sources["Revit commands"];
+  const notice: FindNotice | null =
+    reading.state === "failed"
+      ? { kind: "error", message: reading.message }
+      : status?.state === "unknown"
+        ? { kind: "error", message: status.reason }
+        : null;
+  const rows = (catalog?.capabilities ?? []).flatMap((row) =>
+    row.kind === "revit" ? [commandRow(row)] : [],
+  );
+  return { rows, notice };
+}
+
+/** A `revit:<commandId>` capability row as One Find's Commands row. */
+function commandRow(row: Capability): FindRow {
+  const commandId = row.key.slice("revit:".length);
+  // The projection's `finds` is the ribbon path then the shortcut; the path is already `sub`.
+  const shortcut = row.finds?.find((word) => word !== row.description);
+  return {
+    key: `command:${commandId}`,
+    group: "Commands",
+    title: row.title,
+    sub: row.description,
+    aside: shortcut,
+    words: "command",
+    refusal: row.availability?.state === "unavailable" ? (row.availability.reason ?? null) : null,
+    op: findOp("revit.apply.command.execute", { commandId }),
   };
 }
 

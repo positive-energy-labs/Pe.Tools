@@ -23,7 +23,7 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
-import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
+import type { CatalogReadKey, NativeVia } from "@pe/host-contracts/agent/handle";
 import type {
   AgentRunRef,
   AttemptOutcome,
@@ -82,7 +82,7 @@ export interface Attempt {
   readonly key: string;
   readonly body: unknown;
   readonly target: DocumentActTarget | null;
-  /** Derived command provenance forwarded on `/op` for `Internal == true` ops (`null` for direct `/call` and `RevitRead.native`). */
+  /** Derived command provenance forwarded on `/op` for `Internal == true` ops (`null` for direct `/call`; `RevitRead.native` forwards its caller's `via`). */
   readonly via: string | null;
 }
 export interface Dispatched {
@@ -106,13 +106,20 @@ export class RevitFleet extends Context.Service<
     readonly cancel: (requestId: string) => Effect.Effect<void>;
   }
 >()("pe/RevitFleet") {}
+/**
+ * A native read's input plus the derived-command provenance it forwards onto `Attempt.via` (D-015).
+ * Required on every call; an `Internal == true` Read (`InternalReadKey`) must name its owner.
+ */
+export type RevitReadArgs<K extends CatalogReadKey> = NativeArgs<K> & {
+  readonly via: NativeVia<K>;
+};
 /** The read-only face of the Fleet: the only Revit door inside `ReadR`. Every call records its dep. */
 export class RevitRead extends Context.Service<
   RevitRead,
   {
     readonly native: <K extends CatalogReadKey>(
       key: K,
-      args: NativeArgs<K>,
+      args: RevitReadArgs<K>,
     ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
     readonly documents: Effect.Effect<ReadonlyArray<FleetDocument>, never, FeedDeps>;
   }

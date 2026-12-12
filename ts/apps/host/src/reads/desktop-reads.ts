@@ -19,10 +19,11 @@ import {
   workKeySchema,
   type DocumentKey,
   type FeedDep,
+  type NativeArgs,
   type ReadingRequest,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
+import type { CatalogReadKey, PublicReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { commandTool } from "@pe/product-catalog/actions";
 import {
@@ -451,6 +452,7 @@ export function hostResourceObserver(ports: {
           .runRouteEffect(
             ports.revitRead
               .native("revit.catalog.field-options", {
+                via: null,
                 request: { key: request.key, context: request.context },
                 target: { kind: "document", key: request.target },
               })
@@ -839,7 +841,12 @@ export function makeDesktopReadDefinitions(
                   const parsed = nativeArgs.parse(args);
                   const { key: opKey, ...nativeInput } = parsed;
                   const answer = await runReadEffect(
-                    revitRead.native(opKey as CatalogReadKey, nativeInput as never),
+                    // The browser's `native(key)` handle names no derived command: `via: null`,
+                    // so Revit's `OpCallGate` refuses an `Internal == true` key here, as on `/call`.
+                    revitRead.native(opKey as CatalogReadKey, {
+                      ...(nativeInput as NativeArgs<CatalogReadKey>),
+                      via: null,
+                    }),
                   );
                   if (!runtime.pictures) return answer;
                   const body = await runReadEffect(
@@ -971,8 +978,10 @@ export function makeDesktopReadDefinitions(
                 }
                 return stored.doc;
               },
-              native: <K extends CatalogReadKey>(key: K, args: any) =>
-                runReadEffect(revitRead.native(key, args)),
+              // Route and Pod reads carry no derived-command provenance, so they reach only
+              // public Reads; an `Internal == true` one does not compile here (D-015).
+              native: <K extends PublicReadKey>(key: K, args: NativeArgs<K>) =>
+                runReadEffect(revitRead.native(key, { ...args, via: null })),
               files: {
                 firm: async (owner, schema, seed) => {
                   await recordDeps([feedDep.settings("firm", owner)]);

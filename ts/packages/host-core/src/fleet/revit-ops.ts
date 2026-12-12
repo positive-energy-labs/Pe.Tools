@@ -1,4 +1,4 @@
-import type { DocumentActTarget, NativeArgs, NativeValue } from "@pe/host-contracts/agent";
+import type { DocumentActTarget, NativeValue } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import type { HostOps } from "@pe/host-contracts/generated";
 import { Effect } from "effect";
@@ -9,6 +9,7 @@ import {
   type Dispatched,
   type FeedDeps,
   type Refused,
+  type RevitReadArgs,
 } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 
@@ -29,7 +30,7 @@ export interface TypedDispatched<K extends RevitOpKey> extends Omit<Dispatched, 
 export interface RevitOpsClient {
   readonly read: <K extends CatalogReadKey>(
     key: K,
-    args: NativeArgs<K>,
+    args: RevitReadArgs<K>,
   ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
   readonly dispatch: <K extends RevitOpKey>(
     key: K,

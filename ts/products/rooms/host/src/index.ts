@@ -59,7 +59,11 @@ export const roomsCoreReads = {
     run: ({ target }) =>
       Effect.gen(function* () {
         const revit = yield* RevitRead;
-        const { body } = yield* revit.native("rooms.roster", { target: doc(target), request: {} });
+        const { body } = yield* revit.native("rooms.roster", {
+          via: null,
+          target: doc(target),
+          request: {},
+        });
         return {
           trackedRegionIds: body.trackedRegionIds ?? null,
           levels: body.levels.map((level) => ({
@@ -85,6 +89,7 @@ export const roomsCoreReads = {
         const revit = yield* RevitRead;
         const workRead = yield* WorkRead;
         const { body } = yield* revit.native("rooms.snapshot", {
+          via: null,
           target: doc(target),
           request: { view },
         });
@@ -132,6 +137,7 @@ export const roomsCoreReads = {
         if (!view) return { runId: "", zones: [] };
         const revit = yield* RevitRead;
         const { body } = yield* revit.native("rooms.trace", {
+          via: null,
           target: doc(target),
           request: { view, runId },
         });
@@ -179,6 +185,7 @@ export const roomsCoreReads = {
         if (!view) return { raster: null, refusal: null };
         const revit = yield* RevitRead;
         const { body } = yield* revit.native("revit.context.view-image", {
+          via: null,
           target: doc(target),
           request: { target: { uniqueId: view } },
         });
