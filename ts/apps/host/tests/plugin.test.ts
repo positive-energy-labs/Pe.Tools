@@ -619,6 +619,7 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
         onListening: (cb) => listeningCbs.push(cb),
         onShutdown: (cb) => shutdownCbs.push(cb),
         requestShutdown: () => { shutdownRequested += 1; },
+        providerInstances: { read: async () => ({}), apply: async () => ({}) },
       });
 
       const server = createServer((req, res) => {
@@ -716,6 +717,7 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
           onListening: () => {},
           onShutdown: () => {},
           requestShutdown: () => {},
+          providerInstances: { read: async () => ({}), apply: async () => ({}) },
         });
       } catch (error) {
         errorMessage = error instanceof Error ? error.message : String(error);
