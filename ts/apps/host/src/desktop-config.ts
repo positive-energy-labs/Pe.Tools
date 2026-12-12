@@ -1,4 +1,4 @@
-import { productInstallLayout, productPathNames } from "@pe/host-contracts/contracts";
+import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { toldHome } from "@pe/host-contracts/node/product-paths";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
@@ -12,12 +12,12 @@ import { join } from "node:path";
 export type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 /** Machine state path table returned by `stateTree(rootPath)`. */
-export type DesktopStateTree = ReturnType<typeof stateTree>;
+type DesktopStateTree = ReturnType<typeof stateTree>;
 
 const NO_REVIT_ARGUMENT = "--no-revit";
 
 /** Machine vs isolated-home SDK session/recents routing for the desktop Revit adapter. */
-export type DesktopRevitState =
+type DesktopRevitState =
   | { readonly kind: "machine" }
   | {
       readonly kind: "isolated";
@@ -153,14 +153,4 @@ export function desktopBlobsRoot(
   cfg: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
 ): string {
   return cfg.stateTree().directory("host", cfg.serviceName).path;
-}
-
-/** Canonical APS parameter-service cache file path under the machine state root. */
-export function desktopApsCachePath(cfg: Pick<DesktopHostConfigValue, "rootPath">): string {
-  return join(
-    cfg.rootPath,
-    productPathNames.stateDirectoryName,
-    productPathNames.globalDirectoryName,
-    "parameters-service-cache.json",
-  );
 }
