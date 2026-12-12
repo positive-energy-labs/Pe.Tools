@@ -311,7 +311,11 @@ export const completeSdkOp = Effect.fn("Dispatcher.completeSdkOp")(function* (
   outcome: SdkOpOutcome,
 ) {
   const request = (yield* Ref.get(requests)).get(requestId);
-  if (!request || request.phase !== "dispatched") return false;
+  if (!request) {
+    yield* Effect.logWarning(`SDK operation outcome for an unknown requestId=${requestId}`);
+    return false;
+  }
+  if (request.phase !== "dispatched") return false;
   if (request.terminal && outcome.kind !== "unsettled") {
     const native =
       outcome.kind === "ok"
@@ -340,6 +344,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const sessions = yield* Ref.make(new Map<string, Session>());
     const sentActs = new Map<string, SentAct>();
     const priorSend = (id: string | undefined) => (id === undefined ? undefined : sentActs.get(id));
+    const fleetDeferred = new BridgeError("Fleet duplicate deferred dispatch", 409, {
+      notDispatched: true,
+    });
+    let fleetChanged = Deferred.makeUnsafe<void>();
+    const notifyFleetChange = Effect.sync(() => {
+      const previous = fleetChanged;
+      fleetChanged = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(previous, Effect.void);
+    });
     let shellDispatch: ShellDispatchPort | undefined;
     yield* Effect.addFinalizer(() => Ref.set(sessions, new Map()));
 
@@ -450,7 +463,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           next.delete(job.requestId);
           return next;
         });
-        yield* Ref.update(session.depth, (n) => Math.max(0, n - 1));
+        yield* Ref.update(session.depth, (n) => n - 1);
         yield* Deferred.succeed(job.retired, undefined);
       });
 
@@ -482,6 +495,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         return next;
       });
       yield* Deferred.succeed(session.ended, undefined);
+      yield* notifyFleetChange;
     });
 
     const settleTerminal = Effect.fn("Dispatcher.settleTerminal")(function* (
@@ -492,7 +506,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const settled = terminalOutcome(outcome);
       while (true) {
         const request = (yield* Ref.get(session.requests)).get(requestId);
-        if (request?.phase !== "dispatched") return;
+        if (request?.phase !== "dispatched") {
+          yield* Effect.logInfo(
+            `SDK late terminal for ${requestId} ignored: no dispatched request holds it`,
+          );
+          return;
+        }
         if (request.terminal) yield* Deferred.succeed(request.terminal, "native-acknowledged");
         if (yield* Deferred.succeed(request.reply, settled)) return;
         const next = yield* Deferred.make<SdkOpOutcome, BridgeError>();
@@ -600,6 +619,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       yield* Ref.set(job.state, "sent");
       let refusedAtSend: BridgeError | undefined;
+      let waitForFleet: Deferred.Deferred<void> | undefined;
       let resolvedTarget: DocumentActTarget | null = job.act;
       const beforeWrite = () => {
         const reject = (message: string) =>
@@ -608,10 +628,24 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           return reject("The Revit connection moved before dispatch");
         if (job.act) {
           if (!job.resend) {
+            const act = job.act;
             const local = Ref.getUnsafe(session.state).openDocuments;
-            if (!local.some((row) => matchesAct(job.act!, row)))
+            const matching = local.filter((row) => row.key === act.key);
+            const anotherProcess =
+              job.namedSession === undefined &&
+              [...Ref.getUnsafe(sessions).values()].some(
+                (candidate) =>
+                  candidate !== session &&
+                  Ref.getUnsafe(candidate.transport) &&
+                  Ref.getUnsafe(candidate.state).openDocuments.some((row) => row.key === act.key),
+              );
+            if (anotherProcess && matching.length) {
+              waitForFleet = fleetChanged;
+              return (refusedAtSend = fleetDeferred);
+            }
+            if (!matching.some((row) => matchesAct(act, row)))
               return reject(
-                local.some((row) => row.key === job.act!.key)
+                local.some((row) => row.key === act.key)
                   ? "stale-fence: the admitted document row is absent"
                   : "document-closed: the admitted document row is absent",
               );
@@ -647,6 +681,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const precheck = beforeWrite();
       if (precheck) {
         yield* Ref.set(job.state, "running");
+        if (waitForFleet) {
+          yield* Ref.update(session.requests, (requests) => {
+            const request = requests.get(requestId);
+            return request?.phase === "dispatched"
+              ? new Map(requests).set(requestId, { ...request, phase: "queued" })
+              : requests;
+          });
+          yield* Deferred.await(waitForFleet);
+        }
         return yield* Effect.fail(precheck);
       }
 
@@ -664,6 +707,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       );
       if (refusedAtSend) {
         yield* Ref.set(job.state, "running");
+        if (waitForFleet) {
+          yield* Ref.update(session.requests, (requests) => {
+            const request = requests.get(requestId);
+            return request?.phase === "dispatched"
+              ? new Map(requests).set(requestId, { ...request, phase: "queued" })
+              : requests;
+          });
+          yield* Deferred.await(waitForFleet);
+        }
         return yield* Effect.fail(refusedAtSend);
       }
       if (Exit.isFailure(delivered)) {
@@ -699,10 +751,16 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
     const reconcile = (session: Session, job: Job): Effect.Effect<void> =>
       Effect.gen(function* () {
-        let reply = yield* Ref.get(job.owed);
+        let reply: Deferred.Deferred<SdkOpOutcome, BridgeError> | null = yield* Ref.get(job.owed);
+        if (!reply) return;
+        yield* Effect.logWarning(
+          `Revit queue reconciling op=${job.operationKey} request=${job.requestId} session=${session.sessionId}: holding the slot until terminal evidence`,
+        );
         while (reply) {
-          const settled = reply;
-          const evidence = yield* Deferred.await(settled).pipe(
+          const settled: Deferred.Deferred<SdkOpOutcome, BridgeError> = reply;
+          const evidence: Exit.Exit<SdkOpOutcome, BridgeError> = yield* Deferred.await(
+            settled,
+          ).pipe(
             Effect.raceFirst(incarnationEnded(session, job.operationKey, job.terminal)),
             Effect.onInterrupt(() => cancelInFlight(session, job.requestId, settled)),
             Effect.exit,
@@ -711,18 +769,48 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             Exit.isSuccess(evidence) && evidence.value.kind === "unsettled"
               ? yield* awaitAgain(session, job.requestId, settled)
               : null;
+          if (!reply)
+            yield* Effect.logInfo(
+              `Revit queue reconciled op=${job.operationKey} request=${job.requestId} outcome=${
+                Exit.isSuccess(evidence)
+                  ? evidence.value.kind === "ok"
+                    ? "ok"
+                    : evidence.value.kind === "failed"
+                      ? (evidence.value.error.nativeCode ?? "failed")
+                      : evidence.value.code
+                  : "unknown"
+              }`,
+            );
         }
       });
 
-    const leave = (session: Session, job: Job) =>
-      Effect.gen(function* () {
-        if (!(yield* claimQueued(job))) return;
-        yield* Deferred.fail(
-          job.result,
-          new BridgeError("Waiter left before dispatch", 499, { notDispatched: true }),
-        );
-        yield* retire(session, job);
+    const leave = Effect.fn("Dispatcher.leave")(function* (
+      session: Session,
+      job: Job,
+      reason = "Waiter left before dispatch",
+    ) {
+      if (!(yield* claimQueued(job))) return;
+      yield* Deferred.fail(job.result, new BridgeError(reason, 499, { notDispatched: true }));
+      const refused = yield* Effect.sync(() => {
+        const kept: Job[] = [];
+        for (let n = Queue.sizeUnsafe(session.line); n > 0; n--) {
+          const next = Queue.takeUnsafe(session.line);
+          if (next && Exit.isSuccess(next) && next.value !== job) kept.push(next.value);
+        }
+        return Queue.offerAllUnsafe(session.line, kept);
       });
+      yield* retire(session, job);
+      for (const other of refused) {
+        if (!(yield* claimQueued(other))) continue;
+        yield* Deferred.fail(
+          other.result,
+          new BridgeError("The Revit bridge line closed before this request reached it.", 503, {
+            notDispatched: true,
+          }),
+        );
+        yield* retire(session, other);
+      }
+    });
 
     const cancelRequest = Effect.fn("Dispatcher.cancelRequest")(function* (requestId: string) {
       for (const session of (yield* Ref.get(sessions)).values()) {
@@ -737,19 +825,17 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         if (request.phase === "dispatched") {
           return { value: yield* runCancelOp(session, requestId), target };
         }
-        yield* Ref.update(session.requests, (requests) => {
+        const markedCancelled = yield* Ref.modify(session.requests, (requests) => {
           const current = requests.get(requestId);
           return current?.phase === "queued"
-            ? new Map(requests).set(requestId, { ...current, phase: "cancelled" })
-            : requests;
+            ? ([
+                true,
+                new Map(requests).set(requestId, { ...current, phase: "cancelled" }),
+              ] as const)
+            : ([false, requests] as const);
         });
-        if (request.job && (yield* claimQueued(request.job))) {
-          yield* Deferred.fail(
-            request.job.result,
-            new BridgeError("Cancelled before dispatch", 499, { notDispatched: true }),
-          );
-          yield* retire(session, request.job);
-        }
+        if (markedCancelled) yield* notifyFleetChange;
+        if (request.job) yield* leave(session, request.job, "Cancelled before dispatch");
         return {
           value: {
             cancelled: true,
@@ -928,6 +1014,9 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                     .catch((error) => console.error("Queue receipt persistence failed", error)),
                 ),
               );
+            yield* Effect.logInfo(
+              `Revit queue queued op=${operationKey} session=${session.sessionId} depth=${depth}`,
+            );
             if (!(yield* Queue.offer(session.line, job)))
               return yield* Effect.fail(new NoRevitSession());
             return {
@@ -1125,9 +1214,19 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                 )
                 .catch((error) => console.error("Queue receipt persistence failed", error)),
             );
-            const exit = yield* Effect.exit(invokeJob(session, job));
+            yield* Effect.logInfo(
+              `Revit queue started op=${job.operationKey} session=${session.sessionId} depth=${job.depth} wait_ms=${startedAt - job.queuedAt}`,
+            );
+            const exit = yield* Effect.exit(
+              invokeJob(session, job).pipe(
+                Effect.retry({ while: (error) => error === fleetDeferred }),
+              ),
+            );
             yield* Deferred.done(job.result, exit);
             yield* reconcile(session, job);
+            yield* Effect.logInfo(
+              `Revit queue completed op=${job.operationKey} session=${session.sessionId} duration_ms=${(yield* Clock.currentTimeMillis) - startedAt}`,
+            );
           }),
         ).pipe(
           Effect.onExit((exit) =>
@@ -1197,6 +1296,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       settleTerminal,
       invoke,
       invokeHandle,
+      notifyFleetChange,
       register,
     };
   });

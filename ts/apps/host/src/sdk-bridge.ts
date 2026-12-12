@@ -6,13 +6,14 @@ import {
   BridgeWireRoutes,
 } from "@pe/host-contracts/pe-revit-contract";
 import { BridgeError, type HostBridgeEvent } from "@pe/host-internal/bridge";
+import { StepFailure } from "@pe/host-internal/command-executor";
 import {
   completeSdkOp,
   type makeDispatcher,
   type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
-import { Clock, Deferred, Effect, FiberMap, Ref, Stream } from "effect";
+import { Clock, Deferred, Effect, FiberMap, Option, Ref, Stream } from "effect";
 import { z } from "zod";
 import {
   dispatchRefusal,
@@ -44,6 +45,7 @@ import {
   sdkOpPath,
   SDK_OP_BODY_LIMIT,
   type SdkOpAvailability,
+  type SdkOpFrame,
 } from "./sdk-bridge-transport.ts";
 import { recordRevitConnection } from "./update-startup.ts";
 
@@ -77,7 +79,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
     let session: Session | undefined;
     const ops = yield* FiberMap.make<string>();
     const homeReads = yield* FiberMap.make<string>();
-    const inFlight = new Set<string>();
+    const inFlight = new Map<string, Deferred.Deferred<SdkOpAvailability>>();
     const projectHomes = new Map<string, string | null>();
 
     const publishProjectHome = Effect.fn("RevitBridge.publishProjectHome")(function* (
@@ -98,6 +100,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
       const now = yield* Clock.currentTimeMillis;
       const state = sdkInventoryState(inventory, endpoint.year, now, projectHomes);
       yield* Ref.set(session.state, state);
+      yield* dispatcher.notifyFleetChange;
       yield* emit(rosterChange(sessionId, before, state));
     });
 
@@ -148,24 +151,59 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
       get buildStamp() {
         return watched.get(sessionId)?.buildStamp ?? null;
       },
-      // Stop Bug 1B fix: bypass the serial slot and immediately POST /op/:id/cancel
-      // without waiting on POST /op/run's 7s HTTP response.
+      // Stop Bug 1B + P-029 fix: immediately POST /op/:id/cancel without waiting on POST /op/run,
+      // and if Revit answers unknown-request while the send is still in flight, wait for
+      // availability and retry POST /op/:id/cancel once so a racing Stop is never silently lost.
       cancelOp: Effect.fn("RevitBridge.cancelSdkOp")(function* (id: string) {
-        const result = yield* Effect.result(
-          sdkBridgeOp(endpoint, sdkOpPath(id) + BridgeWireRoutes.OpCancelSuffix, "POST"),
-        );
-        if (result._tag === "Failure" || result.success.frame.requestId !== id)
-          return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
-        const reply = result.success.frame;
-        const cancelled =
-          reply.verdict === "cancelled" || reply.code === BridgeWireCodes.StillRunning;
-        return {
-          requestId: id,
-          cancelled,
-          message:
-            reply.detail ??
-            (cancelled ? "Revit accepted cancellation." : "The request is no longer cancellable."),
+        const postCancel = () =>
+          Effect.result(
+            sdkBridgeOp(endpoint, sdkOpPath(id) + BridgeWireRoutes.OpCancelSuffix, "POST"),
+          );
+        const toCancelResult = (reply: SdkOpFrame) => {
+          const cancelled =
+            reply.verdict === "cancelled" || reply.code === BridgeWireCodes.StillRunning;
+          return {
+            requestId: id,
+            cancelled,
+            message:
+              reply.detail ??
+              (cancelled
+                ? "Revit accepted cancellation."
+                : "The request is no longer cancellable."),
+          };
         };
+
+        const postingBefore = inFlight.get(id);
+        const first = yield* postCancel();
+        if (first._tag === "Failure" || first.success.frame.requestId !== id)
+          return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
+        const firstReply = first.success.frame;
+        const unknownOnFirstTry =
+          firstReply.verdict === "refused" && firstReply.code === BridgeWireCodes.UnknownRequest;
+        const posting = postingBefore ?? inFlight.get(id);
+        if (!unknownOnFirstTry || !posting) {
+          return toCancelResult(firstReply);
+        }
+
+        const availability = yield* Deferred.await(posting).pipe(
+          Effect.timeoutOption("10 seconds"),
+        );
+        if (Option.isSome(availability)) {
+          if (availability.value === "not-sent") {
+            return {
+              requestId: id,
+              cancelled: false,
+              message: "The request did not reach Revit.",
+            };
+          }
+          if (availability.value === "uncertain") {
+            return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
+          }
+        }
+        const retry = yield* postCancel();
+        if (retry._tag === "Failure" || retry.success.frame.requestId !== id)
+          return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
+        return toCancelResult(retry.success.frame);
       }),
       sendOp: Effect.fn("RevitBridge.sendSdkOp")(function* (request, beforeWrite) {
         const live = session;
@@ -196,8 +234,9 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
         }
         const invalid = beforeWrite?.();
         if (invalid) return yield* invalid;
-        inFlight.add(requestId);
         const available = yield* Deferred.make<SdkOpAvailability>();
+        inFlight.set(requestId, available);
+        let sent = false;
         yield* FiberMap.run(
           ops,
           requestId,
@@ -231,13 +270,17 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             const stamp = yield* Effect.result(
               Effect.tryPromise({
                 try: () => markDispatched(requestId, "bridge"),
-                catch: () => refuse("The action journal could not record native dispatch", 503),
+                catch: (error) =>
+                  error instanceof StepFailure && error.status === 499
+                    ? refuse(error.message, 499)
+                    : refuse("The action journal could not record native dispatch", 503),
               }),
             );
             if (stamp._tag === "Failure") {
               yield* fail(stamp.failure);
               return;
             }
+            sent = true;
             let reconciling = false;
             const {
               frame: answer,
@@ -362,10 +405,15 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             }
           }).pipe(
             Effect.ensuring(
-              Effect.sync(() => {
-                inFlight.delete(requestId);
-                recordNativeEnded(requestId);
-              }),
+              Effect.suspend(() =>
+                Effect.andThen(
+                  Deferred.succeed(available, sent ? "uncertain" : "not-sent"),
+                  Effect.sync(() => {
+                    inFlight.delete(requestId);
+                    recordNativeEnded(requestId);
+                  }),
+                ),
+              ),
             ),
           ),
         );
@@ -436,6 +484,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 });
               yield* connected();
               online.set(sessionId, inventory);
+              yield* dispatcher.notifyFleetChange;
               if (before) yield* emit(rosterChange(sessionId, before, state));
               if (event === "snapshot" || event === "Opened" || event === "RosterChanged") {
                 for (const row of data.documents) yield* scheduleProjectHomeRead(row);

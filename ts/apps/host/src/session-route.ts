@@ -104,20 +104,36 @@ export function observeSdkReading(
           ),
         ),
       );
-      if (outcome._tag === "Failure") throw Error(String(outcome.failure));
+      if (outcome._tag === "Failure")
+        throw Error(JSON.stringify({ ok: false, error: String(outcome.failure) }));
       if (Option.isNone(outcome.success)) {
         const id = request.session && "id" in request.session ? request.session.id : undefined;
+        const target = id ? ` --id ${id}` : "";
         throw Error(
           JSON.stringify({
             ok: false,
-            error: `pe-revit session ${request.read}${id ? ` --id ${id}` : ""} did not answer within ${Math.round(STATUS_TIMEOUT_MS / 1000)}s.`,
+            error: `pe-revit session ${request.read}${target} did not answer within ${Math.round(STATUS_TIMEOUT_MS / 1000)}s. The process may still be alive but blocked inside a Revit API call, which only session reset ends.`,
+            nextSteps: [
+              id
+                ? `pe-revit session list --id ${id} --json — read what the SDK actually observes`
+                : `pe-revit session list --all --json — read what the SDK actually observes`,
+              `pe-revit session reset --id ${id ?? "<id>"} --unsaved keep|discard — recover a wedged session; choose what happens to unsaved work`,
+            ],
           }),
         );
       }
       return JSON.parse(outcome.success.value) as unknown;
     },
-    // Event-driven via bridge subscription only (deleted overlapping 5s setInterval poller).
-    (notify) => subscribe(notify),
+    (notify) => {
+      const release = subscribe(notify);
+      // Starting, unresponsive, and graveyard sessions have no SSE stream; keep periodic
+      // census refresh for `read: "sessions"` while an observer holds `/instances/readings`.
+      const timer = request.read === "sessions" ? setInterval(notify, 5_000) : undefined;
+      return () => {
+        release();
+        if (timer) clearInterval(timer);
+      };
+    },
     accept,
   );
 }

@@ -1,4 +1,4 @@
-import { BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import { BridgeWireCodes, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
 import {
   Context,
   Deferred,
@@ -6,6 +6,7 @@ import {
   Exit,
   FiberMap,
   Layer,
+  Option,
   PubSub,
   Queue,
   Stream,
@@ -62,11 +63,13 @@ interface ActiveAttempt {
   readonly sessionId: string;
   state: "queued" | "dispatched" | "cancelled-before-dispatch" | "settled";
   readonly done: Deferred.Deferred<Dispatched>;
+  readonly wireFinished: Deferred.Deferred<void>;
+  settledOutcome: Dispatched["outcome"] | null;
 }
 
 interface SettledAttempt {
-  readonly intentSha: Sha256;
-  readonly sessionId: string;
+  readonly intentSha: Sha256 | null;
+  readonly sessionId: string | null;
   readonly dispatched: Dispatched;
 }
 
@@ -81,8 +84,16 @@ interface SessionEntry {
   readonly documents: Map<string, FleetDocument>;
   cursor: { readonly incarnationId: string; readonly seq: number } | null;
   streamLost: boolean;
-  readonly queue: Queue.Queue<SlotJob>;
+  closed: boolean;
+  readonly waiting: SlotJob[];
+  readonly notify: Queue.Queue<void>;
 }
+
+const cancelledDispatched: Dispatched = {
+  outcome: { kind: "cancelled" },
+  ranOn: null,
+  evidence: null,
+};
 
 const refusedDispatched = (message: string): Dispatched => ({
   outcome: { kind: "refused", message },
@@ -115,9 +126,21 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const limits = yield* RevitFleetLimits;
 
       const sessions = new Map<string, SessionEntry>();
+      const sessionWaiters = new Map<string, Array<Deferred.Deferred<void>>>();
       const activeAttempts = new Map<string, ActiveAttempt>();
       const settledAttempts = new Map<string, SettledAttempt>();
       let transportComplete = true;
+
+      const wakeSessionWaiters = (predicate: (sessionId: string) => boolean) =>
+        Effect.gen(function* () {
+          for (const [sid, latches] of [...sessionWaiters.entries()]) {
+            if (!predicate(sid)) continue;
+            sessionWaiters.delete(sid);
+            for (const latch of latches) {
+              yield* Deferred.succeed(latch, undefined);
+            }
+          }
+        });
 
       const eventsPubSub = yield* Effect.acquireRelease(
         PubSub.sliding<FleetEvent>(limits.eventBuffer),
@@ -152,11 +175,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const rememberSettled = (
         requestId: string,
-        intentSha: Sha256,
-        sessionId: string,
+        intentSha: Sha256 | null,
+        sessionId: string | null,
         dispatched: Dispatched,
       ) => {
-        if (dispatched.outcome.kind === "unknown") return;
         settledAttempts.delete(requestId);
         settledAttempts.set(requestId, { intentSha, sessionId, dispatched });
         while (settledAttempts.size > limits.maxSettledCache) {
@@ -242,24 +264,38 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         entry: SessionEntry,
         reason: string,
       ) {
-        yield* Queue.interrupt(entry.queue);
-        const waiting = yield* Queue.clear(entry.queue).pipe(
-          Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SlotJob>)),
-        );
+        entry.closed = true;
+        yield* Queue.interrupt(entry.notify);
+        const waiting = entry.waiting.splice(0, entry.waiting.length);
         for (const job of waiting) {
           if (job.active.state !== "queued") continue;
           job.active.state = "settled";
           activeAttempts.delete(job.active.requestId);
+          yield* Deferred.succeed(job.active.wireFinished, undefined);
           yield* Deferred.succeed(job.active.done, refusedDispatched(reason));
         }
       });
 
+      const nextQueuedJob = (entry: SessionEntry): Effect.Effect<SlotJob | null> =>
+        Effect.gen(function* () {
+          while (true) {
+            const job = entry.waiting.shift();
+            if (job) {
+              if (job.active.state === "queued") return job;
+              continue;
+            }
+            if (entry.closed) return null;
+            const woken = yield* Effect.exit(Queue.take(entry.notify));
+            if (Exit.isFailure(woken)) return null;
+          }
+        });
+
       const serveSession = (entry: SessionEntry): Effect.Effect<void> =>
-        Effect.forever(
-          Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              const job = yield* restore(Queue.take(entry.queue));
-              if (job.active.state !== "queued") return;
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            while (true) {
+              const job = yield* restore(nextQueuedJob(entry));
+              if (!job) return;
               job.active.state = "dispatched";
               const exit = yield* Effect.exit(restore(executeJobOnWire(job)));
               const settled: Dispatched = Exit.isSuccess(exit)
@@ -269,6 +305,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     "Revit fleet worker stopped while awaiting native attempt.",
                   );
               job.active.state = "settled";
+              job.active.settledOutcome = settled.outcome;
               activeAttempts.delete(job.active.requestId);
               rememberSettled(
                 job.attempt.requestId,
@@ -276,9 +313,11 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 job.attempt.sessionId,
                 settled,
               );
+              yield* Deferred.succeed(job.active.wireFinished, undefined);
               yield* Deferred.succeed(job.active.done, settled);
-            }),
-          ),
+              if (Exit.isFailure(exit)) return;
+            }
+          }),
         ).pipe(
           Effect.ensuring(
             drainSessionQueue(entry, "Revit session ended before this request was dispatched."),
@@ -375,13 +414,15 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         );
 
       const startSession = Effect.fn("RevitFleet.startSession")(function* (ref: RevitSessionRef) {
-        const queue = yield* Queue.dropping<SlotJob>(limits.maxQueuePerSession);
+        const notify = yield* Queue.sliding<void>(1);
         const entry: SessionEntry = {
           ref,
           documents: new Map(),
           cursor: null,
           streamLost: false,
-          queue,
+          closed: false,
+          waiting: [],
+          notify,
         };
         sessions.set(ref.sessionId, entry);
         yield* FiberMap.run(workers, ref.sessionId, serveSession(entry));
@@ -429,6 +470,14 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         }
 
         yield* Deferred.succeed(rosterReady, undefined);
+        yield* wakeSessionWaiters((sid) => sessions.has(sid));
+        if (sessionWaiters.size > 0) {
+          const head = yield* Stream.runHead(transport.roster);
+          const present = new Set(
+            Option.isSome(head) ? head.value.sessions.map((s) => s.sessionId) : [],
+          );
+          yield* wakeSessionWaiters((sid) => !present.has(sid));
+        }
         yield* publishEvent({ type: "roster", roster: buildRoster() });
       });
 
@@ -439,6 +488,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
+          yield* wakeSessionWaiters(() => true);
           for (const entry of sessions.values()) {
             yield* drainSessionQueue(
               entry,
@@ -493,8 +543,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const existingSettled = settledAttempts.get(attempt.requestId);
         if (existingSettled) {
           if (
-            existingSettled.intentSha !== attempt.intentSha ||
-            existingSettled.sessionId !== attempt.sessionId
+            (existingSettled.intentSha !== null &&
+              existingSettled.intentSha !== attempt.intentSha) ||
+            (existingSettled.sessionId !== null && existingSettled.sessionId !== attempt.sessionId)
           ) {
             return refusedDispatched("Duplicate requestId with conflicting intent or session.");
           }
@@ -503,31 +554,46 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
         let entry = sessions.get(attempt.sessionId);
         if (!entry) {
-          yield* Effect.yieldNow;
-          entry = sessions.get(attempt.sessionId);
+          const head = yield* Stream.runHead(transport.roster);
+          if (
+            Option.isSome(head) &&
+            head.value.sessions.some((s) => s.sessionId === attempt.sessionId)
+          ) {
+            entry = sessions.get(attempt.sessionId);
+            if (!entry) {
+              const latch = yield* Deferred.make<void>();
+              const list = sessionWaiters.get(attempt.sessionId) ?? [];
+              list.push(latch);
+              sessionWaiters.set(attempt.sessionId, list);
+              yield* Deferred.await(latch);
+              entry = sessions.get(attempt.sessionId);
+            }
+          }
         }
-        if (!entry) {
+        if (!entry || entry.closed) {
           return refusedDispatched(`Revit session '${attempt.sessionId}' is not connected.`);
         }
 
+        if (entry.waiting.length >= limits.maxQueuePerSession) {
+          return refusedDispatched(
+            `Revit session queue is full (${limits.maxQueuePerSession} waiting).`,
+          );
+        }
+
         const done = yield* Deferred.make<Dispatched>();
+        const wireFinished = yield* Deferred.make<void>();
         const active: ActiveAttempt = {
           requestId: attempt.requestId,
           intentSha: attempt.intentSha,
           sessionId: attempt.sessionId,
           state: "queued",
           done,
+          wireFinished,
+          settledOutcome: null,
         };
         activeAttempts.set(attempt.requestId, active);
-
-        const accepted = yield* Queue.offer(entry.queue, { attempt, wireBody, active });
-        if (!accepted) {
-          active.state = "settled";
-          activeAttempts.delete(attempt.requestId);
-          return refusedDispatched(
-            `Revit session queue is full (${limits.maxQueuePerSession} waiting).`,
-          );
-        }
+        entry.waiting.push({ attempt, wireBody, active });
+        Queue.offerUnsafe(entry.notify, undefined);
 
         return yield* Deferred.await(done);
       });
@@ -559,25 +625,65 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const cancel = Effect.fn("RevitFleet.cancel")(function* (requestId: string) {
         const active = activeAttempts.get(requestId);
-        if (!active) return;
+        if (!active) {
+          // Cancel arrived before dispatch (or for an un-dispatched id): record a settled
+          // cancelled outcome if none exists so a racing later dispatch cannot execute.
+          if (!settledAttempts.has(requestId)) {
+            rememberSettled(requestId, null, null, cancelledDispatched);
+          }
+          return;
+        }
 
         if (active.state === "queued") {
           active.state = "cancelled-before-dispatch";
           activeAttempts.delete(requestId);
-          yield* Deferred.succeed(active.done, refusedDispatched("Cancelled before dispatch."));
+          const entry = sessions.get(active.sessionId);
+          if (entry) {
+            const idx = entry.waiting.findIndex((job) => job.active === active);
+            if (idx !== -1) entry.waiting.splice(idx, 1);
+          }
+          rememberSettled(requestId, active.intentSha, active.sessionId, cancelledDispatched);
+          yield* Deferred.succeed(active.wireFinished, undefined);
+          yield* Deferred.succeed(active.done, cancelledDispatched);
           return;
         }
 
         if (active.state !== "dispatched") return;
 
-        // Stop Bug 1B fix: bypass the per-session serial slot and immediately POST /op/:id/cancel
-        // without waiting on POST /op/run's HTTP response.
-        yield* transport
-          .exchange(active.sessionId, {
-            method: "POST",
-            path: sdkOpCancelPath(requestId),
-          })
-          .pipe(Effect.ignore);
+        // Stop Bug 1B + P-029 fix: bypass the per-session serial slot and immediately
+        // POST /op/:id/cancel without waiting on POST /op/run. If Revit answers unknown-request
+        // because cancel raced ahead of POST /op/run arriving, await exchange completion (bounded)
+        // and retry once so cancellation is never silently lost.
+        const postCancel = () =>
+          Effect.result(
+            transport.exchange(active.sessionId, {
+              method: "POST",
+              path: sdkOpCancelPath(requestId),
+            }),
+          );
+        const first = yield* postCancel();
+        if (first._tag === "Failure") {
+          yield* Effect.logWarning(
+            `RevitFleet.cancel transport lost for requestId=${requestId} session=${active.sessionId} sent=${first.failure.sent}`,
+          );
+          return;
+        }
+        const firstFrame = decodeOpFrame(first.success.body);
+        if (
+          firstFrame?.verdict === "refused" &&
+          firstFrame.code === BridgeWireCodes.UnknownRequest &&
+          (active.state === "dispatched" || active.settledOutcome?.kind === "unknown")
+        ) {
+          yield* Deferred.await(active.wireFinished).pipe(Effect.timeoutOption("1 second"));
+          if (active.state === "dispatched" || active.settledOutcome?.kind === "unknown") {
+            const retry = yield* postCancel();
+            if (retry._tag === "Failure") {
+              yield* Effect.logWarning(
+                `RevitFleet.cancel retry transport lost for requestId=${requestId} session=${active.sessionId} sent=${retry.failure.sent}`,
+              );
+            }
+          }
+        }
       });
 
       return RevitFleet.of({

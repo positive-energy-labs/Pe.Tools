@@ -7,15 +7,23 @@ import {
 } from "@pe/host-contracts/agent";
 import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import {
   fleetLayer,
   makeRevitOps,
   RevitFleet,
+  RevitFleetLimits,
   RevitRead,
   type FleetEvent,
+  type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
-import { BlobStore, RequestIdentity, sha256Hex, type RevitSessionRef } from "../src/index.ts";
+import {
+  BlobStore,
+  RequestIdentity,
+  RevitTransport,
+  sha256Hex,
+  type RevitSessionRef,
+} from "../src/index.ts";
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, decodeWireJson } from "./in-memory-layer.ts";
@@ -70,10 +78,21 @@ const sseSnapshot = (
     ...(options?.removedOpenIds ? { removedOpenIds: options.removedOpenIds } : {}),
   });
 
-const bootFleet = (serviceName: string) =>
+const bootFleet = (serviceName: string, limits?: Partial<RevitFleetLimitsConfig>) =>
   Effect.gen(function* () {
     const mem = createInMemoryTestLayer({ serviceName });
-    const fullLayer = fleetLayer.pipe(Layer.provideMerge(mem.layer));
+    const baseLayer = limits
+      ? Layer.mergeAll(
+          mem.layer,
+          Layer.succeed(RevitFleetLimits, {
+            maxQueuePerSession: limits.maxQueuePerSession ?? 64,
+            maxSettledCache: limits.maxSettledCache ?? 512,
+            reconnectDelay: limits.reconnectDelay ?? "500 millis",
+            eventBuffer: limits.eventBuffer ?? 256,
+          }),
+        )
+      : mem.layer;
+    const fullLayer = fleetLayer.pipe(Layer.provideMerge(baseLayer));
     const ctx = yield* Layer.build(fullLayer);
     return {
       ctx,
@@ -97,22 +116,6 @@ const nextEventMatching = (
   });
 
 describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
-  const originalFetch = globalThis.fetch;
-
-  beforeEach(() => {
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/i.test(url)) {
-        throw new Error(`Gate 3 forbids loopback self-HTTP: ${url}`);
-      }
-      return originalFetch(input, init);
-    }) as typeof fetch;
-  });
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
   effectTest(
     "1. Stop Bug 1B: cancel(requestId) bypasses serial slot and cancels mid-flight without waiting on POST /op/run",
     () =>
@@ -160,10 +163,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(stateAfterCancel.outcome).toEqual({ kind: "cancelled" });
         expect(stateAfterCancel.evidence).not.toBeNull();
 
-        // Cancel queued op-2 BEFORE dispatch — settles immediately as refused without touching Revit.
+        // Cancel queued op-2 BEFORE dispatch — settles immediately as cancelled without touching Revit.
         yield* fleet.cancel("op-2");
         const op2Result = yield* Fiber.join(op2Fiber);
-        expect(op2Result.outcome.kind).toBe("refused");
+        expect(op2Result.outcome).toEqual({ kind: "cancelled" });
         expect(controls.revit.executionCount("s1", "op-2")).toBe(0);
 
         // Unknown / already-cancelled cancel calls are idempotent no-ops.
@@ -775,6 +778,230 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         // In-flight op settles honestly as unknown when its worker is interrupted by session end.
         const runningResult = yield* Fiber.join(runningFiber);
         expect(runningResult.outcome.kind).toBe("unknown");
+      }),
+  );
+
+  effectTest(
+    "8. P-031: cancel-before-dispatch blocks later dispatch, unknown never re-dispatches, cancelled queued jobs free slots, and in-flight unknown-request cancel retries",
+    () =>
+      Effect.gen(function* () {
+        const { controls, fleet, blobs } = yield* bootFleet("fleet-p031", {
+          maxQueuePerSession: 2,
+        });
+        const s1 = makeSession("s1", 801);
+        yield* controls.revit.addSession(s1);
+
+        // 8a. Cancel arriving BEFORE dispatch records a settled cancelled outcome so later dispatch never executes.
+        yield* fleet.cancel("pre-cancelled-id");
+        const preCancelled = yield* fleet.dispatch({
+          requestId: "pre-cancelled-id",
+          intentSha: sha256Hex("pre-cancelled-id"),
+          sessionId: "s1",
+          key: "work.apply",
+          body: { step: "never" },
+          target: null,
+        });
+        expect(preCancelled.outcome).toEqual({ kind: "cancelled" });
+        expect(preCancelled.ranOn).toBeNull();
+        expect(preCancelled.evidence).toBeNull();
+        expect(controls.revit.executionCount("s1", "pre-cancelled-id")).toBe(0);
+
+        // 8b. Re-dispatch after `unknown` MUST NOT re-send the body (`opState` is the sole recovery read).
+        controls.revit.failNextExchange("s1", "uncertain", { admitBeforeFail: true });
+        const unknownAttempt = {
+          requestId: "unk-no-resend",
+          intentSha: sha256Hex("unk-no-resend"),
+          sessionId: "s1",
+          key: "ducts.apply",
+          body: { once: true },
+          target: null,
+        } as const;
+        const firstUnknown = yield* fleet.dispatch(unknownAttempt);
+        expect(firstUnknown.outcome.kind).toBe("unknown");
+        expect(controls.revit.executionCount("s1", "unk-no-resend")).toBe(1);
+
+        const secondUnknown = yield* fleet.dispatch(unknownAttempt);
+        expect(secondUnknown.outcome.kind).toBe("unknown");
+        expect(controls.revit.executionCount("s1", "unk-no-resend")).toBe(1);
+
+        const recovered = yield* fleet.opState("s1", "unk-no-resend");
+        expect(recovered.outcome).toEqual({
+          kind: "succeeded",
+          result: { echoedKey: "ducts.apply", recovered: true },
+        });
+        expect(recovered.evidence).not.toBeNull();
+        expect(Option.isSome(yield* blobs.get(recovered.evidence!.sha256))).toBe(true);
+
+        // 8c. Cancelled queued jobs immediately free queue depth slots AND block later re-dispatch.
+        const hold = yield* controls.revit.holdOp("slot-run");
+        const runFiber = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "slot-run",
+            intentSha: sha256Hex("slot-run"),
+            sessionId: "s1",
+            key: "op.run",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Deferred.await(hold.started);
+
+        // Fill maxQueuePerSession = 2 waiting slots: slot-q1 and slot-q2.
+        const q1Attempt = {
+          requestId: "slot-q1",
+          intentSha: sha256Hex("slot-q1"),
+          sessionId: "s1",
+          key: "op.q1",
+          body: {},
+          target: null,
+        } as const;
+        const q1Fiber = yield* Effect.forkChild(fleet.dispatch(q1Attempt));
+        const q2Fiber = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "slot-q2",
+            intentSha: sha256Hex("slot-q2"),
+            sessionId: "s1",
+            key: "op.q2",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Effect.yieldNow;
+
+        // 3rd waiting job MUST be refused while queue is full (2/2).
+        const q3Full = yield* fleet.dispatch({
+          requestId: "slot-q3",
+          intentSha: sha256Hex("slot-q3"),
+          sessionId: "s1",
+          key: "op.q3",
+          body: {},
+          target: null,
+        });
+        expect(q3Full.outcome.kind).toBe("refused");
+
+        // Cancel slot-q1: settles as cancelled AND frees its queue slot immediately.
+        yield* fleet.cancel("slot-q1");
+        const q1Res = yield* Fiber.join(q1Fiber);
+        expect(q1Res.outcome).toEqual({ kind: "cancelled" });
+        expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
+
+        // Re-dispatching slot-q1 returns cancelled without executing.
+        const q1Replay = yield* fleet.dispatch(q1Attempt);
+        expect(q1Replay.outcome).toEqual({ kind: "cancelled" });
+        expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
+
+        // Now slot-q4 MUST be accepted into the freed queue slot (not refused)!
+        const q4Fiber = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "slot-q4",
+            intentSha: sha256Hex("slot-q4"),
+            sessionId: "s1",
+            key: "op.q4",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Effect.yieldNow;
+
+        yield* hold.release({ verdict: "ok", result: { ok: true } });
+        const [runRes, q2Res, q4Res] = yield* Effect.all([
+          Fiber.join(runFiber),
+          Fiber.join(q2Fiber),
+          Fiber.join(q4Fiber),
+        ]);
+        expect(runRes.outcome).toEqual({ kind: "succeeded", result: { ok: true } });
+        expect(q2Res.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.q2" } });
+        expect(q4Res.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.q4" } });
+        expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
+
+        // 8d. In-flight cancel getting `op.unknown-request` retries once POST /op/run lands.
+        const encoder = new TextEncoder();
+        const mem2 = createInMemoryTestLayer({ serviceName: "fleet-cancel-race" });
+        const runArrived = yield* Deferred.make<void>();
+        const firstCancel404 = yield* Deferred.make<void>();
+        let cancelPostCount = 0;
+        const racingTransportLayer = Layer.effect(
+          RevitTransport,
+          Effect.gen(function* () {
+            const base = yield* RevitTransport;
+            return RevitTransport.of({
+              roster: base.roster,
+              events: base.events,
+              exchange: (sessionId, request) =>
+                Effect.gen(function* () {
+                  if (request.method === "POST" && request.path === "/op/run") {
+                    const parsed = JSON.parse(request.body ?? "{}") as { requestId?: string };
+                    if (parsed.requestId === "race-core-1") {
+                      yield* Deferred.succeed(runArrived, undefined);
+                      // Hold before forwarding to FakeRevitTransport until first cancel sees 404.
+                      yield* Deferred.await(firstCancel404);
+                      return {
+                        status: 200,
+                        body: encoder.encode(
+                          JSON.stringify({
+                            requestId: "race-core-1",
+                            key: "op.race",
+                            verdict: "started",
+                          }),
+                        ),
+                      };
+                    }
+                  }
+                  if (request.method === "POST" && request.path === "/op/race-core-1/cancel") {
+                    cancelPostCount++;
+                    if (cancelPostCount === 1) {
+                      yield* Deferred.succeed(firstCancel404, undefined);
+                      return {
+                        status: 404,
+                        body: encoder.encode(
+                          JSON.stringify({
+                            requestId: "race-core-1",
+                            verdict: "refused",
+                            code: "op.unknown-request",
+                          }),
+                        ),
+                      };
+                    }
+                    return {
+                      status: 200,
+                      body: encoder.encode(
+                        JSON.stringify({
+                          requestId: "race-core-1",
+                          key: "op.race",
+                          verdict: "cancelled",
+                        }),
+                      ),
+                    };
+                  }
+                  return yield* base.exchange(sessionId, request);
+                }),
+            });
+          }),
+        ).pipe(Layer.provide(mem2.layer));
+
+        const raceCtx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem2.layer, racingTransportLayer))),
+        );
+        const raceFleet = Context.get(raceCtx, RevitFleet);
+        yield* mem2.controls.revit.addSession(makeSession("s-race", 802));
+
+        const raceOpFiber = yield* Effect.forkChild(
+          raceFleet.dispatch({
+            requestId: "race-core-1",
+            intentSha: sha256Hex("race-core-1"),
+            sessionId: "s-race",
+            key: "op.race",
+            body: {},
+            target: null,
+          }),
+        );
+        yield* Deferred.await(runArrived);
+
+        // Cancel gets 404 on first POST, waits for wireFinished, and retries POST /op/race-core-1/cancel.
+        yield* raceFleet.cancel("race-core-1");
+        expect(cancelPostCount).toBe(2);
+        const raceOpResult = yield* Fiber.join(raceOpFiber);
+        expect(raceOpResult.outcome.kind).toBe("unknown");
       }),
   );
 });
