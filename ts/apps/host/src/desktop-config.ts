@@ -2,7 +2,6 @@ import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { toldHome } from "@pe/host-contracts/node/product-paths";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import type { HostConfig } from "@pe/host-core";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
@@ -134,18 +133,11 @@ export function desktopPeDbPath(
   return join(cfg.stateTree().directory("host", cfg.serviceName).path, "pe.db");
 }
 
-/** Canonical cache directory (`cache.db`) for a desktop host instance. */
-export function desktopCacheDir(
-  cfg: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
-): StateDirectory {
-  return cfg.stateTree().directory("host", cfg.serviceName, "cache");
-}
-
 /** Canonical `cache.db` path for a desktop host instance. */
 export function desktopCacheDbPath(
   cfg: Pick<DesktopHostConfigValue, "serviceName" | "stateTree">,
 ): string {
-  return join(desktopCacheDir(cfg).path, "cache.db");
+  return join(cfg.stateTree().directory("host", cfg.serviceName, "cache").path, "cache.db");
 }
 
 /** Canonical CAS root (`<root>/blobs/sha256/<aa>/<sha>`) for a desktop host instance. */
