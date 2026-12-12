@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, posix, relative, resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { Effect } from "effect";
-import { type PodDependencies } from "./family-actions.ts";
 import { podFolder } from "./settings.ts";
 
 const safePath = (root: string, path: string) => {
@@ -12,14 +11,14 @@ const safePath = (root: string, path: string) => {
   if (!local || local.startsWith("..") || isAbsolute(local)) throw Error("Invalid pod asset path");
   return full;
 };
-const folderFor = (pod: string, podsRoot?: PodDependencies["podsRoot"], pointer?: string | null) =>
+const folderFor = (pod: string, podsRoot?: string, pointer?: string | null) =>
   // effect-edge: island, phase 5
   Effect.runPromise(podFolder(pod, { podsRoot, pointer }).pipe(Effect.provide(NodeServices.layer)));
 
 /** Assets and sidecars are served from the selected pod, without a parse cache or API key. */
 export async function familySpecAsset(
   url: URL,
-  podsRoot?: PodDependencies["podsRoot"],
+  podsRoot?: string,
   pointer?: string | null,
 ): Promise<Response> {
   try {

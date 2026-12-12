@@ -1,12 +1,5 @@
 import { Clock, Context, Effect, Layer, Semaphore } from "effect";
-import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { z } from "zod";
-import { read as readStoredFile, updateState, stateKind } from "@pe/host-contracts/node/kinds";
-import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
-import { join } from "node:path";
-import { freemem } from "node:os";
-import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import {
   canonicalRouteInput,
   type AppliedFilter,
@@ -27,27 +20,96 @@ import {
   type DocOpResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import { HeavyReadCache, RevitFleet } from "@pe/host-core";
-import { fleetRosterRow, type CommandFleet } from "@pe/host-internal/product";
-import { adaptiveWork, type WorkExecutor } from "./adaptive-work.ts";
-import {
-  desktopCacheDir,
-  DesktopHostConfig,
-  type DesktopHostConfigValue,
-} from "./desktop-config.ts";
-import { assertFresh, HostDocumentMarks, type DocumentMarks } from "./document-marks.ts";
-import { fleetResolveSession, readFleet } from "./fleet-helpers.ts";
-import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
-import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
-import { resolveStartProject } from "./session-route.ts";
+import type {
+  CommandFleet,
+  CommandFleetDocument,
+  CommandFleetRoster,
+} from "@pe/host-internal/product";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Family = Matrix["families"][number];
 type Source = NonNullable<Matrix["source"]>;
 type Item = Source["families"][number];
 type Sample = { ms: number; types: number };
-type Costs = { startupMs: number; families: Record<string, Sample> };
+const costsSchema = z.object({
+  startupMs: z.number().min(1_000),
+  families: z.record(z.string(), z.object({ ms: z.number(), types: z.number() })),
+});
+
+function readCosts(raw: string | undefined): z.output<typeof costsSchema> {
+  if (raw !== undefined) {
+    try {
+      const decoded = costsSchema.safeParse(JSON.parse(raw));
+      if (decoded.success) return decoded.data;
+    } catch {
+      // Invalid cached timings can be recalculated from the next read.
+    }
+  }
+  return { startupMs: 180_000, families: {} };
+}
+
+type ProgressStore = {
+  saveFamiliesProgress(value: ObservationInput): Promise<FamiliesObservation>;
+  saveFamilies(value: ObservationInput): Promise<FamiliesObservation>;
+  clearFamiliesProgress(document: DocumentKey, filter: AppliedFilter): Promise<void>;
+};
+type ObservationInput = Omit<FamiliesObservation, "id" | "completedAt" | "result"> & {
+  readonly result: unknown;
+};
+
+type Executor = {
+  run(item: Item): Promise<Matrix>;
+  dispose(): Promise<void>;
+};
+
+interface ScratchFolder {
+  copy(source: string, workerId: string): Promise<string>;
+  remove(): Promise<void>;
+}
+
+export interface FamiliesReaderPorts {
+  readonly store: (cache: HeavyReadCache["Service"], now: () => string) => ProgressStore;
+  readonly assertFresh: (document: DocumentKey, capturedAt: string) => void;
+  readonly documentRow: (
+    roster: CommandFleetRoster,
+    key: DocumentKey,
+    fence?: OpenFence,
+    session?: string,
+  ) => CommandFleetDocument | undefined;
+  readonly readNative: (
+    fleet: CommandFleet,
+    target: Target,
+    key: typeof OP,
+    input: RevitMatrixLoadedFamilies.Req.Request,
+    requestId: string,
+  ) => Effect.Effect<Matrix, unknown>;
+  readonly workerDocument: (
+    fleet: CommandFleet,
+    sdkSession: string,
+    openId: string,
+  ) => Effect.Effect<Target | undefined>;
+  readonly sdk: <T>(args: string[]) => Effect.Effect<T, Error>;
+  readonly workerLaunch: { project?: string; snapshot: boolean };
+  readonly scratch: () => Promise<ScratchFolder>;
+  readonly canStartWorker: () => boolean;
+  readonly schedule: (options: {
+    items: readonly Item[];
+    primary: Executor;
+    acquire: (useful: () => boolean) => Promise<Executor | null>;
+    cost: (item: Item) => number;
+    startupMs: () => number;
+    canExpand: () => boolean;
+    cancelled: () => boolean;
+    completed: (item: Item, value: Matrix) => Promise<void>;
+    warning: (error: unknown) => void;
+  }) => Promise<void>;
+  readonly costs: {
+    read: Effect.Effect<string | undefined, unknown>;
+    update(change: (raw: string | undefined) => string): Effect.Effect<void, unknown>;
+  };
+}
 /** Where one native read runs: the session whose roster row holds the key. */
-type Target = { session: string; key: DocumentKey; fence?: OpenFence; named?: string };
+type Target = { session: string; key: DocumentKey; fence?: OpenFence };
 type Run = {
   document: DocumentKey;
   work: WorkKey;
@@ -58,10 +120,9 @@ const OP = "revit.matrix.loaded-families";
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 type Reader = {
-  config: DesktopHostConfigValue;
+  ports: FamiliesReaderPorts;
   fleet: RevitFleet["Service"];
   cache: HeavyReadCache["Service"];
-  marks: DocumentMarks;
   /** Reads in flight; they are cancelled and forgotten when the layer's scope closes. */
   runs: Map<string, Run>;
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
@@ -99,8 +160,8 @@ async function readFamiliesProgressively(
   const { readId, work, document, selection, filter, documentTitle } = options;
   const fleet = options.fleet ?? reader.fleet;
   const cache = options.cache ?? reader.cache;
-  const store = makeFamiliesHeavyStore(cache, () => new Date(reader.now()).toISOString());
-  const { config, runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
+  const { ports, runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
+  const store = ports.store(cache, () => new Date(now()).toISOString());
   if (
     runs.has(readId) ||
     [...runs.values()].some((r) => workKey(r.work) === workKey(work) || r.document === document)
@@ -119,7 +180,6 @@ async function readFamiliesProgressively(
   };
   runs.set(readId, run);
   let home!: Target;
-  const marks = reader.marks;
   const capturedAt = new Date(now()).toISOString();
   const records = new Map<string, Family>();
   const base = { work, document, documentTitle, filter, capturedAt };
@@ -155,60 +215,45 @@ async function readFamiliesProgressively(
     target: Target,
     input: RevitMatrixLoadedFamilies.Req.Request,
   ): Promise<Matrix> => {
-    assertFresh(marks, document, capturedAt);
+    ports.assertFresh(document, capturedAt);
     if (run.cancelled) throw Error("Families read cancelled.");
-    const requestId = randomUUID();
+    const requestId = crypto.randomUUID();
     active.set(requestId, target);
     try {
-      const value = await runEffect(
-        readFleet<Matrix>(
-          fleet,
-          { session: target.session, key: target.key, fence: target.fence },
-          OP,
-          input,
-          requestId,
-        ),
-      );
-      assertFresh(marks, document, capturedAt);
+      const value = await runEffect(ports.readNative(fleet, target, OP, input, requestId));
+      ports.assertFresh(document, capturedAt);
       return value;
     } finally {
       active.delete(requestId);
     }
   };
-  const costsFile = stateKind({
-    schema: z.object({
-      startupMs: z.number().min(1_000),
-      families: z.record(z.string(), z.object({ ms: z.number(), types: z.number() })),
-    }),
-    place: () => "Family read timings",
-    segments: () => ["families", "read-costs.json"],
-  }).in(desktopCacheDir(config));
-  let costs: Costs = { startupMs: 180_000, families: {} };
-  const stored = readStoredFile(costsFile);
-  if (stored.kind === "ok") costs = stored.value;
   const samples: Sample[] = [];
-  let folder: Promise<string> | undefined;
+  const newSamples: Record<string, Sample> = {};
+  let workerStartupMs: number | undefined;
+  let folder: Promise<ScratchFolder> | undefined;
   const costKey = (item: Item) => `${item.familyUniqueId}:${item.typeCount}`;
-  const estimate = (item: Item) => {
-    const known = costs.families[costKey(item)];
-    if (known && Number.isFinite(known.ms) && known.ms >= 0) return known.ms;
-    if (!samples.length) return 0;
-    return (
-      samples.reduce(
-        (sum, s) => sum + s.ms * (0.5 + (0.5 * item.typeCount) / Math.max(1, s.types)),
-        0,
-      ) / samples.length
-    );
-  };
   try {
+    const stored = await runEffect(ports.costs.read).catch(() => undefined);
+    const costs = readCosts(stored);
+    const estimate = (item: Item) => {
+      const known = costs.families[costKey(item)];
+      if (known && Number.isFinite(known.ms) && known.ms >= 0) return known.ms;
+      if (!samples.length) return 0;
+      return (
+        samples.reduce(
+          (sum, s) => sum + s.ms * (0.5 + (0.5 * item.typeCount) / Math.max(1, s.types)),
+          0,
+        ) / samples.length
+      );
+    };
     await publish("reading", "Preparing families");
     const named = selection?.session;
     const roster = await runEffect(fleet.roster);
-    const row = fleetRosterRow(roster, document, selection?.fence, named);
+    const row = ports.documentRow(roster, document, selection?.fence, named);
     if (!row) throw Error("This document is not open in exactly one Revit session.");
     if (selection && !sameOpenFence(row.act.fence, selection.fence))
       throw Error("The admitted Families document opening changed.");
-    home = { session: row.sessionId, key: document, fence: selection?.fence, named };
+    home = { session: row.sessionId, key: document, fence: selection?.fence };
     const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;
@@ -225,11 +270,11 @@ async function readFamiliesProgressively(
     const pending = source.families
       .filter((f) => !records.has(f.familyUniqueId))
       .sort((a, b) => b.typeCount - a.typeCount);
-    const executor = (target: Target): WorkExecutor<Item, Matrix> => ({
+    const executor = (target: Target): Executor => ({
       run: (item) => invoke(target, { filter, phase: "Extract", familyId: item.familyId }),
       dispose: async () => {},
     });
-    await adaptiveWork({
+    await ports.schedule({
       items: pending,
       primary: executor(home),
       cancelled: () => run.cancelled,
@@ -237,7 +282,7 @@ async function readFamiliesProgressively(
       startupMs: () => costs.startupMs,
       canExpand: () =>
         !!source.copyPath &&
-        freemem() > 5 * 1024 ** 3 &&
+        ports.canStartWorker() &&
         (samples.length >= Math.min(3, pending.length) ||
           pending.every((f) => costs.families[costKey(f)])),
       warning: (error) => {
@@ -253,18 +298,24 @@ async function readFamiliesProgressively(
           const sample = { ms: data.elapsedMs, types: item.typeCount };
           samples.push(sample);
           costs.families[costKey(item)] = sample;
+          newSamples[costKey(item)] = sample;
         }
         await publish("reading", "Reading families");
       },
       acquire: async (useful) => {
-        const id = `families-${randomUUID().slice(0, 18)}`;
+        const id = `families-${crypto.randomUUID().slice(0, 18)}`;
         const startedAt = now();
         let acquired = false;
         const stop = async () => {
           if (acquired) {
             await lifecycle(() =>
               sdk(
-                sessionStopArgv({ id, unsaved: "discard", force: true, requestId: randomUUID() }),
+                sessionStopArgv({
+                  id,
+                  unsaved: "discard",
+                  force: true,
+                  requestId: crypto.randomUUID(),
+                }),
               ),
             );
             acquired = false;
@@ -275,27 +326,25 @@ async function readFamiliesProgressively(
             id,
             year: Number(source.revitVersion),
             background: true,
-            snapshot: config.lane === "dev",
-            project: resolveStartProject(config.lane, config.sourceRoot),
+            ...ports.workerLaunch,
           };
           const launched = await lifecycle(async () => {
             if (!useful()) return null;
             await sdk(sessionStartArgv({ ...start, plan: true }));
             acquired = true;
-            return sdk<SessionStartResult>(sessionStartArgv({ ...start, requestId: randomUUID() }));
+            return sdk<SessionStartResult>(
+              sessionStartArgv({ ...start, requestId: crypto.randomUUID() }),
+            );
           });
           if (!launched) return null;
           if (launched.phase !== "ready") throw Error("Worker Revit did not become ready.");
-          costs.startupMs = Math.max(costs.startupMs, now() - startedAt);
+          workerStartupMs = costs.startupMs = Math.max(costs.startupMs, now() - startedAt);
           if (!useful()) {
             await stop();
             return null;
           }
-          folder ??= mkdir(productScratchPath(config.rootPath), { recursive: true }).then(() =>
-            mkdtemp(join(productScratchPath(config.rootPath), "families-")),
-          );
-          const file = join(await folder, `${id}.rvt`);
-          await copyFile(source.copyPath!, file);
+          folder ??= ports.scratch();
+          const file = await (await folder).copy(source.copyPath!, id);
           const opened = await sdk<DocOpResult>(
             docOpenArgv({
               id,
@@ -303,8 +352,8 @@ async function readFamiliesProgressively(
               detach: true,
               window: "headless",
               links: "allow",
-              requestId: randomUUID(),
-              deadline: new Date(Date.now() + 240_000).toISOString(),
+              requestId: crypto.randomUUID(),
+              deadline: new Date(now() + 240_000).toISOString(),
             }),
           );
           const openId = opened.document?.openId;
@@ -316,20 +365,8 @@ async function readFamiliesProgressively(
           let target: Target | undefined;
           const deadline = now() + 15_000;
           do {
-            const attached = await runEffect(
-              fleetResolveSession(fleet, { sdkSession: id }).pipe(
-                Effect.orElseSucceed(() => undefined),
-              ),
-            );
-            const matchedDoc = attached?.documents.find((doc) => doc.act.fence.openId === openId);
-            if (attached && matchedDoc) {
-              target = {
-                session: attached.sessionId,
-                key: matchedDoc.act.key,
-                fence: matchedDoc.act.fence,
-              };
-              break;
-            }
+            target = await runEffect(ports.workerDocument(fleet, id, openId));
+            if (target) break;
             await sleep(250);
           } while (now() < deadline && useful());
           if (!target) throw Error("Worker's product bridge did not attach.");
@@ -341,7 +378,10 @@ async function readFamiliesProgressively(
             ) !== canonicalRouteInput(source.families.map((f) => [f.familyId, f.familyUniqueId]))
           )
             throw Error("Worker copy does not match the requested revision and families.");
-          costs.startupMs = Math.max(1_000, costs.startupMs * 0.5 + (now() - startedAt) * 0.5);
+          workerStartupMs = costs.startupMs = Math.max(
+            1_000,
+            costs.startupMs * 0.5 + (now() - startedAt) * 0.5,
+          );
           workers++;
           await publish("reading", "Reading families");
           return {
@@ -398,43 +438,41 @@ async function readFamiliesProgressively(
   } finally {
     runs.delete(readId);
     await folder
-      ?.then((dir) => rm(dir, { recursive: true, force: true }))
+      ?.then((dir) => dir.remove())
       .catch((error) => {
         console.error("families-reader: asynchronous operation failed", error);
       });
-    try {
-      updateState(costsFile, () => costs);
-    } catch {
-      // Costs only order the next read; a failed write loses nothing.
+    if (workerStartupMs !== undefined || Object.keys(newSamples).length) {
+      // Costs only order the next read. Merge the samples collected here in one transaction
+      // so reads of different documents cannot erase each other's samples.
+      await runEffect(
+        ports.costs.update((raw) => {
+          const prior = readCosts(raw);
+          return JSON.stringify({
+            startupMs: workerStartupMs ?? prior.startupMs,
+            families: { ...prior.families, ...newSamples },
+          });
+        }),
+      ).catch(() => undefined);
     }
   }
 }
 
-const makeFamiliesReader = Effect.gen(function* () {
-  const config = yield* DesktopHostConfig;
+const makeFamiliesReader = Effect.fn("FamiliesReader.make")(function* (ports: FamiliesReaderPorts) {
   const fleet = yield* RevitFleet;
   const cache = yield* HeavyReadCache;
-  const marks = yield* HostDocumentMarks;
   const clock = yield* Clock.clockWith(Effect.succeed);
   const lock = yield* Semaphore.make(1);
   // effect-edge: island, phase 5
   const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
-  const launch = peRevitLaunchForConfig(config);
   const reader: Reader = {
-    config,
+    ports,
     fleet,
     cache,
-    marks,
     runs: new Map(),
     run,
     lifecycle: (operation) => run(lock.withPermits(1)(Effect.promise(operation))),
-    sdk: async <T>(args: string[]) => {
-      const raw = await run(runPeRevitCliWithConfig(config, args));
-      const envelope = parsePeRevitEnvelope<T>(raw, args, launch);
-      if (envelope.exitCode !== 0)
-        throw Error(envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; "));
-      return envelope.result!;
-    },
+    sdk: <T>(args: string[]) => run(ports.sdk<T>(args)),
     now: () => clock.currentTimeMillisUnsafe(),
     sleep: (ms) => run(Effect.sleep(ms)),
   };
@@ -462,13 +500,17 @@ const makeFamiliesReader = Effect.gen(function* () {
       return read;
     },
     cancel: (id: string, document: DocumentKey) => cancelFamiliesRead(reader, id, document),
-    lifecycle: reader.lifecycle,
   };
 });
 
 export class FamiliesReader extends Context.Service<
   FamiliesReader,
-  Effect.Success<typeof makeFamiliesReader>
+  {
+    read(options: ReadFamiliesOptions): Promise<FamiliesObservation>;
+    cancel(id: string, document: DocumentKey): Promise<void>;
+  }
 >()("pe/FamiliesReader") {
-  static readonly layer = Layer.effect(FamiliesReader, makeFamiliesReader);
+  static layer<R>(ports: Effect.Effect<FamiliesReaderPorts, never, R>) {
+    return Layer.effect(FamiliesReader, Effect.flatMap(ports, makeFamiliesReader));
+  }
 }

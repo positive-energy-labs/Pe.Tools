@@ -12,10 +12,11 @@ import {
 import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
 import { commands } from "@pe/product-catalog/actions";
 import { command, refused, type CommandFleet } from "@pe/host-internal/product";
-import { runPods, sourceRunDirectory, type FamilyActionDependencies } from "./family-actions.ts";
 import {
   createPodNativeRuntime,
-  familySpecEffect,
+  runPods,
+  sealPodSpec,
+  sourceRunDirectory,
   type PodDependencies,
 } from "./pod-command-helpers.ts";
 import { readMember, type PodContext } from "./settings.ts";
@@ -98,12 +99,11 @@ const composeScheduleMember = async (
   const read = await runPods(deps, readMember(member, pods)).catch((error) => {
     throw refused(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`);
   });
-  const value = await runPods(
-    deps,
-    familySpecEffect({ ...member, sha256: read.sha256 }, pods),
-  ).catch((error) => {
-    throw refused(`Could not compose ${member.pod}:${member.path}: ${errorText(error)}`);
-  });
+  const value = await runPods(deps, sealPodSpec({ ...member, sha256: read.sha256 }, pods)).catch(
+    (error) => {
+      throw refused(`Could not compose ${member.pod}:${member.path}: ${errorText(error)}`);
+    },
+  );
   const consumes: Dependency[] = [];
   for (const item of [value.source.root, ...value.source.dependencies]) {
     if ((!("origin" in item) || item.origin === "SavedMember") && item.id) {
@@ -147,7 +147,7 @@ const parseBatchSchedulePaths = (
   });
 };
 
-export function podsExecutors(bridge: CommandFleet, deps: FamilyActionDependencies = {}) {
+export function podsExecutors(bridge: CommandFleet, deps: PodDependencies = {}) {
   const { podsFor, lifetimeOf, nativeBinding, invokeNative, captureBind, fileCapturedMember } =
     createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
 

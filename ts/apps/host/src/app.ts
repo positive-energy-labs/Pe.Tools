@@ -1,3 +1,4 @@
+import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import {
   NodeHttpClient,
   NodeHttpServer,
@@ -12,9 +13,12 @@ import {
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
 import { findCredential } from "@pe/host-contracts/credential-read";
+import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
+import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { authorizeShutdownFor } from "@pe/host-contracts/node/service-credentials";
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import {
+  AuthorityDb,
   CheckpointHistory,
   FactClock,
   identify,
@@ -24,22 +28,28 @@ import {
   RevitFleet,
   RevitRead,
   RunRegistry,
+  type CoreDb,
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
-import { peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
+import { fleetRosterRow } from "@pe/host-internal/product";
+import { peDbRouteDocumentStore, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
 import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
+import { and, eq } from "drizzle-orm";
 import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer, maxHeaderSize, type IncomingMessage, type Server } from "node:http";
+import { freemem } from "node:os";
 import { join } from "node:path";
+import { adaptiveWork } from "./adaptive-work.ts";
 import { prepareAgentDirectory } from "./agent-directory.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute, PictureCaptureStore } from "./captures-route.ts";
@@ -53,11 +63,12 @@ import {
   desktopPeDbPath,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { HostDocumentMarks } from "./document-marks.ts";
+import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
-import { FamiliesReader } from "./families-reader.ts";
 import { feedRoute } from "./feed.ts";
+import { fleetResolveSession, readFleet } from "./fleet-helpers.ts";
 import { refusalHeaders } from "./gateway-catalog.ts";
+import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
@@ -67,6 +78,7 @@ import {
 } from "./host-lifecycle.ts";
 import { peRoutesLayer } from "./host-program.ts";
 import { getHostStatus, listBridgeSessions } from "./local-ops.ts";
+import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import {
   isDirectLoopback,
   type T3McpSession,
@@ -99,7 +111,7 @@ import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { logHttpResponse } from "./request-log.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { closeServerSockets, socketsClosedAfter } from "./server-teardown.ts";
-import { instancesReadingsRoute } from "./session-route.ts";
+import { instancesReadingsRoute, resolveStartProject } from "./session-route.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
@@ -1030,9 +1042,88 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
     }),
   ).pipe(Layer.provideMerge(baseServices));
   const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(projectedServices));
-  const services = FamiliesReader.layer.pipe(Layer.provideMerge(marksServices));
+  const services = familiesReaderLayer.pipe(Layer.provideMerge(marksServices));
   return { routes, services };
 }
+
+const familiesReaderLayer = FamiliesReader.layer(
+  Effect.gen(function* () {
+    const config = yield* DesktopHostConfig;
+    const marks = yield* HostDocumentMarks;
+    const authority = yield* AuthorityDb;
+    const launch = peRevitLaunchForConfig(config);
+    const scratch = productScratchPath(config.rootPath);
+    const { kv } = peDbSchema;
+    const timingKey = { ns: "families", key: "read-costs" };
+    const readCosts = (db: CoreDb) =>
+      db
+        .select({ value: kv.value })
+        .from(kv)
+        .where(and(eq(kv.ns, timingKey.ns), eq(kv.key, timingKey.key)))
+        .get()?.value;
+
+    return {
+      store: makeFamiliesHeavyStore,
+      assertFresh: (document, capturedAt) => assertFresh(marks, document, capturedAt),
+      documentRow: fleetRosterRow,
+      readNative: readFleet,
+      workerDocument: (fleet, sdkSession, openId) =>
+        fleetResolveSession(fleet, { sdkSession }).pipe(
+          Effect.map((attached) => {
+            const match = attached.documents.find((doc) => doc.act.fence.openId === openId);
+            return match
+              ? { session: attached.sessionId, key: match.act.key, fence: match.act.fence }
+              : undefined;
+          }),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      sdk: <T>(args: string[]) =>
+        runPeRevitCliWithConfig(config, args).pipe(
+          Effect.flatMap((raw) =>
+            Effect.try({
+              try: () => {
+                const envelope = parsePeRevitEnvelope<T>(raw, args, launch);
+                if (envelope.exitCode !== 0)
+                  throw Error(envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; "));
+                return envelope.result!;
+              },
+              catch: (error) => (error instanceof Error ? error : Error(String(error))),
+            }),
+          ),
+        ),
+      workerLaunch: {
+        snapshot: config.lane === "dev",
+        project: resolveStartProject(config.lane, config.sourceRoot),
+      },
+      scratch: async () => {
+        await mkdir(scratch, { recursive: true });
+        const folder = await mkdtemp(join(scratch, "families-"));
+        return {
+          copy: async (source, workerId) => {
+            const file = join(folder, `${workerId}.rvt`);
+            await copyFile(source, file);
+            return file;
+          },
+          remove: () => rm(folder, { recursive: true, force: true }),
+        };
+      },
+      canStartWorker: () => freemem() > 5 * 1024 ** 3,
+      schedule: adaptiveWork,
+      costs: {
+        read: authority.read(readCosts),
+        update: (change) =>
+          authority.tx("families.read-costs", (tx) => {
+            const value = change(readCosts(tx));
+            tx.insert(kv)
+              .values({ ...timingKey, value })
+              .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
+              .returning({ key: kv.key })
+              .get();
+          }),
+      },
+    } satisfies FamiliesReaderPorts;
+  }),
+);
 
 /**
  * Assemble the full host app + server as one launchable Layer. `port` is a parameter so the

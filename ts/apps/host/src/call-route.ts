@@ -1,3 +1,5 @@
+import type { FamiliesReader } from "@pe/families-host";
+import { readFamily } from "@pe/families-host/node";
 import {
   ADMISSION_RESEND_HEADER,
   actionAdmissionSchema,
@@ -69,8 +71,8 @@ import {
 } from "./command-registry.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
-import { readFamily } from "./family-actions.ts";
-import type { FamiliesReader } from "./families-reader.ts";
+import { projectReader } from "./fleet-helpers.ts";
+import { runPods } from "./pod-command-helpers.ts";
 import {
   admitAnonymousCall,
   consentedRead,
@@ -899,9 +901,12 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
             try: () =>
               readFamily(
                 { key: body.key as string, input: body.input, scope: body.scope, target },
-                cache,
-                fleet,
-                { workspace: composition?.workspace, marks, config },
+                {
+                  workspace: composition?.workspace,
+                  captures: familiesStore,
+                  run: (effect, options) => runPods({}, effect, options),
+                  projectReader: (target) => projectReader(fleet, target, marks),
+                },
               ),
             catch: (error) => refuse("family.read", 409, said(error)),
           });

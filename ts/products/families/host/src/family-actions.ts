@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { NodeFileSystem } from "@effect/platform-node";
 import { Cause, Effect, type FileSystem } from "effect";
 import {
   authorSchema,
@@ -59,16 +58,9 @@ import type {
   RevitCatalogLoadedFamilies,
   RevitMatrixLoadedFamilies,
 } from "@pe/host-contracts/generated";
-import type {
-  HeavyReadCache,
-  HomeRead,
-  HomesService,
-  PagePreviewCapturer,
-  WorkRead,
-  WorkWrite,
-} from "@pe/host-core";
-import { assertFresh, type DocumentMarks } from "./document-marks.ts";
-import type { ActionExecution } from "@pe/host-internal/action-execution";
+import type { HeavyReadCache } from "@pe/host-core";
+import type { ActionExecution, Step } from "@pe/host-internal/action-execution";
+import type { RunPods } from "@pe/host-internal/pod-runner";
 import {
   command,
   io,
@@ -76,71 +68,110 @@ import {
   type CommandContext,
   type CommandExecutor,
   type CommandFleet,
-  type CommandWorkReads,
 } from "@pe/host-internal/product";
-import type { DesktopHostConfigValue } from "./desktop-config.ts";
-import { fleetCurrentDocument, fleetLifetime, fleetOpenAct, readFleet } from "./fleet-helpers.ts";
-import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import { z } from "zod";
 import {
   consumedSchema,
   type Consumed as Dependency,
+  type NativeProcess,
+  type OpenFence,
   type WorkHandle,
 } from "@pe/host-contracts/agent";
-import type { NativeProcess } from "./native-receipts.ts";
-import { readMember, type PodContext } from "./settings.ts";
-import {
-  createPodNativeRuntime,
-  digest,
-  familyMember,
-  familyPatchSchema,
-  familySpecEffect,
-  sourceRunDirectoryEffect,
-  writeCaptureRun,
-  writeMemberOnce,
-  type PodDependencies,
-} from "./pod-command-helpers.ts";
-export type { PodDependencies };
-
-/** Pod I/O runs against the product Pods root unless an owner (the demo lane) supplies its own. */
-export const runPods = <A, E>(
-  deps: PodDependencies,
-  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
-  options?: { signal?: AbortSignal },
-) =>
-  deps.runPods
-    ? deps.runPods(effect, options)
-    : // effect-edge: island, phase 5
-      Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)), options);
-
-export const sourceRunDirectory = (
-  pod: string | null | undefined,
-  deps: PodDependencies,
-  pods: PodContext = { podsRoot: deps.podsRoot },
-) => runPods(deps, sourceRunDirectoryEffect(pod, pods));
+import type {
+  PodMember,
+  PodMemberComposeResponse,
+  PodMemberRead,
+  PodMemberSaveRequest,
+  PodMemberWriteRequest,
+} from "@pe/host-contracts/operation-types";
+import type { nativeRequestSchema } from "@pe/host-contracts/decoders";
+import type { RouteWorkspace } from "@pe/runtime";
 import type { FamiliesReader } from "./families-reader.ts";
-import { nativeInputSchema } from "./native-input.ts";
 
-export type FamilyActionDependencies = PodDependencies & {
-  config?: DesktopHostConfigValue;
-  cache?: HeavyReadCache["Service"];
-  workRead?: WorkRead["Service"];
-  workWrite?: WorkWrite["Service"];
-  homeRead?: HomeRead["Service"];
-  homes?: HomesService["Service"];
-  pagePreviewCapturer?: PagePreviewCapturer["Service"];
-  workspace?: import("@pe/runtime").RouteWorkspace;
-  workReads?: (admission: import("@pe/host-contracts/agent").ActionAdmission) => CommandWorkReads;
-  marks?: DocumentMarks;
-  files?: import("@pe/host-internal/home-files").HomeFiles["Service"];
-  pictures?: import("./captures-route.ts").PictureCaptureStore["Service"];
-  families?: Pick<FamiliesReader["Service"], "read" | "cancel">;
-  /** The demo owner keeps native reads inside its own root; a build has no output path to place. */
-  nativePaths?: (
-    input: { modelDirectory?: string },
-    id: string,
-    file: string,
-  ) => Promise<{ modelDirectory: string }>;
+type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
+type Sealed = {
+  specJson: string;
+  source: {
+    root: PodMemberComposeResponse["source"];
+    dependencies: PodMemberComposeResponse["dependencies"][number][];
+  };
+};
+type PodEffect<A> = Effect.Effect<A, unknown, FileSystem.FileSystem>;
+type ProjectReader = {
+  read(key: string, input: unknown): Effect.Effect<unknown, unknown>;
+  fence(): Promise<void>;
+  capturedAt: string;
+  lifetime: DocumentActTarget;
+  process: NativeProcess;
+};
+type ReadFleet = <A = unknown>(
+  fleet: CommandFleet,
+  target: { session?: string; key: DocumentKey | null; fence?: OpenFence },
+  key: string,
+  input: unknown,
+) => Effect.Effect<A, unknown>;
+
+interface FamilyCommandPorts<Pods> {
+  readonly families?: Pick<FamiliesReader["Service"], "read" | "cancel">;
+  readonly captures: {
+    latestFamilies(
+      work: import("@pe/host-contracts/agent").WorkKey,
+    ): Promise<import("@pe/host-contracts/agent").FamiliesObservation | null>;
+    saveFamiliesReadback(
+      sourceId: string,
+      document: DocumentKey,
+      names: readonly string[],
+      at: string,
+      result: unknown,
+    ): Promise<import("@pe/host-contracts/agent").FamiliesObservation>;
+  };
+  readonly run: RunPods;
+  readonly nativeInputSchema: typeof nativeRequestSchema;
+  readonly podsFor: (ctx: CommandContext) => Promise<Pods>;
+  readonly podsForEffect: (ctx: CommandContext) => Effect.Effect<Pods>;
+  readonly targetOf: (ctx: CommandContext) => DocumentKey;
+  readonly lifetimeOf: (ctx: CommandContext) => DocumentActTarget;
+  readonly nativeBinding: (ctx: CommandContext) => Promise<{
+    target: DocumentKey;
+    process: NativeProcess;
+    consumes: Dependency[];
+  }>;
+  readonly invokeNative: (
+    ctx: CommandContext,
+    execution: ActionExecution,
+    key: string,
+    prepared: { input: unknown; process: NativeProcess },
+    check?: (result: unknown) => void,
+  ) => Step<unknown>;
+  readonly readFleet: ReadFleet;
+  readonly projectDocument: (target: DocumentSelection) => Promise<{ title: string }>;
+  readonly currentProject: (target: DocumentSelection, process: NativeProcess) => Promise<unknown>;
+  readonly sealPodSpec: (source: PodMemberSource | PodDraftSource, pods: Pods) => PodEffect<Sealed>;
+  readonly sourceRunDirectory: (pod: string | null, pods: Pods) => Promise<{ path: string }>;
+  readonly readMember: (member: PodMember, pods: Pods) => PodEffect<PodMemberRead>;
+  readonly writeMemberOnce: (
+    member: PodMemberWriteRequest | PodMemberSaveRequest,
+    pods: Pods,
+  ) => PodEffect<PodMemberWritten>;
+  readonly writeCaptureRun: (
+    pods: Pods,
+    at: string,
+    member: PodMemberWritten,
+    operation: string,
+    outputs: Record<string, string>,
+  ) => PodEffect<string>;
+}
+
+const familyPatchSchema = "/schemas/settings/FamilyFoundry/patches.json";
+const capturedModelSchema = z.looseObject({ unmodeled: z.array(z.unknown()).optional() });
+
+/** Unmodeled values are review evidence, so only the runnable model goes into the member. */
+const familyMember = (modelJson: string) => {
+  const { unmodeled = [], ...model } = capturedModelSchema.parse(JSON.parse(modelJson));
+  return {
+    content: `${JSON.stringify({ $schema: "/schemas/settings/FamilyFoundry/models.json", ...model }, null, 2)}\n`,
+    unmodeled,
+  };
 };
 
 const diagnosticLine = (d: { code: string; path: string; message: string }) =>
@@ -244,16 +275,6 @@ const batchOf = <S extends z.ZodType>(leaf: S) =>
   z.union([leaf, z.strictObject({ kind: z.literal("batch"), items: z.array(leaf) })]);
 const plansSchema = batchOf(planLeafSchema),
   appliesSchema = batchOf(applyLeafSchema);
-const composedInput = (key: "families.apply") =>
-  z.intersection(nativeInputSchema(key), z.object({ source: sealedSourceSchema }));
-const familiesAppliesSchema = batchOf(
-  applyLeafSchema.extend({
-    input: composedInput("families.apply").refine(
-      (input) => typeof input.plan === "string",
-      "Apply must retain its exact plan",
-    ),
-  }),
-);
 const captureSchema = z.object({
   kind: z.literal("capture"),
   process: nativeProcessSchema,
@@ -262,9 +283,6 @@ const captureSchema = z.object({
   path: z.string().nullable(),
   spec: z.string().nullable(),
   at: z.string(),
-});
-const preparedFamiliesCaptureSchema = captureSchema.extend({
-  input: nativeInputSchema("families.capture"),
 });
 const settingsBasisSchema = z.strictObject({
   file: fileAddressSchema,
@@ -308,7 +326,6 @@ type DraftSource = {
   familyNames?: string[];
   executionOptions?: z.infer<typeof familyExecutionOptionsSchema>;
 };
-type Sealed = Effect.Success<ReturnType<typeof familySpecEffect>>;
 type Composed = Omit<DraftSource, "source"> & Sealed & { locator: Source };
 type Preview = Pick<ActionReceipt, "prepared"> & { result?: unknown };
 const leaves = <T>(prepared: T | { kind: "batch"; items: T[] }): T[] =>
@@ -362,25 +379,46 @@ const appliedSomething = (result: unknown) => {
 };
 
 /** Stable entries share domain transforms; only bind owns invocation-local facts. */
-export function familyExecutors(
+export function familyExecutors<Pods>(
   cache: HeavyReadCache["Service"],
   fleet: CommandFleet,
-  deps: FamilyActionDependencies = {},
+  deps: FamilyCommandPorts<Pods>,
 ) {
-  const captures = makeFamiliesHeavyStore(cache);
   const {
+    captures,
+    run,
     podsFor,
     podsForEffect,
     targetOf,
     lifetimeOf,
     nativeBinding,
     invokeNative: native,
-  } = createPodNativeRuntime(fleet, (effect, options) => runPods(deps, effect, options), deps);
+    readFleet,
+    currentProject,
+    sealPodSpec,
+    sourceRunDirectory,
+    readMember,
+    writeMemberOnce,
+    writeCaptureRun,
+  } = deps;
+  const composedInput = (key: "families.apply") =>
+    z.intersection(deps.nativeInputSchema(key), z.object({ source: sealedSourceSchema }));
+  const familiesAppliesSchema = batchOf(
+    applyLeafSchema.extend({
+      input: composedInput("families.apply").refine(
+        (input) => typeof input.plan === "string",
+        "Apply must retain its exact plan",
+      ),
+    }),
+  );
+  const preparedFamiliesCaptureSchema = captureSchema.extend({
+    input: deps.nativeInputSchema("families.capture"),
+  });
   const compose = async (ctx: CommandContext, sources: readonly DraftSource[]) => {
     const consumes: Dependency[] = [];
     const sealed = await Promise.all(
       sources.map(async (item) => {
-        const value = await runPods(deps, familySpecEffect(item.source, await podsFor(ctx)));
+        const value = await run(sealPodSpec(item.source, await podsFor(ctx)));
         for (const member of [value.source.root, ...value.source.dependencies])
           if ((!("origin" in member) || member.origin === "SavedMember") && member.id)
             consumes.push({
@@ -404,7 +442,7 @@ export function familyExecutors(
     Promise.all(
       [...new Set(sources.map((x) => x.source.root.id))].map(async (pod) => ({
         kind: "directory" as const,
-        path: (await sourceRunDirectory(pod, deps, await podsFor(ctx))).path,
+        path: (await sourceRunDirectory(pod, await podsFor(ctx))).path,
       })),
     );
   const planFamilies = async (
@@ -548,7 +586,7 @@ export function familyExecutors(
     let next = calls.next();
     while (!next.done) {
       const { key, input, process } = next.value;
-      yield* io(() => fleetCurrentDocument(fleet, target, "project", process));
+      yield* io(() => currentProject(target, process));
       next = calls.next(
         // The dispatcher mints the wire id: the SDK names each receipt file by it and refuses any id
         // that cannot be one (a composite `<action>:prepare:<digest>` never reached Revit).
@@ -697,9 +735,7 @@ export function familyExecutors(
             const selected = ctx.admission.target;
             const opening =
               selected.kind === "document" && "fence" in selected ? selected : undefined;
-            yield* io(() =>
-              fleetCurrentDocument(fleet, opening ?? target, "project", prepared.process),
-            );
+            yield* io(() => currentProject(opening ?? target, prepared.process));
             const at = new Date().toISOString();
             const observed = yield* readFleet<RevitMatrixLoadedFamilies.Res.Response>(
               fleet,
@@ -881,7 +917,9 @@ export function familyExecutors(
 
   // A capture names no family before Revit answers, so its member is named by the action that filed it.
   const capturedMember = (ctx: CommandContext, familyId: number) =>
-    familyMemberPath(`${digest(ctx.admission.id).slice(0, 24)}-${familyId}`);
+    familyMemberPath(
+      `${createHash("sha256").update(ctx.admission.id).digest("hex").slice(0, 24)}-${familyId}`,
+    );
   const captureBinding = async (
     ctx: CommandContext,
     input: { pod?: string; path?: string; spec?: string; familyIds?: number[] },
@@ -895,7 +933,7 @@ export function familyExecutors(
             ...paths.map((path) => ({ kind: "member" as const, pod: input.pod!, path })),
             {
               kind: "directory" as const,
-              path: (await sourceRunDirectory(input.pod, deps, await podsFor(ctx))).path,
+              path: (await sourceRunDirectory(input.pod, await podsFor(ctx))).path,
             },
           ]
         : [],
@@ -992,7 +1030,7 @@ export function familyExecutors(
       const file = podMemberFile(input.member);
       if (handle.key.binding !== "file" || workKey(handle.key) !== workKey(bindFile(file)))
         throw refused("Exact member Work and expected revision are required");
-      const saved = await runPods(deps, readMember(input.member, await podsFor(ctx)));
+      const saved = await run(readMember(input.member, await podsFor(ctx)));
       if (input.sha256 && input.sha256 !== saved.sha256)
         throw refused("Saved member changed; read it and adopt the current bytes");
       if (!input.replaceEdits && Object.values(doc.fields).some((cell) => cell.edit))
@@ -1134,10 +1172,8 @@ export function familyExecutors(
           if (!deps.families) throw refused("Families reader is unavailable");
           const target = targetOf(ctx);
           const selection = ctx.admission.target;
-          const { document } = await fleetLifetime(
-            fleet,
+          const document = await deps.projectDocument(
             selection.kind === "document" && "fence" in selection ? selection : target,
-            "project",
           );
           const handle = ctx.admission.input.work;
           const expected = bindWork("families", target);
@@ -1238,27 +1274,35 @@ export async function readFamily(
     target?: DocumentActTarget & { session?: string };
     scope: unknown;
   },
-  cache: HeavyReadCache["Service"],
-  fleet: CommandFleet,
-  deps: FamilyActionDependencies = {},
+  deps: {
+    captures: {
+      family(id: string): Promise<FamilyCapture>;
+      saveFamily(
+        value: Omit<FamilyCapture, "id">,
+        current: () => Promise<void>,
+      ): Promise<FamilyCapture>;
+    };
+    workspace?: RouteWorkspace;
+    projectReader: (target: DocumentActTarget) => Effect.Effect<ProjectReader, unknown>;
+    run: RunPods;
+  },
 ) {
   if (!Object.hasOwn(familyReads, raw.key)) throw refused("Unknown Family reading");
   const key = raw.key as FamilyReadKey;
   const input = familyReads[key].input.parse(raw.input ?? {});
-  const captures = makeFamiliesHeavyStore(cache);
+  const { captures, run } = deps;
   if (key === "family.saved") return captures.family(familyReads[key].input.parse(input).id);
 
   const scope = workKeySchema.parse(raw.scope);
   if (!raw.target) throw refused("A document key is required for a live Family reading");
-  const reader = await runPods(deps, projectReader(fleet, raw.target, deps));
+  const reader = await run(deps.projectReader(raw.target));
   if (!deps.workspace) throw refused("Route Work is unavailable");
   // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.
   const view = await deps.workspace.readUncaptured(scope, "parameter-links");
   if (!view) throw refused("Author this route's Work before reading it");
   const document = parameterLinksRouteState.schema.parse(view.doc);
   const { evaluate } = familyReads["parameter-links.read"].input.parse(input);
-  const stored = await runPods(
-    deps,
+  const stored = await run(
     reader.read("revit.detail.parameter-links", { includeEvaluation: false }),
   );
   // Evaluate the profile apply would send: staged ids laid over the stored profile, never staged ids alone.
@@ -1272,10 +1316,7 @@ export async function readFamily(
       })()
     : null;
   const data = profile
-    ? await runPods(
-        deps,
-        reader.read("revit.apply.parameter-links.preview", { profile, reconcile: false }),
-      )
+    ? await run(reader.read("revit.apply.parameter-links.preview", { profile, reconcile: false }))
     : stored;
   const reading: FamilyCapture["reading"] = {
     kind: "parameter-links",
@@ -1305,42 +1346,6 @@ export async function readFamily(
 
 const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
   parameterLinksDataSchema.shape.profile.parse((detail as { profile?: unknown }).profile) ?? null;
-
-/**
- * The one project-document Read owner (Parameter Links readings, every catalog Work base): a project document's lifetime, fenced on the process and the
- * document mark, around each native read. The reading above captures through it; the catalog plan reads
- * the stored profile through it and captures nothing.
- */
-export const projectReader = Effect.fn("Families.projectReader")(function* (
-  fleet: CommandFleet,
-  selection: DocumentKey | DocumentActTarget,
-  deps: FamilyActionDependencies,
-) {
-  const target = typeof selection === "string" ? selection : selection.key;
-  const { process } = yield* io(() => fleetLifetime(fleet, selection, "project"));
-  const roster = yield* fleet.roster;
-  // The exact open lifetime this reader started on; every fence below holds the document to it.
-  const opened = typeof selection === "string" ? fleetOpenAct(roster, target) : selection;
-  if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
-  const marks = deps.marks!;
-  const capturedAt = new Date().toISOString();
-  const fence = async () => {
-    await fleetCurrentDocument(fleet, opened, "project", process);
-    assertFresh(marks, target, capturedAt);
-  };
-  const read = Effect.fn("Families.readProject")(function* (key: string, input: unknown) {
-    yield* io(fence);
-    const result = yield* readFleet(
-      fleet,
-      typeof selection === "string" ? { key: target } : selection,
-      key,
-      input,
-    );
-    yield* io(fence);
-    return result;
-  });
-  return { process, capturedAt, fence, read, lifetime: { key: opened.key, fence: opened.fence } };
-});
 
 /** What a families.read receipt carries for the observation it bound at a Work revision. */
 const familiesReadResult = (saved: z.input<typeof familiesObservationSchema>, revision: number) =>

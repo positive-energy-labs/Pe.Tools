@@ -26,7 +26,8 @@ import {
   type CommandExecutor,
   type CommandFleet,
 } from "@pe/host-internal/product";
-import { projectReader, type FamilyActionDependencies } from "./family-actions.ts";
+import type { DocumentMarks } from "./document-marks.ts";
+import { projectReader } from "./fleet-helpers.ts";
 
 type Owner = keyof typeof catalogWorks;
 
@@ -43,7 +44,7 @@ const prepared = z.object({
 /** One executor per generated apply entry; the registry gives each its plan entry and wraps both in the boundary. */
 export function catalogWorkExecutors(
   bridge: CommandFleet,
-  deps: FamilyActionDependencies = {},
+  marks?: DocumentMarks,
   definitions: Record<
     string,
     Command & { work: { route: string }; writeBoundary: { phase: string } }
@@ -82,7 +83,7 @@ export function catalogWorkExecutors(
                   const reader = yield* projectReader(
                     bridge,
                     "fence" in selection ? selection : target,
-                    deps,
+                    marks,
                   );
                   const observed = yield* reader.read(work.base.op, work.base.input(doc));
                   const before = work.base.project(observed, doc);

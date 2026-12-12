@@ -14,13 +14,15 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { FleetDocument, FleetRoster, RevitFleet, RevitSessionRef } from "@pe/host-core";
 import {
   fleetRosterRow,
+  io,
   nativeStep,
   refused,
   StepFailure,
   type CommandFleet,
 } from "@pe/host-internal/product";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
+import { assertFresh, type DocumentMarks } from "./document-marks.ts";
 
 export type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
@@ -288,3 +290,38 @@ export function readFleet<A = unknown>(
     requestId,
   );
 }
+
+/**
+ * Fence each project-document read on the open lifetime, process, and document change mark.
+ * Parameter Links captures, catalog Work, and sheet plans use the same checks.
+ */
+export const projectReader = Effect.fn("Project.reader")(function* (
+  fleet: CommandFleet,
+  selection: DocumentKey | DocumentActTarget,
+  marks: DocumentMarks | undefined,
+) {
+  const target = typeof selection === "string" ? selection : selection.key;
+  const { process } = yield* io(() => fleetLifetime(fleet, selection, "project"));
+  const roster = yield* fleet.roster;
+  // The exact open lifetime this reader started on; every fence below holds the document to it.
+  const opened = typeof selection === "string" ? fleetOpenAct(roster, target) : selection;
+  if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
+
+  const capturedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
+  const fence = async () => {
+    await fleetCurrentDocument(fleet, opened, "project", process);
+    assertFresh(marks!, target, capturedAt);
+  };
+  const read = Effect.fn("Project.read")(function* (key: string, input: unknown) {
+    yield* io(fence);
+    const result = yield* readFleet(
+      fleet,
+      typeof selection === "string" ? { key: target } : selection,
+      key,
+      input,
+    );
+    yield* io(fence);
+    return result;
+  });
+  return { process, capturedAt, fence, read, lifetime: { key: opened.key, fence: opened.fence } };
+});
