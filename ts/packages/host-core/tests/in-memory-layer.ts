@@ -49,41 +49,45 @@ export { cacheDbSchema, peDbSchema };
 
 interface RawSqliteHandle {
   exec(sql: string): void;
-  prepare(sql: string): { all(): ReadonlyArray<Record<string, unknown>> };
   close(): void;
 }
 
-interface SqliteMigrationEntry {
-  readonly id: string;
-  readonly sql: string;
+/** The one production runner (`applyEmbeddedMigrations`), bound to each db's real migration list. */
+interface LoadedMigrations {
+  readonly migratePe: (raw: RawSqliteHandle) => void;
+  readonly migrateCache: (raw: RawSqliteHandle) => void;
 }
 
-interface LoadedMigrations {
-  readonly pe: readonly SqliteMigrationEntry[];
-  readonly peTriggers: readonly string[];
-  readonly cache: readonly SqliteMigrationEntry[];
-}
+type Migrations = readonly { readonly id: string }[];
+type ApplyEmbeddedMigrations = (
+  raw: RawSqliteHandle,
+  migrations: Migrations,
+  options?: { readonly expectedTriggers?: readonly string[] },
+) => unknown;
 
 let loadedMigrationsPromise: Promise<LoadedMigrations> | undefined;
 
 function loadMigrations(): Promise<LoadedMigrations> {
   if (!loadedMigrationsPromise) {
-    // Dynamic URL import loads the real production migration modules at runtime without pulling
-    // `node:sqlite` types into `tsconfig.do-compat.json` (Gate 4, `types: []`).
-    const peUrl = new URL("../../host-internal/src/sqlite/pe-db.migrations.ts", import.meta.url)
-      .href;
-    const cacheUrl = new URL(
-      "../../host-internal/src/sqlite/cache-db.migrations.ts",
-      import.meta.url,
-    ).href;
-    loadedMigrationsPromise = Promise.all([import(peUrl), import(cacheUrl)]).then(
-      ([peMod, cacheMod]) => ({
-        pe: (peMod as { PE_DB_MIGRATIONS: readonly SqliteMigrationEntry[] }).PE_DB_MIGRATIONS,
-        peTriggers: (peMod as { PE_DB_TRIGGERS: readonly string[] }).PE_DB_TRIGGERS,
-        cache: (cacheMod as { CACHE_DB_MIGRATIONS: readonly SqliteMigrationEntry[] })
-          .CACHE_DB_MIGRATIONS,
-      }),
-    );
+    // Dynamic URL import loads the real production runner and migration modules at runtime
+    // without pulling `node:sqlite` types into `tsconfig.do-compat.json` (Gate 4, `types: []`).
+    const url = (name: string) =>
+      new URL(`../../host-internal/src/sqlite/${name}.ts`, import.meta.url).href;
+    loadedMigrationsPromise = Promise.all([
+      import(url("migrate")),
+      import(url("pe-db.migrations")),
+      import(url("cache-db.migrations")),
+    ]).then(([migrateMod, peMod, cacheMod]) => {
+      const apply = (migrateMod as { applyEmbeddedMigrations: ApplyEmbeddedMigrations })
+        .applyEmbeddedMigrations;
+      const pe = peMod as { PE_DB_MIGRATIONS: Migrations; PE_DB_TRIGGERS: readonly string[] };
+      const cache = cacheMod as { CACHE_DB_MIGRATIONS: Migrations };
+      return {
+        migratePe: (raw) =>
+          void apply(raw, pe.PE_DB_MIGRATIONS, { expectedTriggers: pe.PE_DB_TRIGGERS }),
+        migrateCache: (raw) => void apply(raw, cache.CACHE_DB_MIGRATIONS),
+      };
+    });
   }
   return loadedMigrationsPromise;
 }
@@ -290,19 +294,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           const instance = drizzle(":memory:");
           const raw = instance.$client as unknown as RawSqliteHandle;
           raw.exec("PRAGMA foreign_keys = ON;");
-          for (const migration of migrations.pe) {
-            raw.exec(migration.sql);
-          }
-          const present = new Set(
-            raw
-              .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")
-              .all()
-              .map((row) => (typeof row.name === "string" ? row.name : "")),
-          );
-          const missing = migrations.peTriggers.filter((name) => !present.has(name));
-          if (missing.length > 0) {
-            throw new Error(`Missing expected pe.db trigger(s): ${missing.join(", ")}`);
-          }
+          migrations.migratePe(raw);
           return instance;
         }),
         (instance) =>
@@ -350,9 +342,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           const instance = drizzle(":memory:");
           const raw = instance.$client as unknown as RawSqliteHandle;
           raw.exec("PRAGMA foreign_keys = ON;");
-          for (const migration of migrations.cache) {
-            raw.exec(migration.sql);
-          }
+          migrations.migrateCache(raw);
           return instance;
         }),
         (instance) =>

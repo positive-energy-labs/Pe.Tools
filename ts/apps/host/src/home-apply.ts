@@ -32,11 +32,11 @@ import { Cause, Effect, Exit, Layer, ManagedRuntime, Option } from "effect";
 import { z } from "zod";
 import { commandCheckpoint, originOf } from "./control.ts";
 import { hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
-import {
-  desktopContentStoreLayer,
-  makeDesktopAuthorityDb,
-  makeDesktopBlobStore,
-} from "./local/index.ts";
+// The adapter modules, not the `local/index.ts` barrel: the barrel's principal verifier reaches
+// `command-registry.ts`, which imports this module's settings callers while it loads.
+import { makeDesktopAuthorityDb } from "./local/authority-db.ts";
+import { makeDesktopBlobStore } from "./local/blob-store.ts";
+import { desktopContentStoreLayer } from "./local/content-store.ts";
 
 /** Any file in a home, by its path segments under the home root. */
 export const homeFileKind = homeKind({
@@ -94,37 +94,39 @@ export const addressOf = ({ tier, root, path, pointer }: HomeFileAt) =>
 export const homeIdOf = (tier: HomeTier, root: string) => desktopHomeId(tier, root);
 
 // The ports read the host's current pe.db and state root on every call, so a test or a restart
-// that moves the host root never writes through a stale handle.
-const ports = Layer.mergeAll(
-  Layer.succeed(AuthorityDb, {
-    get incarnation() {
-      return hostPeDb().incarnation;
-    },
-    get fence() {
-      return makeDesktopAuthorityDb(hostPeDb()).fence;
-    },
-    read: (f) => makeDesktopAuthorityDb(hostPeDb()).read(f),
-    tx: (label, f) => makeDesktopAuthorityDb(hostPeDb()).tx(label, f),
-  } satisfies AuthorityDb["Service"]),
-  Layer.succeed(BlobStore, {
-    put: (bytes, durable) => blobStore().put(bytes, durable),
-    get: (sha256) => blobStore().get(sha256),
-    stat: (sha256) => blobStore().stat(sha256),
-    stream: (sha256) => blobStore().stream(sha256),
-  } satisfies BlobStore["Service"]),
-  desktopContentStoreLayer(),
-  // Admission is the host's live run registry, the one every command door checks (ADR 0038).
-  Layer.succeed(RunRegistry, {
-    open: () => Effect.void,
-    apply: () => Effect.void,
-    assertRunAdmission: (caller) =>
-      Effect.try({
-        try: () => commandCheckpoint(originOf(caller)),
-        catch: (error) =>
-          refused("run.stopped", 409, error instanceof Error ? error.message : String(error)),
-      }),
-  } satisfies RunRegistry["Service"]),
-);
+// that moves the host root never writes through a stale handle. Built on first use, not at import:
+// `local/content-store.ts` imports `homeFileKind` from here, so this module can load before it.
+const ports = () =>
+  Layer.mergeAll(
+    Layer.succeed(AuthorityDb, {
+      get incarnation() {
+        return hostPeDb().incarnation;
+      },
+      get fence() {
+        return makeDesktopAuthorityDb(hostPeDb()).fence;
+      },
+      read: (f) => makeDesktopAuthorityDb(hostPeDb()).read(f),
+      tx: (label, f) => makeDesktopAuthorityDb(hostPeDb()).tx(label, f),
+    } satisfies AuthorityDb["Service"]),
+    Layer.succeed(BlobStore, {
+      put: (bytes, durable) => blobStore().put(bytes, durable),
+      get: (sha256) => blobStore().get(sha256),
+      stat: (sha256) => blobStore().stat(sha256),
+      stream: (sha256) => blobStore().stream(sha256),
+    } satisfies BlobStore["Service"]),
+    desktopContentStoreLayer(),
+    // Admission is the host's live run registry, the one every command door checks (ADR 0038).
+    Layer.succeed(RunRegistry, {
+      open: () => Effect.void,
+      apply: () => Effect.void,
+      assertRunAdmission: (caller) =>
+        Effect.try({
+          try: () => commandCheckpoint(originOf(caller)),
+          catch: (error) =>
+            refused("run.stopped", 409, error instanceof Error ? error.message : String(error)),
+        }),
+    } satisfies RunRegistry["Service"]),
+  );
 const blobStore = () =>
   makeDesktopBlobStore(
     createCasStore(hostState().directory("host", hostOwnership.serviceName).path),
@@ -136,7 +138,7 @@ let runtime:
   | ManagedRuntime.ManagedRuntime<HomesService | ContentStore | AuthorityDb, never>
   | undefined;
 const homesRuntime = () =>
-  (runtime ??= ManagedRuntime.make(homesServiceLayer.pipe(Layer.provideMerge(ports))));
+  (runtime ??= ManagedRuntime.make(homesServiceLayer.pipe(Layer.provideMerge(ports()))));
 
 export type HomeOutcome<A> =
   | { readonly ok: true; readonly value: A }
