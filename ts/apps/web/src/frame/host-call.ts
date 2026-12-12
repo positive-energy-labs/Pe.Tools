@@ -1,5 +1,5 @@
 import { documentKeyOf, type OpenFence } from "@pe/host-contracts/agent";
-import { submitAction } from "@pe/mcps/actions";
+import { submitAction } from "@pe/product-catalog/client/actions";
 import { callHostOp } from "#/host/client";
 
 /** One Find's Host door (frame/run-op.ts): reads on `/call`, every other effect journaled. */

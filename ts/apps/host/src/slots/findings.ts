@@ -12,7 +12,7 @@ import {
   type RouteStatePatch,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 import {
   FINDING_KINDS,
   FINDINGS_DOORS,

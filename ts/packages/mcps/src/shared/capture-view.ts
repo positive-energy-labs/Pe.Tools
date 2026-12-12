@@ -8,7 +8,7 @@ import {
   revitWindowCaptureRequestSchema,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import type { HostRpcCaller } from "./host-rpc-caller.ts";
+import type { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
 import type { NativeReadOutput } from "@pe/host-contracts/agent/native-output-read";
 
 const captureViewInputSchema = z.object({

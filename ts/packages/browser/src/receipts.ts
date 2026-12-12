@@ -1,12 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import {
-  readStateAsync,
-  stateValue,
-  updateState,
-  stateKind,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import { readStateAsync, stateValue, updateState, stateKind } from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
 type PublicationName = "session.json" | "terminal.json" | "closing.json" | "attached-cleanup.json";
 const receiptKind = stateKind({

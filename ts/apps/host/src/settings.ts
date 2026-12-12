@@ -56,9 +56,9 @@ import {
   writeHome,
   writeRunOutput,
   type StoredFile,
-  type StateRoot,
-} from "@pe/host-contracts/kinds";
-import { stateDirectory, stateScope, stateTree } from "@pe/host-contracts/service-identity";
+} from "@pe/host-contracts/node/kinds";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
+import { stateDirectory, stateScope, stateTree } from "@pe/host-contracts/node/service-identity";
 import { runFileKind } from "./run-files.ts";
 import {
   localOpFileError,

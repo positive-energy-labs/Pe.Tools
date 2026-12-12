@@ -5,7 +5,7 @@ import type {
   PlacesFile,
 } from "@pe/host-contracts/agent";
 import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/host-contracts/agent";
-import { StateUnavailable } from "@pe/host-contracts/kinds";
+import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import { basis, compareBasis } from "@pe/runtime/basis";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 import { randomUUID } from "node:crypto";

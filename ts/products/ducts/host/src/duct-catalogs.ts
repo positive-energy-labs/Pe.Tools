@@ -6,8 +6,9 @@ import type { z } from "zod";
 import { product } from "@pe/ducts-contract/product";
 import { homeLeaf } from "@pe/host-internal/product";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { type Home } from "@pe/host-contracts/product-paths";
-import { read as readStoredFile, homeKind, type HomeRoot } from "@pe/host-contracts/kinds";
+import type { Home } from "@pe/host-contracts/homes";
+import { read as readStoredFile, homeKind } from "@pe/host-contracts/node/kinds";
+import type { HomeRoot } from "@pe/host-contracts/storage-types";
 const catalogKind = homeKind({
   schema: catalogSchema,
   place: (_library: string, id: string) => `Catalog ${id}`,

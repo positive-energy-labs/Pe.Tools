@@ -20,7 +20,7 @@ import {
   type WorkIntentBinding,
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
-import { tools } from "@pe/mcps/product-actions";
+import { tools } from "@pe/product-catalog/actions";
 import {
   refused,
   bindingStep,

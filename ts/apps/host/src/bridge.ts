@@ -12,7 +12,7 @@ import {
 import { type DocumentKey, type OpenFence } from "@pe/host-contracts/agent";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
-import { linkedCatalog } from "@pe/mcps/product-catalog";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Effect, Layer, Option, PubSub, Ref } from "effect";
 import { dispatchRefusal, recordNativeUncertainty, validateDispatch } from "./action-dispatch.ts";
 import { nativeDispatchDeclaration } from "./command-registry.ts";

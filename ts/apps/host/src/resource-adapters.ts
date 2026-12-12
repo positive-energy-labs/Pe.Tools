@@ -18,7 +18,7 @@ import {
   type ReadingFrame,
   type ReadingRequest,
 } from "@pe/host-contracts/agent";
-import { commandTool } from "@pe/mcps/product-actions";
+import { commandTool } from "@pe/product-catalog/actions";
 import {
   Demand,
   type DemandValue,

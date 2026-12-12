@@ -23,9 +23,9 @@ import { canonicalRouteInput, nativePrincipals } from "@pe/host-contracts/agent"
 import { runPodScript, scriptNeedsDocument } from "./operation-script.ts";
 import { scriptCallerEvidence } from "./guards.ts";
 import { NATIVE_BODY_VERSION_HEADER } from "@pe/host-contracts/agent";
-import { readingBasisHeaders } from "@pe/mcps/product-contracts";
+import { readingBasisHeaders } from "@pe/product-catalog/contracts";
 import { receiptsForWork } from "@pe/host-contracts/agent";
-import { commands, commandTool } from "@pe/mcps/product-actions";
+import { commands, commandTool } from "@pe/product-catalog/actions";
 import type { Caller, DocumentActTarget } from "@pe/host-contracts/agent";
 import {
   ADMISSION_RESEND_HEADER,
@@ -36,7 +36,7 @@ import { addressSchema, actionStatusSchema } from "@pe/host-contracts/agent";
 
 import type { HostErrorKind } from "@pe/host-contracts/contracts";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
-import { isAnyOperationKey } from "@pe/mcps/product-operations";
+import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_ORIGIN_HEADER,
@@ -48,7 +48,7 @@ import {
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
   type TsOnlyOperationKey as LocalOperationKey,
-} from "@pe/mcps/product-operations";
+} from "@pe/product-catalog/operations";
 
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { NativeReads } from "./native-reads.ts";

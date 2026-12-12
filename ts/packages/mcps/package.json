@@ -17,27 +17,20 @@
   ],
   "type": "module",
   "exports": {
-    "./product-catalog": "./src/pea/product-catalog.generated.ts",
-    "./product-actions": "./src/pea/product-actions.generated.ts",
-    "./product-operations": "./src/pea/product-operations.generated.ts",
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
     "./server": "./src/server.ts",
-    "./actions": "./src/shared/action-client.ts",
     "./build": "./scripts/stage-liteparse.ts",
     "./llama-parse": "./src/shared/llama-parse.ts",
     "./llama-key": "./src/shared/llama-key.ts",
-    "./derived-parse": "./src/shared/derived-parse.ts",
-    "./product-contracts": "./src/pea/product-contracts.generated.ts"
+    "./derived-parse": "./src/shared/derived-parse.ts"
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "codegen": "node --import jiti/register scripts/command-axes.ts",
-    "codegen:check": "node --import jiti/register scripts/command-axes.ts --check",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
     "check": "vp check",
@@ -48,11 +41,8 @@
     "@llamaindex/llama-cloud": "^2.10.0",
     "@modelcontextprotocol/client": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
-    "@pe/duct-systems-contract": "workspace:*",
-    "@pe/ducts-contract": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/rooms-contract": "workspace:*",
+    "@pe/product-catalog": "workspace:*",
     "@pe/runtime": "workspace:*",
     "effect": "catalog:",
     "gunshi": "^0.29.5",
@@ -67,13 +57,5 @@
     "bumpp": "^11.1.0",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:"
-  },
-  "pe": {
-    "generatedProductDependencies": [
-      "@pe/duct-systems-contract",
-      "@pe/ducts-contract",
-      "@pe/fans-contract",
-      "@pe/rooms-contract"
-    ]
   }
 }

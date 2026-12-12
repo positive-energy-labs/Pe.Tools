@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { readServiceFile } from "@pe/host-contracts/pe-service";
-import { sourceHostServiceName, stateRoot } from "@pe/host-contracts/service-identity";
+import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
+import { sourceHostServiceName, stateRoot } from "@pe/host-contracts/node/service-identity";
 
 test("the dev tray host recovers after a competing supervisor outlasts the first claim", async () => {
   const cwd = resolve(import.meta.dirname, "..");

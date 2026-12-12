@@ -1,5 +1,5 @@
 import { inputKinds, type InputKind, type SourceProvenance } from "@pe/host-contracts/agent";
-import { linkedCatalog } from "@pe/mcps/product-catalog";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { nativeDispatchDeclaration } from "./command-registry.ts";
 import { Context, Layer } from "effect";
 import { InvalidRead } from "@pe/host-internal/read-errors";

@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { HOST_CONTEXT_VARIABLE, hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { homesConfigKind, useHomesConfig } from "@pe/host-contracts/product-paths";
+import { homesConfigKind, useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import {
   checkoutRootFrom,
   hostServiceName,
@@ -9,8 +9,8 @@ import {
   stateTree,
   runtimeOwnerRejection,
   installedNodeApp,
-  type HostLane,
-} from "@pe/host-contracts/service-identity";
+} from "@pe/host-contracts/node/service-identity";
+import type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 export type ResolveRuntimeOwnerOptions = {
   /** Require PE_LANE (or PE_HOST_LANE) to be explicitly configured ('dev' or 'installed') rather than defaulting. */

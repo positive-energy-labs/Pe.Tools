@@ -73,8 +73,8 @@ const { listPackages } = await createJiti(import.meta.url).import<
   typeof import("../src/packages.ts")
 >("../src/packages.ts");
 const { stateTree } = await createJiti(import.meta.url).import<
-  typeof import("@pe/host-contracts/service-identity")
->("@pe/host-contracts/service-identity");
+  typeof import("@pe/host-contracts/node/service-identity")
+>("@pe/host-contracts/node/service-identity");
 const examples = join(here, "..", "..", "..", "..", "examples", "pods");
 const shipped = join(here, "..", "dist-installed", "pods");
 rmSync(shipped, { recursive: true, force: true });

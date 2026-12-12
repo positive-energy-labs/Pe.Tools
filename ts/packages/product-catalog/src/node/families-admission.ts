@@ -16,8 +16,8 @@ import {
 
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 
-import { resolveHostBaseUrl } from "../shared/host-config.ts";
-import { HostRpcCaller } from "../shared/host-rpc-caller.ts";
+import { resolveHostBaseUrl } from "./host-config.ts";
+import { HostRpcCaller } from "./host-rpc-caller.ts";
 
 /** The families loaded in the Work's document, narrowed by its scope. */
 export type LoadedFamilies = (

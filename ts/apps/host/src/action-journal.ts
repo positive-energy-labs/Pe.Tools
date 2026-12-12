@@ -124,12 +124,8 @@ import {
   type NativeTerminal,
 } from "./action-dispatch.ts";
 import { readdir } from "node:fs/promises";
-import {
-  stateKind,
-  read as readStoredFile,
-  updateState,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import { stateKind, read as readStoredFile, updateState } from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { PeSqliteError, type PeDb } from "@pe/host-internal/sqlite";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
 import { verifiedEvidenceSha } from "./native-wire.ts";
@@ -310,7 +306,7 @@ import {
   type ReceiptReader,
   type ReceiptStamp,
 } from "@pe/host-contracts/agent";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 import {
   live,
   originOf,
@@ -324,7 +320,7 @@ import {
   readsOnly,
 } from "./control.ts";
 import { sourceBundleSchema } from "./operation-script.ts";
-import { scriptSourceBundleRevision } from "@pe/host-contracts/script-revision";
+import { scriptSourceBundleRevision } from "@pe/host-contracts/node/script-revision";
 import { Refused } from "@pe/host-internal/refused";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 

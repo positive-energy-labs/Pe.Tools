@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { documentKeySchema, nativeProcessSchema } from "@pe/host-contracts/agent";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import {
   subjectOf,

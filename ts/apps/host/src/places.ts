@@ -14,8 +14,8 @@ import {
   StateUnavailable,
   stateKind,
   updateState,
-  type StateRoot,
-} from "@pe/host-contracts/kinds";
+} from "@pe/host-contracts/node/kinds";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
 

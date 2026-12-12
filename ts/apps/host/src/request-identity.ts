@@ -12,10 +12,10 @@ import {
   HOST_RUNTIME_SERVICE_QUERY,
   PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
-import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
+import { authorizeShutdownFor } from "@pe/host-contracts/node/service-credentials";
 import { Refused } from "@pe/host-internal/refused";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { matchPeRoute } from "@pe/product-catalog/catalog";
 import { withInvocationContext, type RequestPrincipal } from "@pe/runtime/context";
 import { Deferred, Effect, Exit, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";

@@ -8,11 +8,6 @@
   "type": "module",
   "exports": {
     "./credential-read": "./src/credential-read.ts",
-    "./script-revision": {
-      "types": "./src/script-revision.ts",
-      "import": "./src/script-revision.ts",
-      "default": "./src/script-revision.ts"
-    },
     "./contracts": {
       "types": "./src/contracts/index.ts",
       "import": "./src/contracts/index.ts",
@@ -28,23 +23,7 @@
       "import": "./src/aperture.ts",
       "default": "./src/aperture.ts"
     },
-    "./shared-keys": {
-      "types": "./src/shared-keys.ts",
-      "import": "./src/shared-keys.ts",
-      "default": "./src/shared-keys.ts"
-    },
-    "./kinds": {
-      "types": "./src/kinds.ts",
-      "import": "./src/kinds.ts",
-      "default": "./src/kinds.ts"
-    },
     "./outward-sends": "./src/outward-sends.ts",
-    "./windows-path": "./src/windows-path.ts",
-    "./product-paths": {
-      "types": "./src/product-paths.ts",
-      "import": "./src/product-paths.ts",
-      "default": "./src/product-paths.ts"
-    },
     "./operation-types": {
       "types": "./src/operation-types.ts",
       "import": "./src/operation-types.ts",
@@ -60,22 +39,10 @@
       "import": "./generated/host-ops.generated.ts",
       "default": "./generated/host-ops.generated.ts"
     },
-    "./service-identity": {
-      "types": "./src/service-identity.ts",
-      "import": "./src/service-identity.ts",
-      "default": "./src/service-identity.ts"
-    },
-    "./pe-service": "./src/service-credentials.ts",
-    "./pe-service-host": "./src/service-credentials.ts",
     "./pe-revit-contract": {
       "types": "./src/sdk-contract.ts",
       "import": "./src/sdk-contract.ts",
       "default": "./src/sdk-contract.ts"
-    },
-    "./pe-revit-cli": {
-      "types": "./src/sdk-cli.ts",
-      "import": "./src/sdk-cli.ts",
-      "default": "./src/sdk-cli.ts"
     },
     "./pe-api": {
       "types": "./src/pe-api.ts",
@@ -149,7 +116,20 @@
     "./agent/list-search": "./src/agent/list-search.ts",
     "./agent/page-keys": "./src/agent/page-keys.ts",
     "./agent/browser": "./src/agent/browser.ts",
-    "./agent/product": "./src/agent/product.ts"
+    "./agent/product": "./src/agent/product.ts",
+    "./homes": "./src/homes.ts",
+    "./node/kinds": "./src/node/kinds.ts",
+    "./node/outward-sends": "./src/node/outward-sends.ts",
+    "./node/pe-revit-cli": "./src/node/sdk-cli.ts",
+    "./node/product-paths": "./src/node/product-paths.ts",
+    "./node/script-revision": "./src/node/script-revision.ts",
+    "./node/service-credentials": "./src/node/service-credentials.ts",
+    "./node/service-identity": "./src/node/service-identity.ts",
+    "./node/shared-keys": "./src/node/shared-keys.ts",
+    "./node/windows-path": "./src/node/windows-path.ts",
+    "./runtime-owner": "./src/runtime-owner.ts",
+    "./script-inputs": "./src/script-inputs.ts",
+    "./storage-types": "./src/storage-types.ts"
   },
   "publishConfig": {
     "access": "public"

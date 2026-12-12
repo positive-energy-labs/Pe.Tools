@@ -1,8 +1,7 @@
 /** A kind binds location, decode and preservation. Only Kind.in mints a StoredFile. */
 import { join } from "node:path";
 import type { z } from "zod";
-import { productPathNames } from "./contracts/product.ts";
-import type { Home } from "./product-paths.ts";
+import { productPathNames } from "../contracts/product.ts";
 export {
   derivedKey,
   derivedName,
@@ -37,7 +36,6 @@ export {
   writeDerivedIn,
   rest,
   rested,
-  type HomeWrite,
   type StagedHomeWrite,
 } from "./store.ts";
 export { writeGenerated } from "./store.ts";
@@ -66,34 +64,16 @@ export const generatedKind = (segments: readonly string[]) => ({
   in: (root: string): GeneratedFile => mintGenerated(root, segments),
 });
 
-import { mintHomePath, mintStatePath, type HomePath, type StatePath } from "./store-paths.ts";
-export type { HomePath, StatePath } from "./store-paths.ts";
-export type At = "home" | "state";
-type PathAt<A extends At> = { home: HomePath; state: StatePath }[A];
-
-/**
- * This machine's state root, as the kernel needs it. Minted only by `stateTree()` in
- * `service-identity.ts`, the one table of machine-state paths.
- */
-export type StateRoot = {
-  readonly state: StatePath;
-  readonly blobs: StatePath;
-  readonly derived: StatePath;
-  readonly work: StatePath;
-  readonly pages: StatePath;
-  readonly runs: StatePath;
-  readonly podlessRuns: StatePath;
-  readonly t3: StatePath;
-  readonly agent: StatePath;
-  readonly peaWork: StatePath;
-  readonly homesConfig: StatePath;
-  readonly pluginDecisions: StatePath;
-  readonly shippedPods: StatePath;
-};
-/** A proven home, bound to the machine whose blob store keeps what a write into it replaces (ADR 0037 rule 7). Minted by `stateTree(root).home(home)`. */
-export type HomeRoot = Home & { readonly machine: StateRoot };
-/** A named folder of machine state, minted by stateTree().directory(). */
-export type StateDirectory = { readonly path: StatePath; readonly machine: StateRoot };
+import { mintHomePath, mintStatePath, type HomePath, type StatePath } from "../store-paths.ts";
+import type {
+  At,
+  DerivedDir,
+  HomeRoot,
+  LogKind,
+  PathAt,
+  StateDirectory,
+  StateRoot,
+} from "../storage-types.ts";
 type RootAt<A extends At> = {
   home: HomeRoot;
   state: StateRoot | StateDirectory;
@@ -240,21 +220,6 @@ export const fenceKind = <T, Args extends readonly unknown[] = []>(
     "fence",
   );
 
-export type Stored<T> =
-  | { kind: "ok"; value: T; sha256: string }
-  | { kind: "missing" }
-  | { kind: "kept"; reason: string };
-
-/** An append-only log in machine state, decoded one line at a time. Minted only by `LogKind.in`. */
-export type StoredLog<T> = {
-  readonly schema: z.ZodType<T>;
-  readonly path: StatePath;
-  readonly place: string;
-  readonly machine: StateRoot;
-};
-export type LogKind<T, Args extends readonly unknown[]> = {
-  in(root: StateRoot | StateDirectory, ...args: Args): StoredLog<T>;
-};
 export const stateLog = <T, Args extends readonly unknown[] = []>(
   spec: Pick<KindSpec<T, Args>, "place" | "schema" | "segments">,
 ): LogKind<T, Args> => ({
@@ -266,12 +231,6 @@ export const stateLog = <T, Args extends readonly unknown[] = []>(
   }),
 });
 
-/** A derived folder is the one place that is a home for one caller and state for another. */
-export type DerivedDir<P extends HomePath | StatePath = HomePath | StatePath> = {
-  readonly path: P;
-  readonly machine: StateRoot;
-  readonly file: (name: string) => P;
-};
 export type DerivedFile<P extends HomePath | StatePath = HomePath | StatePath> = {
   readonly path: P;
   readonly bytes: Buffer;

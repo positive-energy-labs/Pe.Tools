@@ -8,9 +8,9 @@ import {
   projectHomeRefusalText,
   sharedDriveRoot,
   userRoot,
-} from "@pe/host-contracts/product-paths";
+} from "@pe/host-contracts/node/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { sha256Hex } from "@pe/host-contracts/kinds";
+import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import { firmOwner } from "./reads/door.ts";
 
 /**

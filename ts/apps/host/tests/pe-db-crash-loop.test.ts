@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import { afterEach, expect, test } from "vite-plus/test";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 
 const roots: string[] = [];

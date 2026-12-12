@@ -15,7 +15,7 @@ import { dynamicCapabilityProvider, opRow } from "./capability-projections.ts";
 import { commands } from "./product-actions.generated.ts";
 import { linkedCatalog } from "./product-catalog.generated.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
-import type { SkillSnapshot } from "./skill-publication.ts";
+import type { SkillSnapshot } from "./skill-snapshot.ts";
 
 type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
@@ -35,7 +35,12 @@ export interface CapabilitySources {
 }
 
 /** Pure projection, ordered by compiled operations/routes, packaged content and scratch Pages. */
-export function buildCapabilities(sources: CapabilitySources): Capability[] {
+export type ScriptRevision = (members: PackageProjection["members"]) => string;
+
+export function buildCapabilities(
+  sources: CapabilitySources,
+  scriptRevision: ScriptRevision,
+): Capability[] {
   const generated = new Map<string, OpsCatalogEntry>(hostOpCatalog.map((op) => [op.key, op]));
   for (const op of tsOnlyOperationCatalog) generated.set(op.key, op);
   const hidden = new Set(
@@ -76,6 +81,6 @@ export function buildCapabilities(sources: CapabilitySources): Capability[] {
         },
       ];
     }),
-    ...dynamicCapabilityProvider(sources),
+    ...dynamicCapabilityProvider(sources, scriptRevision),
   ];
 }

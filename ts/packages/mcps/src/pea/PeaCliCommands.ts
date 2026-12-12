@@ -1,6 +1,6 @@
 import { contextFetch } from "@pe/runtime/context";
-import { isPeRouteId, createPeClient } from "./product-catalog.generated.ts";
-import { resolveDocumentScope, type AdmissionContext } from "../shared/admission.ts";
+import { isPeRouteId, createPeClient } from "@pe/product-catalog/catalog";
+import { resolveDocumentScope, type AdmissionContext } from "@pe/product-catalog/node/admission";
 import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,8 +14,8 @@ import {
   findCapabilities,
   mentionOf,
 } from "@pe/host-contracts/agent";
-import { ActionResultError } from "../shared/action-client.ts";
-import { HostRpcCaller } from "../shared/host-rpc-caller.js";
+import { ActionResultError } from "@pe/product-catalog/client/actions";
+import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
 import type { PodList } from "@pe/host-contracts/operation-types";
 import { readCatalog } from "./capability-tools.ts";
 import {
@@ -25,8 +25,8 @@ import {
   scriptClientTimeoutMs,
 } from "../shared/scripting.ts";
 import type { ScriptExecuteInput } from "../shared/scripting.ts";
-import { resolveHostBaseUrl, resolveWorkspaceKey } from "../shared/host-config.ts";
-import { asOptionalString, firstNonBlank } from "../shared/cli-values.ts";
+import { resolveHostBaseUrl, resolveWorkspaceKey } from "@pe/product-catalog/node/host-config";
+import { asOptionalString, firstNonBlank } from "@pe/product-catalog/client/cli-values";
 
 export interface PeaCliCommandOptions {
   hostBaseUrl?: string;

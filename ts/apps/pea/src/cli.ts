@@ -1,14 +1,12 @@
 import { cli, define } from "gunshi";
 import { renderUsage } from "gunshi/renderer";
+import { PeaCliCommands, PE_AGENT_SHELL_VARIABLE, startPeaMcp } from "@pe/mcps";
 import {
-  PeaCliCommands,
-  PE_AGENT_SHELL_VARIABLE,
   adoptTerminalContext,
   discoverHostBaseUrl,
   resolveWorkspaceKey,
-  startPeaMcp,
   verifyMcpHost,
-} from "@pe/mcps";
+} from "@pe/product-catalog/node/host-config";
 
 export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
   if (args[0] === "browser") {

@@ -202,6 +202,9 @@ importers:
       '@pe/mcps':
         specifier: workspace:*
         version: link:../../packages/mcps
+      '@pe/product-catalog':
+        specifier: workspace:*
+        version: link:../../packages/product-catalog
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../../products/rooms/contract
@@ -266,6 +269,9 @@ importers:
       '@pe/mcps':
         specifier: workspace:*
         version: link:../../packages/mcps
+      '@pe/product-catalog':
+        specifier: workspace:*
+        version: link:../../packages/product-catalog
       gunshi:
         specifier: ^0.29.5
         version: 0.29.5
@@ -318,9 +324,9 @@ importers:
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../packages/host-internal
-      '@pe/mcps':
+      '@pe/product-catalog':
         specifier: workspace:*
-        version: link:../../packages/mcps
+        version: link:../../packages/product-catalog
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../../products/rooms/contract
@@ -520,21 +526,12 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 'catalog:'
         version: 2.4.0
-      '@pe/duct-systems-contract':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/contract
-      '@pe/ducts-contract':
-        specifier: workspace:*
-        version: link:../../products/ducts/contract
-      '@pe/fans-contract':
-        specifier: workspace:*
-        version: link:../../products/fans/contract
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../host-contracts
-      '@pe/rooms-contract':
+      '@pe/product-catalog':
         specifier: workspace:*
-        version: link:../../products/rooms/contract
+        version: link:../product-catalog
       '@pe/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -572,6 +569,37 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+
+  packages/product-catalog:
+    dependencies:
+      '@pe/duct-systems-contract':
+        specifier: workspace:*
+        version: link:../../products/duct-systems/contract
+      '@pe/ducts-contract':
+        specifier: workspace:*
+        version: link:../../products/ducts/contract
+      '@pe/fans-contract':
+        specifier: workspace:*
+        version: link:../../products/fans/contract
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../host-contracts
+      '@pe/rooms-contract':
+        specifier: workspace:*
+        version: link:../../products/rooms/contract
+      '@pe/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 25.9.2
 
   packages/runtime:
     dependencies:
@@ -1278,9 +1306,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
-      '@pe/mcps':
+      '@pe/product-catalog':
         specifier: workspace:*
-        version: link:../../packages/mcps
+        version: link:../../packages/product-catalog
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2

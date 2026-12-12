@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { Deferred, Effect } from "effect";
 import { NodeRuntime } from "@effect/platform-node";
-import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
-import { serviceFilePath } from "@pe/host-contracts/pe-service";
+import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { publishDevTraySession } from "../scripts/dev-tray-session.ts";
 import { hostOwnership } from "./host-ownership.ts";
 

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import {
   capabilityPrincipals,
   defaultCapabilityIcon,
@@ -19,10 +18,9 @@ import {
   type ViewRoute,
 } from "@pe/host-contracts/agent";
 import { isTsOnlyOperationKey } from "./product-operations.generated.ts";
-import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
-import { opWrites } from "../shared/admission.ts";
-import type { SkillSnapshot } from "./skill-publication.ts";
-import type { CapabilitySources } from "./capabilities.ts";
+import { isReadEffect, type HostOperationDefinition } from "@pe/host-contracts/contracts";
+import type { SkillSnapshot } from "./skill-snapshot.ts";
+import type { CapabilitySources, ScriptRevision } from "./capability-rows.ts";
 export type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
@@ -31,7 +29,10 @@ export function podCapabilities(): Capability[] {
 }
 
 /** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
-export function dynamicCapabilityProvider(sources: CapabilitySources): Capability[] {
+export function dynamicCapabilityProvider(
+  sources: CapabilitySources,
+  scriptRevision: ScriptRevision,
+): Capability[] {
   const admitted = sources.admittedRoutes?.() ?? [];
   return [
     // V3: every admitted route's Work is a Pea door, builtin or Pod; a builtin registration already listed is not repeated.
@@ -100,7 +101,7 @@ export function dynamicCapabilityProvider(sources: CapabilitySources): Capabilit
           rank: 1,
         }),
       ),
-    ...sources.packages.flatMap((pod) => packageRows(pod, sources.scriptIcons)),
+    ...sources.packages.flatMap((pod) => packageRows(pod, sources.scriptIcons, scriptRevision)),
     ...sources.skills.map(skillRow),
     ...(sources.pages ?? []),
   ];
@@ -114,6 +115,7 @@ const visibilityRank: Record<string, number> = {
 };
 
 export function opRow(op: OpsCatalogEntry): Capability {
+  const mutates = !isReadEffect(op.effect);
   return {
     key: `op:${op.key}`,
     kind: "op",
@@ -123,9 +125,9 @@ export function opRow(op: OpsCatalogEntry): Capability {
     // [Op(Finds = ...)] is the op's search vocabulary; without it "point at" or "highlight" never reach the op.
     ...(op.searchTerms?.length ? { finds: [...op.searchTerms] } : {}),
     needs: op.needs === "nothing" && !isTsOnlyOperationKey(op.key) ? "session" : op.needs,
-    effect: opWrites(op) ? "command" : "query",
-    mutates: opWrites(op),
-    principal: capabilityPrincipals(opWrites(op), op.principal ?? nativePrincipals(op.actor)),
+    effect: mutates ? "command" : "query",
+    mutates,
+    principal: capabilityPrincipals(mutates, op.principal ?? nativePrincipals(op.actor)),
     input: parseSchema(op.requestSchemaJson),
     output: op.responseSchemaJson ? parseSchema(op.responseSchemaJson) : undefined,
     source: "catalog",
@@ -264,6 +266,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
 function packageRows(
   pod: PackageProjection,
   icons: CapabilitySources["scriptIcons"],
+  scriptRevision: ScriptRevision,
 ): Capability[] {
   if (pod.diagnostics.some((d) => d.severity === "error")) return [];
   return pod.contributions
@@ -299,7 +302,7 @@ function packageRows(
         package: {
           id: pod.id,
           path: member.path,
-          sha256: reference.kind === "script" ? scriptSourceRevision(pod.members) : member.sha256,
+          sha256: reference.kind === "script" ? scriptRevision(pod.members) : member.sha256,
         },
         projection: entry.projection,
         source: "packages",

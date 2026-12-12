@@ -9,7 +9,7 @@ import type { SessionInfo, SessionReceipt, Viewport } from "./browser.ts";
 import { decodeKeeperConfig } from "./keeper-config.ts";
 import { connectCdp, type CdpClient } from "./cdp.ts";
 import { getBrowserEndpoint, getProtocol } from "./protocol.ts";
-import { stateDirectory } from "@pe/host-contracts/service-identity";
+import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { CLOSE_BUDGET_MS, publishJson, publishSessionReceipt } from "./receipts.ts";
 import { acquireAttachment, releaseAttachment, type AttachmentLock } from "./attachment-lock.ts";
 import { guardianClient } from "./attached-guardian.ts";

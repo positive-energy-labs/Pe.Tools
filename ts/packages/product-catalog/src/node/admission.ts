@@ -1,5 +1,5 @@
-import { readFamilyCapture } from "./family-read-client.ts";
-import { productAdmissionPreflights } from "../pea/guides.generated.ts";
+import { readFamilyCapture } from "../client/family-read-client.ts";
+import { productAdmissionPreflights } from "../guides.generated.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 /** Catalog selection is an adapter; immutable request retention and execution belong to shared owners. */
 import {
@@ -20,20 +20,18 @@ import {
   type ActionNeed,
   type CapabilityNeeds,
 } from "@pe/host-contracts/agent";
-import {
-  commands,
-  commandTarget,
-  type SemanticActionKey,
-} from "../pea/product-actions.generated.ts";
-import {
-  isTsOnlyOperationKey,
-  tsOnlyOperationCatalog,
-} from "../pea/product-operations.generated.ts";
+import { commands, commandTarget, type SemanticActionKey } from "../product-actions.generated.ts";
+import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "../product-operations.generated.ts";
 import { HostRpcCaller } from "./host-rpc-caller.ts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
-import { readScheduleCapture } from "./schedule-client.ts";
-import { actionResult, submitAction, controlAction, recoverAction } from "./action-client.ts";
+import { readScheduleCapture } from "../client/schedule-client.ts";
+import {
+  actionResult,
+  submitAction,
+  controlAction,
+  recoverAction,
+} from "../client/action-client.ts";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
 import { resolveDocumentKey } from "@pe/host-contracts/agent/target";

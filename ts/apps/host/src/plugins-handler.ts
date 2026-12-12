@@ -1,5 +1,5 @@
-import { StateUnavailable } from "@pe/host-contracts/kinds";
-import { peRoutes } from "@pe/mcps/product-catalog";
+import { StateUnavailable } from "@pe/host-contracts/node/kinds";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import type { createContributionContent } from "./content-catalog.ts";
 
 /** Served behind `servePeRoute`: the route matched and its input parsed before this runs. */

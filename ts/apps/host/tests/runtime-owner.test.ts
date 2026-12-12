@@ -10,7 +10,7 @@ import { RevitBridgeDetached } from "../src/bridge.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { hostStatusRoute } from "../src/app.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
-import { sourceHostServiceName } from "@pe/host-contracts/service-identity";
+import { sourceHostServiceName } from "@pe/host-contracts/node/service-identity";
 
 test("real loopback HTTP refuses a foreign checkout before routing", async () => {
   const server = createServer();

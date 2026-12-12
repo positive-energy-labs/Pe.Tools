@@ -1,5 +1,5 @@
 import { blobRefSchema, type BlobRef } from "@pe/host-contracts/agent";
-import { rest, rested } from "@pe/host-contracts/kinds";
+import { rest, rested } from "@pe/host-contracts/node/kinds";
 import { hostState } from "./host-ownership.ts";
 import { refused } from "@pe/host-internal/command-executor";
 

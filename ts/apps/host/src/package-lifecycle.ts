@@ -1,4 +1,4 @@
-import { stateSegments } from "@pe/host-contracts/service-identity";
+import { stateSegments } from "@pe/host-contracts/node/service-identity";
 import { createHash } from "node:crypto";
 import { acquireContentRoots, contentRootsReady, contentRootsRefreshMs } from "./content-roots.ts";
 import { createPluginRuntime } from "@pe/host-contracts/agent";
@@ -11,20 +11,13 @@ import {
   type AdmittedPackage,
   type PodsRoots,
 } from "./packages.ts";
-import {
-  readAsync,
-  updateState,
-  stateKind,
-  type StateRoot,
-  type StoredFile,
-} from "@pe/host-contracts/kinds";
+import { readAsync, updateState, stateKind, type StoredFile } from "@pe/host-contracts/node/kinds";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { hostState } from "./host-ownership.ts";
 import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
 import { productPodsRootPath } from "./product-paths.ts";
-import {
-  builtinPeaSkillSnapshots,
-  type SkillSnapshot,
-} from "../../../packages/mcps/src/pea/skill-publication.ts";
+import { builtinPeaSkillSnapshots } from "@pe/product-catalog/node/skill-publication";
+import type { SkillSnapshot } from "@pe/product-catalog/skill-snapshot";
 
 type Contribution =
   | { kind: "package"; package: AdmittedPackage }

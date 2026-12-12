@@ -18,7 +18,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { sha256Hex } from "@pe/host-contracts/kinds";
+import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
@@ -27,8 +27,8 @@ import {
   type CommandContext,
 } from "@pe/host-internal/command-executor";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
-import { commands, tools } from "@pe/mcps/product-actions";
-import { settingOwners } from "@pe/mcps/product-contracts";
+import { commands, tools } from "@pe/product-catalog/actions";
+import { settingOwners } from "@pe/product-catalog/contracts";
 import { bridgeOpenModels } from "./file-homes.ts";
 import { resolveRibbonPage } from "./ribbon-settings.ts";
 import { writeSettingTier } from "./tiered-settings.ts";

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { devTrayDirectory, readJson, writeAtomic } from "./dev-tray-session.ts";
-import { trayOwnerArguments } from "@pe/host-contracts/service-identity";
+import { trayOwnerArguments } from "@pe/host-contracts/node/service-identity";
 
 const alive = (pid: number) => {
   try {

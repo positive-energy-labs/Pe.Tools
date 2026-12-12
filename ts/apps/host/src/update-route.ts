@@ -5,7 +5,7 @@ import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
 import { hostOwnership, hostState } from "./host-ownership.ts";
-import { serviceFilePath } from "@pe/host-contracts/pe-service";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
   createUpdateReader,

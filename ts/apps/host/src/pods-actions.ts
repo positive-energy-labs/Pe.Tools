@@ -10,7 +10,7 @@ import {
   type ScheduleMemberReceipt,
 } from "@pe/host-contracts/agent";
 import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { command, refused } from "@pe/host-internal/command-executor";
 import { runPods, sourceRunDirectory, type FamilyActionDependencies } from "./family-actions.ts";

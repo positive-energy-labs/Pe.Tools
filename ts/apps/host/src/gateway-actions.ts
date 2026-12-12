@@ -20,8 +20,8 @@ import {
 } from "@pe/host-internal/command-executor";
 import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
-import { commands } from "@pe/mcps/product-actions";
-import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
+import { commands } from "@pe/product-catalog/actions";
+import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
 import { Effect, Schema } from "effect";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";

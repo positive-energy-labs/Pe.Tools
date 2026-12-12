@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { osUserProductRoot } from "@pe/host-contracts/service-identity";
+import { osUserProductRoot } from "@pe/host-contracts/node/service-identity";
 import { BrowserError } from "./errors.ts";
 
 export interface AttachmentLock {

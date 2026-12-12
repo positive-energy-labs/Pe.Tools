@@ -2,7 +2,7 @@ import { bridgeOpenModels, fileHomes } from "./file-homes.ts";
 import { settingsFileExecutors } from "./settings-file-work.ts";
 import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
+import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
 import { FEED_PATH } from "@pe/host-contracts/agent";
 import { usesOf } from "@pe/host-contracts/agent/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
@@ -20,7 +20,7 @@ import {
 } from "./command-reads.ts";
 import { workStartExecutor } from "./work-start.ts";
 import { findingsExecutors } from "./slots/findings.ts";
-import { isAnyOperationKey } from "@pe/mcps/product-operations";
+import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
 import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import type { CommandExecutor, CommandRegistry } from "@pe/host-internal/command-executor";
@@ -46,7 +46,7 @@ import type { HttpRouter } from "effect/http";
 import { commandLeafRefusal } from "./bridge.ts";
 import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
 import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/host-contracts/agent";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 
 type HostDoorKind = "Reading" | "Act" | "Command" | "File";
 

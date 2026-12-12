@@ -3,10 +3,10 @@ import type { HomeWriteRow } from "@pe/host-contracts/agent";
 import {
   homeKind,
   writeHome,
-  type HomeWrite,
   type StagedHomeWrite,
   type StoredFile,
-} from "@pe/host-contracts/kinds";
+} from "@pe/host-contracts/node/kinds";
+import type { HomeWrite } from "@pe/host-contracts/storage-types";
 import { eq } from "drizzle-orm";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { z } from "zod";

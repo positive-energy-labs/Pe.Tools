@@ -1,11 +1,5 @@
-import {
-  stateKind,
-  read,
-  updateState,
-  StateOverLimit,
-  type StateRoot,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import { stateKind, read, updateState, StateOverLimit } from "@pe/host-contracts/node/kinds";
+import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { AdmittedRoutes } from "@pe/host-contracts/agent";
 import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";

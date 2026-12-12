@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 
-const src = resolve(import.meta.dirname, "../../../packages/mcps/src");
+const packages = resolve(import.meta.dirname, "../../../packages");
 
 test("raw Work reads stay inside route-workspace internals", () => {
   const root = resolve(import.meta.dirname, "../../..");
@@ -31,14 +31,21 @@ test("raw Work reads stay inside route-workspace internals", () => {
 });
 
 test("Pea has one capability admission door", () => {
-  const owners = readdirSync(src, { recursive: true })
+  const files = ["mcps", "product-catalog"].flatMap((name) =>
+    readdirSync(resolve(packages, name, "src"), { recursive: true }).map(
+      (file) => `${name}/src/${file}`,
+    ),
+  );
+  const owners = files
     .filter((path) => String(path).endsWith(".ts"))
     .flatMap((path) =>
       [
-        ...readFileSync(resolve(src, String(path)), "utf8").matchAll(/function runCapability\b/g),
+        ...readFileSync(resolve(packages, String(path)), "utf8").matchAll(
+          /function runCapability\b/g,
+        ),
       ].map(() => String(path).replaceAll("\\", "/")),
     );
-  expect(owners).toEqual(["shared/admission.ts"]);
+  expect(owners).toEqual(["product-catalog/src/node/admission.ts"]);
 });
 
 test("production workspace acquisitions carry context", () => {

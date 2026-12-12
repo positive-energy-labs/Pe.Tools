@@ -6,7 +6,8 @@ import { targetHomeDocument } from "@pe/host-internal/target-homes";
 import type { createContributionContent } from "./content-catalog.ts";
 
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { createCapabilityCatalogSource, type createRouteRegistrations } from "@pe/mcps";
+import { createCapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
+import type { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { Effect } from "effect";
 import { readBridge } from "./bridge.ts";
 import { hostMachineFace } from "./machine.ts";

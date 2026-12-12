@@ -1,14 +1,10 @@
 /** Pure stored-value contracts and content identity; I/O stays in store.ts. */
 import { createHash } from "node:crypto";
-import type { DerivedDir } from "./kinds.ts";
-import type { HomePath, StatePath } from "./store-paths.ts";
+import type { DerivedDir } from "../storage-types.ts";
+import type { HomePath, StatePath } from "../store-paths.ts";
 
 export const sha256Hex = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
-
-export type HomeWrite =
-  | { ok: true; sha256: string; priorSha256: string | null; priorBlob: string | null }
-  | { ok: false; kind: "conflict"; actualSha256: string | null };
 
 /** What a derived file is derived from: the source bytes and the producer's identity, options included. */
 export const derivedKey = (source: Uint8Array | string, producer: string) =>

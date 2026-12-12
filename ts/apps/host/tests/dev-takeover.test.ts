@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { readServiceFile } from "@pe/host-contracts/pe-service";
-import { sourceHostServiceName } from "@pe/host-contracts/service-identity";
+import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
+import { sourceHostServiceName } from "@pe/host-contracts/node/service-identity";
 import { hostOwnership } from "../src/host-ownership.ts";
 
 test("dev takeover keeps the incumbent serving until the SDK claim can proceed", async () => {

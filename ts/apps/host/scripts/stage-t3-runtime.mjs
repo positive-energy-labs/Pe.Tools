@@ -267,7 +267,7 @@ export async function preparePinnedT3Runtime() {
         "Pass --t3-dir with a p3 checkout built for this platform.",
     );
   }
-  const { osUserProductRoot } = await import("@pe/host-contracts/service-identity");
+  const { osUserProductRoot } = await import("@pe/host-contracts/node/service-identity");
   const output = join(osUserProductRoot(), "cache", "t3-runtime", sha256.toLowerCase());
   if (existsSync(output)) validateRuntimeFiles(output);
   else await stageT3Runtime(output, { archive, sha256, keepExisting: true });

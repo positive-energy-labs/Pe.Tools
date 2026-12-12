@@ -1,4 +1,5 @@
-import { appendLinesBounded, stateLog, type StoredLog } from "@pe/host-contracts/kinds";
+import { appendLinesBounded, stateLog } from "@pe/host-contracts/node/kinds";
+import type { StoredLog } from "@pe/host-contracts/storage-types";
 import { getSystemErrorMap } from "node:util";
 import { z } from "zod";
 

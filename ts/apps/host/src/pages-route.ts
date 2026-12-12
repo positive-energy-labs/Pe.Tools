@@ -1,6 +1,6 @@
 import { reveal } from "@pe/host-contracts/credential-read";
 import { peMountKind, requireHostMount, requirePeMount } from "./command-registry.ts";
-import { stateScope } from "@pe/host-contracts/service-identity";
+import { stateScope } from "@pe/host-contracts/node/service-identity";
 import {
   acquireContentRoots,
   contentRootsReady,
@@ -10,8 +10,8 @@ import {
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER, runSdkBoundary, readSessionScope } from "./sdk-session.ts";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
-import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
-import { peRoutes } from "@pe/mcps/product-catalog";
+import { servePeRoute, peClientScript, matchPeRoute } from "@pe/product-catalog/catalog";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import { paneIntentQuery, paneSyncSchema } from "@pe/host-contracts/agent/browser";
 /** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import { readFileSync, watch } from "node:fs";
@@ -100,9 +100,9 @@ import {
   updateState,
   stateKind,
   stateLog,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
-import { stateDirectory } from "@pe/host-contracts/service-identity";
+} from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { nativeViews, type NativeViews } from "./page-native-view.ts";
 import { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";

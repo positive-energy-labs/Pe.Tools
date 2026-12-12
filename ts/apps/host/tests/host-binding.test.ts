@@ -11,16 +11,16 @@ import {
   claimServiceHost,
   chooseServicePort,
   type ServiceHostHandle,
-} from "@pe/host-contracts/pe-service-host";
+} from "@pe/host-contracts/node/service-credentials";
 import {
   currentDiagnosticSecrets,
   readCredential,
   reveal,
 } from "@pe/host-contracts/credential-read";
-import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
+import { discoverService, readServiceFile } from "@pe/host-contracts/node/service-credentials";
 import { createServiceFile, writeServiceFile } from "@pe/revit-client/pe-service";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { hostServiceName } from "@pe/host-contracts/service-identity";
+import { hostServiceName } from "@pe/host-contracts/node/service-identity";
 import { installedPort, prepareHostBinding } from "../src/host-lifecycle.ts";
 import type { HostOwnership } from "../src/host-ownership.ts";
 

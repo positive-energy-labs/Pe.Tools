@@ -26,13 +26,13 @@ import {
   type PlaceOpenIdentity,
 } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { commands } from "@pe/mcps/product-actions";
+import { commands } from "@pe/product-catalog/actions";
 import {
   type CapabilityIntent,
   resolveDocumentScope,
   runCapability,
-} from "../../../packages/mcps/src/shared/admission.ts";
-import { recoverAction } from "@pe/mcps/actions";
+} from "@pe/product-catalog/node/admission";
+import { recoverAction } from "@pe/product-catalog/client/actions";
 import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";

@@ -8,7 +8,7 @@ import {
   HOST_CONTEXT_VARIABLE,
   PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
-import { resolveHostBaseUrl } from "./shared/host-config.ts";
+import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import { PE_AGENT_SHELL_VARIABLE, contextFetch } from "@pe/runtime/context";
 
 /**

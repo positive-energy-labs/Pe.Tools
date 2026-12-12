@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test } from "vite-plus/test";
-import { stateTree } from "@pe/host-contracts/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { decodeKeeperConfig, decodeGuardianConfig } from "../src/keeper-config.ts";
 
 const roots: string[] = [];

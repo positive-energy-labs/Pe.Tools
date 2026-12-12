@@ -2,7 +2,7 @@ import {
   maskKnownSecretsInText,
   maskSerializedSecrets,
 } from "@pe/host-contracts/agent/diagnostic-redaction";
-import { stateKind } from "@pe/host-contracts/kinds";
+import { stateKind } from "@pe/host-contracts/node/kinds";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import {
@@ -32,7 +32,7 @@ const pageExportKind = stateKind({
 export type PageExportInput = {
   directory: string;
   /** Where the export is kept: the Page's machine-state folder, never the Page's own folder in a home. */
-  exports: import("@pe/host-contracts/kinds").StateDirectory;
+  exports: import("@pe/host-contracts/storage-types").StateDirectory;
   page: string;
   exportedAt: string;
   document: unknown;

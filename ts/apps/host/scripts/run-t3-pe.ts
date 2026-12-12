@@ -87,8 +87,8 @@ for (const { path, make } of Object.values(inputs))
 // refused on every call.
 const { createJiti } = await import("jiti");
 const { checkoutRootFrom, sourceHostServiceName } = await createJiti(import.meta.url).import<
-  typeof import("@pe/host-contracts/service-identity")
->("@pe/host-contracts/service-identity");
+  typeof import("@pe/host-contracts/node/service-identity")
+>("@pe/host-contracts/node/service-identity");
 const service = sourceHostServiceName(checkoutRootFrom(hostDir)!);
 const ownerFile = join(inputs.web.path, "pe-web-build.json");
 const built = existsSync(ownerFile)

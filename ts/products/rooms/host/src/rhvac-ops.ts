@@ -2,7 +2,7 @@ import type { ModelRoom, StagedRoomEdit } from "@pe/rooms-contract/takeoffs";
 import { refused } from "@pe/host-internal/command-executor";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { productScratchPath } from "@pe/host-contracts/service-identity";
+import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Option } from "effect";
 import type {
@@ -17,7 +17,7 @@ import type {
   RhvacSyncResult,
   RhvacTakeoffData,
 } from "@pe/rooms-contract/local-operations";
-import { checkoutLayout } from "@pe/host-contracts/service-identity";
+import { checkoutLayout } from "@pe/host-contracts/node/service-identity";
 import {
   readDirectoryEntriesOrEmpty,
   readFileStringBomAwareOrEmpty,

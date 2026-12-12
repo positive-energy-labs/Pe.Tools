@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { productScratchPath } from "@pe/host-contracts/service-identity";
+import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 
 /**

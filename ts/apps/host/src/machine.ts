@@ -1,18 +1,14 @@
 import { cliFence } from "./sdk-document-identity.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { readdir } from "node:fs/promises";
-import { filesystemPath, windowsPath } from "@pe/host-contracts/windows-path";
+import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
-import {
-  createStateCache,
-  stateKind,
-  updateState,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import { createStateCache, stateKind, updateState } from "@pe/host-contracts/node/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import {
   canonicalRouteInput,
   documentKeySchema,
@@ -48,7 +44,7 @@ import {
   type SessionListResult,
   type SessionObservation as SdkSessionObservation,
 } from "@pe/host-contracts/pe-revit-contract";
-import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
+import { discoverService, readServiceFile } from "@pe/host-contracts/node/service-credentials";
 import { runPeRevitCli } from "./session-route.ts";
 import { hostOwnership, hostRevitState } from "./host-ownership.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";

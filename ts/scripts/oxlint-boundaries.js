@@ -3,6 +3,7 @@
  * Replaces redundant Vitest regex/AST guard suites with instant per-edit lint checks.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { extname, join, posix, resolve } from "node:path";
 
 const TS_ROOT = resolve(import.meta.dirname, "..").replaceAll("\\", "/");
@@ -199,8 +200,8 @@ function visitModuleSpecifiers(onSpec) {
 }
 
 const PRODUCT_PATH_MODULES = new Set([
-  "packages/host-contracts/src/product-paths.ts",
-  "packages/host-contracts/src/service-identity.ts",
+  "packages/host-contracts/src/node/product-paths.ts",
+  "packages/host-contracts/src/node/service-identity.ts",
   "apps/host/src/acquisition.ts",
   "apps/host/src/machine.ts",
   "apps/host/src/product-paths.ts",
@@ -238,6 +239,7 @@ const DUCTS_FORBIDDEN_TAGS = new Set(["Pane", "PaneSplit", "Halves", "TeachingLa
 const ROUTE_HOST_DOORS = new Set(["peClient", "callOp", "callCompose", "callHostRpc", "hostFetch"]);
 const INERT_ACTION_CLIENT_EXPORTS = new Set([
   "actionResult",
+  "bindActionObserver",
   "inspectRetainedActions",
   "DetachedAction",
 ]);
@@ -378,17 +380,24 @@ const importBoundariesRule = {
         report(node, `${file} must use shared path rules instead of "${spec}".`);
       }
 
-      // 6. Shared packages (excluding mcps) cannot import products or @pe/mcps
+      // 6. Generated catalog modules compose product declarations. Shared packages cannot depend on MCP.
       if (inSharedPkg) {
         const normalized = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : spec;
         const pkgRoot = spec
           .split("/")
           .slice(0, spec.startsWith("@") ? 2 : 1)
           .join("/");
-        if (
+        const catalogDeclaration =
+          /^packages\/product-catalog\/src\/(?:product-[a-z]+|guides)\.generated\.ts$/.test(file) &&
+          PRODUCT_PACKAGES.some(
+            ({ layer, name }) => layer === "contract" && spec === name + "/product",
+          );
+        const importsProduct =
           PRODUCT_NAMES.has(pkgRoot) ||
           normalized === "products" ||
-          normalized.startsWith("products/") ||
+          normalized.startsWith("products/");
+        if (
+          (importsProduct && !catalogDeclaration) ||
           pkgRoot === "@pe/mcps" ||
           normalized === "packages/mcps" ||
           normalized.startsWith("packages/mcps/")
@@ -415,14 +424,33 @@ const importBoundariesRule = {
       // 8. Lower packages direction (host-contracts, runtime, ui)
       if (inLowerPkgSrc) {
         const forbidden =
-          /^@pe\/(?:mcps|host|web)(?:\/|$)/.test(spec) ||
+          /^@pe\/(?:mcps|product-catalog|host|web)(?:\/|$)/.test(spec) ||
           /(?:^|\/)apps\/(?:host|web)(?:\/|$)/.test(spec) ||
-          /(?:^|\/)mcps(?:\/|$)/.test(spec) ||
+          /(?:^|\/)(?:mcps|product-catalog)(?:\/|$)/.test(spec) ||
           (pkgName !== "runtime" &&
             (/^@pe\/runtime(?:\/|$)/.test(spec) || /(?:^|\/)runtime(?:\/|$)/.test(spec)));
         if (forbidden) {
           report(node, `Lower package "${pkgName}" cannot depend on "${spec}".`);
         }
+      }
+
+      // Portable contracts and assembled registries cannot pull Node adapters into their graphs.
+      const contractSource = "packages/host-contracts/src/";
+      const catalogSource = "packages/product-catalog/src/";
+      const portable =
+        (file.startsWith(contractSource) && !file.startsWith(contractSource + "node/")) ||
+        (file.startsWith(catalogSource) &&
+          !file.startsWith(catalogSource + "node/") &&
+          !file.startsWith(catalogSource + "client/"));
+      if (portable) {
+        const target = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : spec;
+        if (
+          isBuiltin(spec) ||
+          /^@pe\/(?:host-contracts|product-catalog)\/node\//.test(target) ||
+          target.startsWith(contractSource + "node/") ||
+          target.startsWith(catalogSource + "node/")
+        )
+          report(node, `Portable module "${file}" cannot import Node module "${spec}".`);
       }
 
       // 9. host-contracts/agent leaf & ducts-domain boundary
@@ -683,12 +711,22 @@ const routeBoundariesRule = {
         const clean = resolved.replace(/\.[cm]?[jt]sx?$/, "");
         if (clean === "apps/web/src/host/client") {
           report(node, `ADR 0026: bypass of kernel host door via "${spec}".`);
-        } else if (clean === "packages/mcps/src/shared/action-client") {
+        } else if (
+          clean === "packages/product-catalog/src/client/action-client" ||
+          clean === "@pe/product-catalog/client/actions"
+        ) {
           const named =
             kind === "import" && node.specifiers?.every((s) => s.type === "ImportSpecifier");
           const bad =
             !named ||
-            node.specifiers.some((s) => !INERT_ACTION_CLIENT_EXPORTS.has(getImportedName(s) ?? ""));
+            node.specifiers.some((s) => {
+              const name = getImportedName(s);
+              // The root route supplies the action client to ElementActionSubmission.
+              return (
+                !INERT_ACTION_CLIENT_EXPORTS.has(name ?? "") &&
+                !(file === "apps/web/src/routes/__root.tsx" && name === "submitAction")
+              );
+            });
           if (bad)
             report(node, `ADR 0026: bypass of kernel host door via action-client "${spec}".`);
         } else if (kind === "import") {

@@ -1,9 +1,9 @@
 import { dirname, join } from "node:path";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
-import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/pe-service";
-import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { trayOwnerArguments } from "@pe/host-contracts/service-identity";
+import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { trayOwnerArguments } from "@pe/host-contracts/node/service-identity";
 import { hostOwnership } from "./host-ownership.ts";
 
 export function trayExecutable() {

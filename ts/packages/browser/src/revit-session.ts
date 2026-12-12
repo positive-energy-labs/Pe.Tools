@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { productIdentity } from "@pe/host-contracts/contracts";
-import { peRevitLaunch, run } from "@pe/host-contracts/pe-revit-cli";
+import { peRevitLaunch, run } from "@pe/host-contracts/node/pe-revit-cli";
 import { decodeVerbEnvelope, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
 import { BrowserError } from "./errors.ts";

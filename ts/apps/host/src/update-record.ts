@@ -4,7 +4,7 @@ import {
   sdkSchema,
   type MachineUpdatePlan,
 } from "@pe/host-contracts/decoders";
-import { fenceKind } from "@pe/host-contracts/kinds";
+import { fenceKind } from "@pe/host-contracts/node/kinds";
 import { z } from "zod";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });

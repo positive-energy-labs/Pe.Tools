@@ -1,0 +1,47 @@
+{
+  "name": "@pe/product-catalog",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./actions": "./src/product-actions.generated.ts",
+    "./capability-rows": "./src/capability-rows.ts",
+    "./catalog": "./src/product-catalog.generated.ts",
+    "./client/actions": "./src/client/action-client.ts",
+    "./client/automatic-updates": "./src/client/rpc-client.ts",
+    "./client/cli-values": "./src/client/cli-values.ts",
+    "./contracts": "./src/product-contracts.generated.ts",
+    "./guides": "./src/guides.generated.ts",
+    "./node/admission": "./src/node/admission.ts",
+    "./node/capabilities": "./src/node/capabilities.ts",
+    "./node/families-admission": "./src/node/families-admission.ts",
+    "./node/host-config": "./src/node/host-config.ts",
+    "./node/host-rpc-caller": "./src/node/host-rpc-caller.ts",
+    "./node/routes": "./src/node/routes.ts",
+    "./node/skill-home": "./src/node/skill-home.ts",
+    "./node/skill-publication": "./src/node/skill-publication.ts",
+    "./operations": "./src/product-operations.generated.ts",
+    "./skill-snapshot": "./src/skill-snapshot.ts"
+  },
+  "dependencies": {
+    "@pe/duct-systems-contract": "workspace:*",
+    "@pe/ducts-contract": "workspace:*",
+    "@pe/fans-contract": "workspace:*",
+    "@pe/host-contracts": "workspace:*",
+    "@pe/rooms-contract": "workspace:*",
+    "@pe/runtime": "workspace:*",
+    "effect": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  },
+  "pe": {
+    "generatedProductDependencies": [
+      "@pe/duct-systems-contract",
+      "@pe/ducts-contract",
+      "@pe/fans-contract",
+      "@pe/rooms-contract"
+    ]
+  }
+}

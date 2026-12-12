@@ -36,8 +36,8 @@ const rootRead =
 const shellRootRead =
   /(?:\benv(?:\.|\[\s*["'])|\$env:|GetEnvironmentVariable\s*\(\s*["'])(?:LOCALAPPDATA|APPDATA|USERPROFILE|TEMP|TMP)\b|GetFolderPath\s*\(\s*["'](?:LocalApplicationData|ApplicationData|UserProfile|MyDocuments)\b/i;
 const resolvers = new Set([
-  "ts/packages/host-contracts/src/product-paths.ts",
-  "ts/packages/host-contracts/src/service-identity.ts",
+  "ts/packages/host-contracts/src/node/product-paths.ts",
+  "ts/packages/host-contracts/src/node/service-identity.ts",
   "dotnet/Pe.Shared.Product/ProductPathing.cs",
   "tools/product-paths.ps1",
 ]);

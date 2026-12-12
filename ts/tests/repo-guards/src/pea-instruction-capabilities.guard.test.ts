@@ -1,16 +1,20 @@
 import { expect, test } from "vite-plus/test";
-import { buildCapabilities } from "../../../packages/mcps/src/pea/capabilities.ts";
-import { builtinPeaSkillSnapshots } from "../../../packages/mcps/src/pea/skill-publication.ts";
+import { buildCapabilities } from "@pe/product-catalog/capability-rows";
+import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
+import { builtinPeaSkillSnapshots } from "@pe/product-catalog/node/skill-publication";
 import { peaAgentInstructions } from "../../../packages/mcps/src/pea/instructions.ts";
 
 test("every concrete capability key in Pea instructions resolves in the catalog", () => {
   const catalog = new Set(
-    buildCapabilities({
-      ops: [],
-      routes: [],
-      packages: [],
-      skills: builtinPeaSkillSnapshots(),
-    }).map((row) => row.key),
+    buildCapabilities(
+      {
+        ops: [],
+        routes: [],
+        packages: [],
+        skills: builtinPeaSkillSnapshots(),
+      },
+      scriptSourceRevision,
+    ).map((row) => row.key),
   );
   // Parameterized keys describe protocol shapes, not catalog rows.
   const named = [

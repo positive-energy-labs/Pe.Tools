@@ -4,10 +4,10 @@ import { once } from "node:events";
 import { createServer } from "vite-plus";
 import {
   checkoutRootFrom,
-  hostProcessIdentity,
   productRoot,
   productScratchPath,
-} from "@pe/host-contracts/service-identity";
+} from "@pe/host-contracts/node/service-identity";
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 
 if (!process.send) throw new Error("Run vp run dev from the host or workspace package.");
 const disconnected = once(process, "disconnect");

@@ -6,18 +6,20 @@ import {
   hostProcessIdentity,
   scriptingWorkspaceIdentity,
 } from "@pe/host-contracts/contracts";
-import { discoverServiceSync, normalizeSourceRoot } from "@pe/host-contracts/pe-service";
+import {
+  discoverServiceSync,
+  normalizeSourceRoot,
+} from "@pe/host-contracts/node/service-credentials";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import {
   checkoutRootFrom,
   hostContextTokenPath,
   productRoot,
   runtimeOwnerRejection,
-} from "@pe/host-contracts/service-identity";
-import { firstNonBlank } from "./cli-values.ts";
+} from "@pe/host-contracts/node/service-identity";
+import { firstNonBlank } from "../client/cli-values.ts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 
-export { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
 
 /**
@@ -150,7 +152,10 @@ export async function adoptTerminalContext() {
     );
     if (token) process.env[HOST_CONTEXT_VARIABLE] = reveal(token);
   } catch (error) {
-    console.warn("ts/packages/mcps/src/shared/host-config.ts: fallback after failure", error);
+    console.warn(
+      "ts/packages/product-catalog/src/node/host-config.ts: fallback after failure",
+      error,
+    );
     // No host has written a token for this runtime: reads only.
   }
 }

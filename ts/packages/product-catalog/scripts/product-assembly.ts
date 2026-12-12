@@ -5,12 +5,12 @@ import { z } from "zod";
 import { assertProductDoor } from "@pe/host-contracts/agent/pe-api";
 
 export const productAssemblyPaths = {
-  actions: "ts/packages/mcps/src/pea/product-actions.generated.ts",
-  catalog: "ts/packages/mcps/src/pea/product-catalog.generated.ts",
-  contracts: "ts/packages/mcps/src/pea/product-contracts.generated.ts",
-  guides: "ts/packages/mcps/src/pea/guides.generated.ts",
+  actions: "ts/packages/product-catalog/src/product-actions.generated.ts",
+  catalog: "ts/packages/product-catalog/src/product-catalog.generated.ts",
+  contracts: "ts/packages/product-catalog/src/product-contracts.generated.ts",
+  guides: "ts/packages/product-catalog/src/guides.generated.ts",
   executors: "ts/apps/host/src/product-executors.generated.ts",
-  operations: "ts/packages/mcps/src/pea/product-operations.generated.ts",
+  operations: "ts/packages/product-catalog/src/product-operations.generated.ts",
 };
 
 const manifest = z.object({ name: z.string() });
@@ -187,7 +187,7 @@ export function renderProductAssembly(checkout: string) {
       ),
     },
     dependencies: {
-      "ts/packages/mcps/package.json": names(declared.map((row) => row.contract)),
+      "ts/packages/product-catalog/package.json": names(declared.map((row) => row.contract)),
       "ts/apps/host/package.json": names([
         ...declared.map((row) => row.host),
         ...rows.filter((row) => row.route).flatMap((row) => [row.host?.name, row.contract?.name]),

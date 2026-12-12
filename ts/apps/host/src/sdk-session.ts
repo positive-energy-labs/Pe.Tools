@@ -31,7 +31,7 @@ import {
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
 import { runPeRevitCli } from "./session-route.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
+import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 
 /** Promise boundary for the host's SDK and native-read adapters. */
 export function runSdkBoundary<A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions) {

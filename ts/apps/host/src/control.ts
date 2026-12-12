@@ -23,7 +23,7 @@ import {
   reveal,
   type Secret,
 } from "@pe/host-contracts/credential-read";
-import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
+import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { Refused } from "@pe/host-internal/refused";
 import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";

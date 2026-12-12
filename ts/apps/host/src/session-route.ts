@@ -19,7 +19,7 @@ import {
   sessionLogsArgv,
   opListArgv,
 } from "@pe/host-contracts/pe-revit-contract";
-import { checkoutLayout } from "@pe/host-contracts/service-identity";
+import { checkoutLayout } from "@pe/host-contracts/node/service-identity";
 import { hostRevitState, type HostLane } from "./host-ownership.ts";
 import { peRevitLauncher, validatePeRevitEnvelope, withStderr } from "./pe-revit-launch.ts";
 import { runHostChild } from "@pe/host-internal/host-child";

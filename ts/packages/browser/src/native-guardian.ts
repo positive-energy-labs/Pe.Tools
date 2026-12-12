@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { checkoutRootFrom, installedNodeApp } from "@pe/host-contracts/service-identity";
+import { checkoutRootFrom, installedNodeApp } from "@pe/host-contracts/node/service-identity";
 import { Effect, FileSystem, Scope } from "effect";
 import { BrowserError } from "./errors.ts";
 

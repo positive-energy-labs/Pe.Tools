@@ -3,10 +3,13 @@
 
 import { productIdentity } from "@pe/host-contracts/contracts";
 import { hostOwnership, hostRevitState, type HostOwnership } from "./host-ownership.ts";
-import { peRevitLaunch, type PeRevitLaunch } from "@pe/host-contracts/pe-revit-cli";
+import { peRevitLaunch, type PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
 
-export { validatePeRevitEnvelope, parsePeRevitEnvelope } from "@pe/host-contracts/pe-revit-cli";
-export type { PeRevitLaunch } from "@pe/host-contracts/pe-revit-cli";
+export {
+  validatePeRevitEnvelope,
+  parsePeRevitEnvelope,
+} from "@pe/host-contracts/node/pe-revit-cli";
+export type { PeRevitLaunch } from "@pe/host-contracts/node/pe-revit-cli";
 
 export function peRevitLauncher(
   ownership: Pick<HostOwnership, "lane" | "sourceRoot"> = hostOwnership,

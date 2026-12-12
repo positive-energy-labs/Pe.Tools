@@ -5,14 +5,15 @@
  */
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
-import { homeKind, read, readHomeAsync, type StateRoot, type Stored } from "./kinds.ts";
+import { homeKind, read, readHomeAsync } from "./kinds.ts";
+import type { StateRoot, Stored } from "../storage-types.ts";
 import {
   minimumKnownCredentialLength,
   readCredential,
   releaseCredential,
   reveal,
   type Secret,
-} from "./credential-read.ts";
+} from "../credential-read.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;

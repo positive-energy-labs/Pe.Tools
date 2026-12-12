@@ -1,6 +1,6 @@
 import { makeHostPeRoutes } from "./pe-services.ts";
 import { Option } from "effect";
-import { serviceFilePath } from "@pe/host-contracts/pe-service";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { CaptureStore } from "@pe/host-internal/sqlite";
@@ -19,7 +19,7 @@ import {
 } from "./pe-routes.ts";
 
 import { createHash } from "node:crypto";
-import { type StateDirectory } from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import type { ReceiptStamp } from "@pe/host-contracts/agent";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -30,13 +30,13 @@ import {
 import { type HostInputLane } from "@pe/host-internal/input-recording";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 
-import { linkedCatalog } from "@pe/mcps/product-catalog";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { resolve } from "node:path";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
-import type { ServiceFile } from "@pe/host-contracts/pe-service";
-import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
+import type { ServiceFile } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
 import type { ClaimTelemetry } from "./claim-telemetry.ts";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
