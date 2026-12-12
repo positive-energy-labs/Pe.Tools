@@ -1,6 +1,7 @@
 /** Generate the host contracts and their command table within the root codegen launch. */
 import { spawnSync } from "node:child_process";
 import { constants } from "node:os";
+import { resolve } from "node:path";
 
 const stages: [string, ...string[]][] = [
   ["pnpm", "--fail-if-no-match", "--filter", "@pe/host-contracts", "codegen"],
@@ -8,7 +9,7 @@ const stages: [string, ...string[]][] = [
 ];
 for (const [bin, ...args] of stages) {
   const done = spawnSync(bin, args, {
-    cwd: import.meta.dirname + "/..",
+    cwd: resolve(import.meta.dirname, ".."),
     stdio: "inherit",
     shell: process.platform === "win32" && bin !== process.execPath,
   });

@@ -590,8 +590,12 @@ def heavy_wait(raw):
     raise ValueError(f"{WAIT_ENV}/--wait must be finite nonnegative seconds")
 
 
+def heavy_home_path(env):
+    return Path(env.get(HOME_ENV) or Path.home() / ".local" / "state" / "pe-tools" / "heavy").resolve()
+
+
 def heavy_home(env):
-    home = Path(env.get(HOME_ENV) or Path.home() / ".local" / "state" / "pe-tools" / "heavy").resolve()
+    home = heavy_home_path(env)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     return home
 
@@ -620,6 +624,10 @@ def pool_limits(home, env):
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(limits, file)
         pending.replace(config)
+    if not (isinstance(limits, list) and len(limits) == 2
+            and all(type(n) is int and n > 0 for n in limits)):
+        raise ValueError(f"{config} must be [slots, workers] with two positive integers; "
+                         "stop the pool's supervisors and remove only that file")
     return limits
 
 
@@ -643,6 +651,12 @@ def slot_holder(path):
         return None
     finally:
         os.close(fd)
+
+
+def describe_holder(row, now):
+    age = max(0, now - int(row.get("since", now)))
+    return (f"{row['label']} (pid {row['pid']}, held {age // 60}m{age % 60:02d}s, "
+            f"checkout {row['checkout']})")
 
 
 def held_slots(home, slots):
@@ -695,13 +709,15 @@ def acquire(label, home, env, wait, check_cancelled):
                     slot_file(home, index), label, rows, slots, budget, ceiling, checkout,
                 )
                 return fd, f"{index}:{pid}:{nonce}", workers
-        names = ", ".join(f"{row['label']} (checkout {row['checkout']})" for row in rows.values())
+        wall = int(time.time())
+        names = ", ".join(describe_holder(rows[i], wall) for i in sorted(rows))
         now = time.monotonic()
         if now >= deadline:
-            raise TimeoutError(f"{WAIT_ENV}/--wait={wait:g}s expired; heavy slots held by {names}")
+            raise TimeoutError(f"{WAIT_ENV}/--wait={wait:g}s expired; heavy slots held by {names}; "
+                               "`reservation.py status` lists holders, PE_HEAVY=off bypasses admission")
         if now >= next_status:
-            print(f"heavy slot: waiting for {names}; up to {deadline - now:.0f} s more",
-                  file=sys.stderr, flush=True)
+            print(f"heavy slot: waiting for {names}; up to {deadline - now:.0f} s more "
+                  "(PE_HEAVY=off bypasses admission)", file=sys.stderr, flush=True)
             next_status = now + 60
         time.sleep(min(0.2, deadline - now))
 
@@ -803,9 +819,27 @@ def launch(argv, parent):
         os.close(fd)
 
 
+def status(env):
+    """reservation.py status: read-only view of the heavy pool. Never initialises it."""
+    home = heavy_home_path(env)
+    if not (home / "pool.json").is_file():
+        print(f"heavy pool {home}: not initialised (the first launch records its limits)")
+        return 0
+    with pool_transaction(home):
+        slots, budget = pool_limits(home, env)
+        rows = held_slots(home, slots)
+    print(f"heavy pool {home}: {len(rows)}/{slots} slots held, worker budget {budget}")
+    now = int(time.time())
+    for index in sorted(rows):
+        print(f"  slot {index}: {describe_holder(rows[index], now)}, {rows[index]['workers']} workers")
+    return 0
+
+
 if __name__ == "__main__":
     try:
         verb = sys.argv[1] if len(sys.argv) > 1 else ""
+        if verb == "status":
+            sys.exit(status(dict(os.environ)))
         sys.exit(launch(sys.argv[2:], os.getppid()) if verb == "run" else run(sys.argv[1:]))
     except LaunchCancelled as error:
         sys.exit(128 + error.args[0])

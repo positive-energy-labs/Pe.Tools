@@ -123,7 +123,25 @@ class LaunchTests(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 2)
         self.assertEqual(json.loads((self.home / "pool.json").read_text()), [1, 2])
         self.assertEqual(self.read_slot()["pid"], first.pid)
+        self.assertIn(f"(pid {first.pid}, held ", result.stderr)
+        self.assertIn("PE_HEAVY=off bypasses admission", result.stderr)
+        status = self.run_command([PYTHON, str(RESERVATION), "status"])
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn("1/1 slots held, worker budget 2", status.stdout)
+        self.assertIn(f"slot 0: verify (pid {first.pid}", status.stdout)
         self.assertEqual(self.launch(PYTHON, "-c", "pass", options=("--wait", "nan")).returncode, 3)
+
+    def test_status_never_initialises_and_corrupt_pool_holds(self):
+        status = self.run_command([PYTHON, str(RESERVATION), "status"])
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn("not initialised", status.stdout)
+        self.assertFalse(self.home.exists())
+        self.home.mkdir(mode=0o700)
+        for bad in ("[1]", "[0, 2]", '["1", 2]', "[1, 2.5]", "{}", "not json"):
+            (self.home / "pool.json").write_text(bad)
+            result = self.launch(PYTHON, "-c", "raise SystemExit(99)")
+            self.assertEqual(result.returncode, 3, (bad, result.stderr))
+            self.assertIn("HOLD:", result.stderr)
 
     def test_concurrent_arrivals_stay_inside_budget_or_one_worker_floor(self):
         for budget in (6, 2):

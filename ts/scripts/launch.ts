@@ -23,6 +23,7 @@ if (!label || separator !== "--" || !command) {
 }
 
 const env = { ...process.env };
+const bin = command === "node" ? process.execPath : command;
 const watch = label === "test" && args.some((arg) => arg === "watch" || arg === "--watch");
 const direct =
   process.platform === "win32" ||
@@ -34,11 +35,7 @@ if (!direct) {
   const interpreter = python(env);
   if (interpreter) {
     // Replace the public launcher PID. The Python supervisor receives signals directly.
-    process.execve(
-      interpreter,
-      [interpreter, reservation, "run", label, "--", command, ...args],
-      env,
-    );
+    process.execve(interpreter, [interpreter, reservation, "run", label, "--", bin, ...args], env);
   }
   console.error(`heavy launch ${label}: no working Python 3.9+ on PATH`);
   if (env.PE_HEAVY_GRANT !== undefined) process.exit(3);
@@ -47,7 +44,6 @@ if (!direct) {
 
 delete env.PE_HEAVY_GRANT;
 delete env.PE_HEAVY_DEPTH;
-const bin = command === "node" ? process.execPath : command;
 const child = spawnSync(bin, args, {
   env,
   stdio: "inherit",
