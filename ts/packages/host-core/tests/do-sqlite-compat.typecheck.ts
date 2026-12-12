@@ -51,7 +51,7 @@ export const raw = db.read((d) => d.run("PRAGMA x"));
 export const noContributions = Layer.succeed(HostContributions, HostContributions.none);
 export const config = Layer.succeed(HostConfig, {
   serviceName: "t",
-  lane: "test",
+  lane: "dev",
   buildStamp: null,
   revit: false,
 });

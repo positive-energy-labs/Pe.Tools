@@ -489,6 +489,9 @@ importers:
 
   packages/host-core:
     dependencies:
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:../host-contracts
       drizzle-orm:
         specifier: 'catalog:'
         version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(effect@4.2.0)(zod@4.3.6)

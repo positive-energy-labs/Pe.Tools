@@ -30,6 +30,7 @@ import {
   type Expect,
   type HomeRef,
   type HomeTier,
+  type HostLane,
   type RevitRoster,
   type RevitSessionRef,
   type RunLifecycle,
@@ -304,7 +305,7 @@ export interface InMemoryHostControls {
 
 export interface InMemoryTestLayerOptions {
   readonly serviceName?: string;
-  readonly lane?: string;
+  readonly lane?: HostLane;
   readonly buildStamp?: string | null;
   readonly revit?: boolean;
   readonly initialHomes?: ReadonlyArray<{
@@ -923,7 +924,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
   /* ── 8. HostConfig + HostContributions.none + optional desktop layers ── */
   const configLayer = Layer.succeed(HostConfig, {
     serviceName: options.serviceName ?? `test-${instanceNonce.slice(0, 8)}`,
-    lane: options.lane ?? "test",
+    lane: options.lane ?? "dev",
     buildStamp: options.buildStamp ?? null,
     revit: options.revit ?? true,
   });
