@@ -1496,18 +1496,9 @@ export const makeJournal = () =>
                       ? []
                       : "none";
               } else {
-                const hasAttempt = hasAnyLegacySucceededOpAttempt(tx, id);
-                const legacyWrites = answer?.legacyHomeWrites ?? [];
-                const confirmed = narrowed(plan, answer?.confirmedRetirement).filter((p) => {
-                  if (hasAttempt) return true;
-                  const hw = br
-                    ? legacyWrites
-                        .map((ev) => findValidHomeWrite(tx, draft, p.key, ev))
-                        .find((row) => row !== null)
-                    : null;
-                  if (hw) recordClaimedHomeWrite(br!, hw.seq);
-                  return Boolean(hw);
-                });
+                const confirmed = hasAnyLegacySucceededOpAttempt(tx, id)
+                  ? narrowed(plan, answer?.confirmedRetirement)
+                  : [];
                 draft.retirements = confirmed.length
                   ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
                   : plan.length

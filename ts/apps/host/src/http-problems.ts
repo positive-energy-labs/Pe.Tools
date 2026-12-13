@@ -94,8 +94,6 @@ const handlers = {
   Cancelled: response,
   ReadBusy: response,
   ReadRetiring: response,
-  CommandRejected: response,
-  StepFailure: response,
   LocalOpError: response,
   ConsentPersistFailed: response,
   ConsentNotifyFailed: response,

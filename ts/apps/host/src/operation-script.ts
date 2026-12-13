@@ -5,9 +5,9 @@ import {
   type ScriptingExecute,
 } from "@pe/host-contracts/generated";
 import { isCompilerInput, isCompilerSource } from "@pe/host-contracts/script-inputs";
-import { Refused, RevitFleet, sha256Hex } from "@pe/host-core";
+import { Refused, sha256Hex, type StepRunner } from "@pe/host-core";
+import { stepResult } from "@pe/host-internal/product-command";
 import { Effect } from "effect";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   capturePackage,
@@ -65,68 +65,6 @@ const sourceBundleSchema = z.object({
 export const scriptNeedsDocument =
   "A script run needs one exact open document target; choose a document before running it.";
 
-const dispatchNativeOnFleet = Effect.fn("OperationScript.dispatchNative")(function* (
-  fleet: RevitFleet["Service"],
-  target: { readonly act: DocumentActTarget; readonly session?: string },
-  key: string,
-  body: unknown,
-  requestId: string,
-): Effect.fn.Return<unknown, Refused> {
-  let sessionId = target.session;
-  if (!sessionId) {
-    const roster = yield* fleet.roster;
-    const matches = roster.documents.filter((doc) => doc.act.key === target.act.key);
-    if (matches.length !== 1) {
-      return yield* scriptRefused(
-        matches.length > 1
-          ? "More than one open Revit document holds this document key."
-          : "No open Revit document holds this document key.",
-        matches.length > 1 ? "ambiguous" : "document-closed",
-        409,
-      );
-    }
-    sessionId = matches[0]!.sessionId;
-  }
-  const intentSha = sha256Hex(JSON.stringify({ sessionId, key, body, target: target.act }));
-  const dispatched = yield* fleet.dispatch({
-    requestId,
-    intentSha,
-    sessionId,
-    key,
-    body,
-    target: target.act,
-    via: null,
-  });
-  switch (dispatched.outcome.kind) {
-    case "succeeded":
-      return dispatched.outcome.result;
-    case "failed":
-      return yield* new Refused({
-        problem: "native.failed",
-        message: dispatched.outcome.message,
-        status: dispatched.outcome.status,
-      });
-    case "refused":
-      return yield* new Refused({
-        problem: "native.refused",
-        message: dispatched.outcome.message,
-        status: 409,
-      });
-    case "cancelled":
-      return yield* new Refused({
-        problem: "native.cancelled",
-        message: "Native script step was cancelled",
-        status: 499,
-      });
-    case "unknown":
-      return yield* new Refused({
-        problem: "native.unknown",
-        message: dispatched.outcome.message,
-        status: 503,
-      });
-  }
-});
-
 const readJsonBase64 = (base64: string) =>
   JSON.parse(
     Buffer.from(base64, "base64")
@@ -136,11 +74,12 @@ const readJsonBase64 = (base64: string) =>
 
 /** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
-  fleet: RevitFleet["Service"],
+  step: StepRunner,
   /** The run's exact act: its key says where, its fence says which open lifetime. */
-  target: { act: DocumentActTarget; session?: string },
+  target: { readonly act: DocumentActTarget; readonly sessionId: string },
   input: Record<string, unknown>,
-  requestId: string,
+  requestId?: string,
+  probeRequestId?: string,
 ): Effect.Effect<unknown, Refused> {
   return Effect.gen(function* () {
     const captured =
@@ -172,22 +111,33 @@ export function runPodScript(
         }),
     });
     if (model) {
-      const detail = yield* dispatchNativeOnFleet(
-        fleet,
-        target,
-        "revit.detail.elements",
-        {
-          query: {
-            kind: "ElementReferences",
-            elementIds: model.probes.map((probe) => probe.elementId),
+      const detail = yield* step
+        .native({
+          key: "revit.detail.elements",
+          sessionId: target.sessionId,
+          target: target.act,
+          body: {
+            query: {
+              kind: "ElementReferences",
+              elementIds: model.probes.map((probe) => probe.elementId),
+            },
           },
-        },
-        randomUUID(),
-      );
+          via: "scripting.execute",
+          requestId: probeRequestId,
+        })
+        .pipe(Effect.flatMap(stepResult));
       const message = wrongPodModel(model, detail);
       if (message) return yield* scriptRefused(message, "wrong-model", 409);
     }
-    return yield* dispatchNativeOnFleet(fleet, target, "scripting.execute", sealedInput, requestId);
+    return yield* step
+      .native({
+        key: "scripting.execute",
+        sessionId: target.sessionId,
+        target: target.act,
+        body: sealedInput,
+        requestId,
+      })
+      .pipe(Effect.flatMap(stepResult));
   });
 }
 

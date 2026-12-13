@@ -226,7 +226,13 @@ export const settingsGatewayLocal = (
   "settings.tiers.write": async (
     input: unknown,
     scope: { readonly documentKey?: string } | undefined,
-    ctx: { readonly caller?: Caller; readonly identity?: RequestIdentityValue } | undefined,
+    ctx:
+      | {
+          readonly caller?: Caller;
+          readonly identity?: RequestIdentityValue;
+          readonly expectedPath?: string;
+        }
+      | undefined,
   ) => {
     const pointer = scope ? await resolvePointer(scope) : undefined;
     const identity: RequestIdentityValue =
@@ -238,16 +244,23 @@ export const settingsGatewayLocal = (
             readOnly: ctx.caller.kind !== "human" && ctx.caller.kind !== "pea",
           }
         : { requestId: randomUUID(), caller: { kind: "anonymous" }, readOnly: true });
-    const wrote = await writeSettingTier(input as never, { pointer, identity, services });
+    const wrote = await writeSettingTier(input as never, {
+      pointer,
+      identity,
+      services,
+      expectedPath: ctx?.expectedPath,
+    });
     if (!wrote.ok)
       throw { status: wrote.status, message: wrote.message, problem: "settings.write" };
-    return wrote;
+    const { seq: _seq, ...wire } = wrote;
+    return wire;
   },
 });
 
 export type SettingWrite =
   | {
       ok: true;
+      seq: number;
       tier: SettingTier;
       path: string;
       sha256: string;
@@ -281,6 +294,7 @@ type PreparedSettingWrite = {
   readonly expectedSha256: string | null;
   readonly identity: RequestIdentityValue;
   readonly done: (write: {
+    readonly seq: number;
     readonly sha256: string | null;
     readonly priorSha256: string | null;
   }) => SettingWrite;
@@ -380,6 +394,7 @@ function prepareSettingWrite(
       for (const listener of listeners) listener({ tier: request.tier, owner: request.owner });
       return {
         ok: true,
+        seq: write.seq,
         tier: request.tier,
         path,
         sha256: write.sha256 ?? "",

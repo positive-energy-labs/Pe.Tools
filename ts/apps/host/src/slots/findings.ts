@@ -1,14 +1,14 @@
-import { Effect } from "effect";
+import { randomUUID } from "node:crypto";
+import { Context, Effect } from "effect";
 import { subjectName } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
 import {
   bindWork,
   refusalText,
   workHandle,
-  workHandleSchema,
-  type ActionAdmission,
   type Caller,
   type RouteStatePatch,
+  type WorkHandle,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { commands } from "@pe/product-catalog/actions";
@@ -22,26 +22,36 @@ import {
   type Finding,
   type Stamp,
 } from "@pe/host-contracts/agent/slots";
-import type { RouteWorkspace } from "@pe/runtime";
 import {
-  command,
-  io,
-  refused,
-  StepFailure,
-  type CommandContext,
-  type CommandFleet,
-  type CommandWorkReads,
-} from "@pe/host-internal/product";
-import type { ActionExecution } from "@pe/host-internal/action-execution";
+  defineCommand,
+  type Command as CoreCommand,
+  type RevitFleet,
+  type Writer,
+} from "@pe/host-core";
+import { productIO, productRefusal, productTry } from "@pe/host-internal/product-command";
+import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
-import { fleetCurrentDocument } from "../fleet-helpers.ts";
+import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
 
 /*
  * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per
  * document under owner key `findings`. `say` mints the id and stamps `said`; `rule` reaches only
- * `verdict`; `retract` removes the record; `list` is a Read. None is a ModelWrite. Every write is one
- * `work.write` apply with a press of its own, so the findings Work is an ordinary Timeline member.
+ * `verdict`; `retract` removes the record; `list` is a Read. None is a ModelWrite. Clock and IDs
+ * come from `FindingsRuntime` in the Host Layer (zero module globals).
  */
+
+export interface FindingsRuntimeValue {
+  readonly clock: { readonly now: () => string };
+  readonly ids: { readonly mint: () => string };
+}
+
+/** Injectable clock and ID generator provided by the Host Layer for `findings.*` commands. */
+export class FindingsRuntime extends Context.Reference<FindingsRuntimeValue>("pe/FindingsRuntime", {
+  defaultValue: () => ({
+    clock: { now: () => new Date().toISOString() },
+    ids: { mint: () => randomUUID() },
+  }),
+}) {}
 
 /** Only a person or Pea writes a finding. Exhaustive: a new caller kind must be ruled on here. */
 function author(caller: Caller): Stamp["by"] {
@@ -54,7 +64,7 @@ function author(caller: Caller): Stamp["by"] {
     case "page":
     case "service":
     case "anonymous":
-      throw refused(
+      throw productRefusal(
         `Only a person or Pea writes a finding, not a ${caller.kind} caller`,
         "findings.caller",
       );
@@ -63,171 +73,172 @@ function author(caller: Caller): Stamp["by"] {
   }
 }
 
-/** `reads` is the invocation's own Work reader (`CommandContext.work`), which carries its read context. */
-async function held(
-  reads: Pick<CommandWorkReads, "view">,
-  key: WorkKey,
-): Promise<Readonly<Record<string, Finding>>> {
-  return findingsWorkSchema.parse((await reads.view(key, FINDINGS_OWNER))?.doc ?? {}).findings;
-}
-/**
- * A refusal inside a door's write step. It is a settled `refused` step outcome: a bare throw there
- * leaves the action unknown, and an unknown action blocks the caller's next one.
- */
-const stepRefused = (message: string) => new StepFailure(message, 409, "refused");
-async function one(
-  reads: Pick<CommandWorkReads, "view">,
-  key: WorkKey,
-  id: string,
-): Promise<Finding> {
-  const finding = (await held(reads, key))[id];
-  if (!finding) throw stepRefused(`No finding ${id} on this document`);
-  return finding;
-}
+const heldFindings = (workspace: RouteWorkspace, key: WorkKey) =>
+  productIO(
+    "findings.read",
+    async () =>
+      findingsWorkSchema.parse((await workspace.view(key, FINDINGS_OWNER))?.doc ?? {}).findings,
+  );
 
-/** The one write path: an apply on the findings Work, at the bound revision, by the command's writer. */
-async function write(
-  handle: z.output<typeof workHandleSchema>,
-  { ids, work }: Pick<CommandContext, "ids" | "work">,
+const oneFinding = (workspace: RouteWorkspace, key: WorkKey, id: string) =>
+  Effect.gen(function* () {
+    const finding = (yield* heldFindings(workspace, key))[id];
+    if (!finding) return yield* productRefusal(`No finding ${id} on this document`);
+    return finding;
+  });
+
+const writeFinding = (
+  workspace: RouteWorkspace,
+  handle: WorkHandle,
+  by: Writer,
+  ids: FindingsRuntimeValue["ids"],
   label: string,
   patch: RouteStatePatch,
-): Promise<{ readonly revision: number }> {
-  const result = await work.write(handle.key, FINDINGS_OWNER, {
-    kind: "apply",
-    press: `finding:${ids.mint()}`,
-    label,
-    expectedRevision: handle.revision,
-    patches: [patch],
+) =>
+  Effect.gen(function* () {
+    const result = yield* productIO("findings.write", () =>
+      workspace.write(handle.key, FINDINGS_OWNER, by, {
+        kind: "apply",
+        press: `finding:${ids.mint()}`,
+        label,
+        expectedRevision: handle.revision,
+        patches: [patch],
+      }),
+    );
+    if (!result.ok) return yield* productRefusal(refusalText(result), "findings.write");
+    return { revision: result.revision };
   });
-  if (!result.ok) throw new StepFailure(refusalText(result), 409, "refused", result);
-  return { revision: result.revision };
-}
 
-/*
- * The findings Work is always the admitted document's: the key comes from the target, one exact open
- * document, never from the caller (purge-2: a handle keyed to another document wrote that document).
- * A caller's handle gives only a revision, and only a findings handle has one to give: it is the
- * compare-and-set. With a route's own handle (a person's row verb on its page) or none
- * (gate-ef940d36, Pea's first call) the write lands on the current revision.
- */
-async function bound<I extends { work?: z.output<typeof workHandleSchema> }>(
-  reads: Pick<CommandWorkReads, "view">,
-  fleet: CommandFleet,
-  { target, input }: { target: ActionAdmission["target"]; input: I },
-) {
-  if (target.kind !== "document") throw refused("Findings are written on one open document");
-  await fleetCurrentDocument(fleet, "fence" in target ? target : target.key, "project");
-  const key = bindWork(FINDINGS_OWNER, target.key);
-  const revision =
-    input.work?.key.route === FINDINGS_OWNER
-      ? input.work.revision
-      : ((await reads.view(key, FINDINGS_OWNER))?.revision ?? 0);
-  return { ...input, work: workHandle(key, revision) };
-}
-
-// What `bound` prepares always carries the findings handle, so each prepared schema requires it.
 export const findingsExecutors = (
   workspace: RouteWorkspace | undefined,
-  fleet: CommandFleet,
+  fleet: Pick<RevitFleet["Service"], "roster">,
   config?: Pick<DesktopHostConfigValue, "stateTree">,
-) => {
-  /** A write door's binding: a caller that is neither author is refused before admission. */
-  const binding = async <I extends { work?: z.output<typeof workHandleSchema> }>(
-    ctx: Pick<CommandContext, "work" | "caller">,
-    admission: { target: ActionAdmission["target"]; input: I },
-  ) => {
-    if (!workspace) throw refused("Work storage is unavailable");
-    author(ctx.caller);
-    const input = await bound(ctx.work, fleet, admission);
-    return {
-      effects: config ? [{ kind: "directory" as const, path: config.stateTree().work }] : [],
-      prepare: async () => input,
-    };
-  };
-  /** A write door's one publication step. */
-  const step = (
-    key: string,
-    ctx: Pick<CommandContext, "caller">,
-    execution: ActionExecution,
-    run: (by: Stamp["by"]) => Promise<unknown>,
+  runtime: FindingsRuntimeValue = FindingsRuntime.defaultValue(),
+): Record<string, CoreCommand<any, any>> => {
+  const { clock, ids } = runtime;
+  const footprint = config ? [{ kind: "directory" as const, path: config.stateTree().work }] : [];
+
+  const bindDoc = <I extends { work?: WorkHandle }>(
+    input: I,
+    ctx: import("@pe/host-core").BindContext,
+    write: boolean,
   ) =>
-    workspace
-      ? execution.step("publication", key, execution.prepared, () =>
-          io(() => run(author(ctx.caller))),
-        )
-      : Effect.fail(refused("Work storage is unavailable"));
+    Effect.gen(function* () {
+      if (!workspace) return yield* productRefusal("Work storage is unavailable");
+      const byAuthor = write
+        ? yield* productTry("findings.caller", () => author(ctx.by.caller))
+        : null;
+      const target = ctx.target;
+      if (target?.kind !== "document")
+        return yield* productRefusal("Findings are written on one open document");
+      yield* fleetCurrentDocumentEffect(fleet, "fence" in target ? target : target.key, "project");
+      const key = bindWork(FINDINGS_OWNER, target.key);
+      const revision =
+        input.work?.key.route === FINDINGS_OWNER
+          ? input.work.revision
+          : ((yield* productIO("findings.read", () => workspace.view(key, FINDINGS_OWNER)))
+              ?.revision ?? 0);
+      return {
+        prepared: { ...input, work: workHandle(key, revision), by: ctx.by, byAuthor },
+        target,
+        claims: [],
+        consumes: [],
+        footprint: write ? footprint : [],
+      };
+    });
+
   const { list, say, rule, retract } = FINDINGS_DOORS;
   return {
-    [list]: command(commands[list], commands[list].input.required({ work: true }), {
-      async bind({ admission, work }) {
-        if (!workspace) throw refused("Work storage is unavailable");
-        const input = await bound(work, fleet, admission);
-        return { effects: [], prepare: async () => input };
+    [list]: defineCommand(
+      { key: list, input: commands[list].input },
+      {
+        bind: (input, ctx) => bindDoc(input, ctx, false),
+        run: (p) =>
+          Effect.map(heldFindings(workspace!, p.work.key), (all) => ({
+            result: {
+              findings: Object.values(all)
+                .filter((f) => p.subject === undefined || f.subject === p.subject)
+                .sort((a, b) => a.said.at.localeCompare(b.said.at)),
+            },
+          })),
       },
-      run: (ctx, execution) =>
-        io(async () => ({
-          findings: Object.values(await held(ctx.work, execution.prepared.work.key))
-            .filter(
-              (f) =>
-                execution.prepared.subject === undefined ||
-                f.subject === execution.prepared.subject,
-            )
-            .sort((a, b) => a.said.at.localeCompare(b.said.at)),
-        })),
-    }),
-    [say]: command(commands[say], commands[say].input.required({ work: true }), {
-      bind: (ctx) => binding(ctx, ctx.admission),
-      run: (ctx, execution) =>
-        step(say, ctx, execution, async (by) => {
-          const { work, verdict, ...said } = execution.prepared;
-          const stamp = { by, at: ctx.clock.now() };
-          // The door's input already refused a verdict its kind does not admit; the record has no shape for one.
-          const parsed = findingSchema.safeParse({
-            ...said,
-            id: ctx.ids.mint(),
-            said: stamp,
-            ...(verdict === undefined ? {} : { verdict: { ...stamp, value: verdict } }),
-          });
-          if (!parsed.success) throw stepRefused(z.prettifyError(parsed.error));
-          const finding = parsed.data;
-          const { revision } = await write(
-            work,
-            ctx,
-            `${finding.kind} on ${subjectName(finding.subject)}`,
-            { path: ["findings", finding.id], value: finding },
-          );
-          return { id: finding.id, revision };
-        }),
-    }),
-    [rule]: command(commands[rule], commands[rule].input.required({ work: true }), {
-      bind: (ctx) => binding(ctx, ctx.admission),
-      run: (ctx, execution) =>
-        step(rule, ctx, execution, async (by) => {
-          const { work, id, value } = execution.prepared;
-          const finding = await one(ctx.work, work.key, id);
-          if (value !== null && !admitsVerdict(finding.kind, value))
-            throw stepRefused(
-              finding.kind === "note"
-                ? "A note takes no ruling"
-                : `A ${finding.kind} is ruled ${FINDING_KINDS[finding.kind].join(", ")}, not ${value}`,
+    ),
+    [say]: defineCommand(
+      { key: say, input: commands[say].input },
+      {
+        bind: (input, ctx) => bindDoc(input, ctx, true),
+        run: (p) =>
+          Effect.gen(function* () {
+            const { work, verdict, by, byAuthor, ...said } = p;
+            const stamp = { by: byAuthor!, at: clock.now() };
+            const parsed = findingSchema.safeParse({
+              ...said,
+              id: ids.mint(),
+              said: stamp,
+              ...(verdict === undefined ? {} : { verdict: { ...stamp, value: verdict } }),
+            });
+            if (!parsed.success) return yield* productRefusal(z.prettifyError(parsed.error));
+            const finding: Finding = parsed.data;
+            const { revision } = yield* writeFinding(
+              workspace!,
+              work,
+              by,
+              ids,
+              `${finding.kind} on ${subjectName(finding.subject)}`,
+              { path: ["findings", finding.id], value: finding },
             );
-          // The patch names `verdict` alone: `said` is out of a ruling's reach.
-          return write(work, ctx, `${value ?? "no ruling"} on ${finding.kind} ${id}`, {
-            path: ["findings", id, "verdict"],
-            ...(value === null ? {} : { value: { by, at: ctx.clock.now(), value } }),
-          });
-        }),
-    }),
-    [retract]: command(commands[retract], commands[retract].input.required({ work: true }), {
-      bind: (ctx) => binding(ctx, ctx.admission),
-      run: (ctx, execution) =>
-        step(retract, ctx, execution, async () => {
-          const { work, id } = execution.prepared;
-          const finding = await one(ctx.work, work.key, id);
-          return write(work, ctx, `retract ${finding.kind} ${id}`, {
-            path: ["findings", id],
-          });
-        }),
-    }),
+            return { result: { id: finding.id, revision } };
+          }),
+      },
+    ),
+    [rule]: defineCommand(
+      { key: rule, input: commands[rule].input },
+      {
+        bind: (input, ctx) => bindDoc(input, ctx, true),
+        run: (p) =>
+          Effect.gen(function* () {
+            const finding = yield* oneFinding(workspace!, p.work.key, p.id);
+            if (p.value !== null && !admitsVerdict(finding.kind, p.value))
+              return yield* productRefusal(
+                finding.kind === "note"
+                  ? "A note takes no ruling"
+                  : `A ${finding.kind} is ruled ${FINDING_KINDS[finding.kind].join(", ")}, not ${p.value}`,
+              );
+            const result = yield* writeFinding(
+              workspace!,
+              p.work,
+              p.by,
+              ids,
+              `${p.value ?? "no ruling"} on ${finding.kind} ${p.id}`,
+              {
+                path: ["findings", p.id, "verdict"],
+                ...(p.value === null
+                  ? {}
+                  : { value: { by: p.byAuthor!, at: clock.now(), value: p.value } }),
+              },
+            );
+            return { result };
+          }),
+      },
+    ),
+    [retract]: defineCommand(
+      { key: retract, input: commands[retract].input },
+      {
+        bind: (input, ctx) => bindDoc(input, ctx, true),
+        run: (p) =>
+          Effect.gen(function* () {
+            const finding = yield* oneFinding(workspace!, p.work.key, p.id);
+            const result = yield* writeFinding(
+              workspace!,
+              p.work,
+              p.by,
+              ids,
+              `retract ${finding.kind} ${p.id}`,
+              { path: ["findings", p.id] },
+            );
+            return { result };
+          }),
+      },
+    ),
   };
 };

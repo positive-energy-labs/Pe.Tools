@@ -10,10 +10,10 @@ import {
   type ScheduleReadKey,
 } from "@pe/host-contracts/agent";
 import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
-import type { HeavyReadCache } from "@pe/host-core";
-import { refused, type CommandFleet } from "@pe/host-internal/product";
+import type { HeavyReadCache, RevitFleet } from "@pe/host-core";
+import { productDecode, productIO, productRefusal } from "@pe/host-internal/product-command";
 import { Effect } from "effect";
-import { fleetCurrentDocument, fleetLifetime, readFleet } from "./fleet-helpers.ts";
+import { fleetCurrentDocumentEffect, fleetLifetimeEffect, readFleet } from "./fleet-helpers.ts";
 import { makeScheduleHeavyStore } from "./heavy-read-stores.ts";
 
 const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
@@ -21,35 +21,41 @@ const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
     .update(canonicalRouteInput([document, scheduleUniqueId]))
     .digest("hex")}`;
 
-export async function readSchedule(
+export const readSchedule = Effect.fn("Schedule.read")(function* (
   raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
   cache: HeavyReadCache["Service"],
-  fleet: CommandFleet,
+  fleet: RevitFleet["Service"],
 ) {
-  if (!Object.hasOwn(scheduleReads, raw.key)) throw refused("Unknown schedule read");
+  if (!Object.hasOwn(scheduleReads, raw.key)) return yield* productRefusal("Unknown schedule read");
   const key = raw.key as ScheduleReadKey;
   const store = makeScheduleHeavyStore(cache);
-  if (key === "schedule.grid.saved")
-    return store.schedule(scheduleReads[key].input.parse(raw.input).id);
-  if (key === "schedule.grid.history")
-    return store.scheduleHistory(scheduleReads[key].input.parse(raw.input).workspaceId);
-  if (key === "schedule.grid.work")
-    return store.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
-  if (!raw.target) throw refused("A document key is required for a live Schedule reading");
+  if (key === "schedule.grid.saved") {
+    const { id } = yield* productDecode(scheduleReads[key].input, raw.input);
+    return yield* productIO("schedule.read", () => store.schedule(id));
+  }
+  if (key === "schedule.grid.history") {
+    const { workspaceId } = yield* productDecode(scheduleReads[key].input, raw.input);
+    return yield* productIO("schedule.read", () => store.scheduleHistory(workspaceId));
+  }
+  if (key === "schedule.grid.work") {
+    const { workspaceId } = yield* productDecode(scheduleReads[key].input, raw.input);
+    return yield* productIO("schedule.read", () => store.scheduleWork(workspaceId));
+  }
+  if (!raw.target)
+    return yield* productRefusal("A document key is required for a live Schedule reading");
   const target = raw.target;
   const document = target.key;
-  const { process } = await fleetLifetime(fleet, target, "project");
+  const { process } = yield* fleetLifetimeEffect(fleet, target, "project");
   if (key === "schedule.grid.catalog") {
-    scheduleReads[key].input.parse(raw.input ?? {});
-    // effect-edge: island, phase 5
-    const catalog = await Effect.runPromise(
-      readFleet<RevitCatalogSchedules.Res.Response>(fleet, target, "revit.catalog.schedules", {
-        projection: { view: "Summary" },
-        budget: { maxEntries: 500 },
-      }),
+    yield* productDecode(scheduleReads[key].input, raw.input ?? {});
+    const catalog = yield* readFleet<RevitCatalogSchedules.Res.Response>(
+      fleet,
+      target,
+      "revit.catalog.schedules",
+      { projection: { view: "Summary" }, budget: { maxEntries: 500 } },
     );
-    await fleetCurrentDocument(fleet, target, "project", process);
-    return scheduleCatalogSchema.parse({
+    yield* fleetCurrentDocumentEffect(fleet, target, "project", process);
+    return yield* productDecode(scheduleCatalogSchema, {
       schedules: catalog.entries
         .filter((e) => !e.isTemplate)
         .map((e) => ({
@@ -62,7 +68,10 @@ export async function readSchedule(
         })),
     });
   }
-  const input = scheduleReads["schedule.grid.snapshot"].input.parse(raw.input ?? {});
+  const input = yield* productDecode(
+    scheduleReads["schedule.grid.snapshot"].input,
+    raw.input ?? {},
+  );
   const query = {
     ...(input.scheduleId != null
       ? { kind: "ScheduleReferences", scheduleIds: [input.scheduleId] }
@@ -78,37 +87,32 @@ export async function readSchedule(
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
-  // effect-edge: island, phase 5
-  const response = await Effect.runPromise(
-    readFleet<RevitDetailSchedules.Res.Response>(fleet, target, "revit.detail.schedules", {
-      query,
-    }),
+  const response = yield* readFleet<RevitDetailSchedules.Res.Response>(
+    fleet,
+    target,
+    "revit.detail.schedules",
+    { query },
   );
-  if (response.entries.length !== 1) throw refused("Read requires exactly one resolved schedule");
+  if (response.entries.length !== 1)
+    return yield* productRefusal("Read requires exactly one resolved schedule");
   const entry = response.entries[0]!;
   if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)
-    throw refused("Schedule read returned another subject");
+    return yield* productRefusal("Schedule read returned another subject");
   const capturedAt = new Date().toISOString();
-  const snapshot = scheduleGridSnapshotSchema.parse({
+  const snapshot = yield* productDecode(scheduleGridSnapshotSchema, {
     ...entry,
     documentTitle: response.documentTitle,
     takenAt: capturedAt,
     truncated: response.page?.isTruncated ?? entry.rows.length >= input.maxRows,
   });
-  if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
+  if (!snapshot.scheduleUniqueId)
+    return yield* productRefusal("Schedule unique identity is missing");
   const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  await fleetCurrentDocument(fleet, target, "project", process);
-  const value = {
-    target,
-    process,
-    document,
-    workspaceId,
-    snapshot,
-    capturedAt,
-  };
-  const reading = scheduleReadingSchema.parse({
+  yield* fleetCurrentDocumentEffect(fleet, target, "project", process);
+  const value = { target, process, document, workspaceId, snapshot, capturedAt };
+  const reading = yield* productDecode(scheduleReadingSchema, {
     ...value,
     id: createHash("sha256").update(canonicalRouteInput(value)).digest("hex"),
   });
-  return store.saveSchedule(reading);
-}
+  return yield* productIO("schedule.read", () => store.saveSchedule(reading));
+});

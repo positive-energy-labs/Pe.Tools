@@ -14,14 +14,9 @@ export { desktopPrincipalVerifierLayer } from "./principal-verifier.ts";
 export { SdkBridgeDiscovery, type SdkBridgeSession } from "./revit-discovery.ts";
 export { desktopRevitTransportLayer } from "./revit-transport.ts";
 export {
-  cancelSdkStep,
-  classifySdkEnvelope,
-  classifySdkOpState,
   peRevitLaunchForConfig,
   runPeRevitCliWithConfig,
   SDK_REQUEST_ID,
   sdkEnvelope,
   type SdkCliLaunchConfig,
-  type SdkOpRead,
-  type SdkStepInput,
 } from "./sdk-cli-step.ts";

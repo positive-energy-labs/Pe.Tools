@@ -207,11 +207,6 @@ export interface CommandRunResult {
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
   /** Runtime-unforgeable confirmation tokens paired with real write evidence for verified leaves. */
   readonly confirmedTokens?: ReadonlyArray<ConfirmedToken>;
-  /** Exact `home_write` receipts applied by a legacy `plan` command during its own run. */
-  readonly legacyHomeWrites?: ReadonlyArray<{
-    readonly seq: number;
-    readonly sha256: Sha256 | null;
-  }>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;

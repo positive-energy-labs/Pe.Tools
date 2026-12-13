@@ -238,21 +238,19 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     case "schedule-reading": {
       const cache = yield* HeavyReadCache;
       const doc = (yield* fleet.roster).documents.find((d) => d.act.key === request.target);
-      return yield* readPromise(() =>
-        readSchedule(
-          {
-            key: `schedule.grid.${request.subject}`,
-            input:
-              request.subject === "work" || request.subject === "history"
-                ? { workspaceId: request.id }
-                : request.subject === "saved"
-                  ? { id: request.id }
-                  : {},
-            target: doc ? { ...doc.act, session: doc.sessionId } : undefined,
-          },
-          cache,
-          fleet,
-        ),
+      return yield* readSchedule(
+        {
+          key: `schedule.grid.${request.subject}`,
+          input:
+            request.subject === "work" || request.subject === "history"
+              ? { workspaceId: request.id }
+              : request.subject === "saved"
+                ? { id: request.id }
+                : {},
+          target: doc ? { ...doc.act, session: doc.sessionId } : undefined,
+        },
+        cache,
+        fleet,
       );
     }
     case "world": {

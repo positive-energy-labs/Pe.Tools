@@ -52,6 +52,7 @@ import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import { inProcHandler } from "./mcp-route.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { nativeOutputLayer } from "./native-output.ts";
+import { verifyDesktopDocumentFence } from "./instances-actions.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 /** Desktop-only services provided beside the 9 portable `CorePorts`. */
@@ -137,6 +138,7 @@ export function localPortsLayer(
     }),
     desktopContributionsLayer({
       revitCliConfig: config,
+      revitCliStepOptions: { verifyDocumentFence: verifyDesktopDocumentFence },
       localMcp: {
         publicBaseUrl: resolveHostBaseUrl,
         handle: (identity) => {

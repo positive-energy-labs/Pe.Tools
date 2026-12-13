@@ -68,6 +68,7 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } fr
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
+import { cloudVersionDownloader } from "./cloud-version.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { isPageDeniedOperation } from "./capability-act.ts";
 import {
@@ -101,6 +102,7 @@ import {
 } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
+import { FindingsRuntime } from "./slots/findings.ts";
 import {
   readExecutionTarget,
   readSessionScope,
@@ -836,6 +838,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
             settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope as never, {
               caller: identity.caller,
               identity,
+              expectedPath: localCtx?.settingPath,
             }),
           catch: (error) =>
             error && typeof error === "object" && "problem" in error && "status" in error
@@ -858,6 +861,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       );
     });
 
+  const findings = yield* FindingsRuntime;
   const commandRuntime = bindCommandRuntime(
     journal,
     fleet,
@@ -873,6 +877,8 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       homesServices,
       nativeRead: revitRead,
       rhvac: yield* RhvacRunner,
+      downloadVersion: cloudVersionDownloader(aps),
+      findings,
     },
     localDispatch,
     composition.origin,
@@ -923,10 +929,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     input: unknown,
     target?: DocumentActTarget & { readonly session?: string },
   ) =>
-    Effect.tryPromise({
-      try: () => readSchedule({ key, input, target }, cache, fleet),
-      catch: (e) => refuse("schedule.read", 409, said(e)),
-    });
+    readSchedule({ key, input, target }, cache, fleet).pipe(
+      Effect.mapError((e) => (e instanceof Refused ? e : refuse("schedule.read", 409, said(e)))),
+    );
   const docTargetFromHeaders = (headers: HttpServerRequest.HttpServerRequest["headers"]) =>
     Effect.map(fleet.roster, (roster) => {
       const named = readExecutionTarget(headers, "native-key");
