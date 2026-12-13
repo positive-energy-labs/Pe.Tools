@@ -116,29 +116,3 @@ export function instancePositions(meshes: SceneMeshes, instance: SceneInstance):
   geometry.dispose();
   return positions;
 }
-
-/** Proxy edges are derived only while drawing visible lines; no edge soup per context row. */
-export function primitiveEdges(p: ScenePrimitive, angle: number): Float32Array {
-  if (primitiveKey(p) === "box") {
-    const matrix = primitiveMatrix(p),
-      point = new THREE.Vector3(),
-      positions: number[] = [];
-    for (let axis = 0; axis < 3; axis++)
-      for (let corner = 0; corner < 8; corner++) {
-        if (corner & (1 << axis)) continue;
-        for (const at of [corner, corner | (1 << axis)]) {
-          point
-            .set(at & 1 ? 0.5 : -0.5, at & 2 ? 0.5 : -0.5, at & 4 ? 0.5 : -0.5)
-            .applyMatrix4(matrix);
-          positions.push(point.x, point.y, point.z);
-        }
-      }
-    return new Float32Array(positions);
-  }
-  const geometry = primitiveTemplate(p);
-  const edges = new THREE.EdgesGeometry(geometry, angle).applyMatrix4(primitiveMatrix(p));
-  const positions = edges.getAttribute("position").array as Float32Array;
-  edges.dispose();
-  geometry.dispose();
-  return positions;
-}

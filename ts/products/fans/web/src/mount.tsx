@@ -115,14 +115,17 @@ export function RosterBody({
 }: FansRosterProps) {
   // This pane's read is the roster; the open sheet is a second reading, and it wins where it is held.
   const held = valueOf(calc) ?? valueOf(rosterRead);
-  const snapshot = calcSnapshot(held?.calcSnapshot);
+  const source = held?.calcSnapshot;
+  const snapshot = useMemo(() => calcSnapshot(source), [source]);
   const fans = held?.fans;
-  const roster = rosterOrder(held?.rows ?? fans?.rows ?? []);
+  const rows = held?.rows ?? fans?.rows;
+  const roster = useMemo(() => rosterOrder(rows ?? []), [rows]);
   const busy = calc.state === "reading" || calc.state === "refreshing";
   const nameOf = useMemo(
     () => ("kind" in snapshot ? (id: number) => String(id) : subjectNamer(snapshot)),
     [snapshot],
   );
+  const systems = useMemo(() => ("kind" in snapshot ? [] : calcSystems(snapshot)), [snapshot]);
   const subject = useAdmittedSubject();
   const open = (row: FanPort) => subject?.toggle(stableFanKey(row));
   const pickedFans = fan.kind === "all" ? [] : fan.ids;
@@ -144,7 +147,7 @@ export function RosterBody({
           loading: busy,
         }}
       />
-      {("kind" in snapshot ? [] : calcSystems(snapshot)).map((name) => (
+      {systems.map((name) => (
         <a key={name} href={ductsLink([name], search)}>
           {name}
         </a>
@@ -167,7 +170,8 @@ export function CalcEmpty({ value }: { value: ReadingState<FansCalcData> }) {
 }
 
 export function LedgerBody(props: FansLedgerProps) {
-  const snapshot = calcSnapshot(valueOf(props.calc)?.calcSnapshot);
+  const source = valueOf(props.calc)?.calcSnapshot;
+  const snapshot = useMemo(() => calcSnapshot(source), [source]);
   return "kind" in snapshot ? (
     <CalcEmpty value={props.calc} />
   ) : (
@@ -415,7 +419,7 @@ export function CalcFrame({
   const document = target?.kind === "document" ? target.key : null;
   const attentionDoc = document ?? "fans:unbound";
   const refProps = useRevitSubjectProps();
-  const elements = ductElements(snapshot);
+  const elements = useMemo(() => ductElements(snapshot), [snapshot]);
   const go = (id: number) => {
     const key = elements.keyOf(id);
     if (!key) return;

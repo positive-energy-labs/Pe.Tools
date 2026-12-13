@@ -4,7 +4,6 @@
  * ruling pins). Picture behaviour stays in `scene/picture`; these are only marks.
  */
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { LOOK, paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { captionObstacles } from "@pe/web-kernel/scene/framing";
@@ -122,7 +121,6 @@ export function DuctsOverlay({
   issue: string;
   onRuling: (r: Ruling) => void;
 }) {
-  const { hovered } = useElementAttention();
   const { meshes, paintOf, camera, size } = frame;
   const captionField = useMemo(
     () => ({
@@ -156,8 +154,12 @@ export function DuctsOverlay({
     () => new Set(stageLayers.flatMap((layer) => layer.findings ?? [])),
     [stageLayers],
   );
-  const marks = rulings.filter(
-    (r) => !meshes || !covered.has(r.kind === "inferred" ? r.finding.id : r.issue.id),
+  const marks = useMemo(
+    () =>
+      rulings.filter(
+        (r) => !meshes || !covered.has(r.kind === "inferred" ? r.finding.id : r.issue.id),
+      ),
+    [rulings, meshes, covered],
   );
   return (
     <CaptionBounds.Provider value={captionField}>
@@ -168,7 +170,6 @@ export function DuctsOverlay({
         layers={layers}
         encoding={encoding}
         selected={frame.selected}
-        hovered={hovered}
         labels={captionLabels}
         meshed={meshed}
         issues={issues}

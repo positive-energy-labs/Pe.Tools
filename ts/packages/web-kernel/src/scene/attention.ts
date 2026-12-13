@@ -7,6 +7,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useCallback, useContext, useMemo } from "react";
 import {
   AttentionDocument,
+  citation,
   hovered,
   setHovered,
   useAttention,
@@ -49,6 +50,33 @@ const hoveredIssue = Atom.family((doc: string) =>
 );
 export const useHoveredIssue = () =>
   useAtomValue(hoveredIssue(useContext(AttentionDocument) ?? ""));
+/**
+ * The focused element id (cited focus, else hovered) restricted to `ids` when given. Uses a
+ * narrow derived atom so hovering unrelated elements never re-renders caption or readout leaves.
+ */
+export function useFocusedElement(ids?: ReadonlySet<number>): number | null {
+  const doc = useContext(AttentionDocument) ?? "";
+  const elements = useElementIndex();
+  const atom = useMemo(
+    () =>
+      Atom.make((get) => {
+        const current = get(citation);
+        const focus = current?.refs.some((ref) => ref.doc === doc) ? current.focus : null;
+        if (focus) {
+          const id = elements.idOf(focus.key);
+          if (Number.isFinite(id) && (!ids || ids.has(id))) return id;
+        }
+        const over = get(hovered);
+        if (over?.doc === doc) {
+          const id = elements.idOf(over.key);
+          if (Number.isFinite(id) && (!ids || ids.has(id))) return id;
+        }
+        return null;
+      }),
+    [doc, elements, ids],
+  );
+  return useAtomValue(atom);
+}
 /** Hover an issue mark; leaving clears hover only while it is still this document's issue. */
 export function useIssueHover() {
   const doc = useContext(AttentionDocument) ?? "";

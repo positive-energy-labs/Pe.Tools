@@ -7,7 +7,6 @@ export type PreparationInput = {
   instances: readonly SceneInstance[];
   cuts: SceneMeshes["cuts"];
   subjects: boolean[];
-  angles: (number | null)[];
 };
 export type PreparedGeometry = {
   positions: Float32Array;
@@ -15,11 +14,6 @@ export type PreparedGeometry = {
   continuation: Float32Array;
   boxes: (number[] | null)[];
   spheres: (number[] | null)[];
-  /** Always null: silhouettes and creases are drawn in screen space (`edge-pass.ts`), so no edge
-   * soup is built. The field and `angles` stay only because the cache and worker entry still
-   * read them; they go when those files drop the reads. */
-  edges: (Float32Array | null)[];
-  angles: (number | null)[];
   field: VeilField;
 };
 
@@ -206,8 +200,6 @@ export function prepareGeometry(input: PreparationInput): PreparedGeometry {
     continuation,
     boxes,
     spheres,
-    edges: input.instances.map(() => null),
-    angles: input.angles,
     field: input.instances.length
       ? bakeVeil(meshes, (i) => input.subjects[i]!)
       : { data: new Uint8Array([255]), dims: [1, 1, 1], min: [0, 0, 0], cellFt: 1 },

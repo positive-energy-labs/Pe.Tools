@@ -2,8 +2,6 @@
  * The veil: context opacity follows d = the world
  * distance from a fragment to the nearest opened subject geometry. One rule,
  * camera-independent: orbiting or zooming never changes it. Ground fog and brightness are optional.
- * `falloff` is the rule; the shader
- * mirrors it.
  *
  * d is a baked 3D distance field (one byte per cell, about 2 M cells at most), sampled
  * per fragment by world position. Chosen over a per-vertex attribute because a wall is a few huge
@@ -25,12 +23,6 @@ export const VEIL_REACH_FT = 64;
 const MAX_CELLS = 2 ** 21;
 const MAX_AXIS = 256;
 const MIN_CELL_FT = 0.5;
-
-/** 1 at the subject (d ≤ near), 0 at and past far, a steep power curve between. */
-export function falloff(d: number, nearFt: number, farFt: number, curve: number): number {
-  const s = Math.min(1, Math.max(0, (d - nearFt) / Math.max(farFt - nearFt, 1e-3)));
-  return (1 - s) ** curve;
-}
 
 export type VeilField = {
   data: Uint8Array;

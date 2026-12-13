@@ -113,10 +113,9 @@ export async function prepareScene(
     instances: meshes.instances,
     cuts: meshes.cuts,
     subjects: plan.roles.map((p) => p.tier === "subject"),
-    angles: plan.angles,
   };
   if (!meshes.instances.length) return prepareGeometry(input);
-  const key = sceneCache.preparedKey(meshes, JSON.stringify([input.subjects, input.angles]));
+  const key = sceneCache.preparedKey(meshes, JSON.stringify(input.subjects));
   const held = sceneCache.getPrepared(key);
   if (held) return held;
   const optional = meshes.instances.some((i) => !i.focus);

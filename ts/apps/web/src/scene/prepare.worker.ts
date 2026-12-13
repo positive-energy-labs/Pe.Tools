@@ -8,7 +8,6 @@ addEventListener("message", ({ data }: MessageEvent<PreparationInput>) => {
       result.normals.buffer,
       result.continuation.buffer,
       result.field.data.buffer,
-      ...result.edges.flatMap((edge) => (edge ? [edge.buffer] : [])),
     ];
     postMessage({ result }, { transfer: buffers });
   } catch (error) {

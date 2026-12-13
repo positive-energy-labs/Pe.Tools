@@ -1,11 +1,7 @@
 import * as THREE from "three";
-import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { paintOf, SYSTEM_LIGHTNESS, type Look } from "./grounds.ts";
 import { withLightness } from "./oklch.ts";
-import type { Paint, PaintOf, SceneInstance, SceneMeshes } from "./types.ts";
-import { instancePositions, primitiveEdges } from "./primitives.ts";
+import type { Paint, PaintOf, SceneMeshes } from "./types.ts";
 
 /** Stable in natural system order, independent of opening order: the first system takes rung 0,
  * the most legible. Stubs inherit an opened system's rung but never change the opened systems'. */
@@ -60,64 +56,4 @@ export function surfaceAlpha(paint: Paint, look: Look) {
   return paint.tier === "stub"
     ? -Math.min(look.subject.stubOpacity, look.subject.opacity)
     : look.subject.opacity;
-}
-
-/** Cache only admitted envelopes/routes, never crease-expand the surrounding building. */
-export function surfaceEdges(
-  meshes: SceneMeshes,
-  allocated: (buffers: ArrayBufferLike[]) => void = () => {},
-) {
-  const cache = new Map<SceneInstance, { angle: number; positions: Float32Array }>();
-  return (instance: SceneInstance, angle: number) => {
-    if (instance.primitive) return primitiveEdges(instance.primitive, angle);
-    const hit = cache.get(instance);
-    if (hit?.angle === angle) return hit.positions;
-    const geometry = new THREE.BufferGeometry().setAttribute(
-      "position",
-      new THREE.BufferAttribute(instancePositions(meshes, instance).slice(), 3),
-    );
-    const edges = new THREE.EdgesGeometry(geometry, angle);
-    const positions = new Float32Array(edges.getAttribute("position").array);
-    edges.dispose();
-    geometry.dispose();
-    cache.set(instance, { angle, positions });
-    allocated([...cache.values()].map((entry) => entry.positions.buffer));
-    return positions;
-  };
-}
-
-/** A seam is one solid line where two pieces meet, depth-tested like any other surface edge. It
- * never draws through a duct: no occluded pass and no dashes. Subject and stub seams share it. */
-export function routeLines(positions: number[], color: THREE.Color, look: Look) {
-  const line = new LineSegments2(
-    new LineSegmentsGeometry().setPositions(positions),
-    new LineMaterial({
-      color,
-      linewidth: look.routes.edgeWidth,
-      opacity: look.routes.edgeOpacity,
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
-  line.renderOrder = 2;
-  return line;
-}
-
-/** One outline draw, irrespective of the number of equipment instances. */
-export function shellLines(positions: number[], color: THREE.Color, look: Look) {
-  const line = new LineSegments2(
-    new LineSegmentsGeometry().setPositions(positions),
-    new LineMaterial({
-      color,
-      linewidth: look.shell.edgeWidth,
-      opacity: look.shell.edgeOpacity,
-      transparent: true,
-      depthWrite: false,
-      fog: true,
-    }),
-  );
-  // Duct faces must write depth before an equipment edge is tested against them.
-  line.renderOrder = 2;
-  return line;
 }

@@ -625,12 +625,12 @@ export function Scene3D(props: Scene3DProps): ReactNode {
     () =>
       meshes && currentFocus
         ? {
-            focus: scenePlan(currentFocus, props.paintOf, shownLook),
-            context: scenePlan(meshes, props.paintOf, shownLook),
+            focus: scenePlan(currentFocus, props.paintOf),
+            context: scenePlan(meshes, props.paintOf),
             appearance: props.paintOf,
           }
         : null,
-    [meshes, currentFocus, props.paintOf, shownLook],
+    [meshes, currentFocus, props.paintOf],
   );
   useEffect(() => {
     viewBeforeRequest.current = core.current?.viewport() ?? null;

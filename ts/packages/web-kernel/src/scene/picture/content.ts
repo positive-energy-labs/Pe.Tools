@@ -118,9 +118,3 @@ export type PictureParts = Omit<PictureContent, "focus" | "layerOptions"> & {
   label?: string;
   jump?: import("react").RefObject<((key: SubjectKey) => void) | null>;
 };
-
-export interface PictureOverlayProps<C> {
-  readonly ctx: C;
-  readonly scope: import("@pe/host-contracts/agent/slots").PictureScope;
-  picture(parts: PictureParts): ReactNode;
-}

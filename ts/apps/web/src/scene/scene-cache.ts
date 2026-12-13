@@ -30,10 +30,7 @@ function preparedBytesOf(d: PreparedGeometry) {
     d.continuation.buffer,
     d.field.data.buffer,
   ]);
-  for (const edge of d.edges) {
-    if (edge) buffers.add(edge.buffer);
-  }
-  let total = (d.boxes.length + d.spheres.length + d.angles.length) * 8;
+  let total = (d.boxes.length + d.spheres.length) * 8;
   for (const box of d.boxes) {
     if (box) total += 64;
   }
@@ -72,7 +69,7 @@ function evictOne<T>(map: Map<string, Entry<T>>): boolean {
   return true;
 }
 
-export class SceneResourceCache {
+class SceneResourceCache {
   readonly maxDecodedBytes: number;
   readonly maxDecodedScenes: number;
   readonly maxPreparedBytes: number;

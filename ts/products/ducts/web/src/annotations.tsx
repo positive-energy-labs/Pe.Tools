@@ -6,7 +6,7 @@ import { declutter } from "@pe/web-kernel/declutter";
  * SVG lets the pointer through to the canvas; only its hit targets take it. Every hit target that
  * stands for an element declares the displayed observation's member, so right-click and BX answer.
  */
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 
 import type { DuctFinding } from "@pe/ducts-contract/finding";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
@@ -74,6 +74,64 @@ function Glyph({ kind, ink }: { kind: DuctNode["kind"]; ink: string }) {
   }
 }
 
+/**
+ * Transient hover and citation halos for segments and nodes. A leaf on purpose: 3D hover moves
+ * with the pointer, so only this small set of lit marks re-renders — never `DuctsOverlay`,
+ * `Annotations`, centrelines, finding pins, footnotes, or captions.
+ */
+function AttentionHalos({
+  lineById,
+  nodeById,
+  project,
+  selected,
+  showCentrelines,
+}: {
+  lineById: ReadonlyMap<number, { d: string | null; width: number }>;
+  nodeById: ReadonlyMap<number, DuctNode>;
+  project: Project;
+  selected: ReadonlySet<number>;
+  showCentrelines: boolean;
+}) {
+  const { lit } = useElementAttention();
+  if (!lit.size) return null;
+  const color = ink("hover");
+  const halos: ReactNode[] = [];
+  for (const id of lit) {
+    if (selected.has(id)) continue;
+    const line = lineById.get(id);
+    if (line?.d) {
+      halos.push(
+        <g key={`s:${id}`} data-segment={showCentrelines ? undefined : id}>
+          <path
+            d={line.d}
+            fill="none"
+            stroke={color}
+            strokeOpacity={0.7}
+            strokeWidth={line.width + 8}
+            strokeLinecap="round"
+          />
+        </g>,
+      );
+      continue;
+    }
+    const node = nodeById.get(id);
+    const xy = node?.point ? project(node.point) : null;
+    if (node && xy) {
+      halos.push(
+        <g
+          key={`n:${id}`}
+          data-node={showCentrelines ? undefined : node.kind}
+          data-node-id={showCentrelines ? undefined : id}
+          transform={`translate(${xy[0]} ${xy[1]})`}
+        >
+          <circle r={GLYPH * 2.5} fill={color} fillOpacity={0.7} />
+        </g>,
+      );
+    }
+  }
+  return halos.length ? <g data-attention-halos="">{halos}</g> : null;
+}
+
 export function Annotations({
   project,
   size,
@@ -81,7 +139,6 @@ export function Annotations({
   layers,
   encoding,
   selected,
-  hovered,
   labels,
   meshed,
   issues = [],
@@ -98,7 +155,6 @@ export function Annotations({
   layers: ReadonlySet<string>;
   encoding: Encoding;
   selected: ReadonlySet<number>;
-  hovered: number | null;
   labels: readonly Label[];
   /** Element ids drawn as meshes right now; a footnote on any other element draws its centreline
    * as a ghost, or no badge when the picture does not hold the element at all. */
@@ -115,10 +171,7 @@ export function Annotations({
 }) {
   const target = useRevitSubjectProps();
   const subjects = useContext(SubjectTextContext);
-  const { lit, citation } = useElementAttention();
   const elements = useElementIndex();
-  const focusId = citation?.focus ? elements.idOf(citation.focus.key) : NaN;
-  const focus = Number.isFinite(focusId) ? focusId : null;
   const mark = useMention();
   const at = (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY });
   const element = (id: number) => ({
@@ -140,18 +193,27 @@ export function Annotations({
       })),
     [scene, project, encoding],
   );
-  const halo = (id: number) =>
-    selected.has(id) ? ink("select") : id === hovered || lit.has(id) ? ink("hover") : null;
+  const lineById = useMemo(
+    () =>
+      new Map(lines.map(({ facts, d, stroke }) => [facts.segment.id, { d, width: stroke.width }])),
+    [lines],
+  );
+  const nodeById = useMemo(() => new Map(scene.nodes.map(({ node }) => [node.id, node])), [scene]);
   const sub = scene.subject;
+  const showCentrelines = layers.has("centrelines");
+  const selectColor = ink("select");
 
   // Footnote chips are placed together so each can clear the others. A badge sits on a drawn
   // subject: its mesh, else its centreline drawn as a ghost; never on empty space.
-  const sceneSegments = new Map(scene.segments.map((f) => [f.segment.id, f.segment.polyline]));
-  const sceneNodes = new Set(scene.nodes.map((f) => f.node.id));
+  const sceneSegments = useMemo(
+    () => new Map(scene.segments.map((f) => [f.segment.id, f.segment.polyline])),
+    [scene],
+  );
+  const sceneNodes = useMemo(() => new Set(scene.nodes.map((f) => f.node.id)), [scene]);
   const footnoteProject: FootnoteProject = (ref) => {
     const id = elements.idOf(ref.key);
     if (!Number.isFinite(id)) return null;
-    const drawn = !!meshed?.has(id) || layers.has("centrelines");
+    const drawn = !!meshed?.has(id) || showCentrelines;
     const ghost = drawn ? null : sceneSegments.get(id);
     if (!drawn && !ghost && !sceneNodes.has(id)) return null;
     const p = pointOf(id);
@@ -180,6 +242,16 @@ export function Annotations({
   );
   const { chips } = useFootnotes(footnoteProject, size, pins);
   const obstacles = [...chips.map((c) => c.box), ...pins];
+  const extraLabels = useMemo(
+    () =>
+      labels
+        .filter((label) => layers.has(label.stub ? "stub-labels" : "labels"))
+        .flatMap((label) => {
+          const xy = project(label.at);
+          return xy ? [{ ...label, x: xy[0] + 8, y: xy[1] + 14 }] : [];
+        }),
+    [labels, layers, project],
+  );
 
   return (
     <svg
@@ -190,23 +262,30 @@ export function Annotations({
       className="absolute left-0 top-0"
       style={{ pointerEvents: "none" }}
     >
+      <AttentionHalos
+        lineById={lineById}
+        nodeById={nodeById}
+        project={project}
+        selected={selected}
+        showCentrelines={showCentrelines}
+      />
       {lines.map(({ facts, d, stroke }) => {
         const id = facts.segment.id;
-        const back = halo(id);
-        if (!d || (!back && !layers.has("centrelines"))) return null;
+        const isSelected = selected.has(id);
+        if (!d || (!isSelected && !showCentrelines)) return null;
         return (
-          <g key={id} data-segment={id} data-selected={selected.has(id) ? "" : undefined}>
-            {back ? (
+          <g key={id} data-segment={id} data-selected={isSelected ? "" : undefined}>
+            {isSelected ? (
               <path
                 d={d}
                 fill="none"
-                stroke={back}
+                stroke={selectColor}
                 strokeOpacity={0.7}
                 strokeWidth={stroke.width + 8}
                 strokeLinecap="round"
               />
             ) : null}
-            {layers.has("centrelines") ? (
+            {showCentrelines ? (
               <>
                 <path
                   d={d}
@@ -225,9 +304,9 @@ export function Annotations({
       })}
       {scene.nodes.map((facts) => {
         const id = facts.node.id;
-        const back = halo(id);
+        const isSelected = selected.has(id);
         const xy = facts.node.point ? project(facts.node.point) : null;
-        if (!xy || (!back && !layers.has("centrelines"))) return null;
+        if (!xy || (!isSelected && !showCentrelines)) return null;
         const glyph = encoding.nodes
           ? strokeOf(encoding, facts).ink
           : nodeInk(encoding, facts.issues);
@@ -236,11 +315,11 @@ export function Annotations({
             key={id}
             data-node={facts.node.kind}
             data-node-id={id}
-            data-selected={selected.has(id) ? "" : undefined}
+            data-selected={isSelected ? "" : undefined}
             transform={`translate(${xy[0]} ${xy[1]})`}
           >
-            {back ? <circle r={GLYPH * 2.5} fill={back} fillOpacity={0.7} /> : null}
-            {layers.has("centrelines") ? (
+            {isSelected ? <circle r={GLYPH * 2.5} fill={selectColor} fillOpacity={0.7} /> : null}
+            {showCentrelines ? (
               <g {...element(id)}>
                 <circle r={GLYPH * 2.5} fill="transparent" />
                 <Glyph kind={facts.node.kind} ink={glyph} />
@@ -255,13 +334,7 @@ export function Annotations({
           project={project}
           bounds={bounds}
           obstacles={obstacles}
-          hovered={focus ?? hovered}
-          extra={labels
-            .filter((label) => layers.has(label.stub ? "stub-labels" : "labels"))
-            .flatMap((label) => {
-              const xy = project(label.at);
-              return xy ? [{ ...label, x: xy[0] + 8, y: xy[1] + 14 }] : [];
-            })}
+          extra={extraLabels}
         />
       ) : null}
       {layers.has("findings")

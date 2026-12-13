@@ -1,12 +1,13 @@
+import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AttentionDocument,
+  citation,
   cite,
   leaveCitation,
   mention,
   sameRef,
-  useAttention,
   type Ref,
 } from "../attention.tsx";
 import { declutter, type Box } from "@pe/web-kernel/declutter";
@@ -36,6 +37,13 @@ export function placeChips<T extends Point>(
   );
 }
 
+const docCitation = Atom.family((doc: string) =>
+  Atom.make((get) => {
+    const current = get(citation);
+    return current?.refs.some((ref) => ref.doc === doc) ? current : null;
+  }),
+);
+
 const HIT = { pointerEvents: "auto", cursor: "pointer" } as const;
 export function useFootnotes(
   project: FootnoteProject,
@@ -43,7 +51,8 @@ export function useFootnotes(
   obstacles: readonly Box[] = [],
 ) {
   const doc = useContext(AttentionDocument) ?? "";
-  const { citation: cited } = useAttention(doc);
+  // Read citation narrowly so transient 3D hover never re-renders footnotes or annotations.
+  const cited = useAtomValue(docCitation(doc));
   const anchors = (cited?.refs ?? [])
     .filter((ref) => ref.doc === doc)
     .flatMap((ref) => {

@@ -1,5 +1,6 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { declutter, type Box } from "@pe/web-kernel/declutter";
+import { useFocusedElement } from "@pe/web-kernel/scene/attention";
 import type { Project } from "@pe/web-kernel/scene/projection";
 import { dashOf, ink, inferredInk } from "./encoding.tsx";
 import type { Scene } from "./scene.ts";
@@ -142,141 +143,180 @@ export function layoutCaptions(
   }
   return out;
 }
+/**
+ * Laid-out captions, subscribed narrowly to the element ids that actually own a caption: hovering
+ * an unlabelled 3D element never re-runs declutter or re-renders this leaf.
+ */
+function PlacedLabels({
+  labels,
+  labelIds,
+  bounds,
+  obstacles,
+}: {
+  labels: readonly ScreenLabel[];
+  labelIds: ReadonlySet<number>;
+  bounds: Box;
+  obstacles: readonly Box[];
+}): ReactNode {
+  const hovered = useFocusedElement(labelIds);
+  const placed = useMemo(
+    () => layoutCaptions(labels, bounds, obstacles, hovered),
+    [labels, bounds, obstacles, hovered],
+  );
+  return placed.map((label) => (
+    <g
+      key={label.key}
+      data-loss-label={label.stub ? undefined : label.text}
+      data-stub-label={label.stub ? label.text : undefined}
+    >
+      {label.anchor && label.end && (
+        <path
+          d={`M${label.anchor[0]} ${label.anchor[1]}L${label.end[0]} ${label.end[1]}`}
+          fill="none"
+          stroke={ink("ink-2")}
+        />
+      )}
+      <text
+        x={label.x}
+        y={label.y}
+        className="font-mono"
+        fill={ink(label.priced || label.stub ? "ink" : "ink-2")}
+        stroke={ink("page")}
+        strokeWidth={3}
+        paintOrder="stroke"
+      >
+        {label.text}
+      </text>
+    </g>
+  ));
+}
+
 export function SubjectLabels({
   sub,
   project,
   extra,
   bounds,
   obstacles,
-  hovered,
 }: {
   sub: Scene["subject"];
   project: Project;
   extra: readonly ScreenLabel[];
   bounds: Box;
   obstacles: readonly Box[];
-  hovered: number | null;
 }): ReactNode {
   const field = useContext(CaptionBounds);
-  if (field) bounds = { x: 0, y: 0, ...field };
-  if (field?.obstacles) obstacles = [...obstacles, ...field.obstacles];
-  const labels: ScreenLabel[] = extra.flatMap((label) => {
-    if (!label.stub || !label.at) return [label];
-    const xy = project(label.at);
-    return xy ? [{ ...label, x: xy[0], y: xy[1] }] : [];
-  });
-  const marks: ReactNode[] = [];
-  const caption = (
-    key: string,
-    at: readonly number[],
-    text: string,
-    ids: readonly number[],
-    centered = false,
-  ) => {
-    const xy = project(at);
-    if (xy)
-      labels.push({
-        key,
-        x: xy[0] + (centered ? -text.length * 3.15 : 8),
-        y: xy[1] - 8,
-        text,
-        ids,
-      });
-  };
-  const reference = (
-    span: { after: number; before: number },
-    line: readonly (readonly number[])[],
-    text: string,
-    ink: string,
-    width = 1.5,
-    dash?: string,
-    opacity = 1,
-  ) => {
-    const key = `${text}:${span.after}-${span.before}`;
-    const mid =
-      line.length === 2
-        ? line[0]!.map((v, i) => (v + line[1]![i]!) / 2)
-        : line[Math.floor(line.length / 2)];
-    if (mid) caption(key, mid, text, [span.after, span.before], true);
-    const d = pathOf(line, project);
-    if (d)
-      marks.push(
-        <path
-          key={key}
-          d={d}
-          fill="none"
-          stroke={ink}
-          strokeWidth={width}
-          strokeOpacity={opacity}
-          strokeDasharray={dash}
-        />,
-      );
-  };
-  if (sub) {
-    for (const span of sub.gaps)
-      reference(span, [span.from, span.to], "gap", ink("ink-2"), 1.5, dashOf("void"));
-    for (const span of sub.inferred)
-      reference(
-        span,
-        [span.from, span.to],
-        span.confirmed ? "confirmed" : span.grade === "near-miss" ? "near miss" : span.grade,
-        inferredInk(span),
-      );
-    for (const span of sub.omissions)
-      reference(
-        span,
-        span.line,
-        `skipped ${span.skipped.length}`,
-        ink("ink"),
-        3,
-        dashOf("reference"),
-        0.5,
-      );
-    for (const leg of sub.cut.legs) {
-      const id = leg.ids[Math.floor(leg.ids.length / 2)],
-        at = id == null ? null : sub.pointOf(id);
-      if (at && leg.lengthFt >= 2)
-        caption(
-          `leg:${leg.name}|${leg.ids[0]}`,
-          at,
-          `${leg.size ?? "?"} · ${leg.lengthFt.toFixed(1)} ft · ${leg.fittings} elb`,
-          leg.ids,
+  const resolvedBounds = useMemo(
+    () => (field ? { x: 0, y: 0, ...field } : bounds),
+    [field, bounds],
+  );
+  const resolvedObstacles = useMemo(
+    () => (field?.obstacles ? [...obstacles, ...field.obstacles] : obstacles),
+    [field, obstacles],
+  );
+  const { labels, labelIds, marks } = useMemo(() => {
+    const labels: ScreenLabel[] = extra.flatMap((label) => {
+      if (!label.stub || !label.at) return [label];
+      const xy = project(label.at);
+      return xy ? [{ ...label, x: xy[0], y: xy[1] }] : [];
+    });
+    const marks: ReactNode[] = [];
+    const caption = (
+      key: string,
+      at: readonly number[],
+      text: string,
+      ids: readonly number[],
+      centered = false,
+    ) => {
+      const xy = project(at);
+      if (xy)
+        labels.push({
+          key,
+          x: xy[0] + (centered ? -text.length * 3.15 : 8),
+          y: xy[1] - 8,
+          text,
+          ids,
+        });
+    };
+    const reference = (
+      span: { after: number; before: number },
+      line: readonly (readonly number[])[],
+      text: string,
+      strokeInk: string,
+      width = 1.5,
+      dash?: string,
+      opacity = 1,
+    ) => {
+      const key = `${text}:${span.after}-${span.before}`;
+      const mid =
+        line.length === 2
+          ? line[0]!.map((v, i) => (v + line[1]![i]!) / 2)
+          : line[Math.floor(line.length / 2)];
+      if (mid) caption(key, mid, text, [span.after, span.before], true);
+      const d = pathOf(line, project);
+      if (d)
+        marks.push(
+          <path
+            key={key}
+            d={d}
+            fill="none"
+            stroke={strokeInk}
+            strokeWidth={width}
+            strokeOpacity={opacity}
+            strokeDasharray={dash}
+          />,
         );
+    };
+    if (sub) {
+      for (const span of sub.gaps)
+        reference(span, [span.from, span.to], "gap", ink("ink-2"), 1.5, dashOf("void"));
+      for (const span of sub.inferred)
+        reference(
+          span,
+          [span.from, span.to],
+          span.confirmed ? "confirmed" : span.grade === "near-miss" ? "near miss" : span.grade,
+          inferredInk(span),
+        );
+      for (const span of sub.omissions)
+        reference(
+          span,
+          span.line,
+          `skipped ${span.skipped.length}`,
+          ink("ink"),
+          3,
+          dashOf("reference"),
+          0.5,
+        );
+      for (const leg of sub.cut.legs) {
+        const id = leg.ids[Math.floor(leg.ids.length / 2)],
+          at = id == null ? null : sub.pointOf(id);
+        if (at && leg.lengthFt >= 2)
+          caption(
+            `leg:${leg.name}|${leg.ids[0]}`,
+            at,
+            `${leg.size ?? "?"} · ${leg.lengthFt.toFixed(1)} ft · ${leg.fittings} elb`,
+            leg.ids,
+          );
+      }
+      for (const [i, place] of sub.cut.nodes.entries()) {
+        const at = sub.pointOf(place.id);
+        if (at) caption(`place:${place.id}-${i}`, at, place.name, [place.id]);
+      }
     }
-    for (const [i, place] of sub.cut.nodes.entries()) {
-      const at = sub.pointOf(place.id);
-      if (at) caption(`place:${place.id}-${i}`, at, place.name, [place.id]);
+    const labelIds = new Set<number>();
+    for (const label of labels) {
+      if (label.ids) for (const id of label.ids) labelIds.add(id);
     }
-  }
+    return { labels, labelIds, marks };
+  }, [sub, project, extra]);
   return (
     <g data-subject="">
       {marks}
-      {layoutCaptions(labels, bounds, obstacles, hovered).map((label) => (
-        <g
-          key={label.key}
-          data-loss-label={label.stub ? undefined : label.text}
-          data-stub-label={label.stub ? label.text : undefined}
-        >
-          {label.anchor && label.end && (
-            <path
-              d={`M${label.anchor[0]} ${label.anchor[1]}L${label.end[0]} ${label.end[1]}`}
-              fill="none"
-              stroke={ink("ink-2")}
-            />
-          )}
-          <text
-            x={label.x}
-            y={label.y}
-            className="font-mono"
-            fill={ink(label.priced || label.stub ? "ink" : "ink-2")}
-            stroke={ink("page")}
-            strokeWidth={3}
-            paintOrder="stroke"
-          >
-            {label.text}
-          </text>
-        </g>
-      ))}
+      <PlacedLabels
+        labels={labels}
+        labelIds={labelIds}
+        bounds={resolvedBounds}
+        obstacles={resolvedObstacles}
+      />
     </g>
   );
 }
