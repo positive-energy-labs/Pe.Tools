@@ -148,7 +148,7 @@ export function PageRoute() {
   const { page, patch: set } = place;
   // The Place's own link text: the scope its subject is stated under (`useRouteSubject`).
   const search = new URLSearchParams(place.search).toString();
-  const reading = useRead(contracts.roster, {}, { target: place.target });
+  const reading = useRead(contracts.roster, {}, { target: place.target ?? { kind: "host" } });
   const pages = reading.data?.pages;
   useRouteSubject("page", search, {
     field: "page",
