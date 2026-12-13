@@ -8,10 +8,10 @@ import type {
   OwedBodies,
   ProductDeclaration,
 } from "@pe/host-contracts/agent/product";
-import type { CommandCache } from "./command-primitives.ts";
 import type { DeclaredHomeReader, HomeFiles, HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import {
+  type HeavyReadCache,
   type Refused,
   type RhvacRunner,
   type RevitRead,
@@ -24,36 +24,6 @@ import {
   type ProductDocumentMark,
 } from "./product-command.ts";
 import type { RegisteredRead } from "@pe/host-core/reads";
-
-export type { Sha256 as CommandSha256 } from "@pe/host-core/ports";
-
-export {
-  actFor,
-  bindingStep,
-  command,
-  CommandRejected,
-  fleetRosterRow,
-  io,
-  nativeStep,
-  refused,
-  StepFailure,
-  type CommandAttemptOutcome,
-  type CommandBinding,
-  type CommandCache,
-  type CommandContext,
-  type CommandDispatched,
-  type CommandExecutor,
-  type CommandFleet,
-  type CommandFleetDocument,
-  type CommandFleetRoster,
-  type CommandFleetSessionRef,
-  type CommandRegistry,
-  type CommandWorkReads,
-  type RecordedOutcome,
-  type Retirement,
-  type RetirementDeclaration,
-  type StepRecovery,
-} from "./command-primitives.ts";
 
 /** What a host always holds, so every product body takes it whole, on every path. */
 export type HostOffer = {
@@ -70,7 +40,7 @@ export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];
   documentMark?: ProductDocumentMark;
   /** `@pe/host-core`'s `HeavyReadCache` for invalidating/storing product heavy reads (P-025). */
-  cache?: CommandCache;
+  cache?: HeavyReadCache["Service"];
 };
 type Dependencies = Pick<HostOffers, "cache">;
 

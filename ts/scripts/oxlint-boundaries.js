@@ -247,7 +247,6 @@ const INERT_ACTION_CLIENT_EXPORTS = new Set([
 const K1_CALL_ENTRY_FILES = new Set([
   "apps/host/src/call-route.ts",
   "products/ducts/host/src/action-runtime.ts",
-  "apps/host/src/work-write-boundary.ts",
 ]);
 const SNAPSHOT_SLOT_EXEMPT = new Set([
   "products/ducts/contract/src/system-work.ts",
