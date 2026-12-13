@@ -1,16 +1,23 @@
 import { documentKeySchema } from "@pe/host-contracts/agent";
-import { findCredential, reveal } from "@pe/host-contracts/credential-read";
+import { maskSerializedSecrets } from "@pe/host-contracts/agent/diagnostic-redaction";
+import {
+  currentDiagnosticSecrets,
+  findCredential,
+  reveal,
+} from "@pe/host-contracts/credential-read";
 import { expect, test } from "vite-plus/test";
 import { admitScript } from "../src/gateway-catalog.ts";
 import {
   contextCallerOf,
   loadOffItsPage,
+  mintContext,
   mintPageDoor,
   mintPageLoad,
   OPAQUE_ORIGIN,
   opaqueAdmitted,
   PAGE_LOAD_HEADER,
   pageLoadOf,
+  retireContext,
 } from "../src/page-identity.ts";
 
 const docKey = documentKeySchema.parse("doc-page-boundary");
@@ -32,22 +39,71 @@ test("an opaque browser needs a minted Page load and can act only through its Pa
     load: { document: null, expiresAt: resolved!.issuedAt + resolved!.lifetimeMs },
   };
   expect(loadOffItsPage(pageCaller, "/pages/ductkit--tour/act")).toBeNull();
+  expect(loadOffItsPage(pageCaller, "/pages/ductkit--other/events")).toContain(
+    "/pages/ductkit--tour/",
+  );
   expect(loadOffItsPage(pageCaller, "/actions")).toContain("/pages/ductkit--tour/");
   expect(() => admitScript(pageCaller, { key: docKey, fence }, "/actions", false)).toThrow(
     expect.objectContaining({ problem: "page.use-page-door" }),
   );
 });
 
-test("a Page door grants one request context and retires it after forwarding", () => {
+test("overlapping Page doors and terminal contexts have independent credential slots", () => {
   const door = mintPageDoor(page);
   const raw = reveal(door.token);
+  const otherPage = "page:@ductkit/pages/other";
+  const otherDoor = mintPageDoor(otherPage);
+  const otherRaw = reveal(otherDoor.token);
+  const terminal = mintContext({ kind: "human", via: "cli" });
+  const terminalRaw = reveal(terminal);
+  const otherTerminal = mintContext({ kind: "human", via: "local" });
   try {
     expect(contextCallerOf(raw)).toEqual({ kind: "page", page });
     expect(admitScript(door.caller, { key: docKey, fence }, "/actions", false)).toEqual([
       { kind: "document", key: docKey },
     ]);
+    expect(contextCallerOf(terminalRaw)).toEqual({ kind: "human", via: "cli" });
+    expect(contextCallerOf(reveal(otherTerminal))).toEqual({ kind: "human", via: "local" });
+    door.retire();
+    expect(findCredential(raw)).toBeUndefined();
+    expect(contextCallerOf(otherRaw)).toEqual({ kind: "page", page: otherPage });
   } finally {
     door.retire();
+    otherDoor.retire();
+    retireContext(terminal);
+    retireContext(otherTerminal);
   }
   expect(contextCallerOf(raw)).toBeUndefined();
+});
+
+test("Page loads stay live together until their exact 24-hour expiry", () => {
+  const now = Date.now();
+  const first = mintPageLoad(page, null, now);
+  const raw = reveal(first);
+  const second = mintPageLoad(page, null, now + 1);
+  const expiry = now + 24 * 60 * 60 * 1000;
+  expect(findCredential(raw)).toBe(first);
+  expect(pageLoadOf(first, expiry - 1)).toMatchObject({ page, issuedAt: now });
+  expect(pageLoadOf(first, expiry)).toBeNull();
+  expect(findCredential(raw)).toBeUndefined();
+  expect(pageLoadOf(second, expiry)).toMatchObject({ page, issuedAt: now + 1 });
+});
+
+test("Page load pressure evicts the oldest load and export redacts retired credentials", () => {
+  const loads = Array.from({ length: 256 }, () => mintPageLoad(page, null));
+  const oldest = loads[0]!;
+  const next = loads[1]!;
+  const raw = reveal(oldest);
+  expect(pageLoadOf(oldest)).not.toBeNull(); // Access does not move insertion order.
+  const newest = mintPageLoad(page, null);
+  expect(findCredential(raw)).toBeUndefined();
+  expect(pageLoadOf(oldest)).toBeNull();
+  expect(pageLoadOf(next)).not.toBeNull();
+  expect(pageLoadOf(newest)).not.toBeNull();
+  expect(currentDiagnosticSecrets().has(raw)).toBe(true);
+  expect(maskSerializedSecrets(JSON.stringify({ url: `/pages/tour/?pe-page-load=${raw}` }))).toBe(
+    JSON.stringify({ url: "/pages/tour/?pe-page-load=[redacted]" }),
+  );
+  for (let i = 0; i < 256; i++) mintPageDoor(page).retire();
+  expect(currentDiagnosticSecrets().has(raw)).toBe(false);
 });

@@ -47,7 +47,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
     .split("\0")
     .filter(
       (file) =>
-        /^(?:apps\/(?:host|web)|products\/[^/]+\/(?:host|contract)|packages\/(?:host-internal|host-core))\/src\/.*\.tsx?$/.test(
+        /^(?:apps\/(?:host|web)|products\/[^/]+\/(?:host|contract|web)|packages\/(?:host-internal|host-core|runtime|mcps|product-catalog))\/src\/.*\.tsx?$/.test(
           file,
         ) &&
         !/(?:\.test|\.typecheck)\.tsx?$/.test(file) &&

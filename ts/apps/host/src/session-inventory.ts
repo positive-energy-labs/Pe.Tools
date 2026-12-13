@@ -26,6 +26,8 @@ import type { HostFacts } from "./host-facts.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "./http-problems.ts";
+import { DesktopHostConfig } from "./desktop-config.ts";
+import { recordRevitConnection } from "./update-startup.ts";
 
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
@@ -224,6 +226,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
   log?: HostFacts,
 ) {
+  const config = yield* DesktopHostConfig;
   let rollover = false;
   let observed = new Map<string, DocumentKey>();
   let knownSessions = new Set<string>();
@@ -313,9 +316,9 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
         return refresh(true);
       }
       const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
-      const membershipChanged =
-        nextSessions.size !== knownSessions.size ||
-        [...nextSessions].some((id) => !knownSessions.has(id));
+      const arrivals = [...nextSessions].filter((id) => !knownSessions.has(id));
+      for (const id of arrivals) recordRevitConnection(id, config);
+      const membershipChanged = nextSessions.size !== knownSessions.size || arrivals.length > 0;
       knownSessions = nextSessions;
       return refresh(membershipChanged);
     }).pipe(Effect.ignore),

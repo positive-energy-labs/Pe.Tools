@@ -3,18 +3,23 @@ import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import {
   findCredential,
   readCredential,
+  registerDiagnosticSecrets,
   releaseCredential,
   reveal,
   type Secret,
 } from "@pe/host-contracts/credential-read";
 import { parseContributionKey, type Caller, type DocumentKey } from "@pe/host-contracts/agent";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const hostCredentials = new Map<Secret, { readonly slot: string; cleanup?: () => void }>();
+const RECENT_RETIRED_LIMIT = 256;
+const retiredCredentials: string[] = [];
+registerDiagnosticSecrets(() => retiredCredentials);
 
-function mintHostCredential(slot: string): Secret {
+function mintHostCredential(kind: "page-load" | "page-request" | "context"): Secret {
+  const slot = `${kind}:${randomUUID()}`;
   const token = readCredential(slot, () => randomBytes(32).toString("base64url"));
   hostCredentials.set(token, { slot });
   return token;
@@ -27,6 +32,8 @@ function retireHostCredential(token: Secret): void {
   try {
     credential.cleanup?.();
   } finally {
+    retiredCredentials.push(reveal(token));
+    if (retiredCredentials.length > RECENT_RETIRED_LIMIT) retiredCredentials.shift();
     releaseCredential(credential.slot, token);
   }
 }
@@ -54,6 +61,7 @@ export const PAGE_LOAD_HEADER = "x-pe-page-load";
 export const PAGE_LOAD_QUERY = "pe-page-load";
 
 const PAGE_LOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const MAX_PAGE_LOADS = 256;
 
 export type PageLoad = {
   readonly page: string;
@@ -126,6 +134,7 @@ export function mintPageLoad(
     lifetimeMs: PAGE_LOAD_LIFETIME_MS,
   });
   expireHostCredential(token, PAGE_LOAD_LIFETIME_MS, () => pageLoads.delete(token));
+  if (pageLoads.size > MAX_PAGE_LOADS) retireHostCredential(pageLoads.keys().next().value!);
   return token;
 }
 

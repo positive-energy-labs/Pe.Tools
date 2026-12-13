@@ -148,11 +148,11 @@ async function seedJournal(
         .run();
       const fence = "fence" in intent.target ? JSON.stringify(intent.target.fence) : null;
       for (const [ord, step] of value.steps.entries()) {
+        if (step.kind !== "native") continue;
         const stepDispatchedMs = ms(step.dispatchedAt);
         const stepState = seedAttemptState(step);
         const evidenceSha =
-          step.kind === "native" &&
-          (stepState === "succeeded" || stepState === "failed" || stepState === "cancelled")
+          stepState === "succeeded" || stepState === "failed" || stepState === "cancelled"
             ? sha256({
                 historicalSeed: true,
                 commandId: value.id,
@@ -168,7 +168,7 @@ async function seedJournal(
             kind: step.kind,
             opKey: step.key,
             incarnation: "past-host",
-            openFence: step.kind === "native" ? fence : null,
+            openFence: fence,
             state: stepState,
             dispatchedMs: stepDispatchedMs,
             evidenceSha,
