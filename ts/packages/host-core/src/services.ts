@@ -1,7 +1,7 @@
 // @pe/host-core/src/services.ts — the inter-slice contract. Tags and types only: no Layer, no body.
 // Each tag names its ONE owning slice; every other slice only consumes it. Owners add `static layer`
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
-import { Context, type Effect, type Option, Schema, type Stream } from "effect";
+import { Context, Effect, type Option, Schema, type Stream } from "effect";
 import type {
   ActionAdmission,
   ActionReceipt,
@@ -23,7 +23,7 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
-import type { CatalogReadKey, NativeVia } from "@pe/host-contracts/agent/handle";
+import type { CatalogReadKey, NativeVia, ReadHandle } from "@pe/host-contracts/agent/handle";
 import type {
   AgentRunRef,
   AttemptOutcome,
@@ -477,8 +477,41 @@ export class HomeRead extends Context.Service<
     ) => Effect.Effect<Option.Option<HomeRef>, Refused, FeedDeps>;
   }
 >()("pe/HomeRead") {}
-/** Everything a read may require. No write tag is in it, so a read that writes does not compile. */
-export type ReadR = RevitRead | WorkRead | HomeRead | HeavyReadCache | FeedDeps | RequestIdentity;
+/** Read a product-declared host file. An emitting file requires the opening its native snapshot ran on. */
+export class ProductFileRead extends Context.Reference<
+  (key: string, args: unknown, opening?: DocumentActTarget) => Effect.Effect<unknown, Refused>
+>("pe/ProductFileRead", {
+  defaultValue: () => (key) =>
+    Effect.fail(
+      new Refused({
+        problem: "read.file-unavailable",
+        status: 503,
+        message: `Host file '${key}' is unavailable.`,
+      }),
+    ),
+}) {}
+export type ReadSource<I, O> =
+  | Pick<ReadHandle<string, I, O>, "key" | "input" | "data">
+  | ReadDefinition<I, O>;
+/** The only door a read can open recursively. The registry supplies the executable body. */
+export class NestedRead extends Context.Service<
+  NestedRead,
+  {
+    readonly get: <I, O>(
+      source: ReadSource<I, O>,
+      input: I,
+    ) => Effect.Effect<O, Refused, FeedDeps | RequestIdentity>;
+  }
+>()("pe/NestedRead") {}
+/** The capabilities of a read, excluding every write service. */
+export type ReadR =
+  | NestedRead
+  | RevitRead
+  | WorkRead
+  | HomeRead
+  | HeavyReadCache
+  | FeedDeps
+  | RequestIdentity;
 export interface ReadDefinition<I, O> {
   readonly key: string;
   readonly run: (input: I) => Effect.Effect<O, Refused, ReadR>;
@@ -499,10 +532,7 @@ export class ReadDoor extends Context.Service<
       readonly at?: string;
     }) => Effect.Effect<StatelessRead, Refused, RequestIdentity>;
     /** A read inside a read: joins the shared flight and merges its deps into the caller's. */
-    readonly nested: <I, O>(
-      definition: ReadDefinition<I, O>,
-      input: I,
-    ) => Effect.Effect<O, Refused, ReadR>;
+    readonly nested: NestedRead["Service"]["get"];
   }
 >()("pe/ReadDoor") {}
 

@@ -1433,7 +1433,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
 
       // --- P-074 (F1c): Holding a real `settings.machine` read while `HostFacts.append` fires a
       // settings save mid-flight MUST trigger FactClock drift retry and return the updated setting! ---
-      const baseObserve = booted.readRuntime.observe!;
+      const readResource = booted.readRuntime.resource!;
       let machineAttempts = 0;
       let machinePausedResolve!: () => void;
       const machinePaused = new Promise<void>((resolve) => {
@@ -1454,37 +1454,21 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       let gateMode: "none" | "machine" | "work" = "machine";
 
-      booted.readRuntime.observe = (req, publish, after, id) => {
-        if (gateMode === "machine" && req.kind === "machine") {
-          machineAttempts += 1;
-          if (machineAttempts === 1) {
-            return baseObserve(
-              req,
-              (update) => {
+      booted.readRuntime.resource = (req) =>
+        readResource(req).pipe(
+          Effect.tap(() =>
+            Effect.promise(async () => {
+              if (gateMode === "machine" && req.kind === "machine" && ++machineAttempts === 1) {
                 machinePausedResolve();
-                void machineRelease.then(() => publish(update));
-              },
-              after,
-              id,
-            );
-          }
-        }
-        if (gateMode === "work" && req.kind === "work") {
-          workAttempts += 1;
-          if (workAttempts === 1) {
-            return baseObserve(
-              req,
-              (update) => {
+                await machineRelease;
+              }
+              if (gateMode === "work" && req.kind === "work" && ++workAttempts === 1) {
                 workPausedResolve();
-                void workRelease.then(() => publish(update));
-              },
-              after,
-              id,
-            );
-          }
-        }
-        return baseObserve(req, publish, after, id);
-      };
+                await workRelease;
+              }
+            }),
+          ),
+        );
 
       const factClock = Context.get(booted.serviceContext, FactClock);
       const clockBeforeF1c = await settle(factClock.last);
@@ -1677,7 +1661,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(workAttempts).toBe(2);
       expect(f2cRead.value.revision).toBe(f2cApplied.revision);
       gateMode = "none";
-      booted.readRuntime.observe = baseObserve;
+      booted.readRuntime.resource = readResource;
 
       // --- P-079: Pea calling `/pages/<slug>/act` without a pane press carries `initiator` so
       // `assertRunAdmission` refuses a stopped or no-run Pea! ---

@@ -28,7 +28,7 @@
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-web": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/host-internal": "workspace:*",
+    "@pe/host-core": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",

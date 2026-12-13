@@ -5,7 +5,6 @@ import {
   feedDep,
   type FeedDep,
   discoveryMachine,
-  readingKey,
   shellTimelineArgsSchema,
 } from "@pe/host-contracts/agent";
 import {
@@ -69,7 +68,8 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { openHostFacts, publishFeedSources } from "./feed.ts";
-import { type DesktopReadRuntime } from "./reads/desktop-reads.ts";
+import { projectHomeKey } from "@pe/host-core/fleet";
+import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -154,7 +154,7 @@ function* hostPeRoutes(
         if (event.type === "roster") {
           for (const doc of event.roster.documents) {
             if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
-            const probeKey = `${doc.act.fence.incarnationId}:${doc.act.fence.openId}`;
+            const probeKey = projectHomeKey(doc.act);
             if (probedProjectHomes.has(probeKey)) continue;
             probedProjectHomes.add(probeKey);
             forkCallback(
@@ -590,11 +590,19 @@ function* hostPeRoutes(
     homesServices: core.homesServices,
   });
   if (readRuntime) {
+    readRuntime.resource = (request) =>
+      readResource(request, {
+        fleet,
+        journal,
+        shell,
+        workspace: routes.workspace,
+        navigation: navigationSources,
+        catalog,
+        pointers,
+      });
     readRuntime.workspace = routes.workspace;
     readRuntime.journal = journal;
     readRuntime.fleet = fleet;
-    readRuntime.marks = marks;
-    readRuntime.pictures = pictures;
     readRuntime.openDocuments = async () =>
       (await runRouteEffect(fleet.roster)).documents.map((document) => ({
         key: document.act.key,

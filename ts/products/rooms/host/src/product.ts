@@ -14,6 +14,7 @@ const body =
 
 /** The host half of both routes: one body per declared reading and command. */
 export const host = implement<typeof product, Deps>(product, {
+  readings,
   commands: {
     "rooms.partition": body("rooms.partition"),
     "rooms.draw": body("rooms.draw"),
@@ -29,5 +30,3 @@ export const host = implement<typeof product, Deps>(product, {
   files,
   emits,
 });
-/** What each route's host module serves. */
-export const reads = host.reads;

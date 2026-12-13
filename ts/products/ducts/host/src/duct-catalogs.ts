@@ -1,8 +1,9 @@
+import { Effect } from "effect";
+import type { HomeFiles } from "@pe/host-internal/home-files";
 import { product } from "@pe/ducts-contract/product";
 import type { Home } from "@pe/host-contracts/homes";
 import type { HomeRoot } from "@pe/host-contracts/storage-types";
 import { desktopHomeDirectorySource } from "@pe/host-internal/home-files";
-import { homeLeaf } from "@pe/host-internal/product";
 import {
   catalogReading,
   readDuctCatalogsFromContentStore,
@@ -35,5 +36,7 @@ export const catalogsHome = {
     readDuctCatalogsFromSource(homes, desktopHomeDirectorySource),
 };
 
-/** The `catalogs` home as a read input: every tier's catalogs for the target's project home. */
-export const catalogs = homeLeaf(product, "catalogs", catalogsHome);
+export const readCatalogs = (files: HomeFiles["Service"], pointer?: string | null) =>
+  Effect.map(files.home(product.homes.catalogs.key, pointer), (value) =>
+    catalogReading.parse(value),
+  );

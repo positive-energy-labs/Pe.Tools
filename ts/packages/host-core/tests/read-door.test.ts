@@ -40,7 +40,7 @@ import {
   WorkRead,
   WorkWrite,
   writer,
-  type ReadDefinition,
+  NestedRead,
   type RevitSessionRef,
 } from "../src/index.ts";
 import {
@@ -410,31 +410,20 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
 
   effectTest("propagates nested read deps into the outer read via ReadDoor.nested", () =>
     Effect.gen(function* () {
-      const childDef: ReadDefinition<{ readonly owner: string }, { readonly tiersCount: number }> =
-        {
-          key: "test.child.tiers",
-          run: ({ owner }) =>
-            Effect.gen(function* () {
-              const homes = yield* HomeRead;
-              const tiers = yield* homes.tiers(owner, DOC_A);
-              return { tiersCount: tiers.length };
-            }),
-        };
-
-      const innerRuns = yield* Ref.make(0);
-      const countedChild: ReadDefinition<
-        { readonly owner: string },
-        { readonly tiersCount: number }
-      > = {
+      const child = {
         key: "test.child.counted",
-        run: (input) =>
-          Effect.gen(function* () {
-            yield* Ref.update(innerRuns, (n) => n + 1);
-            return yield* childDef.run(input);
-          }),
+        input: z.object({ owner: z.string() }),
+        data: z.object({ tiersCount: z.number() }),
       };
+      const innerRuns = yield* Ref.make(0);
+      const countedChild = defineRead(child, ({ owner }) =>
+        Effect.gen(function* () {
+          yield* Ref.update(innerRuns, (n) => n + 1);
+          const tiers = yield* (yield* HomeRead).tiers(owner, DOC_A);
+          return { tiersCount: tiers.length };
+        }),
+      );
 
-      let doorRef: ReadDoor["Service"] | undefined;
       const outer = defineRead({
         key: "test.outer",
         input: z.object({ owner: z.string() }),
@@ -442,14 +431,14 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           Effect.gen(function* () {
             const work = yield* WorkRead;
             const w = yield* work.get(WORK_A);
-            const child = yield* doorRef!.nested(countedChild, { owner });
-            return { revision: w.revision, tiersCount: child.tiersCount };
+            const answer = yield* (yield* NestedRead).get(child, { owner });
+            return { revision: w.revision, tiersCount: answer.tiersCount };
           }),
       });
 
-      const host = makeTestReadHost({ definitions: [outer] });
+      const host = makeTestReadHost({ definitions: [outer, countedChild] });
       const { answer, count } = yield* Effect.gen(function* () {
-        doorRef = yield* ReadDoor;
+        const doorRef = yield* ReadDoor;
         const result = yield* withCaller(
           HUMAN_LOCAL,
           "req-nested",

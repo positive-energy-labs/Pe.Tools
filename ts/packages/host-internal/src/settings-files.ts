@@ -11,7 +11,7 @@ import {
 } from "@pe/host-contracts/node/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
-import { firmOwner } from "./reads/door.ts";
+import { firmOwner } from "./firm-file.ts";
 
 /**
  * The project settings home's identity, from the accepted home's canonical path: it exists before

@@ -8,7 +8,7 @@
  *   and return `Flight<A> = { value, deps }` so concurrent/late joiners receive every dep.
  * - `FactClock` drift retries up to `maxRetries` times, then fails `409 read.refresh-needed`.
  * - `?at=` answers solely from `CheckpointHistory.at(pointId)` with zero live re-reads.
- * - `nested(definition, input)` joins the shared flight and merges its deps into caller's `FeedDeps`.
+ * - `nested(handle, input)` joins the shared flight and merges its deps into caller's `FeedDeps`.
  */
 import {
   canonicalRouteInput,
@@ -24,13 +24,15 @@ import {
   FeedDeps,
   HeavyReadCache,
   HomeRead,
+  NestedRead,
+  ProductFileRead,
   ReadDoor,
   Refused,
   RevitRead,
   WorkRead,
   type Flight,
   type ReadDefinition,
-  type ReadR,
+  type ReadSource,
 } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { FactClock } from "./fact-clock.ts";
@@ -89,6 +91,7 @@ export const ReadDoorLive: Layer.Layer<
     const heavyCache = yield* HeavyReadCache;
     const history = yield* CheckpointHistory;
     const factClock = yield* FactClock;
+    const file = yield* ProductFileRead;
     const registry = yield* ReadRegistry;
     const maxRetries = yield* ReadDoorMaxRetries;
 
@@ -141,6 +144,8 @@ export const ReadDoorLive: Layer.Layer<
             const evaluation: Effect.Effect<Flight<O>, Refused> = collectFeedDeps(
               execute(input),
             ).pipe(
+              Effect.provideService(NestedRead, { get: nested }),
+              Effect.provideService(ProductFileRead, file),
               Effect.provideService(RevitRead, revitRead),
               Effect.provideService(WorkRead, workRead),
               Effect.provideService(HomeRead, homeRead),
@@ -286,19 +291,37 @@ export const ReadDoorLive: Layer.Layer<
       });
     });
 
-    const nested: ReadDoor["Service"]["nested"] = <I, O>(
-      definition: ReadDefinition<I, O>,
-      input: I,
-    ): Effect.Effect<O, Refused, ReadR> =>
+    const nested: ReadDoor["Service"]["nested"] = <I, O>(source: ReadSource<I, O>, input: I) =>
       Effect.gen(function* () {
-        const callerDeps = yield* FeedDeps;
+        const definition = registry.get(source.key);
+        if (!definition || ("run" in source && source !== definition))
+          return yield* new Refused({
+            problem: "read.input",
+            status: 400,
+            message: `Host read is not registered: ${source.key}`,
+          });
+        const normalized = definition.input?.safeParse(input);
+        if (normalized && !normalized.success)
+          return yield* new Refused({
+            problem: "read.input",
+            status: 400,
+            message: normalized.error.message,
+          });
+        const args = normalized ? normalized.data : input;
         const seq = yield* factClock.last;
-        const canonicalArgs = canonicalArgsOf(input);
-        const flight = yield* runSharedFlight(definition, input, canonicalArgs, seq);
-        for (const dep of flight.deps) {
-          yield* callerDeps.record(dep);
-        }
-        return flight.value;
+        const flight = yield* runSharedFlight(definition, args, canonicalArgsOf(args), seq);
+        const deps = yield* FeedDeps;
+        for (const dep of flight.deps) yield* deps.record(dep);
+        // A definition reference above is the exact registered object; a contract reference decodes its result.
+        if ("run" in source) return flight.value as O;
+        const output = source.data.safeParse(flight.value);
+        if (!output.success)
+          return yield* new Refused({
+            problem: "read.output",
+            status: 500,
+            message: `Read '${source.key}' output failed schema validation.`,
+          });
+        return output.data;
       });
 
     return ReadDoor.of({ value, nested });

@@ -1881,6 +1881,20 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(fanRow).toBeDefined();
       expect(fanRow!.ratedEspInWg).toBe(1.75);
 
+      expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
+      seenRosterLabelParams.length = 0;
+      const pressures = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({ read: "fans.pressures", args: { target: DOC_KEY } }),
+      });
+      expect(pressures.status, pressures.text).toBe(200);
+      expect(
+        JSON.parse(pressures.text).value.rows.find((row: { unitId: number }) => row.unitId === 100)
+          ?.ratedEspInWg,
+      ).toBe(1.75);
+      expect(seenRosterLabelParams.length).toBeGreaterThan(0);
+      expect(new Set(seenRosterLabelParams)).toEqual(new Set(["PE_Equipment_Mark"]));
       // 4. Also call `ducts.overview` to verify `ductsCoreReads.designLayers` feeds staged `labelParameter`!
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {

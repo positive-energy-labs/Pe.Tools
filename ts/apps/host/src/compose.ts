@@ -10,6 +10,7 @@
  */
 import {
   HostConfig,
+  Refused,
   hostCoreLayer,
   PagePreviewCapturer,
   RevitTransport,
@@ -52,10 +53,16 @@ import {
   desktopRevitTransportLayer,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
+import { PictureCaptureStore } from "./captures-route.ts";
+import { nativeOutputLayer } from "./native-output.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 /** Desktop-only services provided beside the 9 portable `CorePorts`. */
-type DesktopOnlyServices = DesktopHostConfig | PagePreviewCapturer | RhvacRunner;
+type DesktopOnlyServices =
+  | PictureCaptureStore
+  | DesktopHostConfig
+  | PagePreviewCapturer
+  | RhvacRunner;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
@@ -107,6 +114,7 @@ export function localPortsLayer(
 
   return Layer.mergeAll(
     DesktopHostConfig.layer(config),
+    PictureCaptureStore.layer(config.stateTree().directory("captures")),
     Layer.succeed(HostConfig, toCoreHostConfig(config)),
     desktopAuthorityDbLayer(authorityPath, { walCheckpointInterval }),
     desktopCacheDbLayer(cachePath),
@@ -160,6 +168,16 @@ export function desktopHostLayer(
           )
         : Effect.succeed(Option.none<string>()));
   const coreOptions: HostCoreOptions = {
+    productFile: (key, args, opening) =>
+      readRuntime.productFile
+        ? readRuntime.productFile(key, args, opening)
+        : Effect.fail(
+            new Refused({
+              problem: "read.file-unavailable",
+              status: 503,
+              message: `Host file ${key} is unavailable`,
+            }),
+          ),
     ...options.core,
     homeRead: {
       ...options.core?.homeRead,
@@ -169,5 +187,9 @@ export function desktopHostLayer(
       ? {}
       : { reads: makeDesktopReadDefinitions(readRuntime) }),
   };
-  return hostCoreLayer(coreOptions).pipe(Layer.provideMerge(ports));
+  return Layer.unwrap(
+    Effect.map(PictureCaptureStore, (pictures) =>
+      hostCoreLayer({ ...coreOptions, nativeOutput: nativeOutputLayer(pictures) }),
+    ),
+  ).pipe(Layer.provideMerge(ports));
 }

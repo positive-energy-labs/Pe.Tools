@@ -1,0 +1,340 @@
+import { readPromise } from "./read-promise.ts";
+import { LocalOpError, localOpHttpStatus } from "@pe/host-internal/local-error";
+import { NodeServices } from "@effect/platform-node";
+import { composeMember, listPods, listRuns, readMember } from "../settings.ts";
+import {
+  actionStatusSchema,
+  feedDep,
+  readingRequestSchema,
+  receiptsForWork,
+  workKey,
+  type WorkKey,
+  type FeedDep,
+  type ShellTimeline,
+} from "@pe/host-contracts/agent";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { commandTool } from "@pe/product-catalog/actions";
+import { Clock, Effect, Option, Stream } from "effect";
+import type { z } from "zod";
+import {
+  HeavyReadCache,
+  Refused,
+  RevitRead,
+  type ActionJournal,
+  type InProcDoor,
+  type ProductFileRead,
+  type RevitFleet,
+} from "@pe/host-core";
+import {
+  readValue,
+  defineRead,
+  recordFeedDeps,
+  type DefinedReadBody,
+  type RegisteredRead,
+  type ReadR,
+} from "@pe/host-core/reads";
+import type { RouteWorkspace } from "@pe/runtime";
+import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
+import { contentHomesFound } from "../content-roots.ts";
+import { readThreadWork, type NavigationSources } from "../navigation.ts";
+import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
+import { readSchedule } from "../schedule-actions.ts";
+import type { openShellState } from "../places.ts";
+import type { openHostCatalog } from "../host-catalog.ts";
+import type { openThreadPointers } from "../thread-pointers.ts";
+import type { DocumentRow } from "../session-inventory.ts";
+import { productReads } from "../product-executors.generated.ts";
+import { designLayers } from "@pe/ducts-host";
+import { latestTakeoff } from "@pe/rooms-host";
+import { workTimelineRead } from "./work-timeline.ts";
+import { shellTimelineRead } from "./shell-timeline.ts";
+import { familiesReads } from "../../../web/src/families/host.ts";
+import { controlsReads } from "../../../web/src/machine/routes/controls/host.ts";
+import { opsReads } from "../../../web/src/ops/host.ts";
+import { pageReads } from "../../../web/src/page/host.ts";
+import { podsReads } from "../../../web/src/pods/host.ts";
+import { settingsReads } from "../../../web/src/settings/host.ts";
+
+type ResourceRequest = z.output<typeof readingRequestSchema>;
+type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
+export interface DesktopReadRuntime {
+  resource?: Resource;
+  resourceTimeoutMs?: number;
+  productFile?: typeof ProductFileRead.Service;
+  workspace?: RouteWorkspace;
+  journal?: ActionJournal["Service"];
+  fleet?: RevitFleet["Service"];
+  inProc?: InProcDoor;
+  readSettingTiers?: typeof readSettingTiers;
+  openDocuments?: () => Promise<readonly DocumentRow[]>;
+  shellTimeline?: (args: unknown) => Promise<ShellTimeline>;
+}
+/** A Work and, when it is bound to a document, that document's observation. */
+const workDeps = (work: WorkKey): FeedDep[] => [
+  feedDep.work(workKey(work)),
+  ...(work.binding === "document" ? [feedDep.document(work.target)] : []),
+];
+/**
+ * What each host resource moves with. A resource no narrower fact names takes the broad one that
+ * already moves with it (`shell` for every action receipt and shell-log change, `machine` for the
+ * census): over-reading is safe, a missed fact is not.
+ */
+function resourceDeps(request: z.output<typeof readingRequestSchema>): readonly FeedDep[] {
+  switch (request.kind) {
+    case "machine":
+    case "sdk":
+    case "host-status":
+    case "capabilities":
+      return [feedDep.machine];
+    case "ops-catalog":
+      return [feedDep.machine, ...(request.document ? [feedDep.document(request.document)] : [])];
+    case "inventory":
+      return [feedDep.inventory];
+    case "shell":
+    case "world":
+    // A thread's Works move with every shell transfer, its Work domain included (pe-services).
+    case "thread-work":
+    case "thread-pointers":
+      return [feedDep.shell];
+    case "work": {
+      const { kind: _kind, admission: _admission, ...scope } = request;
+      return [feedDep.work(workKey(scope))];
+    }
+    case "work-acks":
+      return [feedDep.work(workKey(request.work))];
+    // A saved capture moves its own store entry, published by the capture store's watch.
+    case "families-reading":
+      return [
+        feedDep.capture("families-reading", workKey(request.work)),
+        ...workDeps(request.work),
+      ];
+    case "family-readings":
+      return [feedDep.capture("family", workKey(request.work)), ...workDeps(request.work)];
+    case "families-matrix":
+      return [feedDep.capture("families-matrix", request.target), feedDep.document(request.target)];
+    case "field-options":
+      return [feedDep.document(request.target)];
+    case "schedule-reading":
+      return [request.target ? feedDep.document(request.target) : feedDep.machine];
+    // A receipt list filtered by Work names every command that consumed it, whatever its target:
+    // only a list of one target's receipts narrows to that target.
+    case "receipts":
+      return [request.target ? feedDep.receipts(request.target) : feedDep.shell];
+  }
+}
+
+type ResourceSources = {
+  fleet: RevitFleet["Service"];
+  journal: ActionJournal["Service"];
+  shell: ReturnType<typeof openShellState>;
+  workspace: RouteWorkspace;
+  navigation: NavigationSources;
+  catalog: Effect.Success<ReturnType<typeof openHostCatalog>>["catalog"];
+  pointers: Pick<ReturnType<typeof openThreadPointers>, "snapshot">;
+};
+export const readResource = Effect.fn("Desktop.resource")(function* (
+  request: ResourceRequest,
+  source: ResourceSources,
+): Effect.fn.Return<unknown, Refused, ReadR> {
+  const { fleet, workspace, journal, shell } = source;
+  switch (request.kind) {
+    case "shell":
+      return shell.full();
+    case "machine": {
+      const frame = shell.read().Machine.outcome;
+      if (frame.kind === "failure")
+        return yield* new Refused({ problem: "read.resource", status: 502, message: frame.error });
+      return frame.value;
+    }
+    case "sdk":
+      return { sessions: (yield* fleet.roster).sessions };
+    case "capabilities":
+      return request.changesOnly
+        ? 1
+        : yield* readPromise(() =>
+            source.catalog.read(
+              {
+                ...(request.session ? { bridgeSessionId: request.session } : {}),
+                ...(request.doc ? { documentKey: request.doc } : {}),
+              },
+              false,
+            ),
+          );
+    case "host-status": {
+      const roster = yield* fleet.roster;
+      return yield* getHostStatus(
+        {
+          connected: roster.sessions.length > 0,
+          runtimeMatch: roster.complete ? "verified" : "unknown",
+        },
+        undefined,
+        null,
+        contentHomesFound(),
+      );
+    }
+    case "ops-catalog":
+      return { operations: hostOpCatalog };
+    case "inventory":
+      return yield* listBridgeSessions(fleet.roster);
+    case "work": {
+      const { kind: _kind, admission: _admission, ...work } = request;
+      return yield* readPromise(() => workspace.readUncaptured(work, work.route));
+    }
+    case "work-acks":
+      return (
+        (yield* readPromise(() => workspace.viewUncaptured(request.work, request.work.route)))
+          ?.history?.acks ?? []
+      );
+    case "thread-work":
+      return yield* readPromise(() => readThreadWork(workspace, source.navigation));
+    case "thread-pointers":
+      return source.pointers.snapshot(request.thread);
+    case "receipts": {
+      const rows = yield* journal.read({
+        ...(request.target ? { document: request.target } : {}),
+        ...(request.id ? { id: request.id } : {}),
+        ...(request.scope?.target?.kind === "document"
+          ? { document: request.scope.target.key }
+          : {}),
+      });
+      const work = request.work ?? request.scope?.key;
+      const scoped = work ? receiptsForWork([...rows], work) : rows;
+      const filtered = request.tool
+        ? scoped.filter((row) => commandTool(row.key)?.name === request.tool)
+        : scoped;
+      return (request.id || work) && request.detail !== "status"
+        ? filtered
+        : actionStatusSchema.array().parse(filtered);
+    }
+    case "families-reading":
+    case "family-readings":
+    case "families-matrix": {
+      const cache = makeFamiliesHeavyStore(yield* HeavyReadCache);
+      if (request.kind === "families-reading")
+        return yield* readPromise(() => cache.latestFamilies(request.work));
+      if (request.kind === "family-readings")
+        return yield* readPromise(() => cache.familyReadings(request.work));
+      const obs = yield* readPromise(() =>
+        cache.latestFamilies({ binding: "document", route: "families", target: request.target }),
+      );
+      return {
+        revision: obs?.id ?? "",
+        state: obs ? "ready" : "idle",
+        version: obs?.completedAt ?? null,
+        target: request.target,
+        session: null,
+      };
+    }
+    case "field-options": {
+      const { body } = yield* (yield* RevitRead).native("revit.catalog.field-options", {
+        via: null,
+        request: { key: request.key, context: request.context },
+        target: { kind: "document", key: request.target },
+      });
+      return body.descriptor?.requiredRuntimeMode === "LiveDocument"
+        ? { ...body, target: request.target }
+        : body;
+    }
+    case "schedule-reading": {
+      const cache = yield* HeavyReadCache;
+      const doc = (yield* fleet.roster).documents.find((d) => d.act.key === request.target);
+      return yield* readPromise(() =>
+        readSchedule(
+          {
+            key: `schedule.grid.${request.subject}`,
+            input:
+              request.subject === "work" || request.subject === "history"
+                ? { workspaceId: request.id }
+                : request.subject === "saved"
+                  ? { id: request.id }
+                  : {},
+            target: doc ? { ...doc.act, session: doc.sessionId } : undefined,
+          },
+          cache,
+          fleet,
+        ),
+      );
+    }
+    case "world": {
+      const event = yield* Stream.runHead(fleet.events);
+      if (Option.isNone(event))
+        return yield* new Refused({
+          problem: "read.resource",
+          status: 502,
+          message: "Fleet event stream closed",
+        });
+      return { ...event.value, atMs: yield* Clock.currentTimeMillis };
+    }
+  }
+});
+
+export function makeDesktopReadDefinitions(
+  runtime: DesktopReadRuntime,
+): ReadonlyArray<DefinedReadBody & RegisteredRead<any, any>> {
+  const resource = defineRead({
+    key: "host.resource",
+    input: readingRequestSchema,
+    run: Effect.fn("Host.resource")(function* (args) {
+      yield* recordFeedDeps(resourceDeps(args));
+      if (!runtime.resource)
+        return yield* new Refused({
+          problem: "read.unavailable",
+          status: 503,
+          message: "Host resource is unavailable",
+        });
+      return yield* runtime.resource(args).pipe(
+        Effect.timeoutOrElse({
+          duration: runtime.resourceTimeoutMs ?? 30_000,
+          orElse: () =>
+            Effect.fail(
+              new Refused({
+                problem: "read.timeout",
+                status: 504,
+                message: `Timed out reading '${args.kind}'`,
+              }),
+            ),
+        }),
+      );
+    }),
+  });
+  const resourceValue = (request: ResourceRequest) => readValue(resource, request);
+  const podResult = <A, E>(
+    effect: Effect.Effect<A, E, import("effect").Layer.Success<typeof NodeServices.layer>>,
+  ) =>
+    effect.pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.mapError(
+        (error) =>
+          new Refused({
+            problem: "pods.read",
+            status: localOpHttpStatus(error),
+            message:
+              error instanceof LocalOpError || error instanceof Error
+                ? error.message
+                : String(error),
+          }),
+      ),
+    );
+  return [
+    ...productReads,
+    designLayers,
+    latestTakeoff,
+    resource,
+    workTimelineRead(runtime),
+    shellTimelineRead(runtime),
+    ...familiesReads(resourceValue),
+    ...controlsReads(resourceValue),
+    ...opsReads(resourceValue),
+    ...pageReads(resourceValue),
+    ...podsReads({
+      list: () => podResult(listPods()),
+      member: (ref) => podResult(readMember(ref)),
+      compose: (ref) => podResult(composeMember(ref)),
+      runs: (args) => podResult(listRuns(args)),
+    }),
+    ...settingsReads(resourceValue, (owner) =>
+      (runtime.readSettingTiers ?? readSettingTiers)(owner, null),
+    ),
+  ];
+}

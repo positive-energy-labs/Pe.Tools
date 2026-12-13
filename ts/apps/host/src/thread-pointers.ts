@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
-import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
 import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";
 import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 
@@ -52,7 +51,6 @@ export function openThreadPointers(
   root: StateRoot | StateDirectory,
   knownSession: (id: string) => boolean,
 ) {
-  const listeners = new Map<string, Set<(value: DemandValue<Pointers>) => void>>();
   const current = (threadId: string): Pointers => {
     if (!knownSession(threadId)) throw Error("Unknown session");
     return {
@@ -62,20 +60,19 @@ export function openThreadPointers(
   };
   const change = (threadId: string, edit: (rows: Pointer[]) => Pointer[]) => {
     if (!knownSession(threadId)) throw Error("Unknown session");
-    let changed = false;
     const pointers =
       updateKvJson(root, POINTERS_NS, threadId, pointerListSchema, (stored) => {
         const prior = stored ?? [];
         const next = edit(prior);
-        changed = next !== prior;
-        return changed ? next : stored;
+        return next !== prior ? next : stored;
       }) ?? [];
-    const value = { threadId, pointers };
-    if (changed) listeners.get(threadId)?.forEach((listener) => listener({ value }));
-    return value;
+    return { threadId, pointers };
   };
   return {
     read: current,
+    // A chat the engine doesn't know yet has no pointers to show.
+    snapshot: (threadId: string) =>
+      knownSession(threadId) ? current(threadId) : { threadId, pointers: [] },
     point(id: string, input: Omit<Pointer, "id" | "at">) {
       return change(id, (pointers) =>
         pointers.some(
@@ -94,18 +91,6 @@ export function openThreadPointers(
           ? pointers.filter((pointer) => pointer.id !== pointerId)
           : pointers,
       );
-    },
-    observe(id: string, listener: (value: DemandValue<Pointers>) => void) {
-      // A chat the engine doesn't know yet has no pointers to show; only reads and writes refuse it.
-      const initial = knownSession(id) ? current(id) : { threadId: id, pointers: [] };
-      const watching = listeners.get(id) ?? new Set();
-      watching.add(listener);
-      listeners.set(id, watching);
-      listener({ value: initial });
-      return () => {
-        watching.delete(listener);
-        if (!watching.size) listeners.delete(id);
-      };
     },
   };
 }

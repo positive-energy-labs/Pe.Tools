@@ -18,7 +18,7 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { ReadDoor, RequestIdentity, RhvacRunner } from "@pe/host-core";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { catalogs, catalogsHome } from "@pe/ducts-host/duct-catalogs";
+import { readCatalogs, catalogsHome } from "@pe/ducts-host/duct-catalogs";
 import { rhvacList, rhvacOpen, rhvacTakeoff } from "@pe/rooms-host/rhvac";
 import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/http";
@@ -95,7 +95,7 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     expect(Object.keys(escapedReading.tables)).toEqual([]);
     expect(escapedReading.findings).toEqual([]);
 
-    // 2. Live HomeFiles layer (`declared("catalogs").read(...)` + `catalogs.from(files, null)`)
+    // 2. Live HomeFiles layer (`declared("catalogs").read(...)` + `readCatalogs(files, null)`)
     const layer = HomeFiles.layer(hostState().home, {
       firm: null,
       homes: () => [{ tier: "user", root: homeRoot }],
@@ -103,7 +103,7 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     const viaHomeFiles = await settle(
       Effect.gen(function* () {
         const files = yield* HomeFiles;
-        return yield* catalogs.from(files, null);
+        return yield* readCatalogs(files, null);
       }).pipe(Effect.provide(layer)),
     );
     expect(Object.keys(viaHomeFiles.tables)).toEqual(["price-lbp-15a"]);
@@ -468,15 +468,20 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
   }
 });
 
-test("P-038(b): stalled host.resource read on @pe/host-core ReadDoor aborts on timeout and releases observer", async () => {
+test("P-038(b): stalled host.resource read on @pe/host-core ReadDoor aborts on timeout and interrupts its source", async () => {
   const hostOwnership = resolveDesktopHostConfig();
   const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-p038b-state-"));
-  let observerStopped = false;
+  let sourceInterrupted = false;
   const readRuntime: DesktopReadRuntime = {
     resourceTimeoutMs: 120,
-    observe: () => () => {
-      observerStopped = true;
-    },
+    resource: () =>
+      Effect.never.pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            sourceInterrupted = true;
+          }),
+        ),
+      ),
   };
   try {
     const exit = await settleExit(
@@ -513,7 +518,7 @@ test("P-038(b): stalled host.resource read on @pe/host-core ReadDoor aborts on t
         expect(reason.error).toMatchObject({ status: 504, problem: "read.timeout" });
       }
     }
-    expect(observerStopped).toBe(true);
+    expect(sourceInterrupted).toBe(true);
   } finally {
     rmSync(isolatedStateDir, { recursive: true, force: true });
   }

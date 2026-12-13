@@ -1,7 +1,10 @@
+import { Effect } from "effect";
+import { RevitRead } from "@pe/host-core";
+import { ductsDesign, stagedDucts } from "@pe/duct-systems-contract/ducts";
 /**
  * The host side of the inputs resolver (ducts LEDGER 2026-10-29): load the layers the pure
  * `resolveInputs` reads (Work's staged edits, the firm file) and turn a sheet's `edits` into Work
- * patches. `Settings/ducts.json` in the project home, then in the firm home (read through `ctx.files.firm`),
+ * patches. `Settings/ducts.json` in the project home, then in the firm home (read through the host),
  * is the base under Work; a criterion neither states runs on the engine default
  * below and is labelled `default`, so a sheet never prices on an unnamed constant.
  */
@@ -11,9 +14,9 @@ import {
   type DuctsFirm,
   type DuctsFirmFile,
 } from "@pe/ducts-contract/duct-inputs";
-import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent";
+import { serveSetting, type DocumentKey, type SettingTierRead } from "@pe/host-contracts/agent";
 import { ductParameterSlots, ductSlotRequest } from "@pe/ducts-contract/system-work";
-import type { FirmValue } from "@pe/host-internal/read-graph";
+import type { FirmValue } from "@pe/host-internal/firm-file";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { slotCoverage, REVIT_FLOW_SLOT } from "@pe/ducts-domain/kernel/terminal-flow";
 export const snapshotInputs = (settings: readonly SettingTierRead[], snapshot: DuctSnapshot) => {
@@ -21,18 +24,36 @@ export const snapshotInputs = (settings: readonly SettingTierRead[], snapshot: D
   // A derived input view; the retained native body and its parameter facts stay unchanged.
   return { snapshot: { ...snapshot, slots: { ...snapshot.slots, ...flow.slots } }, flow };
 };
-import { Effect } from "effect";
 
 export const acquireSnapshotInputs = async (
   settings: readonly SettingTierRead[],
   read: (slots: ReturnType<typeof ductSlotRequest>) => Promise<DuctSnapshot>,
 ) => snapshotInputs(settings, await read(ductSlotRequest(settings)));
 
-/** Effect variant of `acquireSnapshotInputs` for portable `ReadR` handlers (preserves terminal-flow selection). */
-export const acquireSnapshotInputsEffect = <E, R>(
-  settings: readonly SettingTierRead[],
-  read: (slots: ReturnType<typeof ductSlotRequest>) => Effect.Effect<DuctSnapshot, E, R>,
-) => Effect.map(read(ductSlotRequest(settings)), (snapshot) => snapshotInputs(settings, snapshot));
+export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
+  target: DocumentKey,
+  saved: {
+    settings: readonly SettingTierRead[];
+    ducts: Parameters<typeof ductsDesign>[0];
+    fans: Parameters<typeof ductsDesign>[1];
+  },
+) {
+  const revit = yield* RevitRead;
+  const design = ductsDesign(saved.ducts, saved.fans);
+  const labelParameter = stagedDucts(design, design).labelParameter ?? undefined;
+  const slots = ductSlotRequest(saved.settings);
+  const { body, version } = yield* revit.native("ducts.snapshot.roster", {
+    via: null,
+    role: "acquire",
+    target: { kind: "document", key: target },
+    request: {
+      ...(Object.keys(slots).length ? { slots } : {}),
+      labelParameter,
+      selector: { kind: "roster" },
+    },
+  });
+  return { ...snapshotInputs(saved.settings, body), version };
+});
 
 /** One project choice, measured before the fan walk when no setting serves a name. */
 export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot: DuctSnapshot) {
@@ -63,7 +84,7 @@ export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot:
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
 export { FIRM_SEED, workLayer } from "@pe/ducts-domain/input-layers";
 
-/** The ducts firm file as read through `ctx.files.firm("ducts", …)` / `HomeFiles.firm("ducts")`, or refused without a firm home. */
+/** The ducts firm file as read through the firm home, or refused without a firm home. */
 export type FirmReading = FirmValue<DuctsFirmFile>;
 
 /**
