@@ -18,7 +18,6 @@ import {
   FactClock,
   HomeRead,
   HomesService,
-  IN_PROC_BASE_URL,
   ReadDoor,
   Refused,
   RequestIdentity,
@@ -41,6 +40,7 @@ import {
   contentHomesFound,
   observeContentRoots,
 } from "./content-roots.ts";
+import { inProcHandler } from "./mcp-route.ts";
 import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
@@ -82,7 +82,7 @@ import { UpdateReader } from "./update-reader.ts";
 import { randomUUID } from "node:crypto";
 
 const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
-  hostBaseUrl: () => string,
+  readRecents: Effect.Effect<unknown, unknown>,
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
 ) {
@@ -414,7 +414,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     } satisfies MachineOptions,
   };
   const { catalog, scopedPointer, scopedPages } = yield* openHostCatalog({
-    hostBaseUrl: hostBaseUrl(),
+    readRecents,
     fleet,
     revitRead,
     content,
@@ -503,21 +503,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
           caller,
           readOnly,
         });
-        return bindHostOrigin(async (req) => {
-          const url = new URL(req.url);
-          const body =
-            req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
-          return inProc.handle(
-            new Request(new URL(`${url.pathname}${url.search}`, IN_PROC_BASE_URL), {
-              method: req.method,
-              headers: req.headers,
-              body,
-              signal: req.signal,
-              redirect: req.redirect,
-            }),
-            id,
-          );
-        });
+        return bindHostOrigin(inProcHandler(inProc, id));
       },
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
@@ -636,7 +622,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
 });
 
 export const peRoutesLayer = (
-  hostBaseUrl: () => string,
+  readRecents: Effect.Effect<unknown, unknown>,
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
 ) =>
@@ -644,7 +630,7 @@ export const peRoutesLayer = (
     Effect.gen(function* () {
       const fleet = yield* RevitFleet;
       const { routes, history, machineSpec, register, plugins, shell, inventoryInput } =
-        yield* makeHostPeRoutes(hostBaseUrl, hostWork, readRuntime);
+        yield* makeHostPeRoutes(readRecents, hostWork, readRuntime);
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),

@@ -48,6 +48,8 @@ import {
   desktopRevitTransportLayer,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
+import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
+import { inProcHandler } from "./mcp-route.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { nativeOutputLayer } from "./native-output.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -93,6 +95,7 @@ export interface DesktopHostOptions {
 export function localPortsLayer(
   config: DesktopHostConfigValue,
   options: LocalPortsOptions = {},
+  readRuntime: DesktopReadRuntime = {},
 ): Layer.Layer<DesktopPorts> {
   const authorityPath = options.authorityDb?.path ?? desktopPeDbPath(config);
   const walCheckpointInterval =
@@ -128,6 +131,13 @@ export function localPortsLayer(
     }),
     desktopContributionsLayer({
       revitCliConfig: config,
+      localMcp: {
+        publicBaseUrl: resolveHostBaseUrl,
+        handle: (identity) => {
+          if (!readRuntime.inProc) throw Error("The in-process Pe door is not ready.");
+          return inProcHandler(readRuntime.inProc, identity);
+        },
+      },
       ...options.contributions,
     }),
     options.rhvacRunner ??
@@ -143,8 +153,8 @@ export function desktopHostLayer(
   config: DesktopHostConfigValue,
   options: DesktopHostOptions = {},
 ): Layer.Layer<DesktopHostServices> {
-  const ports = localPortsLayer(config, options.ports);
   const readRuntime = options.readRuntime ?? {};
+  const ports = localPortsLayer(config, options.ports, readRuntime);
   const projectPointer =
     options.core?.homeRead?.projectPointer ??
     ((document) =>

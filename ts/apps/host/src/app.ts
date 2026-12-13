@@ -95,7 +95,7 @@ import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
-import { instancesReadingsRoute, resolveStartProject } from "./session-route.ts";
+import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
@@ -752,12 +752,13 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         pointers,
         families: revit ? yield* FamiliesReader : undefined,
       });
+      const sdkReadings = yield* makeSdkReadings(currentMachine);
       const revitRoutes = revit
         ? Layer.mergeAll(
             settingsSchemaRoute,
             hostStatusRoute,
             hostInstallRoute,
-            instancesReadingsRoute(currentMachine),
+            instancesReadingsRoute(sdkReadings),
           )
         : Layer.merge(noRevitBoundary(), noRevitHostStatusRoute);
 
@@ -791,10 +792,10 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         historyRoutes(history),
         feedRoute,
         adminShutdownRoute,
-        adminWindowRoute,
+        adminWindowRoute(inProcProxy),
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(baseUrl, hostWork, readRuntime),
+        peRoutesLayer(sdkReadings({ kind: "sdk", read: "recents" }), hostWork, readRuntime),
         demoRoutes(),
         pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
         webUrl

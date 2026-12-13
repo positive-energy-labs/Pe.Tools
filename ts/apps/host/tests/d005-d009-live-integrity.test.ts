@@ -3,7 +3,7 @@
  * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)
  *   routes ALL internal `capabilityAct` calls (`resolveDocumentScope`, `bridge.sessions.list`, `/ops`,
  *   `/actions`) through the caller-bound in-process door with ZERO loopback `127.0.0.1` HTTP calls
- *   (proven by poisoning `globalThis.fetch` against `127.0.0.1`), dispatches to `FakeRevitTransport`,
+ *   (observed on Undici’s request channel), dispatches to `FakeRevitTransport`,
  *   records a `succeeded` receipt in `pe.db` with `caller.kind === "pea"` and exact `thread:turn`,
  *   and refuses a read-only `client`-initiated Pea turn.
  * - D-006: `ActionJournal` `stepRunner` ownership through `toCoreCommand`:
@@ -34,6 +34,7 @@ import { readFeedUntil } from "./feed-test.ts";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { channel } from "node:diagnostics_channel";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -136,7 +137,7 @@ const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
   body: encoder.encode(JSON.stringify(payload)),
 });
 
-/** Low-level Node HTTP request bypassing `globalThis.fetch` so tests can poison `globalThis.fetch`. */
+/** Send the test request over Node HTTP so Undici diagnostics observe the host alone. */
 function rawHttp(
   url: string,
   options: {
@@ -495,21 +496,46 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       },
     });
 
-    const originalFetch = globalThis.fetch;
     const loopbackFetches: string[] = [];
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-      const targetUrl =
-        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (targetUrl.includes("127.0.0.1")) {
-        loopbackFetches.push(targetUrl);
-        return Promise.reject(
-          new Error(`D-005 violation: unauthenticated loopback fetch attempted to ${targetUrl}`),
-        );
-      }
-      return originalFetch(input, init);
-    }) as typeof fetch;
-
+    const requests = channel("undici:request:create");
+    const observe = (message: unknown) => {
+      const { request } = message as { request: { origin: string; path: string } };
+      const url = new URL(request.path, request.origin);
+      if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+        loopbackFetches.push(url.origin + url.pathname);
+    };
+    requests.subscribe(observe);
+    const context = mintContext({ kind: "human", via: "cli" });
     try {
+      const recent = {
+        title: "Hospital",
+        path: join(host.projectHome, "Hospital.rvt"),
+        year: 2026,
+        isCloud: false,
+        projectGuid: null,
+        modelGuid: null,
+        region: null,
+        savedYear: 2026,
+        rank: 1,
+      };
+      mkdirSync(join(host.userHome, "Revit"), { recursive: true });
+      writeFileSync(join(host.userHome, "Revit", "recents.json"), JSON.stringify([recent]));
+      // PUR-035: the graph was built at port zero. Both scoped readings must use its services.
+      const response = await rawHttp(
+        `${host.baseUrl}/pe/capabilities?${new URLSearchParams({ session: SESSION_ID, target: DOC_KEY })}`,
+        {
+          headers: { [HOST_CONTEXT_HEADER]: reveal(context) },
+        },
+      );
+      expect(response.status).toBe(200);
+      const catalog = capabilityCatalogSchema.parse(JSON.parse(response.text));
+      expect.soft(loopbackFetches).toEqual([]);
+      expect(catalog).toMatchObject({
+        bridgeSessionId: SESSION_ID,
+        sources: { catalog: { state: "ready" }, recents: { state: "ready" } },
+        recents: [recent],
+      });
+
       const mcpUrl = `${host.baseUrl}${PE_MCP_PATH}`;
       const mcpCall = async (bearer: string, payload: unknown, sessionId?: string) => {
         const res = await rawHttp(mcpUrl, {
@@ -658,7 +684,8 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(dispatchedOps.length).toBe(1);
       expect(loopbackFetches).toEqual([]);
     } finally {
-      globalThis.fetch = originalFetch;
+      requests.unsubscribe(observe);
+      retireContext(context);
       await host.close();
     }
   });

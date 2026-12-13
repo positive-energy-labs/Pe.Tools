@@ -129,7 +129,7 @@ export type CapabilityActPorts = {
    * Caller-bound in-process door origin binder (`*.pe.invalid` -> `InProcDoor`, zero loopback HTTP),
    * or a string base URL for standalone tests.
    */
-  hostBaseUrl: string | ((caller: Caller) => CapabilityActOrigin);
+  hostBaseUrl: (caller: Caller) => CapabilityActOrigin;
   postRevit(
     id: string,
     target: DocumentExecutionTarget,
@@ -180,10 +180,8 @@ export async function actCapability(
     );
   let boundOrigin: CapabilityActOrigin | undefined;
   try {
-    const baseUrl =
-      typeof ports.hostBaseUrl === "function"
-        ? (boundOrigin = ports.hostBaseUrl(caller)).baseUrl
-        : ports.hostBaseUrl;
+    boundOrigin = ports.hostBaseUrl(caller);
+    const { baseUrl } = boundOrigin;
     if (kind === "tool" || kind === "page") {
       const identity = request.opening;
       if (!identity)

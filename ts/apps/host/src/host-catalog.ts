@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { documentActTargetSchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { RequestIdentity, type RevitFleet, type RevitRead } from "@pe/host-core";
+import { RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { targetHomeDocument } from "@pe/host-internal/target-homes";
 import { createCapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
 import { Effect, Stream } from "effect";
 import type { createContributionContent } from "./content-catalog.ts";
 import { hostMachineFace } from "./machine.ts";
+import { readOpsCatalog } from "./ops-catalog.ts";
 import { scopedPageUrl } from "./page-libraries.ts";
 import { bindPageCatalog } from "./pages-route.ts";
 import { type HostWork } from "./pe-routes.ts";
@@ -16,14 +17,14 @@ import { projectRevitCommandRows } from "./revit-command-rows.ts";
 
 /** Catalog readings follow the document opening admitted by `@pe/host-core` `RevitFleet`. */
 export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
-  hostBaseUrl,
+  readRecents,
   fleet,
   revitRead,
   content,
   hostWork,
   runRouteEffect,
 }: {
-  hostBaseUrl: string;
+  readRecents: Effect.Effect<unknown, unknown>;
   fleet: RevitFleet["Service"];
   revitRead: RevitRead["Service"];
   content: ReturnType<typeof createContributionContent>;
@@ -123,7 +124,20 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     }
   };
   const catalog = createCapabilityCatalogSource({
-    hostBaseUrl,
+    readOps: (scope) =>
+      runRouteEffect(
+        readOpsCatalog(scope).pipe(
+          Effect.provideService(RevitFleet, fleet),
+          Effect.provideService(RevitRead, revitRead),
+          Effect.provideService(RequestIdentity, {
+            requestId: randomUUID(),
+            caller: { kind: "anonymous" },
+            readOnly: true,
+          }),
+          Effect.timeout("60 seconds"),
+        ),
+      ),
+    readRecents: () => runRouteEffect(readRecents),
     registrations,
     revitCommands,
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per

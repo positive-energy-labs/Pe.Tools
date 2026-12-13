@@ -1,6 +1,6 @@
 import { requireHostMount } from "./command-registry.ts";
 import { readHoldings } from "./holdings-reading.ts";
-import { Effect, Layer, Option, RcMap } from "effect";
+import { Effect, Option, RcMap } from "effect";
 import { sdkReadingSchema, type Machine, type SdkReading } from "@pe/host-contracts/agent";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { join } from "node:path";
@@ -122,24 +122,21 @@ function decodeReading(url: string) {
   });
 }
 
-export const instancesReadingsRoute = (readMachine: () => Machine) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const config = yield* DesktopHostConfig;
-      const readings = yield* RcMap.make({
-        lookup: (request: SdkReading) => readSdk(config, request, readMachine),
-      });
-      return HttpRouter.add(
-        ...requireHostMount("GET", "/instances/readings", "Reading").address,
-        (req) =>
-          Effect.try({ try: () => decodeReading(req.url), catch: (error) => error }).pipe(
-            Effect.flatMap((request) => RcMap.get(readings, request)),
-            Effect.scoped,
-            Effect.map((value) => Response.jsonUnsafe(value)),
-            Effect.catch((error) =>
-              Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 503 })),
-            ),
-          ),
-      );
-    }),
+export const makeSdkReadings = Effect.fn("Sdk.readings")(function* (readMachine: () => Machine) {
+  const config = yield* DesktopHostConfig;
+  const readings = yield* RcMap.make({
+    lookup: (request: SdkReading) => readSdk(config, request, readMachine),
+  });
+  return (request: SdkReading) => Effect.scoped(RcMap.get(readings, request));
+});
+
+export const instancesReadingsRoute = (read: Effect.Success<ReturnType<typeof makeSdkReadings>>) =>
+  HttpRouter.add(...requireHostMount("GET", "/instances/readings", "Reading").address, (req) =>
+    Effect.try({ try: () => decodeReading(req.url), catch: (error) => error }).pipe(
+      Effect.flatMap(read),
+      Effect.map((value) => Response.jsonUnsafe(value)),
+      Effect.catch((error) =>
+        Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 503 })),
+      ),
+    ),
   );

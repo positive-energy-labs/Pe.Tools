@@ -28,7 +28,7 @@ import {
 } from "./capability-scope.ts";
 import type { RouteRegistration } from "./routes.ts";
 
-import { fetchOps, recentsSource } from "./capability-readings.ts";
+import { recentsSource } from "./capability-readings.ts";
 import { buildCapabilities, type CapabilitySources } from "../capability-rows.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
@@ -78,7 +78,8 @@ export type NativeRows = {
 };
 /** The scope owns every source sample, flight, subscription and ribbon icon. */
 export function createCapabilityCatalogSource(options: {
-  hostBaseUrl: string;
+  readOps: (scope: HostSessionScope) => Promise<NativeRows>;
+  readRecents: () => Promise<unknown>;
   registrations: readonly RouteRegistration[];
   /** The census as its owner last held it. The catalog never waits on a census: tools answer from
    *  registrations, and whether the census is current is the Machine reading's to say. */
@@ -90,10 +91,9 @@ export function createCapabilityCatalogSource(options: {
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
-  const base = options.hostBaseUrl.replace(/\/$/, "");
   const routes = options.registrations.map((registration) => registration.spec);
   const entries = new Map<string, Entry>();
-  const recents = recentsSource(base);
+  const recents = recentsSource(options.readRecents);
   const routeRevision = (admitted = options.admittedRoutes?.() ?? []) =>
     JSON.stringify(admitted.map(({ work: _work, ...view }) => view));
 
@@ -171,7 +171,7 @@ export function createCapabilityCatalogSource(options: {
   const reads = {
     native: async (scope: HostSessionScope): Promise<NativeRows> => {
       if (!hasCatalogTarget(scope)) return { bridgeCatalogError: targetRequired };
-      return fetchOps(base, scope).catch((error) => ({
+      return options.readOps(scope).catch((error) => ({
         bridgeCatalogError: `did not answer: ${message(error)}`,
       }));
     },
