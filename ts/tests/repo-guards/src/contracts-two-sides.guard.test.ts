@@ -154,6 +154,8 @@ test("host-contracts definitions serve at least two production sides", () => {
   }
 
   function reference(node: ts.Node) {
+    if (ts.isShorthandPropertyAssignment(node))
+      return checker.getShorthandAssignmentValueSymbol(node);
     if (ts.isImportTypeNode(node) && node.qualifier)
       return checker.getSymbolAtLocation(node.qualifier);
     if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node))
