@@ -13,7 +13,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
 import type { Home } from "@pe/host-contracts/homes";
 import type { HomeRoot } from "@pe/host-contracts/storage-types";
-import { firmOwner, type FirmFile } from "./reads/door.ts";
+import { firmOwner, type FirmFile } from "./firm-file.ts";
 import { readSettingsFile } from "./settings-files.ts";
 
 /**

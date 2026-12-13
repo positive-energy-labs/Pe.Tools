@@ -15,7 +15,6 @@ import {
   isDoToolRoute,
   workKeySchema as mountedWorkKeySchema,
   parseContributionKey,
-  readingKey,
   recentRows,
   routeAddress,
   routeFacingSchema,
@@ -65,7 +64,6 @@ import {
 import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import {
-  Demand,
   type RouteWorkspace,
   type RouteWorkspaceRegistration,
   type TimelineReceipts,
@@ -76,7 +74,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ShellDomain } from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
@@ -95,11 +92,6 @@ import { InvalidRead, type DoorFailure, httpProblems, isDoorFailure } from "./ht
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { podIconResponse, type AdmittedPackage } from "./packages.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
-import {
-  observeResources,
-  resourceSnapshot,
-  type ResourceObserver,
-} from "./reads/desktop-reads.ts";
 import { localHistory } from "./reads/history-routes.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
@@ -184,9 +176,6 @@ export interface PeRoutesOptions {
   podIconPackages?: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
   revitCommandIcon?: (hash: string) => Buffer | null;
   contributionRead?: (key: string, sha256?: string) => unknown;
-  observeHostResource?: ResourceObserver;
-  /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
-  markReadings?: (observe: ResourceObserver) => ResourceObserver;
   telemetry?: ReceiptExporter;
   navigationLog?: (
     receipt: NavigationReceipt,
@@ -209,9 +198,6 @@ export interface PeRouteInvocation {
     identity?: RequestIdentityValue,
   ) => Promise<unknown>;
   readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
-  readonly observe?: ResourceObserver;
-  readonly closeResources?: () => void;
-  readonly resourceOwner?: string | null;
   readonly work?: import("@pe/runtime").WorkReadContext;
   /** The identity the door admitted this request under (core `RequestIdentity`). */
   readonly identity?: RequestIdentityValue;
@@ -235,7 +221,6 @@ type PeMatchedRoute = {
 export type PeInvocationFactory = (
   context: RequestContext,
   request: Request,
-  fallback: ResourceObserver,
   matched: PeMatchedRoute,
 ) => Promise<PeRouteInvocation>;
 
@@ -322,45 +307,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       ? { ok: true as const, place: result.place, revision: result.bases }
       : { ok: false as const, status: 409, ...placeRefusal(result) };
   }
-
-  const workReads = new Demand();
-  const resources = observeResources(work, (request, publish, after, identity) => {
-    if (request.kind === "shell" && shell)
-      return shell.subscribe((value) =>
-        publish({ kind: "snapshot", key: readingKey(request), value }),
-      );
-    const domain: ShellDomain | undefined = request.kind === "machine" ? "Machine" : undefined;
-    if (shell && domain)
-      return shell.subscribe(({ frames }) => {
-        const frame = frames.find((entry) => entry.domain === domain);
-        if (!frame) return;
-        const key = readingKey(request);
-        publish(
-          frame.outcome.kind === "failure"
-            ? { kind: "failure", key, error: frame.outcome.error }
-            : { kind: "snapshot", key, value: frame.outcome.value },
-        );
-      });
-    if (request.kind !== "thread-work")
-      return options.observeHostResource?.(request, publish, after, identity) ?? (() => {});
-    const key = readingKey(request);
-    return workReads.observe(
-      key,
-      () => readThreadWork(work, options.navigation),
-      (notify) => {
-        const releaseWork = work.subscribeUncaptured(() => notify());
-        const releaseContext = options.navigation?.subscribe?.(notify);
-        return () => {
-          releaseWork();
-          releaseContext?.();
-        };
-      },
-      (result) => publish(resourceSnapshot(key, result)),
-    );
-  });
-  const observe: ResourceObserver = options.markReadings
-    ? options.markReadings(resources)
-    : resources;
 
   // Read at each use: a composition without a journal fails closed there, not at construction.
   const receiptsNow: TimelineReceipts =
@@ -1057,7 +1003,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
   return {
     workspace: work,
-    observe,
     icon,
     dispatch,
     fetch,
@@ -1223,7 +1168,7 @@ export const peOwnerHandler =
     invocation?: PeInvocationFactory,
   ): PeOwnerRouteHandler =>
   async (request, context, matched) => {
-    const ports = await invocation?.(context, request, routes.observe, matched);
+    const ports = await invocation?.(context, request, matched);
     const identity = Context.get(context, RequestIdentity);
     const mintWriter = () =>
       // effect-edge: island, phase 5

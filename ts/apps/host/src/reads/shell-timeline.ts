@@ -16,8 +16,10 @@ import {
 } from "@pe/host-contracts/agent";
 import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { leaf, read } from "@pe/host-internal/read-graph";
-import { DateTime } from "effect";
+import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
+import { readPromise } from "./read-promise.ts";
+import type { DesktopReadRuntime } from "./desktop-reads.ts";
+import { DateTime, Effect } from "effect";
 import { z } from "zod";
 import { receiptHold } from "../runs.ts";
 
@@ -27,19 +29,22 @@ import { receiptHold } from "../runs.ts";
  * and its fact names only that Work: the Timeline cannot name every Work at a document from its
  * args (Wave 2 owes that dep).
  */
-export const SHELL_TIMELINE_LEAF_NAME = "shell-timeline" as const;
-const shellTimelineInput = leaf(
-  SHELL_TIMELINE_LEAF_NAME,
-  shellTimelineArgsSchema,
-  shellTimelineSchema,
-  ({ document }) => [feedDep.shell, feedDep.receipts(document), feedDep.document(document)],
-  false,
-);
-export const shellTimelineRead = read(SHELL_TIMELINE_READ, {
-  input: shellTimelineArgsSchema,
-  output: shellTimelineSchema,
-  run: (ctx, args) => ctx.read(shellTimelineInput, args),
-});
+export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
+  defineRead({
+    key: SHELL_TIMELINE_READ,
+    input: shellTimelineArgsSchema,
+    output: shellTimelineSchema,
+    run: Effect.fn("Shell.timeline")(function* ({ document }) {
+      yield* recordFeedDeps([
+        feedDep.shell,
+        feedDep.receipts(document),
+        feedDep.document(document),
+      ]);
+      return runtime.shellTimeline
+        ? yield* readPromise(() => runtime.shellTimeline!({ document }))
+        : projectShellTimeline(document, [], [], []);
+    }),
+  });
 
 const savedDocument = z.object({
   state: z.literal("ok"),

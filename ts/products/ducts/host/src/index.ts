@@ -26,7 +26,6 @@ import {
 } from "./catalog-reader.ts";
 import {
   acquireSnapshotInputs,
-  acquireSnapshotInputsEffect,
   editPatches,
   FIRM_SEED,
   firmLayer,
@@ -36,9 +35,9 @@ import {
   type FirmReading,
 } from "./ducts-inputs.ts";
 
+export { rosterInputsFor } from "./ducts-inputs.ts";
 export {
   acquireSnapshotInputs,
-  acquireSnapshotInputsEffect,
   catalogReading,
   editPatches,
   FIRM_SEED,
@@ -68,108 +67,93 @@ export function toSettingTierReads(tiers: ReadonlyArray<SettingTier>): SettingTi
 
 /** Portable Effect `ReadDefinition`s for `@pe/ducts-host` on `ReadR`. */
 export const ductsCoreReads = {
-  ductLoss: defineRead({
-    key: product.readings.ductLoss.handle.key,
-    input: product.readings.ductLoss.handle.input,
-    output: product.readings.ductLoss.handle.data,
-    run: ({ target: _target, ...args }) =>
-      Effect.sync(() => {
-        const error = ductInputError(args);
-        return { error, result: error ? null : solve(args) };
-      }),
-  }),
+  ductLoss: defineRead(product.readings.ductLoss.handle, ({ target: _target, ...args }) =>
+    Effect.sync(() => {
+      const error = ductInputError(args);
+      return { error, result: error ? null : solve(args) };
+    }),
+  ),
 
-  snapshot: defineRead({
-    key: product.readings.snapshot.handle.key,
-    input: product.readings.snapshot.handle.input,
-    run: ({ kind: _kind, target, ...request }) =>
-      Effect.gen(function* () {
-        const revit = yield* RevitRead;
-        return request.selector.kind === "roster"
-          ? yield* revit.native("ducts.snapshot.roster", {
-              via: null,
-              role: "acquire",
-              target: { kind: "document", key: target },
-              request,
-            })
-          : yield* revit.native("ducts.snapshot.walk", {
-              via: null,
-              role: "acquire",
-              target: { kind: "document", key: target },
-              request,
-            });
-      }),
-  }),
+  snapshot: defineRead(product.readings.snapshot.handle, ({ kind: _kind, target, ...request }) =>
+    Effect.gen(function* () {
+      const revit = yield* RevitRead;
+      return request.selector.kind === "roster"
+        ? yield* revit.native("ducts.snapshot.roster", {
+            via: null,
+            role: "acquire",
+            target: { kind: "document", key: target },
+            request,
+          })
+        : yield* revit.native("ducts.snapshot.walk", {
+            via: null,
+            role: "acquire",
+            target: { kind: "document", key: target },
+            request,
+          });
+    }),
+  ),
 
-  tables: defineRead({
-    key: product.readings.tables.handle.key,
-    input: product.readings.tables.handle.input,
-    run: ({ session, ids }) =>
-      Effect.gen(function* () {
-        const revit = yield* RevitRead;
-        return yield* revit.native("ducts.tables", {
-          via: null,
-          role: "acquire",
-          target: { kind: "session", session },
-          request: { ids },
-        });
-      }),
-  }),
+  tables: defineRead(product.readings.tables.handle, ({ session, ids }) =>
+    Effect.gen(function* () {
+      const revit = yield* RevitRead;
+      return yield* revit.native("ducts.tables", {
+        via: null,
+        role: "acquire",
+        target: { kind: "session", session },
+        request: { ids },
+      });
+    }),
+  ),
 
-  catalogs: defineRead({
-    key: product.readings.catalogs.handle.key,
-    input: product.readings.catalogs.handle.input,
-    output: catalogReading,
-    run: ({ target }) =>
-      Effect.gen(function* () {
-        const homes = yield* HomeRead;
-        const tiers = yield* homes.tiers("ducts", target);
-        const refs = [...new Map(tiers.map((t) => [t.home.homeId, t.home])).values()];
-        if (target) {
-          const project = yield* homes.projectHome(target);
-          if (Option.isSome(project) && !refs.some((r) => r.homeId === project.value.homeId)) {
-            refs.push(project.value);
-          }
+  catalogs: defineRead(product.readings.catalogs.handle, ({ target }) =>
+    Effect.gen(function* () {
+      const homes = yield* HomeRead;
+      const tiers = yield* homes.tiers("ducts", target);
+      const refs = [...new Map(tiers.map((t) => [t.home.homeId, t.home])).values()];
+      if (target) {
+        const project = yield* homes.projectHome(target);
+        if (Option.isSome(project) && !refs.some((r) => r.homeId === project.value.homeId)) {
+          refs.push(project.value);
         }
-        return yield* readDuctCatalogsFromHomes(refs);
-      }),
-  }),
-
-  designLayers: defineRead({
-    key: "ducts.design-layers",
-    input: documentKeySchema,
-    run: (target: DocumentKey) =>
-      Effect.gen(function* () {
-        const work = yield* WorkRead;
-        const homes = yield* HomeRead;
-        const ductsWork = yield* work.get(bindWork("duct-systems", target));
-        const fansWork = yield* work.get(bindWork("fans", target));
-        const rawTiers = yield* homes.tiers("ducts", target);
-        const settings = toSettingTierReads(rawTiers);
-        const firmTier = rawTiers.find((t) => t.home.tier === "firm");
-        const parsedFirm = firmTier?.value ? ductsFirmSchema.safeParse(firmTier.value) : null;
-        const firm: FirmReading = !firmTier
-          ? { refused: "no-shared-root" }
-          : parsedFirm?.success
-            ? { firm: parsedFirm.data, path: firmTier.at.relPath, present: true }
-            : {
-                firm: {},
-                path: firmTier.at.relPath,
-                present: false,
-                ...(firmTier.problem
-                  ? { error: firmTier.problem }
-                  : parsedFirm && !parsedFirm.success
-                    ? { error: parsedFirm.error.message }
-                    : {}),
-              };
-        return {
-          ducts: ductsDocumentSchema.parse(ductsWork.doc ?? {}),
-          fans: fansDocumentSchema.parse(fansWork.doc ?? {}),
-          revision: ductsWork.revision,
-          fansRevision: fansWork.revision,
-          firm,
-          settings,
-        };
-      }),
-  }),
+      }
+      return yield* readDuctCatalogsFromHomes(refs);
+    }),
+  ),
 } as const;
+export const designLayers = defineRead({
+  key: "ducts.design-layers",
+  input: documentKeySchema,
+  run: (target: DocumentKey) =>
+    Effect.gen(function* () {
+      const work = yield* WorkRead;
+      const homes = yield* HomeRead;
+      const ductsWork = yield* work.get(bindWork("duct-systems", target));
+      const fansWork = yield* work.get(bindWork("fans", target));
+      const rawTiers = yield* homes.tiers("ducts", target);
+      const settings = toSettingTierReads(rawTiers);
+      const firmTier = rawTiers.find((t) => t.home.tier === "firm");
+      const parsedFirm = firmTier?.value ? ductsFirmSchema.safeParse(firmTier.value) : null;
+      const firm: FirmReading = !firmTier
+        ? { refused: "no-shared-root" }
+        : parsedFirm?.success
+          ? { firm: parsedFirm.data, path: firmTier.at.relPath, present: true }
+          : {
+              firm: {},
+              path: firmTier.at.relPath,
+              present: false,
+              ...(firmTier.problem
+                ? { error: firmTier.problem }
+                : parsedFirm && !parsedFirm.success
+                  ? { error: parsedFirm.error.message }
+                  : {}),
+            };
+      return {
+        ducts: ductsDocumentSchema.parse(ductsWork.doc ?? {}),
+        fans: fansDocumentSchema.parse(fansWork.doc ?? {}),
+        revision: ductsWork.revision,
+        fansRevision: fansWork.revision,
+        firm,
+        settings,
+      };
+    }),
+});

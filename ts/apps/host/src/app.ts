@@ -55,7 +55,7 @@ import { join } from "node:path";
 import { adaptiveWork } from "./adaptive-work.ts";
 import { prepareAgentDirectory } from "./agent-directory.ts";
 import { makeCallRoute } from "./call-route.ts";
-import { capturesRoute, PictureCaptureStore } from "./captures-route.ts";
+import { capturesRoute } from "./captures-route.ts";
 import { ListenedAt } from "./claim-telemetry.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer, type DesktopHostOptions, type DesktopHostServices } from "./compose.ts";
@@ -86,7 +86,6 @@ import {
 } from "./local/plugin-types.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
-import { nativeOutputLayer } from "./native-output.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
@@ -718,6 +717,7 @@ function makeRevitComposition(
   origin?: () => string,
   _frontendReady = Effect.succeed(true),
   hostWork?: Pick<HostWork, "workspace" | "pointers">,
+  readRuntime?: DesktopReadRuntime,
 ) {
   return {
     routes: Layer.mergeAll(
@@ -733,6 +733,7 @@ function makeRevitComposition(
           return yield* makeCallRoute({
             origin,
             families,
+            readRuntime,
             workspace: hostWork?.workspace,
             pointers: hostWork?.pointers,
           });
@@ -928,6 +929,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
             baseUrl,
             webUrl ? Deferred.isDone(webUrl) : Effect.succeed(true),
             hostWork,
+            readRuntime,
           )
         : {
             routes: Layer.mergeAll(
@@ -936,6 +938,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
               Layer.unwrap(
                 makeCallRoute({
                   origin: baseUrl,
+                  readRuntime,
                   workspace: hostWork.workspace,
                   pointers: hostWork.pointers,
                 }),
@@ -1015,7 +1018,6 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
       },
     });
 
-  const picturesLayer = PictureCaptureStore.layer();
   const homeFilesLayer = HomeFiles.layer(options.config.stateTree().home, {
     firm: firmRootPath,
     homes: contentHomes,
@@ -1026,21 +1028,11 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
     NodeHttpClient.layerUndici,
     Layer.succeed(HostLifecycle, options.lifecycle),
     UpdateLive,
-    picturesLayer,
     homeFilesLayer,
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
-  const projectedServices = Layer.unwrap(
-    Effect.gen(function* () {
-      const pictures = yield* PictureCaptureStore;
-      const homeFiles = yield* HomeFiles;
-      readRuntime.homeFiles = homeFiles;
-      readRuntime.pictures = pictures;
-      return nativeOutputLayer(pictures);
-    }),
-  ).pipe(Layer.provideMerge(baseServices));
-  const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(projectedServices));
+  const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(baseServices));
   const services = familiesReaderLayer.pipe(Layer.provideMerge(marksServices));
   return { routes, services };
 }

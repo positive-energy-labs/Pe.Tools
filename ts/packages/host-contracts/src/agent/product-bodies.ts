@@ -2,7 +2,6 @@
 import type { z } from "zod";
 import type { Effect, Schema } from "effect";
 import type { BridgeSessionsListData, HostLocalCatalogEntry } from "../operation-types.ts";
-import type { AnyReadHandle } from "./handle.ts";
 import type { ProductDeclaration } from "./product.ts";
 import type { SHEET_COMMANDS } from "./slots/sheet.ts";
 import type { Address } from "./target.ts";
@@ -70,11 +69,11 @@ type Handle<
   P extends ProductDeclaration,
   K extends keyof P["readings"],
 > = P["readings"][K]["handle"];
-/** One body per declared reading and per declared command. The runtime names its own context and executor. */
-type ReadingBody<P extends ProductDeclaration, K extends keyof P["readings"], Context> = (
-  ctx: Context,
-  args: z.output<Handle<P, K>["input"]>,
-) => z.output<Handle<P, K>["data"]> | Promise<z.output<Handle<P, K>["data"]>>;
+type ReadingBody<P extends ProductDeclaration, K extends keyof P["readings"]> = {
+  readonly key: Handle<P, K>["key"];
+  readonly input: z.ZodType<z.output<Handle<P, K>["input"]>>;
+  readonly output: z.ZodType<z.output<Handle<P, K>["data"]>>;
+};
 /** What the kernel's route mount hands an HTTP body: the declared input, the query and the bridge target headers. */
 export type HttpRequest<I = unknown> = {
   readonly input: I;
@@ -91,7 +90,7 @@ type LocalInput<O> = O extends { readonly request: infer S extends Schema.Top }
  */
 export type HostBodies<
   P extends ProductDeclaration,
-  Context,
+  Definition,
   Executor,
   Deps = never,
   Run = never,
@@ -101,15 +100,7 @@ export type HostBodies<
   /** One reader per home the product owns and declared with `productRead`: what only it can read. */
   readonly homes?: ProductRead<P, Reader>;
   readonly readings: {
-    readonly [K in keyof P["readings"]]:
-      | ReadingBody<P, K, Context>
-      | {
-          readonly name: string;
-          readonly input: z.ZodType;
-          readonly output: z.ZodType;
-          readonly contract?: AnyReadHandle;
-          readonly run: ReadingBody<P, K, Context>;
-        };
+    readonly [K in keyof P["readings"]]: Definition & ReadingBody<P, K>;
   };
   /** A plan built by `workWriteCommands` is its write's body in the preview phase, so it takes none. */
   readonly commands: {

@@ -1,23 +1,37 @@
+import type { ResourceRead } from "../host/resource-read.ts";
+import { defineRead } from "@pe/host-core/reads";
+import { Effect } from "effect";
 import { settingsSlot, stateCells } from "@pe/host-contracts/agent/slots";
-import { resources } from "@pe/host-internal/builtin-read-handles";
-import { body } from "@pe/host-internal/read-graph";
+import { discoveryMachineSchema, type SettingTierRead } from "@pe/host-contracts/agent";
+import { HomeRead } from "@pe/host-core";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import * as contracts from "./contract.ts";
-
 const settingsSheetSlot = settingsSlot(settingOwners);
-
-export const reads = {
-  machine: body(contracts.machine, async function (ctx) {
-    const machine = await ctx.read(resources.machine, { kind: "machine" });
-    // Every owner a route declares a `setting` for. /settings has no target model, so no project home.
-    const settings = Object.fromEntries(
-      await Promise.all(
-        Object.entries(settingOwners)
-          .filter(([, owner]) => owner.bindings.length > 0)
-          .map(async ([owner]) => [owner, await ctx.files.tiers(owner, null)]),
-      ),
-    );
-    const cells = [...stateCells(settingsSheetSlot, { rows: [], work: null, read: { settings } })];
-    return { machine, settings, cells };
-  }),
-};
+export const settingsReads = (
+  resource: ResourceRead,
+  tiers: (owner: string) => SettingTierRead[],
+) => [
+  defineRead(
+    contracts.machine,
+    Effect.fn("Settings.machine")(function* () {
+      const machine = discoveryMachineSchema.parse(yield* resource({ kind: "machine" }));
+      const homes = yield* HomeRead;
+      const settings = Object.fromEntries(
+        yield* Effect.forEach(
+          Object.entries(settingOwners).filter(([, owner]) => owner.bindings.length > 0),
+          ([owner]) =>
+            Effect.gen(function* () {
+              // Read the logical files before projecting desktop paths and unavailable tiers.
+              yield* homes.tiers(owner, null).pipe(Effect.ignore);
+              return [owner, tiers(owner)] as const;
+            }),
+        ),
+      );
+      return {
+        machine,
+        settings,
+        cells: [...stateCells(settingsSheetSlot, { rows: [], work: null, read: { settings } })],
+      };
+    }),
+  ),
+];

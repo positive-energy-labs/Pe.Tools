@@ -1,5 +1,7 @@
 import { readdir, readFile, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Home } from "@pe/host-contracts/homes";
 import { isStateTemporary, writeHome } from "@pe/host-contracts/node/kinds";
 import { resolveProjectHome } from "@pe/host-contracts/node/product-paths";
@@ -133,6 +135,40 @@ export function desktopContentStoreLayer(
       const idToRecord = new Map<string, HomeRecord>();
       const rootKeyToId = new Map<string, string>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
+      const watchedSettings = new Map<string, FSWatcher>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const watcher of watchedSettings.values()) watcher.close();
+        }),
+      );
+      // Watch the next component of a Settings path, even before its directory or file exists.
+      // Watching only that directory avoids traversing an entire firm or project share.
+      const watchSetting = (at: ContentAddress, path: string) => {
+        if (!HOME_SETTINGS_FILE.test(at.relPath)) return;
+        const key = `${at.homeId}/${at.relPath}`;
+        if (watchedSettings.has(key)) return;
+        let base = dirname(path);
+        while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
+        const next = relative(base, path).split(sep)[0];
+        const release = () => {
+          watcher.close();
+          watchedSettings.delete(key);
+        };
+        const watcher = watch(base, { persistent: false }, (event, name) => {
+          if (watchedSettings.get(key) !== watcher) return;
+          const moved = event === "rename" && name === basename(base);
+          if (name !== null && name !== next && !moved) return;
+          // The next read rebinds to the newly created or replaced directory.
+          if (base !== dirname(path) || moved || !existsSync(base)) release();
+          PubSub.publishUnsafe(changesPubSub, at);
+        });
+        watcher.on("error", () => {
+          if (watchedSettings.get(key) !== watcher) return;
+          release();
+          PubSub.publishUnsafe(changesPubSub, at);
+        });
+        watchedSettings.set(key, watcher);
+      };
       const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
       const readStateRoot =
         options.stateRoot ?? options.config?.stateTree ?? contextConfig?.stateTree;
@@ -241,7 +277,10 @@ export function desktopContentStoreLayer(
         const home = yield* resolveHome("read", at);
         const target = yield* resolveTargetPath("read", home, segments);
         const bytes = yield* Effect.tryPromise({
-          try: () => readBytesOrNull(target),
+          try: () => {
+            watchSetting(at, target);
+            return readBytesOrNull(target);
+          },
           catch: (error) => toContentError("read", error),
         });
         if (bytes === null) return Option.none();

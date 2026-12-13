@@ -82,10 +82,12 @@ const fixtureFiles = {
     exports: { "./product": "./src/product.ts" },
   }),
   "host/src/product.ts": [
+    'import { Effect } from "effect";',
+    'import { defineRead } from "@pe/host-core/reads";',
     'import { implement } from "@pe/host-internal/product";',
     'import { product } from "@pe/proof-contract/product";',
     "export const host = implement(product, {",
-    "  readings: { echo: (_ctx, args) => args.text },",
+    "  readings: { echo: defineRead(product.readings.echo.handle, ({text}) => Effect.succeed(text)) },",
     `  commands: { "${freshCommand}": () => ({ definition: "fixture executor" }) },`,
     "});",
   ].join("\n"),
@@ -144,6 +146,7 @@ function loadFixtureModules(root: string, commandTable?: string) {
         modules.map((name) => [name, fileURLToPath(import.meta.resolve(name))]),
       ),
       zod: createRequire(new URL("../../../apps/web/package.json", import.meta.url)).resolve("zod"),
+      "@pe/host-core/reads": join(ROOT, "packages/host-core/src/reads/index.ts"),
       "@pe/host-internal/product": join(ROOT, "packages/host-internal/src/product.ts"),
       "@pe/proof-contract/product": join(root, product, "contract/src/product.ts"),
       "@pe/proof-host/product": join(root, product, "host/src/product.ts"),
@@ -204,9 +207,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     const hostExecutors = await load<
       typeof import("../../../apps/host/src/product-executors.generated.ts")
     >(productAssemblyPaths.executors);
-    expect(
-      hostExecutors.productReads.flatMap((module) => Object.values(module.reads ?? {})),
-    ).toEqual([expect.objectContaining({ name: "proof.echo" })]);
+    expect(hostExecutors.productReads.map((read) => read.key)).toEqual(["proof.echo"]);
     expect(actions.tools).toHaveProperty("proof");
     expect(actions.commands).toHaveProperty([freshCommand]);
     expect(catalog.linkedCatalog().entries.get(`command:${freshCommand}`)).toMatchObject({

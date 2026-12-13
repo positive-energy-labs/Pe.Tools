@@ -5,7 +5,6 @@ import {
   feedDep,
   type FeedDep,
   discoveryMachine,
-  readingKey,
   shellTimelineArgsSchema,
 } from "@pe/host-contracts/agent";
 import {
@@ -69,21 +68,13 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { openHostFacts, publishFeedSources } from "./feed.ts";
-import {
-  hostResourceObserver,
-  markReadings,
-  resourceSnapshot,
-  type DesktopReadRuntime,
-} from "./reads/desktop-reads.ts";
+import { projectHomeKey } from "@pe/host-core/fleet";
+import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import {
-  createHomeWriteTimelineSource,
-  onSettingWritten,
-  watchSettingTiers,
-} from "./tiered-settings.ts";
+import { createHomeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
 import { projectShellTimeline, shellTimelineLogFact } from "./reads/shell-timeline.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
@@ -159,7 +150,7 @@ function* hostPeRoutes(
         if (event.type === "roster") {
           for (const doc of event.roster.documents) {
             if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
-            const probeKey = `${doc.act.fence.incarnationId}:${doc.act.fence.openId}`;
+            const probeKey = projectHomeKey(doc.act);
             if (probedProjectHomes.has(probeKey)) continue;
             probedProjectHomes.add(probeKey);
             forkCallback(
@@ -456,43 +447,6 @@ function* hostPeRoutes(
     // The Pods home's members are what `local:pod.*` leaves read: their change is its fact.
     canonical(feedDep.home("pods"));
   };
-  const hostObserve = hostResourceObserver({
-    fleet,
-    revitRead,
-    journal,
-    cache: core.cache,
-    shell,
-    workspace: hostWork?.workspace,
-    machine: hostMachineFace,
-    catalogObserve: (request, publish) => {
-      const key = readingKey(request);
-      const scope = {
-        ...(request.session ? { bridgeSessionId: request.session } : {}),
-        ...(request.doc ? { documentKey: request.doc } : {}),
-      };
-      if (request.changesOnly) {
-        let revision = 0;
-        const emitChange = () => publish(resourceSnapshot(key, ++revision));
-        emitChange();
-        return catalog.observe(emitChange, scope);
-      }
-      const emit = () => {
-        void catalog
-          .read(scope, false)
-          .then((value) => publish(resourceSnapshot(key, value)))
-          .catch((error) =>
-            publish({
-              kind: "failure",
-              key,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-      };
-      emit();
-      return catalog.observe(emit, scope);
-    },
-    runRouteEffect,
-  });
   const authorityDb = yield* AuthorityDb;
   const routes = createPeRoutes({
     shell,
@@ -625,17 +579,6 @@ function* hostPeRoutes(
       await content.settled();
       return content.member(key, hash);
     },
-    observeHostResource: (request, publish, after, identity) =>
-      (request.kind === "thread-pointers"
-        ? pointers.observe(request.thread, (value) =>
-            publish(resourceSnapshot(readingKey(request), value)),
-          )
-        : undefined) ?? hostObserve(request, publish, after, identity),
-    markReadings: markReadings(marks, (ref, key, at) =>
-      ref
-        ? runPods({}, Effect.provide(marks.readFrame(ref, key, at), runtime))
-        : Promise.resolve(null),
-    ),
     telemetry,
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
@@ -643,12 +586,19 @@ function* hostPeRoutes(
     homesServices: core.homesServices,
   });
   if (readRuntime) {
-    readRuntime.observe = routes.observe;
+    readRuntime.resource = (request) =>
+      readResource(request, {
+        fleet,
+        journal,
+        shell,
+        workspace: routes.workspace,
+        navigation: navigationSources,
+        catalog,
+        pointers,
+      });
     readRuntime.workspace = routes.workspace;
     readRuntime.journal = journal;
     readRuntime.fleet = fleet;
-    readRuntime.marks = marks;
-    readRuntime.pictures = pictures;
     readRuntime.openDocuments = async () =>
       (await runRouteEffect(fleet.roster)).documents.map((document) => ({
         key: document.act.key,
@@ -689,12 +639,6 @@ function* hostPeRoutes(
     // dep of their own, so the Work fact alone would never reach them.
     canonical(feedDep.shell);
   });
-  const settingsWatcher = watchSettingTiers((tier, owner) => {
-    facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
-  });
-  if (readRuntime) {
-    readRuntime.readSettingTiers = (owner, pointer) => settingsWatcher.read(owner, pointer);
-  }
   const stopSettingsFeed = onSettingWritten(({ tier, owner }) => {
     facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
     // A home write is a Timeline step: `shell` moves every Timeline that holds it.
@@ -709,7 +653,6 @@ function* hostPeRoutes(
       stopFeedSources();
       stopShellFeed();
       stopSettingsFeed();
-      settingsWatcher.close();
       stopHomeWriteTimeline();
     }),
   );

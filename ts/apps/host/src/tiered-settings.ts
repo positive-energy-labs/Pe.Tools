@@ -1,8 +1,4 @@
-import {
-  projectSettingsHomeId,
-  readSettingTiers,
-  readTier,
-} from "@pe/host-internal/settings-files";
+import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import {
   applyHome,
   applyHomeThen,
@@ -30,9 +26,7 @@ import { settingOwners } from "@pe/product-catalog/contracts";
  * The Settings route's file Work doors over it are `settings-file-work.ts`.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, watch } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, relative, resolve, sep } from "node:path";
 import type { Caller, HomeWriteRow, SettingTier } from "@pe/host-contracts/agent";
 import { projectHome, homes } from "@pe/host-contracts/node/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -211,41 +205,6 @@ export function createHomeWriteTimelineSource(
       if (!undone.ok) throw refusedError(undone.refused);
       await reconcilePackageChanges();
       return undone.value;
-    },
-  };
-}
-
-/** Watch the concrete user/project files consumed by this read owner, including absent files. */
-export function watchSettingTiers(changed: (tier: SettingTier, owner: string) => void) {
-  const watching = new Map<string, () => void>();
-  return {
-    read(owner: string, pointer?: string | null) {
-      const tiers = readSettingTiers(owner, pointer);
-      for (const tier of tiers) {
-        if (tier.tier === "firm" || tier.path === null || watching.has(tier.path)) continue;
-        const path = resolve(tier.path);
-        let previous = JSON.stringify(tier);
-        let base = dirname(path);
-        while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
-        const refresh = () => {
-          const next = JSON.stringify(readTier(tier.tier, owner, pointer));
-          if (next === previous) return;
-          previous = next;
-          changed(tier.tier, owner);
-        };
-        const watcher = watch(base, { recursive: true, persistent: false }, (_event, file) => {
-          const hint = file === null ? null : resolve(base, file.toString());
-          const ancestor = hint === null ? "" : relative(hint, path);
-          if (hint === null || (!ancestor.startsWith(`..${sep}`) && ancestor !== "..")) refresh();
-        });
-        watcher.on("error", () => changed(tier.tier, owner));
-        watching.set(tier.path, () => watcher.close());
-      }
-      return tiers;
-    },
-    close() {
-      for (const stop of watching.values()) stop();
-      watching.clear();
     },
   };
 }
