@@ -4,10 +4,10 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Native witnesses for PI-P1: an unread placement and absent surfaces never certify clearance.</summary>
+/// <summary>Native witnesses for PI-P1: closed-manifold containment detects interior hits, while open shells and unread sources never falsely certify clearance.</summary>
 public sealed class SpaceCoverageProofTests {
     [Test]
-    public void Contained_profile_without_a_surface_witness_reports_unknown(UIApplication uiApplication) {
+    public void Contained_profile_detects_closed_solid_hit_and_reports_unknown_inside_open_shell(UIApplication uiApplication) {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             using (var transaction = new Transaction(document, "Closed box around sweep")) {
@@ -20,15 +20,33 @@ public sealed class SpaceCoverageProofTests {
             Assert.Multiple(() => {
                 Assert.That(answer.Evidence.Acquisition.Single().Outcome, Is.EqualTo(AcquisitionOutcome.Acquired));
                 Assert.That(answer.Evidence.Coverage, Is.Empty);
-                Assert.That(segment.Verdict, Is.EqualTo("UNKNOWN"));
-                Assert.That(segment.MinGapFt, Is.Null);
-                Assert.That(segment.SurfaceObservation, Is.EqualTo("none-observed"));
-                Assert.That(segment.ClearanceReason, Is.EqualTo("containment-unsupported"));
+                Assert.That(segment.Verdict, Is.EqualTo("HIT"));
+                Assert.That(segment.MinGapFt, Is.LessThan(0));
+                Assert.That(segment.SurfaceObservation, Is.EqualTo("contained"));
+                Assert.That(segment.ClearanceReason, Is.EqualTo("inside-solid"));
+                Assert.That(segment.Witnesses, Is.Not.Null);
+                Assert.That(segment.Witnesses!.Single().Relation, Is.EqualTo("INSIDE"));
             });
             var witness = Verbs.Sweep(document, [new XYZ(-2, 10, 10), new XYZ(2, 10, 10)], 1, 1, 1).Segments.Single();
             Assert.That(witness.Nearest, Is.Not.Null);
             Assert.That(witness.MinGapFt, Is.Not.Null);
             Assert.That(witness.SurfaceObservation, Is.EqualTo("observed"));
+
+            // Now place an open (5-face, non-manifold) enclosure far away and sweep inside its AABB:
+            // closed-manifold check must refuse to certify CLEAR and report honest UNKNOWN.
+            using (var transaction = new Transaction(document, "Open 5-face shell around sweep")) {
+                transaction.Start();
+                OpenShell(document, 100, 20);
+                transaction.Commit();
+            }
+            var openAnswer = Verbs.Sweep(document, [new XYZ(108, 10, 10), new XYZ(112, 10, 10)], 1, 1, 1);
+            var openSegment = openAnswer.Segments.Single();
+            Assert.Multiple(() => {
+                Assert.That(openSegment.Verdict, Is.EqualTo("UNKNOWN"));
+                Assert.That(openSegment.MinGapFt, Is.Null);
+                Assert.That(openSegment.SurfaceObservation, Is.EqualTo("none-observed"));
+                Assert.That(openSegment.ClearanceReason, Is.EqualTo("non-manifold-enclosure"));
+            });
         } finally { document.Close(false); }
     }
 
@@ -83,6 +101,30 @@ public sealed class SpaceCoverageProofTests {
         using var solid = GeometryCreationUtilities.CreateExtrusionGeometry([loop], XYZ.BasisZ, size);
         var shape = DirectShape.CreateElement(document, new ElementId(BuiltInCategory.OST_GenericModel));
         shape.SetShape([solid]);
+        return shape;
+    }
+
+    private static DirectShape OpenShell(Document document, double x, double size) {
+        var builder = new TessellatedShapeBuilder();
+        builder.OpenConnectedFaceSet(false);
+        XYZ p000 = new(x, 0, 0), p100 = new(x + size, 0, 0), p110 = new(x + size, size, 0), p010 = new(x, size, 0);
+        XYZ p001 = new(x, 0, size), p101 = new(x + size, 0, size), p111 = new(x + size, size, size), p011 = new(x, size, size);
+        // Five faces only (top face omitted -> open boundary, non-manifold shell).
+        XYZ[][] faces = [
+            [p000, p010, p110, p100],
+            [p000, p100, p101, p001],
+            [p100, p110, p111, p101],
+            [p110, p010, p011, p111],
+            [p010, p000, p001, p011],
+        ];
+        foreach (var face in faces) builder.AddFace(new TessellatedFace(face, ElementId.InvalidElementId));
+        builder.CloseConnectedFaceSet();
+        builder.Target = TessellatedShapeBuilderTarget.Mesh;
+        builder.Fallback = TessellatedShapeBuilderFallback.Salvage;
+        builder.Build();
+        var result = builder.GetBuildResult();
+        var shape = DirectShape.CreateElement(document, new ElementId(BuiltInCategory.OST_GenericModel));
+        shape.SetShape(result.GetGeometricalObjects());
         return shape;
     }
 }

@@ -424,4 +424,26 @@ public sealed class ImmutableGeometryStoreTests {
         Assert.That(one.Acquisition, Is.EqualTo(source.Acquisition));
         Assert.That(two.Rows[0].ElementId, Is.EqualTo(8));
     }
+
+    [Test]
+    public void BatchTripwireTouchesOnlySampledSegmentsAndPreservesUnsampledLruAge() {
+        for (var i = 0; i < 10; i++) new Store(this.Link).Read($"seg-{i}", () => Fresh(i + 1), i + 1);
+        Assert.That(this.Segments, Has.Length.EqualTo(10));
+        var aged = DateTime.UtcNow.AddDays(-20);
+        foreach (var path in this.Segments) File.SetLastWriteTimeUtc(path, aged);
+        Store.ResetIndexForTests(this.Link);
+
+        var sampledKeys = new HashSet<string>(StringComparer.Ordinal);
+        using (var reader = new Store(this.Link) { Lifetime = Lifetime() }.Open(key => {
+            sampledKeys.Add(key);
+            return Fresh();
+        })) {
+            Assert.That(reader.Stats.Sampled, Is.EqualTo(4));
+        }
+
+        var refreshedCount = this.Segments.Count(path => File.GetLastWriteTimeUtc(path) > aged.AddHours(1));
+        var preservedCount = this.Segments.Count(path => Math.Abs((File.GetLastWriteTimeUtc(path) - aged).TotalSeconds) < 5);
+        Assert.That(refreshedCount, Is.EqualTo(sampledKeys.Count), "Only segments sampled by the tripwire should have their LRU timestamp refreshed.");
+        Assert.That(preservedCount, Is.EqualTo(10 - sampledKeys.Count), "Unsampled segments must keep their true last-hit timestamp for 30-day LRU eviction.");
+    }
 }

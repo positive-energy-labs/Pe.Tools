@@ -53,7 +53,8 @@ public sealed class SpaceRegionAdmissionProofTests {
             Blocks(doc, out _, out _);
             XYZ[] line = [new(-2, 0.5, 2.25), new(3, 0.5, 2.25)];
             var answer = Verbs.Sweep(doc, line, 1, 0.5, 1.5, Ribbons);
-            Assert.That(answer.Segments.Single().Verdict, Is.EqualTo("UNKNOWN"), "No surface witness cannot certify clearance.");
+            Assert.That(answer.Segments.Single().Verdict, Is.EqualTo("CLEAR"), "Complete coverage with zero Curve2D ribbons certifies clearance.");
+            Assert.That(answer.Segments.Single().ClearanceReason, Is.EqualTo("certified-clear"));
             var regionWorld = SpaceWorld.Prepare(doc, new Aabb(-5, -5, 0, 5, 5, 12));
             Assert.Throws<ArgumentException>(() => Verbs.Sweep(regionWorld, line, 1, 0.5, 1.5, Ribbons),
                 "The defect this replaces: a region-prepared world carries no ribbons and refuses Curve2D.");

@@ -259,6 +259,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     private void Tripwire(Segment[] segments, Func<string, Geometry?> witness, Func<string, bool>? live) {
         var probes = 0;
         var captures = 0;
+        var sampledSegments = new HashSet<Segment>();
         while (segments.Length != 0 && probes < MaxProbes && captures < MaxCaptures) {
             var count = segments.Sum(s => s.Entries.Length);
             var target = Math.Min(MaxCaptures, captures + Math.Max(4, (count + 399) / 400));
@@ -274,6 +275,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                     if (witness(entry.Text) is { } fresh) {
                         if (!this.Matches(segment, entry, fresh)) { retry = true; break; }
                         verified = true;
+                        sampledSegments.Add(segment);
                         if (captures == target) break;
                         continue;
                     }
@@ -298,7 +300,9 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                         continue;
                     }
                     this.Trust(segment);
-                    this.Touch(segment);
+                    // Only bump LRU age on segments actually sampled during tripwire; unsampled segments
+                    // keep their true last-hit timestamp so 30-day LRU eviction stays honest (B009).
+                    if (sampledSegments.Contains(segment)) this.Touch(segment);
                 }
             }
             return;
