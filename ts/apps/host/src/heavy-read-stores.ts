@@ -15,7 +15,14 @@ import {
   type ScheduleReading,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { sha256Hex, type HeavyReadCache } from "@pe/host-core";
+import {
+  documentFreshnessVersion,
+  Refused,
+  sha256Hex,
+  type CacheObservation,
+  type FleetDocument,
+  type HeavyReadCache,
+} from "@pe/host-core";
 import { cacheKey, HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
 import { Effect, Option } from "effect";
 import { z } from "zod";
@@ -48,18 +55,27 @@ const SCHEDULE_HISTORY_KIND = "schedule-history";
 const progressScope = (document: DocumentKey, filter: AppliedFilter) =>
   `${document}:${canonicalRouteInput(filter)}`;
 
+type ObservationInput = Omit<FamiliesObservation, "id" | "completedAt" | "result"> & {
+  readonly result: unknown;
+};
+
+// Failed/cancelled progress and partial results must reach all waiters without becoming hits.
+class UncachedFamilies extends Refused {
+  constructor(readonly reading: FamiliesObservation) {
+    super({ problem: "families.incomplete", status: 409, message: "Incomplete Families read" });
+  }
+}
+
 export interface FamiliesHeavyStore {
-  readonly saveFamiliesProgress: (
-    value: Omit<FamiliesObservation, "id" | "completedAt" | "result"> & {
-      readonly result: unknown;
-    },
+  readonly getOrComputeFamilies: (
+    base: Pick<FamiliesObservation, "work" | "document" | "filter" | "capturedAt">,
+    row: FleetDocument,
+    compute: () => Promise<ObservationInput>,
+    verify: (saved: FamiliesObservation) => void,
   ) => Promise<FamiliesObservation>;
+  readonly saveFamiliesProgress: (value: ObservationInput) => Promise<FamiliesObservation>;
   readonly clearFamiliesProgress: (document: DocumentKey, filter: AppliedFilter) => Promise<void>;
-  readonly saveFamilies: (
-    value: Omit<FamiliesObservation, "id" | "completedAt" | "result"> & {
-      readonly result: unknown;
-    },
-  ) => Promise<FamiliesObservation>;
+  readonly saveFamilies: (value: ObservationInput) => Promise<FamiliesObservation>;
   readonly latestFamilies: (work: WorkKey) => Promise<FamiliesObservation | null>;
   readonly families: (id: string) => Promise<FamiliesObservation>;
   readonly saveFamiliesReadback: (
@@ -82,53 +98,22 @@ export function makeFamiliesHeavyStore(
   cache: HeavyReadCache["Service"],
   now: () => string = () => new Date().toISOString(),
 ): FamiliesHeavyStore {
-  const putObservation = async (
-    kind: string,
-    scope: string,
-    value: Omit<FamiliesObservation, "id" | "completedAt" | "result"> & {
-      readonly result: unknown;
-    },
-    indexById: boolean,
-  ): Promise<FamiliesObservation> => {
-    const completedAt = now();
-    // An immutable capture has its own address. The latest index follows the document and
-    // filter, so repeating a capture does not mint another basis from the observation clock.
-    const id = sha256Hex(crypto.randomUUID());
-    const observation = familiesObservationSchema.parse({
+  const capture = (value: ObservationInput) =>
+    familiesObservationSchema.parse({
       ...value,
-      id,
-      completedAt,
-      result: familiesObservationSchema.shape.result.parse(value.result),
+      id: sha256Hex(crypto.randomUUID()),
+      completedAt: now(),
     });
-    const basis = canonicalRouteInput({ document: value.document, filter: value.filter });
-    const provenance = {
-      observedAt: observation.capturedAt,
-      // The envelope revision belongs to Work. It cannot attest a Revit document revision.
-      documentRevision: null,
-      completeness:
-        kind === FAMILIES_PROGRESS_KIND ||
-        observation.result.page?.isTruncated ||
-        observation.result.issues.some((issue) => issue.severity === "Error")
-          ? ("partial" as const)
-          : ("complete" as const),
-    };
-    // effect-edge: island, phase 5
-    await Effect.runPromise(
-      cache.put(cacheKey(kind, scope, basis), familiesObservationCodec, observation, provenance),
+  const partial = (observation: FamiliesObservation) =>
+    observation.result.page?.isTruncated ||
+    observation.result.issues.some((issue) => issue.severity === "Error");
+  const indexById = (observation: FamiliesObservation, provenance: CacheObservation) =>
+    cache.put(
+      cacheKey(FAMILIES_BY_ID_KIND, observation.id, observation.id),
+      familiesObservationCodec,
+      observation,
+      provenance,
     );
-    if (indexById) {
-      // effect-edge: island, phase 5
-      await Effect.runPromise(
-        cache.put(
-          cacheKey(FAMILIES_BY_ID_KIND, observation.id, observation.id),
-          familiesObservationCodec,
-          observation,
-          provenance,
-        ),
-      );
-    }
-    return observation;
-  };
 
   const families = async (id: string): Promise<FamiliesObservation> => {
     // effect-edge: island, phase 5
@@ -139,21 +124,103 @@ export function makeFamiliesHeavyStore(
     return found.value.value;
   };
 
-  const saveFamilies: FamiliesHeavyStore["saveFamilies"] = async (value) => {
-    const scope = workKey(value.work);
-    const saved = await putObservation(HEAVY_READ_KINDS.loadedFamilies, scope, value, true);
+  const publish = async (saved: FamiliesObservation, provenance: CacheObservation) => {
+    const scope = workKey(saved.work);
+    // Direct saves and merged readbacks cannot attest a complete Revit revision.
+    const basis = canonicalRouteInput({
+      document: saved.document,
+      filter: saved.filter,
+      freshness: null,
+    });
+    // effect-edge: island, phase 5
+    await Effect.runPromise(
+      indexById(saved, provenance).pipe(
+        Effect.andThen(
+          cache.put(
+            cacheKey(HEAVY_READ_KINDS.loadedFamilies, scope, basis),
+            familiesObservationCodec,
+            saved,
+            provenance,
+          ),
+        ),
+      ),
+    );
     notifyCaptureChanged({ kind: "families-reading", id: scope });
     return saved;
   };
+  const saveFamilies: FamiliesHeavyStore["saveFamilies"] = async (value) => {
+    const saved = capture(value);
+    return publish(saved, {
+      observedAt: saved.capturedAt,
+      documentRevision: null,
+      completeness: partial(saved) ? "partial" : "complete",
+    });
+  };
 
   return {
-    saveFamiliesProgress: (value) =>
-      putObservation(
-        FAMILIES_PROGRESS_KIND,
-        progressScope(value.document, value.filter),
-        value,
-        false,
-      ),
+    getOrComputeFamilies: async ({ work, document, filter, capturedAt }, row, compute, verify) => {
+      const scope = workKey(work);
+      const basis = canonicalRouteInput({
+        document,
+        filter,
+        freshness: documentFreshnessVersion(row),
+      });
+      const key = cacheKey(HEAVY_READ_KINDS.loadedFamilies, scope, basis);
+      const verified = jsonCacheCodec<FamiliesObservation>((raw) => {
+        const saved = familiesObservationSchema.parse(raw);
+        verify(saved);
+        return saved;
+      });
+      const provenance: CacheObservation = {
+        observedAt: capturedAt,
+        documentRevision: row.changeRevision,
+        completeness: "complete",
+      };
+      const collect = Effect.gen(function* () {
+        const value = yield* Effect.promise(compute);
+        if (value.progress?.state !== "complete")
+          return yield* new UncachedFamilies(familiesObservationSchema.parse(value));
+        const saved = capture(value);
+        if (partial(saved)) {
+          yield* Effect.promise(() => publish(saved, { ...provenance, completeness: "partial" }));
+          return yield* new UncachedFamilies(saved);
+        }
+        yield* indexById(saved, provenance);
+        return saved;
+      });
+      // effect-edge: island, phase 5
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const result = yield* cache.getOrCompute(key, verified, collect, provenance);
+          if (result.reused) {
+            // Returning to a previous filter must also bind Work to that capture.
+            const latest = yield* cache.latest(key.kind, scope, familiesObservationCodec);
+            if (Option.isNone(latest) || latest.value.digest === key.digest) return result.value;
+            yield* cache.put(key, familiesObservationCodec, result.value, result.observation);
+          }
+          notifyCaptureChanged({ kind: "families-reading", id: scope });
+          return result.value;
+        }).pipe(
+          Effect.catch((error) =>
+            error instanceof UncachedFamilies ? Effect.succeed(error.reading) : Effect.fail(error),
+          ),
+        ),
+      );
+    },
+
+    saveFamiliesProgress: async (value) => {
+      const saved = capture(value);
+      const scope = progressScope(value.document, value.filter);
+      // effect-edge: island, phase 5
+      await Effect.runPromise(
+        cache.put(cacheKey(FAMILIES_PROGRESS_KIND, scope, scope), familiesObservationCodec, saved, {
+          observedAt: saved.capturedAt,
+          documentRevision: null,
+          completeness: "partial",
+        }),
+      );
+      return saved;
+    },
 
     clearFamiliesProgress: async (document, filter) => {
       // effect-edge: island, phase 5
@@ -258,6 +325,12 @@ export function makeFamiliesHeavyStore(
 
 export interface ScheduleHeavyStore {
   readonly saveSchedule: (reading: ScheduleReading) => Promise<ScheduleReading>;
+  readonly getOrComputeSchedule: (
+    row: FleetDocument,
+    query: unknown,
+    compute: (capturedAt: string) => Promise<ScheduleReading>,
+    reusable: boolean,
+  ) => Promise<ScheduleReading>;
   readonly schedule: (id: string) => Promise<ScheduleReading>;
   readonly scheduleHistory: (workspaceId: string) => Promise<ScheduleHistoryRow[]>;
   readonly scheduleWork: (workspaceId: string) => Promise<ScheduleReading | null>;
@@ -265,18 +338,23 @@ export interface ScheduleHeavyStore {
 
 /** Schedules heavy-read store backed 100% by `HeavyReadCache` (`HEAVY_READ_KINDS.schedule`). */
 export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): ScheduleHeavyStore {
-  const schedule = async (id: string): Promise<ScheduleReading> => {
+  const findSchedule = async (id: string): Promise<ScheduleReading | null> => {
     scheduleReadingSchema.shape.id.parse(id);
     // effect-edge: island, phase 5
     const found = await Effect.runPromise(
       cache.latest(SCHEDULE_BY_ID_KIND, id, scheduleReadingCodec),
     );
-    if (Option.isNone(found)) {
+    return Option.isSome(found) ? found.value.value : null;
+  };
+
+  const schedule = async (id: string): Promise<ScheduleReading> => {
+    const found = await findSchedule(id);
+    if (!found) {
       throw Error(
         `Schedule reading ${id.slice(0, 12)} lacks the per-target evidence a push needs; re-read the schedule.`,
       );
     }
-    return found.value.value;
+    return found;
   };
 
   const scheduleHistory = async (workspaceId: string): Promise<ScheduleHistoryRow[]> => {
@@ -287,48 +365,81 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
     return Option.isSome(found) ? [...found.value.value] : [];
   };
 
+  const saveSchedule = async (
+    raw: ScheduleReading,
+    documentRevision: number | null = null,
+  ): Promise<ScheduleReading> => {
+    const reading = scheduleReadingSchema.parse(raw);
+    const provenance: CacheObservation = {
+      observedAt: reading.capturedAt,
+      documentRevision,
+      completeness: reading.snapshot.truncated ? "partial" : "complete",
+    };
+    // effect-edge: island, phase 5
+    await Effect.runPromise(
+      cache.put(
+        cacheKey(SCHEDULE_BY_ID_KIND, reading.id, reading.id),
+        scheduleReadingCodec,
+        reading,
+        provenance,
+      ),
+    );
+    const prior = await scheduleHistory(reading.workspaceId);
+    const next: ScheduleHistoryRow[] = [
+      { id: reading.id, at: reading.capturedAt, label: "grid read" },
+      ...prior.filter((row) => row.id !== reading.id),
+    ].slice(0, 50);
+    // effect-edge: island, phase 5
+    await Effect.runPromise(
+      cache.put(
+        cacheKey(SCHEDULE_HISTORY_KIND, reading.workspaceId, reading.workspaceId),
+        scheduleHistoryCodec,
+        next,
+        provenance,
+      ),
+    );
+    return reading;
+  };
+
   return {
-    saveSchedule: async (raw) => {
-      const reading = scheduleReadingSchema.parse(raw);
+    saveSchedule,
+    getOrComputeSchedule: async (row, query, compute, reusable) => {
+      // The workspace depends on the unique id returned by Revit. The document is
+      // known before dispatch and scopes invalidation for all its schedule queries.
+      const document = row.act.key;
+      const basis = canonicalRouteInput({
+        document,
+        freshness: documentFreshnessVersion(row),
+        query,
+      });
+      const key = cacheKey(HEAVY_READ_KINDS.schedule, document, basis);
+      const provenance = {
+        observedAt: new Date().toISOString(),
+        documentRevision: row.changeRevision,
+        completeness: "unknown" as CacheObservation["completeness"],
+      };
+      const collect = Effect.promise(async () => {
+        const reading = await saveSchedule(
+          await compute(provenance.observedAt),
+          row.changeRevision,
+        );
+        provenance.completeness = reading.snapshot.truncated ? "partial" : "complete";
+        return reading;
+      });
       // effect-edge: island, phase 5
-      await Effect.runPromise(
-        cache.put(
-          cacheKey(HEAVY_READ_KINDS.schedule, reading.workspaceId, reading.id),
-          scheduleReadingCodec,
-          reading,
-        ),
+      return Effect.runPromise(
+        reusable
+          ? cache
+              .getOrCompute(key, scheduleReadingCodec, collect, provenance)
+              .pipe(Effect.map((result) => result.value))
+          : collect,
       );
-      // effect-edge: island, phase 5
-      await Effect.runPromise(
-        cache.put(
-          cacheKey(SCHEDULE_BY_ID_KIND, reading.id, reading.id),
-          scheduleReadingCodec,
-          reading,
-        ),
-      );
-      const prior = await scheduleHistory(reading.workspaceId);
-      const next: ScheduleHistoryRow[] = [
-        { id: reading.id, at: reading.capturedAt, label: "grid read" },
-        ...prior.filter((row) => row.id !== reading.id),
-      ].slice(0, 50);
-      // effect-edge: island, phase 5
-      await Effect.runPromise(
-        cache.put(
-          cacheKey(SCHEDULE_HISTORY_KIND, reading.workspaceId, `${reading.id}:history`),
-          scheduleHistoryCodec,
-          next,
-        ),
-      );
-      return reading;
     },
     schedule,
     scheduleHistory,
     scheduleWork: async (workspaceId) => {
-      // effect-edge: island, phase 5
-      const found = await Effect.runPromise(
-        cache.latest(HEAVY_READ_KINDS.schedule, workspaceId, scheduleReadingCodec),
-      );
-      return Option.isSome(found) ? found.value.value : null;
+      const [latest] = await scheduleHistory(workspaceId);
+      return latest ? findSchedule(latest.id) : null;
     },
   };
 }

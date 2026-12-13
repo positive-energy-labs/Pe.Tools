@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
 import {
-  scheduleReadingSchema,
   canonicalRouteInput,
   scheduleReads,
   scheduleGridSnapshotSchema,
@@ -10,16 +8,14 @@ import {
   type ScheduleReadKey,
 } from "@pe/host-contracts/agent";
 import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
-import type { HeavyReadCache } from "@pe/host-core";
+import { documentFreshnessVersion, sha256Hex, type HeavyReadCache } from "@pe/host-core";
 import { refused, type CommandFleet } from "@pe/host-internal/product";
 import { Effect } from "effect";
 import { fleetCurrentDocument, fleetLifetime, readFleet } from "./fleet-helpers.ts";
 import { makeScheduleHeavyStore } from "./heavy-read-stores.ts";
 
 const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
-  `schedule:${createHash("sha256")
-    .update(canonicalRouteInput([document, scheduleUniqueId]))
-    .digest("hex")}`;
+  `schedule:${sha256Hex(canonicalRouteInput([document, scheduleUniqueId]))}`;
 
 export async function readSchedule(
   raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
@@ -38,7 +34,7 @@ export async function readSchedule(
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
   const target = raw.target;
   const document = target.key;
-  const { process } = await fleetLifetime(fleet, target, "project");
+  const { process, document: row } = await fleetLifetime(fleet, target, "project");
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
     // effect-edge: island, phase 5
@@ -78,37 +74,50 @@ export async function readSchedule(
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
-  // effect-edge: island, phase 5
-  const response = await Effect.runPromise(
-    readFleet<RevitDetailSchedules.Res.Response>(fleet, target, "revit.detail.schedules", {
-      query,
-    }),
-  );
-  if (response.entries.length !== 1) throw refused("Read requires exactly one resolved schedule");
-  const entry = response.entries[0]!;
-  if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)
-    throw refused("Schedule read returned another subject");
-  const capturedAt = new Date().toISOString();
-  const snapshot = scheduleGridSnapshotSchema.parse({
-    ...entry,
-    documentTitle: response.documentTitle,
-    takenAt: capturedAt,
-    truncated: response.page?.isTruncated ?? entry.rows.length >= input.maxRows,
-  });
-  if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
-  const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  await fleetCurrentDocument(fleet, target, "project", process);
-  const value = {
-    target,
-    process,
-    document,
-    workspaceId,
-    snapshot,
-    capturedAt,
+  const verify = async () => {
+    const current = await fleetCurrentDocument(fleet, target, "project", process);
+    if (documentFreshnessVersion(current.document) !== documentFreshnessVersion(row))
+      throw refused("The document changed during the schedule read");
   };
-  const reading = scheduleReadingSchema.parse({
-    ...value,
-    id: createHash("sha256").update(canonicalRouteInput(value)).digest("hex"),
-  });
-  return store.saveSchedule(reading);
+  // Switching views need not change the document revision. The roster has no active view id.
+  // effect-edge: island, phase 5
+  const roster = await Effect.runPromise(fleet.roster);
+  const reusable = query.kind !== "CurrentActiveView" && roster.complete;
+  const reading = await store.getOrComputeSchedule(
+    row,
+    query,
+    async (capturedAt) => {
+      // effect-edge: island, phase 5
+      const response = await Effect.runPromise(
+        readFleet<RevitDetailSchedules.Res.Response>(fleet, target, "revit.detail.schedules", {
+          query,
+        }),
+      );
+      if (response.entries.length !== 1)
+        throw refused("Read requires exactly one resolved schedule");
+      const entry = response.entries[0]!;
+      if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)
+        throw refused("Schedule read returned another subject");
+      const snapshot = scheduleGridSnapshotSchema.parse({
+        ...entry,
+        documentTitle: response.documentTitle,
+        takenAt: capturedAt,
+        truncated: response.page?.isTruncated ?? entry.rows.length >= input.maxRows,
+      });
+      if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
+      const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
+      await verify();
+      return {
+        id: sha256Hex(crypto.randomUUID()),
+        process,
+        document,
+        workspaceId,
+        snapshot,
+        capturedAt,
+      };
+    },
+    reusable,
+  );
+  await verify();
+  return reading;
 }

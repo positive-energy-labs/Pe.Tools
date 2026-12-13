@@ -19,7 +19,7 @@ import {
   type SessionStartResult,
   type DocOpResult,
 } from "@pe/host-contracts/pe-revit-contract";
-import { HeavyReadCache, RevitFleet } from "@pe/host-core";
+import { documentFreshnessVersion, HeavyReadCache, RevitFleet } from "@pe/host-core";
 import type {
   CommandFleet,
   CommandFleetDocument,
@@ -74,7 +74,12 @@ function readCosts(raw: string | undefined): z.output<typeof costsSchema> {
 
 type ProgressStore = {
   saveFamiliesProgress(value: ObservationInput): Promise<FamiliesObservation>;
-  saveFamilies(value: ObservationInput): Promise<FamiliesObservation>;
+  getOrComputeFamilies(
+    base: Pick<FamiliesObservation, "work" | "document" | "filter" | "capturedAt">,
+    row: CommandFleetDocument,
+    compute: () => Promise<ObservationInput>,
+    verify: (saved: FamiliesObservation) => void,
+  ): Promise<FamiliesObservation>;
   clearFamiliesProgress(document: DocumentKey, filter: AppliedFilter): Promise<void>;
 };
 type ObservationInput = Omit<FamiliesObservation, "id" | "completedAt" | "result"> & {
@@ -147,6 +152,7 @@ type Reader = {
   ports: FamiliesReaderPorts;
   fleet: RevitFleet["Service"];
   cache: HeavyReadCache["Service"];
+  closed: boolean;
   /** Reads in flight; they are cancelled and forgotten when the layer's scope closes. */
   runs: Map<string, Run>;
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
@@ -181,11 +187,63 @@ async function readFamiliesProgressively(
   reader: Reader,
   options: ReadFamiliesOptions,
 ): Promise<FamiliesObservation> {
-  const { readId, work, document, selection, filter, documentTitle } = options;
+  const { work, document, selection, filter, documentTitle } = options;
   const fleet = options.fleet ?? reader.fleet;
   const cache = options.cache ?? reader.cache;
-  const { ports, runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
+  const { ports, run: runEffect, now } = reader;
   const store = ports.store(cache, () => new Date(now()).toISOString());
+  const roster = await runEffect(fleet.roster);
+  const row = ports.documentRow(roster, document, selection?.fence, selection?.session);
+  if (!row) throw Error("This document is not open in exactly one Revit session.");
+  if (selection && !sameOpenFence(row.act.fence, selection.fence))
+    throw Error("The admitted Families document opening changed.");
+  const base = { work, document, documentTitle, filter, capturedAt: new Date(now()).toISOString() };
+  const home = { session: row.sessionId, key: document, fence: row.act.fence };
+  const checkOpening = async () => {
+    const current = ports.documentRow(
+      await runEffect(fleet.roster),
+      document,
+      home.fence,
+      home.session,
+    );
+    if (!current || documentFreshnessVersion(current) !== documentFreshnessVersion(row))
+      throw Error("The Families document changed during the read.");
+  };
+  const compute = async () => {
+    if (reader.closed) throw Error("The Families reader closed with its host.");
+    const result = await collectFamilies(
+      reader,
+      options,
+      store,
+      home,
+      base.capturedAt,
+      checkOpening,
+    );
+    if (result.progress?.state === "complete") await store.clearFamiliesProgress(document, filter);
+    return result;
+  };
+  const observation = await store.getOrComputeFamilies(base, row, compute, (saved) => {
+    // A lost stream can leave a stale row. A capture predating this host also cannot
+    // pass the change-mark check at apply time. In either case request a live read.
+    if (!roster.complete) throw Error("The Revit inventory is incomplete.");
+    ports.assertFresh(document, saved.capturedAt);
+  });
+  if (observation.progress?.state === "complete") await checkOpening();
+  return observation;
+}
+
+/** Only the single-flight leader owns progress, cancellation and worker sessions. */
+async function collectFamilies(
+  reader: Reader,
+  options: ReadFamiliesOptions,
+  store: ProgressStore,
+  home: Target,
+  capturedAt: string,
+  checkOpening: () => Promise<void>,
+): Promise<ObservationInput> {
+  const { readId, work, document, filter, documentTitle } = options;
+  const fleet = options.fleet ?? reader.fleet;
+  const { ports, runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
   if (
     runs.has(readId) ||
     [...runs.values()].some((r) => workKey(r.work) === workKey(work) || r.document === document)
@@ -203,8 +261,6 @@ async function readFamiliesProgressively(
     },
   };
   runs.set(readId, run);
-  let home!: Target;
-  const capturedAt = new Date(now()).toISOString();
   const records = new Map<string, Family>();
   const base = { work, document, documentTitle, filter, capturedAt };
   let total = 0,
@@ -271,15 +327,10 @@ async function readFamiliesProgressively(
       );
     };
     await publish("reading", "Preparing families");
-    const named = selection?.session;
-    const roster = await runEffect(fleet.roster);
-    const row = ports.documentRow(roster, document, selection?.fence, named);
-    if (!row) throw Error("This document is not open in exactly one Revit session.");
-    if (selection && !sameOpenFence(row.act.fence, selection.fence))
-      throw Error("The admitted Families document opening changed.");
-    home = { session: row.sessionId, key: document, fence: selection?.fence };
     const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
+    // Source.version covers authored families/types only. Even a clean reopen can have
+    // different placements or project values, so it cannot attest a collected matrix.
     const source = prepared.source;
     total = source.families.length;
     const placed = new Map(source.families.map((f) => [f.familyUniqueId, f.placedInstanceCount]));
@@ -438,7 +489,8 @@ async function readFamiliesProgressively(
       await publish("cancelled", "Cancelled");
       return latest!;
     }
-    const saved = await store.saveFamilies({
+    await checkOpening();
+    return {
       ...base,
       result: final,
       progress: {
@@ -449,9 +501,7 @@ async function readFamiliesProgressively(
         total,
         workers: 1,
       },
-    });
-    await store.clearFamiliesProgress(document, filter);
-    return saved;
+    };
   } catch (error) {
     message = run.cancelled ? undefined : detail(error);
     await publish(
@@ -493,6 +543,7 @@ const makeFamiliesReader = Effect.fn("FamiliesReader.make")(function* (ports: Fa
     ports,
     fleet,
     cache,
+    closed: false,
     runs: new Map(),
     run,
     lifecycle: (operation) => run(lock.withPermits(1)(Effect.promise(operation))),
@@ -501,20 +552,19 @@ const makeFamiliesReader = Effect.fn("FamiliesReader.make")(function* (ports: Fa
     sleep: (ms) => run(Effect.sleep(ms)),
   };
   const reads = new Set<Promise<unknown>>();
-  let closed = false;
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
-      closed = true;
+      reader.closed = true;
       const open = [...reader.runs.values()];
       for (const r of open) r.cancelled = true;
       await Promise.allSettled(open.map((r) => r.cancelNative()));
-      while (reads.size) await Promise.allSettled([...reads]);
+      while (reads.size) await Promise.allSettled(reads);
       reader.runs.clear();
     }),
   );
   return {
     read: (options: ReadFamiliesOptions) => {
-      if (closed) return Promise.reject(Error("The Families reader closed with its host."));
+      if (reader.closed) return Promise.reject(Error("The Families reader closed with its host."));
       const read = readFamiliesProgressively(reader, options);
       reads.add(read);
       void read.then(

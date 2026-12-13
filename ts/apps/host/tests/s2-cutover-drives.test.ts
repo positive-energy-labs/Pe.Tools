@@ -31,12 +31,15 @@ import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeHttpServer } from "@effect/platform-node";
+import { FamiliesReader } from "@pe/families-host";
 import {
   actionReceiptSchema,
   bindWork,
   documentKeySchema,
   feedDep,
   persistedReceiptSchema,
+  scheduleReadingSchema,
+  workKey,
   type Caller,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
@@ -56,6 +59,7 @@ import {
   ribbonReadDataSchema,
 } from "@pe/host-contracts/operation-types";
 import {
+  CacheDb,
   FactClock,
   HeavyReadCache,
   makeFactClock,
@@ -67,9 +71,10 @@ import {
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
-import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { cacheReading, HEAVY_READ_KINDS } from "@pe/host-core/cache";
+import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
-import { Context, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
@@ -82,7 +87,8 @@ import {
 } from "../src/desktop-config.ts";
 import { fleetCurrentDocument } from "../src/fleet-helpers.ts";
 import { guardDiscard, guardSave, guards } from "../src/guards.ts";
-import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
+import { makeFamiliesHeavyStore, makeScheduleHeavyStore } from "../src/heavy-read-stores.ts";
+import { readSchedule } from "../src/schedule-actions.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
 import type { T3PluginAuthResult } from "../src/local/plugin-types.ts";
@@ -122,6 +128,8 @@ type TestWireReply = { readonly status: number; readonly body: Uint8Array };
 
 const makeFakeRevitTransport = (
   exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply,
+  inventoryUpdates: Stream.Stream<string> = Stream.never,
+  operations?: string[],
 ) => {
   const sessionRef = makeSessionRef();
   const snapshot = JSON.stringify({
@@ -134,6 +142,8 @@ const makeFakeRevitTransport = (
         fence: DOC_FENCE,
         title: "Hospital.rvt",
         path: "/models/Hospital.rvt",
+        // Supply the home up front so the host has no startup discovery call to make.
+        projectHome: null,
         isActive: true,
         isFamilyDocument: false,
         changeRevision: 1,
@@ -156,12 +166,13 @@ const makeFakeRevitTransport = (
       roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),
-      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      events: () => Stream.make(snapshot).pipe(Stream.concat(inventoryUpdates)),
       exchange: (sessionId, request) =>
         Effect.sync(() => {
           if (exchangeHandler) return exchangeHandler(sessionId, request);
           const body = request.body ? JSON.parse(request.body) : {};
           const opKey = body.key ?? body.operationKey;
+          operations?.push(body.body?.phase ?? opKey);
           const requestId = typeof body.requestId === "string" ? body.requestId : undefined;
           const replyMeta = {
             ...(requestId ? { requestId } : {}),
@@ -181,6 +192,29 @@ const makeFakeRevitTransport = (
                         categoryName: "Air Terminals",
                         placementType: "OneLevelBased",
                         types: [{ typeName: "24x24" }],
+                      },
+                    ],
+                  },
+                }),
+              ),
+            };
+          }
+          if (opKey === "revit.detail.schedules") {
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: {
+                    documentTitle: "Hospital.rvt",
+                    entries: [
+                      {
+                        scheduleId: 42,
+                        scheduleUniqueId: "schedule-42",
+                        scheduleName: "Rooms",
+                        columns: [],
+                        rows: [],
                       },
                     ],
                   },
@@ -240,6 +274,9 @@ const makeFakeRevitTransport = (
 };
 
 async function bootCutoverHost(options: {
+  readonly inventoryUpdates?: Stream.Stream<string>;
+  readonly operations?: string[];
+  readonly memoryCache?: boolean;
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   readonly revit?: boolean;
   readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
@@ -264,10 +301,16 @@ async function bootCutoverHost(options: {
     readRuntime,
     ports: {
       authorityDb: { path: dbPath },
-      cacheDb: { path: join(isolatedStateDir, "cache.db") },
+      cacheDb: { path: options.memoryCache ? ":memory:" : join(isolatedStateDir, "cache.db") },
       blobs: { rootDir: join(isolatedStateDir, "blobs") },
       ...(options.revit
-        ? { revitTransportLayer: makeFakeRevitTransport(options.exchangeHandler) }
+        ? {
+            revitTransportLayer: makeFakeRevitTransport(
+              options.exchangeHandler,
+              options.inventoryUpdates,
+              options.operations,
+            ),
+          }
         : {}),
       principalVerifier: {
         port: () => port,
@@ -354,10 +397,171 @@ async function bootCutoverHost(options: {
       server.closeAllConnections();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
       await settle(Scope.close(scope, Effect.exit(Effect.void) as never));
-      rmSync(isolatedStateDir, { recursive: true, force: true });
+      // The isolated-home fixture owns removal. Release the Windows database handle first.
+      closeSharedPeDb(dbPath);
     },
   };
 }
+
+async function bootHeavyReads() {
+  const updates = await settle(Queue.unbounded<string>());
+  const operations: string[] = [];
+  const host = await bootCutoverHost({
+    revit: true,
+    memoryCache: true,
+    operations,
+    inventoryUpdates: Stream.fromQueue(updates),
+  });
+  const fleet = Context.get(host.serviceContext, RevitFleet);
+  const db = Context.get(host.serviceContext, CacheDb);
+  const cache = Context.get(host.serviceContext, HeavyReadCache);
+  const target = { key: DOC_KEY, fence: DOC_FENCE };
+  let seq = 0;
+  return {
+    ...host,
+    fleet,
+    cache,
+    target,
+    operations,
+    rows: () => settle(db.read((tx) => tx.select().from(cacheReading).all())),
+    advance: async (changeRevision: number, fence = DOC_FENCE) => {
+      await settle(
+        Queue.offer(
+          updates,
+          JSON.stringify({
+            event: "snapshot",
+            incarnationId: fence.incarnationId,
+            seq: ++seq,
+            documents: [
+              {
+                ...target,
+                fence,
+                openId: fence.openId,
+                title: "Hospital.rvt",
+                isFamilyDocument: false,
+                projectHome: null,
+                isActive: true,
+                changeRevision,
+              },
+            ],
+          }),
+        ),
+      );
+      await settle(
+        fleet.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "roster" &&
+              event.roster.documents.some(
+                (doc) =>
+                  doc.act.key === DOC_KEY &&
+                  doc.changeRevision === changeRevision &&
+                  doc.act.fence.openId === fence.openId,
+              ),
+          ),
+          Stream.runHead,
+        ),
+      );
+    },
+  };
+}
+
+test("Families coalesces one progressive run per opening, revision and filter, retaining earlier captures", async () => {
+  const host = await bootHeavyReads();
+  try {
+    const reader = Context.get(host.serviceContext, FamiliesReader);
+    const store = makeFamiliesHeavyStore(host.cache);
+    const work = bindWork("families", DOC_KEY);
+    const read = (category = "Air Terminals") =>
+      reader.read({
+        readId: crypto.randomUUID(),
+        document: DOC_KEY,
+        work,
+        filter: { categoryNames: [category], familyNames: [], placementScope: "AllLoaded" },
+      });
+    const [first, joined] = await Promise.all([read(), read()]);
+    expect(first.progress?.state).toBe("complete");
+    expect(joined).toEqual(first);
+    expect(await read()).toEqual(first);
+    const oneRun = ["Prepare", "revit.matrix.loaded-families"];
+    expect(host.operations).toEqual(oneRun);
+    const rows = await host.rows();
+    expect(rows.some((row) => row.kind === "hrc:loaded-families-progress")).toBe(false);
+    const primary = rows.filter((row) => row.kind === `hrc:${HEAVY_READ_KINDS.loadedFamilies}`);
+    expect(primary).toMatchObject([{ scopeKey: workKey(work) }]);
+    expect(JSON.parse(primary[0]!.metadataJson)).toMatchObject({
+      observedAt: first.capturedAt,
+      documentRevision: 1,
+      completeness: "complete",
+    });
+    expect((await read("Doors")).id).not.toBe(first.id);
+    expect(await read()).toEqual(first);
+    expect(await store.latestFamilies(work)).toEqual(first);
+    expect(host.operations).toEqual([...oneRun, ...oneRun]);
+    await host.advance(2);
+    const next = await read();
+    expect(next.id).not.toBe(first.id);
+    expect(await read()).toEqual(next);
+    expect(host.operations).toHaveLength(6);
+    await host.advance(2, { ...DOC_FENCE, openId: "reopened" });
+    expect((await read()).id).not.toBe(next.id);
+    expect(host.operations).toHaveLength(8);
+    expect(await store.families(first.id)).toEqual(first);
+  } finally {
+    await host.close();
+  }
+});
+
+test("Schedule snapshots skip native dispatch until the query, revision or cache changes", async () => {
+  const host = await bootHeavyReads();
+  try {
+    const store = makeScheduleHeavyStore(host.cache);
+    const read = async (input: unknown = { scheduleId: 42 }) =>
+      scheduleReadingSchema.parse(
+        await readSchedule(
+          { key: "schedule.grid.snapshot", target: host.target, input },
+          host.cache,
+          host.fleet,
+        ),
+      );
+    const [first, joined] = await Promise.all([read(), read()]);
+    expect(joined).toEqual(first);
+    expect(await read()).toEqual(first);
+    expect(host.operations).toEqual(["revit.detail.schedules"]);
+    expect(await store.scheduleHistory(first.workspaceId)).toHaveLength(1);
+    const primary = (await host.rows()).filter(
+      (row) => row.kind === `hrc:${HEAVY_READ_KINDS.schedule}`,
+    );
+    expect(primary).toMatchObject([{ scopeKey: DOC_KEY }]);
+    expect(JSON.parse(primary[0]!.metadataJson)).toMatchObject({
+      observedAt: first.capturedAt,
+      documentRevision: 1,
+      completeness: "complete",
+    });
+    await host.advance(2);
+    const changed = await read();
+    expect(changed.id).not.toBe(first.id);
+    expect(await read()).toEqual(changed);
+    expect(host.operations).toHaveLength(2);
+    expect((await read({ scheduleId: 42, maxRows: 5 })).id).not.toBe(changed.id);
+    expect(host.operations).toHaveLength(3);
+    await settle(host.cache.invalidateScope(DOC_KEY, HEAVY_READ_KINDS.schedule));
+    const fresh = await read();
+    expect(fresh.id).not.toBe(changed.id);
+    expect(host.operations).toHaveLength(4);
+    expect(await store.scheduleWork(first.workspaceId)).toEqual(fresh);
+    expect(await store.schedule(first.id)).toEqual(first);
+    expect(await store.scheduleHistory(first.workspaceId)).toHaveLength(4);
+    expect((await host.rows()).filter((row) => row.kind === "hrc:schedule-history")).toHaveLength(
+      1,
+    );
+    await read({});
+    await read({});
+    expect(host.operations).toHaveLength(6);
+  } finally {
+    await host.close();
+  }
+});
 
 describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witnesses", () => {
   test("Drive 1 (P-062 + H1/H4/H5): Page door isolation, owner-only /host/update, page writes, service token scoping, and read-only client isolation", async () => {
