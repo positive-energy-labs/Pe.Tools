@@ -29,7 +29,7 @@ import {
   readValue,
   defineRead,
   recordFeedDeps,
-  type DefinedReadBody,
+  recordFeedDep,
   type RegisteredRead,
   type ReadR,
 } from "@pe/host-core/reads";
@@ -66,7 +66,6 @@ export interface DesktopReadRuntime {
   journal?: ActionJournal["Service"];
   fleet?: RevitFleet["Service"];
   inProc?: InProcDoor;
-  readSettingTiers?: typeof readSettingTiers;
   openDocuments?: () => Promise<readonly DocumentRow[]>;
   shellTimeline?: (args: unknown) => Promise<ShellTimeline>;
 }
@@ -271,7 +270,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
 
 export function makeDesktopReadDefinitions(
   runtime: DesktopReadRuntime,
-): ReadonlyArray<DefinedReadBody & RegisteredRead<any, any>> {
+): ReadonlyArray<RegisteredRead<any, any>> {
   const resource = defineRead({
     key: "host.resource",
     input: readingRequestSchema,
@@ -299,10 +298,11 @@ export function makeDesktopReadDefinitions(
     }),
   });
   const resourceValue = (request: ResourceRequest) => readValue(resource, request);
-  const podResult = <A, E>(
+  const readPodHome = <A, E>(
     effect: Effect.Effect<A, E, import("effect").Layer.Success<typeof NodeServices.layer>>,
   ) =>
-    effect.pipe(
+    recordFeedDep(feedDep.home("pods")).pipe(
+      Effect.andThen(effect),
       Effect.provide(NodeServices.layer),
       Effect.mapError(
         (error) =>
@@ -328,13 +328,11 @@ export function makeDesktopReadDefinitions(
     ...opsReads(resourceValue),
     ...pageReads(resourceValue),
     ...podsReads({
-      list: () => podResult(listPods()),
-      member: (ref) => podResult(readMember(ref)),
-      compose: (ref) => podResult(composeMember(ref)),
-      runs: (args) => podResult(listRuns(args)),
+      list: () => readPodHome(listPods()),
+      member: (ref) => readPodHome(readMember(ref)),
+      compose: (ref) => readPodHome(composeMember(ref)),
+      runs: (args) => readPodHome(listRuns(args)),
     }),
-    ...settingsReads(resourceValue, (owner) =>
-      (runtime.readSettingTiers ?? readSettingTiers)(owner, null),
-    ),
+    ...settingsReads(resourceValue, (owner) => readSettingTiers(owner, null)),
   ];
 }

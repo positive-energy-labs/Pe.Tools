@@ -30,9 +30,11 @@
  *   `via: "route:capabilities.find"` past a gate that mirrors `OpCallGate.Require`, while a direct
  *   `POST /call` for the same op sends no `via` and is refused.
  */
+import { readFeedUntil } from "./feed-test.ts";
+import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -383,6 +385,7 @@ async function bootLiveHost(options: {
     baseUrl,
     serviceName,
     dbPath,
+    firmHome,
     readRuntime,
     fleet,
     journal,
@@ -1895,6 +1898,27 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       ).toBe(1.75);
       expect(seenRosterLabelParams.length).toBeGreaterThan(0);
       expect(new Set(seenRosterLabelParams)).toEqual(new Set(["PE_Equipment_Mark"]));
+      const held = JSON.parse(pressures.text) as { seq: number; deps: string[] };
+      const firm = feedDep.settings("firm", "ducts");
+      expect(held.deps).toEqual(
+        expect.arrayContaining([
+          firm,
+          feedDep.settings("user", "ducts"),
+          feedDep.settings("project", "ducts"),
+        ]),
+      );
+      // An external file edit must reach a subscriber who has only read Fans, including first-save of a missing file.
+      mkdirSync(join(host.firmHome, "Settings"), { recursive: true });
+      writeFileSync(
+        join(host.firmHome, "Settings", "ducts.json"),
+        JSON.stringify({ designFriction: 0.11 }),
+      );
+      const fact = await readFeedUntil(
+        `${host.baseUrl}/feed?after=${held.seq}`,
+        apiHeaders,
+        (raw) => feedFactSchema.safeParse(raw).data?.event.dep === firm,
+      );
+      expect(staleUnder(held, feedFactSchema.parse(fact))).toBe(true);
       // 4. Also call `ducts.overview` to verify `ductsCoreReads.designLayers` feeds staged `labelParameter`!
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {

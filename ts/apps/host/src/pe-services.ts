@@ -74,11 +74,7 @@ import { serveReadDoorValue } from "./reads/door.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import {
-  createHomeWriteTimelineSource,
-  onSettingWritten,
-  watchSettingTiers,
-} from "./tiered-settings.ts";
+import { createHomeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
 import { projectShellTimeline, shellTimelineLogFact } from "./reads/shell-timeline.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
@@ -643,12 +639,6 @@ function* hostPeRoutes(
     // dep of their own, so the Work fact alone would never reach them.
     canonical(feedDep.shell);
   });
-  const settingsWatcher = watchSettingTiers((tier, owner) => {
-    facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
-  });
-  if (readRuntime) {
-    readRuntime.readSettingTiers = (owner, pointer) => settingsWatcher.read(owner, pointer);
-  }
   const stopSettingsFeed = onSettingWritten(({ tier, owner }) => {
     facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
     // A home write is a Timeline step: `shell` moves every Timeline that holds it.
@@ -663,7 +653,6 @@ function* hostPeRoutes(
       stopFeedSources();
       stopShellFeed();
       stopSettingsFeed();
-      settingsWatcher.close();
       stopHomeWriteTimeline();
     }),
   );

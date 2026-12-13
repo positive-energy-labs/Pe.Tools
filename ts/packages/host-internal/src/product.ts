@@ -19,8 +19,7 @@ import { declareHome, type HomeFiles, type HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import type { RunPods } from "./pod-runner.ts";
 import type { RevitRead } from "@pe/host-core";
-import type { DefinedReadBody, ReadR, RegisteredRead } from "@pe/host-core/reads";
-import type { Refused } from "@pe/host-core";
+import type { RegisteredRead } from "@pe/host-core/reads";
 
 export { sha256Hex as commandSha256Hex } from "@pe/host-core/sha256";
 export type { Sha256 as CommandSha256 } from "@pe/host-core/ports";
@@ -115,13 +114,12 @@ export type Emitter<D> = {
 
 type ProductBodies<P extends ProductDeclaration, D> = HostBodies<
   P,
-  Effect.Effect<never, Refused, ReadR>,
+  RegisteredRead<any, any>,
   CommandBody<D>,
   D,
   LocalRun,
   EmitCall,
-  HomeReader,
-  DefinedReadBody
+  HomeReader
 >;
 
 /**
@@ -134,7 +132,7 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
   bodies: ProductBodies<P, D> & OwedBodies<P, ProductBodies<P, D>>,
 ): {
   product: P;
-  reads: ReadonlyArray<DefinedReadBody & RegisteredRead<any, any>>;
+  reads: ReadonlyArray<RegisteredRead<any, any>>;
   executors: (...args: Parameters<CommandBody<D>>) => Record<string, CommandExecutor>;
   /** Outside a command the host hands these bodies the same offer, so each takes `D`. */
   http: Record<string, (request: HttpRequest, deps: D) => Promise<unknown>>;

@@ -31,13 +31,12 @@ import {
   RevitRead,
   WorkRead,
   type Flight,
-  type ReadDefinition,
   type ReadSource,
 } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { FactClock } from "./fact-clock.ts";
 import { collectFeedDeps } from "./feed-deps.ts";
-import { ReadRegistry } from "./registry.ts";
+import { ReadRegistry, executeRead, type RegisteredRead } from "./registry.ts";
 
 /** Bounded retry count when a dep moves mid-evaluation before refusing `409 read.refresh-needed`. */
 export const ReadDoorMaxRetries = Context.Reference<number>("pe/ReadDoorMaxRetries", {
@@ -111,7 +110,7 @@ export const ReadDoorLive: Layer.Layer<
     );
 
     const runSharedFlight = <I, O>(
-      definition: ReadDefinition<I, O>,
+      definition: RegisteredRead<I, O>,
       input: I,
       canonicalArgs: string,
       seq: number,
@@ -138,11 +137,8 @@ export const ReadDoorLive: Layer.Layer<
             flights.set(flightKey, created as SharedFlight<unknown>);
             entry = created;
 
-            // Destructure `run` rather than calling `definition.run(...)` so Gate 4 oxlint's
-            // `.run()` SQLite guard does not false-positive on the ReadDefinition callback.
-            const { run: execute } = definition;
             const evaluation: Effect.Effect<Flight<O>, Refused> = collectFeedDeps(
-              execute(input),
+              executeRead(definition, input),
             ).pipe(
               Effect.provideService(NestedRead, { get: nested }),
               Effect.provideService(ProductFileRead, file),
@@ -294,7 +290,7 @@ export const ReadDoorLive: Layer.Layer<
     const nested: ReadDoor["Service"]["nested"] = <I, O>(source: ReadSource<I, O>, input: I) =>
       Effect.gen(function* () {
         const definition = registry.get(source.key);
-        if (!definition || ("run" in source && source !== definition))
+        if (!definition || (!("data" in source) && source !== definition))
           return yield* new Refused({
             problem: "read.input",
             status: 400,
@@ -313,7 +309,7 @@ export const ReadDoorLive: Layer.Layer<
         const deps = yield* FeedDeps;
         for (const dep of flight.deps) yield* deps.record(dep);
         // A definition reference above is the exact registered object; a contract reference decodes its result.
-        if ("run" in source) return flight.value as O;
+        if (!("data" in source)) return flight.value as O;
         const output = source.data.safeParse(flight.value);
         if (!output.success)
           return yield* new Refused({

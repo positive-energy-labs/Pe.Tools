@@ -1,7 +1,13 @@
 // Compile-only consumer probe: one line per cross-slice use the five writers will make.
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import type { ActionAdmission, DocumentKey } from "@pe/host-contracts/agent";
+import { defineRead } from "../src/reads/registry.ts";
+import { z } from "zod";
+import {
+  documentKeySchema,
+  type ActionAdmission,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
   RequestIdentity,
@@ -38,7 +44,8 @@ const json: CacheCodec<{ n: number }> = {
   decode: (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as { n: number },
 };
 // A product read: native + home + cache, all inside ReadR.
-export const loadedFamilies: ReadDefinition<{ document: DocumentKey }, { n: number }> = {
+export const loadedFamilies = defineRead({
+  input: z.object({ document: documentKeySchema }),
   key: "families.loaded",
   run: ({ document }) =>
     Effect.gen(function* () {
@@ -54,7 +61,7 @@ export const loadedFamilies: ReadDefinition<{ document: DocumentKey }, { n: numb
       );
       return hit.value;
     }),
-};
+});
 export const writingRead: ReadDefinition<void, number> = {
   key: "bad",
   run: () =>

@@ -10,7 +10,13 @@
  */
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Clock, Effect, Exit, Layer, Option } from "effect";
-import type { Caller, DocumentKey, FeedDep } from "@pe/host-contracts/agent";
+import {
+  SETTING_TIERS,
+  type Caller,
+  type DocumentKey,
+  type FeedDep,
+} from "@pe/host-contracts/agent";
+import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { FactClock } from "../reads/fact-clock.ts";
 import {
@@ -541,6 +547,11 @@ export interface HomeReadOptions {
   readonly projectPointer?: (document: DocumentKey) => Effect.Effect<Option.Option<string>>;
 }
 
+/** The tier fact subscribers hold for a settings file, independent of the adapter's opaque home ID. */
+export function settingFileDep(at: ContentAddress) {
+  const match = HOME_SETTINGS_FILE.exec(at.relPath);
+  return match && feedDep.settings(at.tier, match[1]!);
+}
 const SETTINGS_DIRECTORY = "Settings";
 const settingOwner = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -566,11 +577,16 @@ const makeHomeRead = (options: HomeReadOptions) =>
         yield* (yield* FeedDeps).record(dep);
       });
 
-    const file = (at: ContentAddress) =>
-      Effect.gen(function* () {
-        yield* record(feedDep.file(at.homeId, at.relPath));
-        return yield* content.read(at).pipe(Effect.mapError(fromContent(at)));
-      });
+    const readFile = (at: ContentAddress) =>
+      record(feedDep.file(at.homeId, at.relPath)).pipe(
+        Effect.andThen(content.read(at)),
+        Effect.mapError(fromContent(at)),
+      );
+
+    const file = (at: ContentAddress) => {
+      const setting = settingFileDep(at);
+      return setting ? record(setting).pipe(Effect.andThen(readFile(at))) : readFile(at);
+    };
 
     const list = (under: ContentAddress) =>
       Effect.gen(function* () {
@@ -601,6 +617,8 @@ const makeHomeRead = (options: HomeReadOptions) =>
       Effect.gen(function* () {
         if (!settingOwner.test(owner))
           return yield* refused("home.invalid-owner", 422, `${owner} is not a settings owner.`);
+        // Stamp even missing tiers: their first save can invalidate this answer.
+        for (const tier of SETTING_TIERS) yield* record(feedDep.settings(tier, owner));
         const homes = yield* content.homes.pipe(Effect.mapError(fromContent(null)));
         const project = document === null ? Option.none<HomeRef>() : yield* projectHome(document);
         const ordered = [
@@ -615,7 +633,7 @@ const makeHomeRead = (options: HomeReadOptions) =>
               homeId: home.homeId,
               relPath: `${SETTINGS_DIRECTORY}/${owner}.json`,
             };
-            const found = yield* file(at);
+            const found = yield* readFile(at);
             if (Option.isNone(found))
               return { home, at, sha256: null, value: null, problem: null } satisfies SettingTier;
             return { home, at, sha256: found.value.sha256, ...decodeSetting(found.value.bytes) };

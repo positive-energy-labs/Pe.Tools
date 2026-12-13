@@ -492,7 +492,7 @@ export class ProductFileRead extends Context.Reference<
 }) {}
 export type ReadSource<I, O> =
   | Pick<ReadHandle<string, I, O>, "key" | "input" | "data">
-  | ReadDefinition<I, O>;
+  | import("./reads/registry.ts").RegisteredRead<I, O>;
 /** The only door a read can open recursively. The registry supplies the executable body. */
 export class NestedRead extends Context.Service<
   NestedRead,

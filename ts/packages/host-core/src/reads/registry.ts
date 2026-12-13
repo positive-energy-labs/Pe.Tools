@@ -4,18 +4,18 @@
  */
 import { Context, Effect, Layer } from "effect";
 import type { z } from "zod";
-import {
-  NestedRead,
-  Refused,
-  type ReadDefinition,
-  type ReadR,
-  type ReadSource,
-} from "../services.ts";
+import { NestedRead, Refused, type ReadR, type ReadSource } from "../services.ts";
 
-export interface RegisteredRead<I = unknown, O = unknown> extends ReadDefinition<I, O> {
-  readonly input?: z.ZodType<I>;
+const readBody = Symbol("pe/readBody");
+export interface RegisteredRead<I = unknown, O = unknown> {
+  readonly [readBody]: Run<I, O>;
+  readonly key: string;
+  readonly input: z.ZodType<I>;
   readonly output?: z.ZodType<O>;
 }
+
+/** Internal entry point for the read door after it has acquired a shared flight. */
+export const executeRead = <I, O>(read: RegisteredRead<I, O>, input: I) => read[readBody](input);
 
 export interface ReadRegistryService {
   readonly get: (key: string) => RegisteredRead<unknown, unknown> | undefined;
@@ -57,17 +57,11 @@ type ReadSpec<K, I, O> = {
   readonly output?: z.ZodType<O>;
   readonly run: Run<I, O>;
 };
-const definedRead = Symbol("pe/definedRead");
-/** Evidence of the input and output decoding installed by defineRead. */
-export interface DefinedReadBody {
-  readonly [definedRead]: true;
-}
-type DefinedRead<K extends string, I, O> = RegisteredRead<I, O> &
-  DefinedReadBody & { readonly key: K };
+type DefinedRead<K extends string, I, O> = RegisteredRead<I, O> & { readonly key: K };
 export function defineRead<const K extends string, I, O>(
   handle: { readonly key: K; readonly input: z.ZodType<I>; readonly data: z.ZodType<O> },
   run: Run<I, NoInfer<O>>,
-): DefinedRead<K, I, O>;
+): DefinedRead<K, I, O> & { readonly output: z.ZodType<O> };
 export function defineRead<const K extends string, I, O>(
   spec: ReadSpec<K, I, O>,
 ): DefinedRead<K, I, O>;
@@ -80,11 +74,10 @@ export function defineRead<const K extends string, I, O>(
   const spec = "data" in source ? { ...source, output: source.data, run: run! } : source;
   const execute = spec.run;
   return {
-    [definedRead]: true,
     key: spec.key,
     input: spec.input,
     ...(spec.output ? { output: spec.output } : {}),
-    run: (raw: I) =>
+    [readBody]: (raw: I) =>
       Effect.gen(function* () {
         const parsedInput = spec.input.safeParse(raw);
         if (!parsedInput.success) {

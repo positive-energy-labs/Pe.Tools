@@ -22,7 +22,12 @@ import {
   checkpointHistoryLayerWith,
   type CheckpointHistoryLimitsConfig,
 } from "./history/index.ts";
-import { homeReadLayer, homesServiceLayer, type HomeReadOptions } from "./homes/index.ts";
+import {
+  homeReadLayer,
+  homesServiceLayer,
+  settingFileDep,
+  type HomeReadOptions,
+} from "./homes/index.ts";
 import { journalLayer, workRoutesLayer, type JournalOptions } from "./journal/index.ts";
 import {
   AuthorityDb,
@@ -115,10 +120,13 @@ const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
  * lists it, and the home root. A whole-home hint (`relPath: ""`) moves the home root only: the
  * clock matches deps exactly, so a read of one file under that home is not fenced by it.
  */
-const contentDeps = ({ homeId, relPath }: ContentAddress): ReadonlyArray<FeedDep> => {
+const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
+  const { homeId, relPath } = at;
+  const setting = settingFileDep(at);
   const segments = relPath.split("/").filter((segment) => segment !== "");
   const paths = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
   return [
+    ...(setting ? [setting] : []),
     ...paths.flatMap((path) => spelled(() => feedDep.file(homeId, path))),
     ...spelled(() => feedDep.home(homeId)),
   ];

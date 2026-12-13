@@ -9,6 +9,25 @@ const root = resolve(import.meta.dirname, "../../..");
 const registry = "packages/host-core/src/reads/registry.ts";
 const core = "packages/host-core/src/compose.ts";
 
+function accessedReadBody(node: ts.Node) {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "run") return node.expression;
+  if (
+    ts.isElementAccessExpression(node) &&
+    ts.isStringLiteralLike(node.argumentExpression) &&
+    node.argumentExpression.text === "run"
+  )
+    return node.expression;
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    const key = node.propertyName ?? node.name;
+    if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === "run") {
+      const binding = node.parent.parent;
+      return ts.isVariableDeclaration(binding) && binding.initializer
+        ? binding.initializer
+        : node.parent;
+    }
+  }
+}
+
 test("every served read has one defineRead body, one registry, and no nested execution bypass", () => {
   const sources = execFileSync(
     "git",
@@ -50,17 +69,20 @@ test("every served read has one defineRead body, one registry, and no nested exe
   const bodies: string[] = [];
   const declared: string[] = [];
   const violations: string[] = [];
-  const isDefinition = (type: ts.Type): boolean =>
-    type
-      .getProperties()
-      .some((property) =>
-        property.declarations?.some(
-          (d) =>
-            ts.isInterfaceDeclaration(d.parent) &&
-            d.parent.name.text === "DefinedReadBody" &&
-            relative(root, d.getSourceFile().fileName) === registry,
-        ),
-      );
+  const hasReadType = (type: ts.Type, owner: string, name: string): boolean =>
+    type.isUnion()
+      ? type.types.some((member) => hasReadType(member, owner, name))
+      : type
+          .getProperties()
+          .some((property) =>
+            property.declarations?.some(
+              (declaration) =>
+                ts.isInterfaceDeclaration(declaration.parent) &&
+                declaration.parent.name.text === name &&
+                relative(root, declaration.getSourceFile().fileName) === owner,
+            ),
+          );
+  const isDefinition = (type: ts.Type) => hasReadType(type, registry, "RegisteredRead");
   for (const file of sources) {
     const source = program.getSourceFile(resolve(root, file))!;
     function reject(node: ts.Node, reason: string) {
@@ -106,6 +128,11 @@ test("every served read has one defineRead body, one registry, and no nested exe
           if (symbol?.name === "defineRead") {
             noteKey(node, checker.getTypeAtLocation(node), bodies);
           } else if (
+            symbol?.name === "executeRead" &&
+            file !== "packages/host-core/src/reads/door.ts"
+          )
+            reject(node, "only the read door executes registered bodies");
+          else if (
             (symbol?.name === "makeReadRegistry" || symbol?.name === "from") &&
             file !== registry &&
             file !== core
@@ -113,12 +140,15 @@ test("every served read has one defineRead body, one registry, and no nested exe
             reject(node, "second read registry");
         }
       }
-      if (
-        ts.isPropertyAccessExpression(node) &&
-        node.name.text === "run" &&
-        isDefinition(checker.getTypeAtLocation(node.expression))
-      )
-        reject(node, "use readValue for a nested read");
+      const runOwner = accessedReadBody(node);
+      if (runOwner) {
+        const type = checker.getTypeAtLocation(runOwner);
+        if (
+          isDefinition(type) ||
+          hasReadType(type, "packages/host-contracts/src/agent/handle.ts", "ReadHandle")
+        )
+          reject(node, "use readValue for a nested read");
+      }
       if (
         ts.isNewExpression(node) &&
         ts.isIdentifier(node.expression) &&
@@ -151,9 +181,9 @@ test("every served read has one defineRead body, one registry, and no nested exe
     visit(source);
   }
   expect(violations).toEqual([]);
-  const served = makeDesktopReadDefinitions({})
-    .map((def) => def.key)
-    .sort();
+  const definitions = makeDesktopReadDefinitions({});
+  expect(definitions.filter((def) => "run" in def).map((def) => def.key)).toEqual([]);
+  const served = definitions.map((def) => def.key).sort();
   expect(declared.filter((key) => !served.includes(key))).toEqual([]);
   expect(served).toEqual([...new Set(served)]);
   expect(bodies.sort()).toEqual(served);

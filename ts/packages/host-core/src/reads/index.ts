@@ -13,7 +13,6 @@ export {
   ReadRegistry,
   type ReadRegistryService,
   type RegisteredRead,
-  type DefinedReadBody,
 } from "./registry.ts";
 export { ReadDoorLive, ReadDoorMaxRetries } from "./door.ts";
 export { FeedDeps, ReadDoor, type Flight, type ReadDefinition, type ReadR } from "../services.ts";

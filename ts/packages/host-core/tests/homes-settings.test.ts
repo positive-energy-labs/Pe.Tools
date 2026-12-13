@@ -1,3 +1,4 @@
+import { feedDep } from "@pe/host-contracts/agent/feed";
 /**
  * Gate 3 for `w2-homes-and-settings` (ADR 0072 seam 5): `HomesService` and `HomeRead` on two
  * concurrent `InMemoryTestLayer` hosts (real `:memory:` pe.db with the real `home_write` CHECKs,
@@ -529,6 +530,9 @@ describe("Gate 3: homes, settings and logical paths", () => {
       // Every address is logical: no OS path, no drive, no backslash crosses into core.
       for (const tier of tiers) expect(JSON.stringify(tier.at)).not.toMatch(/\\\\|:\/|^\//);
       expect(h.deps).toEqual([
+        feedDep.settings("user", "fans"),
+        feedDep.settings("project", "fans"),
+        feedDep.settings("firm", "fans"),
         "document:doc-1",
         `file:${h.home("user").homeId}/Settings/fans.json`,
         `file:${project.homeId}/Settings/fans.json`,

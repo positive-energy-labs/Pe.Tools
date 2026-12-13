@@ -13,6 +13,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeHttpServer } from "@effect/platform-node";
+import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
+import { readFeedUntil } from "./feed-test.ts";
 import { bindFile, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -768,7 +770,7 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
           res.status,
           `read '${readName}' returned HTTP ${res.status}: ${JSON.stringify(body)}`,
         ).toBe(200);
-        return body as { value: any };
+        return body as { value: any; seq: number; deps: string[] };
       };
 
       // 1. "work-timeline" (built-in work.timeline)
@@ -795,6 +797,24 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       }>;
       expect(tiers.find((t) => t.tier === "project")?.json?.designFriction).toBe(0.12);
       expect(tiers.find((t) => t.tier === "firm")?.json?.designFriction).toBe(0.08);
+
+      for (const [tier, home] of [
+        ["user", host.userHome],
+        ["project", projectPeRoot],
+      ] as const) {
+        const dep = feedDep.settings(tier, "ducts");
+        mkdirSync(join(home, "Settings"), { recursive: true });
+        writeFileSync(
+          join(home, "Settings", "ducts.json"),
+          JSON.stringify({ designFriction: 0.14 }),
+        );
+        const fact = await readFeedUntil(
+          `${host.baseUrl}/feed?after=${settingsRead.seq}`,
+          { [HOST_CONTEXT_HEADER]: reveal(cliToken) },
+          (raw) => feedFactSchema.safeParse(raw).data?.event.dep === dep,
+        );
+        expect(staleUnder(settingsRead, feedFactSchema.parse(fact))).toBe(true);
+      }
 
       // 9. "home:*" (resolves projectHome from DocumentKey, NOT args.pointer)
       const withDocCatalogs = await postRead("ducts.catalogs", { target: DOC_KEY });

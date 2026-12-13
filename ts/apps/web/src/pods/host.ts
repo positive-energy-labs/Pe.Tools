@@ -1,13 +1,8 @@
 import * as contracts from "./contract.ts";
-import { defineRead, recordFeedDep, type ReadR } from "@pe/host-core/reads";
+import { defineRead, type ReadR } from "@pe/host-core/reads";
 import { WorkRead, type Refused } from "@pe/host-core";
 import { Effect } from "effect";
-import {
-  feedDep,
-  type PodMember,
-  type podsValue,
-  type podsRosterValue,
-} from "@pe/host-contracts/agent";
+import { type PodMember, type podsValue, type podsRosterValue } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import {
   bindFile,
@@ -31,13 +26,10 @@ interface PodReads {
   runs(args: { pod: string; path?: string }): Result<{ runs: Value["runs"] }>;
 }
 export const podsReads = (pods: PodReads) => [
-  defineRead(contracts.roster, () =>
-    recordFeedDep(feedDep.home("pods")).pipe(Effect.andThen(() => pods.list())),
-  ),
+  defineRead(contracts.roster, () => pods.list()),
   defineRead(
     contracts.author,
     Effect.fn("Pods.author")(function* (args) {
-      yield* recordFeedDep(feedDep.home("pods"));
       const ref = member(args);
       const selected = ref?.path.endsWith(".json")
         ? { member: ref, ...(yield* pods.member(ref)) }
