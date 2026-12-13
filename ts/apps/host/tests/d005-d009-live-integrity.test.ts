@@ -68,11 +68,13 @@ import {
   ActionJournal,
   CheckpointHistory,
   HomeRead,
+  HomesService,
   IN_PROC_BASE_URL,
   RevitFleet,
   RevitRead,
   RevitTransport,
   RunRegistry,
+  writer,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
@@ -233,14 +235,29 @@ const makeFakeRevitTransport = (exchangeFn: ExchangeFn, sseQueue: Queue.Queue<st
 async function bootLiveHost(options: {
   readonly exchange: ExchangeFn;
   readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
+  readonly settingsFixture?: "readable-user" | "denied-user";
 }) {
   const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-w5-d005-d009-"));
   const stateDir = join(isolatedRoot, "state");
   const userHome = join(isolatedRoot, "user-home");
   const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
+  const projectPointer = "Hospital";
+  const projectHome = join(isolatedRoot, "shared-drive", projectPointer, "Pe.Tools");
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(userHome, { recursive: true });
   mkdirSync(firmHome, { recursive: true });
+  if (options.settingsFixture) {
+    for (const [home, settings] of [
+      [firmHome, { designFriction: 0.08 }],
+      [projectHome, {}],
+      [userHome, options.settingsFixture === "denied-user" ? { designFriction: 0.23 } : {}],
+    ] as const) {
+      mkdirSync(join(home, "Settings"), { recursive: true });
+      writeFileSync(join(home, "Settings", "ducts.json"), JSON.stringify(settings));
+    }
+    if (options.settingsFixture === "denied-user")
+      chmodSync(join(userHome, "Settings", "ducts.json"), 0o000);
+  }
 
   const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
   const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
@@ -281,7 +298,7 @@ async function bootLiveHost(options: {
           isActive: true,
           isFamilyDocument: false,
           changeRevision,
-          projectHome: null,
+          projectHome: options.settingsFixture ? projectPointer : null,
         },
       ],
     });
@@ -386,9 +403,10 @@ async function bootLiveHost(options: {
     baseUrl,
     serviceName,
     dbPath,
-    firmHome,
+    projectHome,
     userHome,
     homeRead: Context.get(serviceContext, HomeRead),
+    homesService: Context.get(serviceContext, HomesService),
     readRuntime,
     fleet,
     journal,
@@ -1734,6 +1752,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     const seenRosterLabelParams: Array<string | undefined> = [];
 
     const host = await bootLiveHost({
+      settingsFixture: denyUserTier ? "denied-user" : "readable-user",
       exchange: (_sessionId, request) => {
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
@@ -1772,9 +1791,28 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
-      const firmSettings = join(host.firmHome, "Settings", "ducts.json");
-      mkdirSync(join(host.firmHome, "Settings"), { recursive: true });
-      writeFileSync(firmSettings, JSON.stringify({ designFriction: 0.08 }));
+      const readTiers = () =>
+        settle(host.homeRead.tiers("ducts", DOC_KEY).pipe(Effect.provide(FeedDepsNoopLayer)));
+      const writeFirmSetting = async (designFriction: number) => {
+        const tier = (await readTiers()).find(({ home }) => home.tier === "firm");
+        if (!tier?.sha256) throw new Error("Expected existing firm ducts settings");
+        const by = await settle(
+          writer(localWriter()).pipe(Effect.provideService(RunRegistry, host.runs)),
+        );
+        const receipt = await settle(
+          host.homesService.apply(
+            [
+              {
+                at: tier.at,
+                bytes: encoder.encode(JSON.stringify({ designFriction })),
+                expect: { priorSha256: tier.sha256 },
+              },
+            ],
+            by,
+          ),
+        );
+        expect(receipt).toMatchObject([{ priorSha256: tier.sha256 }]);
+      };
 
       // 1. Read initial revisions for `duct-systems` and `fans` Work via HTTP.
       const getDucts0 = await rawHttp(
@@ -1870,11 +1908,6 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         inspectDb.close();
       }
 
-      if (denyUserTier) {
-        mkdirSync(join(host.userHome, "Settings"), { recursive: true });
-        writeFileSync(userSettings, JSON.stringify({ designFriction: 0.23 }), { mode: 0o600 });
-        chmodSync(userSettings, 0o000);
-      }
       seenRosterLabelParams.length = 0;
       const pressures = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
@@ -1889,26 +1922,41 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(seenRosterLabelParams.length).toBeGreaterThan(0);
       expect(new Set(seenRosterLabelParams)).toEqual(new Set(["PE_Equipment_Mark"]));
       const held = JSON.parse(pressures.text) as { seq: number; deps: string[] };
-      const firm = feedDep.settings("firm", "ducts");
+      const expectStaleAfterSettingChange = async (
+        answer: typeof held,
+        tier: "firm" | "project" | "user",
+      ) => {
+        const dep = feedDep.settings(tier, "ducts");
+        const fact = await readFeedUntil(
+          `${host.baseUrl}/feed?after=${answer.seq}`,
+          apiHeaders,
+          (raw) => feedFactSchema.safeParse(raw).data?.event.dep === dep,
+        );
+        expect(staleUnder(answer, feedFactSchema.parse(fact))).toBe(true);
+      };
       expect(held.deps).toEqual(
         expect.arrayContaining([
-          firm,
+          feedDep.settings("firm", "ducts"),
           feedDep.settings("user", "ducts"),
           feedDep.settings("project", "ducts"),
         ]),
       );
-      // Edit only the bytes of an existing file after the HTTP read has returned.
-      writeFileSync(firmSettings, JSON.stringify({ designFriction: 0.11 }));
-      const fact = await readFeedUntil(
-        `${host.baseUrl}/feed?after=${held.seq}`,
-        apiHeaders,
-        (raw) => feedFactSchema.safeParse(raw).data?.event.dep === firm,
+      await writeFirmSetting(0.11);
+      await expectStaleAfterSettingChange(held, "firm");
+
+      // Edit existing files on disk to exercise the project and user directory watchers.
+      writeFileSync(
+        join(host.projectHome, "Settings", "ducts.json"),
+        JSON.stringify({ designFriction: 0.21 }),
       );
-      expect(staleUnder(held, feedFactSchema.parse(fact))).toBe(true);
+      await expectStaleAfterSettingChange(held, "project");
+      if (!denyUserTier) {
+        writeFileSync(userSettings, JSON.stringify({ designFriction: 0.24 }));
+        await expectStaleAfterSettingChange(held, "user");
+      }
+
       if (denyUserTier) {
-        const tiers = await settle(
-          host.homeRead.tiers("ducts", DOC_KEY).pipe(Effect.provide(FeedDepsNoopLayer)),
-        );
+        const tiers = await readTiers();
         const user = tiers.find((tier) => tier.home.tier === "user")!;
         expect(user).toMatchObject({
           value: null,
@@ -1953,13 +2001,8 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             expect.objectContaining({ tier: "firm", json: { designFriction: 0.11 } }),
           ]),
         );
-        writeFileSync(firmSettings, JSON.stringify({ designFriction: 0.12 }));
-        const nextFact = await readFeedUntil(
-          `${host.baseUrl}/feed?after=${screen.seq}`,
-          apiHeaders,
-          (raw) => feedFactSchema.safeParse(raw).data?.event.dep === firm,
-        );
-        expect(staleUnder(screen, feedFactSchema.parse(nextFact))).toBe(true);
+        await writeFirmSetting(0.12);
+        await expectStaleAfterSettingChange(screen, "firm");
       }
       seenRosterLabelParams.length = 0;
       // 3. Call real `POST /pe/reads/value` `fans.roster` (invokes `ductsCoreReads.designLayers` -> `WorkRead` -> `ductsDocumentSchema.parse`).
