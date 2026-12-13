@@ -207,7 +207,11 @@ export class ActionJournal extends Context.Service<
     readonly admit: (
       admission: ActionAdmission,
       by: Writer,
-      options?: { readonly resent?: boolean; readonly sentAt?: string },
+      options?: {
+        readonly resent?: boolean;
+        readonly sentAt?: string;
+        readonly requestedTarget?: ExecutionTarget;
+      },
     ) => Effect.Effect<ActionReceipt, Refused>;
     /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
     readonly execute: <I, P>(
@@ -217,12 +221,27 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly id?: string;
         readonly target?: ExecutionTarget;
+        readonly requestedTarget?: ExecutionTarget;
         readonly intentSha?: Sha256;
         readonly wait?: boolean;
         readonly resent?: boolean;
         readonly sentAt?: string;
       },
     ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
+    /** Authoritative pre-target recovery by original action ID (regardless of visibility). */
+    readonly recover: (request: {
+      readonly id: string;
+      readonly key: string;
+      readonly input: Record<string, unknown>;
+      readonly target?: ExecutionTarget;
+      readonly resent?: boolean;
+      readonly sentAt?: string;
+      readonly resolveScript?: (
+        k: string,
+        i: Record<string, unknown>,
+        s: Record<string, unknown>,
+      ) => { readonly key: string; readonly input: Record<string, unknown> } | undefined;
+    }) => Effect.Effect<ActionReceipt | undefined, Refused, RequestIdentity>;
     /** Resolves at the terminal row. Survives the caller's interruption: the journal owns the work. */
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;
     /** Only rows the caller may see. */

@@ -32,6 +32,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "effect": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

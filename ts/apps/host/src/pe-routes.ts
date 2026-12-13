@@ -506,6 +506,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "capabilities.act": async ({ body, request, invocation }) => {
       const { capabilityAct } = options;
+      const findTool = (route: string) => {
+        const builtin = appRouteByKey(route);
+        return {
+          builtin,
+          path: builtin?.path ?? work.admittedRoutes().find((e) => e.key === route)?.address,
+        };
+      };
       let resolvedTarget: ExecutionTarget | undefined;
       const outcome = await actCapability(
         body,
@@ -513,17 +520,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
         {
           ...capabilityAct,
           tool: (route) => {
-            const builtin = appRouteByKey(route);
-            return builtin
-              ? builtin.key === route && isDoToolRoute(builtin)
-                ? { address: builtin.path }
-                : undefined
-              : work.admittedRoutes().find((entry) => entry.key === route);
+            const { builtin, path } = findTool(route);
+            return path && (!builtin || (builtin.key === route && isDoToolRoute(builtin)))
+              ? { address: path }
+              : undefined;
           },
           open: async ({ route, document, fields, identity }, sent, principal) => {
-            const builtin = appRouteByKey(route);
-            const path =
-              builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
+            const { builtin, path } = findTool(route);
             if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
             if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
               return actRefusal(
@@ -539,14 +542,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
               principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
               principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
             );
-            if (!result.ok)
-              return actRefusal(result.reason ?? "capability.open-failed", result.error);
-            return {
-              kind: "opened",
-              place: result.place,
-              revision: result.revision,
-              href: `${path}?place=${result.place.id}`,
-            };
+            return result.ok
+              ? {
+                  kind: "opened",
+                  place: result.place,
+                  revision: result.revision,
+                  href: `${path}?place=${result.place.id}`,
+                }
+              : actRefusal(result.reason ?? "capability.open-failed", result.error);
           },
         },
         {

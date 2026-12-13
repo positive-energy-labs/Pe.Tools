@@ -1,8 +1,7 @@
+import { createHash } from "node:crypto";
 import { timelineReads } from "@pe/product-catalog/contracts";
-import { callCatalogRoute } from "@pe/host-contracts/agent/pe-api";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { createPeClient } from "@pe/host-contracts/agent/pe-api";
-import { peRoutes } from "@pe/product-catalog/catalog";
+import { callCatalogRoute, createPeClient } from "@pe/host-contracts/agent/pe-api";
+import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
 import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { contextFetch as fetch } from "@pe/runtime/context";
@@ -29,17 +28,10 @@ import {
   workTimelineSchema,
   WORK_TIMELINE_READ,
   type ActionReceipt,
+  type CapabilityActOutcome,
   type FamilyReadKey,
   type ScheduleReadKey,
-} from "@pe/host-contracts/agent";
-import { controlAction, receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
-import { readFamilyCapture } from "@pe/product-catalog/client/family-reads";
-import { readScheduleCapture } from "@pe/product-catalog/client/schedule-reads";
-import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
-import z from "zod";
-import {
   capabilityCatalogSchema,
-  capabilityActRequestSchema,
   capabilityOpensPlace,
   doCapabilityKindOf,
   capabilityKindSchema,
@@ -61,18 +53,23 @@ import {
   fileAddressSchema,
   workQuery,
 } from "@pe/host-contracts/agent";
+import { controlAction, receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
+import { readFamilyCapture } from "@pe/product-catalog/client/family-reads";
+import { readScheduleCapture } from "@pe/product-catalog/client/schedule-reads";
+import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
+import { callHostDoRaw, readPlaceOpening } from "../shared/scripting.ts";
+import z from "zod";
 import { HostRpcCaller, type ResolvedTarget } from "@pe/product-catalog/node/host-rpc-caller";
 import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
 import { coerceJsonObject } from "../shared/coerce.ts";
 import { peSourceTree } from "./source-tree.ts";
 
-/** A request carries no evidence of which session answered. */
 const unresolvedTarget = (): ResolvedTarget => ({ session: null });
+const requireDocumentKey = (needs: string, key: string | undefined) => {
+  if (needs !== "nothing" && needs !== "session" && !documentKeySchema.safeParse(key).success)
+    throw Error("Target choose: missing. Pass documentKey from pe_find.");
+};
 
-/**
- * Open a tool's Place for this conversation: the host runs `open-place` and answers with the
- * Place (PlaceStore.tla). No window is needed; one showing this conversation draws it.
- */
 async function openToolPlace(
   client: ReturnType<typeof createPeClient>,
   thread: string,
@@ -84,19 +81,16 @@ async function openToolPlace(
   { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
 > {
   const { hostStart, ticket } = await client.call("places.get", {});
-  const opened = await client.response("view.open", {
-    params: { route },
-    body: {
-      requestId: crypto.randomUUID(),
-      hostStart,
-      ticket,
-      thread,
-      ...(target ? { target: target.key } : {}),
-      ...(subject ? { subject } : {}),
-      ...(facing ? { facing } : {}),
-    },
-  });
-  return (await opened.json()) as Awaited<ReturnType<typeof openToolPlace>>;
+  const body = {
+    requestId: crypto.randomUUID(),
+    hostStart,
+    ticket,
+    thread,
+    ...(target && { target: target.key }),
+    ...(subject && { subject }),
+    ...(facing && { facing }),
+  };
+  return (await (await client.response("view.open", { params: { route }, body })).json()) as never;
 }
 
 /** `<home>/<path>` as the file Work of `route`; a file whose home holds another route refuses. */
@@ -112,11 +106,6 @@ function fileWorkKey(address: string, route: string) {
   if (key.route !== route)
     throw new Error(`${address} holds route:${key.route} Work, not route:${route}.`);
   return key;
-}
-
-function requireDocumentKey(needs: string, key: string | undefined): void {
-  if (needs !== "nothing" && needs !== "session" && !documentKeySchema.safeParse(key).success)
-    throw Error("Target choose: missing. Pass documentKey from pe_find.");
 }
 
 function routeWorkScope(
@@ -179,25 +168,23 @@ export const peFind = createTool({
         hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
       };
     const rows = findCapabilities(offered, input);
-    // An open document is only as current as the census that listed it: its own observation time,
-    // never this response's, and "unknown" when the census has none. A stale row may be closed now.
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
     return {
       at: catalog.at,
       sources: catalog.sources,
       diagnostics: catalog.diagnostics,
-      matches: rows.map((row) => ({
-        key: row.key,
-        kind: row.kind,
-        title: row.title,
-        description: row.description,
-        needs: row.needs,
-        mutates: row.mutates,
-        principal: row.principal,
-        input: row.input,
-        package: row.package,
-        projection: row.projection,
-        ...(row.kind === "document" ? { observedAt: documentsObservedAt } : {}),
+      matches: rows.map((r) => ({
+        key: r.key,
+        kind: r.kind,
+        title: r.title,
+        description: r.description,
+        needs: r.needs,
+        mutates: r.mutates,
+        principal: r.principal,
+        input: r.input,
+        package: r.package,
+        projection: r.projection,
+        ...(r.kind === "document" && { observedAt: documentsObservedAt }),
       })),
     };
   },
@@ -321,53 +308,29 @@ export const peDo = createTool({
     try {
       const seed = parsed.actionId ?? requestIdentity(context);
       const principal = context.host.caller;
-      const namespace = principal?.kind === "pea" ? principal.thread : (principal?.kind ?? "cli");
-      const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(JSON.stringify([namespace, seed])),
-      );
-      const hex = [...new Uint8Array(digest)]
-        .map((value) => value.toString(16).padStart(2, "0"))
-        .join("");
+      const ns = principal?.kind === "pea" ? principal.thread : (principal?.kind ?? "cli");
+      const hex = createHash("sha256")
+        .update(JSON.stringify([ns, seed]))
+        .digest("hex");
       const id =
         z.uuid().safeParse(seed).data ??
         `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-      const client = createPeClient(context.host.baseUrl, fetch);
-      const body = capabilityActRequestSchema.parse({
+      const opening = capabilityOpensPlace(key)
+        ? await readPlaceOpening(context.host.baseUrl, id)
+        : undefined;
+      const outcome = await callHostDoRaw(context.host.baseUrl, {
         key,
-        input: coerceJsonObject(parsed.input),
+        input: coerceJsonObject(parsed.input) as Record<string, unknown> | undefined,
         mode: parsed.mode,
         id,
-        ...(capabilityOpensPlace(key) && {
-          opening: {
-            requestId: id,
-            ...(await client
-              .call("places.get", {})
-              .then(({ hostStart, ticket }) => ({ hostStart, ticket }))),
-          },
-        }),
+        opening,
         target: documentKey
           ? { kind: "document", key: documentKey, session }
           : target && "kind" in target
             ? target
             : target && { kind: "sdk-session", selection: target },
       });
-      const outcome = await client.call("capabilities.act", { body });
-      if (outcome.kind === "refused")
-        return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
-      if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
-      const { result } = outcome;
-      if (result.kind === "immediate") return { ok: true, key, result: result.data };
-      const receipt = result.receipt;
-      return {
-        ok: receipt.state === "succeeded" || Object.hasOwn(actionControls, key.slice(3)),
-        key,
-        target: receiptTarget(receipt),
-        result:
-          receipt.key === "scripting.execute" && receipt.state === "succeeded"
-            ? scriptResultForModel(receipt)
-            : receiptForModel(receipt),
-      };
+      return formatDoOutcome(key, outcome);
     } catch (error) {
       return refuse(key, message(error));
     }
@@ -435,72 +398,74 @@ async function executeTool(
       }
       const readScope = readOperationScope(row.needs, input.target);
       const docKey = documentKeySchema.safeParse(readScope.documentKey).data;
-      const defaultTarget: ResolvedTarget = {
+      const target: ResolvedTarget = {
         session: readScope.bridgeSessionId ?? null,
-        ...(docKey ? { documentKey: docKey } : {}),
+        ...(docKey && { documentKey: docKey }),
       };
-      let result: unknown;
-      let target: ResolvedTarget = defaultTarget;
-      let elapsedMs: number | undefined;
-      let ok = true;
       if (Object.hasOwn(familyReads, key)) {
         const { scope: rawScope, ...value } = payload;
-        result = await readFamilyCapture(
-          key as FamilyReadKey,
-          value,
-          workKeySchema.parse(rawScope),
-          docKey,
-          host.baseUrl,
-          readScope.bridgeSessionId,
-        );
-      } else if (Object.hasOwn(scheduleReads, key)) {
-        result = await readScheduleCapture(
-          key as ScheduleReadKey,
-          payload,
-          docKey,
-          host.baseUrl,
-          readScope.bridgeSessionId,
-        );
-      } else if (key === "instances.read") {
-        const query = new URLSearchParams(
-          Object.entries(instancesReading.input.parse(payload))
-            .filter(([, value]) => value !== undefined)
-            .map(([k, value]) => [
-              k,
-              typeof value === "object" ? JSON.stringify(value) : String(value),
-            ]),
-        );
-        const response = await fetch(`${host.baseUrl}/instances/readings?${query}`, {
-          signal: AbortSignal.timeout(input.timeoutSeconds * 1000),
-        });
-        if (!response.ok) throw Error(await response.text());
-        target = unresolvedTarget();
-        result = await response.json();
-      } else {
-        const call = await new HostRpcCaller({
-          hostBaseUrl: host.baseUrl,
-          ...readScope,
-          timeoutMs: input.timeoutSeconds * 1000,
-        }).callOperation(key, Object.keys(payload).length ? payload : undefined);
-        ok = call.ok;
-        target = call.resolvedTarget ?? defaultTarget;
-        result = call.ok ? call.response : call;
-        elapsedMs = call.elapsedMs;
+        return {
+          ok: true,
+          key: input.key,
+          kind: "op",
+          target,
+          result: await readFamilyCapture(
+            key as FamilyReadKey,
+            value,
+            workKeySchema.parse(rawScope),
+            docKey,
+            host.baseUrl,
+            readScope.bridgeSessionId,
+          ),
+        };
       }
+      if (Object.hasOwn(scheduleReads, key))
+        return {
+          ok: true,
+          key: input.key,
+          kind: "op",
+          target,
+          result: await readScheduleCapture(
+            key as ScheduleReadKey,
+            payload,
+            docKey,
+            host.baseUrl,
+            readScope.bridgeSessionId,
+          ),
+        };
+      if (key === "instances.read") {
+        const entries = Object.entries(instancesReading.input.parse(payload)).flatMap(([k, v]) =>
+          v === undefined ? [] : [[k, typeof v === "object" ? JSON.stringify(v) : String(v)]],
+        );
+        const r = await fetch(
+          `${host.baseUrl}/instances/readings?${new URLSearchParams(entries)}`,
+          {
+            signal: AbortSignal.timeout(input.timeoutSeconds * 1000),
+          },
+        );
+        if (!r.ok) throw Error(await r.text());
+        return {
+          ok: true,
+          key: input.key,
+          kind: "op",
+          target: unresolvedTarget(),
+          result: await r.json(),
+        };
+      }
+      const call = await new HostRpcCaller({
+        hostBaseUrl: host.baseUrl,
+        ...readScope,
+        timeoutMs: input.timeoutSeconds * 1000,
+      }).callOperation(key, Object.keys(payload).length ? payload : undefined);
       return {
-        ok,
+        ok: call.ok,
         key: input.key,
         kind: "op",
         target,
-        result,
-        ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+        result: call.ok ? call.response : call,
       };
     } catch (error) {
-      const refusal = refusalSchema.safeParse((error as { refusal?: unknown })?.refusal).data;
-      return {
-        ...refuse(input.key, refusal ? JSON.stringify({ refusal }) : message(error)),
-        ...(refusal ? { refusal } : {}),
-      };
+      return refuseError(input.key, error);
     }
   }
   if (/^(pod|script|page|skill|member):/.test(input.key) && !contribution)
@@ -579,10 +544,25 @@ async function executeTool(
       ...outcome,
     };
   } catch (error) {
-    const refusal = refusalSchema.safeParse((error as { refusal?: unknown } | null)?.refusal).data;
-    if (refusal) return { ...refuse(row.key, JSON.stringify({ refusal })), refusal };
-    return refuse(row.key, message(error));
+    return refuseError(row.key, error);
   }
+}
+
+function formatDoOutcome(key: string, outcome: CapabilityActOutcome, rawScript = false) {
+  if (outcome.kind === "refused")
+    return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
+  if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
+  if (outcome.result.kind === "immediate") return { ok: true, key, result: outcome.result.data };
+  const receipt = outcome.result.receipt;
+  return {
+    ok: receipt.state === "succeeded" || Object.hasOwn(actionControls, key.slice(3)),
+    key,
+    target: receiptTarget(receipt),
+    result:
+      !rawScript && receipt.key === "scripting.execute" && receipt.state === "succeeded"
+        ? scriptResultForModel(receipt)
+        : receiptForModel(receipt),
+  };
 }
 
 /** A receipt names its document by the key it was admitted on; only a session act names a session. */
@@ -644,17 +624,14 @@ async function dispatch(
       if (input.target) throw Error("A Page shelf takes no Revit target override.");
       const slug = pageSlugOf(row.key);
       if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
-      const client = createPeClient(host.baseUrl, fetch);
-      const params = { slug };
-      const read = async (response: Response) => ({
-        ok: response.ok,
-        result: await response.json(),
-      });
-      const cursor = z
+      const query = z
         .strictObject({ after: z.number().int().nonnegative().optional() })
         .parse(payload);
-      const state = await read(await client.response("page.state", { params, query: cursor }));
-      return { ...state, target: scopeTarget };
+      const res = await createPeClient(host.baseUrl, fetch).response("page.state", {
+        params: { slug },
+        query,
+      });
+      return { ok: res.ok, result: await res.json(), target: scopeTarget };
     }
     case "skill":
     case "member": {
@@ -668,26 +645,15 @@ async function dispatch(
       };
     }
     case "script": {
-      const document = documentTarget(input.target);
-      const outcome = await createPeClient(host.baseUrl, fetch).call("capabilities.act", {
-        body: capabilityActRequestSchema.parse({
-          key: row.key,
-          input: payload,
-          target: document,
-          mode: "safe",
-        }),
+      const outcome = await callHostDoRaw(host.baseUrl, {
+        key: row.key,
+        input: payload,
+        target: documentTarget(input.target),
+        mode: "safe",
       });
-      if (outcome.kind === "executed") {
-        const { result } = outcome;
-        return result.kind === "immediate"
-          ? { ok: true, target: scopeTarget, result: result.data }
-          : {
-              ok: result.receipt.state === "succeeded",
-              target: receiptTarget(result.receipt),
-              result: receiptForModel(result.receipt),
-            };
-      }
-      return { ok: false, target: scopeTarget, result: outcome };
+      if (outcome.kind !== "executed") return { ok: false, target: scopeTarget, result: outcome };
+      const { ok, target = scopeTarget, result } = formatDoOutcome(row.key, outcome, true);
+      return { ok, target, result };
     }
     case "route-doc":
     case "route-command": {
@@ -772,7 +738,10 @@ async function dispatch(
           );
           if (reference.ok) {
             const reading = (await reference.json()) as Record<string, unknown>;
-            const absolute = (entry: unknown) => {
+            for (const entry of [
+              reading.artifact,
+              (reading.apsParametersCache as { artifact?: unknown } | undefined)?.artifact,
+            ])
               if (
                 entry &&
                 typeof entry === "object" &&
@@ -782,9 +751,6 @@ async function dispatch(
                   (entry as { url: string }).url,
                   host.publicBaseUrl,
                 ).toString();
-            };
-            absolute(reading.artifact);
-            absolute((reading.apsParametersCache as { artifact?: unknown } | undefined)?.artifact);
             result.reading = reading;
           } else
             result.readingError = `Retained reading reference unavailable (${reference.status})`;
@@ -829,8 +795,7 @@ async function dispatch(
         // ponytail: families is the only route keyed by loaded Revit types; generalize when a second route needs it
         if (parsed.route !== familiesRouteState.route || "isError" in result)
           return { ok: !("isError" in result), target: scope.target, result };
-        const document = familiesRouteState.schema.safeParse(result.doc).data;
-        const familyScope = document?.scope.edit?.value;
+        const familyScope = familiesRouteState.schema.safeParse(result.doc).data?.scope.edit?.value;
         if (!familyScope)
           return {
             ok: true,
@@ -839,28 +804,22 @@ async function dispatch(
           };
         try {
           const catalogRow = catalog?.capabilities.find(
-            (candidate) => candidate.key === "op:revit.catalog.loaded-families",
+            (c) => c.key === "op:revit.catalog.loaded-families",
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
-          const target = readOperationScope(catalogRow.needs, input.target);
-          const catalogResult = await new HostRpcCaller({
+          const res = (await new HostRpcCaller({
             hostBaseUrl: host.baseUrl,
-            ...target,
+            ...readOperationScope(catalogRow.needs, input.target),
             timeoutMs: input.timeoutSeconds * 1000,
-          }).callOperation("revit.catalog.loaded-families", familyCatalogRequest(familyScope));
-          if (!catalogResult.ok) throw Error(catalogResult.message);
-          const response = catalogResult.response as RevitCatalogLoadedFamilies.Res.Response;
-          return {
-            ok: true,
-            target: scope.target,
-            result: {
-              ...result,
-              scopeTypes: response.families.map((family) => ({
-                familyName: family.familyName,
-                typeNames: family.types.map((type) => type.typeName),
-              })),
-            },
-          };
+          }).call(
+            "revit.catalog.loaded-families",
+            familyCatalogRequest(familyScope),
+          )) as RevitCatalogLoadedFamilies.Res.Response;
+          const scopeTypes = res.families.map((f) => ({
+            familyName: f.familyName,
+            typeNames: f.types.map((t) => t.typeName),
+          }));
+          return { ok: true, target: scope.target, result: { ...result, scopeTypes } };
         } catch (error) {
           return {
             ok: true,
@@ -878,7 +837,7 @@ async function dispatch(
             throw new Error(
               `route:${parsed.route}.history needs payload {direction: undo | redo}.`,
             );
-          const result = await timelineStep(
+          const res = await timelineStep(
             host,
             parsed.route,
             scope.query,
@@ -886,7 +845,7 @@ async function dispatch(
             input.expectedRevision,
             scope.target,
           );
-          return { ok: !("isError" in result), target: scope.target, result };
+          return { ok: !("isError" in res), target: scope.target, result: res };
         }
         return routeWrite(host, parsed.route, scope, input.expectedRevision, {
           patches: Array.isArray(payload.patches) ? payload.patches : [],
@@ -928,43 +887,29 @@ async function contributionRead(host: PeaToolHost, row: Capability) {
   return answer;
 }
 
-function documentTarget(target: RunInput["target"]): DocumentRequest | undefined {
-  return target && "kind" in target ? target : undefined;
-}
+const documentTarget = (t: RunInput["target"]): DocumentRequest | undefined =>
+  t && "kind" in t ? t : undefined;
+const transportScope = (t: RunInput["target"]): HostSessionScope =>
+  !t ? {} : "kind" in t ? { documentKey: t.key, bridgeSessionId: t.session } : { session: t };
 
-function transportScope(target: RunInput["target"]): HostSessionScope {
-  if (!target) return {};
-  return "kind" in target
-    ? { documentKey: target.key, bridgeSessionId: target.session }
-    : { session: target };
-}
-
-/**
- * A succeeded script returns its output once: the durable action repeats it with the captured source
- * bundle, so the model gets a pointer to the complete receipt instead. Failures pass through whole.
- */
 function scriptResultForModel(action: Extract<ActionReceipt, { state: "succeeded" }>): unknown {
-  const response = action.result as
+  const res = action.result as
     | { status?: string; diagnostics?: { stage?: string; severity?: string }[] }
     | undefined;
-  const diagnostics = response?.diagnostics;
+  const diags = res?.diagnostics;
+  const diagnosticCounts: Record<string, number> = {};
+  for (const d of diags ?? [])
+    diagnosticCounts[d.stage ?? "unknown"] = (diagnosticCounts[d.stage ?? "unknown"] ?? 0) + 1;
   return {
     ok: true,
     key: action.key,
     elapsedMs: 0,
     response:
-      response?.status === "Succeeded" && diagnostics
+      res?.status === "Succeeded" && diags
         ? {
-            ...response,
-            // Successful reference resolution is noise; the receipt keeps every diagnostic.
-            diagnostics: diagnostics.filter(
-              (d) => !(d.stage === "resolve" && d.severity === "Info"),
-            ),
-            diagnosticCounts: diagnostics.reduce<Record<string, number>>((counts, d) => {
-              const stage = d.stage ?? "unknown";
-              counts[stage] = (counts[stage] ?? 0) + 1;
-              return counts;
-            }, {}),
+            ...res,
+            diagnostics: diags.filter((d) => !(d.stage === "resolve" && d.severity === "Info")),
+            diagnosticCounts,
           }
         : action.result,
     action: { id: action.id, state: action.state },
@@ -986,7 +931,6 @@ function readOperationScope(needs: string, override: RunInput["target"]): HostSe
   return { documentKey: document.key, bridgeSessionId: document.session };
 }
 
-/** An authored patch uses the revision observed by its caller. */
 async function routeWrite(
   host: PeaToolHost,
   route: string,
@@ -994,32 +938,28 @@ async function routeWrite(
   expectedRevision: number,
   body: Record<string, unknown>,
 ): Promise<Outcome> {
-  const { query } = scope;
-  const result = await routeFetch(host, route, query, {
+  const result = await routeFetch(host, route, scope.query, {
     ...body,
     expectedRevision,
     press: null,
     kind: "apply",
   });
-  // A command whose receipt names the target it resolved to (instances, pods) wins over the Target.
-  const receipt = (result.result ?? result) as { target?: unknown };
-  const target = receipt && typeof receipt === "object" ? parseTarget(receipt.target) : null;
-  return {
-    ok: !("isError" in result),
-    target: target ?? scope.target,
-    result,
-  };
+  const target = parseTarget(((result.result ?? result) as { target?: unknown })?.target);
+  return { ok: !("isError" in result), target: target ?? scope.target, result };
 }
 
 function parseTarget(value: unknown): ResolvedTarget | null {
-  // A read's own `target` is the bare document key it read (ADR 0060).
   if (typeof value === "string") return { session: null, documentKey: value };
   if (!value || typeof value !== "object") return null;
-  const record = value as { session?: unknown; key?: unknown; documentKey?: unknown };
-  const documentKey = record.documentKey ?? record.key;
+  const { session, key, documentKey } = value as {
+    session?: unknown;
+    key?: unknown;
+    documentKey?: unknown;
+  };
+  const doc = documentKey ?? key;
   return {
-    session: typeof record.session === "string" ? record.session : null,
-    ...(typeof documentKey === "string" ? { documentKey } : {}),
+    session: typeof session === "string" ? session : null,
+    ...(typeof doc === "string" && { documentKey: doc }),
   };
 }
 
@@ -1094,19 +1034,13 @@ async function routeFetch(
   const params = { route };
   const query = Object.fromEntries(new URLSearchParams(queryString));
   const response =
-    body !== undefined
-      ? write === "work.history"
-        ? await client.response("work.history", {
-            params,
-            query,
-            body: peRoutes["work.history"].body.parse(body),
-          })
-        : await client.response("work.apply", {
-            params,
-            query,
-            body: peRoutes["work.apply"].body.parse(body),
-          })
-      : await client.response("work.get", { params, query });
+    body === undefined
+      ? await client.response("work.get", { params, query })
+      : await client.response(write, {
+          params,
+          query,
+          body: peRoutes[write].body.parse(body) as never,
+        });
   const wire = (await response.json()) as Record<string, unknown>;
   if (body === undefined && response.ok) wire.graph = await routeGraph(host, route);
   const payload = response.ok
@@ -1129,18 +1063,16 @@ export async function readCatalog(
   scope: HostSessionScope = {},
 ): Promise<CapabilityCatalog | { isError: true; content: string }> {
   try {
-    const query = new URLSearchParams();
-    const { documentKey } = scope;
-    if (documentKey) query.set("target", documentKey);
-    if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-    if (scope.session) query.set("sdk", JSON.stringify(scope.session));
-    const response = await createPeClient(url, fetch).response("capabilities.find", {
-      query: Object.fromEntries(query),
-    });
+    const query: Record<string, string> = {
+      ...(scope.documentKey && { target: scope.documentKey }),
+      ...(scope.bridgeSessionId && { session: scope.bridgeSessionId }),
+      ...(scope.session && { sdk: JSON.stringify(scope.session) }),
+    };
+    const response = await createPeClient(url, fetch).response("capabilities.find", { query });
     const parsed = capabilityCatalogSchema.safeParse(await response.json());
-    if (!response.ok || !parsed.success)
-      return { isError: true, content: `GET ${url}/pe/capabilities failed (${response.status}).` };
-    return parsed.data;
+    return response.ok && parsed.success
+      ? parsed.data
+      : { isError: true, content: `GET ${url}/pe/capabilities failed (${response.status}).` };
   } catch (error) {
     return {
       isError: true,
@@ -1149,23 +1081,25 @@ export async function readCatalog(
   }
 }
 
-/** A refusal carries no resolved session. */
-function refuse(key: string, content: string) {
-  return { isError: true, ok: false, key, content, target: unresolvedTarget() };
-}
+const refuse = (key: string, content: string) => ({
+  isError: true,
+  ok: false,
+  key,
+  content,
+  target: unresolvedTarget(),
+});
+const refuseError = (key: string, error: unknown) => {
+  const refusal = refusalSchema.safeParse((error as { refusal?: unknown } | null)?.refusal).data;
+  return refusal
+    ? { ...refuse(key, JSON.stringify({ refusal })), refusal }
+    : refuse(key, message(error));
+};
 
-function requestIdentity(context: McpToolContext): string {
-  const agentId = context.agent.toolCallId.trim();
-  if (agentId) return agentId;
-  const mcpId = context.mcp.extra.requestId;
-  if (mcpId !== undefined && String(mcpId).trim()) return String(mcpId);
-  return crypto.randomUUID();
-}
-/**
- * A direct tool, not a catalog row: it mutates nothing in Revit, so it crosses no document grant
- * and no principal filter. The host stamps commit, install, thread and turn (owner ruling
- * 2026-10-14: agent feedback leaves the machine automatically while users are coworkers).
- */
+const requestIdentity = (context: McpToolContext): string =>
+  context.agent.toolCallId.trim() ||
+  String(context.mcp.extra.requestId ?? "").trim() ||
+  crypto.randomUUID();
+
 export const peFeedback = createTool({
   id: "pe_feedback",
   description:
@@ -1177,12 +1111,9 @@ export const peFeedback = createTool({
         body: input,
       });
       const answer = (await response.json()) as { feedbackId?: unknown };
-      if (response.ok && typeof answer.feedbackId === "string")
-        return { feedbackId: answer.feedbackId };
-      return {
-        isError: true,
-        content: `Feedback was not kept (${response.status}); keep working.`,
-      };
+      return response.ok && typeof answer.feedbackId === "string"
+        ? { feedbackId: answer.feedbackId }
+        : { isError: true, content: `Feedback was not kept (${response.status}); keep working.` };
     } catch (error) {
       return { isError: true, content: `Feedback was not kept (${message(error)}); keep working.` };
     }

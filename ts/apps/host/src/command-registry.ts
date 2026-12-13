@@ -9,6 +9,7 @@ import {
   type ActionReceipt,
   type ActionStep,
   type DocumentActTarget,
+  type ExecutionTarget,
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
@@ -729,7 +730,12 @@ export interface CommandRuntime {
   readonly execute: (
     admission: ActionAdmission,
     by: Writer,
-    options?: { readonly wait?: boolean; readonly resent?: boolean; readonly sentAt?: string },
+    options?: {
+      readonly wait?: boolean;
+      readonly resent?: boolean;
+      readonly sentAt?: string;
+      readonly requestedTarget?: ExecutionTarget;
+    },
   ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
   readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
   readonly subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope>;

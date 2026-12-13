@@ -160,6 +160,8 @@ interface Draft {
   readonly key: string;
   readonly caller: Caller;
   readonly target: ExecutionTarget;
+  /** Original caller-supplied target selector (e.g. SDK session selector) preserved for replay. */
+  readonly requestedTarget?: ExecutionTarget;
   readonly input: Record<string, unknown>;
   readonly startedAt: string;
   readonly basis: null;
@@ -177,12 +179,10 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (draft: Draft): ActionReceipt => draft as unknown as ActionReceipt;
-/** Strip internal `claims` when projecting a receipt onto `host_fact` for `/feed` (`persistedReceiptSchema`). */
-const asFactReceipt = (draft: Draft): ActionReceipt => {
-  const { claims: _claims, ...receipt } = draft;
-  return receipt as unknown as ActionReceipt;
-};
+const asReceipt = ({ requestedTarget: _, ...r }: Draft): ActionReceipt =>
+  r as unknown as ActionReceipt;
+const asFactReceipt = ({ claims: _, requestedTarget: __, ...r }: Draft): ActionReceipt =>
+  r as unknown as ActionReceipt;
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
@@ -1524,6 +1524,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           key: cmd.key,
           caller,
           target: bound.target ?? options?.target ?? { kind: "host" },
+          ...(options?.requestedTarget && { requestedTarget: options.requestedTarget }),
           input:
             input !== null && typeof input === "object" && !Array.isArray(input)
               ? (input as Record<string, unknown>)
@@ -1753,7 +1754,11 @@ export const makeJournal = (options: JournalOptions = {}) =>
       admit: (
         admission: ActionAdmission,
         by: Writer,
-        options?: { readonly resent?: boolean; readonly sentAt?: string },
+        options?: {
+          readonly resent?: boolean;
+          readonly sentAt?: string;
+          readonly requestedTarget?: ExecutionTarget;
+        },
       ) =>
         Effect.gen(function* () {
           const { caller } = by;
@@ -1815,6 +1820,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             key: admission.key,
             caller,
             target,
+            ...(options?.requestedTarget && { requestedTarget: options.requestedTarget }),
             input: admission.input,
             startedAt: iso(at),
             basis: null,
@@ -1875,6 +1881,64 @@ export const makeJournal = (options: JournalOptions = {}) =>
         }),
 
       execute,
+      recover: (req) =>
+        Effect.gen(function* () {
+          const { caller } = yield* RequestIdentity;
+          const fail = (problem: string, status: number, message: string) =>
+            new Refused({ problem, status, message });
+          const stored = yield* db
+            .read((tx) =>
+              tx
+                .select({ json: command.receiptJson })
+                .from(command)
+                .where(eq(command.id, req.id))
+                .get(),
+            )
+            .pipe(Effect.mapError(storage));
+          if (!stored) {
+            if (!req.resent) return undefined;
+            const fence = yield* db.fence.pipe(Effect.mapError(storage));
+            if (!fence.open) return yield* fail("journal.discarded", 409, fence.reason);
+            const bad = checkResendTimestamp(
+              req.id,
+              req,
+              yield* Clock.currentTimeMillis,
+              fence.discardedAt,
+            );
+            return bad ? yield* bad : undefined;
+          }
+          const draft = parseDraft(stored.json);
+          if (authorOf(draft.caller) !== authorOf(caller))
+            return yield* fail(
+              "context.foreign-caller",
+              403,
+              "Original command belongs to another caller",
+            );
+          const t = req.target;
+          if (!t && draft.target.kind === "document")
+            return yield* fail("target.missing", 409, "Target choose: missing. Pass documentKey.");
+          const s = req.resolveScript?.(req.key, req.input, draft.input);
+          const sameTarget =
+            !t ||
+            (t.kind === "document"
+              ? draft.target.kind === "document" &&
+                draft.target.key === t.key &&
+                (!t.session || draft.target.session === t.session)
+              : canonicalJson(t) === canonicalJson(draft.target) ||
+                (draft.requestedTarget !== undefined &&
+                  canonicalJson(t) === canonicalJson(draft.requestedTarget)));
+          if (
+            !sameTarget ||
+            draft.key !== (s?.key ?? req.key) ||
+            canonicalJson(draft.input) !== canonicalJson(s?.input ?? req.input)
+          )
+            return yield* fail(
+              "action.id-reused",
+              409,
+              `Action '${req.id}' already holds a different intent`,
+            );
+          return asReceipt(draft);
+        }),
       wait,
 
       read: (query) =>

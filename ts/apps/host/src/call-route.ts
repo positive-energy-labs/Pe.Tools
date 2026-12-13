@@ -59,14 +59,9 @@ import {
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
-import { NodeFileSystem, NodeServices } from "@effect/platform-node";
+import { NodeFileSystem } from "@effect/platform-node";
 import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
-import {
-  HttpClient,
-  HttpRouter,
-  type HttpServerRequest,
-  HttpServerResponse as Response,
-} from "effect/http";
+import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
@@ -887,6 +882,12 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     ),
   );
 
+  const familyReader: Parameters<typeof readFamily>[1] = {
+    workspace: composition.workspace,
+    captures: familiesStore,
+    run: (effect, options) => runPods({}, effect, options),
+    projectReader: (t) => projectReader(fleet, t, marks),
+  };
   const readFamilyDirect = (
     key: string,
     input: unknown,
@@ -894,19 +895,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     target?: DocumentActTarget & { readonly session?: string },
   ) =>
     Effect.tryPromise({
-      try: () =>
-        readFamily(
-          { key, input, scope, target },
-          {
-            workspace: composition.workspace,
-            captures: familiesStore,
-            run: (effect, options) => runPods({}, effect, options),
-            projectReader: (t) => projectReader(fleet, t, marks),
-          },
-        ),
-      catch: (error) => refuse("family.read", 409, said(error)),
+      try: () => readFamily({ key, input, scope, target }, familyReader),
+      catch: (e) => refuse("family.read", 409, said(e)),
     });
-
   const readScheduleDirect = (
     key: string,
     input: unknown,
@@ -914,15 +905,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   ) =>
     Effect.tryPromise({
       try: () => readSchedule({ key, input, target }, cache, fleet),
-      catch: (error) => refuse("schedule.read", 409, said(error)),
+      catch: (e) => refuse("schedule.read", 409, said(e)),
     });
-
   const docTargetFromHeaders = (headers: HttpServerRequest.HttpServerRequest["headers"]) =>
-    Effect.gen(function* () {
+    Effect.map(fleet.roster, (roster) => {
       const named = readExecutionTarget(headers, "native-key");
       const doc =
         named?.kind === "document"
-          ? (yield* fleet.roster).documents.find((d) => d.act.key === named.key)
+          ? roster.documents.find((d) => d.act.key === named.key)
           : undefined;
       return doc ? { ...doc.act, session: doc.sessionId } : undefined;
     });
@@ -1014,24 +1004,19 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
 
   const executeRead = runReadOperation(aps, composition.pointers, offer);
   const serviceContext = yield* Effect.context<
-    | DesktopHostConfig
-    | RevitFleet
-    | RevitRead
+    | Effect.Services<ReturnType<typeof executeRead>>
     | ActionJournal
-    | WorkRead
-    | HomeRead
     | RunRegistry
-    | RhvacRunner
-    | HeavyReadCache
-    | HomeFiles
-    | HttpClient.HttpClient
-    | Layer.Success<typeof NodeServices.layer>
+    | HomeRead
+    | WorkRead
   >();
   const callRead = (input: ReadCallInput) =>
     executeRead(input).pipe(
       Effect.provide(FeedDepsNoopLayer),
       Effect.provideContext(serviceContext),
     );
+  const tryHeader = <A>(key: string, f: () => A) =>
+    Effect.try({ try: f, catch: (e) => invalid(key, said(e)) });
   const callDoor = Effect.fn("Call.operation")(function* (
     req: HttpServerRequest.HttpServerRequest,
   ) {
@@ -1042,34 +1027,27 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
-    const scope = isTsOnlyOperationKey(key)
-      ? yield* Effect.try({
-          try: () => readSessionScope(req.headers),
-          catch: (e) => invalid(key, said(e)),
-        })
-      : {};
+    const tsOnly = isTsOnlyOperationKey(key);
+    const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =
-      !isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)
-        ? yield* Effect.try({
-            try: () => readExecutionTarget(req.headers, "native"),
-            catch: (e) => invalid(key, said(e)),
-          })
+      !tsOnly && !Object.hasOwn(productLocal, key)
+        ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
         : undefined;
-    const result = yield* callRead({ key, request, scope, named, identity });
-    return result.target
-      ? Response.jsonUnsafe(result.value, {
+    const { value, target } = yield* callRead({ key, request, scope, named, identity });
+    return target
+      ? Response.jsonUnsafe(value, {
           headers: {
-            ...resolvedTargetHeaders(result.target),
+            ...resolvedTargetHeaders(target),
             "x-pe-native-request-id": identity.requestId,
           },
         })
-      : Response.jsonUnsafe(result.value);
+      : Response.jsonUnsafe(value);
   });
   const owners = {
     executeCommand: (
       admission: ActionAdmission,
       identity: RequestIdentityValue,
-      options?: { readonly wait?: boolean; readonly resent?: boolean; readonly sentAt?: string },
+      options?: Parameters<CommandRuntime["execute"]>[2],
     ): Effect.Effect<ActionReceipt, Refused> =>
       Effect.flatMap(writer(identity), (by) => commandRuntime.execute(admission, by, options)).pipe(
         Effect.provide(FeedDepsNoopLayer),

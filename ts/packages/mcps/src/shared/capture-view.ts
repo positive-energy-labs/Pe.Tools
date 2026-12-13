@@ -126,18 +126,14 @@ export function createCaptureViewTool(
       let data: RevitViewImageData;
       let headerCapture: { id: string; url: string } | undefined;
       if (input.focus) {
-        try {
-          data = (await callHostDo(host.baseUrl, {
-            key: "op:revit.context.view-image.focus",
-            input: viewRequest,
-            target: doTarget({ documentKey: input.documentKey, bridgeSessionId: input.session }),
-          })) as RevitViewImageData;
-        } catch (error) {
-          return {
-            text: `capture_view failed: ${error instanceof Error ? error.message : String(error)}`,
-            isError: true,
-          };
-        }
+        const res = await callHostDo(host.baseUrl, {
+          key: "op:revit.context.view-image.focus",
+          input: viewRequest,
+          target: doTarget({ documentKey: input.documentKey, bridgeSessionId: input.session }),
+        }).catch((e: unknown) => Error(e instanceof Error ? e.message : String(e)));
+        if (res instanceof Error)
+          return { text: `capture_view failed: ${res.message}`, isError: true };
+        data = res as RevitViewImageData;
       } else {
         const result = await caller.callOperation("revit.context.view-image", viewRequest);
         if (!result.ok) return { text: `capture_view failed: ${result.message}`, isError: true };

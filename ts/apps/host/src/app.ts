@@ -89,6 +89,7 @@ import {
   pagePreflight,
 } from "./page-identity.ts";
 import { nativeViews } from "./page-native-view.ts";
+import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
@@ -115,7 +116,13 @@ const rawNodeRequest = (
 };
 
 const STATIC_PUBLIC_PATH =
-  /^\/(?:assets\/|pages\/(?:(?:pe|revit)\.(?:js|css)$|ui\/)|favicon\.ico$|manifest\.(?:json|webmanifest)$|robots\.txt$|[^/]+\.(?:ico|svg|png|webmanifest|txt)$)/i;
+  /^\/(?:assets\/|favicon\.ico$|manifest\.(?:json|webmanifest)$|robots\.txt$|[^/]+\.(?:ico|svg|png|webmanifest|txt)$)/i;
+/** Exact host-served Page libraries (never a prefix wildcard over scratch Pages named `ui`). */
+const PAGE_LIBRARY_PATHS = new Set(
+  Object.keys(PAGE_LIBRARY_SOURCES).map((file) => `/pages/${file}`),
+);
+const isStaticPublicRead = (documentRead: boolean, pathname: string) =>
+  documentRead && (STATIC_PUBLIC_PATH.test(pathname) || PAGE_LIBRARY_PATHS.has(pathname));
 
 const readCookieValue = (cookieHeader: string | undefined, name: string): string | undefined => {
   if (!cookieHeader) return undefined;
@@ -384,7 +391,7 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          const staticResource = documentRead && STATIC_PUBLIC_PATH.test(pathname);
+          const staticResource = isStaticPublicRead(documentRead, pathname);
           if (
             !navigation &&
             !staticResource &&
@@ -434,7 +441,7 @@ export const coreRequestIdentityMiddleware = (
           directLoopback &&
           browser &&
           cookieRequest &&
-          !STATIC_PUBLIC_PATH.test(pathname) &&
+          !isStaticPublicRead(documentRead, pathname) &&
           !isPea &&
           !isClientReadOnly &&
           req.method !== "OPTIONS"
@@ -761,7 +768,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
               new Refused({
                 problem: "revit.unavailable",
                 status: 503,
-                message: "Revit instance readings are unavailable on this host.",
+                message: "Revit unavailable.",
               }),
             );
       const revitRoutes = revit

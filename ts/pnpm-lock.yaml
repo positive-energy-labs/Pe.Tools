@@ -627,6 +627,9 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../runtime
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
       zod:
         specifier: 'catalog:'
         version: 4.3.6

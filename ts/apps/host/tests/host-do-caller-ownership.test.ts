@@ -19,8 +19,13 @@
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { createServer, request as nodeHttpRequest } from "node:http";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createServer,
+  request as nodeHttpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -50,7 +55,6 @@ import {
   RevitFleet,
   RevitTransport,
   RunRegistry,
-  type RequestIdentityValue,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
@@ -67,8 +71,8 @@ import {
   desktopPeDbPath,
   resolveDesktopHostConfig,
   toDesktopCapabilities,
+  type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
-import { guardDiscard, guardSave } from "../src/guards.ts";
 import type { T3McpSession } from "../src/local/plugin-types.ts";
 import {
   mintContext,
@@ -77,7 +81,6 @@ import {
   retireContext,
 } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
-import { CommandRejected } from "@pe/host-internal/product";
 import { settle } from "./effect-test.ts";
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-caller-ownership");
@@ -153,7 +156,17 @@ const makeSessionRef = (): RevitSessionRef => ({
 async function bootHost(options: {
   readonly exchange: ExchangeFn;
   readonly mcpSessions?: ReadonlyMap<string, T3McpSession>;
-  readonly setupHomes?: (homes: { userHome: string; stateDir: string }) => void;
+  readonly setupHomes?: (homes: {
+    userHome: string;
+    stateDir: string;
+    isolatedRoot: string;
+  }) => void;
+  readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  readonly projectHome?: string | null;
+  readonly revitState?: (homes: {
+    isolatedRoot: string;
+    stateDir: string;
+  }) => DesktopHostConfigValue["revitState"];
 }) {
   const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
   const stateDir = join(isolatedRoot, "state");
@@ -162,18 +175,21 @@ async function bootHost(options: {
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(userHome, { recursive: true });
   mkdirSync(firmHome, { recursive: true });
-  options.setupHomes?.({ userHome, stateDir });
+  options.setupHomes?.({ userHome, stateDir, isolatedRoot });
 
   const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
   const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
+  const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
   process.env.PE_TOOLS_PRODUCT_HOME = userHome;
   process.env.PE_TOOLS_SHARED_ROOT = firmHome;
+  process.env.PE_HOST_RUNTIME_ROOT = stateDir;
 
   const baseOwnership = resolveDesktopHostConfig();
-  const hostOwnership = {
+  const hostOwnership: DesktopHostConfigValue = {
     ...baseOwnership,
     rootPath: stateDir,
     stateTree: () => stateTree(stateDir),
+    ...(options.revitState ? { revitState: options.revitState({ isolatedRoot, stateDir }) } : {}),
   };
   const scope = Scope.makeUnsafe();
   const server = createServer();
@@ -185,24 +201,26 @@ async function bootHost(options: {
 
   let sseSeq = 0;
   let currentFence = { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 };
-  const makeDocFrame = (fence = currentFence, changeRevision = 1, event?: string) =>
+  const makeDocFrame = (fence = currentFence, changeRevision = 1, event?: string, empty = false) =>
     JSON.stringify({
       ...(event ? { event } : {}),
       incarnationId: fence.incarnationId,
       seq: sseSeq,
-      documents: [
-        {
-          openId: fence.openId,
-          key: DOC_KEY,
-          fence,
-          title: "Hospital.rvt",
-          path: "/models/Hospital.rvt",
-          isActive: true,
-          isFamilyDocument: false,
-          changeRevision,
-          projectHome: null,
-        },
-      ],
+      documents: empty
+        ? []
+        : [
+            {
+              openId: fence.openId,
+              key: DOC_KEY,
+              fence,
+              title: "Hospital.rvt",
+              path: "/models/Hospital.rvt",
+              isActive: true,
+              isFamilyDocument: false,
+              changeRevision,
+              projectHome: options.projectHome ?? null,
+            },
+          ],
     });
   await settle(Queue.offer(sseQueue, makeDocFrame()));
 
@@ -259,7 +277,10 @@ async function bootHost(options: {
   const handler = await settle(
     NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
   );
-  server.on("request", handler);
+  server.on("request", (req, res) => {
+    if (options.onRequest?.(req, res)) return;
+    handler(req, res);
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const addr = server.address();
@@ -305,8 +326,21 @@ async function bootHost(options: {
     throw new Error(`Timed out waiting for reopened fence ${nextOpenId}`);
   };
 
+  const closeDocuments = async () => {
+    sseSeq += 1;
+    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
+    const waitUntil = Date.now() + 5_000;
+    while (Date.now() < waitUntil) {
+      const roster = await settle(fleet.roster);
+      if (roster.documents.length === 0) return;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    throw new Error("Timed out waiting for documents to close");
+  };
+
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    isolatedRoot,
     stateDir,
     userHome,
     dbPath,
@@ -316,6 +350,7 @@ async function bootHost(options: {
     authorityDb: Context.get(serviceContext, AuthorityDb),
     currentFence: () => currentFence,
     reopenDocument,
+    closeDocuments,
     close: async () => {
       await claimed.handle.release();
       server.closeAllConnections();
@@ -325,6 +360,8 @@ async function bootHost(options: {
       else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
       closeSharedPeDb(dbPath);
     },
   };
@@ -1035,9 +1072,155 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
     }
   });
 
-  test("Trap 7: no active-document fallback, SDK session selector resolves, and held acts (synchronize + discard) refuse before SQLite row allocation or native dispatch", async () => {
+  test("Trap 7 & B1-06: no active-document fallback, SDK session selector resolves, and real production instances.save + instances.close refuse action.held before SQLite row allocation or SDK/native dispatch", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const processStartUtc = new Date(1_700_000_000_000).toISOString();
+    const peaBearer = "b1-06-pea-held-token";
+    let sdkMutationLog = "";
+    const host = await bootHost({
+      exchange: defaultScriptExchange(dispatched),
+      mcpSessions: new Map<string, T3McpSession>([
+        [
+          peaBearer,
+          {
+            thread: "thr-b1-06-held",
+            turn: "turn-b1-06-held",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+      revitState: ({ isolatedRoot }) => {
+        const fakeBin = join(isolatedRoot, "fake-bin");
+        mkdirSync(fakeBin, { recursive: true });
+        sdkMutationLog = join(isolatedRoot, "sdk-mutations.log");
+        writeFileSync(sdkMutationLog, "");
+        const fakeDotnet = join(fakeBin, "dotnet");
+        writeFileSync(
+          fakeDotnet,
+          `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2).join(" ");
+const pid = ${process.pid};
+const startUtc = ${JSON.stringify(processStartUtc)};
+const env = (result) => ({
+  binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
+  command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
+  contract: { hash: "8e0437cb81519163c407924e78ebdb12d59225e153148408f8c3ee957bc5c3a4", sdkVersion: "0.1.0-beta.242" },
+  diagnostics: [],
+  effect: null,
+  exitCode: 0,
+  guide: "",
+  nextSteps: [],
+  related: [],
+  resolved: {
+    buildStamp: "b1-test",
+    how: null,
+    id: ${JSON.stringify(SDK_SESSION_ID)},
+    installedRoot: null,
+    observedAtUtc: startUtc,
+    origin: "checkout",
+    payload: null,
+    pid,
+    processStartUtc: startUtc,
+    sourceRoot: null
+  },
+  result
+});
+const docInfo = {
+  centralFreshnessAtObservation: null,
+  centralPath: "\\\\server\\central\\Hospital.rvt",
+  changeRevision: 1,
+  fence: { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 },
+  hosts: null,
+  isActive: true,
+  isCloud: false,
+  isDetached: false,
+  isFamily: false,
+  isWorkshared: true,
+  key: ${JSON.stringify(DOC_KEY)},
+  kind: "project",
+  modelGuid: null,
+  observedAtUtc: startUtc,
+  openId: "open-b1-1",
+  path: "/models/Hospital.rvt",
+  persistence: null,
+  projectGuid: null,
+  region: null,
+  source: null,
+  stamp: { isModified: true },
+  supportedActions: null,
+  title: "Hospital.rvt",
+  window: null
+};
+if (args.includes("doc list")) {
+  process.stdout.write(JSON.stringify(env({
+    state: "ok",
+    documents: [docInfo]
+  })));
+  process.exit(0);
+}
+if (args.includes("session list")) {
+  process.stdout.write(JSON.stringify(env({
+    sessions: [{
+      case: "controlled-active",
+      id: ${JSON.stringify(SDK_SESSION_ID)},
+      custody: "controlled",
+      detail: "ok",
+      dialogs: null,
+      execution: { allowed: true, code: null, detail: null },
+      observedAtUtc: startUtc,
+      origin: "checkout",
+      project: "/models/Hospital.rvt",
+      worktree: process.cwd(),
+      year: 2026,
+      shape: { payload: "checkout", posture: "foreground", purpose: "interactive", quarantine: false, reload: "hot" },
+      bridge: {
+        bridge: "ready",
+        documents: [docInfo],
+        lineage: null,
+        modal: null,
+        phase: "ready",
+        privateBytes: null,
+        queue: null,
+        sessionDescriptor: ${JSON.stringify(SESSION_ID)},
+        unresponsive: false
+      },
+      process: { pid, processStartUtc: startUtc, executable: "Revit.exe" },
+      receipt: {
+        payload: "checkout",
+        buildStamp: "b1-test",
+        generationId: "gen-1",
+        generationRoot: process.cwd(),
+        overridePath: null,
+        receiptPath: ${JSON.stringify(join(isolatedRoot, "receipt.json"))}
+      }
+    }],
+    processReadErrors: [],
+    unreadableReceipts: []
+  })));
+  process.exit(0);
+}
+fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, args + "\\n");
+process.exit(1);
+`,
+        );
+        chmodSync(fakeDotnet, 0o755);
+        const sessionFilesRoot = join(isolatedRoot, "sdk", "files");
+        const sdkEnv = {
+          PE_SESSION_FILES_ROOT: sessionFilesRoot,
+          PE_SESSION_REGISTRY_ROOT: join(isolatedRoot, "sdk", "registry"),
+          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+        };
+        return {
+          kind: "isolated" as const,
+          recentsFile: join(isolatedRoot, "recents.json"),
+          sessionFilesRoot,
+          sdkEnv,
+        };
+      },
+    });
     const cliCtx = mintContext({ kind: "human", via: "cli" });
     try {
       // 1. Documentless call to a document-needing op refuses target.missing (never auto-picks active doc).
@@ -1055,9 +1238,7 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(missingTargetRes.status).toBe(200);
       const missingOutcome = JSON.parse(missingTargetRes.text) as CapabilityActOutcome;
       expect(missingOutcome.kind).toBe("refused");
-      if (missingOutcome.kind === "refused") {
-        expect(missingOutcome.code).toBe("target.missing");
-      }
+      if (missingOutcome.kind === "refused") expect(missingOutcome.code).toBe("target.missing");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
       // 2. SDK session selector resolves cleanly through Host Do.
@@ -1076,173 +1257,738 @@ describe("B1 Host-owns-Do caller ownership & trap falsifiers (zero mocks)", () =
       expect(sdkRes.status, sdkRes.text).toBe(200);
       expect((JSON.parse(sdkRes.text) as CapabilityActOutcome).kind).toBe("executed");
 
-      // 3. Held project-document acts (synchronize AND discard) refuse `action.held` through
-      //    real `actCapability` -> `toCoreCommand` -> `ActionJournal.execute` BEFORE allocating
-      //    any `command` or `op_attempt` row in real SQLite and with 0 native dispatches.
-      let nativeDispatches = 0;
-      const projectDoc = {
-        key: DOC_KEY,
-        title: "Hospital.rvt",
-        isFamily: false,
-        stamp: { isModified: true },
-      };
-      const makeHeldCoreCmd = (kind: "synchronize" | "discard") => ({
-        key: "instances.save",
-        bind: (
-          admission: {
-            readonly target: {
-              readonly kind: "document";
-              readonly key: DocumentKey;
-              readonly fence: {
-                readonly incarnationId: string;
-                readonly openId: string;
-                readonly keyEpoch: number;
-              };
-            };
-          },
-          ctx: { readonly by: { readonly caller: RequestIdentityValue["caller"] } },
-        ) =>
-          Effect.try({
-            try: () => {
-              if (kind === "synchronize") guardSave(ctx.by.caller, "central", projectDoc);
-              else guardDiscard(ctx.by.caller, [projectDoc], "close");
-              return {
-                prepared: {},
-                claims: [],
-                consumes: [],
-                footprint: [],
-                target: admission.target,
-                held: null,
-                retire: [],
-              };
-            },
-            catch: (err) => err,
-          }).pipe(
-            Effect.catch((err) => {
-              if (err instanceof CommandRejected && err.refusal.kind === "held") {
-                return Effect.succeed({
-                  prepared: {},
-                  claims: [],
-                  consumes: [],
-                  footprint: [],
-                  target: admission.target,
-                  held: {
-                    kind:
-                      err.refusal.act === "synchronize"
-                        ? ("synchronize" as const)
-                        : ("discard" as const),
-                    message: err.refusal.message,
-                  },
-                  retire: [],
-                });
-              }
-              return Effect.die(err);
-            }),
-          ),
-        run: () =>
-          Effect.sync(() => {
-            nativeDispatches += 1;
-            return { steps: [], outcome: { kind: "succeeded" as const, result: { ran: true } } };
-          }),
+      // 3. Real production instances.save (central synchronize + self overwrite) and
+      //    instances.close (dirty discard) via POST /pe/mcp pe_do -> POST /pe/do ->
+      //    command-registry -> instances-actions -> ActionJournal refuse `action.held`
+      //    before SQLite command/op_attempt row allocation and with 0 SDK/native dispatches!
+      const dbRead = new DatabaseSync(host.dbPath, { readOnly: true });
+      const countRows = () => ({
+        cmds: (dbRead.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n,
+        attempts: (dbRead.prepare("SELECT COUNT(*) AS n FROM op_attempt").get() as { n: number }).n,
       });
-
-      const peaIdentity: RequestIdentityValue = {
-        requestId: randomUUID(),
-        caller: {
-          kind: "pea",
-          context: "ctx-held-witness",
-          thread: "thr-held-witness",
-          run: { thread: "thr-held-witness", turn: "turn-1" },
-        },
-        readOnly: false,
-      };
-      const dbBefore = new DatabaseSync(host.dbPath, { readOnly: true });
-      const countRows = () => {
-        const cmds = (dbBefore.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number })
-          .n;
-        const attempts = (
-          dbBefore.prepare("SELECT COUNT(*) AS n FROM op_attempt").get() as { n: number }
-        ).n;
-        return { cmds, attempts };
-      };
       const beforeCounts = countRows();
       try {
-        for (const heldKind of ["synchronize", "discard"] as const) {
-          const coreCmd = makeHeldCoreCmd(heldKind);
-          const ports: CapabilityActPorts = {
-            run: async (work) => {
-              const res = await settle(Effect.result(work));
-              if (res._tag === "Failure") throw res.failure;
-              return res.success;
-            },
-            owners: {
-              executeCommand: (admission, identity, opts) =>
-                host.journal
-                  .execute(
-                    coreCmd as never,
-                    admission as never,
-                    {
-                      requestId: identity.requestId,
-                      caller: identity.caller,
-                      readOnly: false,
-                    } as never,
-                    { id: admission.id, target: admission.target, wait: opts?.wait },
-                  )
-                  .pipe(Effect.provide(Layer.empty as never)) as never,
-              callRead: () => Effect.die("unused"),
-              cancelNativeOp: () => Effect.die("unused"),
-              readFamily: () => Effect.die("unused"),
-              readSchedule: () => Effect.die("unused"),
-            },
-            fleet: host.fleet,
-            journal: host.journal,
-            runs: host.runs,
-            workspace: {} as never,
-            readInstances: () => Effect.die("unused"),
-            pages: async () => [],
-            script: async () => undefined,
-            tool: () => undefined,
-            open: async () => ({
-              kind: "refused",
-              refused: true,
-              code: "unused",
-              reason: "unused",
-            }),
-          };
+        const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
+        const sessionPayload = {
+          selection: { id: SDK_SESSION_ID },
+          process: { pid: process.pid, processStartUtc, executable: "Revit.exe" },
+        };
+        const docPayload = { key: DOC_KEY, fence: host.currentFence() };
 
-          const outcome = await actCapability(
-            {
-              key: "op:instances.save",
-              target: { kind: "document", key: DOC_KEY, fence: host.currentFence() },
-              input: {
-                session: {
-                  selection: { id: SDK_SESSION_ID },
-                  process: {
-                    pid: process.pid,
-                    processStartUtc: "2026-01-01T00:00:00Z",
-                    executable: "Revit.exe",
-                  },
-                },
-                document: { key: DOC_KEY, fence: host.currentFence() },
-                to: heldKind === "synchronize" ? { kind: "central" } : { kind: "self" },
-              },
-            },
-            peaIdentity,
-            ports,
-          );
-          expect(outcome.kind, heldKind).toBe("refused");
-          if (outcome.kind === "refused") {
-            expect(outcome.code, heldKind).toBe("action.held");
-            expect(outcome.reason.toLowerCase()).toContain(heldKind);
-          }
+        const cases = [
+          {
+            label: "instances.save central (synchronize)",
+            key: "op:instances.save",
+            input: { session: sessionPayload, document: docPayload, to: { kind: "central" } },
+          },
+          {
+            label: "instances.save self (overwrite/discard)",
+            key: "op:instances.save",
+            input: { session: sessionPayload, document: docPayload, to: { kind: "self" } },
+          },
+          {
+            label: "instances.close unsaved discard",
+            key: "op:instances.close",
+            input: { session: sessionPayload, document: docPayload, unsaved: "discard" },
+          },
+        ] as const;
+
+        for (const c of cases) {
+          const res = await mcp.callTool("pe_do", {
+            key: c.key,
+            documentKey: DOC_KEY,
+            input: c.input,
+          });
+          expect(res.isError, `${c.label}: ${res.text}`).toBe(true);
+          const refusal = (res.parsed as { refusal?: { code?: string; reason?: string } }).refusal;
+          expect(refusal?.code, `${c.label}: ${res.text}`).toBe("action.held");
         }
-        // Zero rows allocated in SQLite `command` / `op_attempt` and zero native dispatches!
         expect(countRows()).toEqual(beforeCounts);
-        expect(nativeDispatches).toBe(0);
+        expect(readFileSync(sdkMutationLog, "utf8")).toBe("");
+        expect(dispatched.filter((d) => d.key !== "project.home.get")).toHaveLength(0);
       } finally {
-        dbBefore.close();
+        dbRead.close();
       }
     } finally {
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-01: real lost HTTP ack + process restart + journal discard automatically resends persisted firstSentAt from durable outbox for BOTH pea host call AND pea script execute (no forged headers)", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    let dropDoRequests = true;
+    const seenResendHeaders: Array<{ url: string; header: string | undefined }> = [];
+    const host = await bootHost({
+      exchange: defaultScriptExchange(dispatched),
+      onRequest: (req) => {
+        if (req.method === "POST" && req.url?.startsWith("/pe/do")) {
+          const resend = req.headers[ADMISSION_RESEND_HEADER];
+          seenResendHeaders.push({
+            url: req.url,
+            header: Array.isArray(resend) ? resend[0] : resend,
+          });
+          // Simulate REAL TCP disconnect before HTTP acknowledgement until the first process exits.
+          if (dropDoRequests) {
+            req.socket.destroy();
+            return true;
+          }
+        }
+        return false;
+      },
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    const logs: string[] = [];
+    const origLog = console.log;
+    const origStdoutWrite = process.stdout.write.bind(process.stdout);
+    const stdoutChunks: string[] = [];
+    try {
+      const discardJournal = (afterIso: string) => {
+        const db = new DatabaseSync(host.dbPath);
+        try {
+          db.prepare("DELETE FROM command").run();
+          db.prepare("DELETE FROM op_attempt").run();
+          db.prepare(
+            "INSERT OR REPLACE INTO kv (ns, key, value) VALUES ('meta', 'discarded_at', ?)",
+          ).run(afterIso);
+        } finally {
+          db.close();
+        }
+      };
+      const countCommands = () => {
+        const db = new DatabaseSync(host.dbPath, { readOnly: true });
+        try {
+          return (db.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n;
+        } finally {
+          db.close();
+        }
+      };
+
+      // --- Path A: pea host call real lost ack -> simulated process restart -> journal discard ---
+      const callId = randomUUID();
+      const cliA1 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 400 });
+      const callCmd1 = cliA1.hostCommand().subCommands.call;
+      await expect(
+        callCmd1.run({
+          values: {
+            host: host.baseUrl,
+            key: "scripting.execute",
+            actionId: callId,
+            documentKey: DOC_KEY,
+            request: JSON.stringify({
+              scriptContent: 'WriteLine("lost-ack-call");',
+              permissionMode: "WriteTransaction",
+            }),
+          },
+          explicit: {},
+          positionals: [],
+          commandPath: ["host", "call"],
+        } as never),
+      ).rejects.toThrow();
+
+      // Capture the first-send timestamp that the outbox persisted (Wait 20ms then discard journal).
+      await new Promise((r) => setTimeout(r, 20));
+      const discardAtCall = new Date().toISOString();
+      discardJournal(discardAtCall);
+      dropDoRequests = false;
+      const beforeCallRetryHeaders = seenResendHeaders.length;
+
+      // Simulated process restart: brand-new PeaCliCommands instance, NO manually set header!
+      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+      const cliA2 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 5_000 });
+      await cliA2.hostCommand().subCommands.call.run({
+        values: {
+          host: host.baseUrl,
+          key: "scripting.execute",
+          actionId: callId,
+          documentKey: DOC_KEY,
+          request: JSON.stringify({
+            scriptContent: 'WriteLine("lost-ack-call");',
+            permissionMode: "WriteTransaction",
+          }),
+        },
+        explicit: {},
+        positionals: [],
+        commandPath: ["host", "call"],
+      } as never);
+      console.log = origLog;
+      const callRetryOutcome = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
+      expect(callRetryOutcome.kind, logs.at(-1)).toBe("refused");
+      if (callRetryOutcome.kind === "refused")
+        expect(callRetryOutcome.code).toBe("journal.discarded");
+      const callResendHeader = seenResendHeaders
+        .slice(beforeCallRetryHeaders)
+        .find((h) => h.header)?.header;
+      expect(
+        callResendHeader,
+        "durable outbox must automatically attach original firstSentAt",
+      ).toBeTruthy();
+      expect(Date.parse(callResendHeader!)).toBeLessThanOrEqual(Date.parse(discardAtCall));
+      expect(countCommands()).toBe(0);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+
+      // --- Path B: pea script execute real lost ack -> simulated process restart -> journal discard ---
+      dropDoRequests = true;
+      const scriptId = randomUUID();
+      const cliB1 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 400 });
+      await expect(
+        cliB1.scriptCommand().subCommands.execute.run({
+          values: {
+            host: host.baseUrl,
+            actionId: scriptId,
+            documentKey: DOC_KEY,
+            workspace: "default",
+            scriptContent: 'WriteLine("lost-ack-script");',
+            permissionMode: "WriteTransaction",
+            json: false,
+            stdin: false,
+          },
+          explicit: { workspace: true },
+          positionals: [],
+          commandPath: ["script", "execute"],
+        } as never),
+      ).rejects.toThrow();
+
+      await new Promise((r) => setTimeout(r, 20));
+      const discardAtScript = new Date().toISOString();
+      discardJournal(discardAtScript);
+      dropDoRequests = false;
+      const beforeScriptRetryHeaders = seenResendHeaders.length;
+
+      // Simulated process restart: brand-new PeaCliCommands instance, NO manually set header!
+      const cliB2 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 5_000 });
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      process.exitCode = undefined;
+      await cliB2.scriptCommand().subCommands.execute.run({
+        values: {
+          host: host.baseUrl,
+          actionId: scriptId,
+          documentKey: DOC_KEY,
+          workspace: "default",
+          scriptContent: 'WriteLine("lost-ack-script");',
+          permissionMode: "WriteTransaction",
+          json: true,
+          stdin: false,
+        },
+        explicit: { workspace: true },
+        positionals: [],
+        commandPath: ["script", "execute"],
+      } as never);
+      process.stdout.write = origStdoutWrite;
+      process.exitCode = undefined;
+      const scriptRetryJson = JSON.parse(stdoutChunks.join("").trim()) as {
+        refusal?: { code?: string };
+      };
+      expect(scriptRetryJson.refusal?.code, stdoutChunks.join("")).toBe("journal.discarded");
+      const scriptResendHeader = seenResendHeaders
+        .slice(beforeScriptRetryHeaders)
+        .find((h) => h.header)?.header;
+      expect(
+        scriptResendHeader,
+        "durable outbox must attach original firstSentAt on script retry",
+      ).toBeTruthy();
+      expect(Date.parse(scriptResendHeader!)).toBeLessThanOrEqual(Date.parse(discardAtScript));
+      expect(countCommands()).toBe(0);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+    } finally {
+      console.log = origLog;
+      process.stdout.write = origStdoutWrite;
+      process.exitCode = undefined;
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-02: journal-owned early recovery replays identical SDK-selected session mutation (NOT action.id-reused) and refuses invisible foreign caller without target or script lookup", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const peaBearerA = "b1-02-pea-thread-a";
+    const peaBearerB = "b1-02-pea-thread-b";
+    let scriptPath = "";
+    const host = await bootHost({
+      setupHomes: ({ userHome }) => {
+        const podDir = join(userHome, "Pods", "b1-02-foreign-pod");
+        mkdirSync(join(podDir, "src"), { recursive: true });
+        writeFileSync(
+          join(podDir, "pod.json"),
+          JSON.stringify({
+            id: "b1-02-foreign-pod",
+            name: "B1-02 Foreign Pod",
+            version: "1.0.0",
+            entrypoints: [{ sourcePath: "src/Run.cs", name: "Run" }],
+          }),
+        );
+        scriptPath = join(podDir, "src", "Run.cs");
+        writeFileSync(scriptPath, 'WriteLine("foreign-script");');
+      },
+      mcpSessions: new Map<string, T3McpSession>([
+        [
+          peaBearerA,
+          {
+            thread: "thr-b1-02-a",
+            turn: "t1",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+        [
+          peaBearerB,
+          {
+            thread: "thr-b1-02-b",
+            turn: "t1",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+      exchange: defaultScriptExchange(dispatched),
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    try {
+      // 1. SDK-selected session mutation completes once, then identical same-caller replay
+      //    recovers the original receipt (0 extra dispatches, NOT action.id-reused!).
+      const sdkActionId = randomUUID();
+      const sdkReqBody = JSON.stringify({
+        id: sdkActionId,
+        key: "op:revit.apply.parameters-service-cache.refresh",
+        target: { kind: "sdk-session", selection: { id: SDK_SESSION_ID } },
+        input: {},
+      });
+      const first = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: sdkReqBody,
+      });
+      expect(first.status, first.text).toBe(200);
+      const firstOutcome = JSON.parse(first.text) as CapabilityActOutcome;
+      expect(firstOutcome.kind, first.text).toBe("executed");
+      expect(
+        dispatched.filter((d) => d.key === "revit.apply.parameters-service-cache.refresh"),
+      ).toHaveLength(1);
+
+      const replay = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: sdkReqBody,
+      });
+      expect(replay.status, replay.text).toBe(200);
+      const replayOutcome = JSON.parse(replay.text) as CapabilityActOutcome;
+      expect(replayOutcome.kind, replay.text).toBe("executed");
+      if (replayOutcome.kind === "executed" && replayOutcome.result.kind === "receipt") {
+        expect(replayOutcome.result.receipt.id).toBe(sdkActionId);
+        expect(replayOutcome.result.receipt.state).toBe("succeeded");
+      }
+      expect(
+        dispatched.filter((d) => d.key === "revit.apply.parameters-service-cache.refresh"),
+      ).toHaveLength(1);
+
+      // 2. Invisible foreign caller: Pea Thread A runs a named script:@... action; then we CLOSE
+      //    the document AND DELETE the Pod script file on disk; Pea Thread B (invisible in
+      //    journal.read!) retries that actionId -> MUST immediately refuse context.foreign-caller
+      //    (NOT target.closed and NOT capability.unavailable!).
+      const foreignActionId = randomUUID();
+      const mcpA = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerA}` });
+      const runA = await mcpA.callTool("pe_do", {
+        actionId: foreignActionId,
+        key: "script:@b1-02-foreign-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        mode: "full",
+      });
+      expect(runA.isError, runA.text).toBe(false);
+
+      // Close ALL open documents and delete the script file on disk!
+      await host.closeDocuments();
+      rmSync(scriptPath);
+
+      const mcpB = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerB}` });
+      const retryB = await mcpB.callTool("pe_do", {
+        actionId: foreignActionId,
+        key: "script:@b1-02-foreign-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        mode: "full",
+      });
+      expect(retryB.isError, retryB.text).toBe(true);
+      const refusalB = (retryB.parsed as { refusal?: { code?: string } }).refusal;
+      expect(refusalB?.code, retryB.text).toBe("context.foreign-caller");
+    } finally {
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-03: exact shared Page library allowlist rejects scratch Page 'ui' bypass and POST /pages/pe.js while allowing opaque-origin GETs of /pages/pe.js and /pages/ui/pe-ui.js", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const host = await bootHost({
+      exchange: defaultScriptExchange(dispatched),
+      setupHomes: ({ userHome }) => {
+        const uiPageDir = join(userHome, "Pages", "ui");
+        mkdirSync(uiPageDir, { recursive: true });
+        writeFileSync(join(uiPageDir, "index.html"), "<!doctype html><p>scratch page ui</p>");
+      },
+    });
+    try {
+      // 1. Scratch Page named `ui` MUST NOT bypass runtime-owner or cookie admission!
+      const uiState = await rawHttp(`${host.baseUrl}/pages/ui/state`, {
+        method: "GET",
+        headers: { "sec-fetch-site": "same-origin" },
+      });
+      expect(uiState.status, uiState.text).toBe(403);
+
+      const uiAct = await rawHttp(`${host.baseUrl}/pages/ui/act`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+        body: JSON.stringify({ key: "op:host.status" }),
+      });
+      expect(uiAct.status, uiAct.text).toBe(403);
+
+      // 2. POST /pages/pe.js MUST NOT get the static-read exemption!
+      const postPeJs = await rawHttp(`${host.baseUrl}/pages/pe.js`, {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "cross-site",
+          cookie: "pe_browser=forged-invalid-cookie",
+        },
+        body: "{}",
+      });
+      expect(postPeJs.status, postPeJs.text).toBe(403);
+
+      // 3. Opaque-origin GET of exact shared Page libraries (/pages/pe.js & /pages/ui/pe-ui.js)
+      //    still succeeds with 200!
+      const getPeJs = await rawHttp(`${host.baseUrl}/pages/pe.js`, {
+        method: "GET",
+        headers: { "sec-fetch-site": "cross-site" },
+      });
+      expect(getPeJs.status, getPeJs.text).toBe(200);
+      expect(getPeJs.headers["content-type"]).toContain("javascript");
+
+      const getPeUiJs = await rawHttp(`${host.baseUrl}/pages/ui/pe-ui.js`, {
+        method: "GET",
+        headers: { "sec-fetch-site": "cross-site" },
+      });
+      expect(getPeUiJs.status, getPeUiJs.text).toBe(200);
+      expect(getPeUiJs.headers["content-type"]).toContain("javascript");
+    } finally {
+      await host.close();
+    }
+  });
+
+  test("B1-04: Page act separates inherited read scope from mutation write fences (doc-bound pod.list inherits projectHome, documentless native session read uses sole session, direct doc query needs no fence while mutation requires exact fence)", async () => {
+    const dispatched: Array<{ sessionId: string; key: string; body: unknown }> = [];
+    const host = await bootHost({
+      projectHome: "Projects/Hospital",
+      setupHomes: ({ isolatedRoot }) => {
+        const projPodDir = join(
+          isolatedRoot,
+          "shared-drive",
+          "Projects",
+          "Hospital",
+          "Pe.Tools",
+          "Pods",
+          "project-scoped-pod",
+        );
+        mkdirSync(join(projPodDir, "src"), { recursive: true });
+        writeFileSync(
+          join(projPodDir, "pod.json"),
+          JSON.stringify({
+            id: "project-scoped-pod",
+            name: "Project Scoped Pod",
+            version: "1.0.0",
+            entrypoints: [{ sourcePath: "src/Inspect.cs", name: "Inspect" }],
+          }),
+        );
+        writeFileSync(join(projPodDir, "src", "Inspect.cs"), 'WriteLine("proj");');
+      },
+      exchange: (sessionId, req) => {
+        const parsed = req.body
+          ? (JSON.parse(req.body) as {
+              key?: string;
+              operationKey?: string;
+              request?: unknown;
+              body?: unknown;
+            })
+          : {};
+        const opKey = String(parsed.key ?? parsed.operationKey ?? "");
+        dispatched.push({ sessionId, key: opKey, body: parsed.body ?? parsed.request });
+        return defaultScriptExchange([])(sessionId, req);
+      },
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    try {
+      const slug = "b1-04-scope-page";
+      const pubRes = await rawHttp(`${host.baseUrl}/pe/pages/publish`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: JSON.stringify({
+          kind: "page",
+          slug,
+          title: "B1-04 Scope Page",
+          html: "<!doctype html><html><body><p>scope</p></body></html>",
+        }),
+      });
+      expect(pubRes.status, pubRes.text).toBe(201);
+
+      // 1. Document-bound Page `op:pod.list` WITHOUT expectedDocument inherits document/projectHome scope!
+      const docLoad = reveal(mintPageLoad(`page:@pages/${slug}`, DOC_KEY, Date.now(), null, false));
+      const docPageHeaders = {
+        origin: "null",
+        "content-type": "application/json",
+        [PAGE_LOAD_HEADER]: docLoad,
+      };
+      const podListRes = await rawHttp(
+        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: docPageHeaders,
+          body: JSON.stringify({ key: "op:pod.list", input: {} }),
+        },
+      );
+      expect(podListRes.status, podListRes.text).toBe(200);
+      const podListOutcome = JSON.parse(podListRes.text) as CapabilityActOutcome;
+      expect(podListOutcome.kind, podListRes.text).toBe("executed");
+      if (podListOutcome.kind === "executed" && podListOutcome.result.kind === "immediate") {
+        const pods = (podListOutcome.result.data as { pods?: Array<{ id: string }> }).pods ?? [];
+        expect(
+          pods.some((p) => p.id === "project-scoped-pod"),
+          podListRes.text,
+        ).toBe(true);
+      }
+
+      // 2. Direct `pe.do` document query (`op:revit.context.summary`) on document-bound Page
+      //    succeeds 200 WITHOUT a write fence, while a mutation with missing OR stale fence refuses 409!
+      const docQueryRes = await rawHttp(
+        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: docPageHeaders,
+          body: JSON.stringify({ key: "op:revit.context.summary", input: {} }),
+        },
+      );
+      expect(docQueryRes.status, docQueryRes.text).toBe(200);
+      expect((JSON.parse(docQueryRes.text) as CapabilityActOutcome).kind).toBe("executed");
+
+      const missingFenceMut = await rawHttp(
+        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: docPageHeaders,
+          body: JSON.stringify({
+            key: "op:scripting.execute",
+            input: { scriptContent: 'WriteLine("no-fence");', permissionMode: "WriteTransaction" },
+          }),
+        },
+      );
+      expect(missingFenceMut.status, missingFenceMut.text).toBe(403);
+      expect(missingFenceMut.text).toContain("stale-fence");
+
+      const staleFenceMut = await rawHttp(
+        `${host.baseUrl}/pages/${slug}/act?target=${encodeURIComponent(DOC_KEY)}`,
+        {
+          method: "POST",
+          headers: docPageHeaders,
+          body: JSON.stringify({
+            key: "op:scripting.execute",
+            expectedDocument: {
+              key: DOC_KEY,
+              fence: { incarnationId: "inc-b1", openId: "stale-open-999", keyEpoch: 99 },
+            },
+            input: {
+              scriptContent: 'WriteLine("stale-fence");',
+              permissionMode: "WriteTransaction",
+            },
+          }),
+        },
+      );
+      expect(staleFenceMut.status, staleFenceMut.text).toBe(403);
+      expect(staleFenceMut.text).toContain("stale-fence");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+
+      // 3. Documentless Page invoking native session read (`op:ducts.tables`) preserves sole-session
+      //    selection (hits FakeRevitTransport on SESSION_ID, NOT `{ kind: "host" }`)!
+      const doclessLoad = reveal(
+        mintPageLoad(`page:@pages/${slug}`, null, Date.now(), null, false),
+      );
+      const sessionReadRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
+        method: "POST",
+        headers: {
+          origin: "null",
+          "content-type": "application/json",
+          [PAGE_LOAD_HEADER]: doclessLoad,
+        },
+        body: JSON.stringify({ key: "op:ducts.tables", input: {} }),
+      });
+      expect(sessionReadRes.status, sessionReadRes.text).toBe(200);
+      const sessionReadOutcome = JSON.parse(sessionReadRes.text) as CapabilityActOutcome;
+      expect(sessionReadOutcome.kind, sessionReadRes.text).toBe("executed");
+      expect(dispatched.some((d) => d.key === "ducts.tables" && d.sessionId === SESSION_ID)).toBe(
+        true,
+      );
+    } finally {
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-05: pea script execute AND pea host call recover explicit --action-id BEFORE reading local files and accept legacy non-UUID action IDs while refusing contradicting flags", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    const logs: string[] = [];
+    const stdoutChunks: string[] = [];
+    const origLog = console.log;
+    const origStdoutWrite = process.stdout.write.bind(process.stdout);
+    try {
+      const cli = new PeaCliCommands({ hostBaseUrl: host.baseUrl });
+      const realScriptFile = join(host.isolatedRoot, "RealScript.cs");
+      const realReqFile = join(host.isolatedRoot, "real-req.json");
+      writeFileSync(realScriptFile, 'WriteLine("legacy-script-ok");');
+      writeFileSync(
+        realReqFile,
+        JSON.stringify({
+          scriptContent: 'WriteLine("legacy-call-ok");',
+          permissionMode: "WriteTransaction",
+        }),
+      );
+
+      // 1. Run pea script execute under a legacy non-UUID actionId with a real local file.
+      const legacyScriptId = "legacy-script-act-1";
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      await cli.scriptCommand().subCommands.execute.run({
+        values: {
+          host: host.baseUrl,
+          actionId: legacyScriptId,
+          documentKey: DOC_KEY,
+          workspace: "default",
+          file: realScriptFile,
+          permissionMode: "WriteTransaction",
+          json: true,
+          stdin: false,
+        },
+        explicit: { workspace: true },
+        positionals: [],
+        commandPath: ["script", "execute"],
+      } as never);
+      process.stdout.write = origStdoutWrite;
+      const scriptRun1 = JSON.parse(stdoutChunks.join("").trim()) as {
+        status?: string;
+        output?: string;
+      };
+      expect(scriptRun1.status, stdoutChunks.join("")).toBe("Succeeded");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
+
+      // Delete the local file AND retry pea script execute with a missing --file path ->
+      // MUST recover original receipt BEFORE reading --file (no ENOENT, 0 extra dispatches)!
+      rmSync(realScriptFile);
+      stdoutChunks.length = 0;
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      await cli.scriptCommand().subCommands.execute.run({
+        values: {
+          host: host.baseUrl,
+          actionId: legacyScriptId,
+          documentKey: DOC_KEY,
+          workspace: "default",
+          file: join(host.isolatedRoot, "DOES-NOT-EXIST.cs"),
+          permissionMode: "WriteTransaction",
+          json: true,
+          stdin: false,
+        },
+        explicit: { workspace: true },
+        positionals: [],
+        commandPath: ["script", "execute"],
+      } as never);
+      process.stdout.write = origStdoutWrite;
+      const scriptRun2 = JSON.parse(stdoutChunks.join("").trim()) as {
+        status?: string;
+        output?: string;
+      };
+      expect(scriptRun2.status, stdoutChunks.join("")).toBe("Succeeded");
+      expect(scriptRun2.output).toBe(scriptRun1.output);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
+
+      // Contradicting explicit flag (--permission-mode ReadOnly vs stored WriteTransaction) MUST refuse!
+      await expect(
+        cli.scriptCommand().subCommands.execute.run({
+          values: {
+            host: host.baseUrl,
+            actionId: legacyScriptId,
+            documentKey: DOC_KEY,
+            workspace: "default",
+            file: join(host.isolatedRoot, "DOES-NOT-EXIST.cs"),
+            permissionMode: "ReadOnly",
+            json: false,
+            stdin: false,
+          },
+          explicit: { workspace: true },
+          positionals: [],
+          commandPath: ["script", "execute"],
+        } as never),
+      ).rejects.toThrow(/different intent or target/i);
+
+      // 2. Run pea host call under a legacy non-UUID actionId with a real --request-file.
+      const legacyCallId = "legacy-call-act-1";
+      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+      await cli.hostCommand().subCommands.call.run({
+        values: {
+          host: host.baseUrl,
+          key: "scripting.execute",
+          actionId: legacyCallId,
+          documentKey: DOC_KEY,
+          requestFile: realReqFile,
+        },
+        explicit: {},
+        positionals: [],
+        commandPath: ["host", "call"],
+      } as never);
+      console.log = origLog;
+      const callRun1 = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
+      expect(callRun1.kind, logs.at(-1)).toBe("executed");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+
+      // Delete the request file AND retry pea host call with missing --request-file ->
+      // MUST recover original receipt BEFORE reading --request-file (no ENOENT, 0 extra dispatches)!
+      rmSync(realReqFile);
+      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+      await cli.hostCommand().subCommands.call.run({
+        values: {
+          host: host.baseUrl,
+          key: "scripting.execute",
+          actionId: legacyCallId,
+          documentKey: DOC_KEY,
+          requestFile: join(host.isolatedRoot, "DOES-NOT-EXIST.json"),
+        },
+        explicit: {},
+        positionals: [],
+        commandPath: ["host", "call"],
+      } as never);
+      console.log = origLog;
+      const callRun2 = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
+      expect(callRun2.kind, logs.at(-1)).toBe("executed");
+      if (callRun2.kind === "executed" && callRun2.result.kind === "receipt") {
+        expect(callRun2.result.receipt.id).toBe(legacyCallId);
+        expect(callRun2.result.receipt.state).toBe("succeeded");
+      }
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
+    } finally {
+      console.log = origLog;
+      process.stdout.write = origStdoutWrite;
+      process.exitCode = undefined;
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
       retireContext(cliCtx);
       await host.close();
     }
