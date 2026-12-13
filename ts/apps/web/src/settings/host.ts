@@ -1,12 +1,12 @@
 import type { ResourceRead } from "../host/resource-read.ts";
 import { defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
-import { settingsSlot, stateCells } from "@pe/host-contracts/agent/slots";
+import { stateCells } from "@pe/host-contracts/agent/slots";
 import { discoveryMachineSchema, type SettingTierRead } from "@pe/host-contracts/agent";
 import { HomeRead } from "@pe/host-core";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import * as contracts from "./contract.ts";
-const settingsSheetSlot = settingsSlot(settingOwners);
+import { settingsSheet } from "./sheet.ts";
 export const settingsReads = (
   resource: ResourceRead,
   tiers: (owner: string) => SettingTierRead[],
@@ -30,7 +30,7 @@ export const settingsReads = (
       return {
         machine,
         settings,
-        cells: [...stateCells(settingsSheetSlot, { rows: [], work: null, read: { settings } })],
+        cells: [...stateCells(settingsSheet, { rows: [], work: null, read: { settings } })],
       };
     }),
   ),

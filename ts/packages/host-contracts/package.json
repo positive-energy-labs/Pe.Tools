@@ -49,7 +49,6 @@
       "import": "./src/pe-api.ts",
       "default": "./src/pe-api.ts"
     },
-    "./settings-schema": "./src/settings-schema.ts",
     "./native-adapter": "./src/native-adapter.ts",
     "./host-descriptor": "./src/host-descriptor.ts",
     "./decoders": "./src/decoders.ts",
@@ -66,7 +65,6 @@
       "import": "./src/agent/command-catalog.ts",
       "default": "./src/agent/command-catalog.ts"
     },
-    "./agent/gateway": "./src/agent/gateway.ts",
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
     "./agent/pea-session": "./src/agent/pea-session.ts",
     "./agent/route": "./src/agent/route.ts",
@@ -108,7 +106,6 @@
     "./agent/command-handle": "./src/agent/command-handle.ts",
     "./agent/list-search": "./src/agent/list-search.ts",
     "./agent/page-keys": "./src/agent/page-keys.ts",
-    "./agent/browser": "./src/agent/browser.ts",
     "./agent/product": "./src/agent/product.ts",
     "./homes": "./src/homes.ts",
     "./node/kinds": "./src/node/kinds.ts",

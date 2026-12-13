@@ -52,7 +52,7 @@ import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { Context, Effect, Layer, Scope, Stream } from "effect";
 import type { HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
-import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
+import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
 import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";

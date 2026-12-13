@@ -1,3 +1,4 @@
+import type { HostFactEntry } from "../host-facts.ts";
 import {
   SHELL_TIMELINE_LIMIT,
   SHELL_TIMELINE_READ,
@@ -8,7 +9,6 @@ import {
   workKey,
   type ActionReceipt,
   type DocumentKey,
-  type HostFactEntry,
   type RunRef,
   type ShellTimeline,
   type ShellTimelineEvent,

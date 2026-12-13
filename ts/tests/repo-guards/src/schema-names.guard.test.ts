@@ -1,4 +1,7 @@
-import { settingsSchemaPath, settingsSchemaPathPattern } from "@pe/host-contracts/settings-schema";
+import {
+  settingsSchemaPath,
+  settingsSchemaPathPattern,
+} from "../../../apps/host/src/settings-schema.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";

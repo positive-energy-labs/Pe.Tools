@@ -17,7 +17,7 @@ import { findCredential } from "@pe/host-contracts/credential-read";
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { authorizeShutdownFor } from "@pe/host-contracts/node/service-credentials";
-import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
+import { settingsSchemaPath } from "./settings-schema.ts";
 import {
   CacheDb,
   CheckpointHistory,

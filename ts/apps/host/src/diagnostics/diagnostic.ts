@@ -6,10 +6,36 @@ import {
   boundDiagnosticText,
   redactDiagnosticText,
 } from "@pe/host-contracts/agent/diagnostic-redaction";
-import { projectGatewayOrigin } from "@pe/host-contracts/agent/gateway";
 import type { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { Effect } from "effect";
 import { stripVTControlCharacters } from "node:util";
+
+function passesCredentialScreen(value: string, secrets: Iterable<string> = []): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    return false;
+  }
+  return (
+    redactDiagnosticText(value) === value &&
+    redactDiagnosticText(decoded) === decoded &&
+    Array.from(secrets).every(
+      (secret) => !secret || !decoded.toLowerCase().includes(secret.toLowerCase()),
+    )
+  );
+}
+
+/** The address safe to present to a person. Raw addresses stay inside routing and storage. */
+function projectGatewayOrigin(raw: string, secrets: Iterable<string>): string {
+  const url = URL.parse(raw);
+  return url &&
+    /^https?:$/.test(url.protocol) &&
+    /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])$/i.test(url.hostname) &&
+    passesCredentialScreen(url.hostname, secrets)
+    ? url.origin
+    : "other";
+}
 
 type PageDiagnostic = {
   stage: "published" | "opened" | "loaded" | "refused";

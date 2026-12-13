@@ -12,7 +12,7 @@ import {
   bindWork,
   type FamiliesObservation,
 } from "@pe/host-contracts/agent";
-import { familiesViewData } from "../../../../packages/host-contracts/src/agent/families-read.ts";
+import { familiesViewData } from "./contract.ts";
 import { applyOutcome, applyTally } from "./families-outcome.ts";
 import { matrixModel, buildPivot, splitRows } from "./families-matrix.ts";
 

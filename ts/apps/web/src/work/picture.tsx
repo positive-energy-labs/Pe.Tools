@@ -18,7 +18,7 @@ import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { PLAN_CLICK_PX, usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
 import { Picture, type PicturePane } from "#/scene/picture/picture";
 import { PlanImageLayer, planCorners } from "#/scene/plan-image";
-import { subjectName } from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
+import { subjectName } from "@pe/host-contracts/agent/subject-ref";
 import { DigestChanges, digestOutlines } from "./digest-changes";
 import {
   elementRefOf,

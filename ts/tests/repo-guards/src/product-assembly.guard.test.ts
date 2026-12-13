@@ -137,6 +137,7 @@ function loadFixtureModules(root: string, commandTable?: string) {
     "@pe/host-contracts/agent/slots",
     "@pe/host-contracts/agent",
     "@pe/host-contracts/catalog",
+    "@pe/host-contracts/native-homes",
     "@pe/host-contracts/operation-types",
     "@pe/host-contracts/pe-api",
     "effect/http",

@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { Effect } from "effect";
-import { osUserProductRoot } from "../../host-contracts/src/node/service-identity.ts";
+import { osUserProductRoot } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, mkdir, readFile, writeFile, access, readdir, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -105,16 +105,28 @@ async function sourceHashes() {
     "../../../tests/isolated-home/setup.ts",
     "../../../pnpm-lock.yaml",
     "../../../tests/e2e/cdp.ts",
-    "../../host-contracts/src/node/service-identity.ts",
-    "../../host-contracts/src/node/product-paths.ts",
-    "../../host-contracts/src/contracts/product.ts",
-    "../../host-contracts/src/node/service-credentials.ts",
-    "../../host-contracts/src/vendor/generated/product.g.ts",
   ];
   const contractsRequire = createRequire(
     new URL("../../host-contracts/package.json", import.meta.url),
   );
-  const sources = paths.map((path) => [path, new URL(path, import.meta.url)] as const);
+  const contractImplementations = new URL(
+    "./product.ts",
+    import.meta.resolve("@pe/host-contracts/contracts"),
+  );
+  const contractSources = [
+    new URL(import.meta.resolve("@pe/host-contracts/node/service-identity")),
+    new URL(import.meta.resolve("@pe/host-contracts/node/product-paths")),
+    new URL(import.meta.resolve("@pe/host-contracts/node/service-credentials")),
+    contractImplementations,
+    new URL("../vendor/generated/product.g.ts", contractImplementations),
+  ];
+  const sources = [
+    ...paths.map((path) => [path, new URL(path, import.meta.url)] as const),
+    ...contractSources.map(
+      (url) =>
+        [relative(import.meta.dirname, fileURLToPath(url)).replaceAll("\\", "/"), url] as const,
+    ),
+  ];
   const sdk = ["@pe/revit-client/pe-service", "@pe/revit-client/pe-service-host"];
   return Object.fromEntries(
     await Promise.all(

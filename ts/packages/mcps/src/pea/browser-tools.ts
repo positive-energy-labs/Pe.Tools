@@ -1,6 +1,48 @@
-import { browserAgentPath, browserInputs } from "@pe/host-contracts/agent/browser";
 import { contextFetch } from "@pe/runtime/context";
 import { createTool } from "../shared/tool.ts";
+
+import { z } from "zod";
+import { documentKeySchema, sdkSessionReferenceSchema } from "@pe/host-contracts/agent";
+
+const browserAgentPath = "/pe/browser/agent";
+
+const url = z
+  .url({ protocol: /^https?$/ })
+  .refine((value) => {
+    const { username, password } = new URL(value);
+    return !username && !password;
+  }, "Use an HTTP(S) URL without credentials.")
+  .max(4096);
+const target = z.union([
+  z.string().min(1).max(500).describe("A CSS selector"),
+  z.strictObject({ role: z.string().optional(), name: z.string().min(1).max(500) }),
+]);
+const revitPane = z.strictObject({
+  sdkSession: sdkSessionReferenceSchema.describe(
+    "The SDK session from a Revit window observation.",
+  ),
+  documentKey: documentKeySchema.describe(
+    "Exact key of the open model shown in the PE Tools pane.",
+  ),
+});
+
+const browserInputs = {
+  open: z
+    .strictObject({ url: url.optional(), revitPane: revitPane.optional() })
+    .refine(
+      (input) => (input.url === undefined) !== (input.revitPane === undefined),
+      "Pass either a website URL or a Revit pane.",
+    ),
+  snapshot: z.strictObject({}),
+  act: z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("navigate"), url }),
+    z.strictObject({ action: z.literal("click"), target }),
+    z.strictObject({ action: z.literal("type"), target, text: z.string().max(4000) }),
+  ]),
+  takeover: z.strictObject({ reason: z.enum(["sign-in", "manual step"]) }),
+  resume: z.strictObject({}),
+  close: z.strictObject({}),
+};
 
 const descriptions = {
   open: "Open a website in Pea's visible browser window, or attach to the existing PE Tools pane in controlled Revit. For the pane, use the SDK session from capture_view's window observation and the exact open model's document key.",

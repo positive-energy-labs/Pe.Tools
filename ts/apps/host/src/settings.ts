@@ -1,4 +1,4 @@
-import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
+import { settingsSchemaPath } from "./settings-schema.ts";
 import { lstat, stat } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { isUtf8 } from "node:buffer";

@@ -938,7 +938,6 @@ const domainInvariantsRule = {
     const checkCallEntries = K1_CALL_ENTRY_FILES.has(file);
     const checkFixtureLane =
       file === "apps/host/src/demo-owner.ts" ||
-      file === "packages/host-contracts/src/fixture-host.ts" ||
       ((file.startsWith("apps/web/src/") || /^products\/[^/]+\/web\/src\//.test(file)) &&
         !isTestOrFixture(file.replace(/fixture[^/]*\.[jt]sx?$/, "x.ts")) &&
         /fixture[^/]*\.[jt]sx?$/.test(file));

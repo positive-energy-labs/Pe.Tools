@@ -1,8 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
-import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";
+import type { Caller } from "@pe/host-contracts/agent";
 import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
+
+/*
+ * Pointers are transient citations per thread (ADR 0030 rule 10), kept until dismissed.
+ * Thread meta stores them and the kernel draws their highlight; there is no journal (ADR 0035 rule 9). A
+ * Pointer highlights; it never writes the page's selection, its attention fields or the camera.
+ */
+
+type Pointer = z.output<typeof pointerListSchema>[number];
+
+/** The thread's list, newest last. Dismissal removes one entry; nothing expires it. */
+interface Pointers {
+  threadId: string;
+  pointers: readonly Pointer[];
+}
 
 /**
  * The pointer surface (ADR 0030 rule 10), injected into the call route. Session

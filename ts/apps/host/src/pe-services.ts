@@ -34,7 +34,7 @@ import { homeLogLines } from "@pe/host-contracts/node/product-paths";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import { bindHostOrigin } from "@pe/runtime/context";
 import { settleOnce } from "@pe/runtime/obligation";
-import type { ShellBasis } from "../../../packages/host-contracts/src/agent/shell-state.ts";
+import type { ShellBasis } from "@pe/host-contracts/agent";
 import {
   acquireContentRoots,
   contentHomes,

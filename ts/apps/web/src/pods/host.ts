@@ -1,8 +1,13 @@
-import * as contracts from "./contract.ts";
+import {
+  author,
+  roster,
+  podMemberOfPage,
+  type podsValue,
+  type podsRosterValue,
+} from "./contract.ts";
 import { defineRead, type ReadR } from "@pe/host-core/reads";
 import { WorkRead, type Refused } from "@pe/host-core";
 import { Effect } from "effect";
-import { type PodMember, type podsValue, type podsRosterValue } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import {
   bindFile,
@@ -10,10 +15,8 @@ import {
   podMemberFile,
   podsRouteState,
   settingsCandidate,
+  type PodMember,
 } from "@pe/host-contracts/agent";
-
-import { podMemberOfPage as member } from "@pe/host-contracts/agent";
-import { compositionReadSchema } from "@pe/host-contracts/agent";
 
 type Result<A> = Effect.Effect<A, Refused, ReadR>;
 type Value = z.output<typeof podsValue>;
@@ -26,11 +29,11 @@ interface PodReads {
   runs(args: { pod: string; path?: string }): Result<{ runs: Value["runs"] }>;
 }
 export const podsReads = (pods: PodReads) => [
-  defineRead(contracts.roster, () => pods.list()),
+  defineRead(roster, () => pods.list()),
   defineRead(
-    contracts.author,
+    author,
     Effect.fn("Pods.author")(function* (args) {
-      const ref = member(args);
+      const ref = podMemberOfPage(args);
       const selected = ref?.path.endsWith(".json")
         ? { member: ref, ...(yield* pods.member(ref)) }
         : null;
@@ -45,7 +48,7 @@ export const podsReads = (pods: PodReads) => [
         same && work?.basis
           ? settingsCandidate(work.basis.rawContent, work.fields)
           : (selected?.content ?? "");
-      let composition: z.output<typeof compositionReadSchema> | null = null;
+      let composition: Value["composition"] = null;
       let json = false;
       let schemaRef: string | null = null;
       try {

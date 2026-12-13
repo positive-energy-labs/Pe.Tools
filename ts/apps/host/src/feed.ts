@@ -1,3 +1,4 @@
+import type { HostEvent, HostFactEntry } from "./host-facts.ts";
 import {
   FEED_PATH,
   feedDep,
@@ -5,8 +6,6 @@ import {
   type FeedDep,
   type FeedEvent,
   type FeedFact,
-  type HostEvent,
-  type HostFactEntry,
 } from "@pe/host-contracts/agent";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
 import type { RouteWorkspace } from "@pe/runtime";

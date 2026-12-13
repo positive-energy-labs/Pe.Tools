@@ -13,17 +13,9 @@ import {
   renderRoutesCs,
   ROUTES_CS,
 } from "../../../packages/host-contracts/scripts/route-links-cs.ts";
-import {
-  routeAddress,
-  routeAt,
-  routeKeys,
-  routeViewRoutes,
-} from "../../../packages/host-contracts/src/agent/route-address.ts";
-import {
-  appRouteByKey,
-  appRouteByPath,
-} from "../../../packages/host-contracts/src/agent/route-directory.ts";
-import { routeManifest } from "../../../packages/host-contracts/src/agent/route-manifest.ts";
+import { routeAddress, routeAt, routeKeys, routeViewRoutes } from "@pe/host-contracts/agent";
+import { appRouteByKey, appRouteByPath } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 

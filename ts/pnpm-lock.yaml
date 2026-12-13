@@ -139,6 +139,9 @@ importers:
       '@pe/browser':
         specifier: workspace:*
         version: link:packages/browser
+      '@pe/host-contracts':
+        specifier: workspace:*
+        version: link:packages/host-contracts
       '@types/node':
         specifier: 'catalog:'
         version: 25.9.2

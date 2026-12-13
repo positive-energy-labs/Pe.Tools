@@ -31,7 +31,6 @@ import type {
   ProjectHomeRefusal,
   ResolveHomesOptions,
 } from "../homes.ts";
-export { portableProjectPath } from "./project-pointer.ts";
 
 const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";

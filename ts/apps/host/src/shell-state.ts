@@ -22,7 +22,7 @@ import {
   type ShellRuns,
   type ShellTransfer,
   type ShellVector,
-} from "../../../packages/host-contracts/src/agent/shell-state.ts";
+} from "@pe/host-contracts/agent";
 import {
   cutOf,
   immutable,
