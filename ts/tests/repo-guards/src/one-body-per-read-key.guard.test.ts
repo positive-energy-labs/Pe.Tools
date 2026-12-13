@@ -28,7 +28,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
     .split("\0")
     .filter(
       (file) =>
-        /^(?:apps\/(?:host|web)|products\/[^/]+\/host|packages\/(?:host-internal|host-core))\/src\/.*\.tsx?$/.test(
+        /^(?:apps\/(?:host|web)|products\/[^/]+\/(?:host|contract)|packages\/(?:host-internal|host-core))\/src\/.*\.tsx?$/.test(
           file,
         ) &&
         !/(?:\.test|\.typecheck)\.tsx?$/.test(file) &&
@@ -48,6 +48,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
   );
   const checker = program.getTypeChecker();
   const bodies: string[] = [];
+  const declared: string[] = [];
   const violations: string[] = [];
   const isDefinition = (type: ts.Type): boolean =>
     type
@@ -67,6 +68,12 @@ test("every served read has one defineRead body, one registry, and no nested exe
         `${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${reason}`,
       );
     }
+    function noteKey(node: ts.Node, type: ts.Type | undefined, target: string[]) {
+      const key = type?.getProperty("key");
+      const value = key && checker.getTypeOfSymbolAtLocation(key, node);
+      if (value?.isStringLiteral()) target.push(value.value);
+      else reject(node, "expected a contract or literal read key");
+    }
     function visit(node: ts.Node) {
       if (ts.isCallExpression(node)) {
         const name = ts.isPropertyAccessExpression(node.expression)
@@ -76,12 +83,28 @@ test("every served read has one defineRead body, one registry, and no nested exe
         if (symbol && symbol.flags & ts.SymbolFlags.Alias)
           symbol = checker.getAliasedSymbol(symbol);
         const declaration = symbol?.valueDeclaration;
-        if (declaration && relative(root, declaration.getSourceFile().fileName) === registry) {
+        const owner = declaration && relative(root, declaration.getSourceFile().fileName);
+        if (
+          owner === "packages/host-contracts/src/agent/product.ts" &&
+          symbol?.name === "product"
+        ) {
+          const readings = checker.getTypeAtLocation(node).getProperty("readings");
+          if (!readings) reject(node, "product has no readings table");
+          else
+            for (const entry of checker.getTypeOfSymbolAtLocation(readings, node).getProperties()) {
+              const handle = checker.getTypeOfSymbolAtLocation(entry, node).getProperty("handle");
+              noteKey(node, handle && checker.getTypeOfSymbolAtLocation(handle, node), declared);
+            }
+        }
+        if (
+          file.startsWith("apps/web/") &&
+          owner === "packages/host-contracts/src/agent/handle.ts" &&
+          symbol?.name === "contract"
+        )
+          noteKey(node, checker.getTypeAtLocation(node), declared);
+        if (owner === registry) {
           if (symbol?.name === "defineRead") {
-            const key = checker.getTypeAtLocation(node).getProperty("key");
-            const value = key && checker.getTypeOfSymbolAtLocation(key, node);
-            if (value?.isStringLiteral()) bodies.push(value.value);
-            else reject(node, "defineRead requires one contract or literal key");
+            noteKey(node, checker.getTypeAtLocation(node), bodies);
           } else if (
             (symbol?.name === "makeReadRegistry" || symbol?.name === "from") &&
             file !== registry &&
@@ -131,6 +154,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
   const served = makeDesktopReadDefinitions({})
     .map((def) => def.key)
     .sort();
+  expect(declared.filter((key) => !served.includes(key))).toEqual([]);
   expect(served).toEqual([...new Set(served)]);
   expect(bodies.sort()).toEqual(served);
 }, 60_000);
