@@ -32,22 +32,41 @@ test("raw Work reads stay inside route-workspace internals", () => {
   expect(offenders).toEqual([]);
 });
 
-test("Pea has one capability admission door", () => {
-  const files = ["mcps", "product-catalog"].flatMap((name) =>
-    readdirSync(resolve(packages, name, "src"), { recursive: true }).map(
-      (file) => `${name}/src/${file}`,
-    ),
+test("Host Do owns capability admission with no product-catalog admission or private-origin binder", () => {
+  const root = resolve(import.meta.dirname, "../../..");
+  expect(existsSync(resolve(packages, "product-catalog/src/node/admission.ts"))).toBe(false);
+  const catalogPkg = JSON.parse(
+    readFileSync(resolve(packages, "product-catalog/package.json"), "utf8"),
+  ) as { exports?: Record<string, unknown> };
+  expect(catalogPkg.exports?.["./node/admission"]).toBeUndefined();
+
+  const clientFiles = ["mcps", "product-catalog"].flatMap((name) =>
+    readdirSync(resolve(packages, name, "src"), { recursive: true })
+      .map((file) => `${name}/src/${String(file).replaceAll("\\", "/")}`)
+      .filter((path) => path.endsWith(".ts")),
   );
-  const owners = files
-    .filter((path) => String(path).endsWith(".ts"))
-    .flatMap((path) =>
-      [
-        ...readFileSync(resolve(packages, String(path)), "utf8").matchAll(
-          /function runCapability\b/g,
-        ),
-      ].map(() => String(path).replaceAll("\\", "/")),
+  const clientOwners = clientFiles.flatMap((path) =>
+    [
+      ...readFileSync(resolve(packages, path), "utf8").matchAll(
+        /\bfunction runCapability\b|\bfrom\s+["']@pe\/product-catalog\/node\/admission["']/g,
+      ),
+    ].map(() => path),
+  );
+  expect(clientOwners).toEqual([]);
+
+  const hostCapabilityAct = readFileSync(resolve(root, "apps/host/src/capability-act.ts"), "utf8");
+  expect(hostCapabilityAct).toMatch(/export\s+async\s+function\s+actCapability\b/);
+
+  const hostSrcFiles = readdirSync(resolve(root, "apps/host/src"), { recursive: true })
+    .map((file) => `apps/host/src/${String(file).replaceAll("\\", "/")}`)
+    .filter((path) => /\.tsx?$/.test(path));
+  const privateOriginOffenders = hostSrcFiles.flatMap((path) => {
+    const source = readFileSync(resolve(root, path), "utf8");
+    return [...source.matchAll(/\bbindHostOrigin\b|\*\.pe\.invalid/g)].map(
+      (match) => `${path}:${source.slice(0, match.index).split("\n").length}`,
     );
-  expect(owners).toEqual(["product-catalog/src/node/admission.ts"]);
+  });
+  expect(privateOriginOffenders).toEqual([]);
 });
 
 test("the Work door uses the core Writer for every document mutation", () => {

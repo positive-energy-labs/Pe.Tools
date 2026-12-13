@@ -12,7 +12,6 @@
     "./client/cli-values": "./src/client/cli-values.ts",
     "./contracts": "./src/product-contracts.generated.ts",
     "./guides": "./src/guides.generated.ts",
-    "./node/admission": "./src/node/admission.ts",
     "./node/capabilities": "./src/node/capabilities.ts",
     "./node/families-admission": "./src/node/families-admission.ts",
     "./node/host-config": "./src/node/host-config.ts",
