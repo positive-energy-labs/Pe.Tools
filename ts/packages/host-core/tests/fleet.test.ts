@@ -7,7 +7,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { BridgeWireFields, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
-import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
+import { Clock, Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -1077,9 +1077,14 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       }),
   );
 
-  for (const firstUnknown of [true, false]) {
+  for (const [settlement, firstUnknown] of [
+    ["held POST", true],
+    ["held POST", false],
+    ["polled", true],
+    ["polled", false],
+  ] as const) {
     effectTest(
-      `Stop between queue turns after ${firstUnknown ? "unknown-request" : "still-running"}`,
+      `Stop between queue turns after ${firstUnknown ? "unknown-request" : "still-running"} (${settlement})`,
       () =>
         Effect.gen(function* () {
           const memory = createInMemoryTestLayer({ serviceName: "fleet-stop" });
@@ -1088,7 +1093,11 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           const runArrived = yield* Deferred.make<void>();
           const releaseRun = yield* Deferred.make<void>();
           let requestId = "";
-          let cancels = 0;
+          const accepted = yield* Deferred.make<void>();
+          const cancelInterrupted = yield* Deferred.make<void>();
+          const start = yield* Clock.currentTimeMillis;
+          const sends: number[] = [];
+          const held = settlement === "held POST";
           let polls = 0;
           const reply = (verdict: string, code?: string, status = 200) => ({
             status,
@@ -1101,18 +1110,36 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                 if (req.method === "POST" && req.path === "/op/run") {
                   requestId = (JSON.parse(req.body!) as { requestId: string }).requestId;
                   yield* Deferred.succeed(runArrived, undefined);
+                  if (held) {
+                    const stopped = yield* Deferred.await(accepted).pipe(
+                      Effect.timeoutOption("2500 millis"),
+                    );
+                    return reply(Option.isSome(stopped) ? "cancelled" : "ok");
+                  }
                   yield* Deferred.await(releaseRun);
                   return reply("started");
                 }
                 if (req.method === "POST" && req.path === `/op/${requestId}/cancel`) {
-                  cancels++;
-                  if (firstUnknown && cancels === 1)
+                  const elapsed = (yield* Clock.currentTimeMillis) - start;
+                  sends.push(elapsed);
+                  if (firstUnknown && sends.length === 1)
                     return reply("refused", "op.unknown-request", 404);
-                  return cancels < 4 ? reply("started", "op.still-running") : reply("cancelled");
+                  if (held ? elapsed < 1500 : sends.length < 4)
+                    return reply("started", "op.still-running");
+                  // The run can return its terminal receipt before the accepted cancel's HTTP
+                  // response arrives. Closing the wire attempt must interrupt that pending send.
+                  const accept = Deferred.succeed(accepted, undefined);
+                  yield* held && firstUnknown
+                    ? accept.pipe(
+                        Effect.andThen(Effect.never),
+                        Effect.onInterrupt(() => Deferred.succeed(cancelInterrupted, undefined)),
+                      )
+                    : accept;
+                  return reply("cancelled");
                 }
                 if (req.method === "GET" && req.path === `/op/${requestId}`) {
                   polls++;
-                  return reply(cancels >= 4 ? "cancelled" : polls < 5 ? "running" : "ok");
+                  return reply(sends.length >= 4 ? "cancelled" : polls < 5 ? "running" : "ok");
                 }
                 return yield* base.exchange(sid, req);
               }),
@@ -1125,7 +1152,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Layer.provide(
                 Layer.succeed(RevitFleetLimits, {
                   ...RevitFleetLimits.defaultValue(),
-                  cancelRetryTimeout: firstUnknown ? "400 millis" : "1 second",
+                  cancelRetryTimeout: !held && firstUnknown ? "400 millis" : "1 second",
                 }),
               ),
             ),
@@ -1150,17 +1177,31 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             .pipe(Effect.provide(ctx));
           yield* Deferred.await(runArrived);
           const stop = yield* Effect.forkChild(journal.cancel(action.id, by));
-          yield* TestClock.adjust("1500 millis");
-          // Stop must return even while POST /op/run is held. With a short deadline,
-          // the settlement poll must carry the outstanding Stop across later turns.
+          if (held) {
+            // A second Stop on the same dispatched attempt shares the delivery schedule.
+            const second = yield* Effect.forkChild(Context.get(ctx, RevitFleet).cancel(requestId));
+            yield* TestClock.adjust("1 second");
+            expect(stop.pollUnsafe()?._tag).toBe("Success");
+            expect(second.pollUnsafe()?._tag).toBe("Success");
+            expect(yield* Deferred.isDone(accepted)).toBe(false);
+          } else {
+            // Release the POST after the short Stop deadline. The fourth cancel must still
+            // reach the bridge while the fleet is polling for the terminal receipt.
+            yield* TestClock.adjust("400 millis");
+            if (firstUnknown) expect(stop.pollUnsafe()?._tag).toBe("Success");
+            expect(sends).toEqual([0, 250]);
+            yield* Deferred.succeed(releaseRun, undefined);
+          }
+          yield* TestClock.adjust("3 seconds");
           yield* Fiber.join(stop);
-          const beforeSettlement = cancels;
-          yield* Deferred.succeed(releaseRun, undefined);
-          yield* TestClock.adjust("2 seconds");
           const settled = yield* journal.wait(action.id);
           expect(settled.steps[0]!.state).toBe("cancelled");
           expect(settled.state).toBe("cancelled");
-          expect(beforeSettlement).toBe(firstUnknown ? 2 : 4);
+          if (held) expect(polls).toBe(0);
+          else expect(polls).toBeGreaterThan(0);
+          if (held && firstUnknown) expect(yield* Deferred.isDone(cancelInterrupted)).toBe(true);
+          yield* TestClock.adjust("5 seconds");
+          expect(sends).toEqual(held ? [0, 250, 500, 750, 1000, 1250, 1500] : [0, 250, 500, 750]);
         }),
     );
   }
