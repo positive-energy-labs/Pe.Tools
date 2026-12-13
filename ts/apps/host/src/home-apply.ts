@@ -87,6 +87,21 @@ const resolveHomeAddress = (
 export const addressOf = (file: HomeFileAt) =>
   Effect.flatMap(ContentStore, (content) => resolveHomeAddress(file, content));
 
+/** List regular files under a home directory via `ContentStore.list` (empty array when absent/empty). */
+export const listHomeDir = (
+  services: Context.Context<HomesServices>,
+  dir: HomeFileAt,
+  identity: RequestIdentityValue,
+) =>
+  runHomes(
+    services,
+    identity,
+    Effect.gen(function* () {
+      const at = yield* addressOf(dir);
+      return yield* (yield* ContentStore).list(at).pipe(Effect.mapError(fromContent));
+    }),
+  );
+
 export type HomesServices = HomesService | ContentStore | AuthorityDb | RunRegistry;
 
 export type HomeOutcome<A> =
@@ -145,16 +160,11 @@ export const applyHome = async (
   return res.ok ? { ok: true, value: res.value[0]! } : res;
 };
 
-/**
- * Apply file writes/deletions through `HomesService.apply` with real `home_write.seq` history and
- * automatic rollback on failure. With `concurrency > 1`, leading edits run concurrently and the
- * final edit (e.g. `pod.json`) lands strictly last; any failure rolls back every landed write.
- */
+/** Apply file writes/deletions atomically through one `HomesService.apply` batch with `home_write.seq` history. */
 export const applyHomeEdits = (
   services: Context.Context<HomesServices>,
   edits: readonly HomeFileEdit[],
   identity: RequestIdentityValue,
-  options?: { readonly concurrency?: number },
 ): Promise<HomeOutcome<readonly HomeWrite[]>> =>
   runHomes(
     services,
@@ -162,28 +172,11 @@ export const applyHomeEdits = (
     Effect.gen(function* () {
       const by = yield* writerFromContext;
       const content = yield* ContentStore;
-      const homes = yield* HomesService;
       const listed = edits.some((e) => e.file.tier !== "project")
         ? yield* content.homes.pipe(Effect.mapError(fromContent))
         : undefined;
       const resolved = yield* Effect.forEach(edits, (e) => toHomeEdit(e, content, listed));
-      if (!options?.concurrency || options.concurrency <= 1 || resolved.length <= 1)
-        return yield* homes.apply(resolved, by);
-      const settled = yield* Effect.forEach(
-        resolved.slice(0, -1),
-        (edit) => Effect.exit(homes.apply([edit], by)),
-        { concurrency: options.concurrency },
-      );
-      const landed = settled.flatMap((exit) => (Exit.isSuccess(exit) ? exit.value : []));
-      const failed = settled.find(Exit.isFailure);
-      const tail = failed ? undefined : yield* Effect.exit(homes.apply([resolved.at(-1)!], by));
-      const failure = failed ?? (tail && Exit.isFailure(tail) ? tail : undefined);
-      if (failure) {
-        for (const write of [...landed].reverse())
-          yield* homes.undo(write.seq, by).pipe(Effect.ignore);
-        return yield* Effect.failCause(failure.cause);
-      }
-      return [...landed, ...(tail && Exit.isSuccess(tail) ? tail.value : [])];
+      return yield* (yield* HomesService).apply(resolved, by);
     }),
   );
 
@@ -195,6 +188,7 @@ export async function withHomesServices<A>(
   fn: (services: Context.Context<HomesServices>) => Promise<A>,
 ): Promise<A> {
   if (provided) return fn(provided);
+  const noop = () => Effect.void;
   const base = Layer.mergeAll(
     desktopAuthorityDbLayer(join(machine.state, "pe.db")),
     desktopBlobStoreLayer(join(machine.state, "blobs")),
@@ -204,11 +198,7 @@ export async function withHomesServices<A>(
     }),
     Layer.succeed(
       RunRegistry,
-      RunRegistry.of({
-        open: () => Effect.void,
-        apply: () => Effect.void,
-        assertRunAdmission: () => Effect.void,
-      }),
+      RunRegistry.of({ open: noop, apply: noop, assertRunAdmission: noop }),
     ),
   );
   // effect-edge: island, phase 5

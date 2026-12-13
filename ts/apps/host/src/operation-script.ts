@@ -127,6 +127,13 @@ const dispatchNativeOnFleet = Effect.fn("OperationScript.dispatchNative")(functi
   }
 });
 
+const readJsonBase64 = (base64: string) =>
+  JSON.parse(
+    Buffer.from(base64, "base64")
+      .toString("utf8")
+      .replace(/^\uFEFF/, ""),
+  );
+
 /** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
   fleet: RevitFleet["Service"],
@@ -154,11 +161,7 @@ export function runPodScript(
         const bundle = sourceBundleSchema.nullish().parse(sealedInput.sourceBundle);
         const manifest = bundle?.files.find((file) => file.path === "pod.json");
         if (!manifest) return undefined;
-        const raw = JSON.parse(
-          Buffer.from(manifest.bytesBase64, "base64")
-            .toString("utf8")
-            .replace(/^\uFEFF/, ""),
-        );
+        const raw = readJsonBase64(manifest.bytesBase64);
         return raw.for === undefined ? undefined : podModelSchema.parse(raw.for);
       },
       catch: () =>
@@ -275,11 +278,7 @@ export async function freezeScript(
   if (manifest) {
     let id: unknown;
     try {
-      id = JSON.parse(
-        Buffer.from(manifest.bytesBase64, "base64")
-          .toString("utf8")
-          .replace(/^\uFEFF/, ""),
-      ).id;
+      id = readJsonBase64(manifest.bytesBase64).id;
     } catch {
       /* Native preparation owns malformed manifest refusal. */
     }

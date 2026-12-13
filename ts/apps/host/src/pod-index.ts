@@ -488,16 +488,12 @@ async function scanHome(
 ): Promise<PackageListing> {
   const key = rootKey(root),
     epoch = cacheEpoch;
-  let entry = homeCache.get(key);
-  if (!entry) homeCache.set(key, (entry = {}));
-  if (entry.inFlight) {
-    if (Date.now() - entry.inFlight.startedAt >= staleInFlightMs) {
-      entry.inFlight.stop.abort();
-      entry.inFlight = undefined;
-    } else if (entry.inFlight.timedOut && entry.lastGood) {
-      return staleFallback(root, entry, entry.failure ?? `Home '${root}' timed out`);
-    }
-  }
+  const entry = homeCache.get(key) ?? (homeCache.set(key, {}), homeCache.get(key)!);
+  if (entry.inFlight && Date.now() - entry.inFlight.startedAt >= staleInFlightMs) {
+    entry.inFlight.stop.abort();
+    entry.inFlight = undefined;
+  } else if (entry.inFlight?.timedOut && entry.lastGood)
+    return staleFallback(root, entry, entry.failure ?? `Home '${root}' timed out`);
   if (!entry.inFlight) {
     const stop = new AbortController();
     const cur = {
@@ -507,18 +503,18 @@ async function scanHome(
       promise: walker(root, stop.signal, entry.lastGood?.packages)
         .then((listing) => {
           if (cacheEpoch === epoch && !stop.signal.aborted) {
-            entry!.lastGood = listing;
-            entry!.failure = undefined;
+            entry.lastGood = listing;
+            entry.failure = undefined;
           }
           return listing;
         })
         .catch((err) => {
           const reason = message(err);
-          if (cacheEpoch === epoch && !stop.signal.aborted) entry!.failure = reason;
-          return staleFallback(root, entry!, reason);
+          if (cacheEpoch === epoch && !stop.signal.aborted) entry.failure = reason;
+          return staleFallback(root, entry, reason);
         })
         .finally(() => {
-          if (entry!.inFlight === cur) entry!.inFlight = undefined;
+          if (entry.inFlight === cur) entry.inFlight = undefined;
         }),
     };
     entry.inFlight = cur;
@@ -527,8 +523,8 @@ async function scanHome(
   return raceTimeout(flight.promise, timeoutMs, () => {
     flight.timedOut = true;
     const reason = `Home work exceeded ${timeoutMs} ms reading '${root}'`;
-    if (cacheEpoch === epoch) entry!.failure = reason;
-    return staleFallback(root, entry!, reason);
+    if (cacheEpoch === epoch) entry.failure = reason;
+    return staleFallback(root, entry, reason);
   });
 }
 

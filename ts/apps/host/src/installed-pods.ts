@@ -19,6 +19,7 @@ import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import {
   applyHome,
   applyHomeEdits,
+  listHomeDir,
   withHomesServices,
   type HomeFileEdit,
   type HomesServices,
@@ -149,13 +150,33 @@ export async function pruneEmptyDirs(root: string, files: readonly string[]): Pr
   for (const d of [...dirs].sort((a, b) => b.length - a.length)) await rmdir(d).catch(() => {});
 }
 
-const adoptCaptures = async (
-  entries: Iterable<readonly [string, Buffer]>,
-  captures?: PictureCaptures,
-) => {
-  if (!captures) return;
-  for (const [p, b] of entries) if (CAPTURE_MEMBER.exec(p)?.[2] === "png") await captures.adopt(b);
-};
+async function podFolderOccupied(
+  services: Context.Context<HomesServices>,
+  homeRoot: string,
+  podsRoot: string,
+  everyRoot: string | readonly string[],
+  id: string,
+): Promise<string | undefined> {
+  for (const root of [everyRoot].flat()) {
+    const dir = join(root, id);
+    const stat = await lstat(dir).catch(isNotFound);
+    if (!stat) continue;
+    if (!stat.isDirectory()) return `Pod path is not a directory: ${dir}`;
+    if (resolve(root) === resolve(podsRoot)) {
+      const listed = await listHomeDir(
+        services,
+        { tier: "user", root: homeRoot, path: dir },
+        bootstrapIdentity(),
+      );
+      if (!listed.ok) return listed.refused.message;
+      if (listed.value.length > 0) return `Pod folder is occupied: ${dir}`;
+    } else if (
+      (await readdir(dir, { recursive: true, withFileTypes: true })).some((e) => e.isFile())
+    )
+      return `Pod folder is occupied: ${dir}`;
+  }
+  return undefined;
+}
 
 export async function podFolderConflict(
   id: string,
@@ -170,37 +191,36 @@ export async function podFolderConflict(
 
 function vendorSettings(podId: string, files: Map<string, Buffer>, listing: PackageListing): void {
   const pending: { owner: string; path: string }[] = [];
-  const holders = (n: unknown): { obj: Record<string, unknown>; key: "$include" | "$preset" }[] =>
-    Array.isArray(n)
-      ? n.flatMap(holders)
-      : n && typeof n === "object"
-        ? Object.entries(n as Record<string, unknown>).flatMap(([k, v]) =>
-            (k === "$include" || k === "$preset") && typeof v === "string"
-              ? [{ obj: n as Record<string, unknown>, key: k }]
-              : holders(v),
-          )
-        : [];
   const rewrite = (src: string, bytes: Buffer, owner: string | null): Buffer => {
     const root: unknown = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
     let changed = false;
-    for (const h of holders(root)) {
-      const text = h.obj[h.key] as string;
-      const m = /^@([^/]+)\/(.+)$/.exec(text);
-      const rel = m?.[2]?.replaceAll("\\", "/") ?? "";
-      if (
-        !m ||
-        (m[1] !== "local" && !packageIdSchema.safeParse(m[1]).success) ||
-        rel.startsWith("/") ||
-        rel.split("/").some((s) => !s || s === "." || s === "..")
-      )
-        throw Error(`Cannot vendor '${src}': unsafe directive reference '${text}'.`);
-      const foreign = m[1] === "local" ? owner : m[1] === podId && owner === null ? null : m[1]!;
-      if (foreign === null) continue;
-      const path = `settings/${/\.json$/i.test(rel) ? rel : `${rel}.json`}`;
-      pending.push({ owner: foreign, path });
-      h.obj[h.key] = `@local/_vendor/${foreign}/${path.slice(9)}`;
-      changed = true;
-    }
+    const visit = (n: unknown): void => {
+      if (Array.isArray(n)) return n.forEach(visit);
+      if (!n || typeof n !== "object") return;
+      const obj = n as Record<string, unknown>;
+      for (const [k, v] of Object.entries(obj)) {
+        if ((k !== "$include" && k !== "$preset") || typeof v !== "string") {
+          visit(v);
+          continue;
+        }
+        const m = /^@([^/]+)\/(.+)$/.exec(v);
+        const rel = m?.[2]?.replaceAll("\\", "/") ?? "";
+        if (
+          !m ||
+          (m[1] !== "local" && !packageIdSchema.safeParse(m[1]).success) ||
+          rel.startsWith("/") ||
+          rel.split("/").some((s) => !s || s === "." || s === "..")
+        )
+          throw Error(`Cannot vendor '${src}': unsafe directive reference '${v}'.`);
+        const foreign = m[1] === "local" ? owner : m[1] === podId && owner === null ? null : m[1]!;
+        if (foreign === null) continue;
+        const path = `settings/${/\.json$/i.test(rel) ? rel : `${rel}.json`}`;
+        pending.push({ owner: foreign, path });
+        obj[k] = `@local/_vendor/${foreign}/${path.slice(9)}`;
+        changed = true;
+      }
+    };
+    visit(root);
     return changed ? Buffer.from(`${JSON.stringify(root, null, 2)}\n`) : bytes;
   };
   for (const p of [...files.keys()].filter((k) => /^settings\/.+\.json$/i.test(k)))
@@ -275,7 +295,19 @@ async function offerOne(
     id,
     reason,
   });
-  const recordState = () =>
+  const toEdit = (
+    dir: string,
+    p: string,
+    bytes: Buffer | null,
+    expectedSha256: string | null,
+  ): HomeFileEdit => ({
+    file: { tier: "user", root: env.homeRoot, path: join(dir, p) },
+    bytes,
+    expectedSha256,
+  });
+  const finish = async (reconcile: boolean) => {
+    for (const [p, b] of files)
+      if (CAPTURE_MEMBER.exec(p)?.[2] === "png") await env.captures?.adopt(b);
     writeKvJson(
       env.machine,
       SHIPPED_STATE_NS,
@@ -283,15 +315,16 @@ async function offerOne(
       { fingerprint, members: hashes },
       shippedStateSchema,
     );
+    await activateImportedPackage(id, env.podsRoot);
+    if (reconcile) await reconcilePackageChanges();
+  };
 
   if (installed) {
     if (resolve(dirname(installed.directory)) !== resolve(env.podsRoot))
       return present(`installed at '${installed.directory}'`);
     setShippedPodUpdateRefusal(id, undefined);
-    if (matchesBaseline(installed.members, hashes)) {
-      recordState();
+    if (matchesBaseline(installed.members, hashes))
       return present(`installed in folder '${installed.folder}'`);
-    }
     const prior = readKvJson(env.machine, SHIPPED_STATE_NS, id, shippedStateSchema);
     const fresh = await captureDirectory(installed.directory, env.signal);
     if (!prior || fresh.diagnostics.length || !matchesBaseline(fresh.members, prior.members)) {
@@ -306,21 +339,12 @@ async function offerOne(
     }
     const byPath = new Map(fresh.members.map((m) => [m.path, m]));
     const deleted = fresh.members.filter((m) => !files.has(m.path)).map((m) => m.path);
-    const toEdit = (
-      p: string,
-      bytes: Buffer | null,
-      expectedSha256: string | null,
-    ): HomeFileEdit => ({
-      file: { tier: "user", root: env.homeRoot, path: join(installed.directory, p) },
-      bytes,
-      expectedSha256,
-    });
     const edits: HomeFileEdit[] = [
       ...[...files.entries()]
         .filter(([p]) => byPath.get(p)?.sha256 !== hashes[p])
         .sort(([a], [b]) => Number(a === "pod.json") - Number(b === "pod.json"))
-        .map(([p, b]) => toEdit(p, b, byPath.get(p)?.sha256 ?? null)),
-      ...deleted.map((p) => toEdit(p, null, byPath.get(p)!.sha256)),
+        .map(([p, b]) => toEdit(installed.directory, p, b, byPath.get(p)?.sha256 ?? null)),
+      ...deleted.map((p) => toEdit(installed.directory, p, null, byPath.get(p)!.sha256)),
     ];
     env.signal?.throwIfAborted();
     const applied = await applyHomeEdits(env.services, edits, bootstrapIdentity());
@@ -335,27 +359,24 @@ async function offerOne(
       installed.directory,
       deleted.map((rel) => join(installed.directory, rel)),
     );
-    await adoptCaptures(files, env.captures);
-    recordState();
-    await activateImportedPackage(id, env.podsRoot);
-    await reconcilePackageChanges();
+    await finish(true);
     return { archive, sha256: fingerprint, outcome: "updated", id, folder: installed.folder };
   }
 
-  const conflict = await podFolderConflict(id, env.everyRoot);
-  if (conflict) return present(conflict);
+  const occupied = await podFolderOccupied(
+    env.services,
+    env.homeRoot,
+    env.podsRoot,
+    env.everyRoot,
+    id,
+  );
+  if (occupied) return { archive, sha256: fingerprint, outcome: "refused", reason: occupied };
   const dir = join(env.podsRoot, id);
-  const edits: HomeFileEdit[] = [...files.entries()]
+  const edits = [...files.entries()]
     .sort(([a], [b]) => Number(a === "pod.json") - Number(b === "pod.json"))
-    .map(([p, b]) => ({
-      file: { tier: "user", root: env.homeRoot, path: join(dir, p) },
-      bytes: b,
-      expectedSha256: null,
-    }));
+    .map(([p, b]) => toEdit(dir, p, b, null));
   env.signal?.throwIfAborted();
-  const created = await applyHomeEdits(env.services, edits, bootstrapIdentity(), {
-    concurrency: 8,
-  });
+  const created = await applyHomeEdits(env.services, edits, bootstrapIdentity());
   if (!created.ok) {
     await pruneEmptyDirs(
       env.podsRoot,
@@ -363,9 +384,7 @@ async function offerOne(
     );
     return { archive, sha256: fingerprint, outcome: "refused", reason: created.refused.message };
   }
-  await adoptCaptures(files, env.captures);
-  recordState();
-  await activateImportedPackage(id, env.podsRoot);
+  await finish(false);
   return { archive, sha256: fingerprint, outcome: "imported", id, folder: id };
 }
 
@@ -389,7 +408,7 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
     const def = scriptingWorkspaceIdentity.defaultWorkspaceKey;
     if (
       !existing.packages.some((p) => p.id === def) &&
-      !(await podFolderConflict(def, everyRoot))
+      !(await podFolderOccupied(services, homeRoot, podsRoot, everyRoot, def))
     ) {
       const body = `${JSON.stringify({ schemaVersion: 2, id: def, name: def, version: "0.1.0", entrypoints: [] }, null, 2)}\n`;
       const wrote = await applyHome(
@@ -457,7 +476,11 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
             (!installed || !hasShippedPodUpdateRefusal(installed.id))
               ? { archive: pod.folder, sha256: fingerprint, outcome: "offered-before" }
               : outcome;
-          if (recorded.outcome !== "refused")
+          if (
+            recorded.outcome === "imported" ||
+            recorded.outcome === "updated" ||
+            recorded.outcome === "present"
+          )
             ledger.offered[fingerprint] = {
               archive: pod.folder,
               at: new Date().toISOString(),
