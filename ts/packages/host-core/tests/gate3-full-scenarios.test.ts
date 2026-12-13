@@ -1042,6 +1042,49 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
     }),
   );
 
+  effectTest(
+    "a replacement incarnation on the same session cannot settle a receipt-only unknown write",
+    () =>
+      Effect.gen(function* () {
+        const { a } = yield* bootTwoHosts(
+          { name: "restart-receipt-only", core: { fleet: { maxSettlementPolls: 0 } } },
+          { name: "independent" },
+        );
+        yield* openDocument(a, 3101);
+        const by = yield* mintWriter(a, yield* identifyOn(a, OWNER));
+        const fleet = Context.get(a.ctx, RevitFleet);
+        const journal = Context.get(a.ctx, ActionJournal);
+        const command: Command<string, string> = {
+          key: "parameters.apply",
+          bind: (id) =>
+            Effect.succeed({
+              prepared: id,
+              claims: [{ kind: "receipt", id: `plan-${id}` }],
+              consumes: [],
+              footprint: [],
+            }),
+          run: (requestId, step) =>
+            Effect.gen(function* () {
+              const target = (yield* fleet.roster).documents[0]!.act;
+              yield* step.native({ requestId, target, sessionId: SESSION, key: "apply", body: {} });
+              return {};
+            }),
+        };
+        a.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+        expect((yield* executeCommand(a, command, "old-rcpt", by, { id: "old-rcpt" })).state).toBe(
+          "unknown",
+        );
+        const next = sseSnapshot(0, 1).replaceAll(FENCE.incarnationId, "inc-2");
+        yield* a.controls.revit.pushEvent(SESSION, next);
+        yield* settle(
+          fleet.roster.pipe(Effect.map((r) => r.sessions[0]?.incarnationId === "inc-2")),
+        );
+        yield* journal.reconcile();
+        expect((yield* journal.wait("old-rcpt")).state).toBe("unknown");
+        expect(a.exchanges.map((request) => request.method)).toEqual(["POST"]);
+      }),
+  );
+
   effectTest("a document change while queued refuses the write before stamp or transport", () =>
     Effect.gen(function* () {
       const { a } = yield* bootTwoHosts({ name: "dispatch" }, { name: "independent" });

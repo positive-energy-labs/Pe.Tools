@@ -561,7 +561,7 @@ function heldClaims(db: CoreDb, draft: Draft): ReadonlyArray<Claim> {
   );
   const exclusive =
     draft.state === "running" ||
-    (draft.state === "unknown" && !executeMark(db, draft.id)?.released);
+    (draft.state === "unknown" && unsettled(draft) && !executeMark(db, draft.id)?.released);
   return draft.claims.filter((claim) => (claim.kind === "receipt" ? spent : exclusive));
 }
 
@@ -660,52 +660,79 @@ const executeMark = (db: CoreDb, id: string) => {
     .where(and(eq(kv.ns, EXECUTE_NS), eq(kv.key, id)))
     .get();
   return row
-    ? (JSON.parse(row.value) as { readonly ran: boolean; readonly released?: true })
+    ? (JSON.parse(row.value) as {
+        readonly ran: boolean;
+        readonly released?: true;
+        readonly replaced?: true;
+      })
     : null;
 };
 
-/** Death ends exclusivity, never proves a result. Record it beside the run marker so a later
- * incomplete roster cannot reacquire the lock or recover the attempt from a replacement process. */
+/** Death ends exclusivity, never proves a result. Track `released` (session absent or replaced:
+ * frees exclusive claims) separately from `replaced` (new incarnation on the same session id:
+ * permanently fences recovery reads so a replacement process cannot falsely settle `unknown`). */
 function releaseEndedClaims(db: CoreDb, roster: FleetRoster) {
   if (!roster.complete) return;
   const rows = db
-    .select({ json: command.receiptJson })
+    .select({ json: command.receiptJson, mark: kv.value })
     .from(command)
     .innerJoin(kv, and(eq(kv.ns, EXECUTE_NS), eq(kv.key, command.id)))
     .where(
       and(
         eq(command.state, "unknown"),
-        sql`json_extract(${kv.value}, '$.released') IS NULL`,
-        sql`json_array_length(${command.receiptJson}, '$.claims') > 0`,
+        sql`(json_extract(${kv.value}, '$.released') IS NULL OR json_extract(${kv.value}, '$.replaced') IS NULL)`,
       ),
     )
     .all();
-  for (const { json } of rows) {
+  for (const { json, mark } of rows) {
+    const parsedMark = JSON.parse(mark) as { readonly released?: true; readonly replaced?: true };
     const draft = parseDraft(json);
-    if (!draft.claims.some((claim) => claim.kind !== "receipt")) continue;
     const open = draft.steps.filter((step) => step.state === "unknown");
     if (!open.length) continue;
-    const ended = open.every((step) => {
+    let allEnded = true;
+    let anyReplaced = false;
+    for (const step of open) {
       const session = step.session ?? sessionOf(draft.target);
-      if (step.via || !step.dispatchedAt || !session) return false;
+      if (step.via || !step.dispatchedAt || !session) {
+        allEnded = false;
+        continue;
+      }
       const live = roster.sessions.find((ref) => ref.sessionId === session);
-      if (!live) return true;
-      if (!live.incarnationId) return false;
+      if (!live) continue;
+      if (!live.incarnationId) {
+        allEnded = false;
+        continue;
+      }
       const attempt = db
         .select({ fence: opAttempt.openFence })
         .from(opAttempt)
         .where(and(eq(opAttempt.commandId, draft.id), eq(opAttempt.id, step.id)))
         .get();
-      if (!attempt?.fence) return false;
+      if (!attempt?.fence) {
+        allEnded = false;
+        continue;
+      }
       const { incarnationId } = JSON.parse(attempt.fence) as DocumentActTarget["fence"];
-      return !!incarnationId && incarnationId !== live.incarnationId;
-    });
-    if (ended)
+      if (!!incarnationId && incarnationId !== live.incarnationId) {
+        anyReplaced = true;
+      } else {
+        allEnded = false;
+      }
+    }
+    const setReleased = allEnded && !parsedMark.released;
+    const setReplaced = allEnded && anyReplaced && !parsedMark.replaced;
+    if (setReleased || setReplaced) {
+      const next = {
+        ...parsedMark,
+        ...(setReleased ? { released: true as const } : {}),
+        ...(setReplaced ? { replaced: true as const } : {}),
+      };
       db.update(kv)
-        .set({ value: sql`json_set(${kv.value}, '$.released', json('true'))` })
+        .set({ value: JSON.stringify(next) })
         .where(and(eq(kv.ns, EXECUTE_NS), eq(kv.key, draft.id)))
         .returning({ key: kv.key })
         .all();
+    }
   }
 }
 const unsettled = (draft: Draft) =>
@@ -896,7 +923,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       const step = row?.draft.steps.find((s) => s.id === stepId);
       if (!row || !step || (step.state !== "running" && step.state !== "unknown")) return false;
       // A complete roster may have retired the original session during this recovery read.
-      if (via === "recovery" && executeMark(tx, id)?.released) return false;
+      if (via === "recovery" && executeMark(tx, id)?.replaced) return false;
       const trusted = sha !== null;
       const unproven = { state: "unknown" as const, error: blocked.unproven, status: 503 };
       const evidenceFields = (
@@ -1548,7 +1575,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             const row = load(tx, id);
             if (!row || (row.draft.state !== "running" && row.draft.state !== "unknown"))
               return null;
-            if (row.draft.state === "unknown" && executeMark(tx, id)?.released) return null;
+            if (row.draft.state === "unknown" && executeMark(tx, id)?.replaced) return null;
             const { draft } = row;
             decide(draft);
             if (Exit.isFailure(exit) && draft.state === "succeeded") {
@@ -1864,7 +1891,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           yield* db.tx("journal.release-ended", (tx) => releaseEndedClaims(tx, roster));
         // `execute` rows this process parked `unknown`: their own `recover` settles them.
         for (const [id, park] of [...parked]) {
-          if (yield* db.read((tx) => executeMark(tx, id)?.released)) {
+          if (yield* db.read((tx) => executeMark(tx, id)?.replaced)) {
             parked.delete(id);
             continue;
           }
@@ -1904,7 +1931,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             continue;
           }
           const row = yield* db.read((tx) =>
-            executeMark(tx, attempt.commandId)?.released ? null : load(tx, attempt.commandId),
+            executeMark(tx, attempt.commandId)?.replaced ? null : load(tx, attempt.commandId),
           );
           const step = row?.draft.steps.find((s) => s.id === attempt.id);
           if (!row || !step) continue;
