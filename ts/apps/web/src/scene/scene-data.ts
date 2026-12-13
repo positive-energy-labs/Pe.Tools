@@ -132,6 +132,14 @@ class SceneData {
     };
   };
   private publish(snapshot: SourceSnapshot) {
+    if (
+      snapshot.state === "ready" &&
+      this.current.state === "ready" &&
+      snapshot.data === this.current.data &&
+      (snapshot.notice ?? null) === (this.current.notice ?? null)
+    )
+      return;
+    if (snapshot.state === "pending" && this.current.state === "pending") return;
     this.current = snapshot;
     for (const listener of this.listeners) listener();
   }
@@ -151,17 +159,14 @@ class SceneData {
         owned.release = () => clearTimeout(retry);
         const send = (delay: number) => {
           if (abort.signal.aborted || !this.listeners.size) return;
-          const call = (request: ReturnType<typeof sceneRequest>) =>
-            callHostRpc("revit.detail.space-scene", request, {
-              documentKey: source.document,
-              signal: abort.signal,
-            });
-          const operation = call(source.request).then((value) => ({ value, notice: null }));
-          void operation
-            .then(({ value: { id }, notice }) => {
+          void callHostRpc("revit.detail.space-scene", source.request, {
+            documentKey: source.document,
+            signal: abort.signal,
+          })
+            .then(({ id }) => {
               abort.signal.throwIfAborted();
-              putReceipt(this.key, { id, notice });
-              follow(id, notice, false);
+              putReceipt(this.key, { id, notice: null });
+              follow(id, null, false);
             })
             .catch((error: unknown) => {
               if (abort.signal.aborted) return;
@@ -190,7 +195,9 @@ class SceneData {
           unsub?.();
         };
         owned.release = releaseArtifact;
+        let notified = false;
         const update = () => {
+          notified = true;
           const snapshot = artifact.read();
           if (snapshot.state === "failed" && fromCache && !fallbackTriggered) {
             // Persisted receipt pointed to an evicted or unreadable artifact; drop and recapture.
@@ -205,7 +212,7 @@ class SceneData {
         };
         unsub = artifact.subscribe(update);
         if (released) unsub();
-        else update();
+        else if (!notified) update();
       };
       const cached = receipts.get(this.key);
       if (cached) {

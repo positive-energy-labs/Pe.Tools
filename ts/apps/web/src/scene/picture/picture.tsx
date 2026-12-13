@@ -378,7 +378,12 @@ export function Picture<L extends string, F extends string>({
   const capture = fixture ? { ...captured, meshes: fixture, focusMeshes: fixture } : captured;
   const pictureDocument = native ?? source.doc;
   const pictureKey = request ? pictureDocument : null;
-  const { read, holding } = usePictureRead(capture, pictureKey, source.label, source.refreshing);
+  const { read, holding, displayState } = usePictureRead(
+    capture,
+    pictureKey,
+    source.label,
+    source.refreshing,
+  );
   const meshes = read.meshes;
   const bounds = useMemo<PictureBounds | null>(() => {
     if (meshes)
@@ -846,7 +851,7 @@ export function Picture<L extends string, F extends string>({
               className="size-full"
               meshes={meshes}
               focusMeshes={read.focusMeshes}
-              pickingEnabled={!read.pending || read.focusReady === true}
+              pickingEnabled={displayState === "current"}
               orbit={orbit}
               orbitPivot={stage.orbitPivot}
               wheelHost={pictureHost}

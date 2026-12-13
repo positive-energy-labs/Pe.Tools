@@ -55,18 +55,23 @@ const sourcesChanged = (a: Psc1Metadata["evidence"], b: Psc1Metadata["evidence"]
       ),
   );
 
-function evictOne<T>(map: Map<string, Entry<T>>): boolean {
+function evictOne<T>(map: Map<string, Entry<T>>): Entry<T> | undefined {
   let victim: string | undefined;
+  let victimEntry: Entry<T> | undefined;
   for (const [key, entry] of map) {
     if (entry.optional) {
       victim = key;
+      victimEntry = entry;
       break;
     }
-    victim ??= key;
+    if (victim === undefined) {
+      victim = key;
+      victimEntry = entry;
+    }
   }
-  if (victim === undefined) return false;
+  if (victim === undefined) return undefined;
   map.delete(victim);
-  return true;
+  return victimEntry;
 }
 
 class SceneResourceCache {
@@ -146,18 +151,19 @@ class SceneResourceCache {
   }
 
   putPrepared(key: string, data: PreparedGeometry, optional = false): void {
+    const bytes = preparedBytesOf(data);
     this.#prepared.delete(key);
-    this.#prepared.set(key, { value: data, bytes: preparedBytesOf(data), optional });
+    const limit = this.#preparedLimitBytes(sumBytes(this.#decoded));
+    if (bytes <= limit) {
+      this.#prepared.set(key, { value: data, bytes, optional });
+    }
     this.#trim();
   }
 
   snapshot() {
     const decodedBytes = sumBytes(this.#decoded);
     const preparedBytes = sumBytes(this.#prepared);
-    const preparedLimitBytes = Math.min(
-      this.maxPreparedBytes,
-      Math.max(0, this.maxDecodedBytes - decodedBytes),
-    );
+    const preparedLimitBytes = this.#preparedLimitBytes(decodedBytes);
     return {
       decodedBytes,
       decodedScenes: this.#decoded.size,
@@ -168,17 +174,24 @@ class SceneResourceCache {
     };
   }
 
+  #preparedLimitBytes(decodedBytes: number): number {
+    return Math.min(this.maxPreparedBytes, Math.max(0, this.maxDecodedBytes - decodedBytes));
+  }
+
   #trim(): void {
-    while (
-      (this.#decoded.size > this.maxDecodedScenes ||
-        sumBytes(this.#decoded) > this.maxDecodedBytes) &&
-      evictOne(this.#decoded)
-    );
-    const limit = Math.min(
-      this.maxPreparedBytes,
-      Math.max(0, this.maxDecodedBytes - sumBytes(this.#decoded)),
-    );
-    while (sumBytes(this.#prepared) > limit && evictOne(this.#prepared));
+    let decodedBytes = sumBytes(this.#decoded);
+    while (this.#decoded.size > this.maxDecodedScenes || decodedBytes > this.maxDecodedBytes) {
+      const evicted = evictOne(this.#decoded);
+      if (!evicted) break;
+      decodedBytes -= evicted.bytes;
+    }
+    const limit = this.#preparedLimitBytes(decodedBytes);
+    let preparedBytes = sumBytes(this.#prepared);
+    while (preparedBytes > limit) {
+      const evicted = evictOne(this.#prepared);
+      if (!evicted) break;
+      preparedBytes -= evicted.bytes;
+    }
   }
 }
 

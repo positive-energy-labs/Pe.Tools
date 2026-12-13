@@ -4,8 +4,47 @@ import { instancePositions } from "@pe/web-kernel/scene/primitives";
 /** Keep the union of these half spaces for an instance; absent instances retain their mesh. */
 export type MeshCut = { from: readonly number[]; at: readonly number[] };
 
-export function clipMeshes(meshes: SceneMeshes, cuts: ReadonlyMap<number, readonly MeshCut[]>) {
+const MAX_CLIPPED_PER_SOURCE = 8;
+/**
+ * Bounded per-source clipped-mesh cache keyed by canonical cut signature.
+ * Reuses the exact `SceneMeshes` identity on remounts or cut toggles so `sceneCache.preparedKey`
+ * hits prepared GPU geometry with zero worker recomputation; GC'd when the parent `SceneMeshes` is evicted.
+ */
+const clippedCache = new WeakMap<SceneMeshes, Map<string, SceneMeshes>>();
+
+function cutSignature(cuts: ReadonlyMap<number, readonly MeshCut[]>): string {
+  const entries = [...cuts.entries()].sort(([a], [b]) => a - b);
+  return JSON.stringify(
+    entries.map(([id, planes]) => [id, planes.map(({ from, at }) => [[...from], [...at]])]),
+  );
+}
+
+function snapshotCuts(
+  cuts: ReadonlyMap<number, readonly MeshCut[]>,
+): ReadonlyMap<number, readonly MeshCut[]> {
+  const snapshot = new Map<number, readonly MeshCut[]>();
+  for (const [id, planes] of cuts) {
+    snapshot.set(
+      id,
+      planes.map(({ from, at }) => ({ from: [...from], at: [...at] })),
+    );
+  }
+  return snapshot;
+}
+
+export function clipMeshes(
+  meshes: SceneMeshes,
+  cuts: ReadonlyMap<number, readonly MeshCut[]>,
+): SceneMeshes {
   if (!cuts.size) return meshes;
+  const signature = cutSignature(cuts);
+  let byCut = clippedCache.get(meshes);
+  const cached = byCut?.get(signature);
+  if (cached) {
+    byCut!.delete(signature);
+    byCut!.set(signature, cached);
+    return cached;
+  }
   const positions: number[] = [];
   const instances = meshes.instances.flatMap((instance) => {
     const firstVertex = positions.length / 3;
@@ -68,10 +107,21 @@ export function clipMeshes(meshes: SceneMeshes, cuts: ReadonlyMap<number, readon
       bounds.minZ = Math.min(bounds.minZ, b.minZ);
       bounds.maxZ = Math.max(bounds.maxZ, b.maxZ);
     }
-  return new SceneMeshes(
+  const clipped = new SceneMeshes(
     new Float32Array(positions),
     instances.length ? bounds : meshes.bounds,
     instances,
-    cuts,
+    snapshotCuts(cuts),
   );
+  if (!byCut) {
+    byCut = new Map();
+    clippedCache.set(meshes, byCut);
+  }
+  byCut.set(signature, clipped);
+  while (byCut.size > MAX_CLIPPED_PER_SOURCE) {
+    const oldest = byCut.keys().next().value;
+    if (oldest === undefined) break;
+    byCut.delete(oldest);
+  }
+  return clipped;
 }

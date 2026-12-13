@@ -20,8 +20,28 @@ function resetWorker() {
   if (!sharedWorker) return;
   sharedWorker.onmessage = null;
   sharedWorker.onerror = null;
+  sharedWorker.onmessageerror = null;
   sharedWorker.terminate();
   sharedWorker = null;
+}
+
+/** Lossless run-length key for subject membership (narrower than full GPU structural roles). */
+function subjectsKey(subjects: readonly boolean[]): string {
+  if (!subjects.length) return "";
+  let out = "";
+  let runValue = subjects[0]!;
+  let runLength = 1;
+  for (let i = 1; i < subjects.length; i++) {
+    const value = subjects[i]!;
+    if (value === runValue) {
+      runLength++;
+    } else {
+      out += `${runValue ? "1" : "0"}x${runLength},`;
+      runValue = value;
+      runLength = 1;
+    }
+  }
+  return `${out}${runValue ? "1" : "0"}x${runLength}`;
 }
 
 function ensureWorker(): Worker {
@@ -56,17 +76,19 @@ function pump() {
       continue;
     }
     activeJob = job;
-    worker.onerror = (event) => {
+    const failWorker = (message: string) => {
       if (sharedWorker !== worker) return;
       const current = activeJob;
       activeJob = null;
       resetWorker();
       if (current) {
         current.signal.removeEventListener("abort", current.onAbort);
-        current.reject(Error(event.message || "Scene preparation worker failed"));
+        current.reject(Error(message));
       }
       pump();
     };
+    worker.onerror = (event) => failWorker(event.message || "Scene preparation worker failed");
+    worker.onmessageerror = () => failWorker("Scene preparation worker message failed");
     worker.onmessage = ({ data }: MessageEvent<{ result?: PreparedGeometry; error?: string }>) => {
       if (sharedWorker !== worker) return;
       const current = activeJob;
@@ -115,7 +137,7 @@ export async function prepareScene(
     subjects: plan.roles.map((p) => p.tier === "subject"),
   };
   if (!meshes.instances.length) return prepareGeometry(input);
-  const key = sceneCache.preparedKey(meshes, JSON.stringify(input.subjects));
+  const key = sceneCache.preparedKey(meshes, subjectsKey(input.subjects));
   const held = sceneCache.getPrepared(key);
   if (held) return held;
   const optional = meshes.instances.some((i) => !i.focus);

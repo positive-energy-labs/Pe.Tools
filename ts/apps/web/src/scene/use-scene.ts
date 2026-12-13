@@ -12,8 +12,6 @@ export type SceneRead = {
   error: unknown;
   pending: boolean;
   notice?: string | null;
-  /** Current-scope exact focus is usable while its optional context is pending. */
-  focusReady?: boolean;
   /** Exact focus owner, stable while its optional context changes. Also the first staged picture. */
   focusMeshes?: SceneMeshes | null;
   omittedElements: number;

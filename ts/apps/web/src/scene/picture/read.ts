@@ -7,27 +7,81 @@ import type { sceneRequest } from "#/scene/host";
 type CaptureRequest = ReturnType<typeof sceneRequest>;
 const EMPTY_CUTS: SceneMeshes["cuts"] = new Map();
 
+type HeldPictureRead = { key: string; system: string; read: SceneRead };
+type PictureRead =
+  | { displayState: "current"; holding: null; read: SceneRead & { meshes: SceneMeshes } }
+  | {
+      displayState: "retained";
+      holding: HeldPictureRead;
+      read: SceneRead & { meshes: SceneMeshes };
+    }
+  | { displayState: "failed"; holding: HeldPictureRead | null; read: SceneRead }
+  | { displayState: "empty"; holding: null; read: SceneRead & { meshes: null } };
+
 /** N6: retain drawing data by bound document, even while native action authority is withdrawn. */
 export function usePictureRead(
   capture: SceneRead,
   key: string | null,
   system: string,
   refreshing: boolean,
-) {
-  const last = useRef<{ key: string; system: string; read: SceneRead } | null>(null);
+): PictureRead {
+  const last = useRef<HeldPictureRead | null>(null);
   if (last.current?.key !== key) last.current = null;
   if (capture.meshes && key) last.current = { key, system, read: capture };
   const holding = !capture.meshes ? last.current : null;
   const pending = capture.pending || refreshing;
+
+  if (capture.meshes) {
+    // A current focus may be inspected while pricing refreshes or optional context loads.
+    // Native action authority still belongs to NativeObservationScope, which independently withdraws it.
+    return {
+      displayState: "current",
+      holding: null,
+      read: {
+        ...capture,
+        meshes: capture.meshes,
+        error: capture.error,
+        pending,
+      },
+    };
+  }
+
+  if (capture.error != null || capture.contextError != null) {
+    // Replacement failed: previous geometry may stay drawn visually as a fallback, but display
+    // ownership is explicitly "failed" so picking is never re-enabled against stale meshes.
+    return {
+      displayState: "failed",
+      holding,
+      read: {
+        ...(holding?.read ?? capture),
+        error: capture.error,
+        contextError: capture.contextError,
+        pending,
+      },
+    };
+  }
+
+  if (holding?.read.meshes) {
+    return {
+      displayState: "retained",
+      holding,
+      read: {
+        ...holding.read,
+        meshes: holding.read.meshes,
+        error: capture.error,
+        pending,
+      },
+    };
+  }
+
   return {
-    holding: pending ? holding : null,
+    displayState: "empty",
+    holding: null,
     read: {
-      ...(holding?.read ?? capture),
+      ...capture,
+      meshes: null,
       error: capture.error,
       pending,
-      // A current focus may be inspected while pricing refreshes. Native action authority
-      // still belongs to NativeObservationScope, which independently withdraws it.
-      focusReady: !!capture.meshes && capture.focusReady,
     },
   };
 }
@@ -61,12 +115,11 @@ export function useCapture(
     () => (preview.meshes ? clipMeshes(preview.meshes, cuts) : null),
     [preview.meshes, cuts],
   );
-  if (!detailed) return { ...declared, meshes: previewMeshes, focusReady: !!previewMeshes };
+  if (!detailed) return { ...declared, meshes: previewMeshes };
   return {
     ...(context.meshes ? context : preview),
     meshes: contextMeshes ?? previewMeshes,
     focusMeshes: previewMeshes,
-    focusReady: !!previewMeshes,
     pending: context.pending,
     error: preview.error,
     contextError: context.error,

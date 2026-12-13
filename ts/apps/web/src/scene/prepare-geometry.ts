@@ -143,7 +143,9 @@ function creaseNormals(
 export function prepareGeometry(input: PreparationInput): PreparedGeometry {
   const meshes = new SceneMeshes(input.positions, input.bounds, input.instances, input.cuts);
   const b = input.bounds;
-  const origin = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2] as const;
+  const ox = (b.minX + b.maxX) / 2,
+    oy = (b.minY + b.maxY) / 2,
+    oz = (b.minZ + b.maxZ) / 2;
   const positions = input.positions.slice();
   const normals = new Float32Array(positions.length);
   const continuation = new Float32Array(positions.length / 3).fill(1e6);
@@ -160,37 +162,60 @@ export function prepareGeometry(input: PreparationInput): PreparedGeometry {
     const start = instance.firstVertex * 3,
       end = start + instance.vertexCount * 3;
     const vertices = positions.subarray(start, end);
-    const min = [Infinity, Infinity, Infinity],
-      max = [-Infinity, -Infinity, -Infinity];
-    for (let n = 0; n < vertices.length; n++) {
-      const axis = n % 3;
-      vertices[n]! -= origin[axis]!;
+    let minX = Infinity,
+      minY = Infinity,
+      minZ = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity,
+      maxZ = -Infinity;
+    for (let n = 0; n < vertices.length; n += 3) {
+      vertices[n] = vertices[n]! - ox;
+      vertices[n + 1] = vertices[n + 1]! - oy;
+      vertices[n + 2] = vertices[n + 2]! - oz;
       // Read back the stored float32: the bounds must hold the drawn coordinate, not the double.
-      const value = vertices[n]!;
-      if (value < min[axis]!) min[axis] = value;
-      if (value > max[axis]!) max[axis] = value;
+      const x = vertices[n]!,
+        y = vertices[n + 1]!,
+        z = vertices[n + 2]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
     }
     creaseNormals(vertices, normals.subarray(start, end), scratch);
-    const centre = min.map((n, axis) => (n + max[axis]!) / 2);
+    const cx = (minX + maxX) / 2,
+      cy = (minY + maxY) / 2,
+      cz = (minZ + maxZ) / 2;
     let radius = 0;
-    for (let n = 0; n < vertices.length; n += 3)
-      radius = Math.max(
-        radius,
-        (vertices[n]! - centre[0]!) ** 2 +
-          (vertices[n + 1]! - centre[1]!) ** 2 +
-          (vertices[n + 2]! - centre[2]!) ** 2,
-      );
-    boxes.push(vertices.length ? [...min, ...max] : [0, 0, 0, 0, 0, 0]);
-    spheres.push(vertices.length ? [...centre, Math.sqrt(radius)] : [0, 0, 0, 0]);
-    const cuts = instance.revitId === null ? [] : (input.cuts.get(instance.revitId) ?? []);
-    for (const cut of cuts) {
-      const normal = cut.at.map((n, axis) => n - cut.from[axis]!);
-      const length = Math.hypot(...normal) || 1;
-      for (let n = instance.firstVertex; n < instance.firstVertex + instance.vertexCount; n++) {
-        let along = 0;
-        for (let axis = 0; axis < 3; axis++)
-          along += ((input.positions[n * 3 + axis]! - cut.at[axis]!) * normal[axis]!) / length;
-        continuation[n] = Math.min(continuation[n]!, Math.abs(along));
+    for (let n = 0; n < vertices.length; n += 3) {
+      const dx = vertices[n]! - cx,
+        dy = vertices[n + 1]! - cy,
+        dz = vertices[n + 2]! - cz;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > radius) radius = distSq;
+    }
+    boxes.push(vertices.length ? [minX, minY, minZ, maxX, maxY, maxZ] : [0, 0, 0, 0, 0, 0]);
+    spheres.push(vertices.length ? [cx, cy, cz, Math.sqrt(radius)] : [0, 0, 0, 0]);
+    const cuts = instance.revitId === null ? undefined : input.cuts.get(instance.revitId);
+    if (cuts) {
+      for (const cut of cuts) {
+        const ax = cut.at[0]!,
+          ay = cut.at[1]!,
+          az = cut.at[2]!;
+        const nx = ax - cut.from[0]!,
+          ny = ay - cut.from[1]!,
+          nz = az - cut.from[2]!;
+        const length = Math.hypot(nx, ny, nz) || 1;
+        for (let n = instance.firstVertex; n < instance.firstVertex + instance.vertexCount; n++) {
+          const base = n * 3;
+          const along =
+            ((input.positions[base]! - ax) * nx +
+              (input.positions[base + 1]! - ay) * ny +
+              (input.positions[base + 2]! - az) * nz) /
+            length;
+          continuation[n] = Math.min(continuation[n]!, Math.abs(along));
+        }
       }
     }
   }
