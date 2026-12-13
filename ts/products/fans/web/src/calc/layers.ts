@@ -49,13 +49,25 @@ const CROSS = 0.25;
 export interface CalcLayerInput {
   snapshot: DuctSnapshot;
   work: DuctsDesign | null;
-  inputs: Detail<"inputs"> | null;
+  inputs: Detail<"inputs"> | readonly (Detail<"inputs"> | null)[] | null;
   blockers: readonly CalcBlocker[];
   meshes: SceneMeshes | null;
   /** Element ids on the worst complete path(s), drawn heavy; the other paths stay thin. */
   worstPathIds: ReadonlySet<number>;
   /** The walked elements: the scope the snapshot's findings are read over. */
   focus: ReadonlySet<number>;
+}
+
+/** Deduplicate layers by key so `renderer.setLayers` always sees one entry per key. */
+function uniqueLayers(layers: readonly Layer3D[]): Layer3D[] {
+  const seen = new Set<string>();
+  const out: Layer3D[] = [];
+  for (const layer of layers) {
+    if (seen.has(layer.key)) continue;
+    seen.add(layer.key);
+    out.push(layer);
+  }
+  return out;
 }
 
 /** The elements a blocker stands on: its own, and the candidate or proposal it names. */
@@ -105,17 +117,24 @@ export function blockerShapes(
   snapshot: DuctSnapshot,
   work: DuctsDesign | null,
   blockers: readonly CalcBlocker[],
-  inputs: Detail<"inputs"> | null,
+  inputs: Detail<"inputs"> | readonly (Detail<"inputs"> | null)[] | null,
   focus: ReadonlySet<number>,
 ): FindingShapes {
   const faced = blockers.filter((b) => FACE.has(b.kind));
   const elements = new Set(faced.flatMap(blockerElements));
   if (!elements.size) return { outlines: [], bars: [], missedBars: [], overhang: [], boxes: [] };
   const all = findingShapes(snapshot, new Set(), work, focus);
+  const inputList: readonly (Detail<"inputs"> | null)[] = Array.isArray(inputs)
+    ? inputs
+    : inputs
+      ? [inputs]
+      : [];
   const accepted = new Set(
-    (inputs?.inputs.rulings.joins ?? [])
-      .filter((ruling) => ruling.verdict === "accept")
-      .map((ruling) => ruling.pair.join("|")),
+    inputList.flatMap((entry) =>
+      (entry?.inputs.rulings.joins ?? [])
+        .filter((ruling) => ruling.verdict === "accept")
+        .map((ruling) => ruling.pair.join("|")),
+    ),
   );
   const pairOf = (elementId: number) => {
     const blocker = faced.find((b) => blockerElements(b).includes(elementId));
@@ -204,7 +223,11 @@ export function worstPathLayer(
   };
 }
 
-export function calcLayers(input: CalcLayerInput): Layer3D[] {
+/** Mesh-independent sheet marks (worst path, centrelines, face findings), built once with unique keys. */
+export function calcStaticLayers(input: Omit<CalcLayerInput, "meshes">): {
+  issues: (StageIssue & { causedBy?: string })[];
+  layers: Layer3D[];
+} {
   const shapes = blockerShapes(
     input.snapshot,
     input.work,
@@ -214,10 +237,17 @@ export function calcLayers(input: CalcLayerInput): Layer3D[] {
   );
   const issues = calcIssues(input.blockers, shapes);
   const worst = worstPathLayer(input.snapshot, input.worstPathIds);
-  return [
-    ...(worst ? [worst] : []),
-    ...centrelineLayers(input.snapshot, input.blockers),
-    ...findingLayers(shapes, issues),
-    ...(input.meshes ? damageLayers(input.meshes, issues) : []),
-  ];
+  return {
+    issues,
+    layers: uniqueLayers([
+      ...(worst ? [worst] : []),
+      ...centrelineLayers(input.snapshot, input.blockers),
+      ...findingLayers(shapes, issues),
+    ]),
+  };
+}
+
+export function calcLayers(input: CalcLayerInput): Layer3D[] {
+  const { issues, layers } = calcStaticLayers(input);
+  return uniqueLayers([...layers, ...(input.meshes ? damageLayers(input.meshes, issues) : [])]);
 }

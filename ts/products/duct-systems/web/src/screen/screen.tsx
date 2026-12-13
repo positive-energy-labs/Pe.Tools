@@ -13,6 +13,7 @@ import { ductElements, linkSearch } from "@pe/ducts-web/identity";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
+import { VisibleRouteResource } from "@pe/web-kernel/shell/activity";
 import {
   subjectCode,
   type ListSearch,
@@ -34,7 +35,6 @@ import { scopeOf, sectionsOf, systemScope } from "@pe/ducts-domain/system-scope"
 import { systemSearch } from "@pe/duct-systems-domain/system-search";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
-import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
@@ -47,7 +47,6 @@ import {
   focusedElement,
   issueOf,
   issueSubject,
-  selectedKeys,
 } from "@pe/ducts-web/cell-focus";
 import {
   annotatedFindings,
@@ -88,7 +87,8 @@ function useNetworkData(pane: DuctsPaneProps) {
   const system = namesOf(pane.system);
   const fanScope = system !== "all" && !system.length ? pane.fan : null;
   const hasScope = system !== "all" && (system.length > 0 || fanScope !== null);
-  const systems = useMemo(() => (system === "all" ? [] : system), [pane.system]);
+  const systemsKey = system === "all" ? "" : system.join("\n");
+  const systems = useMemo(() => (systemsKey ? systemsKey.split("\n") : NO_STRINGS), [systemsKey]);
   const active = activeName(pane.system, []);
   const selected = pane.selected.join(",");
   const doc = target?.kind === "document" ? target.key : null;
@@ -105,12 +105,11 @@ function useNetworkData(pane: DuctsPaneProps) {
     [priced],
   );
   const edit = useMemo(() => stagedValues(workDoc ?? null, workDoc ?? neutralFansWork), [workDoc]);
-  const seen = held ? withStoredRulings(workDoc, held.network.store, held.network) : null;
-  const attentionDoc = doc ?? "ducts:unbound";
-  const selection = useMemo(
-    () => Atom.make<ReadonlySet<SubjectKey>>(new Set(selectedKeys(pane.selected))),
-    [pane.selected],
+  const seen = useMemo(
+    () => (held ? withStoredRulings(workDoc, held.network.store, held.network) : null),
+    [held, workDoc],
   );
+  const attentionDoc = doc ?? "ducts:unbound";
   const select = pane.onSelect;
   const write = useCallback(
     async (patches: RouteStatePatch[], history?: EditMeta) => {
@@ -122,6 +121,18 @@ function useNetworkData(pane: DuctsPaneProps) {
   const subjectIds = scope?.groups
     .map((group) => edit.subject[group] ?? workDoc?.subject[group]?.edit?.value)
     .find((ids) => ids != null);
+  const subject = useMemo(
+    () => (subjectIds ? { ids: subjectIds, work: workDoc } : null),
+    [subjectIds, workDoc],
+  );
+  const work = useMemo(
+    () => ({
+      doc: seen,
+      revision: workAccess.revision,
+      write: (patches: RouteStatePatch[]) => write(patches),
+    }),
+    [seen, workAccess.revision, write],
+  );
   const version = snapshot?.sourceVersion;
   // Domain readonly sweep reached 28 files; coverage still accepts the mutable snapshot alias.
   const coverage = snapshot ? systemReadCoverage(snapshot, snapshot) : null;
@@ -191,18 +202,13 @@ function useNetworkData(pane: DuctsPaneProps) {
       select(id === null ? "" : (ductElements(snapshot).keyOf(id) ?? "")),
     document: doc,
     attentionDoc,
-    selection,
     snapshot: snapshot ?? EMPTY_SNAPSHOT,
     snapshotRead: networkRead,
     pricingRead: pricing,
     priced: calcView,
     analysis: priced?.analysis ?? null,
-    subject: subjectIds ? { ids: subjectIds, work: workDoc } : null,
-    work: {
-      doc: seen,
-      revision: workAccess.revision,
-      write: (patches: RouteStatePatch[]) => write(patches),
-    },
+    subject,
+    work,
     captureSource:
       networkRead.state === "ready" && doc && version ? { document: doc, version } : null,
     scopeCommand,
@@ -273,8 +279,11 @@ function NetworkFrame({
     </DuctsOwner>
   );
 }
+const NO_STRINGS: readonly string[] = [];
 const NO_GROUPS: readonly string[] = [];
 const NO_NEIGHBOURS: readonly Neighbour[] = [];
+const NO_ISSUES: readonly ReturnType<typeof stageIssues>[number][] = [];
+const NO_ANNOTATED: ReadonlySet<string> = new Set();
 /** The open list as one string: what a hold, a side and a list scope key on. */
 const NO_NOTES: Readonly<Record<string, SystemNote>> = {};
 const NO_SYSTEMS: ReturnType<typeof systemList> = [];
@@ -395,7 +404,10 @@ export function TreePane({ pane, treeSearch }: { pane: DuctsPaneProps; treeSearc
   const ruleOf = ruleOfIds(priced);
   const { scope, trees, labels, nameOf } = useTreeProjection(snapshot, priced, work.doc, systems);
   const { neighbours } = useNeighbours(snapshot, scope, systems);
-  const drawGroups = drawGroupsOf(snapshot, scope, systems);
+  const drawGroups = useMemo(
+    () => drawGroupsOf(snapshot, scope, systems),
+    [snapshot, scope, systems],
+  );
   const connected = (() => {
     const shown = new Set(systems);
     const via = new Map<string, number[]>();
@@ -537,10 +549,21 @@ export function NetworkPicture({
   picture: (parts: PictureParts) => ReactNode;
 }) {
   const data = useNetworkData(pane);
-  return data.hasScope ? (
-    <ScopedNetworkPicture pane={pane} rulingSearch={rulingSearch} picture={picture} data={data} />
-  ) : (
-    <p className="p-3 text-ink-2">Choose a system to see its picture.</p>
+  if (!data.hasScope) {
+    return <p className="p-3 text-ink-2">Choose a system to see its picture.</p>;
+  }
+  if (data.snapshotRead.state !== "ready") {
+    return "value" in data.snapshotRead ? (
+      <p className="p-3 text-ink-2">No snapshot</p>
+    ) : (
+      <ReadingAbsent reading={data.snapshotRead} />
+    );
+  }
+  // Route UI stays retained; capture buffers, clipped meshes and layer descriptors do not.
+  return (
+    <VisibleRouteResource>
+      <ScopedNetworkPicture pane={pane} rulingSearch={rulingSearch} picture={picture} data={data} />
+    </VisibleRouteResource>
   );
 }
 function ScopedNetworkPicture({
@@ -565,10 +588,13 @@ function ScopedNetworkPicture({
     edit,
     data.analysis,
   );
-  const drawGroups = drawGroupsOf(snapshot, scope, systems);
+  const drawGroups = useMemo(
+    () => drawGroupsOf(snapshot, scope, systems),
+    [snapshot, scope, systems],
+  );
   const { displayMembers, neighbours } = useNeighbours(snapshot, scope, systems);
   const activeScope = active ? systemScope(drawn, active) : null;
-  const issues = useMemo(() => (inbox ? stageIssues(inbox) : []), [inbox]);
+  const issues = useMemo(() => (inbox ? stageIssues(inbox) : NO_ISSUES), [inbox]);
   const membership = useMemo(() => {
     const members = new Map<SubjectKey, readonly SubjectKey[]>();
     const elements = ductElements(snapshot);
@@ -583,7 +609,7 @@ function ScopedNetworkPicture({
     };
     trees.forEach(walk);
     return members;
-  }, [issues, trees]);
+  }, [issues, trees, snapshot]);
   const issueScope = useMemo(
     () =>
       scope
@@ -598,7 +624,7 @@ function ScopedNetworkPicture({
   const diagnostic =
     rulingSearch.pills.find((pill) => pill.field === "kind" && pill.op === "=")?.value ?? "";
   const annotated = useMemo(
-    () => (inbox ? annotatedFindings(inbox, heal, diagnostic) : new Set<string>()),
+    () => (inbox ? annotatedFindings(inbox, heal, diagnostic) : NO_ANNOTATED),
     [inbox, heal, diagnostic],
   );
   const encoded = useGroupEncoding(snapshot, priced, drawGroups, pane.pose.encoding);
@@ -623,6 +649,8 @@ function ScopedNetworkPicture({
     ).length,
     partial: partialWord(coverage),
   };
+  const sourceVersion = data.captureSource?.version ?? "";
+  const source = useMemo(() => ({ version: sourceVersion, current: true }), [sourceVersion]);
   const jump = useRef<((key: SubjectKey) => void) | null>(null);
   return (
     <NetworkFrame data={data} jump={jump}>
@@ -630,13 +658,11 @@ function ScopedNetworkPicture({
         <div className="relative min-h-0 flex-1">
           <DuctsPicture
             pane={pane}
-            snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
+            systems={systems}
+            snapshot={snapshot}
             priced={priced}
             analysis={analysis}
-            source={{
-              version: data.captureSource?.version ?? "",
-              current: data.snapshotRead.state === "ready",
-            }}
+            source={source}
             subject={data.subject}
             work={work}
             picture={picture}
@@ -653,7 +679,7 @@ function ScopedNetworkPicture({
             identity={{
               system: chosen ? { ...chosen, note: notes[chosen.key] } : null,
               census,
-              refreshing: data.snapshotRead.state !== "ready",
+              refreshing: false,
               open: () => {},
               breakdown:
                 activeCritical?.split && activeCritical.total

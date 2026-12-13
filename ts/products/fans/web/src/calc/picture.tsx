@@ -5,7 +5,7 @@
  * The focused blocker is the page's `issue`, so a mark picked here focuses its row and a row's hover
  * lights its mark.
  */
-import { useElementAttention } from "@pe/web-kernel/scene/attention";
+import { useFocusedElement } from "@pe/web-kernel/scene/attention";
 import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import {
   layersOn,
@@ -14,40 +14,75 @@ import {
   type PictureStrand,
 } from "@pe/web-kernel/scene/picture/content";
 import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
+import { damageLayers } from "@pe/web-kernel/scene/damage";
+import type { Layer3D, SceneMeshes } from "@pe/web-kernel/scene/types";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
-import type { PicturePage } from "@pe/host-contracts/agent";
+import { espWord } from "@pe/host-contracts/agent/slots";
+import type {
+  ExecutionTarget,
+  Immutable,
+  Many,
+  PicturePage,
+  ReadingState,
+} from "@pe/host-contracts/agent";
 import { snapshotById } from "@pe/ducts-domain/readiness";
+import { systemScope } from "@pe/ducts-domain/system-scope";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { ductElements } from "@pe/ducts-web/identity";
-import { useMemo, type ReactNode, type RefObject } from "react";
+import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { coloursOf } from "@pe/ducts-web/colours";
 import { NodeFactsView, SegmentFactsView } from "@pe/ducts-web/facts";
 import { EncodingPicker } from "@pe/ducts-web/encoding/picker";
 import { ScaleLegend } from "@pe/ducts-web/encoding/scale-legend";
 import { flowDirections } from "@pe/ducts-web/encoding/flow";
 import { encodingFor } from "@pe/ducts-web/encoding";
+import type { FanEspValues } from "@pe/fans-contract/fans-inputs";
+import type { FansCalcData } from "../context.ts";
+import { CalcFrame, useCalcData } from "../mount.tsx";
 import type { OpenCalc } from "./types.ts";
 import { DuctsOverlay, linesOf, useEquipment } from "@pe/ducts-web/picture-content";
 import { GoToSubject } from "@pe/ducts-web/screen/go-to";
 import { DUCTS_LAYER_OPTIONS } from "@pe/ducts-web/picture-options";
 import { indexOf, sceneOf } from "@pe/ducts-web/scene";
 import { paintOfDucts } from "@pe/ducts-web/selection";
-import { subjectNamer } from "@pe/ducts-web/subject-text";
-import type { LossesWork } from "@pe/ducts-web/work";
-import { blockerElements, calcIssues, calcLayers } from "./layers.ts";
-import type { Detail, FanPort } from "./model.ts";
-import type { CalcBlocker } from "./tiers.ts";
+import { blockerElements, calcStaticLayers } from "./layers.ts";
+import type { Detail } from "./model.ts";
+
 export interface CalcPictureProps {
-  /** What the walk reads of the kernel's pose: the layers on, how context draws, the encoding, and the focused blocker. */
-  page: Pick<PicturePage, "layers" | "context" | "encoding" | "issue">;
-  /** Writes pose fields through the Page; the kernel pane owns every other pose write. */
-  pose(patch: Partial<Pick<PicturePage, "layers" | "encoding">>): void;
-  /** Selects a subject named in text (the legend's maximum). */
-  select(key: SubjectKey): void;
-  work: Pick<LossesWork, "doc">;
-  /** The snapshot's model revision and whether its read is current: what the capture follows. */
-  source: { version: string; current: boolean };
+  readonly calc: ReadingState<FansCalcData>;
+  readonly target: ExecutionTarget | null;
+  readonly fan: Many<string>;
+  readonly pose: Pick<PicturePage, "layers" | "context" | "encoding">;
+  readonly onPose: (patch: Partial<PicturePage>) => void;
+  readonly selected: readonly string[];
+  readonly onSelect: (id: string) => void;
+  readonly picture: (parts: PictureParts) => ReactNode;
+  readonly snapshot: DuctSnapshot & { sourceVersion?: string };
+}
+
+const inWg = (value: number) => `${value.toFixed(2)} in-wg`;
+/**
+ * What the picture must say about a fan's ESP: rated is what the unit states, required is the
+ * engine's claim. They are separate facts and never stand in for one
+ * another, so a required value that is not a complete claim is named as partial, with its reach.
+ */
+export function espWarnings({ rated, required }: Immutable<FanEspValues>): string[] {
+  if (required.kind !== "complete")
+    return [
+      `Required ESP is not known: ${required.kind === "to-boundary" ? `priced to ${required.boundaries.length} unruled boundar${required.boundaries.length === 1 ? "y" : "ies"}` : `${required.coverage.length} coverage gap${required.coverage.length === 1 ? "" : "s"}, ${required.blockingIds.length} blocking`}; ${inWg(required.knownInWg)} so far`,
+    ];
+  const need = required.requiredEspInWg;
+  return [
+    ...(rated.status === "invalid"
+      ? [`Rated ESP is unreadable (${rated.source} ${rated.ref})`]
+      : []),
+    ...(rated.status === "valid" && rated.value < need
+      ? [
+          `Rated ESP ${inWg(rated.value)} (${rated.source} ${rated.ref}) is below the required ${inWg(need)} (${espWord(true)})`,
+        ]
+      : []),
+  ];
 }
 
 /** The fan sheet's layer strip: the duct walk's, without the network's no-run branches, plus the sheet's own blockers.
@@ -58,6 +93,9 @@ export const FAN_LAYER_OPTIONS = [
 ];
 
 const NONE: readonly never[] = [];
+const NOOP = () => {};
+/** Ruling C: hovering an element lights its section; a pick selects that section. */
+const hoverGroups = (group: SubjectKey) => group.startsWith("section:");
 
 /**
  * The worksheet as picture content (ducts LEDGER 2026-10-29): every terminal run is a strand in
@@ -154,20 +192,20 @@ export const beyondLabels = (
 
 /**
  * The readout line: hovering a context element past a stopping unit names it (no tooltip, whose
- * air it is); otherwise the fan's own line. Its own component because hover moves with the
- * pointer: it re-renders this one line, never the walk around it.
+ * air it is); otherwise the fan's own line. Subscribed narrowly to `ids` so hovering walked
+ * elements or issues never re-renders this leaf.
  */
 function BeyondOr({
-  markOf,
+  ids,
   nameOf,
   children,
 }: {
-  markOf: ReadonlyMap<number, string>;
+  ids: ReadonlySet<number>;
   nameOf: (id: number) => ReactNode;
   children: ReactNode;
 }) {
-  const { hovered } = useElementAttention();
-  return hovered != null && markOf.has(hovered) ? (
+  const hovered = useFocusedElement(ids);
+  return hovered != null ? (
     <span data-calc-picture-beyond="" className="text-ink-2">
       {nameOf(hovered)}
     </span>
@@ -177,37 +215,51 @@ function BeyondOr({
 }
 
 export function CalcPicture({
-  props,
-  snapshot,
-  sheet,
-  blockers,
+  calc,
+  target,
+  fan: pickedFan,
+  pose,
+  onPose,
+  selected,
+  onSelect,
   picture,
-  jump,
-  opened,
-  fans,
-  systemFans,
-}: {
-  props: CalcPictureProps;
-  snapshot: DuctSnapshot;
-  opened?: readonly OpenCalc[];
-  fans?: readonly FanPort[];
-  /** The subject ids of a system's fans: what a go-to system pick adds. */
-  systemFans: (system: string) => readonly unknown[];
-  sheet: OpenCalc | null;
-  blockers: readonly CalcBlocker[];
-  /** The kernel pane's draw: these parts over its picture. */
-  picture(parts: PictureParts): ReactNode;
-  /** Filled by the picture: a footnote press selects and flies to its subject. */
-  jump?: RefObject<((key: SubjectKey) => void) | null>;
-}) {
-  const { page, work } = props;
+  snapshot,
+}: CalcPictureProps) {
+  const {
+    value,
+    sheet,
+    roster,
+    nameOf: namer,
+    issue,
+    state,
+    fanKey,
+  } = useCalcData({ calc, selected }, snapshot);
+  const blockers = state.blockers;
+  const opened = value?.opened;
+  const workDoc = value?.design ?? null;
+  // By content: the route parses a fresh `fan` on every render for the same picked fans.
+  const picked = pickedFan.kind === "all" ? null : pickedFan.ids.join("\n");
+  const fans = useMemo(() => {
+    const ids = picked === null ? null : new Set(picked.split("\n"));
+    return roster.filter((row) => !ids || ids.has(fanKey(row)));
+  }, [roster, picked, fanKey]);
+  const jump = useRef<((key: SubjectKey) => void) | null>(null);
+  const currentRead = calc.state === "ready";
+  const source = useMemo(
+    () => ({ version: snapshot.sourceVersion ?? "", current: currentRead }),
+    [snapshot.sourceVersion, currentRead],
+  );
+  const systemFans = useCallback(
+    (system: string) => {
+      // A system's fans: the units on the runs that price it, or the roster's own word.
+      const units = systemScope(snapshot, system).units;
+      return roster.filter((row) => row.system === system || units.has(row.unitId)).map(fanKey);
+    },
+    [snapshot, roster, fanKey],
+  );
   const elements = useMemo(() => ductElements(snapshot), [snapshot]);
   const subject = useAdmittedSubject();
-  const overviewFans =
-    fans ??
-    (opened ?? (sheet ? [sheet] : [])).flatMap((item) =>
-      item.overview.fan ? [item.overview.fan] : [],
-    );
+  const openedItems = useMemo(() => opened ?? (sheet ? [sheet] : NONE), [opened, sheet]);
   const worstPathIds = useMemo(
     () => new Set(sheet?.worstLegs.flatMap((path) => path.legs.map((leg) => leg.elementId)) ?? []),
     [sheet],
@@ -217,20 +269,17 @@ export function CalcPicture({
   const focusIds = useMemo(
     () =>
       new Set([
-        ...overviewFans.map((fan) => fan.unitId),
-        ...(opened ?? (sheet ? [sheet] : [])).flatMap(
-          (item) => item.elements?.walkedElementIds ?? [],
-        ),
-        ...(opened ?? (sheet ? [sheet] : [])).flatMap((item) =>
-          item.overview.fan ? [item.overview.fan.unitId] : [],
-        ),
+        ...fans.map((f) => f.unitId),
+        ...openedItems.flatMap((item) => item.elements?.walkedElementIds ?? []),
+        ...openedItems.flatMap((item) => (item.overview.fan ? [item.overview.fan.unitId] : [])),
         ...blockers.flatMap(blockerElements),
         ...worstPathIds,
       ]),
-    [sheet, opened, fans, blockers, worstPathIds],
+    [fans, openedItems, blockers, worstPathIds],
   );
-  const on = layersOn(page.layers, FAN_LAYER_OPTIONS);
-  const contextOn = page.context !== "off";
+  const on = layersOn(pose.layers, FAN_LAYER_OPTIONS);
+  const onKey = on.join("\n");
+  const contextOn = pose.context !== "off";
   const beyond = useMemo(
     () => beyondPicture(sheet?.elements?.beyond ?? NO_BEYOND, focusIds, contextOn),
     [sheet, focusIds, contextOn],
@@ -243,6 +292,7 @@ export function CalcPicture({
     }),
     [focusIds, beyond],
   );
+  const capture = useMemo(() => ({ cuts: beyond.cuts }), [beyond.cuts]);
   const runs = useMemo(
     () => calcBreakdownPicture(sheet?.calcBreakdown ?? null, elements),
     [sheet, elements],
@@ -302,110 +352,143 @@ export function CalcPicture({
     () => paintOfDucts(snapshot, focusIds, beyond.ids),
     [snapshot, focusIds, beyond],
   );
-  const kinds = coloursOf(work.doc);
+  const kinds = coloursOf(workDoc);
   const colour = on.includes("system-colours") ? "firm" : "mono";
   const { paint, ports } = useEquipment(scene, routePaint, kinds, colour);
+  const openedInputs = useMemo(() => openedItems.map((item) => item.inputs), [openedItems]);
+  // Shared blocker/worst-path/finding marks build once across all opened fans with unique keys.
+  const { issues, layers: staticLayers } = useMemo(
+    () =>
+      calcStaticLayers({
+        snapshot,
+        work: workDoc,
+        inputs: openedInputs,
+        blockers,
+        worstPathIds,
+        focus: focusIds,
+      }),
+    [snapshot, workDoc, openedInputs, blockers, worstPathIds, focusIds],
+  );
+  const sheetLayersOf = useMemo(() => {
+    const byMeshes = new WeakMap<SceneMeshes, Layer3D[]>();
+    const staticKeys = new Set(staticLayers.map((layer) => layer.key));
+    return (meshes: SceneMeshes | null): readonly Layer3D[] => {
+      if (!meshes) return staticLayers;
+      let cached = byMeshes.get(meshes);
+      if (!cached) {
+        cached = [
+          ...staticLayers,
+          ...damageLayers(meshes, issues).filter((layer) => !staticKeys.has(layer.key)),
+        ];
+        byMeshes.set(meshes, cached);
+      }
+      return cached;
+    };
+  }, [staticLayers, issues]);
   const layers = useMemo<PictureLayer[]>(
     () => [
       // The sheet's marks are its computed blockers: the `blockers` layer shows and hides them.
       {
         key: "sheet",
         toggle: "blockers",
-        draw: ({ meshes }) =>
-          (opened ?? (sheet ? [sheet] : [])).flatMap((item) =>
-            calcLayers({
-              snapshot,
-              work: work.doc,
-              inputs: item.inputs,
-              blockers,
-              meshes,
-              worstPathIds,
-              focus: focusIds,
-            }),
-          ),
+        draw: ({ meshes }) => sheetLayersOf(meshes),
       },
       ports,
     ],
-    [snapshot, work.doc, sheet, opened, blockers, worstPathIds, focusIds, ports],
+    [sheetLayersOf, ports],
   );
-  const issues = useMemo(() => calcIssues(blockers, null), [blockers]);
   const byId = useMemo(() => snapshotById(snapshot), [snapshot]);
-  const namer = useMemo(() => subjectNamer(snapshot), [snapshot]);
-  const nameOf = (id: number) => {
-    const mark = beyond.markOf.get(id);
-    const name = namer(id);
-    return mark ? `${name} · ${beyondWords(mark)}` : name;
-  };
+  const nameOf = useCallback(
+    (id: number) => {
+      const mark = beyond.markOf.get(id);
+      const name = namer(id);
+      return mark ? `${name} · ${beyondWords(mark)}` : name;
+    },
+    [beyond.markOf, namer],
+  );
   const encoding = useMemo(() => {
     const directions = new Map(snapshot.groups.flatMap((g) => [...flowDirections(snapshot, g.id)]));
-    const value = encodingFor(page.encoding, scene, directions);
-    return page.encoding === "legs"
+    const value = encodingFor(pose.encoding, scene, directions);
+    return pose.encoding === "legs"
       ? {
           ...value,
           bin: (facts: { segment?: { id: number } }) =>
-            legs.some((leg) => leg.elementId === facts.segment?.id) ? "leg" : "off",
+            facts.segment && legsByElement.has(facts.segment.id) ? "leg" : "off",
         }
       : value;
-  }, [page.encoding, scene, snapshot]);
-  const counts = new Map<string, number>();
-  for (const facts of [...scene.segments, ...(encoding.nodes ? scene.nodes : [])]) {
-    const key = encoding.bin(facts);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const pointOf = (id: number): readonly number[] | null => {
-    const node = byId.nodes.get(id);
-    if (node) return node.point ?? null;
-    const line = byId.segments.get(id)?.polyline;
-    return line ? (line[Math.floor((line.length - 1) / 2)] ?? null) : null;
-  };
-  // The DOM marks' own word for the issues they are handed is `findings`; here those are the sheet's blockers.
-  const marksOn = new Set<string>([
-    ...on.filter((key) => key !== "findings"),
-    ...(on.includes("blockers") ? ["findings"] : []),
-  ]);
-  const labels = scene.nodes.flatMap(({ node }) =>
-    node.point
-      ? [
-          {
-            key: `element:${node.id}`,
-            at: node.point,
-            text: nameOf(node.id),
-            priced: false,
-            ids: [node.id],
-          },
-        ]
-      : [],
+  }, [pose.encoding, scene, snapshot, legsByElement]);
+  const counts = useMemo(() => {
+    const next = new Map<string, number>();
+    for (const facts of [...scene.segments, ...(encoding.nodes ? scene.nodes : [])]) {
+      const key = encoding.bin(facts);
+      next.set(key, (next.get(key) ?? 0) + 1);
+    }
+    return next;
+  }, [scene, encoding]);
+  const pointOf = useCallback(
+    (id: number): readonly number[] | null => {
+      const node = byId.nodes.get(id);
+      if (node) return node.point ?? null;
+      const line = byId.segments.get(id)?.polyline;
+      return line ? (line[Math.floor((line.length - 1) / 2)] ?? null) : null;
+    },
+    [byId],
   );
-  const stubLabels = beyondLabels(beyond.markOf, pointOf);
+  // The DOM marks' own word for the issues they are handed is `findings`; here those are the sheet's blockers.
+  const marksOn = useMemo(() => {
+    const active = onKey ? onKey.split("\n") : [];
+    return new Set<string>([
+      ...active.filter((key) => key !== "findings"),
+      ...(active.includes("blockers") ? ["findings"] : []),
+    ]);
+  }, [onKey]);
+  const allLabels = useMemo(
+    () => [
+      ...scene.nodes.flatMap(({ node }) =>
+        node.point
+          ? [
+              {
+                key: `element:${node.id}`,
+                at: node.point,
+                text: nameOf(node.id),
+                priced: false,
+                ids: [node.id],
+              },
+            ]
+          : [],
+      ),
+      ...beyondLabels(beyond.markOf, pointOf),
+    ],
+    [scene.nodes, nameOf, beyond.markOf, pointOf],
+  );
   const overlay = (frame: PictureOverlayFrame) => (
     <DuctsOverlay
       frame={frame}
       scene={scene}
       layers={marksOn}
       encoding={encoding}
-      labels={[...labels, ...stubLabels]}
+      labels={allLabels}
       rulings={NONE}
       covered={NONE}
       issues={issues}
       pointOf={pointOf}
-      issue={page.issue}
-      onRuling={() => {}}
+      issue={issue}
+      onRuling={NOOP}
     />
   );
   const sides = [sheet?.calcBreakdown?.supply, sheet?.calcBreakdown?.return];
   const runFor = (key: SubjectKey) =>
     sides.flatMap((side) => side?.runs ?? []).find((run) => `run:${run.id}` === key);
-  const fan = overviewFans[0];
-  // With no fan open there is nothing to capture; say what to do instead of the network picture's words.
-  if (!fan)
-    return (
-      <p className="text-small p-3 text-ink-2" data-calc-picture="">
-        Pick a fan in the Fans list, or choose one in its header, to draw its walk.
-      </p>
-    );
+  const fan = fans[0];
+  const espValues = sheet?.overview.espValues;
+  const direction = sheet?.overview.fan?.directionMismatch?.evidence;
+  const warnings = [
+    ...(direction ? [`Family direction differs from the network: ${direction}`] : []),
+    ...(espValues ? espWarnings(espValues) : []),
+  ];
   const esp = sheet?.overview.totals?.requiredEspInWg ?? null;
-  const summary = (
-    <BeyondOr markOf={beyond.markOf} nameOf={nameOf}>
+  const summary = fan ? (
+    <BeyondOr ids={beyond.ids} nameOf={nameOf}>
       <span data-calc-picture-state="">
         {fan.mark} · port {fan.portIndex} ·{" "}
         {esp == null ? (
@@ -427,126 +510,142 @@ export function CalcPicture({
           ))}
       </span>
     </BeyondOr>
-  );
-  return picture({
-    source: props.source,
-    label: "fan sheet",
-    jump,
-    focus,
-    members,
-    // Ruling C: hovering an element lights its section; a pick selects that section.
-    hoverGroups: (group) => group.startsWith("section:"),
-    widen: runs.widen,
-    strands: runs.strands,
-    over: runs.over,
-    lines,
-    name: (key) =>
-      key.startsWith("run:")
-        ? `Run to ${nameOf(runFor(key)?.end.elementId ?? NaN)}`
-        : key.startsWith("section:")
-          ? `Section ${key.slice(8)}`
-          : (nameOf(elements.idOf(key)) ?? "element not in snapshot"),
-    paint,
-    kinds,
-    colour,
-    layers,
-    layerOptions: FAN_LAYER_OPTIONS,
-    capture: { cuts: beyond.cuts },
-    overlay,
-    readout: {
-      subject: fan.mark,
-      summary,
-      facts: (key) => {
-        const run = runFor(key);
-        const section = sides
-          .flatMap((side) => side?.sections ?? [])
-          .find((part) => `section:${part.id}` === key);
-        const path = run ?? section;
-        if (path)
+  ) : null;
+  // With no fan open there is nothing to capture; say what to do instead of the network picture's words.
+  const body = !fan ? (
+    <p className="text-small p-3 text-ink-2" data-calc-picture="">
+      Pick a fan in the Fans list, or choose one in its header, to draw its walk.
+    </p>
+  ) : (
+    picture({
+      source,
+      label: "fan sheet",
+      jump,
+      focus,
+      members,
+      hoverGroups,
+      widen: runs.widen,
+      strands: runs.strands,
+      over: runs.over,
+      lines,
+      name: (key) =>
+        key.startsWith("run:")
+          ? `Run to ${nameOf(runFor(key)?.end.elementId ?? NaN)}`
+          : key.startsWith("section:")
+            ? `Section ${key.slice(8)}`
+            : (nameOf(elements.idOf(key)) ?? "element not in snapshot"),
+      paint,
+      kinds,
+      colour,
+      layers,
+      layerOptions: FAN_LAYER_OPTIONS,
+      capture,
+      overlay,
+      readout: {
+        subject: fan.mark,
+        summary,
+        facts: (key) => {
+          const run = runFor(key);
+          const section = sides
+            .flatMap((side) => side?.sections ?? [])
+            .find((part) => `section:${part.id}` === key);
+          const path = run ?? section;
+          if (path)
+            return (
+              <dl data-run-facts={run?.id} data-section-facts={section?.id}>
+                <dt>
+                  {path.side} {run ? "run" : "section"} {run?.critical ? "· critical" : ""}
+                </dt>
+                <dd className="font-mono">
+                  {path.cfm ?? "missing"} cfm · {path.telFt.toFixed(1)} eq ft
+                </dd>
+                <dd className="font-mono">
+                  {path.knownInWg.toFixed(4)} in-wg known ·{" "}
+                  {run
+                    ? run.complete
+                      ? "complete"
+                      : "incomplete"
+                    : `${section?.unpricedLegs ?? 0} unpriced legs`}
+                </dd>
+                <dd>
+                  {path.legIds.length} legs · max {path.maxFpm ?? "missing"} fpm
+                </dd>
+              </dl>
+            );
+          const id = elements.idOf(key);
+          const segment = baseScene.segments.find((f) => f.segment.id === id);
+          const node = scene.nodes.find((f) => f.node.id === id);
           return (
-            <dl data-run-facts={run?.id} data-section-facts={section?.id}>
-              <dt>
-                {path.side} {run ? "run" : "section"} {run?.critical ? "· critical" : ""}
-              </dt>
-              <dd className="font-mono">
-                {path.cfm ?? "missing"} cfm · {path.telFt.toFixed(1)} eq ft
-              </dd>
-              <dd className="font-mono">
-                {path.knownInWg.toFixed(4)} in-wg known ·{" "}
-                {run
-                  ? run.complete
-                    ? "complete"
-                    : "incomplete"
-                  : `${section?.unpricedLegs ?? 0} unpriced legs`}
-              </dd>
-              <dd>
-                {path.legIds.length} legs · max {path.maxFpm ?? "missing"} fpm
-              </dd>
-            </dl>
+            <>
+              {segment ? (
+                <SegmentFactsView {...segment} />
+              ) : node ? (
+                <NodeFactsView {...node} />
+              ) : (
+                <p>Element {id} is outside the snapshot</p>
+              )}
+              {legs
+                .filter((leg) => leg.elementId === id)
+                .map((leg) => (
+                  <dl key={leg.id} data-leg-facts={leg.id}>
+                    <dt>Calc leg · {leg.flowSource ?? "flow source missing"}</dt>
+                    <dd className="font-mono">
+                      {leg.flowCfm ?? "missing"} cfm · {leg.velocityFpm ?? "missing"} fpm
+                    </dd>
+                    <dd className="font-mono">
+                      {leg.lossInWg == null ? "missing" : leg.lossInWg.toFixed(4)} in-wg ·{" "}
+                      {leg.lossSource.kind}: {leg.lossSource.ref}
+                    </dd>
+                  </dl>
+                ))}
+            </>
           );
-        const id = elements.idOf(key);
-        const segment = baseScene.segments.find((f) => f.segment.id === id);
-        const node = scene.nodes.find((f) => f.node.id === id);
-        return (
-          <>
-            {segment ? (
-              <SegmentFactsView {...segment} />
-            ) : node ? (
-              <NodeFactsView {...node} />
-            ) : (
-              <p>Element {id} is outside the snapshot</p>
-            )}
-            {legs
-              .filter((leg) => leg.elementId === id)
-              .map((leg) => (
-                <dl key={leg.id} data-leg-facts={leg.id}>
-                  <dt>Calc leg · {leg.flowSource ?? "flow source missing"}</dt>
-                  <dd className="font-mono">
-                    {leg.flowCfm ?? "missing"} cfm · {leg.velocityFpm ?? "missing"} fpm
-                  </dd>
-                  <dd className="font-mono">
-                    {leg.lossInWg == null ? "missing" : leg.lossInWg.toFixed(4)} in-wg ·{" "}
-                    {leg.lossSource.kind}: {leg.lossSource.ref}
-                  </dd>
-                </dl>
-              ))}
-          </>
-        );
+        },
       },
-    },
-    furniture: {
-      actions: (
-        <EncodingPicker
-          value={encoding.key}
-          onPick={(encoding) =>
-            props.pose({ encoding, layers: [...new Set([...on, "centrelines" as const])] })
-          }
-        />
-      ),
-      legend: (
-        <ScaleLegend
-          encoding={encoding}
-          counts={counts}
-          nameOf={nameOf}
-          onSelect={(id) => {
-            const key = elements.keyOf(id);
-            if (key) props.select(key);
+      furniture: {
+        actions: (
+          <EncodingPicker
+            value={encoding.key}
+            onPick={(encoding) =>
+              onPose({ encoding, layers: [...new Set([...on, "centrelines" as const])] })
+            }
+          />
+        ),
+        legend: (
+          <ScaleLegend
+            encoding={encoding}
+            counts={counts}
+            nameOf={nameOf}
+            onSelect={(id) => {
+              const key = elements.keyOf(id);
+              if (key) onSelect(key);
+            }}
+          />
+        ),
+      },
+      goTo: (jumpTo) => (
+        <GoToSubject
+          snapshot={snapshot}
+          here={focusIds}
+          opens={(system) => systemFans(system).length > 0}
+          nameOf={namer}
+          onGo={({ system, id }) => {
+            const key = id == null ? null : elements.keyOf(id);
+            if (id == null) subject?.add(systemFans(system));
+            else if (key) jumpTo(key);
           }}
         />
       ),
-    },
-    goTo: (jumpTo) => (
-      <GoToSubject
-        snapshot={snapshot}
-        here={focusIds}
-        opens={(system) => systemFans(system).length > 0}
-        nameOf={namer}
-        onGo={({ system, id }) => {
-          const key = id == null ? null : elements.keyOf(id);
-          if (id == null) subject?.add(systemFans(system));
-          else if (key) jumpTo(key);
-        }}
-      />
-    ),
-  });
+    })
+  );
+  return (
+    <CalcFrame target={target} onSelect={onSelect} snapshot={snapshot} nameOf={namer} jump={jump}>
+      {warnings.map((warning) => (
+        <p key={warning} role="alert">
+          {warning}
+        </p>
+      ))}
+      {body}
+    </CalcFrame>
+  );
 }

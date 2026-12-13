@@ -8,9 +8,8 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text scope yet.
 import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements } from "@pe/ducts-web/identity";
-import { useContext, useMemo, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useMemo, type ReactNode, type RefObject } from "react";
 
-import { VisibleRouteResource } from "@pe/web-kernel/shell/activity";
 import { damageLayers } from "@pe/web-kernel/scene/damage";
 import {
   layersOn,
@@ -32,7 +31,6 @@ import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/duct-systems-domain/equivalent
 import type { Priced } from "./priced.ts";
 import { fanFacts } from "./fan-sections.tsx";
 import type { DuctsPaneProps } from "../context.ts";
-import { ReadingAbsent } from "../pane-context.tsx";
 import type { Ruling } from "@pe/ducts-web/annotations";
 import { elementNamer } from "@pe/ducts-web/element-names";
 import { coloursOf } from "@pe/ducts-web/colours";
@@ -42,7 +40,7 @@ import type { StageIssue } from "../inbox-rows.ts";
 import type { Run } from "@pe/ducts-web/legs";
 import { labelOfNode, legsOf } from "@pe/ducts-web/legs";
 import type { Split } from "../loss-split.ts";
-import { activeName, namesOf, systemCode } from "@pe/ducts-web/identity";
+import { activeName, systemCode } from "@pe/ducts-web/identity";
 import { DuctsOverlay, linesOf, useEquipment } from "@pe/ducts-web/picture-content";
 import { indexOf, sceneOf, subjectScene } from "@pe/ducts-web/scene";
 import { Schematic } from "@pe/ducts-web/schematic";
@@ -67,7 +65,8 @@ import { issueOf, issueSubject } from "@pe/ducts-web/cell-focus";
 
 interface DuctsPictureProps {
   pane: DuctsPaneProps;
-  snapshot: DuctSnapshot | null;
+  systems: readonly string[];
+  snapshot: DuctSnapshot;
   /** The network read's model revision and whether it is current: what the capture follows. Pricing
    * withdraws action authority, but does not invalidate current native geometry. */
   source: { version: string; current: boolean };
@@ -80,6 +79,13 @@ interface DuctsPictureProps {
 const fmt = (n: number | null | undefined, d = 3) => (n == null ? "—" : n.toFixed(d));
 /** A tree group lights under an element hovered in 3D; an issue's set does not. */
 const hoverGroups = (group: SubjectKey) => !group.startsWith("issue:");
+const EMPTY_HEAL_ITEMS: readonly never[] = [];
+const EMPTY_INFERENCE = { joints: [], taps: [], inline: [], findings: [] };
+const EMPTY_NO_RUNS: ReturnType<typeof noRunBranches> = new Map();
+const EMPTY_NUMBERS: readonly number[] = [];
+const EMPTY_NUMBER_SET: ReadonlySet<number> = new Set();
+const EMPTY_LAYERS: readonly Layer3D[] = [];
+const NO_MESHES = {};
 
 export interface DuctsPictureExtra {
   /** The kernel pane's draw: these parts over its picture. */
@@ -137,26 +143,9 @@ function rulingIssue(r: Ruling, issues: readonly StageIssue[]) {
   return issues.find((issue) => issue.findings.includes(finding))?.key ?? finding;
 }
 
-export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
-  const { snapshot } = props;
-  if (!snapshot) {
-    const read = props.pane.network;
-    return "value" in read ? (
-      <p className="p-3 text-ink-2">No snapshot</p>
-    ) : (
-      <ReadingAbsent reading={read} />
-    );
-  }
-  // Route UI stays retained; capture buffers, clipped meshes and layer descriptors do not.
-  return (
-    <VisibleRouteResource>
-      <Content {...props} snapshot={snapshot} />
-    </VisibleRouteResource>
-  );
-}
-
-function Content({
+export function DuctsPicture({
   picture,
+  systems,
   snapshot,
   source,
   priced,
@@ -175,20 +164,23 @@ function Content({
   nameOf,
   identity,
   jump,
-}: DuctsPictureProps & DuctsPictureExtra & { snapshot: DuctSnapshot }) {
-  const openedSystems = namesOf(pane.system);
+}: DuctsPictureProps & DuctsPictureExtra) {
   const page = {
     layers: pane.pose.layers,
     encoding: pane.pose.encoding,
-    system: openedSystems === "all" ? [] : openedSystems,
+    system: systems,
     active: activeName(pane.system, []),
     selected: pane.selected.join(","),
   };
   const select = pane.onSelect;
-  const pickIssue = (issue: string) => {
-    select(issueSubject(issue));
-    pane.onQuery({ rulingSearch: emptyListSearch() });
-  };
+  const onQuery = pane.onQuery;
+  const pickIssue = useCallback(
+    (issue: string) => {
+      select(issueSubject(issue));
+      onQuery({ rulingSearch: emptyListSearch() });
+    },
+    [select, onQuery],
+  );
   const index = useMemo(() => indexOf(snapshot, priced), [snapshot, priced]);
   const door = useAdmittedSubject();
   const elements = useMemo(() => ductElements(snapshot), [snapshot]);
@@ -256,12 +248,15 @@ function Content({
   const nameOfId = useMemo(() => elementNamer(snapshot, sub), [snapshot, sub]);
   const byId = useMemo(() => snapshotById(snapshot), [snapshot]);
 
-  const pointOf = (id: number): readonly number[] | null => {
-    const node = byId.nodes.get(id);
-    if (node) return node.point ?? null;
-    const line = byId.segments.get(id)?.polyline;
-    return line ? (line[Math.floor((line.length - 1) / 2)] ?? null) : null;
-  };
+  const pointOf = useCallback(
+    (id: number): readonly number[] | null => {
+      const node = byId.nodes.get(id);
+      if (node) return node.point ?? null;
+      const line = byId.segments.get(id)?.polyline;
+      return line ? (line[Math.floor((line.length - 1) / 2)] ?? null) : null;
+    },
+    [byId],
+  );
   const { rulings, labels, cumulative } = useMarks({
     heal: analysis?.heal ?? null,
     snapshot,
@@ -282,11 +277,9 @@ function Content({
             scopeOf(priced.snapshot, page.system)!,
             priced.flows,
           )
-        : new Map(),
+        : EMPTY_NO_RUNS,
     [priced, page.system],
   );
-  const heal3d: Layer3D[] = [];
-  const reviewTargets = new Set<number>();
   const findings3d = useMemo(
     () =>
       findingLayers(
@@ -295,8 +288,8 @@ function Content({
           annotated,
           work.doc,
           scope?.members,
-          analysis?.heal.groups.flatMap((group) => group.items) ?? [],
-          analysis?.inference ?? { joints: [], taps: [], inline: [], findings: [] },
+          analysis?.heal.groups.flatMap((group) => group.items) ?? EMPTY_HEAL_ITEMS,
+          analysis?.inference ?? EMPTY_INFERENCE,
         ),
         issues,
       ),
@@ -305,13 +298,26 @@ function Content({
   // Damage follows the shown meshes; the layer and the overlay's covered pins share one per read.
   const damageOf = useMemo(() => {
     const damage = new WeakMap<SceneMeshes, Layer3D[]>();
-    return (meshes: SceneMeshes | null) => {
-      if (!meshes) return [];
+    return (meshes: SceneMeshes | null): readonly Layer3D[] => {
+      if (!meshes) return EMPTY_LAYERS;
       let layers = damage.get(meshes);
       if (!layers) damage.set(meshes, (layers = damageLayers(meshes, issues)));
       return layers;
     };
   }, [issues]);
+  const findingsOf = useMemo(() => {
+    const combined = new WeakMap<object, readonly Layer3D[]>();
+    return (meshes: SceneMeshes | null): readonly Layer3D[] => {
+      const key = meshes ?? NO_MESHES;
+      let layers = combined.get(key);
+      if (!layers) {
+        const damage = damageOf(meshes);
+        layers = damage.length ? [...findings3d, ...damage] : findings3d;
+        combined.set(key, layers);
+      }
+      return layers;
+    };
+  }, [findings3d, damageOf]);
   const noRuns3d = useMemo(() => noRunLayers(noRuns, snapshot, issues), [noRuns, snapshot, issues]);
   const kinds = colours;
   const colour = systemColours ? "firm" : "mono";
@@ -323,11 +329,11 @@ function Content({
       {
         key: "findings",
         toggle: "findings",
-        draw: ({ meshes }) => [...findings3d, ...heal3d, ...damageOf(meshes)],
+        draw: ({ meshes }) => findingsOf(meshes),
       },
       ports,
     ],
-    [noRuns3d, findings3d, heal3d, damageOf, ports],
+    [noRuns3d, findingsOf, ports],
   );
 
   // Header facts: a system name (never a group id), Pe fan static, critical run total.
@@ -360,7 +366,7 @@ function Content({
             .flatMap((i) => i.findings)
             .flatMap((f) => (f.startsWith("flow:no-flow:") ? [Number(f.slice(13))] : []))
             .filter((t, k, all) => scopeTerminals.has(t) && all.indexOf(t) === k)
-        : [],
+        : EMPTY_NUMBERS,
     [issues, scopeTerminals],
   );
 
@@ -376,16 +382,18 @@ function Content({
     [sub, elements],
   );
 
-  const ruling = (r: Ruling) => {
-    const issue = rulingIssue(r, issues);
-    pickIssue(issue);
-  };
+  const ruling = useCallback(
+    (r: Ruling) => {
+      const issue = rulingIssue(r, issues);
+      pickIssue(issue);
+    },
+    [issues, pickIssue],
+  );
   const schematic = (size: "main" | "inset", readout: ReactNode = null) => (
     <Schematic
       index={index}
       groups={groups}
       members={members}
-      targets={reviewTargets}
       encoding={scale.encoding}
       onSelect={(id) => pick(id)}
       size={size}
@@ -518,20 +526,36 @@ function Content({
         {identity.system.sub}
       </span>
     );
-  const marksOn = new Set<string>(on);
+  const onKey = on.join("\n");
+  const marksOn = useMemo(() => new Set<string>(onKey ? onKey.split("\n") : []), [onKey]);
+  const allLabels = useMemo(() => [...stubNames, ...labels], [stubNames, labels]);
+  const coveredOf = useMemo(() => {
+    const byMeshes = new WeakMap<object, readonly Layer3D[]>();
+    const showNoRun = marksOn.has("no-run");
+    const showFindings = marksOn.has("findings");
+    return (meshes: SceneMeshes | null): readonly Layer3D[] => {
+      if (!showNoRun && !showFindings) return EMPTY_LAYERS;
+      if (!showFindings) return noRuns3d;
+      const key = meshes ?? NO_MESHES;
+      let layers = byMeshes.get(key);
+      if (!layers) {
+        const shownFindings = findingsOf(meshes);
+        layers = showNoRun && noRuns3d.length ? [...noRuns3d, ...shownFindings] : shownFindings;
+        byMeshes.set(key, layers);
+      }
+      return layers;
+    };
+  }, [marksOn, noRuns3d, findingsOf]);
   const overlay = (frame: PictureOverlayFrame) => (
     <DuctsOverlay
       frame={frame}
       scene={scene}
       layers={marksOn}
       encoding={scale.encoding}
-      labels={[...stubNames, ...labels]}
+      labels={allLabels}
       rulings={rulings}
       // A pin the 3D marks already carry is not drawn twice.
-      covered={[
-        ...(marksOn.has("no-run") ? noRuns3d : []),
-        ...(marksOn.has("findings") ? [...findings3d, ...heal3d, ...damageOf(frame.meshes)] : []),
-      ]}
+      covered={coveredOf(frame.meshes)}
       issues={issues}
       pointOf={pointOf}
       issue={issueOf(page.selected)}
@@ -566,7 +590,7 @@ function Content({
     goTo: (jumpTo) => (
       <GoToSubject
         snapshot={snapshot}
-        here={scope?.members ?? new Set()}
+        here={scope?.members ?? EMPTY_NUMBER_SET}
         opens={(system) => !page.system.includes(system)}
         nameOf={nameOf}
         onGo={({ system, id }) => {

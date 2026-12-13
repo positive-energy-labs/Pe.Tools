@@ -3,7 +3,8 @@
  * the fan sheet): equipment paint and its ports layer, and the DOM overlay (captions, footnotes,
  * ruling pins). Picture behaviour stays in `scene/picture`; these are only marks.
  */
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { memo, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import type { Box } from "@pe/web-kernel/declutter";
 import { LOOK, paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { captionObstacles } from "@pe/web-kernel/scene/framing";
@@ -24,6 +25,14 @@ import type { StageIssue } from "@pe/ducts-domain/stage-issue";
 import { equipmentPaint, equipmentPorts } from "./paint.ts";
 import type { Scene } from "./scene.ts";
 import { CaptionBounds } from "./subject-labels.tsx";
+
+const EMPTY_OBSTACLES: readonly Box[] = [];
+const EMPTY_LAYERS: readonly Layer3D[] = [];
+const EMPTY_KINDS: Kinds = {};
+const EMPTY_IDS: ReadonlySet<number> = new Set();
+const EMPTY_STRINGS: ReadonlySet<string> = new Set();
+
+const MemoAnnotations = memo(Annotations);
 
 /** The scene's centrelines as the picture reads them: segments first, then node points. */
 export const linesOf = (scene: Scene, elements: ElementIndex): PictureLine[] => [
@@ -75,22 +84,24 @@ export function useEquipment(
     [graphOf, routePaint],
   );
   const look = useSyncExternalStore(knobsChanged, LOOK.read, LOOK.read);
-  const ports = useMemo<PictureLayer>(
-    () => ({
+  const ports = useMemo<PictureLayer>(() => {
+    const byMeshes = new WeakMap<SceneMeshes, { paint: PaintOf; layers: readonly Layer3D[] }>();
+    const activeKinds = colour === "firm" ? kinds : EMPTY_KINDS;
+    return {
       key: "ports",
-      draw: ({ meshes, paintOf }) =>
-        meshes
-          ? [
-              portLayer(
-                equipmentPorts(graphOf(meshes), meshes, paintOf ?? paint(meshes)),
-                colour === "firm" ? kinds : {},
-                look,
-              ),
-            ]
-          : [],
-    }),
-    [graphOf, paint, colour, kinds, look],
-  );
+      draw: ({ meshes, paintOf }) => {
+        if (!meshes) return EMPTY_LAYERS;
+        const resolvedPaint = paintOf ?? paint(meshes);
+        const cached = byMeshes.get(meshes);
+        if (cached && cached.paint === resolvedPaint) return cached.layers;
+        const layers = [
+          portLayer(equipmentPorts(graphOf(meshes), meshes, resolvedPaint), activeKinds, look),
+        ];
+        byMeshes.set(meshes, { paint: resolvedPaint, layers });
+        return layers;
+      },
+    };
+  }, [graphOf, paint, colour, kinds, look]);
   return { paint, ports };
 }
 
@@ -121,64 +132,94 @@ export function DuctsOverlay({
   issue: string;
   onRuling: (r: Ruling) => void;
 }) {
-  const { meshes, paintOf, camera, size } = frame;
+  const { meshes, paintOf, camera, size, project, selected } = frame;
+  const stableSize = useMemo(
+    () => ({ width: size.width, height: size.height }),
+    [size.width, size.height],
+  );
+  const layersKey = [...layers].sort().join("\n");
+  const stableLayers = useMemo(
+    () => (layersKey ? new Set(layersKey.split("\n")) : EMPTY_STRINGS),
+    [layersKey],
+  );
+  const hasVisibleLabels = labels.some((label) =>
+    stableLayers.has(label.stub ? "stub-labels" : "labels"),
+  );
   const captionField = useMemo(
     () => ({
-      ...size,
+      ...stableSize,
       obstacles:
-        meshes && labels.some((label) => layers.has(label.stub ? "stub-labels" : "labels"))
-          ? captionObstacles(meshes, camera, paintOf, size)
-          : [],
+        meshes && hasVisibleLabels
+          ? captionObstacles(meshes, camera, paintOf, stableSize)
+          : EMPTY_OBSTACLES,
     }),
-    [frame.project, camera, size, meshes, paintOf, labels, layers], // eslint-disable-line react-hooks/exhaustive-deps
+    [stableSize, meshes, camera, paintOf, hasVisibleLabels],
   );
   const captionLabels = useMemo(
     () =>
-      meshes
+      meshes && labels.some((label) => label.stub)
         ? labels.map((label) =>
             label.stub ? { ...label, at: continuationAnchor(meshes, label.ids, label.at) } : label,
           )
         : labels,
     [meshes, labels],
   );
+  const meshesOn = stableLayers.has("meshes");
   const meshed = useMemo(
     () =>
-      new Set(
-        layers.has("meshes")
-          ? (meshes?.instances.flatMap((i) => (i.revitId == null ? [] : [i.revitId])) ?? [])
-          : [],
-      ),
-    [meshes, layers.has("meshes")], // eslint-disable-line react-hooks/exhaustive-deps
+      meshesOn && meshes
+        ? new Set(meshes.instances.flatMap((i) => (i.revitId == null ? [] : [i.revitId])))
+        : EMPTY_IDS,
+    [meshes, meshesOn],
+  );
+  const coveredKey = useMemo(
+    () =>
+      stageLayers.length ? stageLayers.flatMap((layer) => layer.findings ?? []).join("\n") : "",
+    [stageLayers],
   );
   const covered = useMemo(
-    () => new Set(stageLayers.flatMap((layer) => layer.findings ?? [])),
-    [stageLayers],
+    () => (coveredKey ? new Set(coveredKey.split("\n")) : EMPTY_STRINGS),
+    [coveredKey],
   );
   const marks = useMemo(
     () =>
-      rulings.filter(
-        (r) => !meshes || !covered.has(r.kind === "inferred" ? r.finding.id : r.issue.id),
-      ),
+      !rulings.length || !meshes || !covered.size
+        ? rulings
+        : rulings.filter((r) => !covered.has(r.kind === "inferred" ? r.finding.id : r.issue.id)),
     [rulings, meshes, covered],
   );
+  // Picture passes fresh pick/frame closures on unrelated renders (e.g. issue hover); keep the
+  // memoized Annotations leaf insulated so only its narrow attention leaves re-render on hover.
+  const pickRef = useRef(frame.pick);
+  pickRef.current = frame.pick;
+  const frameRef = useRef(frame.frame);
+  frameRef.current = frame.frame;
+  const rulingRef = useRef(onRuling);
+  rulingRef.current = onRuling;
+  const stablePick = useCallback(
+    (id: number, at: { x: number; y: number }) => pickRef.current(id, at),
+    [],
+  );
+  const stableFrame = useCallback((id: number) => frameRef.current(id), []);
+  const stableRuling = useCallback((r: Ruling) => rulingRef.current(r), []);
   return (
     <CaptionBounds.Provider value={captionField}>
-      <Annotations
-        project={frame.project}
-        size={size}
+      <MemoAnnotations
+        project={project}
+        size={stableSize}
         scene={scene}
-        layers={layers}
+        layers={stableLayers}
         encoding={encoding}
-        selected={frame.selected}
+        selected={selected}
         labels={captionLabels}
         meshed={meshed}
         issues={issues}
         rulings={marks}
         pointOf={pointOf}
         issue={issue}
-        onPick={frame.pick}
-        onFrame={frame.frame}
-        onRuling={onRuling}
+        onPick={stablePick}
+        onFrame={stableFrame}
+        onRuling={stableRuling}
       />
     </CaptionBounds.Provider>
   );
