@@ -115,7 +115,7 @@ const rawNodeRequest = (
 };
 
 const STATIC_PUBLIC_PATH =
-  /^\/(?:assets\/|favicon\.ico$|manifest\.(?:json|webmanifest)$|robots\.txt$|[^/]+\.(?:ico|svg|png|webmanifest|txt)$)/i;
+  /^\/(?:assets\/|pages\/(?:(?:pe|revit)\.(?:js|css)$|ui\/)|favicon\.ico$|manifest\.(?:json|webmanifest)$|robots\.txt$|[^/]+\.(?:ico|svg|png|webmanifest|txt)$)/i;
 
 const readCookieValue = (cookieHeader: string | undefined, name: string): string | undefined => {
   if (!cookieHeader) return undefined;
@@ -384,7 +384,7 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          const staticResource = STATIC_PUBLIC_PATH.test(pathname);
+          const staticResource = documentRead && STATIC_PUBLIC_PATH.test(pathname);
           if (
             !navigation &&
             !staticResource &&
