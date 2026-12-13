@@ -1,9 +1,9 @@
 /**
  * Zero-mock live-integrity witnesses for Wave 5 Priority-0 regressions D-005 through D-009:
  * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)
- *   routes ALL internal `capabilityAct` calls (`resolveDocumentScope`, `bridge.sessions.list`, `/ops`,
- *   `/actions`) through the caller-bound in-process door with ZERO loopback `127.0.0.1` HTTP calls
- *   (observed on Undici’s request channel), dispatches to `FakeRevitTransport`,
+ *   resolves the target document through the caller-bound in-process Host `Do`
+ *   with zero loopback `127.0.0.1` HTTP calls (observed on Undici’s request channel),
+ *   dispatches to `FakeRevitTransport`,
  *   records a `succeeded` receipt in `pe.db` with `caller.kind === "pea"` and exact `thread:turn`,
  *   and refuses a read-only `client`-initiated Pea turn.
  * - D-006: `ActionJournal` `stepRunner` ownership through `toCoreCommand`:
@@ -571,7 +571,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(init.status).toBe(200);
       expect(init.sessionId).toBeTruthy();
 
-      // 2. Call `pe_do` for `op:scripting.execute` WITHOUT `documentFence` (forces `resolveDocumentScope` -> `bridge.sessions.list`).
+      // 2. Call `pe_do` for `op:scripting.execute` without `documentFence` so Host `Do` resolves the target in-process.
       const doRes = await mcpCall(
         "pea-owner-bearer",
         {

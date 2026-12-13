@@ -1,7 +1,7 @@
 ---- MODULE TraceDocumentIdentityConsumer ----
 EXTENDS DocumentIdentityConsumer
 
-\* Captured from resolveDocumentAct in document-dispatch.test.ts.
+\* Captured by the former document-dispatch.test.ts for resolveDocumentAct (see target.ts at 1893a46cb).
 Dispatches == <<
   <<"project:file:c:/local-a.rvt", <<"instance-a", "open-a", 0>>, <<<<"project:file:c:/local-a.rvt", <<"instance-a", "open-a", 0>>>>, <<"project:file:c:/local-b.rvt", <<"instance-b", "open-b", 0>>>>>>, "resolved">>,
   <<"project:file:c:/local-a.rvt", <<"instance-a", "open-a", 0>>, <<<<"project:file:c:/local-a.rvt", <<"instance-a", "open-a", 0>>>>, <<"project:file:c:/local-a.rvt", <<"instance-b", "open-b", 0>>>>>>, "ambiguous">>,

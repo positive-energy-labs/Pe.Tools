@@ -112,11 +112,11 @@ export function assertPendingDoMatch(
   return pending;
 }
 
-export type HostDoWireBody = Omit<
-  z.input<typeof capabilityActRequestSchema>,
-  "id" | "input" | "key"
-> & { id?: string; key: string; input?: Record<string, unknown> };
-
+type HostDoWireBody = Omit<z.input<typeof capabilityActRequestSchema>, "id" | "input" | "key"> & {
+  id?: string;
+  key: string;
+  input?: Record<string, unknown>;
+};
 const prepareDoWire = ({ id, ...rest }: HostDoWireBody) => ({
   id,
   request: capabilityActRequestSchema.parse({

@@ -233,7 +233,7 @@ const matchesLegacyRow = (
   );
 };
 
-export type CapabilityActOptions = {
+type CapabilityActOptions = {
   readonly actionId?: string;
   readonly sentAt?: string;
   readonly timeoutMs?: number;
