@@ -261,7 +261,7 @@ def cmd_run(args):
     print(json.dumps(plan, indent=1))
     if args.plan:
         return
-    if "nopack" in variants and "PE_SPACE_NO_PACK" not in (R.CHECKOUT / "dotnet/Pe.Revit.Space/Partition.cs").read_text(encoding="utf8"):
+    if "nopack" in variants and "PE_SPACE_NO_PACK" not in (R.CHECKOUT / "dotnet/Pe.Revit.Space/Ingest/Partition.cs").read_text(encoding="utf8"):
         sys.exit("the nopack variant needs the PE_SPACE_NO_PACK toggle, which this checkout no longer has (see this file's header)")
     if plan["dirty"]:
         sys.exit("working tree has uncommitted product changes; commit them first so every variant is a named commit")

@@ -24,7 +24,7 @@ import run as R  # noqa: E402
 import verbs as V  # noqa: E402
 
 MIB = 2**20
-NEW_FILES = ["dotnet/Pe.Revit.Space/GeometryCost.cs"]
+NEW_FILES = ["dotnet/Pe.Revit.Space/Store/GeometryCost.cs"]
 
 
 def git(*a):
