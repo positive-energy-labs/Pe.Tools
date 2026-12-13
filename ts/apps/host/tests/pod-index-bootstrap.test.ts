@@ -28,8 +28,8 @@ import { homesServiceLayer } from "@pe/host-core/homes";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
 import type { CommandContext, CommandFleet } from "@pe/host-internal/product";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import { mkdtemp, stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
+import { PictureCaptures } from "../src/captures-route.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { homeWriteLog, undoHome, type HomesServices } from "../src/home-apply.ts";
 import { importShippedPods } from "../src/installed-pods.ts";
@@ -233,15 +233,13 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     });
     expect(first.outcomes.find((o) => o.archive === "demo")?.outcome).toBe("imported");
     const demoF1 = first.outcomes.find((o) => o.archive === "demo")!.sha256;
-    const readInstalledFp = (id: string) => {
-      const row = sharedPeDb(join(stateDir, "pe.db"))
-        .db.select({ ns: peDbSchema.kv.ns, key: peDbSchema.kv.key, value: peDbSchema.kv.value })
-        .from(peDbSchema.kv)
-        .all()
-        .find((r) => r.ns === "shipped-pod-state" && r.key === id);
-      return row ? (JSON.parse(row.value) as { fingerprint: string }).fingerprint : undefined;
+    const readInstalledFp = async (id: string) => {
+      const parsed = JSON.parse(await readFile(join(stateDir, "shipped-pods.json"), "utf8")) as {
+        installed?: Record<string, { fingerprint: string }>;
+      };
+      return parsed.installed?.[id]?.fingerprint;
     };
-    expect(readInstalledFp("demo")).toBe(demoF1);
+    expect(await readInstalledFp("demo")).toBe(demoF1);
     // Vendored settings + captures adoption preserved:
     expect(existsSync(join(podsRoot, "demo", "settings", "_vendor", "lib", "shared.json"))).toBe(
       true,
@@ -289,7 +287,7 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     });
     expect(withEdit.outcomes.find((o) => o.archive === "demo")?.outcome).toBe("present");
     expect(await readFile(join(podsRoot, "demo", "README.md"), "utf8")).toBe("my custom edit\n");
-    expect(readInstalledFp("demo")).toBe(demoF1);
+    expect(await readInstalledFp("demo")).toBe(demoF1);
     const diagListing = await listPackages({ podsRoots: podsRoot });
     expect(
       diagListing.packages
@@ -310,7 +308,7 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     const demoF2 = updated.outcomes.find((o) => o.archive === "demo")!.sha256;
     expect(updated.outcomes.find((o) => o.archive === "demo")?.outcome).toBe("updated");
     expect(demoF2).not.toBe(demoF1);
-    expect(readInstalledFp("demo")).toBe(demoF2);
+    expect(await readInstalledFp("demo")).toBe(demoF2);
     expect(await readFile(join(podsRoot, "demo", "README.md"), "utf8")).toBe("v2 readme\n");
     expect(existsSync(join(podsRoot, "demo", "settings", "obsolete.json"))).toBe(false);
     expect(existsSync(join(podsRoot, "demo", "settings", "added.json"))).toBe(true);
@@ -703,6 +701,106 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     const stamped = Object.values((await readLedger()).offered);
     expect(stamped.some((e) => e.archive === "demo" && e.outcome === "imported")).toBe(true);
     expect(stamped.some((e) => e.archive === "occupied" && e.outcome === "imported")).toBe(true);
+
+    // PUR-016 edge: after successful import of `demo`, replacing `Pods/demo` with a manifest-less folder containing only `notes.txt` returns `refused` (NOT `offered-before`) and leaves `notes.txt` intact!
+    await rm(join(podsRoot, "demo"), { recursive: true, force: true });
+    await mkdir(join(podsRoot, "demo"), { recursive: true });
+    await writeFile(join(podsRoot, "demo", "notes.txt"), "keep after import\n");
+    const boot3 = await importShippedPods({
+      shippedRoot,
+      podsRoot,
+      machine,
+      ledger,
+      captures,
+      homesServices: services,
+    });
+    expect(boot3.outcomes.find((o) => o.archive === "demo")?.outcome).toBe("refused");
+    expect(await readFile(join(podsRoot, "demo", "notes.txt"), "utf8")).toBe("keep after import\n");
+    expect(existsSync(join(podsRoot, "demo", "pod.json"))).toBe(false);
+  });
+
+  test("PUR-018: full PictureCaptures store refuses before writing Pod files, recovers when capacity returns, and updates cleanly to F2", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-pod-cap-full-"));
+    cleanup.push(root);
+    const home = join(root, "home");
+    const podsRoot = join(home, "Pods");
+    const shippedV1 = join(root, "shipped-v1");
+    const shippedV2 = join(root, "shipped-v2");
+    await mkdir(join(shippedV1, "cap-pod", "captures"), { recursive: true });
+
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6]);
+    const pngSha = createHash("sha256").update(pngBytes).digest("hex");
+    await writeFile(
+      join(shippedV1, "cap-pod", "pod.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: "cap-pod",
+        name: "Cap Pod",
+        version: "1.0.0",
+        entrypoints: [],
+      }),
+    );
+    await writeFile(join(shippedV1, "cap-pod", "README.md"), "cap v1\n");
+    await writeFile(join(shippedV1, "cap-pod", "captures", `${pngSha}.png`), pngBytes);
+
+    const { stateDir, machine, services } = await makeHomesEnv(root, home);
+    const ledgerPath = join(stateDir, "shipped-pods.json");
+    const ledger = ledgerFixture(ledgerPath);
+    const capturesDir = join(stateDir, "captures");
+
+    // 1. Real PictureCaptures at capacity (4 bytes < 12-byte PNG) -> refuses BEFORE writing any Pod files or manifest!
+    const fullCaptures = new PictureCaptures(stateFixture(capturesDir), 4, Date.now);
+    const boot1 = await importShippedPods({
+      shippedRoot: shippedV1,
+      podsRoot,
+      machine,
+      ledger,
+      captures: fullCaptures,
+      homesServices: services,
+    });
+    expect(boot1.outcomes.find((o) => o.archive === "cap-pod")?.outcome).toBe("refused");
+    expect(existsSync(join(podsRoot, "cap-pod"))).toBe(false);
+    const ledgerAfterRefusal = JSON.parse(await readFile(ledgerPath, "utf8")) as {
+      offered: Record<string, unknown>;
+      installed?: Record<string, unknown>;
+    };
+    expect(Object.keys(ledgerAfterRefusal.offered)).toEqual([]);
+    expect(ledgerAfterRefusal.installed?.["cap-pod"]).toBeUndefined();
+
+    // 2. Restore capacity -> retry succeeds cleanly (`imported`) with capture available and single ledger state stamped!
+    const roomyCaptures = new PictureCaptures(stateFixture(capturesDir), 1024 * 1024, Date.now);
+    const boot2 = await importShippedPods({
+      shippedRoot: shippedV1,
+      podsRoot,
+      machine,
+      ledger,
+      captures: roomyCaptures,
+      homesServices: services,
+    });
+    expect(boot2.outcomes.find((o) => o.archive === "cap-pod")?.outcome).toBe("imported");
+    expect(existsSync(join(podsRoot, "cap-pod", "pod.json"))).toBe(true);
+    expect(await readFile(join(podsRoot, "cap-pod", "README.md"), "utf8")).toBe("cap v1\n");
+    expect(await roomyCaptures.blob(pngSha)).not.toBeNull();
+
+    // 3. Subsequent pristine F2 update succeeds cleanly (`updated`) using the single ledger state!
+    await cp(shippedV1, shippedV2, { recursive: true });
+    await writeFile(join(shippedV2, "cap-pod", "README.md"), "cap v2\n");
+    const boot3 = await importShippedPods({
+      shippedRoot: shippedV2,
+      podsRoot,
+      machine,
+      ledger,
+      captures: roomyCaptures,
+      homesServices: services,
+    });
+    expect(boot3.outcomes.find((o) => o.archive === "cap-pod")?.outcome).toBe("updated");
+    expect(await readFile(join(podsRoot, "cap-pod", "README.md"), "utf8")).toBe("cap v2\n");
+    const finalLedger = JSON.parse(await readFile(ledgerPath, "utf8")) as {
+      installed?: Record<string, { fingerprint: string }>;
+    };
+    expect(finalLedger.installed?.["cap-pod"]?.fingerprint).toBe(
+      boot3.outcomes.find((o) => o.archive === "cap-pod")!.sha256,
+    );
   });
 
   test("zero pod-transfer.ts callers remain in installed-pods.ts, stage-web.ts, or pod.promote", async () => {

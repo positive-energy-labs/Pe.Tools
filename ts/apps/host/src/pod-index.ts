@@ -651,12 +651,8 @@ const fatalError = (pod: AdmittedPackage) => {
 };
 
 let serving: PodIndex | undefined;
-export const bindPodIndex = (index: PodIndex | undefined) => {
-  serving = index;
-};
-export const reconcilePackageChanges = async () => {
-  if (serving) await serving.refresh();
-};
+export const bindPodIndex = (index: PodIndex | undefined) => void (serving = index);
+export const reconcilePackageChanges = async () => void (await serving?.refresh());
 
 export async function activateImportedPackage(id: string, podsRoot: string) {
   if (resolve(podsRoot) !== resolve(productPodsRootPath()) || !serving) return;

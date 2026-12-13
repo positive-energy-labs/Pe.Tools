@@ -25,7 +25,6 @@ import {
   type HomesServices,
 } from "./home-apply.ts";
 import { sha256Hex, validatePageHtml } from "./page-artifacts.ts";
-import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import {
   activateImportedPackage,
   captureDirectory,
@@ -58,11 +57,16 @@ type ShippedPodOutcome =
   | { archive: string; sha256: string; outcome: "refused"; reason: string };
 export type ShippedPodsReport = { shippedRoot: string | null; outcomes: ShippedPodOutcome[] };
 
+const installedBaselineSchema = z.object({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  members: z.record(z.string(), z.string()),
+});
 const ledgerSchema = z.object({
   offered: z.record(
     z.string(),
     z.object({ archive: z.string(), at: z.string(), outcome: z.string() }),
   ),
+  installed: z.record(z.string(), installedBaselineSchema).optional(),
 });
 export const ledgerKind = stateKind<z.infer<typeof ledgerSchema>, [name?: string]>({
   schema: ledgerSchema,
@@ -70,11 +74,6 @@ export const ledgerKind = stateKind<z.infer<typeof ledgerSchema>, [name?: string
   segments: (name: string = "shipped-pods.json") => [name],
 });
 
-const SHIPPED_STATE_NS = "shipped-pod-state";
-const shippedStateSchema = z.object({
-  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-  members: z.record(z.string(), z.string()),
-});
 const wasOffered = (entry?: { outcome: string }) =>
   entry !== undefined && entry.outcome !== "refused";
 const CAPTURE_REF = /\/captures\/([0-9a-f]{64})\.png/g;
@@ -120,8 +119,8 @@ export const importShippedPods = (options: ShippedPodOptions = {}): Promise<Ship
   if (config.lane !== "installed") return (firstRun = run(owned));
   return (firstRun = (async () => {
     const started = performance.now();
-    let status = "failed";
-    let detail: string | null = "The shipped examples did not finish importing.";
+    let status = "failed",
+      detail: string | null = "The shipped examples did not finish importing.";
     try {
       const report = await run(owned);
       if (!report.outcomes.some((r) => r.outcome === "refused")) {
@@ -150,13 +149,13 @@ export async function pruneEmptyDirs(root: string, files: readonly string[]): Pr
   for (const d of [...dirs].sort((a, b) => b.length - a.length)) await rmdir(d).catch(() => {});
 }
 
-async function podFolderOccupied(
+const isFileOccupied = async (
   services: Context.Context<HomesServices>,
   homeRoot: string,
   podsRoot: string,
   everyRoot: string | readonly string[],
   id: string,
-): Promise<string | undefined> {
+): Promise<string | undefined> => {
   for (const root of [everyRoot].flat()) {
     const dir = join(root, id);
     const stat = await lstat(dir).catch(isNotFound);
@@ -176,7 +175,7 @@ async function podFolderOccupied(
       return `Pod folder is occupied: ${dir}`;
   }
   return undefined;
-}
+};
 
 export async function podFolderConflict(
   id: string,
@@ -274,9 +273,8 @@ async function prepareShipped(
 async function offerOne(
   env: {
     podsRoot: string;
-    everyRoot: string | readonly string[];
     homeRoot: string;
-    machine: StateRoot;
+    installedState: Record<string, z.infer<typeof installedBaselineSchema>>;
     services: Context.Context<HomesServices>;
     captures?: PictureCaptures;
     signal?: AbortSignal;
@@ -288,6 +286,7 @@ async function offerOne(
   fingerprint: string,
 ): Promise<ShippedPodOutcome> {
   const { id, folder: archive } = pod;
+  const dir = installed?.directory ?? join(env.podsRoot, id);
   const present = (reason: string): ShippedPodOutcome => ({
     archive,
     sha256: fingerprint,
@@ -296,7 +295,6 @@ async function offerOne(
     reason,
   });
   const toEdit = (
-    dir: string,
     p: string,
     bytes: Buffer | null,
     expectedSha256: string | null,
@@ -305,77 +303,62 @@ async function offerOne(
     bytes,
     expectedSha256,
   });
-  const finish = async (reconcile: boolean) => {
+  const adoptCaptures = async () => {
     for (const [p, b] of files)
       if (CAPTURE_MEMBER.exec(p)?.[2] === "png") await env.captures?.adopt(b);
-    writeKvJson(
-      env.machine,
-      SHIPPED_STATE_NS,
-      id,
-      { fingerprint, members: hashes },
-      shippedStateSchema,
-    );
-    await activateImportedPackage(id, env.podsRoot);
-    if (reconcile) await reconcilePackageChanges();
   };
 
   if (installed) {
-    if (resolve(dirname(installed.directory)) !== resolve(env.podsRoot))
-      return present(`installed at '${installed.directory}'`);
+    if (resolve(dirname(dir)) !== resolve(env.podsRoot)) return present(`installed at '${dir}'`);
     setShippedPodUpdateRefusal(id, undefined);
     if (matchesBaseline(installed.members, hashes))
       return present(`installed in folder '${installed.folder}'`);
-    const prior = readKvJson(env.machine, SHIPPED_STATE_NS, id, shippedStateSchema);
-    const fresh = await captureDirectory(installed.directory, env.signal);
-    if (!prior || fresh.diagnostics.length || !matchesBaseline(fresh.members, prior.members)) {
-      const why = !prior
-        ? "its provenance could not be verified"
-        : "its authored members differ from the shipped baseline";
+    const keepUpdate = (why: string, reason = `installed in folder '${installed.folder}'`) => {
       setShippedPodUpdateRefusal(
         id,
-        `${installed.name} was kept with your changes. Only the example update was skipped because ${why}. Undo your local edits and the next start takes the update.`,
+        `${installed.name} was kept with your changes. Only the example update was skipped because ${why}.`,
       );
-      return present(`installed in folder '${installed.folder}'`);
-    }
+      return present(reason);
+    };
+    const prior = env.installedState[id];
+    const fresh = await captureDirectory(dir, env.signal);
+    if (!prior || fresh.diagnostics.length || !matchesBaseline(fresh.members, prior.members))
+      return keepUpdate(
+        !prior
+          ? "its provenance could not be verified. Undo your local edits and the next start takes the update"
+          : "its authored members differ from the shipped baseline. Undo your local edits and the next start takes the update",
+      );
     const byPath = new Map(fresh.members.map((m) => [m.path, m]));
     const deleted = fresh.members.filter((m) => !files.has(m.path)).map((m) => m.path);
     const edits: HomeFileEdit[] = [
       ...[...files.entries()]
         .filter(([p]) => byPath.get(p)?.sha256 !== hashes[p])
         .sort(([a], [b]) => Number(a === "pod.json") - Number(b === "pod.json"))
-        .map(([p, b]) => toEdit(installed.directory, p, b, byPath.get(p)?.sha256 ?? null)),
-      ...deleted.map((p) => toEdit(installed.directory, p, null, byPath.get(p)!.sha256)),
+        .map(([p, b]) => toEdit(p, b, byPath.get(p)?.sha256 ?? null)),
+      ...deleted.map((p) => toEdit(p, null, byPath.get(p)!.sha256)),
     ];
     env.signal?.throwIfAborted();
-    const applied = await applyHomeEdits(env.services, edits, bootstrapIdentity());
-    if (!applied.ok) {
-      setShippedPodUpdateRefusal(
-        id,
-        `${installed.name} was kept with your changes. Only the example update was skipped because ${applied.refused.message}.`,
-      );
-      return present(applied.refused.message);
+    try {
+      await adoptCaptures();
+    } catch (error) {
+      return keepUpdate(message(error), message(error));
     }
+    const applied = await applyHomeEdits(env.services, edits, bootstrapIdentity());
+    if (!applied.ok) return keepUpdate(applied.refused.message, applied.refused.message);
     await pruneEmptyDirs(
-      installed.directory,
-      deleted.map((rel) => join(installed.directory, rel)),
+      dir,
+      deleted.map((rel) => join(dir, rel)),
     );
-    await finish(true);
+    await activateImportedPackage(id, env.podsRoot);
+    await reconcilePackageChanges();
     return { archive, sha256: fingerprint, outcome: "updated", id, folder: installed.folder };
   }
 
-  const occupied = await podFolderOccupied(
-    env.services,
-    env.homeRoot,
-    env.podsRoot,
-    env.everyRoot,
-    id,
-  );
-  if (occupied) return { archive, sha256: fingerprint, outcome: "refused", reason: occupied };
-  const dir = join(env.podsRoot, id);
   const edits = [...files.entries()]
     .sort(([a], [b]) => Number(a === "pod.json") - Number(b === "pod.json"))
-    .map(([p, b]) => toEdit(dir, p, b, null));
+    .map(([p, b]) => toEdit(p, b, null));
   env.signal?.throwIfAborted();
+  await adoptCaptures();
   const created = await applyHomeEdits(env.services, edits, bootstrapIdentity());
   if (!created.ok) {
     await pruneEmptyDirs(
@@ -384,7 +367,7 @@ async function offerOne(
     );
     return { archive, sha256: fingerprint, outcome: "refused", reason: created.refused.message };
   }
-  await finish(false);
+  await activateImportedPackage(id, env.podsRoot);
   return { archive, sha256: fingerprint, outcome: "imported", id, folder: id };
 }
 
@@ -405,11 +388,10 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
   return withHomesServices(options.homesServices, machine, homeRoot, async (services) => {
     const existing = await listPackages({ podsRoots: everyRoot });
     options.signal?.throwIfAborted();
+    const checkOccupied = (id: string) =>
+      isFileOccupied(services, homeRoot, podsRoot, everyRoot, id);
     const def = scriptingWorkspaceIdentity.defaultWorkspaceKey;
-    if (
-      !existing.packages.some((p) => p.id === def) &&
-      !(await podFolderOccupied(services, homeRoot, podsRoot, everyRoot, def))
-    ) {
+    if (!existing.packages.some((p) => p.id === def) && !(await checkOccupied(def))) {
       const body = `${JSON.stringify({ schemaVersion: 2, id: def, name: def, version: "0.1.0", entrypoints: [] }, null, 2)}\n`;
       const wrote = await applyHome(
         services,
@@ -444,13 +426,15 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
     const ledgerFile = options.ledger ?? ledgerKind.in(machine);
     const read = readStoredFile(ledgerFile);
     if (read.kind === "unavailable") throw read.error;
-    const ledger = read.kind === "ok" ? read.value : { offered: {} };
+    const ledger = {
+      offered: { ...(read.kind === "ok" ? read.value.offered : {}) },
+      installed: { ...(read.kind === "ok" ? read.value.installed : {}) },
+    };
     const installedById = new Map(existing.packages.map((p) => [p.id, p]));
     const env = {
       podsRoot,
-      everyRoot,
       homeRoot,
-      machine,
+      installedState: ledger.installed,
       services,
       captures: options.captures,
       signal: options.signal,
@@ -467,8 +451,18 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
           );
           const installed = installedById.get(pod.id);
           const offeredBefore = wasOffered(ledger.offered[fingerprint]);
-          if (offeredBefore && !installed)
-            return { archive: pod.folder, sha256: fingerprint, outcome: "offered-before" };
+          if (!installed) {
+            const occupied = await checkOccupied(pod.id);
+            if (occupied)
+              return {
+                archive: pod.folder,
+                sha256: fingerprint,
+                outcome: "refused",
+                reason: occupied,
+              };
+            if (offeredBefore)
+              return { archive: pod.folder, sha256: fingerprint, outcome: "offered-before" };
+          }
           const outcome = await offerOne(env, pod, installed, files, hashes, fingerprint);
           const recorded: ShippedPodOutcome =
             offeredBefore &&
@@ -476,6 +470,8 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
             (!installed || !hasShippedPodUpdateRefusal(installed.id))
               ? { archive: pod.folder, sha256: fingerprint, outcome: "offered-before" }
               : outcome;
+          if (recorded.outcome === "imported" || recorded.outcome === "updated")
+            ledger.installed[pod.id] = { fingerprint, members: hashes };
           if (
             recorded.outcome === "imported" ||
             recorded.outcome === "updated" ||

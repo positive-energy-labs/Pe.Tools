@@ -96,10 +96,11 @@ export const listHomeDir = (
   runHomes(
     services,
     identity,
-    Effect.gen(function* () {
-      const at = yield* addressOf(dir);
-      return yield* (yield* ContentStore).list(at).pipe(Effect.mapError(fromContent));
-    }),
+    Effect.flatMap(ContentStore, (c) =>
+      resolveHomeAddress(dir, c).pipe(
+        Effect.flatMap((at) => c.list(at).pipe(Effect.mapError(fromContent))),
+      ),
+    ),
   );
 
 export type HomesServices = HomesService | ContentStore | AuthorityDb | RunRegistry;
