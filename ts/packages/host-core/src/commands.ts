@@ -8,15 +8,9 @@ import { Refused, RevitRead } from "./services.ts";
 import type * as S from "./services.ts";
 import { sha256Hex } from "./sha256.ts";
 import { canonicalJson, sameJson } from "./journal/json.ts";
-import {
-  attachBoundAuthority,
-  isConfirmationToken,
-  mintLeafToken,
-  valueHashOf,
-  type BoundCellRecord,
-} from "./journal/confirmation.ts";
+import * as C from "./journal/confirmation.ts";
 
-export { isConfirmationToken, valueHashOf };
+export const { isConfirmationToken, valueHashOf } = C;
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
 export type CommandContract<I = unknown> = { readonly key: string; readonly input?: z.ZodType<I> };
@@ -33,12 +27,15 @@ export function defineCommand<I, P = unknown>(
     bind: (raw, ctx) => {
       if (!contract.input) return handlers.bind(raw, ctx);
       const r = contract.input.safeParse(raw);
-      const err = r.success
-        ? ""
-        : r.error.issues.map((i) => i.message).join("; ") || "Invalid input";
       return r.success
         ? handlers.bind(r.data, ctx)
-        : Effect.fail(refuse("input.invalid", err, 422));
+        : Effect.fail(
+            refuse(
+              "input.invalid",
+              r.error.issues.map((i) => i.message).join("; ") || "Invalid input",
+              422,
+            ),
+          );
     },
     run: handlers.run,
     recover: handlers.recover,
@@ -62,14 +59,14 @@ export function defineWorkWrite<I = unknown, P = unknown>(
       Effect.suspend(() => {
         const bindId = Symbol(`bind:${contract.key}`);
         let active = true;
-        const cells: BoundCellRecord[] = [];
+        const cells: C.BoundCellRecord[] = [];
         const revoke = () => void (active = false);
         const mintConfirmation: MintFn = (cell) => {
           if (!active)
             throw new Error(
               `ConfirmationToken mint for '${contract.key}' was revoked after bind() exited.`,
             );
-          const { token, record } = mintLeafToken(bindId, cells.length, cell);
+          const { token, record } = C.mintLeafToken(bindId, cells.length, cell);
           cells.push(record);
           return token;
         };
@@ -87,7 +84,7 @@ export function defineWorkWrite<I = unknown, P = unknown>(
           Effect.map((bound) => {
             revoke();
             const sealed: S.Bound<P> = { ...bound };
-            attachBoundAuthority(sealed, { bindId, cells: Object.freeze([...cells]) });
+            C.attachBoundAuthority(sealed, { bindId, cells: Object.freeze([...cells]) });
             return sealed;
           }),
           Effect.ensuring(Effect.sync(revoke)),
@@ -176,16 +173,19 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
         (!("fence" in sel) || sameJson(d.act.fence, sel.fence)) &&
         (!sel.session || d.sessionId === sel.session),
     );
-    if (docs.length !== 1) {
-      const code = docs.length ? "target.ambiguous" : "target.document-closed";
-      const msg = docs.length
-        ? `${sel.key} is open in several Revit sessions; name one`
-        : `${sel.key} is not open in this exact lifetime`;
-      return yield* refuse(code, msg);
-    }
+    if (docs.length !== 1)
+      return yield* refuse(
+        docs.length ? "target.ambiguous" : "target.document-closed",
+        docs.length
+          ? `${sel.key} is open in several Revit sessions; name one`
+          : `${sel.key} is not open in this exact lifetime`,
+      );
     const openDoc = docs[0]!;
-    const act = "fence" in sel ? { key: sel.key, fence: sel.fence } : openDoc.act;
-    return { openDoc, act, sessionId: openDoc.sessionId };
+    return {
+      openDoc,
+      act: "fence" in sel ? { key: sel.key, fence: sel.fence } : openDoc.act,
+      sessionId: openDoc.sessionId,
+    };
   });
 
 const sealOf = (r: A.ActionReceipt | undefined) =>

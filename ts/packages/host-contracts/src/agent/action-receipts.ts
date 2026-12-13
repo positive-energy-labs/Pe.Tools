@@ -183,31 +183,27 @@ const retirementState = z.union([
 ]);
 
 const hexSha = z.string().regex(/^[0-9a-f]{64}$/);
+const nonNeg = z.number().int().nonnegative();
+const posInt = z.number().int().positive();
 const writeEvidence = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("op-attempt"), stepId: z.string().min(1) }),
-  z.strictObject({
-    kind: z.literal("home-write"),
-    seq: z.number().int().positive(),
-    sha256: hexSha.nullable(),
-  }),
+  z.strictObject({ kind: z.literal("home-write"), seq: posInt, sha256: hexSha.nullable() }),
 ]);
 const boundRetirementOf = <W extends z.ZodType>(work: W) =>
   z.strictObject({
     mode: z.enum(["tokens", "legacy-plan"]),
-    admittedHomeWriteSeq: z.number().int().nonnegative(),
+    admittedHomeWriteSeq: nonNeg,
     cells: z.array(
       z.strictObject({
         stepId: z.string().min(1).optional(),
         work,
-        consumedAt: z.number().int().nonnegative(),
+        consumedAt: nonNeg,
         path: workPathSchema,
         valueHash: hexSha,
       }),
     ),
-    confirmed: z.array(
-      z.strictObject({ cellIndex: z.number().int().nonnegative(), evidence: writeEvidence }),
-    ),
-    claimedHomeWrites: z.array(z.number().int().positive()).optional(),
+    confirmed: z.array(z.strictObject({ cellIndex: nonNeg, evidence: writeEvidence })),
+    claimedHomeWrites: z.array(posInt).optional(),
   });
 
 const actionAttempt = z.object({
@@ -215,9 +211,7 @@ const actionAttempt = z.object({
   snapshots: z.array(timelineSnapshotSchema).optional(),
   /** Optional and never defaulted: a receipt written before this field decodes without it. */
   emitted: z.array(captureRefSchema).optional(),
-  /** Optional and never defaulted: selected preview receipt id bound at apply admission. */
   previewRef: z.string().min(1).optional(),
-  /** Optional and never defaulted: bound retirement state persisted at admission for recovery. */
   boundRetirement: boundRetirementOf(workKeySchema).optional(),
   id: z.string().min(1),
   key: z.string(),

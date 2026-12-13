@@ -1910,4 +1910,249 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect((yield* readCells(recG13)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
       }),
   );
+
+  effectTest(
+    "W2-C1-EXACT-ATTEMPT-REF: blank or whitespace op-attempt stepId is rejected even when another nonempty op_attempt succeeded",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("blank-step-id");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const seed = yield* seedCells(host, { a: 1 });
+        const observedErrors: string[] = [];
+
+        const cmd = defineWorkWrite<Record<string, never>, { readonly token: ConfirmationToken }>(
+          { key: "families.blank-step" },
+          {
+            bind: (_input, ctx) =>
+              Effect.gen(function* () {
+                const stored = yield* (yield* WorkRead).get(familiesWork);
+                const val = (stored.doc as { cells?: { a?: unknown } } | null)?.cells?.a;
+                const token = ctx.mintConfirmation({
+                  work: familiesWork,
+                  consumedAt: stored.revision,
+                  path: ["cells", "a"],
+                  valueHash: valueHashOf(val),
+                });
+                return { prepared: { token }, claims: [], consumes: [], footprint: [] };
+              }),
+            run: (prepared, step) =>
+              Effect.gen(function* () {
+                // Record a real nonempty succeeded op_attempt on this command first.
+                const real = yield* step.native({
+                  key: "families.edit",
+                  sessionId: SESSION,
+                  target: { key: DOC, fence },
+                  body: { leaf: "a" },
+                  requestId: "nonempty-step-1",
+                });
+                expect(real.stepId).toBe("nonempty-step-1");
+                expect(real.outcome.kind).toBe("succeeded");
+
+                // Empty and whitespace stepIds MUST be rejected by step.confirm (never drop op_attempt.id!).
+                for (const badId of ["", "   "]) {
+                  const res = yield* Effect.result(
+                    step.confirm([
+                      { token: prepared.token, evidence: { kind: "op-attempt", stepId: badId } },
+                    ]),
+                  );
+                  expect(res._tag).toBe("Failure");
+                  if (res._tag === "Failure") observedErrors.push(res.failure.problem);
+                }
+
+                // Returning blank/whitespace stepIds via confirmedTokens must also retire 0 cells.
+                return {
+                  result: { ok: true },
+                  confirmedTokens: [
+                    { token: prepared.token, evidence: { kind: "op-attempt", stepId: "" } },
+                    { token: prepared.token, evidence: { kind: "op-attempt", stepId: "   " } },
+                  ],
+                };
+              }),
+          },
+        );
+
+        const receipt = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(cmd, {}, by, { id: "blank-step-cmd", target: docTarget }));
+        expect(receipt.state).toBe("succeeded");
+        expect(receipt.retirements).toEqual([]);
+        expect(observedErrors).toEqual(["retirement.unproven", "retirement.unproven"]);
+        expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
+        expect((yield* readCells(host)).revision).toBe(seed.revision);
+      }),
+  );
+
+  effectTest(
+    "W2-C1-LEGACY-FILE-OWNERSHIP: zero-write legacy command ignores concurrent same-author home_write; exact legacyHomeWrites retires and claims single-spend",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("legacy-file-ownership");
+        const homesCtx = yield* Layer.build(
+          homesServiceLayer.pipe(Layer.provide(Layer.succeedContext(host.ctx))),
+        );
+        const homes = Context.get(homesCtx, HomesService);
+        const content = Context.get(host.ctx, ContentStore);
+        const journal = Context.get(host.ctx, ActionJournal);
+        const workRead = Context.get(host.ctx, WorkRead);
+        const workWrite = Context.get(host.ctx, WorkWrite);
+        const allHomes = yield* content.homes;
+        const firmHome = allHomes.find((h) => h.tier === "firm")!;
+        const encoder = new TextEncoder();
+        const firmKey: WorkKey = {
+          binding: "file",
+          route: "settings",
+          file: { home: "firm", path: "Settings/ducts.json" },
+        };
+        const firmAddr = {
+          tier: "firm" as const,
+          homeId: firmHome.homeId,
+          relPath: "Settings/ducts.json",
+        };
+
+        // Seed staged file Work ("staged-X") for firm Settings/ducts.json.
+        const seeded = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          workWrite.put(
+            firmKey,
+            { doc: { fields: { x: { edit: { value: "staged-X" } } } }, expectedRevision: 0 },
+            by,
+          ),
+        );
+
+        // 1. Legacy raw Command binds a file-Work retirement plan; while open, an independent
+        //    same-author HomesService.apply commits to that exact file. The legacy command does
+        //    ZERO op_attempts and returns ZERO legacyHomeWrites -> MUST retire 0 cells!
+        let concurrentWrite: { readonly seq: number; readonly sha256: string | null } | undefined;
+        const zeroWriteLegacy: Command<Record<string, never>, null> = {
+          key: "settings.legacy-zero-write",
+          bind: () =>
+            Effect.succeed({
+              prepared: null,
+              claims: [],
+              consumes: [],
+              footprint: [],
+              retire: [{ key: firmKey, consumedAt: seeded.revision, paths: [["fields", "x"]] }],
+            }),
+          run: () =>
+            Effect.gen(function* () {
+              // Independent same-author home_write while this legacy command is open.
+              const [w] = yield* asWrite(
+                host,
+                human,
+              )((by) =>
+                homes.apply(
+                  [
+                    {
+                      at: firmAddr,
+                      bytes: encoder.encode('{"value":"independent-Y"}'),
+                      expect: "any",
+                    },
+                  ],
+                  by,
+                ),
+              );
+              concurrentWrite = { seq: w!.seq, sha256: w!.sha256 };
+              // This command itself performed no writes and supplies no legacyHomeWrites!
+              return { result: { ok: true } };
+            }),
+        };
+
+        const zeroReceipt = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(zeroWriteLegacy, {}, by, { id: "legacy-zero-write" }));
+        expect(zeroReceipt.state).toBe("succeeded");
+        expect(concurrentWrite?.seq).toBeGreaterThan(0);
+        expect(zeroReceipt.retirements).toEqual([]);
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({
+          fields: { x: { edit: { value: "staged-X" } } },
+        });
+
+        // 2. Positive contrast: legacy command that runs HomesService.apply and passes its own
+        //    exact legacyHomeWrites retires the cell and claims that seq single-spend.
+        let ownedSeq = 0;
+        let ownedSha: string | null = null;
+        const owningLegacy: Command<Record<string, never>, null> = {
+          key: "settings.legacy-owned-write",
+          bind: () =>
+            Effect.succeed({
+              prepared: null,
+              claims: [],
+              consumes: [],
+              footprint: [],
+              retire: [{ key: firmKey, consumedAt: seeded.revision, paths: [["fields", "x"]] }],
+            }),
+          run: () =>
+            Effect.gen(function* () {
+              const [w] = yield* asWrite(
+                host,
+                human,
+              )((by) =>
+                homes.apply(
+                  [{ at: firmAddr, bytes: encoder.encode('{"value":"staged-X"}'), expect: "any" }],
+                  by,
+                ),
+              );
+              ownedSeq = w!.seq;
+              ownedSha = w!.sha256;
+              return {
+                result: { ok: true },
+                legacyHomeWrites: [{ seq: w!.seq, sha256: w!.sha256 }],
+              };
+            }),
+        };
+
+        const ownedReceipt = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(owningLegacy, {}, by, { id: "legacy-owned-write" }));
+        expect(ownedReceipt.state).toBe("succeeded");
+        expect(Array.isArray(ownedReceipt.retirements) && ownedReceipt.retirements.length).toBe(1);
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: {} });
+
+        // 3. Reusing that already-claimed seq on a later legacy command retires 0 cells.
+        const afterOwned = yield* as(host, human)(workRead.get(firmKey));
+        const reseeded = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          workWrite.put(
+            firmKey,
+            {
+              doc: { fields: { x: { edit: { value: "staged-Z" } } } },
+              expectedRevision: afterOwned.revision,
+            },
+            by,
+          ),
+        );
+        const replaySeqLegacy: Command<Record<string, never>, null> = {
+          key: "settings.legacy-replay-seq",
+          bind: () =>
+            Effect.succeed({
+              prepared: null,
+              claims: [],
+              consumes: [],
+              footprint: [],
+              retire: [{ key: firmKey, consumedAt: reseeded.revision, paths: [["fields", "x"]] }],
+            }),
+          run: () =>
+            Effect.succeed({
+              result: { ok: true },
+              legacyHomeWrites: [{ seq: ownedSeq, sha256: ownedSha as never }],
+            }),
+        };
+        const replayReceipt = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(replaySeqLegacy, {}, by, { id: "legacy-replay-seq" }));
+        expect(replayReceipt.state).toBe("succeeded");
+        expect(replayReceipt.retirements).toEqual([]);
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({
+          fields: { x: { edit: { value: "staged-Z" } } },
+        });
+      }),
+  );
 });

@@ -9,7 +9,7 @@
  * One Layer builds all four, so Stop (`RunRegistry.apply`) reaches `cancelRun` and every write
  * door reads the same run book synchronously inside its own transaction, with no Layer cycle.
  */
-import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   Cause,
   Clock,
@@ -674,19 +674,24 @@ const maxHomeWriteSeq = (db: CoreDb) =>
       .from(homeWrite)
       .get()?.s ?? 0,
   );
-const hasSucceededOpAttempt = (db: CoreDb, commandId: string, stepId?: string) =>
+const hasAttemptWhere = (db: CoreDb, ...preds: Parameters<typeof and>) =>
   db
     .select({ id: opAttempt.id })
     .from(opAttempt)
     .where(
       and(
-        eq(opAttempt.commandId, commandId),
-        ...(stepId ? [eq(opAttempt.id, stepId)] : []),
+        ...preds,
         eq(opAttempt.state, "succeeded"),
         sql`length(${opAttempt.evidenceSha}) = 64 AND ${opAttempt.evidenceSha} NOT GLOB '*[^0-9a-f]*'`,
       ),
     )
     .get() !== undefined;
+const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: string) =>
+  typeof stepId === "string" &&
+  stepId.trim().length > 0 &&
+  hasAttemptWhere(db, eq(opAttempt.commandId, commandId), eq(opAttempt.id, stepId));
+const hasAnyLegacySucceededOpAttempt = (db: CoreDb, commandId: string) =>
+  hasAttemptWhere(db, eq(opAttempt.commandId, commandId));
 const homeWriteMatchesFileWork = (
   hw: { tier: string; homeId: string; relPath: string },
   work: WorkKey,
@@ -709,48 +714,39 @@ function findValidHomeWrite(
   db: CoreDb,
   draft: Draft,
   work: WorkKey,
-  exact?: { seq: number; sha256: Sha256 | null },
+  exact: { readonly seq: number; readonly sha256: Sha256 | null },
 ) {
-  const watermark = draft.boundRetirement?.admittedHomeWriteSeq ?? 0;
-  if (work.binding !== "file" || (exact && exact.seq <= watermark)) return null;
-  const rows = db
+  if (work.binding !== "file" || exact.seq <= (draft.boundRetirement?.admittedHomeWriteSeq ?? 0))
+    return null;
+  const hw = db
     .select()
     .from(homeWrite)
     .where(
       and(
-        exact ? eq(homeWrite.seq, exact.seq) : gt(homeWrite.seq, watermark),
+        eq(homeWrite.seq, exact.seq),
         eq(homeWrite.state, "applied"),
         isNull(homeWrite.undoOfSeq),
         isNull(homeWrite.undoneBySeq),
       ),
     )
-    .all();
-  return (
-    rows.find((hw) => {
-      if (exact && hw.sha256 !== exact.sha256) return false;
-      try {
-        if (
-          authorOf(JSON.parse(hw.byJson) as Caller) !== authorOf(draft.caller) ||
-          !homeWriteMatchesFileWork(hw, work)
-        )
-          return false;
-      } catch {
-        return false;
-      }
-      return (
-        db
-          .select({ id: command.id })
-          .from(command)
-          .where(
-            and(
-              ne(command.id, draft.id),
-              sql`EXISTS (SELECT 1 FROM json_each(${command.receiptJson}, '$.boundRetirement.claimedHomeWrites') WHERE value = ${hw.seq})`,
-            ),
-          )
-          .get() === undefined
-      );
-    }) ?? null
-  );
+    .get();
+  if (!hw || hw.sha256 !== exact.sha256 || !homeWriteMatchesFileWork(hw, work)) return null;
+  try {
+    if (authorOf(JSON.parse(hw.byJson) as Caller) !== authorOf(draft.caller)) return null;
+  } catch {
+    return null;
+  }
+  const claimed = db
+    .select({ id: command.id })
+    .from(command)
+    .where(
+      and(
+        ne(command.id, draft.id),
+        sql`EXISTS (SELECT 1 FROM json_each(${command.receiptJson}, '$.boundRetirement.claimedHomeWrites') WHERE value = ${hw.seq})`,
+      ),
+    )
+    .get();
+  return claimed ? null : hw;
 }
 const verifyWriteEvidence = (
   db: CoreDb,
@@ -760,7 +756,9 @@ const verifyWriteEvidence = (
   extraStep?: string,
 ) =>
   ev.kind === "op-attempt"
-    ? ev.stepId === extraStep || hasSucceededOpAttempt(db, draft.id, ev.stepId)
+    ? typeof ev.stepId === "string" &&
+      ev.stepId.trim().length > 0 &&
+      (ev.stepId === extraStep || hasExactSucceededOpAttempt(db, draft.id, ev.stepId))
     : findValidHomeWrite(db, draft, work, ev) !== null;
 function retireConfirmedCells(
   db: CoreDb,
@@ -778,19 +776,20 @@ function retireConfirmedCells(
   >();
   for (const { cellIndex, evidence } of br.confirmed) {
     const cell = br.cells[cellIndex];
-    if (
-      !cell ||
-      (cell.stepId !== undefined &&
-        (evidence.kind !== "op-attempt" || evidence.stepId !== cell.stepId))
-    )
+    const stepMismatch =
+      cell?.stepId !== undefined &&
+      (evidence.kind !== "op-attempt" || evidence.stepId !== cell.stepId);
+    if (!cell || stepMismatch || !verifyWriteEvidence(db, draft, cell.work, evidence, extraStep))
       continue;
-    if (!verifyWriteEvidence(db, draft, cell.work, evidence, extraStep)) continue;
     if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
     const k = canonicalJson({ work: cell.work, consumedAt: cell.consumedAt });
-    const g =
-      grouped.get(k) ??
-      (grouped.set(k, { key: cell.work, consumedAt: cell.consumedAt, paths: [], valueHashes: [] }),
-      grouped.get(k)!);
+    const g = grouped.get(k) ?? {
+      key: cell.work,
+      consumedAt: cell.consumedAt,
+      paths: [],
+      valueHashes: [],
+    };
+    grouped.set(k, g);
     if (!g.paths.some((p) => sameJson(p, cell.path))) {
       g.paths.push(cell.path);
       g.valueHashes.push(cell.valueHash);
@@ -1497,12 +1496,17 @@ export const makeJournal = () =>
                       ? []
                       : "none";
               } else {
-                const hasAttempt = hasSucceededOpAttempt(tx, id);
+                const hasAttempt = hasAnyLegacySucceededOpAttempt(tx, id);
+                const legacyWrites = answer?.legacyHomeWrites ?? [];
                 const confirmed = narrowed(plan, answer?.confirmedRetirement).filter((p) => {
                   if (hasAttempt) return true;
-                  const hw = br ? findValidHomeWrite(tx, draft, p.key) : null;
+                  const hw = br
+                    ? legacyWrites
+                        .map((ev) => findValidHomeWrite(tx, draft, p.key, ev))
+                        .find((row) => row !== null)
+                    : null;
                   if (hw) recordClaimedHomeWrite(br!, hw.seq);
-                  return hw !== null;
+                  return Boolean(hw);
                 });
                 draft.retirements = confirmed.length
                   ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)

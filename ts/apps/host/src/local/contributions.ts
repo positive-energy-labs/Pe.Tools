@@ -286,21 +286,18 @@ export function makeRevitLaunchStep(
   const opState = Effect.fn("DesktopRevitLaunchStep.opState")(function* (
     requestId: string,
   ): Effect.fn.Return<AttemptOutcome> {
-    if (!config) {
+    if (!config)
       return {
         kind: "unknown",
         dispatched: true,
         message: "Desktop host config is required to read pe-revit op state.",
       };
-    }
     const spawned = yield* sdkEnvelope<SdkOpRead>(config, opResultArgv({ requestId })).pipe(
       Effect.mapError((error) => error.message),
       Effect.result,
     );
-
-    if (spawned._tag === "Failure") {
+    if (spawned._tag === "Failure")
       return { kind: "unknown", dispatched: true, message: spawned.failure };
-    }
     return classifyRevitCliOpState(requestId, spawned.success);
   });
 

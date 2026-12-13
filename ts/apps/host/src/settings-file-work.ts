@@ -4,7 +4,7 @@
  * through the tier writer (`writeSettingTier`).
  */
 import { readFileSync } from "node:fs";
-import { type Context, Effect, Option } from "effect";
+import { Context, Effect, Option } from "effect";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -19,7 +19,7 @@ import {
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
-import { RequestIdentity, type HomeRead, type HomesService } from "@pe/host-core";
+import { HomesService, RequestIdentity, type HomeRead } from "@pe/host-core";
 import type { HomesServices } from "./home-apply.ts";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import {
@@ -287,7 +287,12 @@ export function settingsFileExecutors(
           { key } = handleOf(ctx);
         const written = yield* execution.step("file", "settings.tiers.write", p.request, () =>
           Effect.gen(function* () {
-            if (!deps.homesServices) {
+            const activeHomes = Option.getOrUndefined(yield* Effect.serviceOption(HomesService));
+            const services =
+              activeHomes && deps.homesServices
+                ? Context.add(deps.homesServices, HomesService, activeHomes)
+                : deps.homesServices;
+            if (!services) {
               return yield* Effect.fail(
                 new StepFailure("Homes services are unavailable on this host.", 503, "refused"),
               );
@@ -299,7 +304,7 @@ export function settingsFileExecutors(
             }));
             const wrote = yield* Effect.promise(() =>
               writeSettingTier(p.request, {
-                services: deps.homesServices!,
+                services,
                 identity,
                 pointer: p.pointer,
                 expectedPath: p.path,
