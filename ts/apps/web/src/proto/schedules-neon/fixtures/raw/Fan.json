@@ -1,0 +1,48 @@
+{
+  "Name": "Fan Schedule",
+  "CategoryName": "Mechanical Equipment",
+  "ViewTemplateName": "Schedule - PE Standard",
+  "ColumnHeaderVerticalAlignment": "Center",
+  "IsItemized": true,
+  "Fields": [
+    {
+      "$include": "@local/CmdScheduleManager/schedules/_fields/Header"
+    },
+    {
+      "$include": "@local/CmdScheduleManager/schedules/_fields/Performance"
+    },
+    {
+      "$include": "@local/CmdScheduleManager/schedules/_fields/Electrical"
+    },
+    {
+      "$include": "@local/CmdScheduleManager/schedules/_fields/Physical Characteristics"
+    },
+    {
+      "ParameterName": "PE_G___NotesInstance",
+      "ColumnHeaderOverride": "Notes"
+    }
+  ],
+  "SortGroup": [
+    {
+      "FieldName": "PE_G___TagInstance"
+    }
+  ],
+  "Filters": [
+    {
+      "FieldName": "PE_G___TagInstance",
+      "FilterType": "Contains",
+      "Value": "F"
+    },
+    {
+      "FieldName": "PE_G___TagInstance",
+      "FilterType": "NotContains",
+      "Value": "FR-"
+    },
+    {
+      "FieldName": "PE_G___TagInstance",
+      "FilterType": "NotContains",
+      "Value": "FS-"
+    }
+  ],
+  "$schema": "http://127.0.0.1:5180/schemas/settings/CmdScheduleManager/schedules.json"
+}

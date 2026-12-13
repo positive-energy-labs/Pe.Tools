@@ -1,0 +1,236 @@
+/* schedules-neon: layout and subtle semantic marks using @pe/ui ground tokens only (zero raw hex). */
+
+.sn-root {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--recess);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
+
+/* Type-sibling highlight in live grid when inspecting a Type-bound cell */
+.sn-grid-host [data-sn-type-sibling="true"] {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--caution) 10%, transparent),
+    color-mix(in srgb, var(--caution) 10%, transparent)
+  );
+}
+
+.sn-grid-host [data-sn-type-sibling="true"] .pe-grid-cell:first-child {
+  box-shadow: inset 2px 0 0 var(--caution);
+}
+
+/* Subtle column binding indicator in header (Type vs Combined vs Formula) */
+.sn-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.sn-col-mark {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  color: var(--ink-mute);
+}
+
+.sn-col-mark[data-bind="type"] {
+  border-color: color-mix(in srgb, var(--caution) 55%, var(--line));
+  color: var(--caution);
+}
+
+.sn-col-mark[data-bind="combined"] {
+  border-color: color-mix(in srgb, var(--commit) 55%, var(--line));
+  color: var(--commit);
+}
+
+.sn-col-mark[data-bind="calculated"],
+.sn-col-mark[data-bind="system"] {
+  border-style: dashed;
+}
+
+/* Containment for dense multi-pane layout regions (Modern Web Guidance: interactions-in-complex-layouts) */
+.sn-contain-region {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px auto 520px;
+}
+
+/* Fixed bottom-center protoui switcher pill — deliberately foreign dark-slate/ink-inverted rail */
+.sn-proto-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  z-index: 45;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background-color: var(--ink);
+  color: var(--page);
+  box-shadow: var(--shadow-modal);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  user-select: none;
+}
+
+.sn-proto-pill button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sn-proto-pill button:hover {
+  background: color-mix(in srgb, var(--page) 16%, transparent);
+}
+
+.sn-proto-pill button[aria-current="true"] {
+  background: color-mix(in srgb, var(--page) 22%, transparent);
+  font-weight: var(--font-weight-strong);
+}
+
+/* Interactive PDF submittal plate */
+.sn-pdf-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 11 / 8.5;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--page);
+  overflow: hidden;
+  box-shadow: var(--shadow-raised);
+}
+
+.sn-pdf-bbox {
+  position: absolute;
+  border: 1.5px solid var(--pea);
+  background-color: color-mix(in srgb, var(--pea) 14%, transparent);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-control),
+    box-shadow var(--motion-control);
+}
+
+.sn-pdf-bbox:hover,
+.sn-pdf-bbox[data-active="true"] {
+  background-color: color-mix(in srgb, var(--pea) 28%, transparent);
+  box-shadow: 0 0 0 2px var(--pea);
+}
+
+.sn-pdf-bbox[data-confidence="check"] {
+  border-color: var(--caution);
+  background-color: color-mix(in srgb, var(--caution) 16%, transparent);
+}
+
+.sn-pdf-bbox[data-confidence="check"]:hover,
+.sn-pdf-bbox[data-confidence="check"][data-active="true"] {
+  box-shadow: 0 0 0 2px var(--caution);
+}
+
+/* Responsive 2-column grids (ground.css clears Tailwind default breakpoints via --*: initial) */
+.sn-grid-spec {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.sn-grid-batch {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.sn-grid-pipe {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.sn-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.sn-grid-pdf-bar {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@media (min-width: 960px) {
+  .sn-grid-spec {
+    grid-template-columns: minmax(280px, 360px) 1fr;
+  }
+  .sn-grid-batch {
+    grid-template-columns: 1fr minmax(260px, 340px);
+  }
+  .sn-grid-pipe {
+    grid-template-columns: 300px 1fr;
+  }
+  .sn-grid-pdf-bar {
+    grid-template-columns: 1fr 420px;
+  }
+}
+
+/* Atlas cartography dot */
+.sn-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+}
+
+.sn-dot[data-on="true"] {
+  background-color: var(--ink);
+  border-color: var(--ink);
+}
+
+.sn-dot[data-tone="pea"] {
+  background-color: var(--pea);
+  border-color: var(--pea);
+}
+
+.sn-dot[data-tone="alarm"] {
+  background-color: var(--alarm);
+  border-color: var(--alarm);
+}
+
+.sn-dot[data-tone="caution"] {
+  background-color: var(--caution);
+  border-color: var(--caution);
+}
+
+.sn-dot[data-tone="done"] {
+  background-color: var(--done);
+  border-color: var(--done);
+}
