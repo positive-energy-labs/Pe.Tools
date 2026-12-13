@@ -34,9 +34,6 @@
     "packages/host-core": {
       "entry": ["tests/*.typecheck.ts", "tests/*.test.ts"]
     },
-    "packages/host-internal": {
-      "entry": ["src/request-contracts.typecheck.ts", "src/tests/*.typecheck.ts"]
-    },
     "packages/product-catalog": {
       "entry": ["scripts/*.ts"]
     },

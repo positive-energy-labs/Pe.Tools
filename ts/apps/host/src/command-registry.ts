@@ -31,11 +31,10 @@ import {
   type StepRunner,
   type Writer,
 } from "@pe/host-core";
-import type { ActionExecution, AttemptServices } from "@pe/host-internal/action-execution";
+import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import type { CaptureKinds } from "@pe/host-internal/kept-captures";
-import type { HostNativeRead } from "@pe/host-internal/native-read";
 import {
   bindingStep,
   CommandRejected,
@@ -57,16 +56,10 @@ import { Context, Effect, Layer, Scope, Stream } from "effect";
 import type { HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { commandCatalogAxes } from "../../../packages/host-contracts/src/agent/command-axes.ts";
-import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
-import {
-  commandReadOwnership,
-  commandResources,
-  type CommandResourceDependencies,
-  type CommandResources,
-  type NativeReadTerminals,
-} from "./command-reads.ts";
+import type { RouteWorkspace } from "@pe/runtime";
+import type { DocumentMarks } from "./document-marks.ts";
 import { readsOnly } from "./gateway-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import {
@@ -78,7 +71,6 @@ import {
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
-import { NativeReadRecorder } from "./native-reads.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { nativeInputSchema } from "./native-input.ts";
@@ -87,6 +79,7 @@ import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
 import { pageLibrary } from "./pages-route.ts";
 import {
+  type PodDependencies,
   createPodNativeRuntime,
   runPods,
   sealPodSpec,
@@ -96,7 +89,6 @@ import {
 } from "./pod-command-helpers.ts";
 import { podsExecutors } from "./pods-actions.ts";
 import { productExecutors } from "./product-executors.generated.ts";
-import { recordRead } from "./read-fences.ts";
 import { readMember } from "./settings.ts";
 import { settingsFileExecutors } from "./settings-file-work.ts";
 import { findingsExecutors } from "./slots/findings.ts";
@@ -163,7 +155,6 @@ function localMounts() {
     { method: "GET", path: "/families/readings", kind: "Reading" },
     { method: "*", path: "/family/readings", kind: "Reading" },
     { method: "POST", path: "/schedules/readings", kind: "Reading" },
-    { ...nativeReadResolveEndpoint, kind: "Reading" },
     { method: "*", path: "/pages/*", kind: "File" },
     { method: "GET", path: "/captures/*", kind: "File" },
     { method: "GET", path: "/captures/:asset", kind: "File" },
@@ -310,14 +301,15 @@ export function readRegistry(modules: readonly HostReadModule[]): HostReadRegist
   return { reads, leaves, register };
 }
 
-type CommandDependencies = CommandResourceDependencies &
-  Pick<HostOffers, "projectLifetime" | "runPods"> &
+type CommandDependencies = PodDependencies &
+  Pick<HostOffers, "projectLifetime" | "nativeRead"> &
   InstancesActionDependencies & {
     families?: FamiliesReader["Service"];
     homes?: HomesService["Service"];
     pagePreviewCapturer?: PagePreviewCapturer["Service"];
     pictures?: PictureCaptureStore["Service"];
-    nativeRead?: HostNativeRead["Service"];
+    workspace?: RouteWorkspace;
+    marks?: DocumentMarks;
     homesServices?: Context.Context<HomesServices>;
   };
 
@@ -453,16 +445,8 @@ function commandRegistry(
       run: (context, execution) => {
         const { target, input } = context.admission;
         const run =
-          key && readsOnly(key, input) && target.kind === "document"
-            ? "fence" in target
-              ? entry
-                  .run(context, execution)
-                  .pipe(
-                    Effect.provideService(NativeReadRecorder, (confirmed) =>
-                      recordRead(context.caller, confirmed),
-                    ),
-                  )
-              : Effect.fail(refused("The document target lacks an exact key and fence", "missing"))
+          key && readsOnly(key, input) && target.kind === "document" && !("fence" in target)
+            ? Effect.fail(refused("The document target lacks an exact key and fence", "missing"))
             : entry.run(context, execution);
         return key ? run.pipe(Effect.provideService(CatalogCommand, key)) : run;
       },
@@ -630,7 +614,7 @@ function toCoreCommand(
   meta: Pick<ActionAdmission, "id" | "key" | "target">,
   options: {
     readonly journal: ActionJournal["Service"];
-    readonly workspace?: CommandResourceDependencies["workspace"];
+    readonly workspace?: RouteWorkspace;
     readonly homesServices?: Context.Context<HomesServices>;
   },
 ): CoreCommand<Record<string, unknown>, BoundExecutorPlan> {
@@ -810,7 +794,7 @@ function toCoreCommand(
           .run(boundPlan.context, execution)
           .pipe(
             Effect.provideService(ActiveStepRunner, stepRunner),
-            Effect.provide(attemptHostLayer as unknown as Layer.Layer<AttemptServices>),
+            Effect.provide(attemptHostLayer),
             Effect.provideService(RequestIdentity, boundPlan.by),
             Effect.mapError(toRefused),
           );
@@ -849,8 +833,6 @@ function toCoreCommand(
 
 export interface CommandRuntime {
   readonly resolve: CommandRegistry;
-  readonly resources: CommandResources;
-  readonly readOwnership: ReturnType<typeof commandReadOwnership>["readOwnership"];
   readonly execute: (
     admission: ActionAdmission,
     by: Writer,
@@ -865,31 +847,11 @@ export function bindCommandRuntime(
   journal: ActionJournal["Service"],
   fleet: RevitFleet["Service"],
   offer: Offer,
-  deps: CommandDependencies & { nativeReads?: NativeReadTerminals },
+  deps: CommandDependencies,
   local: GatewayLocal,
   origin?: () => string,
 ): CommandRuntime {
-  const owned = commandReadOwnership(deps.nativeRead, deps.nativeReads);
-  const resources = commandResources(fleet, deps, async (id) => {
-    const systemIdentity = {
-      requestId: randomUUID(),
-      caller: { kind: "human" as const, via: "local" as const },
-      readOnly: true,
-    };
-    // effect-edge: island, phase 5
-    const rows = await Effect.runPromise(
-      journal.read({ id }).pipe(Effect.provideService(RequestIdentity, systemIdentity)),
-    );
-    return rows[0];
-  });
-  const journaledFleet = withJournaledDispatch(fleet);
-  const resolve = commandRegistry(
-    journaledFleet,
-    offer,
-    { ...deps, nativeRead: owned.nativeRead },
-    local,
-    origin,
-  );
+  const resolve = commandRegistry(withJournaledDispatch(fleet), offer, deps, local, origin);
   const reconcile = (sessionId?: string) =>
     journal
       .reconcile(sessionId)
@@ -941,8 +903,6 @@ export function bindCommandRuntime(
   });
   return {
     resolve,
-    resources,
-    readOwnership: owned.readOwnership,
     execute,
     reconcile,
     subscribeFleetReconcile,

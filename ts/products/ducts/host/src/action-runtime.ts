@@ -8,8 +8,9 @@ import { canonicalRouteInput, isRecord, siblingWork, workKey } from "@pe/host-co
 import { ductsDesign, ownerBlobReplacementSchema } from "@pe/duct-systems-contract/ducts";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { subjectOf, workHandleSchema } from "@pe/host-contracts/agent";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
-import type { HostNativeRead } from "@pe/host-internal/native-read";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { RequestIdentity, type RevitRead } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HEAVY_READ_KINDS } from "@pe/host-core/cache";
 import {
   actFor,
@@ -24,8 +25,6 @@ import {
   type CommandFleet,
 } from "@pe/host-internal/product";
 import { Effect } from "effect";
-import { admittedCommandReadIdentity } from "@pe/host-internal/command-read-identity";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { z } from "zod";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
@@ -45,7 +44,7 @@ import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 export type DuctActionDependencies = {
   runPods?: RunPods;
   files: HomeFiles["Service"];
-  nativeRead?: HostNativeRead["Service"];
+  nativeRead?: RevitRead["Service"];
   projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
   projectPointer?: (target: DocumentKey) => Promise<string | null | undefined>;
   cache?: CommandCache;
@@ -297,14 +296,21 @@ function ductActionExecutor(
           input: unknown,
         ) =>
           runPods(
-            admittedCommandReadIdentity(ctx).pipe(
-              Effect.flatMap((identity) =>
-                nativeRead
-                  .read({ key, input, scope: identity.scope })
-                  .pipe(Effect.provideService(RequestIdentity, identity)),
+            nativeRead
+              .native(key, {
+                target: selection,
+                request: nativeRequestSchema(key).parse(input),
+                via: null,
+              })
+              .pipe(
+                Effect.provideService(RequestIdentity, {
+                  caller: ctx.caller,
+                  requestId: ctx.admission.id,
+                  readOnly: true,
+                }),
+                Effect.provide(FeedDepsNoopLayer),
+                Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)),
               ),
-              Effect.map((answer) => nativeResponseSchema(key).parse(answer.value)),
-            ),
           );
         const { flow } = yield* io(() =>
           acquireSnapshotInputs(settings, (slots) =>

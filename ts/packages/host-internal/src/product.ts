@@ -19,8 +19,7 @@ import type { CommandCache, CommandExecutor, CommandFleet } from "./command-prim
 import { declareHome, type HomeFiles, type HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import type { RunPods } from "./pod-runner.ts";
-import type { HostNativeRead } from "./native-read.ts";
-import type { RequestIdentity } from "./request-contracts.d.ts";
+import type { RevitRead } from "@pe/host-core";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import {
   LEAF_PREFIXES,
@@ -31,12 +30,14 @@ import {
   type ReadContext,
 } from "./reads/door.ts";
 
+export { sha256Hex as commandSha256Hex } from "@pe/host-core/sha256";
+export type { Sha256 as CommandSha256 } from "@pe/host-core/ports";
+
 export {
   actFor,
   bindingStep,
   command,
   CommandRejected,
-  commandSha256Hex,
   fleetRosterRow,
   io,
   nativeStep,
@@ -53,7 +54,6 @@ export {
   type CommandFleetRoster,
   type CommandFleetSessionRef,
   type CommandRegistry,
-  type CommandSha256,
   type CommandWorkReads,
   type RecordedOutcome,
   type Retirement,
@@ -75,7 +75,7 @@ export type HostOffer = {
  * which products are registered.
  */
 export type HostOffers = HostOffer & {
-  nativeRead?: HostNativeRead["Service"];
+  nativeRead?: RevitRead["Service"];
   projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
   runPods?: RunPods;
   /** `@pe/host-core`'s `HeavyReadCache` for invalidating/storing product heavy reads (P-025). */
@@ -167,8 +167,7 @@ export type EmitCall = {
     readonly scope: HostSessionScope;
     readonly selected: Effect.Effect<
       { readonly address?: string | null; readonly title: string } | undefined,
-      unknown,
-      RequestIdentity
+      unknown
     >;
   };
   answer: {
@@ -178,7 +177,7 @@ export type EmitCall = {
     readonly ranOn: DocumentActTarget;
     readonly document: string | null;
   };
-  needs: HostNativeRead | RequestIdentity;
+  needs: RevitRead | Effect.Services<ReturnType<RevitRead["Service"]["native"]>>;
 };
 /** One emitting call as the call route runs it: the declared kind, its schema and the body. */
 export type Emitter<D> = {

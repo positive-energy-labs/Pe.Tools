@@ -6,17 +6,10 @@
   "exports": {
     "./native-declaration": "./src/native-declaration.ts",
     "./native-evidence": "./src/native-evidence.ts",
-    "./native-read": "./src/native-read.ts",
-    "./request-contracts": {
-      "types": "./src/request-contracts.d.ts"
-    },
     "./read-graph": "./src/reads/door.ts",
     "./catalog-command-context": "./src/catalog-command-context.ts",
-    "./command-read-identity": "./src/command-read-identity.ts",
     "./resource-content": "./src/resource-content.ts",
     "./action-execution": "./src/action-execution.ts",
-    "./request-identity": "./src/request-identity.ts",
-    "./read-errors": "./src/read-errors.ts",
     "./reads/work": "./src/reads/work.ts",
     "./settings-files": "./src/settings-files.ts",
     "./target-homes": "./src/target-homes.ts",
@@ -39,6 +32,7 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
+    "@pe/host-core": "workspace:*",
     "@pe/runtime": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",

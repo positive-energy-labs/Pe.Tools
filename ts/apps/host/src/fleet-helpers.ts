@@ -129,6 +129,16 @@ export const fleetResolveSession = (
   Effect.gen(function* () {
     const roster = yield* fleet.roster;
 
+    const resolved = (session: RevitSessionRef, doc?: FleetDocument): ResolvedFleetSession => ({
+      session,
+      sessionId: session.sessionId,
+      processId: session.process.id,
+      processStartUtcUnixMs: session.process.startUtcUnixMs,
+      sdkSessionId: session.sdkSessionId,
+      ...(doc && { document: doc.act, fleetDocument: doc }),
+      documents: roster.documents.filter((row) => row.sessionId === session.sessionId),
+    });
+
     if ("documentKey" in selector && selector.documentKey) {
       const bridgeId = selector.bridgeSessionId;
       const matches = roster.documents.filter(
@@ -149,16 +159,7 @@ export const fleetResolveSession = (
       const session = roster.sessions.find((s) => s.sessionId === doc.sessionId);
       if (!session)
         return yield* Effect.fail(refused("Session for document is disconnected.", "disconnected"));
-      return {
-        session,
-        sessionId: session.sessionId,
-        processId: session.process.id,
-        processStartUtcUnixMs: session.process.startUtcUnixMs,
-        sdkSessionId: session.sdkSessionId,
-        document: doc.act,
-        fleetDocument: doc,
-        documents: roster.documents.filter((d) => d.sessionId === session.sessionId),
-      };
+      return resolved(session, doc);
     }
 
     const sdkId = "sdkSession" in selector ? selector.sdkSession : undefined;
@@ -205,14 +206,7 @@ export const fleetResolveSession = (
         refused("Session selector matches more than one connected Revit session.", "ambiguous"),
       );
     const session = matches[0]!;
-    return {
-      session,
-      sessionId: session.sessionId,
-      processId: session.process.id,
-      processStartUtcUnixMs: session.process.startUtcUnixMs,
-      sdkSessionId: session.sdkSessionId,
-      documents: roster.documents.filter((d) => d.sessionId === session.sessionId),
-    };
+    return resolved(session);
   });
 
 /** Verify the admitted document is still open on the expected fleet session, document kind, and process. */
@@ -231,20 +225,15 @@ export async function fleetCurrentDocument(
   const fence = typeof target === "string" ? undefined : target.fence;
   const sessionFilter = typeof target === "string" ? undefined : target.session;
   const row = fleetRosterRow(roster, key, fence, sessionFilter);
+  const session = row && roster.sessions.find((s) => s.sessionId === row.sessionId);
   if (
     !row ||
+    !session ||
     (requiredKind === true && row.isFamilyDocument !== true) ||
-    (requiredKind === "project" && row.isFamilyDocument === true)
-  ) {
-    throw refused("The exact admitted document lifetime/process is no longer available");
-  }
-  const session = roster.sessions.find((s) => s.sessionId === row.sessionId);
-  if (!session)
-    throw refused("The exact admitted document lifetime/process is no longer available");
-  if (
-    process &&
-    (session.process.id !== process.pid ||
-      session.process.startUtcUnixMs !== Date.parse(process.processStartUtc))
+    (requiredKind === "project" && row.isFamilyDocument === true) ||
+    (process &&
+      (session.process.id !== process.pid ||
+        session.process.startUtcUnixMs !== Date.parse(process.processStartUtc)))
   ) {
     throw refused("The exact admitted document lifetime/process is no longer available");
   }

@@ -25,7 +25,7 @@ const toBootstrapRefused = (error: unknown): Refused =>
     : bootstrapRefused(error instanceof Error ? error.message : String(error));
 
 /** The SDK owns its installation directory; never reproduce its filenames or infer a destination. */
-export async function readBootstrapInstallation(
+async function readBootstrapInstallation(
   year: string,
   config: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ) {
@@ -75,7 +75,7 @@ export async function readBootstrapInstallation(
   });
 }
 
-export async function readBootstrapIdle(
+async function readBootstrapIdle(
   config: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ): Promise<true> {
   // effect-edge: island, phase 5

@@ -223,6 +223,19 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
 
       switch (dispatched.outcome.kind) {
         case "succeeded": {
+          if (
+            args.target.kind === "document" &&
+            "fence" in args.target &&
+            (!dispatched.ranOn ||
+              dispatched.ranOn.key !== args.target.key ||
+              !sameOpenFence(dispatched.ranOn.fence, args.target.fence))
+          ) {
+            return yield* new Refused({
+              problem: "stale-fence",
+              status: 409,
+              message: "The native read did not confirm the requested document opening.",
+            });
+          }
           const body = dispatched.outcome.result as NativeReadOutput<K>;
           // Authoritative observation version from pre-dispatch Revit document freshness (open fence
           // + monotonic `DocumentChanged` changeRevision) — NEVER hashing volatile per-call response

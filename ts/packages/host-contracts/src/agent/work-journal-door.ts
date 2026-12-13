@@ -31,7 +31,7 @@ export interface WorkJournalScope {
 
 type Unsubscribe = () => void;
 /** Unsubscribe detaches this observer only; it never cancels journal-owned work. */
-export interface Observation<A> {
+interface Observation<A> {
   subscribe(onValue: (value: A) => void, onEnd: () => void): Unsubscribe;
 }
 
@@ -67,7 +67,7 @@ export const workAdmissionSchema = z.strictObject({
 });
 export type WorkAdmission = z.infer<typeof workAdmissionSchema>;
 
-export type WorkFeedState =
+type WorkFeedState =
   | { readonly kind: "pending" }
   | { readonly kind: "absent" }
   | {
@@ -128,14 +128,14 @@ type ReceiptFeedState =
     };
 
 /** ADR 0029 rule 10: transport cancellation alone cannot establish a native outcome. */
-export type NativeOutcome =
+type NativeOutcome =
   | "never-dispatched"
   | "native-cancel-requested"
   | "native-acknowledged"
   | "committed"
   | "unknown-until-reconciled";
 
-export type AcceptedResult =
+type AcceptedResult =
   | { readonly kind: "accepted"; readonly ack: WorkWriteAck; readonly receiptId: string }
   | {
       readonly kind: "accepted-native";
