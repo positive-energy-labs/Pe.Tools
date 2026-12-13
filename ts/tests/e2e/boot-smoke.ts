@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { gestures, openBrowser } from "@pe/browser";
 import { exited, stopOwned, wait } from "./owned-runtime.ts";
 import {
@@ -120,6 +121,32 @@ writeKvJson(
     const initialResponse = await fetch(origin, { signal: AbortSignal.timeout(180_000) });
     assert.ok(initialResponse.ok, `Source frontend returned HTTP ${initialResponse.status}`);
     assert.match(await initialResponse.text(), /<html\b/);
+    // Exercise the generated source in a fresh JS realm, as a sandboxed Page loads it.
+    const wire = execFileSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        'import { peClientScript } from "@pe/product-catalog/catalog"; process.stdout.write(peClientScript());',
+      ],
+      { cwd: hostDir, encoding: "utf8" },
+    );
+    const web = { URL, URLSearchParams, Headers, Request, Response, fetch };
+    const client = runInNewContext(wire, { ...web, pe: { fetch } });
+    assert.equal(client.url("page.events", { params: { slug: "sample" } }), "/pages/sample/events");
+    const library = await fetch(new URL("/pages/pe.js", origin));
+    assert.equal(library.status, 200);
+    const realm = {
+      ...web,
+      window: new EventTarget(),
+      document: new EventTarget(),
+      location: new URL("/pages/sample/", origin),
+    };
+    runInNewContext(await library.text(), realm, { filename: "/pages/pe.js" });
+    assert.equal(runInNewContext("window.pe.slug", realm), "sample");
+    await runInNewContext("window.pe.uiReady", realm);
     const browser = await openBrowser({ mode: "headless", home: join(root, "browser") });
     try {
       const page = await browser.page();

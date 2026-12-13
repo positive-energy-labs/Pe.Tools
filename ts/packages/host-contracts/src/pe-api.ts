@@ -335,70 +335,76 @@ function createPeWire(
     query?: Record<string, string | number | boolean | undefined>;
     body?: unknown;
   };
-  function declared(id: string) {
-    if (!Object.hasOwn(routes, id)) throw Error(`Unknown declared route ${id}`);
-    return routes[id]!;
-  }
-  function url(id: string, input: Input) {
-    const path = declared(id).path.replace(/:([\w]+)/g, (_, name: string) => {
-      const value = input.params?.[name];
-      if (!value) throw Error(`Missing route parameter ${name}`);
-      return encodeURIComponent(value);
-    });
-    const query = new URLSearchParams(
-      Object.entries(input.query ?? {}).flatMap(([k, v]) =>
-        v === undefined ? [] : [[k, String(v)]],
-      ),
-    );
-    return `${base}${path}${query.size ? `?${query.toString()}` : ""}`;
-  }
-  async function response(id: string, input: Input, init?: RequestInit) {
-    const route = declared(id);
-    const headers = new Headers(init?.headers);
-    if (route.method !== "GET")
-      headers.set("content-type", route.encoding === "text" ? "text/markdown" : "application/json");
-    return transport(url(id, input), {
-      ...init,
-      method: route.method,
-      headers,
-      ...(input.body === undefined
-        ? {}
-        : {
-            body: route.encoding === "text" ? (input.body as string) : JSON.stringify(input.body),
-          }),
-    });
-  }
-  async function call(id: string, input: Input, init?: RequestInit): Promise<unknown> {
-    const result = await response(id, input, init);
-    return read(id, result);
-  }
-  async function read(id: string, result: Response): Promise<unknown> {
-    const text = result.status === 204 ? "" : await result.text();
-    let value;
-    try {
-      value = text ? JSON.parse(text) : undefined;
-    } catch {
-      throw Object.assign(Error(`Invalid JSON response for ${id} (${result.status})`), {
-        status: result.status,
+  // Object methods retain their names without compiler-generated helpers in the serialized source.
+  const { declared, url, response, call, read } = {
+    declared(id: string) {
+      if (!Object.hasOwn(routes, id)) throw Error(`Unknown declared route ${id}`);
+      return routes[id]!;
+    },
+    url(id: string, input: Input) {
+      const path = declared(id).path.replace(/:([\w]+)/g, (_, name: string) => {
+        const value = input.params?.[name];
+        if (!value) throw Error(`Missing route parameter ${name}`);
+        return encodeURIComponent(value);
       });
-    }
-    if (!result.ok) {
-      const problem = value?.error;
-      throw Object.assign(
-        Error(
-          typeof problem?.message === "string"
-            ? problem.message
-            : `Route ${id} failed (${result.status})`,
+      const query = new URLSearchParams(
+        Object.entries(input.query ?? {}).flatMap(([k, v]) =>
+          v === undefined ? [] : [[k, String(v)]],
         ),
-        {
-          status: result.status,
-          problem: value,
-          failure: problem?.details?.failure,
-        },
       );
-    }
-    return value;
-  }
+      return `${base}${path}${query.size ? `?${query.toString()}` : ""}`;
+    },
+    async response(id: string, input: Input, init?: RequestInit) {
+      const route = declared(id);
+      const headers = new Headers(init?.headers);
+      if (route.method !== "GET")
+        headers.set(
+          "content-type",
+          route.encoding === "text" ? "text/markdown" : "application/json",
+        );
+      return transport(url(id, input), {
+        ...init,
+        method: route.method,
+        headers,
+        ...(input.body === undefined
+          ? {}
+          : {
+              body: route.encoding === "text" ? (input.body as string) : JSON.stringify(input.body),
+            }),
+      });
+    },
+    async call(id: string, input: Input, init?: RequestInit): Promise<unknown> {
+      const result = await response(id, input, init);
+      return read(id, result);
+    },
+    async read(id: string, result: Response): Promise<unknown> {
+      const text = result.status === 204 ? "" : await result.text();
+      let value;
+      try {
+        value = text ? JSON.parse(text) : undefined;
+      } catch {
+        throw Object.assign(Error(`Invalid JSON response for ${id} (${result.status})`), {
+          status: result.status,
+        });
+      }
+      if (!result.ok) {
+        const problem = value?.error;
+        throw Object.assign(
+          Error(
+            typeof problem?.message === "string"
+              ? problem.message
+              : `Route ${id} failed (${result.status})`,
+          ),
+          {
+            status: result.status,
+            problem: value,
+            failure: problem?.details?.failure,
+          },
+        );
+      }
+      return value;
+    },
+  };
   return { url, response, call, read };
 }
 
