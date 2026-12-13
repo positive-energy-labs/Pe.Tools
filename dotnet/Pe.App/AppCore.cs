@@ -63,6 +63,8 @@ public sealed class AppCore : IPePayload {
         // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
+        // DocumentCacheMaintenance installs the sandbox ChangeFilter and wires DocumentClock idempotently;
+        // SpaceWorld and SyncDigestStore share that single clock fan-out without re-extracting Revit IDs.
         DocumentCacheMaintenance.Wire(documents);
         Pe.Revit.DocumentClock.Wire(documents);
         Pe.Revit.Space.SpaceWorld.Wire(documents, work => {

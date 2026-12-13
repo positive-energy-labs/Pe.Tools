@@ -1,3 +1,4 @@
+using Pe.Revit;
 using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.ProjectBrowser;
@@ -12,8 +13,8 @@ using RevitDocument = Autodesk.Revit.DB.Document;
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>
-///     Per-document cache of collected Revit data, evicted with element granularity from the
-///     SDK document tracker's Changed event (DocumentCacheMaintenance). Replaces the
+///     Per-document cache of collected Revit data, evicted with element granularity from
+///     <see cref="DocumentClock.DocumentChanged" /> (wired by <see cref="DocumentCacheMaintenance" />). Replaces the
 ///     TTL/blanket-invalidation RevitDataCollectionContext.
 ///     <para>
 ///         Keyed by the SDK tracker's document key (<see cref="KeyOf" />), NOT the Document reference:
@@ -44,10 +45,28 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
     private static string KeyOf(RevitDocument document) => PeDocumentIdentity.KeyOf(document).Value;
 
-    /// <summary>Routes a DocumentChanged delta to the changed document's shadow, if one exists.</summary>
-    public static void HandleChange(RevitDocument document, DocumentDelta delta) {
-        if (Shadows.TryGetValue(KeyOf(document), out var shadow))
-            shadow.Apply(delta, id => ClassifyElement(document, id));
+    /// <summary>Routes a single-source <see cref="DocumentClock" /> change to the document's shadow, if one exists.</summary>
+    public static void HandleChange(DocumentClockChange change, Func<string, RevitDocument?> resolveDocument) {
+        if (!Shadows.TryGetValue(change.DocumentKey, out var shadow))
+            return;
+
+        if (change.Uncertain || change.ChangedIds.Count == 0) {
+            shadow.Clear(UncertainReason(change));
+            return;
+        }
+
+        if (change.ChangedIds.Count > OversizedDeltaThreshold) {
+            shadow.Clear($"oversized delta ({change.ChangedIds.Count} ids)");
+            return;
+        }
+
+        var document = resolveDocument(change.DocumentKey);
+        if (document is null) {
+            shadow.Clear("document unavailable for granular classification");
+            return;
+        }
+
+        shadow.Apply(change, id => ClassifyElement(document, id));
     }
 
     /// <summary>Drops a closed document's shadow so a later reopen cannot reuse stale in-memory truth.
@@ -141,6 +160,60 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
     // ==================== Eviction ====================
 
+    internal void Apply(DocumentClockChange change, Func<long, DeltaImpact> classify) {
+        if (change.Uncertain || change.ChangedIds.Count == 0) {
+            this.Clear(UncertainReason(change));
+            return;
+        }
+
+        if (change.ChangedIds.Count > OversizedDeltaThreshold) {
+            this.Clear($"oversized delta ({change.ChangedIds.Count} ids)");
+            return;
+        }
+
+        var familyEvictions = new HashSet<long>();
+        var browserDirty = false;
+        var evidenceDirty = false;
+
+        foreach (var id in change.ChangedIds) {
+            var impact = classify(id);
+            if (impact.EvictFamilyId is { } familyId)
+                _ = familyEvictions.Add(familyId);
+            browserDirty |= impact.AffectsBrowserStructure;
+            evidenceDirty |= impact.AffectsParameterEvidence;
+        }
+
+        var removedFamilies = 0;
+        lock (this._sync) {
+            foreach (var familyId in familyEvictions) {
+                if (this._familySnapshots.Remove(familyId))
+                    removedFamilies++;
+            }
+
+            if (browserDirty)
+                this._projectBrowserIndexes.Clear();
+            if (evidenceDirty)
+                this._parameterEvidencePrimitives = null;
+        }
+
+        if (removedFamilies > 0 || browserDirty || evidenceDirty) {
+            Log.Debug(
+                "DocShadow eviction: FamilyEvictions={FamilyEvictions}, BrowserCleared={BrowserCleared}, EvidenceCleared={EvidenceCleared}, DeltaIds={DeltaIds}, Transactions={Transactions}",
+                removedFamilies,
+                browserDirty,
+                evidenceDirty,
+                change.ChangedIds.Count,
+                string.Join("|", change.TransactionNames)
+            );
+        }
+    }
+
+    private static string UncertainReason(DocumentClockChange change) =>
+        change.TotalReportedIds == 0
+            ? "uncertain empty rollback delta"
+            : $"uncertain oversized delta ({change.TotalReportedIds} ids)";
+
+    // Retained for legacy DocShadowTests until migrated to DocumentClockChange.
     internal void Apply(DocumentDelta delta, Func<long, DeltaImpact> classify) {
         var totalIds = delta.Added.Count + delta.Modified.Count + delta.Deleted.Count;
         if (totalIds == 0)
@@ -242,7 +315,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             ViewSchedule => new DeltaImpact(null, true, true), // schedule fields feed evidence; schedules list feeds browser
             View or Level => new DeltaImpact(null, true, false),
             ParameterElement => new DeltaImpact(null, false, true),
-            null => new DeltaImpact(null, true, true), // unresolvable: conservative
+            null => new DeltaImpact(id, true, true), // deleted or unresolvable: evict matching family id + conservative browser/evidence
             _ => DeltaImpact.None
         };
     }

@@ -2,7 +2,9 @@ using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Pe.Revit;
 using Pe.Revit.DocumentData.Versions;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
@@ -26,22 +28,43 @@ namespace Pe.Revit.Global.Services.Host;
 public static class SyncDigestStore {
     internal const int SnapshotLimit = 64;
     private static readonly ChangeCounter Changed = new();
+    private static readonly ConcurrentDictionary<string, byte> WorksharedKeys = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, LastSnapshot> Latest = new(StringComparer.Ordinal);
     private static volatile SyncDigestPolicy _policy = new();
     private sealed record LastSnapshot(DateTime? WrittenUtc);
+    private static readonly object ClockHookSync = new();
+    private static bool _clockHooked;
+    private static WeakReference<IDocumentTracker>? _activeTracker;
     private static readonly object WriterGate = new();
     private static Task _writer = Task.CompletedTask;
 
     internal static string Root => Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "element-digests");
 
     /// <summary>
-    ///     Counts on the SDK tracker, so sandbox churn its change filter drops is never counted. The digest itself
+    ///     Counts via <see cref="DocumentClock.DocumentChanged" /> (single extraction per transaction, already
+    ///     subject to the SDK tracker's sandbox filter). Survives local saves until synchronize. The digest itself
     ///     hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>.
     /// </summary>
     public static void Wire(IDocumentTracker documents, ControlledApplication application) {
+        DocumentClock.Wire(documents);
+        lock (ClockHookSync) {
+            _activeTracker = new WeakReference<IDocumentTracker>(documents);
+            if (!_clockHooked) {
+                _clockHooked = true;
+                DocumentClock.DocumentChanged += OnDocumentChanged;
+                DocumentClock.DocumentClosed += OnDocumentClosed;
+                DocumentClock.DocumentRenamed += OnDocumentRenamed;
+            }
+        }
+
         void Warm(TrackedDocument tracked) {
             var document = tracked.Resolve();
-            if (!document.IsWorkshared) return;
+            var key = tracked.Key.Value;
+            if (!document.IsWorkshared) {
+                _ = WorksharedKeys.TryRemove(key, out _);
+                return;
+            }
+            WorksharedKeys[key] = 0;
             var source = PeDocumentIdentity.SourceOf(document).Value;
             Enqueue(source, directory => {
                 _policy = ReadPolicy();
@@ -50,16 +73,7 @@ public static class SyncDigestStore {
         }
         foreach (var tracked in documents.Open) Warm(tracked);
         documents.Opened += Warm;
-        documents.Changed += (tracked, change) => {
-            if (tracked.Resolve().IsWorkshared)
-                Changed.Add(tracked.Key.Value, change.GetAddedElementIds().Concat(change.GetModifiedElementIds())
-                    .Concat(change.GetDeletedElementIds()).Select(id => id.Value()));
-        };
-        documents.Closed += key => Changed.Forget(key.Value);
-        documents.KeyChanged += (tracked, oldKey) => {
-            Changed.Rekey(oldKey.Value, tracked.Key.Value);
-            Warm(tracked);
-        };
+        documents.KeyChanged += (tracked, _) => Warm(tracked);
         application.DocumentSynchronizedWithCentral += (_, synchronized) => {
             try {
                 if (Digests((int)synchronized.Status))
@@ -71,18 +85,61 @@ public static class SyncDigestStore {
         };
     }
 
+    private static void OnDocumentChanged(DocumentClockChange change) {
+        if (!IsWorksharedDocument(change.DocumentKey)) return;
+        if (change.ChangedIds.Count > 0)
+            Changed.Add(change.DocumentKey, change.ChangedIds, change.TransactionNames);
+        else if (change.Uncertain && change.TotalReportedIds > 0)
+            Changed.AddOverflow(change.DocumentKey, change.TotalReportedIds, change.TransactionNames);
+    }
+
+    private static void OnDocumentClosed(string key) {
+        _ = WorksharedKeys.TryRemove(key, out _);
+        Changed.Forget(key);
+    }
+
+    private static void OnDocumentRenamed(string oldKey, string newKey) {
+        if (WorksharedKeys.TryRemove(oldKey, out _))
+            WorksharedKeys[newKey] = 0;
+        Changed.Rekey(oldKey, newKey);
+    }
+
+    private static bool IsWorksharedDocument(string documentKey) {
+        if (WorksharedKeys.ContainsKey(documentKey)) return true;
+        IDocumentTracker? tracker = null;
+        lock (ClockHookSync) _activeTracker?.TryGetTarget(out tracker);
+        if (TryIsWorkshared(tracker, documentKey) ?? TryIsWorkshared(DocumentTrackerAccessor.Current, documentKey) ?? false) {
+            WorksharedKeys[documentKey] = 0;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool? TryIsWorkshared(IDocumentTracker? tracker, string documentKey) {
+        if (tracker is null) return null;
+        try {
+            foreach (var tracked in tracker.Open) {
+                if (string.Equals(tracked.Key.Value, documentKey, StringComparison.OrdinalIgnoreCase))
+                    return tracked.Resolve().IsWorkshared;
+            }
+        } catch (ObjectDisposedException) {
+            return null;
+        }
+        return null;
+    }
+
     /// <summary>Only a synchronize Revit reports Succeeded is digested. An int, so it tests without RevitAPI loaded.</summary>
     internal static bool Digests(int status) => status == (int)RevitAPIEventStatus.Succeeded;
 
     private static void OnSynchronized(RevitDocument document, string key) {
         var source = PeDocumentIdentity.SourceOf(document).Value;
         var policy = _policy;
-        var ids = Changed.Peek(key);
+        var snapshot = Changed.PeekSnapshot(key);
         TimeSpan? sinceLast = Latest.TryGetValue(source, out var latest) && latest.WrittenUtc is { } written
             ? DateTime.UtcNow - written : null;
-        var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Count, ids.Take(200).ToArray(),
-            sinceLast?.TotalSeconds, Written: false);
-        if (!policy.ShouldWrite(ids.Count, sinceLast)) {
+        var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, snapshot.TotalChangedCount,
+            snapshot.Ids.Take(200).ToArray(), sinceLast?.TotalSeconds, Written: false);
+        if (!policy.ShouldWrite(snapshot.TotalChangedCount, sinceLast)) {
             Enqueue(source, directory => {
                 _policy = ReadPolicy();
                 _ = Directory.CreateDirectory(directory);
@@ -91,7 +148,7 @@ public static class SyncDigestStore {
             return;
         }
 
-        var taken = Changed.Take(key);
+        var taken = Changed.TakeSnapshot(key);
         try {
             var clock = Stopwatch.StartNew();
             var digest = document.CollectElementVersionDigest();
@@ -102,17 +159,17 @@ public static class SyncDigestStore {
                 _policy = ReadPolicy();
                 var previous = LoadLatest(source, directory).WrittenUtc;
                 TimeSpan? elapsed = previous is { } timestamp ? entry.At.UtcDateTime - timestamp : null;
-                if (!_policy.ShouldWrite(taken.Count, elapsed)) {
-                    Changed.Add(key, taken);
+                if (!_policy.ShouldWrite(taken.TotalChangedCount, elapsed)) {
+                    Changed.Restore(key, taken);
                     _ = Directory.CreateDirectory(directory);
                     Append(directory, entry with { Written = false, Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
                     return;
                 }
                 _ = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
                 Latest[source] = new LastSnapshot(entry.At.UtcDateTime);
-            }, restore: () => Changed.Add(key, taken));
+            }, restore: () => Changed.Restore(key, taken));
         } catch {
-            Changed.Add(key, taken); // a failed collect loses no count
+            Changed.Restore(key, taken); // a failed collect loses no count
             throw;
         }
     }
@@ -278,34 +335,89 @@ public static class SyncDigestStore {
         int? NumberOfSaves = null
     );
 
-    /// <summary>By document key: the distinct element ids DocumentChanged reported since this process last wrote a digest.</summary>
+    /// <summary>Point-in-time sync-to-sync change snapshot for one workshared document.</summary>
+    internal readonly record struct ChangeSnapshot(
+        IReadOnlyList<long> Ids,
+        int OverflowCount,
+        IReadOnlyList<string> TransactionNames
+    ) {
+        public int TotalChangedCount => this.Ids.Count + this.OverflowCount;
+    }
+
+    /// <summary>By document key: the distinct element ids, overflow count, and transaction names since last digest.</summary>
     internal sealed class ChangeCounter {
-        private readonly Dictionary<string, HashSet<long>> _ids = new(StringComparer.Ordinal);
+        private sealed class Bucket {
+            public readonly HashSet<long> Ids = [];
+            public int OverflowCount;
+            public readonly HashSet<string> TransactionNames = new(StringComparer.Ordinal);
+        }
 
-        public void Add(string key, IEnumerable<long> ids) {
-            lock (this._ids) {
-                if (!this._ids.TryGetValue(key, out var set)) this._ids[key] = set = [];
-                set.UnionWith(ids);
+        private readonly Dictionary<string, Bucket> _buckets = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Add(string key, IEnumerable<long> ids, IEnumerable<string>? transactionNames = null) {
+            lock (this._buckets) {
+                var bucket = this.BucketFor(key);
+                bucket.Ids.UnionWith(ids);
+                if (transactionNames is not null) bucket.TransactionNames.UnionWith(transactionNames);
             }
         }
 
-        public IReadOnlyList<long> Peek(string key) {
-            lock (this._ids) return this._ids.TryGetValue(key, out var set) ? set.OrderBy(id => id).ToList() : [];
-        }
-
-        public IReadOnlyList<long> Take(string key) {
-            lock (this._ids) {
-                var ids = this.Peek(key);
-                _ = this._ids.Remove(key);
-                return ids;
+        public void AddOverflow(string key, int reportedCount, IEnumerable<string>? transactionNames = null) {
+            if (reportedCount <= 0) return;
+            lock (this._buckets) {
+                var bucket = this.BucketFor(key);
+                bucket.OverflowCount += reportedCount;
+                if (transactionNames is not null) bucket.TransactionNames.UnionWith(transactionNames);
             }
         }
 
-        public void Forget(string key) { lock (this._ids) _ = this._ids.Remove(key); }
+        public void Restore(string key, ChangeSnapshot snapshot) {
+            if (snapshot.Ids.Count == 0 && snapshot.OverflowCount == 0 && snapshot.TransactionNames.Count == 0) return;
+            lock (this._buckets) {
+                var bucket = this.BucketFor(key);
+                bucket.Ids.UnionWith(snapshot.Ids);
+                bucket.OverflowCount += snapshot.OverflowCount;
+                bucket.TransactionNames.UnionWith(snapshot.TransactionNames);
+            }
+        }
+
+        public ChangeSnapshot PeekSnapshot(string key) {
+            lock (this._buckets) {
+                if (!this._buckets.TryGetValue(key, out var bucket))
+                    return new ChangeSnapshot([], 0, []);
+                return new ChangeSnapshot(
+                    bucket.Ids.OrderBy(id => id).ToList(),
+                    bucket.OverflowCount,
+                    bucket.TransactionNames.OrderBy(name => name, StringComparer.Ordinal).ToList()
+                );
+            }
+        }
+
+        public ChangeSnapshot TakeSnapshot(string key) {
+            lock (this._buckets) {
+                var snapshot = this.PeekSnapshot(key);
+                _ = this._buckets.Remove(key);
+                return snapshot;
+            }
+        }
+
+        public IReadOnlyList<long> Peek(string key) => this.PeekSnapshot(key).Ids;
+
+        public IReadOnlyList<long> Take(string key) => this.TakeSnapshot(key).Ids;
+
+        public void Forget(string key) { lock (this._buckets) _ = this._buckets.Remove(key); }
 
         public void Rekey(string oldKey, string newKey) {
-            lock (this._ids)
-                if (this._ids.TryGetValue(oldKey, out var set) && this._ids.Remove(oldKey)) this._ids[newKey] = set;
+            if (string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase)) return;
+            lock (this._buckets)
+                if (this._buckets.TryGetValue(oldKey, out var bucket) && this._buckets.Remove(oldKey))
+                    this._buckets[newKey] = bucket;
+        }
+
+        private Bucket BucketFor(string key) {
+            if (!this._buckets.TryGetValue(key, out var bucket))
+                this._buckets[key] = bucket = new Bucket();
+            return bucket;
         }
     }
 }

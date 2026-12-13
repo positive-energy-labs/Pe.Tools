@@ -1,41 +1,70 @@
+using Pe.Revit;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Tasks;
-using Pe.Shared.RevitData;
+using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>
-///     Always-on cache upkeep driven by the SDK document tracker: DocShadow granular eviction and
-///     close eviction, FamilySnapshotStore warm-start and save-boundary persistence. Wired once by
-///     AppCore. Bridge-independent by design — this previously lived in the bridge notifier, so
+///     Always-on cache upkeep driven by <see cref="DocumentClock" /> and the SDK document tracker:
+///     DocShadow granular eviction (and uncertain-change invalidation), close/rename eviction,
+///     FamilySnapshotStore warm-start and save-boundary persistence. Wired once by AppCore.
+///     Bridge-independent by design — this previously lived in the bridge notifier, so
 ///     caches were only maintained while the external bridge was connected.
 /// </summary>
 public static class DocumentCacheMaintenance {
+    private static readonly object ClockHookSync = new();
+    private static bool _clockHooked;
+    private static WeakReference<IDocumentTracker>? _activeTracker;
+
     public static void Wire(IDocumentTracker documents) {
         // Sandbox churn is private to its operation. Outside that scope even an empty delta matters:
         // TransactionGroupRolledBack can restore geometry without any ids (Space READING-REVIT U6).
-        // Space epochs and the bridge must see that event; each data cache owns its narrower eviction.
+        // DocumentClock and DocShadow must see that event so stale caches invalidate on rollback.
         documents.ChangeFilter = e =>
             !DocumentSandbox.RollbackScopeActive
             && !DocumentSandbox.IsSandboxTransaction(e.GetTransactionNames());
+
+        // Wire DocumentClock first so its Change/Save/Close/Rename fan-out runs before downstream
+        // tracker listeners (e.g. FamilySnapshotStore.Persist reads the rekeyed shadow on SaveAs).
+        DocumentClock.Wire(documents);
+        lock (ClockHookSync) {
+            _activeTracker = new WeakReference<IDocumentTracker>(documents);
+            if (!_clockHooked) {
+                _clockHooked = true;
+                DocumentClock.DocumentChanged += OnDocumentChanged;
+                DocumentClock.DocumentClosed += DocShadow.Evict;
+                DocumentClock.DocumentRenamed += DocShadow.Rekey;
+            }
+        }
 
         documents.Opened += tracked => FamilySnapshotStore.WarmStart(tracked.Resolve());
 
         // Save boundaries are the only points where Element.VersionGuid is a valid identity, so
         // persistence lives exclusively on the Saved event (all three kinds).
         documents.Saved += (tracked, _) => FamilySnapshotStore.Persist(tracked.Resolve());
+    }
 
-        documents.Closed += key => DocShadow.Evict(key.Value);
-        // KeyChanged is raised before Saved, so the save-boundary Persist above reads the moved shadow.
-        documents.KeyChanged += (tracked, oldKey) => DocShadow.Rekey(oldKey.Value, tracked.Key.Value);
+    private static void OnDocumentChanged(DocumentClockChange change) =>
+        DocShadow.HandleChange(change, ResolveDocument);
 
-        // Granular eviction runs synchronously per event with the element ids — never throttled,
-        // never coalesced.
-        documents.Changed += (tracked, e) => DocShadow.HandleChange(tracked.Resolve(), new DocumentDelta(
-            e.GetAddedElementIds().Select(id => id.Value()).ToList(),
-            e.GetModifiedElementIds().Select(id => id.Value()).ToList(),
-            e.GetDeletedElementIds().Select(id => id.Value()).ToList(),
-            e.GetTransactionNames().ToList()
-        ));
+    private static RevitDocument? ResolveDocument(string documentKey) {
+        IDocumentTracker? tracker = null;
+        lock (ClockHookSync) _activeTracker?.TryGetTarget(out tracker);
+        return TryResolveFrom(tracker, documentKey) ?? TryResolveFrom(DocumentTrackerAccessor.Current, documentKey);
+    }
+
+    private static RevitDocument? TryResolveFrom(IDocumentTracker? tracker, string documentKey) {
+        if (tracker is null) return null;
+        try {
+            foreach (var tracked in tracker.Open) {
+                if (string.Equals(tracked.Key.Value, documentKey, StringComparison.OrdinalIgnoreCase))
+                    return tracked.Resolve();
+            }
+        } catch (ObjectDisposedException) {
+            return null;
+        }
+        return null;
     }
 }

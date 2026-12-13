@@ -1,6 +1,8 @@
+using Pe.Revit;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData.Space;
 using System.IO;
 
@@ -12,6 +14,7 @@ public sealed class SpaceRollbackEpochProofTests {
     public void ProductionTrackerAdvancesEpochAfterEmptyGroupRollback(UIApplication uiApplication) {
         using var tracker = new DocumentTracker(uiApplication);
         DocumentCacheMaintenance.Wire(tracker);
+        DocumentClock.Wire(tracker);
         SpaceWorld.Wire(tracker);
         var changedIds = -1;
         tracker.Changed += (_, change) => changedIds = change.GetAddedElementIds().Count
@@ -42,13 +45,19 @@ public sealed class SpaceRollbackEpochProofTests {
                     ElementTransformUtils.MoveElement(document, subject.Id, new XYZ(10, 0, 0));
                     transaction.Commit();
                 }
-                Assert.That(SpaceWorld.Epoch(document), Is.GreaterThan(epoch));
+                Assert.That(SpaceWorld.Epoch(document), Is.EqualTo(epoch + 1),
+                    "Idempotent DocumentClock wiring must advance the epoch exactly once per transaction.");
                 Assert.That(Read(), Is.Not.EqualTo(before));
+                DocShadow.For(document).Store(new FamilySnapshotRecord(1, "unique-rollback-1", "Rollback Family",
+                    "Mechanical Equipment", VersionGuid: null, TypeNames: [], Parameters: [], Issues: [], IsPartial: false));
+                Assert.That(DocShadow.For(document).TryGet(1, out _), Is.True);
                 var movedEpoch = SpaceWorld.Epoch(document);
                 group.RollBack();
                 Assert.That(changedIds, Is.Zero, "Fixture must exercise Revit's empty rollback delta.");
                 Assert.That(SpaceWorld.Epoch(document), Is.GreaterThan(movedEpoch),
                     "Dropping the empty rollback event leaves the moved capture's epoch current.");
+                Assert.That(DocShadow.For(document).TryGet(1, out _), Is.False,
+                    "Empty rollback must invalidate DocShadow instead of serving stale cached data.");
             }
             Assert.That(Read(), Is.EqualTo(before), "The restored capture must contain the original native geometry.");
             Assert.That(document.IsModified, Is.False);

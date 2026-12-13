@@ -8,81 +8,17 @@ namespace Pe.Revit.Space;
 /// <summary>Operation-owned geometry. Document change epochs live in <see cref="DocumentClock" />.</summary>
 public static class SpaceWorld {
     private const string IdentityPlacement = "0,0,0,1,0,0,0,1,0,0,0,1";
-    private static readonly Dictionary<string, long> SavedEpochs = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly object SavedSync = new();
     private static int _pruneRunning;
 
     /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
     public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
-        // Per-tracker observed sequence so standalone callers (e.g. proof tests wiring only SpaceWorld)
-        // still drive DocumentClock while AppCore (which wires DocumentClock first) never double-increments.
-        var observedSeq = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        var observedSync = new object();
-
+        DocumentClock.Wire(documents);
         if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
-        documents.Changed += (tracked, change) => {
-            var doc = tracked.Resolve();
-            var key = OpenKey(doc);
-            var current = DocumentClock.Seq(key);
-            var alreadyRecorded = false;
-            lock (observedSync) {
-                observedSeq.TryGetValue(key, out var seen);
-                if (current != seen) {
-                    observedSeq[key] = current;
-                    alreadyRecorded = true;
-                }
-            }
-            if (alreadyRecorded) return;
-
-            var added = change.GetAddedElementIds();
-            var modified = change.GetModifiedElementIds();
-            var deleted = change.GetDeletedElementIds();
-            var total = added.Count + modified.Count + deleted.Count;
-            long next;
-            if (total == 0) next = DocumentClock.RecordChange(key, Array.Empty<long>());
-            else if (total > DocumentClock.MaxDeltaIds) next = DocumentClock.RecordOversizedChange(key);
-            else {
-                var ids = new long[total];
-                var i = 0;
-                foreach (var id in added) ids[i++] = id.Value();
-                foreach (var id in modified) ids[i++] = id.Value();
-                foreach (var id in deleted) ids[i++] = id.Value();
-                next = DocumentClock.RecordChange(key, ids);
-            }
-            lock (observedSync) observedSeq[key] = next;
-        };
-        documents.Saved += (tracked, _) => {
-            var key = tracked.Key.Value;
-            DocumentClock.RecordSave(key);
-            var seq = DocumentClock.Seq(key);
-            lock (SavedSync) SavedEpochs[key] = seq;
-            lock (observedSync) observedSeq[key] = seq;
-        };
         documents.Closed += key => {
-            lock (observedSync) observedSeq.Remove(key.Value);
-            lock (SavedSync) SavedEpochs.Remove(key.Value);
-            DocumentClock.RecordClose(key.Value);
             GeometryLedger.Closed(key.Value);
             LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
-            // First save or SaveAs: the open document is the same, so its change state follows the new key.
-            DocumentClock.RecordRename(oldKey.Value, tracked.Key.Value);
-            var doc = tracked.Resolve();
-            if (!doc.IsModified) DocumentClock.RecordSave(tracked.Key.Value);
-            var seq = DocumentClock.Seq(tracked.Key.Value);
-            lock (observedSync) {
-                observedSeq.Remove(oldKey.Value);
-                observedSeq[tracked.Key.Value] = seq;
-            }
-            lock (SavedSync) {
-                if (SavedEpochs.TryGetValue(oldKey.Value, out var saved)) {
-                    SavedEpochs.Remove(oldKey.Value);
-                    SavedEpochs[tracked.Key.Value] = doc.IsModified ? saved : seq;
-                } else if (!doc.IsModified) {
-                    SavedEpochs[tracked.Key.Value] = seq;
-                }
-            }
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
             LinkedGeometryStore.Evict(oldKey);
@@ -140,18 +76,11 @@ public static class SpaceWorld {
     internal static LinkedGeometryStore? HostStore(Document doc, LinkedGeometryStore.HostPackGeneration generation) {
         try {
             if (doc.IsModifiable) return null;
+            if (!doc.IsModified) return LinkedGeometryStore.ForHost(doc, generation);
+
             var key = OpenKey(doc);
             var currentEpoch = Epoch(doc);
-            if (!doc.IsModified) {
-                var store = LinkedGeometryStore.ForHost(doc, generation);
-                if (store is not null && generation.Epoch == currentEpoch) {
-                    lock (SavedSync) SavedEpochs[key] = currentEpoch;
-                }
-                return store;
-            }
-
-            long savedEpoch;
-            lock (SavedSync) SavedEpochs.TryGetValue(key, out savedEpoch);
+            var savedEpoch = DocumentClock.LastSaveSeq(key);
             // Only reuse clean-element baseline when DocumentClock has actively tracked edits since save
             // and no uncertain delta (empty rollback / >1024 IDs) occurred since save.
             if (currentEpoch <= savedEpoch || DocumentClock.UnsavedState(key).UncertainSinceSave) return null;
