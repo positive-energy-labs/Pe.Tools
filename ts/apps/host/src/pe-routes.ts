@@ -522,11 +522,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
             /[\u0000-\u001f\u007f]/.test(headerActionId))) ||
         (body.id && headerActionId && body.id !== headerActionId)
       )
-        return json(
+        return Response.json(
           { error: "Invalid or conflicting x-pe-action-id", code: "capability.invalid-action-id" },
-          400,
+          { status: 400, headers: { "x-pe-not-dispatched": "1" } },
         );
       let resolvedTarget: ExecutionTarget | undefined;
+      let notDispatched = false;
       const outcome = await actCapability(
         body,
         invocation.identity,
@@ -571,18 +572,32 @@ export function createPeRoutes(options: PeRoutesOptions) {
           onResolvedTarget: (target) => {
             resolvedTarget = target;
           },
+          onNotDispatched: () => {
+            notDispatched = true;
+          },
         },
       );
-      if (outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded")
-        return json({ ...outcome, notDispatched: true }, 503);
-      if (outcome.kind === "refused" && outcome.code.startsWith("run."))
-        return json(
+      const headers: Record<string, string> = {
+        ...(resolvedTarget ? resolvedTargetHeaders(resolvedTarget) : {}),
+        ...(notDispatched ? { "x-pe-not-dispatched": "1" } : {}),
+      };
+      if (
+        outcome.kind === "refused" &&
+        (outcome.code === "pod.discovery.exceeded" || outcome.code.startsWith("run."))
+      )
+        return Response.json(
           { ...outcome, notDispatched: true },
-          outcome.code === "run.stopped" ? 409 : 403,
+          {
+            status:
+              outcome.code === "pod.discovery.exceeded"
+                ? 503
+                : outcome.code === "run.stopped"
+                  ? 409
+                  : 403,
+            headers: { "x-pe-not-dispatched": "1" },
+          },
         );
-      return resolvedTarget
-        ? Response.json(outcome, { headers: resolvedTargetHeaders(resolvedTarget) })
-        : json(outcome);
+      return Object.keys(headers).length ? Response.json(outcome, { headers }) : json(outcome);
     },
 
     "capabilities.find": async ({ request, url }) => {

@@ -43,18 +43,25 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
   else localStorage.removeItem(slot);
 }
 const doSlot = (base: string, id: string) => `pe-do-outbox:${base.replace(/\/+$/, "")}:${id}`;
-export const readDoOutbox = (base: string, id: string): CliDoOutboxRecord | undefined => {
-  const raw = localStorage.getItem(doSlot(base, id));
-  return raw ? (JSON.parse(raw) as CliDoOutboxRecord) : undefined;
-};
-export const writeDoOutbox = (
+export const readDoOutbox = (base: string, id: string): CliDoOutboxRecord | undefined =>
+  ((r) => (r ? (JSON.parse(r) as CliDoOutboxRecord) : undefined))(
+    localStorage.getItem(doSlot(base, id)),
+  );
+export const claimDoOutbox = (
   base: string,
   id: string,
-  value?: Omit<CliDoOutboxRecord, "contextHash">,
-): void =>
-  value
-    ? localStorage.setItem(doSlot(base, id), JSON.stringify({ ...value, contextHash: "browser" }))
-    : localStorage.removeItem(doSlot(base, id));
+  value: Omit<CliDoOutboxRecord, "contextHash">,
+): { readonly claimed: boolean; readonly record: CliDoOutboxRecord } => {
+  const existing = readDoOutbox(base, id);
+  if (existing) return { claimed: false, record: existing };
+  const record = { ...value, contextHash: "browser" };
+  localStorage.setItem(doSlot(base, id), JSON.stringify(record));
+  return { claimed: true, record };
+};
+export const clearDoOutbox = (base: string, id: string, firstSentAt: string): void => {
+  if (readDoOutbox(base, id)?.firstSentAt === firstSentAt)
+    localStorage.removeItem(doSlot(base, id));
+};
 
 /**
  * The page's own origin only, carrying the runtime owner the host's identity gate requires of

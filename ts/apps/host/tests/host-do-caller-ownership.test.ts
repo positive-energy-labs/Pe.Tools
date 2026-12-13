@@ -40,6 +40,7 @@ import { DatabaseSync } from "node:sqlite";
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   ADMISSION_RESEND_HEADER,
+  canonicalRouteInput,
   documentKeySchema,
   type CapabilityActOutcome,
   type DocumentKey,
@@ -63,11 +64,13 @@ import {
   RevitFleet,
   RevitTransport,
   RunRegistry,
+  sha256Hex,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
-import { PeaCliCommands, ScriptingTools } from "@pe/mcps";
+import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
+import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
@@ -2221,6 +2224,586 @@ process.exit(1);
       console.log = origLog;
       process.stdout.write = origStdoutWrite;
       process.exitCode = undefined;
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-01-r2: concurrent cliDo race on empty outbox slot dispatches only winner without overwrite, and ambiguous refusal (no x-pe-not-dispatched) retains outbox while explicit notDispatched clears it", async () => {
+    const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-01-r2-"));
+    const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    process.env.PE_HOST_RUNTIME_ROOT = isolatedRoot;
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    const seenBodies: Array<Record<string, unknown>> = [];
+    let mode: "drop" | "ambiguous-refusal" | "clean-refusal" = "drop";
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(Buffer.from(c)));
+      req.on("end", () => {
+        seenBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        if (mode === "drop") {
+          setTimeout(() => req.socket.destroy(), 50);
+          return;
+        }
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (mode === "clean-refusal") headers["x-pe-not-dispatched"] = "1";
+        res.writeHead(200, headers);
+        res.end(
+          JSON.stringify({
+            kind: "refused",
+            refused: true,
+            code: mode === "clean-refusal" ? "target.missing" : "capability.failed",
+            reason: mode === "clean-refusal" ? "missing target" : "ambiguous failure",
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const baseUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    const findOutbox = (id: string) => {
+      const stateRoot = stateTree(isolatedRoot).state;
+      if (!existsSync(stateRoot)) return undefined;
+      for (const svc of readdirSync(stateRoot)) {
+        const dir = join(stateRoot, svc, "do-outbox");
+        if (!existsSync(dir)) continue;
+        for (const f of readdirSync(dir)) {
+          const rec = JSON.parse(readFileSync(join(dir, f), "utf8")) as Record<string, unknown>;
+          if (rec.actionId === id) return rec;
+        }
+      }
+      return undefined;
+    };
+    try {
+      // 1. Concurrent race on an empty slot with same actionId + different inputs:
+      //    only winner reaches transport; loser throws conflict without overwriting file!
+      const raceId = randomUUID();
+      const [first, second] = await Promise.allSettled([
+        cliDo({
+          hostBaseUrl: baseUrl,
+          actionId: raceId,
+          timeoutMs: 120,
+          resolve: async () => ({
+            key: "op:scripting.execute",
+            input: { scriptContent: 'WriteLine("winner-A");' },
+          }),
+        }),
+        cliDo({
+          hostBaseUrl: baseUrl,
+          actionId: raceId,
+          timeoutMs: 120,
+          resolve: async () => ({
+            key: "op:scripting.execute",
+            input: { scriptContent: 'WriteLine("loser-B");' },
+          }),
+        }),
+      ]);
+      expect(first.status).toBe("rejected");
+      expect(second.status).toBe("rejected");
+      if (second.status === "rejected")
+        expect(String(second.reason)).toContain("unacknowledged immutable request");
+      // Only the winner reached transport (no loser-B body ever left the client!).
+      expect(seenBodies.length).toBeGreaterThanOrEqual(1);
+      expect(
+        seenBodies.every(
+          (b) =>
+            (b.input as { scriptContent?: string })?.scriptContent === 'WriteLine("winner-A");',
+        ),
+      ).toBe(true);
+      const savedWinner = findOutbox(raceId);
+      expect(savedWinner).toBeTruthy();
+      expect(
+        ((savedWinner?.request as { input?: { scriptContent?: string } })?.input ?? {})
+          .scriptContent,
+      ).toBe('WriteLine("winner-A");');
+      const winnerFirstSentAt = savedWinner?.firstSentAt;
+      expect(typeof winnerFirstSentAt).toBe("string");
+
+      // 2. Ambiguous refusal WITHOUT x-pe-not-dispatched keeps outbox intact!
+      mode = "ambiguous-refusal";
+      const ambigId = randomUUID();
+      const ambigOut = await cliDo({
+        hostBaseUrl: baseUrl,
+        actionId: ambigId,
+        timeoutMs: 5_000,
+        resolve: async () => ({ key: "op:scripting.execute", input: { scriptContent: "ambig" } }),
+      });
+      expect(ambigOut.kind).toBe("refused");
+      expect(findOutbox(ambigId)).toBeTruthy();
+
+      // 3. Explicit first-send refusal WITH x-pe-not-dispatched clears outbox!
+      mode = "clean-refusal";
+      const cleanId = randomUUID();
+      const cleanOut = await cliDo({
+        hostBaseUrl: baseUrl,
+        actionId: cleanId,
+        timeoutMs: 5_000,
+        resolve: async () => ({ key: "op:scripting.execute", input: { scriptContent: "clean" } }),
+      });
+      expect(cleanOut.kind).toBe("refused");
+      expect(findOutbox(cleanId)).toBeUndefined();
+    } finally {
+      server.close();
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      retireContext(cliCtx);
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("B1-07: standalone out-of-process HTTP pe_do persists do-outbox and sends ADMISSION_RESEND_HEADER after lost ack + journal discard", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    let dropDo = true;
+    const seenResends: string[] = [];
+    const host = await bootHost({
+      exchange: defaultScriptExchange(dispatched),
+      onRequest: (req) => {
+        if (req.method === "POST" && req.url?.startsWith("/pe/do")) {
+          const r = req.headers[ADMISSION_RESEND_HEADER];
+          if (typeof r === "string") seenResends.push(r);
+          if (dropDo) {
+            req.socket.destroy();
+            return true;
+          }
+        }
+        return false;
+      },
+    });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    try {
+      const actionId = randomUUID();
+      const standaloneCtx = {
+        host: processToolHost(host.baseUrl),
+        agent: { toolCallId: actionId },
+        mcp: { extra: { requestId: actionId } },
+      };
+      // 1. First standalone HTTP pe_do loses TCP ack -> persists outbox!
+      const firstRes = (await peDo.execute(
+        {
+          actionId,
+          key: "op:scripting.execute",
+          documentKey: DOC_KEY,
+          input: {
+            scriptContent: 'WriteLine("b1-07-standalone");',
+            permissionMode: "WriteTransaction",
+          },
+          timeoutSeconds: 5,
+        } as never,
+        standaloneCtx as never,
+      )) as { isError?: boolean; content?: string };
+      expect(firstRes.isError).toBe(true);
+      const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
+      const saved = readdirSync(outboxDir)
+        .map((f) => JSON.parse(readFileSync(join(outboxDir, f), "utf8")) as Record<string, unknown>)
+        .find((r) => r.actionId === actionId);
+      expect(saved).toBeTruthy();
+
+      // 2. Discard journal, restore transport, retry standalone HTTP pe_do with same actionId:
+      await new Promise((r) => setTimeout(r, 20));
+      const db = new DatabaseSync(host.dbPath);
+      try {
+        db.prepare("DELETE FROM command").run();
+        db.prepare(
+          "INSERT OR REPLACE INTO kv (ns, key, value) VALUES ('meta', 'discarded_at', ?)",
+        ).run(new Date().toISOString());
+      } finally {
+        db.close();
+      }
+      dropDo = false;
+      seenResends.length = 0;
+
+      const retryRes = (await peDo.execute(
+        {
+          actionId,
+          key: "op:scripting.execute",
+          documentKey: DOC_KEY,
+          input: {
+            scriptContent: 'WriteLine("b1-07-standalone");',
+            permissionMode: "WriteTransaction",
+          },
+          timeoutSeconds: 5,
+        } as never,
+        standaloneCtx as never,
+      )) as { isError?: boolean; refusal?: { code?: string } };
+      expect(retryRes.isError).toBe(true);
+      expect(retryRes.refusal?.code).toBe("journal.discarded");
+      expect(seenResends).toEqual([saved?.firstSentAt]);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+    } finally {
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-08: legacy pre-B1 rows recover when binding added session or omitted target, and named-script legacy rows reject changed/omitted input or mismatched mode", async () => {
+    const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const insertLegacy = (
+      id: string,
+      key: string,
+      target: Record<string, unknown>,
+      input: Record<string, unknown>,
+      intentSha: string,
+      result: unknown,
+    ) => {
+      const now = new Date().toISOString();
+      const receipt = {
+        id,
+        key,
+        caller: { kind: "human", via: "cli" },
+        target,
+        input,
+        startedAt: now,
+        basis: null,
+        effects: [],
+        state: "succeeded",
+        settledAt: now,
+        result,
+        steps: [],
+      };
+      const nowMs = Date.now();
+      const db = new DatabaseSync(host.dbPath);
+      try {
+        db.prepare(
+          "INSERT INTO command (id, receipt_id, revision, key, intent_sha, run_ref, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms) VALUES (?, ?, 1, ?, ?, NULL, 'succeeded', ?, ?, 1, ?, ?)",
+        ).run(id, `rcpt-${id}`, key, intentSha, nowMs, JSON.stringify(receipt), nowMs, nowMs);
+      } finally {
+        db.close();
+      }
+    };
+    const postDo = (body: Record<string, unknown>) =>
+      rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: JSON.stringify(body),
+      }).then((r) => JSON.parse(r.text) as CapabilityActOutcome);
+
+    try {
+      const fence = host.currentFence();
+      // 1. Legacy row where binding added `session` to a document target (old intent_sha omitted session).
+      const addedSessId = randomUUID();
+      const addedSessInput = {
+        scriptContent: 'WriteLine("legacy-added-sess");',
+        permissionMode: "WriteTransaction",
+      };
+      insertLegacy(
+        addedSessId,
+        "scripting.execute",
+        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
+        addedSessInput,
+        sha256Hex(
+          canonicalRouteInput({
+            key: "scripting.execute",
+            target: { kind: "document", key: DOC_KEY, fence },
+            input: addedSessInput,
+          }),
+        ),
+        { status: "Succeeded", executionId: "leg-sess", revitVersion: "2026", output: "ok-sess" },
+      );
+      const sessReplay = await postDo({
+        id: addedSessId,
+        key: "op:scripting.execute",
+        target: { kind: "document", key: DOC_KEY },
+        input: addedSessInput,
+      });
+      expect(sessReplay.kind).toBe("executed");
+
+      // 2. Legacy row where old execute() hashed omitted target (`{ key, input }` only).
+      const omittedTargetId = randomUUID();
+      const omittedInput = { workspaceKey: "default" };
+      insertLegacy(
+        omittedTargetId,
+        "scripting.workspace.bootstrap",
+        { kind: "host" },
+        omittedInput,
+        sha256Hex(
+          canonicalRouteInput({ key: "scripting.workspace.bootstrap", input: omittedInput }),
+        ),
+        { workspaceKey: "default" },
+      );
+      const omittedReplay = await postDo({
+        id: omittedTargetId,
+        key: "op:scripting.workspace.bootstrap",
+        input: omittedInput,
+      });
+      expect(omittedReplay.kind).toBe("executed");
+
+      // 3. Legacy named-script row with sealed sourceBundle + input:{foo:1} + WriteTransaction:
+      const namedFullId = randomUUID();
+      const sealedBundle = {
+        files: [
+          {
+            path: "pod.json",
+            bytesBase64: Buffer.from(
+              JSON.stringify({
+                id: "leg-pod",
+                name: "Leg",
+                version: "1.0.0",
+                entrypoints: [{ sourcePath: "src/Run.cs" }],
+              }),
+            ).toString("base64"),
+          },
+          {
+            path: "src/Run.cs",
+            bytesBase64: Buffer.from('WriteLine("legacy-named");').toString("base64"),
+          },
+        ],
+      };
+      const namedStoredInput = {
+        sourcePath: "src/Run.cs",
+        sourceBundle: sealedBundle,
+        permissionMode: "WriteTransaction",
+        input: { foo: 1 },
+      };
+      insertLegacy(
+        namedFullId,
+        "scripting.execute",
+        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
+        namedStoredInput,
+        sha256Hex(
+          canonicalRouteInput({
+            key: "scripting.execute",
+            target: { kind: "document", key: DOC_KEY, fence },
+            input: namedStoredInput,
+          }),
+        ),
+        { status: "Succeeded", executionId: "leg-named", revitVersion: "2026", output: "ok-named" },
+      );
+      // Matching mode:"full" + input:{foo:1} recovers!
+      const okNamed = await postDo({
+        id: namedFullId,
+        key: "script:@leg-pod/src/Run.cs",
+        mode: "full",
+        target: { kind: "document", key: DOC_KEY },
+        input: { input: { foo: 1 } },
+      });
+      expect(okNamed.kind).toBe("executed");
+      // Changed input:{foo:2} MUST refuse action.id-reused!
+      const badInput = await postDo({
+        id: namedFullId,
+        key: "script:@leg-pod/src/Run.cs",
+        mode: "full",
+        target: { kind: "document", key: DOC_KEY },
+        input: { input: { foo: 2 } },
+      });
+      expect(badInput.kind).toBe("refused");
+      if (badInput.kind === "refused") expect(badInput.code).toBe("action.id-reused");
+      // Omitted input MUST refuse action.id-reused!
+      const missingInput = await postDo({
+        id: namedFullId,
+        key: "script:@leg-pod/src/Run.cs",
+        mode: "full",
+        target: { kind: "document", key: DOC_KEY },
+        input: {},
+      });
+      expect(missingInput.kind).toBe("refused");
+      if (missingInput.kind === "refused") expect(missingInput.code).toBe("action.id-reused");
+      // Mismatched mode:"safe" against stored WriteTransaction MUST refuse action.id-reused!
+      const badModeSafe = await postDo({
+        id: namedFullId,
+        key: "script:@leg-pod/src/Run.cs",
+        mode: "safe",
+        target: { kind: "document", key: DOC_KEY },
+        input: { input: { foo: 1 } },
+      });
+      expect(badModeSafe.kind).toBe("refused");
+      if (badModeSafe.kind === "refused") expect(badModeSafe.code).toBe("action.id-reused");
+      // Mismatched mode:"full" against stored ReadOnly MUST also refuse action.id-reused!
+      const namedSafeId = randomUUID();
+      const safeStoredInput = {
+        sourcePath: "src/Run.cs",
+        sourceBundle: sealedBundle,
+        permissionMode: "ReadOnly",
+      };
+      insertLegacy(
+        namedSafeId,
+        "scripting.execute",
+        { kind: "document", key: DOC_KEY, fence, session: SESSION_ID },
+        safeStoredInput,
+        sha256Hex(
+          canonicalRouteInput({
+            key: "scripting.execute",
+            target: { kind: "document", key: DOC_KEY, fence },
+            input: safeStoredInput,
+          }),
+        ),
+        { status: "Succeeded", executionId: "leg-safe", revitVersion: "2026", output: "ok-safe" },
+      );
+      const badModeFull = await postDo({
+        id: namedSafeId,
+        key: "script:@leg-pod/src/Run.cs",
+        mode: "full",
+        target: { kind: "document", key: DOC_KEY },
+        input: {},
+      });
+      expect(badModeFull.kind).toBe("refused");
+      if (badModeFull.kind === "refused") expect(badModeFull.code).toBe("action.id-reused");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
+    } finally {
+      retireContext(cliCtx);
+      await host.close();
+    }
+  });
+
+  test("B1-09: invalid typed reply throws on attempt 1 without retry loop while retaining outbox, and reading a running action writes zero ownerless outbox files", async () => {
+    // Part A: Malformed typed reply throws immediately after 1 HTTP request & retains outbox.
+    const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-09-"));
+    const prevRuntimeRoot = process.env.PE_HOST_RUNTIME_ROOT;
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    const cliCtx = mintContext({ kind: "human", via: "cli" });
+    process.env.PE_HOST_RUNTIME_ROOT = isolatedRoot;
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    let hits = 0;
+    const badServer = createServer((_req, res) => {
+      hits += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ kind: "bogus-unrecognized-outcome" }));
+    });
+    await new Promise<void>((resolve) => badServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = badServer.address();
+    const badUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    try {
+      const badId = randomUUID();
+      const started = Date.now();
+      await expect(
+        cliDo({
+          hostBaseUrl: badUrl,
+          actionId: badId,
+          timeoutMs: 4_000,
+          resolve: async () => ({ key: "op:scripting.execute", input: { scriptContent: "x" } }),
+        }),
+      ).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(1_500);
+      expect(hits).toBe(1);
+      // Outbox retained on disk!
+      const stateRoot = stateTree(isolatedRoot).state;
+      const outboxFiles = readdirSync(stateRoot).flatMap((svc) => {
+        const d = join(stateRoot, svc, "do-outbox");
+        return existsSync(d) ? readdirSync(d) : [];
+      });
+      expect(outboxFiles.length).toBe(1);
+    } finally {
+      badServer.close();
+      if (prevRuntimeRoot === undefined) delete process.env.PE_HOST_RUNTIME_ROOT;
+      else process.env.PE_HOST_RUNTIME_ROOT = prevRuntimeRoot;
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    }
+
+    // Part B: Reading a running action via CLI `pea host call --key op:action.read` and standalone
+    // HTTP `pe_do` writes ZERO ownerless files to `do-outbox`!
+    let releaseRunning!: () => void;
+    const runningGate = new Promise<void>((r) => {
+      releaseRunning = r;
+    });
+    let startedRunning!: () => void;
+    const runningStarted = new Promise<void>((r) => {
+      startedRunning = r;
+    });
+    const host = await bootHost({
+      exchange: (_sessionId, request) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        if (opKey === "host.ops.catalog") {
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: {
+              hostContractVersion: HOST_CONTRACT_VERSION,
+              keys: ["host.ops.catalog", "scripting.execute"],
+            },
+          });
+        }
+        if (opKey === "scripting.execute") {
+          return Effect.promise(async () => {
+            startedRunning();
+            await runningGate;
+            return jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              touched: { kind: "wrote", created: [], modified: [42], deleted: [] },
+              result: {
+                status: "Succeeded",
+                executionId: "b1-09-done",
+                revitVersion: "2026",
+                targetFramework: "net8.0-windows",
+                output: "done",
+                diagnostics: [],
+              },
+            });
+          });
+        }
+        return jsonReply({ requestId, key: opKey, verdict: "ok", result: {} });
+      },
+    });
+    const origLog = console.log;
+    const logs: string[] = [];
+    try {
+      const runningId = randomUUID();
+      const inFlight = rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: JSON.stringify({
+          id: runningId,
+          key: "op:scripting.execute",
+          target: { kind: "document", key: DOC_KEY },
+          input: { scriptContent: 'WriteLine("slow");', permissionMode: "WriteTransaction" },
+        }),
+      });
+      await runningStarted;
+
+      const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
+      const countOutbox = () => (existsSync(outboxDir) ? readdirSync(outboxDir).length : 0);
+      expect(countOutbox()).toBe(0);
+
+      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+      await new PeaCliCommands({ hostBaseUrl: host.baseUrl }).hostCommand().subCommands.call.run({
+        values: {
+          host: host.baseUrl,
+          key: "op:action.read",
+          request: JSON.stringify({ id: runningId }),
+        },
+        explicit: {},
+        positionals: [],
+        commandPath: ["host", "call"],
+      } as never);
+      console.log = origLog;
+      const cliRead = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
+      expect(cliRead.kind).toBe("executed");
+      if (cliRead.kind === "executed" && cliRead.result.kind === "receipt")
+        expect(cliRead.result.receipt.state).toBe("running");
+      expect(countOutbox()).toBe(0);
+
+      const mcpRead = (await peDo.execute(
+        { key: "op:action.read", input: { id: runningId }, timeoutSeconds: 5 } as never,
+        {
+          host: processToolHost(host.baseUrl),
+          agent: { toolCallId: randomUUID() },
+          mcp: { extra: { requestId: randomUUID() } },
+        } as never,
+      )) as { ok?: boolean; result?: { state?: string } };
+      expect(mcpRead.ok).toBe(true);
+      expect(mcpRead.result?.state).toBe("running");
+      expect(countOutbox()).toBe(0);
+
+      releaseRunning();
+      await inFlight;
+    } finally {
+      releaseRunning();
+      console.log = origLog;
       if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
       else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
       retireContext(cliCtx);

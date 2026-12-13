@@ -184,6 +184,17 @@ const rawAdmissionHash = (a: {
   readonly target: ExecutionTarget;
   readonly input: Record<string, unknown>;
 }): Sha256 => sha256Hex(canonicalJson({ key: a.key, target: a.target, input: a.input }));
+const isLegacyAdmissionHash = (storedSha: string, draft: Draft): boolean => {
+  const t = draft.target;
+  if (
+    storedSha === rawAdmissionHash({ key: draft.key, target: t, input: draft.input }) ||
+    storedSha === sha256Hex(canonicalJson({ key: draft.key, input: draft.input }))
+  )
+    return true;
+  if (t.kind !== "document" || !t.session) return false;
+  const { session: _, ...noSession } = t;
+  return storedSha === rawAdmissionHash({ key: draft.key, target: noSession, input: draft.input });
+};
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
@@ -448,6 +459,21 @@ function requestCancel(
   return { receipt: row.draft, inFlight, queued };
 }
 
+const reusedRefusal = (id: string) =>
+  new Refused({
+    problem: "action.id-reused",
+    message: `Action id ${id} already names a different command`,
+    status: 409,
+  });
+const foreignCallerRefusal = (id: string, caller: Caller, owner: Caller) =>
+  visible(caller, owner)
+    ? new Refused({
+        problem: "context.foreign-caller",
+        message: "Original command belongs to another caller",
+        status: 403,
+      })
+    : reusedRefusal(id);
+
 /** Intent dedupe: the stored row when `id` replays the same intent by the same caller, else refused. */
 function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
@@ -457,26 +483,11 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
     .get();
   if (!stored) return null;
   const draft = parseDraft(stored.json);
-  if (authorOf(draft.caller) !== authorOf(caller)) {
-    return {
-      kind: "refused" as const,
-      refused: new Refused({
-        problem: "context.foreign-caller",
-        message: "Original command belongs to another caller",
-        status: 403,
-      }),
-    };
-  }
+  if (authorOf(draft.caller) !== authorOf(caller))
+    return { kind: "refused" as const, refused: foreignCallerRefusal(id, caller, draft.caller) };
   return stored.intentSha === intentSha
     ? { kind: "replay" as const, draft }
-    : {
-        kind: "refused" as const,
-        refused: new Refused({
-          problem: "action.id-reused",
-          message: `Action id ${id} already names a different command`,
-          status: 409,
-        }),
-      };
+    : { kind: "refused" as const, refused: reusedRefusal(id) };
 }
 
 /** Validates resend first-send timestamps against clock skew (`journal.future-send`) and discard epoch (`journal.discarded`, P-076). */
@@ -1906,26 +1917,14 @@ export const makeJournal = (options: JournalOptions = {}) =>
             return bad ? yield* bad : null;
           }
           const draft = parseDraft(stored.json);
-          const reused = () =>
-            new Refused({
-              problem: "action.id-reused",
-              message: `Action id ${id} already names a different command`,
-              status: 409,
-            });
           if (authorOf(draft.caller) !== authorOf(caller))
-            return yield* visible(caller, draft.caller)
-              ? new Refused({
-                  problem: "context.foreign-caller",
-                  message: "Original command belongs to another caller",
-                  status: 403,
-                })
-              : reused();
+            return yield* foreignCallerRefusal(id, caller, draft.caller);
           const receipt = asReceipt(draft);
           const matched =
             stored.intentSha === intentSha ||
-            (stored.intentSha === rawAdmissionHash(draft) &&
+            (isLegacyAdmissionHash(stored.intentSha, draft) &&
               options?.matchesLegacy?.(receipt) === true);
-          return matched ? receipt : yield* reused();
+          return matched ? receipt : yield* reusedRefusal(id);
         }),
       wait,
 

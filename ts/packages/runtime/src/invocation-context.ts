@@ -1,6 +1,7 @@
 import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { randomUUID, createHash } from "node:crypto";
-import { unlinkSync } from "node:fs";
+import { linkSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
@@ -181,17 +182,41 @@ export function readDoOutbox(hostBaseUrl: string, actionId: string): CliDoOutbox
   assertOutboxOwner(read.value.actionId, read.value.contextHash);
   return read.value;
 }
-/** Atomically writes or clears a caller-bound CLI Do outbox record under the isolated runtime root. */
-export function writeDoOutbox(
+/** Atomically reserves a caller-bound Do outbox slot (temp + hard-link `EEXIST`); never overwrites. */
+export function claimDoOutbox(
   hostBaseUrl: string,
   actionId: string,
-  value?: Omit<CliDoOutboxRecord, "contextHash">,
-): void {
-  if (hostOrigins.has(hostBaseUrl)) return;
-  readDoOutbox(hostBaseUrl, actionId);
-  const file = doOutboxFile(hostBaseUrl, actionId);
-  if (!value) return unlinkMissingOk(file.path);
-  updateState(file, () => ({ ...value, contextHash: capturedContextHash() }));
+  value: Omit<CliDoOutboxRecord, "contextHash">,
+): { readonly claimed: boolean; readonly record: CliDoOutboxRecord } {
+  const record = { ...value, contextHash: capturedContextHash() };
+  if (hostOrigins.has(hostBaseUrl)) return { claimed: true, record };
+  const { path } = doOutboxFile(hostBaseUrl, actionId);
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  try {
+    for (let i = 0; i < 3; i++) {
+      try {
+        linkSync(tmp, path);
+        return { claimed: true, record };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const existing = readDoOutbox(hostBaseUrl, actionId);
+        if (existing) return { claimed: false, record: existing };
+      }
+    }
+    throw Error(`Action '${actionId}' outbox slot could not be claimed exclusively`);
+  } finally {
+    unlinkMissingOk(tmp);
+  }
+}
+/** Clears a CLI Do outbox record ONLY when owner `contextHash` and `firstSentAt` still match. */
+export function clearDoOutbox(hostBaseUrl: string, actionId: string, firstSentAt: string): void {
+  if (
+    !hostOrigins.has(hostBaseUrl) &&
+    readDoOutbox(hostBaseUrl, actionId)?.firstSentAt === firstSentAt
+  )
+    unlinkMissingOk(doOutboxFile(hostBaseUrl, actionId).path);
 }
 
 /* ── The one fetch ────────────────────────────────────────────────────────────────────────── */

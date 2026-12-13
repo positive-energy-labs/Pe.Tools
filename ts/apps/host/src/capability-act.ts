@@ -85,36 +85,35 @@ export const actRefusal = (
   ...(actionId && z.uuid().safeParse(actionId).success ? { actionId } : {}),
 });
 
-const canonicalDoTarget = (target: CapabilityActRequest["target"]): unknown =>
-  !target || target.kind === "host"
+const canonicalDoTarget = (t: CapabilityActRequest["target"]): unknown =>
+  !t || t.kind === "host"
     ? { kind: "host" }
-    : target.kind === "document"
-      ? {
-          kind: "document",
-          key: target.key,
-          ...(target.session ? { session: target.session } : {}),
-        }
-      : target;
+    : t.kind === "document"
+      ? { kind: "document", key: t.key, ...(t.session && { session: t.session }) }
+      : t;
 
-const doRequestIntentSha = (request: CapabilityActRequest): Sha256 => {
-  const kind = doCapabilityKindOf(request.key);
-  return sha256Hex(
+const doRequestIntentSha = (request: CapabilityActRequest): Sha256 =>
+  sha256Hex(
     canonicalRouteInput({
       do: 1,
       key: request.key,
-      mode: kind === "script" ? (request.mode ?? "safe") : (request.mode ?? null),
+      mode:
+        doCapabilityKindOf(request.key) === "script"
+          ? (request.mode ?? "safe")
+          : (request.mode ?? null),
       target: canonicalDoTarget(request.target),
       input: request.input ?? {},
     }),
   );
-};
 
 /** Resolve an operation's door and needs purely from linked contracts — zero catalog enrichment. */
 export function resolveOperationIntent(key: string) {
-  if (Object.hasOwn(commands, key)) {
-    const { needs, effect } = commands[key as SemanticActionKey];
-    return { door: "command" as const, needs, mutates: effect === "command" };
-  }
+  if (Object.hasOwn(commands, key))
+    return {
+      door: "command" as const,
+      needs: commands[key as SemanticActionKey].needs,
+      mutates: commands[key as SemanticActionKey].effect === "command",
+    };
   if (Object.hasOwn(familyReads, key))
     return {
       door: "family-read" as const,
@@ -189,12 +188,63 @@ function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
       );
 }
 
+const matchesLegacyRow = (
+  stored: ActionReceipt,
+  request: CapabilityActRequest,
+  kind: string,
+  operation: string,
+  wantInput: Record<string, unknown>,
+  scriptInput: Record<string, unknown>,
+): boolean => {
+  const { key, target, mode, input = {} } = request;
+  const b = stored.target.kind === "unavailable-original" ? stored.target.original : stored.target;
+  const okT =
+    !target || target.kind === "host"
+      ? b.kind === "host"
+      : target.kind === "document"
+        ? b.kind === "document" &&
+          b.key === target.key &&
+          (!target.session || b.session === target.session)
+        : canonicalRouteInput(target) === canonicalRouteInput(b);
+  if (!okT) return false;
+  if (kind === "revit")
+    return stored.key === "revit.apply.command.execute" && stored.input.commandId === key.slice(6);
+  if (kind === "script") {
+    try {
+      const r = retainedScriptIntent(
+        key,
+        { ...scriptInput, ...(mode === "full" ? {} : { permissionMode: "ReadOnly" }) },
+        stored.input,
+      );
+      return (
+        Boolean(r) &&
+        stored.key === r!.key &&
+        canonicalRouteInput(stored.input) === canonicalRouteInput(r!.input) &&
+        !(mode === "full" && stored.input.permissionMode === "ReadOnly") &&
+        (!("input" in stored.input) || input.input !== undefined) &&
+        (!("timeoutSeconds" in stored.input) || input.timeoutSeconds !== undefined)
+      );
+    } catch {
+      return false;
+    }
+  }
+  return (
+    stored.key === operation && canonicalRouteInput(stored.input) === canonicalRouteInput(wantInput)
+  );
+};
+
 export type CapabilityActOptions = {
   readonly actionId?: string;
   readonly sentAt?: string;
   readonly timeoutMs?: number;
   readonly onResolvedTarget?: (target: ExecutionTarget) => void;
+  readonly onNotDispatched?: () => void;
 };
+const AMBIGUOUS_REFUSALS = new Set(
+  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused context.foreign-caller capability.failed".split(
+    " ",
+  ),
+);
 
 export type CapabilityActPorts = {
   readonly run: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
@@ -243,24 +293,28 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
-  if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
+  const refuseUnsent = (code: string, reason: string, actionId?: string) => {
+    if (!AMBIGUOUS_REFUSALS.has(code)) options?.onNotDispatched?.();
+    return actRefusal(code, reason, actionId);
+  };
+  if (!kind) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
   if (
     kind === "op" &&
     !Object.hasOwn(commands, operation) &&
     linkedCatalog().entries.get(operation)?.internal
   )
-    return actRefusal(
+    return refuseUnsent(
       "capability.not-actionable",
       `Command '(none)' does not declare Internal leaf '${operation}'`,
     );
   if (kind === "revit" && !capabilityPrincipals(true).some((p) => p === caller.kind))
-    return actRefusal(
+    return refuseUnsent(
       "capability.unavailable",
       `Revit command '${key}' is unavailable to this caller.`,
     );
   if (kind === "op" && caller.kind === "page" && isPageDeniedOperation(operation))
-    return actRefusal(
+    return refuseUnsent(
       "grant.context-cannot-hold",
       `Refused at capabilities.act: a Page cannot invoke '${operation}'.`,
     );
@@ -281,42 +335,40 @@ export async function actCapability(
     if (kind === "tool" || kind === "page") {
       await run(asWriter(identity, runs));
       if (!request.opening)
-        return actRefusal("capability.open-failed", "Open the tool again with the current host.");
+        return refuseUnsent("capability.open-failed", "Open the tool again with the current host.");
       const document =
         caller.kind === "page" && caller.load
           ? caller.load.document
           : target?.kind === "document"
             ? documentKeySchema.parse(target.key)
             : null;
-      let route: string;
-      let fields: Record<string, JsonValue>;
       if (kind === "page") {
         const page = pageSlugOf(key);
-        if (
-          !page ||
-          !(await ports.pages({ ...scope, documentKey: document ?? undefined })).some(
-            (r) => r.key === key && r.kind === kind,
-          )
-        )
-          return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
+        const rows = page
+          ? await ports.pages({ ...scope, documentKey: document ?? undefined })
+          : [];
+        if (!page || !rows.some((r) => r.key === key && r.kind === kind))
+          return refuseUnsent("capability.unavailable", `Page '${key}' is unavailable.`);
         const link = routeAddress("page").link({ page: oneName(page) });
-        const read = openerOf(
-          "page",
-          new URLSearchParams(link.includes("?") ? link.slice(link.indexOf("?") + 1) : ""),
+        const read = openerOf("page", new URLSearchParams(link.split("?")[1] ?? ""));
+        if (!read.ok) return refuseUnsent("capability.unavailable", read.error);
+        return ports.open(
+          { route: "page", document, fields: read.opener.fields, identity: request.opening },
+          request,
+          caller,
         );
-        if (!read.ok) return actRefusal("capability.unavailable", read.error);
-        route = "page";
-        fields = read.opener.fields;
-      } else {
-        const parsed = parseRouteKey(key)?.route;
-        if (!parsed || !ports.tool(parsed))
-          return actRefusal("capability.unavailable", `Tool '${parsed ?? key}' is unavailable.`);
-        const { facing: _, ...initial } = input;
-        route = parsed;
-        fields = z.record(z.string(), jsonValue).parse(initial);
       }
-      return await ports.open(
-        { route, document, fields, identity: request.opening },
+      const route = parseRouteKey(key)?.route;
+      if (!route || !ports.tool(route))
+        return refuseUnsent("capability.unavailable", `Tool '${route ?? key}' is unavailable.`);
+      const { facing: _, ...initial } = input;
+      return ports.open(
+        {
+          route,
+          document,
+          fields: z.record(z.string(), jsonValue).parse(initial),
+          identity: request.opening,
+        },
         request,
         caller,
       );
@@ -354,49 +406,15 @@ export async function actCapability(
     const isCommandLike =
       kind === "script" || kind === "revit" || !preIntent || preIntent.door === "command";
 
-    // Journal-owned early recovery runs BEFORE writer(identity), target/input validation, preflight,
-    // and script expansion (single source of truth for replay, foreign-caller, and discard fencing).
+    // Journal-owned early recovery runs BEFORE writer(identity), target/input validation, preflight, and script expansion.
     if (explicitActionId && (isCommandLike || options?.sentAt !== undefined)) {
       const parsedCmd = cmd?.input.safeParse(input);
       const wantInput = (parsedCmd?.success ? parsedCmd.data : input) as Record<string, unknown>;
       const row = await run(
         journal.recover(explicitActionId, intentSha, caller, {
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
-          matchesLegacy: (stored) => {
-            const b =
-              stored.target.kind === "unavailable-original"
-                ? stored.target.original
-                : stored.target;
-            const okT =
-              !target || target.kind === "host"
-                ? b.kind === "host"
-                : target.kind === "document"
-                  ? b.kind === "document" &&
-                    b.key === target.key &&
-                    (!target.session || b.session === target.session)
-                  : canonicalRouteInput(target) === canonicalRouteInput(b);
-            if (!okT) return false;
-            if (kind === "revit")
-              return (
-                stored.key === "revit.apply.command.execute" &&
-                stored.input.commandId === key.slice(6)
-              );
-            if (kind === "script")
-              return Boolean(
-                retainedScriptIntent(
-                  key,
-                  {
-                    ...scriptInput,
-                    ...(request.mode === "full" ? {} : { permissionMode: "ReadOnly" }),
-                  },
-                  stored.input,
-                ),
-              );
-            return (
-              stored.key === operation &&
-              canonicalRouteInput(stored.input) === canonicalRouteInput(wantInput)
-            );
-          },
+          matchesLegacy: (stored) =>
+            matchesLegacyRow(stored, request, kind, operation, wantInput, scriptInput),
         }),
       );
       if (row) return executionOutcome(key, await settle(row));
@@ -409,7 +427,7 @@ export async function actCapability(
       : input;
     if (kind === "script") {
       const ref = parseContributionKey(key);
-      if (!ref) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
+      if (!ref) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);
       const source = await ports
         .script(key, scope, caller.kind === "page" ? caller.page : undefined)
         .catch((e: unknown) => {
@@ -417,9 +435,9 @@ export async function actCapability(
           throw e;
         });
       if (source instanceof PackageDiscoveryExceeded)
-        return actRefusal(source.code, source.message);
+        return refuseUnsent(source.code, source.message);
       if (!source || "problem" in source)
-        return actRefusal(
+        return refuseUnsent(
           "capability.unavailable",
           source?.problem ?? `Script '${key}' is unavailable.`,
         );
@@ -433,26 +451,25 @@ export async function actCapability(
     }
     if (kind === "revit") {
       if (target?.kind !== "document")
-        return actRefusal("revit.command.refused", "Choose an open Revit document.");
+        return refuseUnsent("revit.command.refused", "Choose an open Revit document.");
       operation = "revit.apply.command.execute";
       payload = { commandId: key.slice(6) };
     }
     if (operation === "family.temporary.acquire" && caller.kind === "pea")
-      return actRefusal(
+      return refuseUnsent(
         "capability.no-owner",
         "Temporary family acquisition has no turn-owned release.",
       );
 
-    const intent = resolveOperationIntent(operation);
+    const intent = kind === "op" ? preIntent : resolveOperationIntent(operation);
     if (!intent)
-      return actRefusal(
+      return refuseUnsent(
         "operation.unavailable",
         `Operation '${operation}' is unavailable in the linked catalog.`,
       );
 
-    const needsDoc = intent.needs !== "nothing" && intent.needs !== "session";
     let resolvedDoc: (DocumentActTarget & { readonly session?: string }) | undefined;
-    if (needsDoc) {
+    if (intent.needs !== "nothing" && intent.needs !== "session") {
       if (target?.kind !== "document")
         throw refuse(
           "target.missing",
@@ -534,12 +551,12 @@ export async function actCapability(
     const resolveSession = async (): Promise<ExecutionTarget> => {
       if (target?.kind === "session") return target;
       if (target?.kind === "sdk-session") {
-        const match = await run(
+        const m = await run(
           Effect.flatMap(fleet.roster, (r) =>
             resolveSessionInRoster(r, { session: target.selection }),
           ),
         );
-        return { kind: "session", session: match.sessionId };
+        return { kind: "session", session: m.sessionId };
       }
       throw refuse("session-required", 409, `'${operation}' requires an exact Revit session`);
     };
@@ -582,12 +599,12 @@ export async function actCapability(
     );
     return executionOutcome(key, await settle(admitted));
   } catch (error) {
-    if (error instanceof Refused) return actRefusal(error.problem, error.message);
+    if (error instanceof Refused) return refuseUnsent(error.problem, error.message);
     const refusal =
       error instanceof Error && (error as { notDispatched?: unknown }).notDispatched === true
         ? refusalSchema.safeParse((error as { refusal?: unknown }).refusal).data
         : undefined;
-    if (refusal) return actRefusal(refusal.code, refusal.reason);
+    if (refusal) return refuseUnsent(refusal.code, refusal.reason);
     return actRefusal("capability.failed", error instanceof Error ? error.message : String(error));
   }
 }
