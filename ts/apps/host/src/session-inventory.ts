@@ -316,8 +316,8 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
         return refresh(true);
       }
       const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
-      const arrivals = [...nextSessions].filter((id) => !knownSessions.has(id));
-      for (const id of arrivals) recordRevitConnection(id, config);
+      const arrivals = event.roster.sessions.filter((s) => !knownSessions.has(s.sessionId));
+      for (const { sdkSessionId } of arrivals) recordRevitConnection(sdkSessionId, config);
       const membershipChanged = nextSessions.size !== knownSessions.size || arrivals.length > 0;
       knownSessions = nextSessions;
       return refresh(membershipChanged);

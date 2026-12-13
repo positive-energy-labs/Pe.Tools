@@ -65,7 +65,7 @@ export type InternalReadKey = {
  * `null` (or nothing) does not compile for one; every other Read may say `null`.
  */
 export type NativeVia<K extends CatalogReadKey> = NativeViaTable[K];
-// A lookup rather than a bare conditional so a door generic over `PublicReadKey` can still pass `null`.
+// The lookup lets a door generic over public read keys pass `null`.
 type NativeViaTable = {
   [K in CatalogReadKey]: K extends InternalReadKey ? string : string | null;
 };

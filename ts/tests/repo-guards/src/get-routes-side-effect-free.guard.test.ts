@@ -215,6 +215,24 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
     };
     const inspect = (root: ts.Node, path: string, method: "GET" | "HEAD") => {
       const visited = new Set<ts.Node>();
+      const checkMember = (node: ts.Node, receiver: ts.Expression, member: string) => {
+        const access = `${receiver.getText(source).replace(/\s+/g, "")}.${member}`;
+        const arg =
+          ts.isCallExpression(node.parent) && node.parent.expression === node
+            ? node.parent.arguments[0]
+            : undefined;
+        const key =
+          arg && ts.isObjectLiteralExpression(arg) ? literal(property(arg, "key")) : undefined;
+        const safeDispatch =
+          key && ["Read", "TransactRead"].includes(entries.get(`op:${key}`)?.effect ?? "");
+        if (
+          writeMethods.test(access) ||
+          writeFunctions.test(member) ||
+          (beforeDispatch.test(access) && !safeDispatch)
+        )
+          mark(node, `${method} ${path} references ${access}`);
+        checkEffect(node, method, path, exceptionalCalls.has(access) ? access : member);
+      };
       const visit = (node: ts.Node): void => {
         if (visited.has(node)) return;
         visited.add(node);
@@ -255,26 +273,7 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
           const member = ts.isPropertyAccessExpression(node)
             ? node.name.text
             : literal(node.argumentExpression);
-          if (member) {
-            const receiver = node.expression.getText(source).replace(/\s+/g, "");
-            const access = `${receiver}.${member}`;
-            const dispatch = beforeDispatch.test(access);
-            const arg =
-              ts.isCallExpression(node.parent) && node.parent.expression === node
-                ? node.parent.arguments[0]
-                : undefined;
-            const key =
-              arg && ts.isObjectLiteralExpression(arg) ? literal(property(arg, "key")) : undefined;
-            const safeDispatch =
-              key && ["Read", "TransactRead"].includes(entries.get(`op:${key}`)?.effect ?? "");
-            if (
-              writeMethods.test(access) ||
-              writeFunctions.test(member) ||
-              (dispatch && !safeDispatch)
-            )
-              mark(node, `${method} ${path} references ${access}`);
-            checkEffect(node, method, path, exceptionalCalls.has(access) ? access : member);
-          }
+          if (member) checkMember(node, node.expression, member);
           // Follow executable receivers, but avoid walking every property on a service object.
           if (!ts.isIdentifier(node.expression)) visit(node.expression);
           if (ts.isElementAccessExpression(node)) visit(node.argumentExpression);
@@ -286,6 +285,12 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
           checkEffect(node, method, path, node.text);
           const decl = declaration(node);
           if (decl && ts.isFunctionDeclaration(decl)) visit(decl);
+          if (decl && ts.isBindingElement(decl) && ts.isObjectBindingPattern(decl.parent)) {
+            const variable = decl.parent.parent;
+            const member = !decl.dotDotDotToken && name(decl.propertyName ?? decl.name);
+            if (member && ts.isVariableDeclaration(variable) && variable.initializer)
+              checkMember(node, variable.initializer, member);
+          }
           const value = initializer(node);
           if (value) visit(value);
           return;
@@ -479,6 +484,18 @@ test("No GET/HEAD route can dispatch an application command or change durable us
 test.each([
   [
     'const read = () => journal.execute(command); HttpRouter.add(...requireHostMount("GET", "/probe", "Reading").address, read);',
+    "GET /probe references journal.execute",
+  ],
+  [
+    'const read = () => { const { execute } = journal; return execute(command); }; HttpRouter.add(...requireHostMount("GET", "/probe", "Reading").address, read);',
+    "GET /probe references journal.execute",
+  ],
+  [
+    'const { execute: run } = journal; const read = () => run(command); HttpRouter.add(...requireHostMount("HEAD", "/probe", "Reading").address, read);',
+    "HEAD /probe references journal.execute",
+  ],
+  [
+    'const run = journal.execute; const read = () => run(command); HttpRouter.add(...requireHostMount("GET", "/probe", "Reading").address, read);',
     "GET /probe references journal.execute",
   ],
   [

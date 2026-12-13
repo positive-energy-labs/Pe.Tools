@@ -1,11 +1,22 @@
-import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
+import { BlobStore, RevitFleet, RevitTransport, type RevitRoster } from "@pe/host-core";
+import { revitFleetLayer } from "@pe/host-core/fleet";
+import { Effect, Layer, Queue, Stream } from "effect";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import { DesktopHostConfig, type DesktopHostConfigValue } from "../src/desktop-config.ts";
+import { makeDesktopBlobStore } from "../src/local/blob-store.ts";
+import { openShellState } from "../src/places.ts";
+import { bindShellInventory } from "../src/session-inventory.ts";
 import { recordRevitConnection } from "../src/update-startup.ts";
+import { readUpdateTimings } from "../src/update-timings.ts";
+import { settle } from "./effect-test.ts";
 
 test("installed Revit connections persist the first observation of each session", async () => {
   const rootPath = await mkdtemp(join(tmpdir(), "pe-revit-startup-"));
@@ -29,4 +40,116 @@ test("installed Revit connections persist the first observation of each session"
     pid: process.pid,
     connections: { ...first.connections, "second-session": expect.any(String) },
   });
+});
+
+test("installed update timings measure a roster session when its SDK ID arrives", async () => {
+  const rootPath = await mkdtemp(join(tmpdir(), "pe-revit-timings-"));
+  const tree = stateTree(rootPath);
+  const serviceName = "pe-revit-timings-test";
+  const config: DesktopHostConfigValue = {
+    lane: "installed",
+    rootPath,
+    serviceName,
+    stateTree: () => tree,
+    processId: process.pid,
+    executablePath: process.execPath,
+    sourceRoot: null,
+    installedRoot: rootPath,
+    buildStamp: null,
+    revit: true,
+    revitState: { kind: "machine" },
+  };
+  const hostStartedUtc = new Date().toISOString();
+  const requestId = randomUUID();
+  const sdkSessionId = `sdk-${requestId}`;
+  const session: RevitRoster["sessions"][number] = {
+    sessionId: `bridge-${requestId}`,
+    sdkSessionId: null,
+    process: { id: 1, startUtcUnixMs: Date.parse(hostStartedUtc), instanceId: randomUUID() },
+    year: 2026,
+    buildStamp: null,
+    selector: { lane: "installed", serviceName, sourceRoot: null, installedRoot: rootPath },
+  };
+  const receipt: UpdateReceipt = {
+    requestId,
+    planId: requestId,
+    receiptPath: join(rootPath, `${requestId}.${process.pid}-1.started.json`),
+    state: "ok",
+    outcome: { installation: "ok", restoration: "ok", successor: "ok" },
+    legs: [],
+    readerPath: null,
+    reopen: [],
+    restartYears: [2026],
+    stub: null,
+    timings: null,
+    timingsStatus: "published",
+  };
+  await writeFile(
+    `${receipt.receiptPath}.timings.json`,
+    JSON.stringify({
+      requestId,
+      timings: [],
+      installerActions: [],
+      successor: {
+        pid: process.pid,
+        instanceId: randomUUID(),
+        hostStartedUtc,
+        hostStartedTicks: "0",
+        frequency: 1000,
+        pageRequested: false,
+        revitSessions: [sdkSessionId],
+      },
+    }),
+  );
+  const serviceFile = serviceFilePath(rootPath, serviceName);
+  const addInTiming = async () =>
+    (await readUpdateTimings(receipt, serviceFile))?.timings.find(
+      ({ phase }) => phase === "revit-add-in-ready",
+    );
+
+  await settle(
+    Effect.gen(function* () {
+      const rosters = yield* Queue.unbounded<RevitRoster>();
+      yield* Queue.offer(rosters, { sessions: [session], complete: true });
+      const fleetLayer = revitFleetLayer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(BlobStore, makeDesktopBlobStore(rootPath)),
+            Layer.succeed(RevitTransport, {
+              roster: Stream.fromQueue(rosters),
+              events: () => Stream.never,
+              exchange: () => Effect.die("Startup timings require no Revit operation"),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const fleet = yield* RevitFleet;
+        const inventory: Parameters<typeof bindShellInventory>[2] = {};
+        yield* bindShellInventory(fleet, openShellState(tree), inventory, async (_, commit) => {
+          commit();
+        });
+        yield* Effect.promise(async () => {
+          await expect
+            .poll(() => inventory.committed)
+            .toMatchObject({
+              type: "roster",
+              roster: { sessions: [session] },
+            });
+          expect(await addInTiming()).toMatchObject({ detail: sdkSessionId, status: "unobserved" });
+        });
+        yield* Queue.offer(rosters, { sessions: [{ ...session, sdkSessionId }], complete: true });
+        yield* Effect.promise(async () => {
+          await expect.poll(addInTiming).toMatchObject({
+            detail: sdkSessionId,
+            status: "measured",
+            observedAtUtc: expect.any(String),
+          });
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.merge(fleetLayer, DesktopHostConfig.layer(config))),
+      );
+    }),
+  );
 });
