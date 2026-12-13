@@ -749,19 +749,17 @@ export interface CatalogRow extends CatalogLink {
     finds?: readonly string[];
   };
 }
+/** Explicit native write -> plan/rehearsal sibling links (replaces `.plan`/`.preview` suffix inference). */
+const NATIVE_PREVIEW_LINKS: Readonly<Record<string, string>> = {
+  "ducts.apply": "ducts.apply.plan",
+  "ducts.assign-fan": "ducts.assign-fan.preview",
+  "ducts.heal": "ducts.heal.preview",
+  "revit.apply.parameter-links": "revit.apply.parameter-links.preview",
+};
+
 function nativeEntry(op: HostOperationDefinition, call: CallPolicy | undefined): CatalogRow {
-  return {
-    key: op.key,
-    call,
-    ...nativeAxes(op),
-    // A native write leaf with a `<key>.plan` (Read) or `<key>.preview` (rehearsal) sibling is bound to it,
-    // so the linker checks its axis (ADR 0030 rule 4).
-    ...[`${op.key}.plan`, `${op.key}.preview`]
-      .filter((sibling) => hostOpCatalog.some((other) => other.key === sibling))
-      .slice(0, 1)
-      .map((previewBy) => ({ previewBy }))[0],
-    uses: [],
-  };
+  const previewBy = NATIVE_PREVIEW_LINKS[op.key];
+  return { key: op.key, call, ...nativeAxes(op), ...(previewBy ? { previewBy } : {}), uses: [] };
 }
 function commandAxes(key: string, action: Command): CatalogLink {
   const axes = commandCatalogAxes[key as keyof typeof commandCatalogAxes];

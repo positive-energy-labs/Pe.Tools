@@ -34,6 +34,7 @@ import {
 import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
+import { productHomeReaders } from "./product-executors.generated.ts";
 import { fleetRosterRow } from "@pe/host-internal/product";
 import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
@@ -847,6 +848,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     firm: firmRootPath,
     homes: contentHomes,
     observeHomes: observeContentRoots,
+    readers: productHomeReaders,
   });
   const baseServices = Layer.mergeAll(
     core,

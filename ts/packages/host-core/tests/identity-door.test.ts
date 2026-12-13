@@ -9,7 +9,6 @@ import {
   callerSchema,
   documentKeySchema,
   type HumanVia,
-  type ActionAdmission,
   type Caller,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -160,11 +159,26 @@ const agent = (
     ...extra,
   }) as Verified;
 
-const admission = (id: string): ActionAdmission => ({
-  id,
+const ductCmd = (stepId?: string) => ({
   key: "duct.size",
-  target: { kind: "document", key: DOC, fence: FENCE },
-  input: { n: 1 },
+  bind: () =>
+    Effect.succeed({
+      prepared: null,
+      claims: [],
+      consumes: [],
+      footprint: [],
+      target: { kind: "document" as const, key: DOC, fence: FENCE },
+    }),
+  run: (_p: null, step: import("../src/services.ts").StepRunner) =>
+    step
+      .native({
+        key: "duct.size",
+        sessionId: SESSION,
+        body: { n: 1 },
+        target: { key: DOC, fence: FENCE },
+        ...(stepId !== undefined ? { requestId: stepId } : {}),
+      })
+      .pipe(Effect.as({})),
 });
 const homeEdit = (host: Host, relPath: string, text: string) =>
   Effect.gen(function* () {
@@ -185,7 +199,15 @@ const everyWrite = (host: Host, id: RequestIdentityValue, tag: string) =>
       f: (by: Parameters<WorkWrite["Service"]["put"]>[2]) => Effect.Effect<A, Refused>,
     ) => problemOf(minted(host, id).pipe(Effect.flatMap(f)));
     return [
-      yield* viaWriter((by) => Context.get(host.ctx, ActionJournal).admit(admission(tag), by)),
+      yield* viaWriter((by) =>
+        Context.get(host.ctx, ActionJournal)
+          .execute(ductCmd(), { n: 1 }, by, {
+            id: tag,
+            target: { kind: "document", key: DOC, fence: FENCE },
+            wait: false,
+          })
+          .pipe(Effect.provide(feedDepsSink), Effect.provide(host.ctx)),
+      ),
       yield* viaWriter((by) =>
         Context.get(host.ctx, WorkWrite).put(
           familiesWork,
@@ -820,8 +842,15 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
           const id = yield* identified(host, verified);
           const by = yield* minted(host, id);
           const journal = Context.get(host.ctx, ActionJournal);
-          const admitted = yield* journal.admit(admission(actionId), by);
-          const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
+          const stepId = `${actionId}-step`;
+          const held = yield* host.controls.revit.holdOp(stepId);
+          yield* journal
+            .execute(ductCmd(stepId), { n: 1 }, by, {
+              id: actionId,
+              target: { kind: "document", key: DOC, fence: FENCE },
+              wait: false,
+            })
+            .pipe(Effect.provide(feedDepsSink), Effect.provide(host.ctx));
           yield* Deferred.await(held.started);
           return { id, held, wait: yield* Effect.forkChild(journal.wait(actionId)) };
         });
@@ -898,7 +927,13 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
       expect((yield* Context.get(host.ctx, CheckpointHistory).list(DOC)).map((p) => p.id)).toEqual([
         point.id,
       ]);
-      const receipt = yield* Context.get(host.ctx, ActionJournal).admit(admission("all-1"), by);
+      const receipt = yield* Context.get(host.ctx, ActionJournal)
+        .execute(ductCmd(), { n: 1 }, by, {
+          id: "all-1",
+          target: { kind: "document", key: DOC, fence: FENCE },
+          wait: false,
+        })
+        .pipe(Effect.provide(feedDepsSink), Effect.provide(host.ctx));
       expect(receipt.state).toBe("running");
       yield* Context.get(host.ctx, ActionJournal).cancel("all-1", by);
       expect((yield* Context.get(host.ctx, RevitFleet).roster).documents).toHaveLength(1);

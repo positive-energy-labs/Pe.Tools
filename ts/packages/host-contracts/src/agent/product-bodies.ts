@@ -102,9 +102,13 @@ export type HostBodies<
   readonly readings: {
     readonly [K in keyof P["readings"]]: Definition & ReadingBody<P, K>;
   };
-  /** A plan built by `workWriteCommands` is its write's body in the preview phase, so it takes none. */
+  /** A synthesized plan built by `workWriteCommands` is its write's body in the preview phase, so it takes none. */
   readonly commands: {
-    readonly [K in keyof P["commands"] as K extends `${string}.preview` ? never : K]: Executor;
+    readonly [K in keyof P["commands"] as P["commands"][K] extends {
+      readonly writeBoundary: { readonly phase: "preview"; readonly synthesized: true };
+    }
+      ? never
+      : K]: Executor;
   } & (NonNullable<P["sheetWrites"]>["writes"] extends undefined
     ? unknown
     : Readonly<Record<(typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS], Executor>>);

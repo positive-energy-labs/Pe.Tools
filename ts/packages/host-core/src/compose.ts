@@ -28,7 +28,7 @@ import {
   settingFileDep,
   type HomeReadOptions,
 } from "./homes/index.ts";
-import { journalLayer, workRoutesLayer, type JournalOptions } from "./journal/index.ts";
+import { journalLayer, workRoutesLayer } from "./journal/index.ts";
 import {
   AuthorityDb,
   ContentStore,
@@ -98,7 +98,6 @@ export interface HostCoreOptions {
   readonly nativeOutput?: Layer.Layer<RevitRead, never, RevitRead>;
   readonly productFile?: typeof ProductFileRead.Service;
   readonly reads?: ReadonlyArray<RegisteredRead<any, any>>;
-  readonly journal?: JournalOptions;
   readonly history?: Partial<CheckpointHistoryLimitsConfig>;
   readonly homeRead?: HomeReadOptions;
   readonly fleet?: Partial<RevitFleetLimitsConfig>;
@@ -272,7 +271,7 @@ export function hostCoreLayer(
     heavyReadCacheLayer,
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
   ).pipe(Layer.provideMerge(workRoutesLayer));
-  const journal = journalLayer(options.journal).pipe(
+  const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );
   const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(

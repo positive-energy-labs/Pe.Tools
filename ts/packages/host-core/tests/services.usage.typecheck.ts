@@ -3,11 +3,7 @@ import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { defineRead } from "../src/reads/registry.ts";
 import { z } from "zod";
-import {
-  documentKeySchema,
-  type ActionAdmission,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
   RequestIdentity,
@@ -178,13 +174,12 @@ export const requestIdentity = Layer.succeed(RequestIdentity, {
 
 // P-021 compile proofs: raw RequestIdentityValue cannot satisfy Writer; minted Writer compiles.
 declare const rawIdentity: RequestIdentityValue;
-declare const sampleAdmission: ActionAdmission;
 export const rawIdentityCannotMutate = Effect.gen(function* () {
   const journal = yield* ActionJournal;
   const work = yield* WorkWrite;
   const homes = yield* HomesService;
-  // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to ActionJournal.admit
-  yield* journal.admit(sampleAdmission, rawIdentity);
+  // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to ActionJournal.execute
+  yield* journal.execute(sampleCommand, { n: 1 }, rawIdentity);
   // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to WorkWrite.put
   yield* work.put({} as never, { doc: {}, expectedRevision: 0 }, rawIdentity);
   // @ts-expect-error raw RequestIdentityValue cannot be passed as Writer to HomesService.apply
@@ -199,7 +194,7 @@ export const mintedWriterCompiles = Effect.gen(function* () {
   const journal = yield* ActionJournal;
   const work = yield* WorkWrite;
   const homes = yield* HomesService;
-  yield* journal.admit(sampleAdmission, by);
+  yield* journal.execute(sampleCommand, { n: 1 }, by);
   yield* work.put({} as never, { doc: {}, expectedRevision: 0 }, by);
   yield* homes.apply([], by);
 });

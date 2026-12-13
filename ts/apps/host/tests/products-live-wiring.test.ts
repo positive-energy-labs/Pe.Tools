@@ -32,7 +32,7 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { settle, settleExit, selectedAct } from "./effect-test.ts";
-import "../src/product-executors.generated.ts";
+import { productHomeReaders } from "../src/product-executors.generated.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const PRICE_CATALOG_JSON = readFileSync(
@@ -95,10 +95,11 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     expect(Object.keys(escapedReading.tables)).toEqual([]);
     expect(escapedReading.findings).toEqual([]);
 
-    // 2. Live HomeFiles layer (`declared("catalogs").read(...)` + `readCatalogs(files, null)`)
+    // 2. Live HomeFiles layer (instance-owned readers + `readCatalogs(files, null)`)
     const layer = HomeFiles.layer(hostState().home, {
       firm: null,
       homes: () => [{ tier: "user", root: homeRoot }],
+      readers: productHomeReaders,
     });
     const viaHomeFiles = await settle(
       Effect.gen(function* () {

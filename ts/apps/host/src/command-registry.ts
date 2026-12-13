@@ -9,7 +9,6 @@ import {
   type ActionReceipt,
   type ActionStep,
   type DocumentActTarget,
-  type ExecutionTarget,
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
@@ -18,7 +17,7 @@ import {
   FeedDeps,
   HeavyReadCache,
   HomeRead,
-  type HomesService,
+  HomesService,
   Refused,
   RequestIdentity,
   RevitFleet,
@@ -356,7 +355,8 @@ function commandRegistry(
   };
   const ownExecutors = new Set(Object.keys(implementations));
   for (const [key, definition] of Object.entries(commands)) {
-    const boundary = (definition as { writeBoundary?: WriteBoundaryBinding }).writeBoundary;
+    const boundary: WriteBoundaryBinding | undefined =
+      "writeBoundary" in definition ? definition.writeBoundary : undefined;
     if (boundary?.phase !== "preview" || implementations[key]) continue;
     const write = implementations[boundary.key];
     if (!write) throw Error(`Preview ${key} has no write executor ${boundary.key}`);
@@ -389,7 +389,10 @@ function commandRegistry(
               fleet,
               deps,
               catalogWorkSpecs[boundary.route as keyof typeof catalogWorkSpecs],
-              ownExecutors.has(key) && boundary.phase === "preview" && !entry.sealOnly,
+              ownExecutors.has(key) &&
+                boundary.phase === "preview" &&
+                !boundary.synthesized &&
+                !entry.sealOnly,
             )
           : entry;
     if (modelWrite && wrapped.boundary !== "work")
@@ -690,6 +693,18 @@ function toCoreCommand(
             }),
         };
 
+        const legacyHomeWrites: Array<{ seq: number; sha256: Sha256 | null }> = [];
+        const tapWrites = (ws: ReadonlyArray<{ seq: number; sha256: Sha256 | null }>) =>
+          Effect.sync(() =>
+            ws.forEach((w) => legacyHomeWrites.push({ seq: w.seq, sha256: w.sha256 })),
+          );
+        const homes = Context.get(options.homesServices, HomesService);
+        const trackedHomes = Context.add(options.homesServices, HomesService, {
+          ...homes,
+          apply: (e, by) => homes.apply(e, by).pipe(Effect.tap(tapWrites)),
+          applyThen: (e, then, by) =>
+            homes.applyThen(e, then, by).pipe(Effect.tap((r) => tapWrites(r.writes))),
+        });
         const baseRun = executor
           .run(boundPlan.context, execution)
           .pipe(
@@ -698,7 +713,7 @@ function toCoreCommand(
             Effect.provideService(RequestIdentity, boundPlan.by),
             Effect.mapError(toRefused),
           );
-        const result = yield* Effect.provideContext(baseRun, options.homesServices);
+        const result = yield* Effect.provideContext(baseRun, trackedHomes);
 
         // What the run confirmed it wrote, cell by cell: each staged `edit` rung it consumed. The
         // journal retires these in its settle transaction, atomically with the receipt, and only
@@ -721,7 +736,11 @@ function toCoreCommand(
                   : [];
               })
           : [];
-        return { result, confirmedRetirement };
+        return {
+          result,
+          confirmedRetirement,
+          ...(legacyHomeWrites.length ? { legacyHomeWrites } : {}),
+        };
       }),
   };
 }

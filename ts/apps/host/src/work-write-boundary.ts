@@ -1,148 +1,56 @@
 import { Effect } from "effect";
-import { createHash } from "node:crypto";
-import { type DocumentMarks } from "./document-marks.ts";
-import { fleetLifetime, fleetOpenAct } from "./fleet-helpers.ts";
 import { z } from "zod";
-import {
-  canonicalRouteInput,
-  sameCaller,
-  writeResponseSchema,
-  writePreviewSchema,
-  workAdmissionSchema,
-  ANY_ROUTE,
-  type DocumentActTarget,
-  type Tool,
-  type WorkHandle,
-  type WriteSeal,
-  type Consumed,
-  type WorkIntentBinding,
-  type WriteBoundaryBinding,
-} from "@pe/host-contracts/agent";
+import * as Core from "@pe/host-core";
+import * as A from "@pe/host-contracts/agent";
 import { tools } from "@pe/product-catalog/actions";
-import {
-  refused,
-  bindingStep,
-  io,
-  type CommandContext,
-  type CommandExecutor,
-  type CommandFleet,
-  type RetirementDeclaration,
-} from "@pe/host-internal/product";
+import * as P from "@pe/host-internal/product";
+import type { DocumentMarks } from "./document-marks.ts";
+import { fleetLifetime, fleetOpenAct } from "./fleet-helpers.ts";
 
-const hash = (value: unknown) =>
-  createHash("sha256").update(canonicalRouteInput(value)).digest("hex");
-// Dependency and path collections are sets; request arrays retain their semantic order.
-const canonicalSet = <T>(values: readonly T[]): T[] =>
-  [...new Set(values.map(canonicalRouteInput))].sort().map((value) => JSON.parse(value));
-/** The document mark the plan read, as the seal carries it (ADR 0030 rule 4). */
-const sealedDocumentMark = (
-  marks: DocumentMarks,
-  act: DocumentActTarget,
-): WriteSeal["documentMark"] => ({
-  // The fence is the exact lifetime the plan read: a reopen between plan and apply changes the seal.
-  key: act.key,
-  fence: act.fence,
-  observedSince: marks.observedSince ?? null,
-  changedAt: marks.changedAt(act.key),
-});
-interface WriteSealInput {
-  caller: WriteSeal["caller"];
-  request: unknown;
-  input: unknown;
-  work: WorkHandle;
-  incarnation: unknown;
-  documentMark: WriteSeal["documentMark"];
-  /** Work, file, receipt and incarnation dependencies; the document mark is sealed by name, never as a probe. */
-  consumed: readonly Exclude<Consumed, { kind: "document-mark" }>[];
-  evidence: unknown;
-}
-function writeSeal({
-  caller,
-  request,
-  input,
-  work,
-  incarnation,
-  documentMark,
-  consumed,
-  evidence,
-}: WriteSealInput): WriteSeal {
-  const dependencies = canonicalSet(
-    consumed.map((item) =>
-      item.kind === "work"
-        ? {
-            ...item,
-            probe: {
-              ...item.probe,
-              paths: canonicalSet(item.probe.paths),
-              edits: canonicalSet(item.probe.edits ?? []),
-            },
-          }
-        : item,
-    ),
-  );
-  return {
-    caller,
-    requestHash: hash(request),
-    work: { handle: work, consumed: dependencies.filter((item) => item.kind === "work") },
-    documentMark,
-    incarnation,
-    // K2 dropped member bytes from consumed facts, so this hash changed for every bind that consumes a
-    // saved member (families.apply). A plan sealed before
-    // that is refused, but it already was: the seal carries the host's boot clock, and an upgrade restarts.
-    dependencies: hash({ input, dependencies, evidence }),
-  };
-}
 const preparedSchema = z.object({
   input: z.record(z.string(), z.unknown()),
   value: z.unknown(),
-  seal: writeResponseSchema.shape.seal,
+  seal: A.writeResponseSchema.shape.seal,
   previewOnly: z.boolean(),
 });
 
-type WorkSpec = NonNullable<Tool["work"]> & { schema: z.ZodType<Record<string, unknown>> };
-const workSpec = (
-  route: string,
-  registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
-) =>
-  (registeredWork ??
-    (Object.values(tools) as readonly Tool[]).find((tool) => tool.work?.route === route)
+type WorkSpec = NonNullable<A.Tool["work"]> & { schema: z.ZodType<Record<string, unknown>> };
+type RouteSpec = A.RouteStateSpec<z.ZodType>;
+const workSpec = (route: string, registered?: RouteSpec) =>
+  (registered ??
+    (Object.values(tools) as readonly A.Tool[]).find((t) => t.work?.route === route)
       ?.work) as WorkSpec;
-type Workspace = {
-  spec(route: string): import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType> | undefined;
-};
-/** A door bound to one owner has its spec at boot; `ANY_ROUTE` (the sheet pair) resolves the handle's owner. */
+type Workspace = { spec(route: string): RouteSpec | undefined };
 const specFor =
-  (route: string, fixed: WorkSpec | undefined, workspace?: Workspace) => (handle: WorkHandle) => {
-    if (route !== ANY_ROUTE) return fixed!;
-    const spec = workspace?.spec(handle.key.route) ?? workSpec(handle.key.route);
-    if (!spec)
-      throw refused(`No Work is registered for route ${handle.key.route}`, "work.unavailable");
-    return spec as WorkSpec;
+  (route: string, fixed: WorkSpec | undefined, ws?: Workspace) => (h: A.WorkHandle) => {
+    if (route !== A.ANY_ROUTE) return fixed!;
+    const s = ws?.spec(h.key.route) ?? workSpec(h.key.route);
+    if (!s) throw P.refused(`No Work is registered for route ${h.key.route}`, "work.unavailable");
+    return s as WorkSpec;
   };
 
 /** Primitive 1 on the host: read the authored cells of the admitted Work, derive the input. */
 async function deriveFromWork(
-  ctx: CommandContext,
-  definition: import("@pe/host-contracts/agent").Command,
-  hooks: WorkIntentBinding,
-  specOf: (handle: WorkHandle) => WorkSpec,
-  fleet: CommandFleet,
+  ctx: P.CommandContext,
+  definition: A.Command,
+  hooks: A.WorkIntentBinding,
+  specOf: (handle: A.WorkHandle) => WorkSpec,
+  fleet: P.CommandFleet,
 ) {
-  const { work, readWorks } = workAdmissionSchema.parse(
+  const { work, readWorks } = A.workAdmissionSchema.parse(
     definition.input.parse(ctx.admission.input),
   );
   const selected = ctx.admission.target;
-  if (selected.kind !== "document") throw refused("Exact document required");
+  if (selected.kind !== "document") throw P.refused("Exact document required");
   const target = selected.key;
-  const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
   const observed = await fleetLifetime(fleet, "fence" in selected ? selected : target, false);
-  // effect-edge: island, phase 5
-  const roster = await Effect.runPromise(fleet.roster);
-  const act = admitted ?? fleetOpenAct(roster, target, observed.session.sessionId);
-  if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
-  // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
+  const act =
+    "fence" in selected
+      ? { key: target, fence: selected.fence }
+      : // effect-edge: island, phase 5
+        fleetOpenAct(await Effect.runPromise(fleet.roster), target, observed.session.sessionId);
+  if (!act) throw P.refused("The document's open lifetime has no fence yet", "missing");
   const spec = specOf(work);
-  // Each owner also resolves the native incarnation. The address check uses that same bound dependency below.
   const doc = (await ctx.selectWork(spec, work, (_doc, cells) => ({
     cells: cells.filter(({ cell }) => cell.edit).map(({ path }) => path),
     facts: Object.keys(_doc as object)
@@ -150,27 +58,25 @@ async function deriveFromWork(
       .map((name) => [name]),
     edits: spec.editable,
   }))) as { writeIntent?: Record<string, { edit?: { value: Record<string, unknown> } }> };
-  const input = { ...(hooks.derive(doc) as object), work, ...(readWorks ? { readWorks } : {}) };
-  return { work, input, target, observed, act };
+  return {
+    work,
+    input: { ...(hooks.derive(doc) as object), work, ...(readWorks ? { readWorks } : {}) },
+    target,
+    observed,
+    act,
+  };
 }
-const withInput = (ctx: CommandContext, input: Record<string, unknown>): CommandContext => ({
+const withInput = (ctx: P.CommandContext, input: Record<string, unknown>): P.CommandContext => ({
   ...ctx,
   admission: { ...ctx.admission, input },
 });
-
 const intentPrepared = z.object({ input: z.record(z.string(), z.unknown()), value: z.unknown() });
-/**
- * Primitive 1's executor half, for a Work command with no seal (a SessionWrite capture): derive the
- * input from Work, then run the leaf. No preview entry, no seal, no recheck; it writes nothing to the model.
- */
 export function workIntentBoundary(
-  executor: CommandExecutor,
-  bridge: CommandFleet,
+  executor: P.CommandExecutor,
+  bridge: P.CommandFleet,
   _deps: { marks?: DocumentMarks } = {},
-): CommandExecutor {
-  const definition = executor.definition as import("@pe/host-contracts/agent").Command & {
-    workIntent: WorkIntentBinding;
-  };
+): P.CommandExecutor {
+  const definition = executor.definition as A.Command & { workIntent: A.WorkIntentBinding };
   const hooks = definition.workIntent;
   if (typeof hooks?.derive !== "function")
     throw Error("Work command requires a typed derive binding");
@@ -182,36 +88,29 @@ export function workIntentBoundary(
     bind: async (ctx) => {
       const { input } = await deriveFromWork(ctx, definition, hooks, () => spec, bridge);
       const bound = await executor.bind(withInput(ctx, input));
-      return {
-        ...bound,
-        prepare: () =>
-          Effect.map(
-            bindingStep(() => bound.prepare?.()),
-            (value) => ({
-              input,
-              value: executor.prepared.parse(value),
-            }),
-          ),
-      };
+      const prepare = () =>
+        Effect.map(
+          P.bindingStep(() => bound.prepare?.()),
+          (v) => ({ input, value: executor.prepared.parse(v) }),
+        );
+      return { ...bound, prepare };
     },
     run: (ctx, execution) => {
       const p = intentPrepared.parse(execution.prepared);
       return executor.run(withInput(ctx, p.input), { ...execution, prepared: p.value });
     },
-    // The wrapped executor declares over its own prepared value and the derived input.
-    retire: retireWith(executor.retire, (prepared) => intentPrepared.parse(prepared)),
+    retire: retireWith(executor.retire, (p) => intentPrepared.parse(p)),
     recover: executor.recover
-      ? (step, prepared, target) =>
-          executor.recover!(step, intentPrepared.parse(prepared).value, target)
+      ? (s, p, t) => executor.recover!(s, intentPrepared.parse(p).value, t)
       : undefined,
   };
 }
 
 /** Forward a wrapped declaration over the boundary's own prepared value and derived input. */
 const retireWith = (
-  retire: RetirementDeclaration | undefined,
+  retire: P.RetirementDeclaration | undefined,
   unwrap: (prepared: unknown) => { value: unknown; input: Record<string, unknown> } | undefined,
-): RetirementDeclaration | undefined =>
+): P.RetirementDeclaration | undefined =>
   retire &&
   ((prepared, outcomes) => {
     const p = unwrap(prepared);
@@ -221,28 +120,27 @@ const retireWith = (
 // TODO: docs/features/routes/LEDGER.md#s3-native-seal Prove plan/refetch/apply in browser against a controlled Revit session.
 /** Keep native derivation/recovery in its owner; admit only authored, revisioned Work. */
 export function workWriteBoundary(
-  executor: CommandExecutor,
-  bridge: CommandFleet,
+  executor: P.CommandExecutor,
+  bridge: P.CommandFleet,
   deps: { marks?: DocumentMarks; workspace?: Workspace } = {},
-  registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
+  registeredWork?: A.RouteStateSpec<z.ZodType>,
   /** The preview entry has its own executor (a native plan leaf); otherwise it is synthesized. */
   ownsPreview = false,
-): CommandExecutor {
-  const definition = executor.definition as import("@pe/host-contracts/agent").Command & {
+): P.CommandExecutor {
+  const definition = executor.definition as A.Command & {
     authoredInput: z.ZodType;
-    writeBoundary: WriteBoundaryBinding;
+    writeBoundary: A.WriteBoundaryBinding;
   };
   const hooks = definition.writeBoundary;
   if (hooks?.phase !== "preview" && hooks?.phase !== "apply")
     throw Error("Write command requires a preview or apply phase");
-  if (!hooks || typeof hooks.derive !== "function" || typeof hooks.preview !== "function")
+  if (typeof hooks.derive !== "function" || typeof hooks.preview !== "function")
     throw Error("Write command requires typed derive and preview bindings");
   if (!executor.seal) throw Error("Write command requires a producer-owned seal projection");
   const project = executor.seal;
-  const { route } = hooks;
   const specOf = specFor(
-    route,
-    route === ANY_ROUTE ? undefined : workSpec(route, registeredWork),
+    hooks.route,
+    hooks.route === A.ANY_ROUTE ? undefined : workSpec(hooks.route, registeredWork),
     deps.workspace,
   );
   return {
@@ -251,7 +149,6 @@ export function workWriteBoundary(
     prepared: preparedSchema,
     bind: async (ctx) => {
       const marks = deps.marks!;
-      // The entry is the mode: seal at the plan, recheck at the ModelWrite.
       const previewOnly = hooks.phase === "preview";
       const { work, input, target, observed, act } = await deriveFromWork(
         ctx,
@@ -260,112 +157,58 @@ export function workWriteBoundary(
         specOf,
         bridge,
       );
-      const previews = ctx.read
-        .receipts()
-        .filter(
-          (row) =>
-            row.key === hooks.previewKey &&
-            row.state === "succeeded" &&
-            canonicalRouteInput(row.target) === canonicalRouteInput(ctx.admission.target),
-        );
-      const latest = previews.at(-1);
-      const planRefusal =
-        latest?.state === "succeeded" ? writePreviewSchema.parse(latest.result) : null;
-      if (!previewOnly && planRefusal?.planRefusal)
-        throw refused(planRefusal.planRefusal, planRefusal.planRefusalCode ?? "preview.refused");
-      const preview = previews
-        .filter(
-          (row) =>
-            row.state === "succeeded" &&
-            sameCaller((row.result as { seal?: WriteSeal }).seal?.caller, ctx.caller),
-        )
-        .at(-1);
-      if (!previewOnly && !preview && previews.length)
-        throw refused(
-          "Plan belongs to another caller; plan the current Work first",
-          "preview.caller",
-        );
+      const chosen = previewOnly
+        ? null
+        : Core.selectPreviewReceipt(
+            [...ctx.read.receipts()].reverse(),
+            hooks.previewKey,
+            act,
+            ctx.caller,
+          );
+      const preview = chosen instanceof Core.Refused ? undefined : chosen?.preview;
+      const previewSeal = chosen instanceof Core.Refused ? undefined : chosen?.seal;
       const derivedContext = withInput(ctx, input);
-      // Reproduce generated paths and plan references from this exact preview, never a new caller payload.
       derivedContext.admission.id = !previewOnly && preview ? preview.id : ctx.admission.id;
       const bound = await executor.bind(derivedContext);
       const prepare = Effect.fn("WorkWriteBoundary.prepare")(function* () {
-        const value = executor.prepared.parse(yield* bindingStep(() => bound.prepare?.()));
-        if (!previewOnly && !preview) throw refused("Plan the current Work first", "preview.stale");
-        // The seal names the document mark itself; mark probes (the plan's sealed mark below, a document
-        // read's takenAt) are the journal's dispatch guard and stay out of the hash.
-        const dependencies = [...ctx.consumed, ...(bound.consumes ?? [])].filter(
-          (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
-            item.kind !== "document-mark",
+        const value = executor.prepared.parse(yield* P.bindingStep(() => bound.prepare?.()));
+        if (!previewOnly && !preview)
+          throw P.refused("Plan the current Work first", "preview.stale");
+        const consumed = [...ctx.consumed, ...(bound.consumes ?? [])].filter(
+          (i): i is Exclude<A.Consumed, { kind: "document-mark" }> => i.kind !== "document-mark",
         );
-        const projection = project(value);
-        yield* io(async () => marks.settled?.());
-        const seal = writeSeal({
+        const { request, evidence } = project(value);
+        yield* P.io(async () => marks.settled?.());
+        const documentMark = {
+          key: act.key,
+          fence: act.fence,
+          observedSince: marks.observedSince ?? null,
+          changedAt: marks.changedAt(act.key),
+        };
+        const seal = Core.computeWriteSeal({
           caller: ctx.caller,
-          request: projection.request,
+          request,
           input,
           work,
           incarnation: { target, process: observed.process },
-          documentMark: sealedDocumentMark(marks, act),
-          consumed: dependencies,
-          evidence: projection.evidence,
+          documentMark,
+          consumed,
+          evidence,
         });
-        const previousSeal =
-          preview?.state === "succeeded"
-            ? (preview.result as { seal?: WriteSeal }).seal
-            : undefined;
-        // Wrap field values so a missing field cannot compare equal to an empty object.
-        const changed = [
-          ...new Set([...Object.keys(previousSeal ?? {}), ...Object.keys(seal)]),
-        ].filter((key) =>
-          key === "caller"
-            ? !sameCaller(previousSeal?.caller, seal.caller)
-            : canonicalRouteInput({ value: previousSeal?.[key as keyof WriteSeal] }) !==
-              canonicalRouteInput({ value: seal[key as keyof WriteSeal] }),
-        );
-        if (!previewOnly && changed.length) {
-          throw refused(
+        const changed = Core.sealDiff(previewSeal, seal);
+        if (!previewOnly && changed.length)
+          throw P.refused(
             `Plan changed; plan the current Work again (${changed.join(", ")})`,
             "preview.stale",
           );
-        }
         return { input, value, seal, previewOnly };
       });
-      // The journal re-probes consumes at every gate, including `validateDispatch` just before the
-      // native step leaves the bridge queue: the plan's sealed mark guards that window too.
-      const plannedMark =
-        !previewOnly && preview?.state === "succeeded"
-          ? (preview.result as { seal?: WriteSeal }).seal?.documentMark
-          : undefined;
+      const receiptClaim = preview ? [{ kind: "receipt" as const, id: preview.id }] : [];
       return {
         ...bound,
-        consumes: [
-          ...(bound.consumes ?? []),
-          ...(plannedMark
-            ? [
-                {
-                  kind: "document-mark" as const,
-                  probe: {
-                    key: target,
-                    sealed: {
-                      observedSince: plannedMark.observedSince,
-                      changedAt: plannedMark.changedAt,
-                    },
-                  },
-                  expected: true as const,
-                },
-              ]
-            : []),
-        ],
+        consumes: [...(bound.consumes ?? []), ...Core.sealedMarkProbe(target, previewSeal)],
         effects: previewOnly ? [] : bound.effects,
-        // A read-only preview must not consume the adopted plan before Apply can claim it.
-        claims: previewOnly
-          ? []
-          : [
-              ...(bound.claims ?? []),
-              ...(!previewOnly && preview ? [{ kind: "receipt" as const, id: preview.id }] : []),
-            ],
-        // Seal eligibility is read-only; rederive again at preparation to catch intervening changes.
+        claims: previewOnly ? [] : [...(bound.claims ?? []), ...receiptClaim],
         preflight: previewOnly ? undefined : () => Effect.asVoid(prepare()),
         prepare,
       };
@@ -373,34 +216,22 @@ export function workWriteBoundary(
     run: (ctx, execution) =>
       Effect.gen(function* () {
         const p = preparedSchema.parse(execution.prepared);
-        if (p.previewOnly && !ownsPreview)
-          return {
-            previewOnly: true,
-            derivedRequest: project(p.value).request,
-            // What the plan observed beside the request (a before, touched ids): the review draws from this response.
-            evidence: project(p.value).evidence,
-            authoredIntent: p.input,
-            seal: p.seal,
-          };
-        const result = yield* executor.run(withInput(ctx, p.input), {
-          ...execution,
-          prepared: p.value,
-        });
-        return {
-          ...(result as object),
-          previewOnly: p.previewOnly,
-          derivedRequest: project(p.value).request,
-          seal: p.seal,
-        };
+        const proj = project(p.value);
+        const body =
+          p.previewOnly && !ownsPreview
+            ? undefined
+            : yield* executor.run(withInput(ctx, p.input), { ...execution, prepared: p.value });
+        return Core.workWriteEnvelope(
+          { ...p, derivedRequest: proj.request, evidence: proj.evidence },
+          body,
+        );
       }),
-    // A preview writes nothing; an apply retires what the wrapped executor declares.
-    retire: retireWith(executor.retire, (prepared) => {
-      const p = preparedSchema.parse(prepared);
-      return p.previewOnly ? undefined : p;
+    retire: retireWith(executor.retire, (p) => {
+      const parsed = preparedSchema.parse(p);
+      return parsed.previewOnly ? undefined : parsed;
     }),
     recover: executor.recover
-      ? (step, prepared, target) =>
-          executor.recover!(step, preparedSchema.parse(prepared).value, target)
+      ? (s, p, t) => executor.recover!(s, preparedSchema.parse(p).value, t)
       : undefined,
   };
 }

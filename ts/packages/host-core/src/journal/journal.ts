@@ -9,7 +9,7 @@
  * One Layer builds all four, so Stop (`RunRegistry.apply`) reaches `cancelRun` and every write
  * door reads the same run book synchronously inside its own transaction, with no Layer cycle.
  */
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   Cause,
   Clock,
@@ -25,7 +25,6 @@ import {
   Stream,
 } from "effect";
 import type {
-  ActionAdmission,
   ActionReceipt,
   Caller,
   Claim,
@@ -41,10 +40,12 @@ import type {
   WorkPath,
 } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import { productPathNames } from "@pe/host-contracts/contracts";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-journal.ts";
 import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
+import { homeWrite } from "../homes/schema.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -71,10 +72,14 @@ import {
   WorkWrite,
   type CommandRetirementPlan,
   type CommandRunResult,
+  type ConfirmedToken,
   type Dispatched,
+  type RetirementCellSpec,
   type StepRecovery,
   type StepRunner,
+  type WriteEvidence,
 } from "../services.ts";
+import { readBoundAuthority, readConfirmationToken } from "./confirmation.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
@@ -92,40 +97,6 @@ import {
   settleMove,
   workHistory,
 } from "./work-rows.ts";
-
-/* ── Command declarations a shell registers ───────────────────────────────────────────────── */
-
-export interface JournalStep {
-  readonly key: string;
-  /** `native` runs on `RevitFleet`; any other kind names a `HostContributions.steps` entry. */
-  readonly kind?: string;
-  readonly body?: unknown;
-}
-/** What a command consumed from Work, frozen at admission inside the admission transaction. */
-export interface RetirementDeclaration {
-  readonly work: WorkKey;
-  readonly consumedAt: number;
-  readonly paths: ReadonlyArray<WorkPath>;
-}
-export interface JournalCommand {
-  /** Default: one native step named by the admission key, with the input as its body. */
-  readonly steps?: (input: Record<string, unknown>) => ReadonlyArray<JournalStep>;
-  /**
-   * Declarative retirement: `declare` names candidate cells at admission; `confirm` picks the
-   * paths a verified success proves applied (e.g. Family Foundry's per-family receipts). Only a
-   * fully succeeded command retires, and only cells untouched since `consumedAt`.
-   */
-  readonly retirement?: {
-    readonly declare: (input: Record<string, unknown>) => RetirementDeclaration | null;
-    readonly confirm: (
-      declared: RetirementDeclaration,
-      results: ReadonlyArray<unknown>,
-    ) => ReadonlyArray<WorkPath>;
-  };
-}
-export interface JournalOptions {
-  readonly commands?: Readonly<Record<string, JournalCommand>>;
-}
 
 /* ── The stored receipt ───────────────────────────────────────────────────────────────────── */
 
@@ -155,6 +126,13 @@ interface Step {
   opReceipt?: NativeReceipt;
   bridgeReply?: "touched" | "missing-touched" | "invalid-touched";
 }
+interface PersistedBoundRetirement {
+  readonly mode: "tokens" | "legacy-plan";
+  readonly admittedHomeWriteSeq: number;
+  readonly cells: ReadonlyArray<RetirementCellSpec>;
+  confirmed: Array<{ readonly cellIndex: number; readonly evidence: WriteEvidence }>;
+  claimedHomeWrites?: number[];
+}
 interface Draft {
   readonly id: string;
   readonly key: string;
@@ -171,6 +149,8 @@ interface Draft {
   steps: Step[];
   state: CommandState;
   retirements: ActionReceipt["retirements"];
+  previewRef?: string;
+  boundRetirement?: PersistedBoundRetirement;
   cancellationRequested?: true;
   result?: unknown;
   error?: string;
@@ -178,7 +158,8 @@ interface Draft {
   notDispatched?: true;
 }
 const asReceipt = (r: Draft): ActionReceipt => r as unknown as ActionReceipt;
-const asFactReceipt = ({ claims: _, ...r }: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
+  r as unknown as ActionReceipt;
 const rawAdmissionHash = (a: {
   readonly key: string;
   readonly target: ExecutionTarget;
@@ -198,11 +179,10 @@ const isLegacyAdmissionHash = (storedSha: string, draft: Draft): boolean => {
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
-const RETIRE_NS = "journal.retire";
 /**
  * One row per `execute` command until its steps are all settled: `ran` says whether its run
  * returned. It is how a later boot tells an `execute` row (whose run died with the process) from
- * an `admit` row (whose steps are its whole plan).
+ * a legacy pre-planned row (whose steps were its whole plan).
  */
 const EXECUTE_NS = "journal.execute";
 const blocked = {
@@ -211,7 +191,6 @@ const blocked = {
     "The host restarted before this step was sent; a recovered action only settles what was sent.",
   unproven:
     "Revit's answer carried no verified evidence; the step stays open until its op state is read.",
-  unrouted: "This step has no Revit session or runner on this host, so it was never sent.",
   stranded:
     "The host stopped before this command finished; its sent steps are settled, but what it would have done next is unknown.",
 };
@@ -230,8 +209,6 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** The target's Revit session, or null: an empty id names no session. */
 const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
-const actOf = (target: ExecutionTarget): DocumentActTarget | null =>
-  target.kind === "document" && "fence" in target ? { key: target.key, fence: target.fence } : null;
 /**
  * Legacy fail-closed `visibleTo` parity (P-063): only `local` and `cli` humans see and cancel all
  * actions; tailnet/remote callers and agents see and cancel only their own actions.
@@ -603,7 +580,9 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
 function retireCells(
   db: CoreDb,
   draft: Pick<Draft, "id" | "caller">,
-  plans: ReadonlyArray<CommandRetirementPlan>,
+  plans: ReadonlyArray<
+    CommandRetirementPlan & { readonly valueHashes?: ReadonlyArray<Sha256 | undefined> }
+  >,
   routes: WorkRoutes["Service"],
   at: number,
   onFact?: FactCollector,
@@ -612,7 +591,12 @@ function retireCells(
     const { fulfilled, retired, revision } = retireWork(
       db,
       plan.key,
-      { consumedAt: plan.consumedAt, paths: plan.paths, receiptId: draft.id },
+      {
+        consumedAt: plan.consumedAt,
+        paths: plan.paths,
+        ...(plan.valueHashes ? { valueHashes: plan.valueHashes } : {}),
+        receiptId: draft.id,
+      },
       draft.caller,
       routes,
       at,
@@ -681,21 +665,188 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
       .all();
 }
 
-/**
- * An `execute` row no live process owns: the `Command` (and its `recover` and per-family
- * retirement) died with the process. Settled steps still settle, but a run that never returned
- * cannot conclude success, and no success retires: the evidence stays, the cells stay for the
- * person (`unrecorded`: no retirement authority).
- */
-function strand(db: CoreDb, draft: Draft) {
+const refuse = (problem: string, message: string, status = 409) =>
+  new Refused({ problem, status, message });
+const maxHomeWriteSeq = (db: CoreDb) =>
+  Number(
+    db
+      .select({ s: sql<number>`coalesce(max(${homeWrite.seq}), 0)` })
+      .from(homeWrite)
+      .get()?.s ?? 0,
+  );
+const hasAttemptWhere = (db: CoreDb, ...preds: Parameters<typeof and>) =>
+  db
+    .select({ id: opAttempt.id })
+    .from(opAttempt)
+    .where(
+      and(
+        ...preds,
+        eq(opAttempt.state, "succeeded"),
+        sql`length(${opAttempt.evidenceSha}) = 64 AND ${opAttempt.evidenceSha} NOT GLOB '*[^0-9a-f]*'`,
+      ),
+    )
+    .get() !== undefined;
+const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: string) =>
+  typeof stepId === "string" &&
+  stepId.trim().length > 0 &&
+  hasAttemptWhere(db, eq(opAttempt.commandId, commandId), eq(opAttempt.id, stepId));
+const hasAnyLegacySucceededOpAttempt = (db: CoreDb, commandId: string) =>
+  hasAttemptWhere(db, eq(opAttempt.commandId, commandId));
+const homeWriteMatchesFileWork = (
+  hw: { tier: string; homeId: string; relPath: string },
+  work: WorkKey,
+) => {
+  if (work.binding !== "file") return false;
+  const { home, path } = work.file;
+  if (home === "user" || home === "firm") return hw.tier === home && hw.relPath === path;
+  if (home.startsWith("project:"))
+    return hw.tier === "project" && hw.homeId === home.slice(8) && hw.relPath === path;
+  return (
+    home.startsWith("pod:") &&
+    hw.relPath === `${productPathNames.podsDirectoryName}/${home.slice(4)}/${path}`
+  );
+};
+const recordClaimedHomeWrite = (br: PersistedBoundRetirement, seq: number) => {
+  const list = br.claimedHomeWrites ?? (br.claimedHomeWrites = []);
+  if (!list.includes(seq)) list.push(seq);
+};
+function findValidHomeWrite(
+  db: CoreDb,
+  draft: Draft,
+  work: WorkKey,
+  exact: { readonly seq: number; readonly sha256: Sha256 | null },
+) {
+  if (work.binding !== "file" || exact.seq <= (draft.boundRetirement?.admittedHomeWriteSeq ?? 0))
+    return null;
+  const hw = db
+    .select()
+    .from(homeWrite)
+    .where(
+      and(
+        eq(homeWrite.seq, exact.seq),
+        eq(homeWrite.state, "applied"),
+        isNull(homeWrite.undoOfSeq),
+        isNull(homeWrite.undoneBySeq),
+      ),
+    )
+    .get();
+  if (!hw || hw.sha256 !== exact.sha256 || !homeWriteMatchesFileWork(hw, work)) return null;
+  try {
+    if (authorOf(JSON.parse(hw.byJson) as Caller) !== authorOf(draft.caller)) return null;
+  } catch {
+    return null;
+  }
+  const claimed = db
+    .select({ id: command.id })
+    .from(command)
+    .where(
+      and(
+        ne(command.id, draft.id),
+        sql`EXISTS (SELECT 1 FROM json_each(${command.receiptJson}, '$.boundRetirement.claimedHomeWrites') WHERE value = ${hw.seq})`,
+      ),
+    )
+    .get();
+  return claimed ? null : hw;
+}
+const verifyWriteEvidence = (
+  db: CoreDb,
+  draft: Draft,
+  work: WorkKey,
+  ev: WriteEvidence,
+  extraStep?: string,
+) =>
+  ev.kind === "op-attempt"
+    ? typeof ev.stepId === "string" &&
+      ev.stepId.trim().length > 0 &&
+      (ev.stepId === extraStep || hasExactSucceededOpAttempt(db, draft.id, ev.stepId))
+    : findValidHomeWrite(db, draft, work, ev) !== null;
+function retireConfirmedCells(
+  db: CoreDb,
+  draft: Draft,
+  routes: WorkRoutes["Service"],
+  at: number,
+  onFact?: FactCollector,
+  extraStep?: string,
+): ActionReceipt["retirements"] {
+  const br = draft.boundRetirement;
+  if (!br || br.mode !== "tokens" || !br.confirmed.length) return [];
+  const grouped = new Map<
+    string,
+    { key: WorkKey; consumedAt: number; paths: WorkPath[]; valueHashes: Sha256[] }
+  >();
+  for (const { cellIndex, evidence } of br.confirmed) {
+    const cell = br.cells[cellIndex];
+    const stepMismatch =
+      cell?.stepId !== undefined &&
+      (evidence.kind !== "op-attempt" || evidence.stepId !== cell.stepId);
+    if (!cell || stepMismatch || !verifyWriteEvidence(db, draft, cell.work, evidence, extraStep))
+      continue;
+    if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
+    const k = canonicalJson({ work: cell.work, consumedAt: cell.consumedAt });
+    const g = grouped.get(k) ?? {
+      key: cell.work,
+      consumedAt: cell.consumedAt,
+      paths: [],
+      valueHashes: [],
+    };
+    grouped.set(k, g);
+    if (!g.paths.some((p) => sameJson(p, cell.path))) {
+      g.paths.push(cell.path);
+      g.valueHashes.push(cell.valueHash);
+    }
+  }
+  return grouped.size ? retireCells(db, draft, [...grouped.values()], routes, at, onFact) : [];
+}
+
+const queryVisibleReceipts = (
+  db: CoreDb,
+  query: {
+    readonly id?: string;
+    readonly document?: import("@pe/host-contracts/agent").DocumentKey;
+  },
+  caller: Caller,
+): ActionReceipt[] =>
+  db
+    .select({ json: command.receiptJson })
+    .from(command)
+    .where(
+      and(
+        query.id === undefined ? undefined : eq(command.id, query.id),
+        query.document === undefined
+          ? undefined
+          : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
+      ),
+    )
+    .orderBy(desc(command.firstSeq))
+    .limit(500)
+    .all()
+    .map(({ json }) => parseDraft(json))
+    .filter((d) => visible(caller, d.caller))
+    .map(asReceipt);
+
+/** Settles an unowned `execute` row: durably confirmed & evidenced cells still retire; others stay `unrecorded`. */
+function strand(
+  db: CoreDb,
+  draft: Draft,
+  routes: WorkRoutes["Service"],
+  at: number,
+  onFact?: FactCollector,
+  extraEvidencedStepId?: string,
+) {
   const mark = executeMark(db, draft.id);
   if (!mark || draft.state === "running") return;
   if (draft.state === "succeeded" && !mark.ran) {
     delete draft.result;
     Object.assign(draft, { state: "unknown", error: blocked.stranded, status: 503 });
   }
-  if (draft.state === "succeeded" || draft.retirements === "undecided")
+  const br = draft.boundRetirement;
+  if (br?.mode === "tokens" && br.confirmed.length > 0 && !Array.isArray(draft.retirements)) {
+    const retired = retireConfirmedCells(db, draft, routes, at, onFact, extraEvidencedStepId);
+    if (Array.isArray(retired) && retired.length) draft.retirements = retired;
+    else if (draft.retirements === "undecided" && !unsettled(draft)) draft.retirements = [];
+  } else if (draft.state === "succeeded" || draft.retirements === "undecided") {
     draft.retirements = "unrecorded";
+  }
   remark(db, draft, mark.ran);
 }
 
@@ -724,7 +875,7 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
   });
 }
 
-export const makeJournal = (options: JournalOptions = {}) =>
+export const makeJournal = () =>
   Effect.gen(function* () {
     const rawDb = yield* AuthorityDb;
     const journalScope = yield* Scope.Scope;
@@ -740,7 +891,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const live = yield* FiberMap.make<string>();
     const MAX_RECORDED_HISTORY = 4096;
     const recordedHistory = new Set<string>();
-    const commands = options.commands ?? {};
     /** Per-transaction committed fact collector; populated synchronously during `rawDb.tx` and flushed to `FactClock` only after commit (P-049). */
     let activeFacts: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> | null =
       null;
@@ -776,6 +926,8 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const executing = new Set<string>();
     /** `execute` rows that concluded `unknown`, with what settling them later needs (this process). */
     const parked = new Map<string, Parked>();
+    /** Live per-command bindId symbols for `defineWorkWrite` token verification (in-process only). */
+    const liveBindIds = new Map<string, symbol>();
     /** Whether this process still owns an `execute` row's `Command`. */
     const owned = (id: string) => executing.has(id) || parked.has(id);
 
@@ -913,83 +1065,18 @@ export const makeJournal = (options: JournalOptions = {}) =>
       if (via === "recovery") blockPending(row.draft, blocked.restart);
       // A live `execute` run concludes its own command (`finish`); a stranded one is `strand`ed.
       const state = decide(row.draft, executing.has(id));
-      if (state === "succeeded") retire(tx, row.draft, at);
-      if (!owned(id)) strand(tx, row.draft);
+      if (!owned(id))
+        strand(
+          tx,
+          row.draft,
+          workRoutes,
+          at,
+          onFact,
+          next.state === "succeeded" && sha && trusted ? stepId : undefined,
+        );
       save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined, onFact);
       return state === "running";
     }
-
-    /**
-     * Applies the declared retirement of a succeeded command in its settling transaction. It
-     * passes no run gate on purpose: it only records a Revit write that already landed (a
-     * stopped turn's confirmed apply still retires its cells). Cell safety holds in `retireWork`.
-     */
-    function retire(tx: CoreDb, draft: Draft, at: number) {
-      const stored = tx
-        .select({ value: kv.value })
-        .from(kv)
-        .where(and(eq(kv.ns, RETIRE_NS), eq(kv.key, draft.id)))
-        .get();
-      const spec = commands[draft.key]?.retirement;
-      if (!stored || !spec) return;
-      const declared = JSON.parse(stored.value) as RetirementDeclaration;
-      let paths: ReadonlyArray<WorkPath>;
-      try {
-        paths = spec.confirm(
-          declared,
-          draft.steps.map((step) => step.result),
-        );
-      } catch {
-        draft.retirements = "unrecorded";
-        return;
-      }
-      draft.retirements = retireCells(
-        tx,
-        draft,
-        [{ key: declared.work, consumedAt: declared.consumedAt, paths }],
-        workRoutes,
-        at,
-        onFact,
-      );
-    }
-
-    /** Stamps the next queued step in one transaction, or blocks the rest; null when done. */
-    const begin = (id: string, at: number) =>
-      db.tx("journal.step-begin", (tx) => {
-        const row = load(tx, id);
-        if (!row || row.draft.state !== "running") return null;
-        const step = row.draft.steps.find((s) => s.state === "running" && !s.dispatchedAt);
-        if (!step) return null;
-        const session = sessionOf(row.draft.target);
-        const runner = step.via ? runners.get(step.via) : undefined;
-        // A Revit step with no session is refused here, never sent to the Fleet with an empty id.
-        const route: StepRoute | null = runner
-          ? { runner }
-          : !step.via && session
-            ? { session }
-            : null;
-        const refusal = row.draft.cancellationRequested
-          ? "Cancelled before this step was sent."
-          : route
-            ? book.refusal(row.draft.caller, "continue")?.message
-            : blocked.unrouted;
-        if (refusal || !route) {
-          blockPending(row.draft, refusal ?? blocked.unrouted);
-          decide(row.draft);
-          save(tx, row, at, undefined, onFact);
-          return null;
-        }
-        // ADR 0050: the dispatch stamp commits strictly before the first wire send.
-        step.dispatchedAt = iso(at);
-        save(tx, row, at, undefined, onFact);
-        return {
-          step: { ...step },
-          intentSha: row.intentSha as Sha256,
-          act: actOf(row.draft.target),
-          commandVia: row.draft.key,
-          route,
-        };
-      });
 
     /** One stamped step, ready for the wire. */
     interface Begun {
@@ -1041,54 +1128,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
             }),
           ),
         );
-      });
-
-    const runner = (id: string) =>
-      Effect.gen(function* () {
-        for (;;) {
-          const begun = yield* begin(id, yield* Clock.currentTimeMillis);
-          yield* announce([id]);
-          if (!begun) return;
-          const answer = yield* send(id, begun);
-          const sha = yield* proven(answer.evidence);
-          const at = yield* Clock.currentTimeMillis;
-          const more = yield* db.tx("journal.step-settle", (tx) =>
-            settle(tx, id, begun.step.id, answer.outcome, sha, at, "live"),
-          );
-          yield* announce([id]);
-          if (!more) return;
-        }
-      }).pipe(
-        // Rows stay as they were: the next boot's `reconcile` settles whatever is open.
-        Effect.catchCause((cause) =>
-          Effect.logError(`journal: command ${id} runner stopped`, cause),
-        ),
-      );
-
-    const resolveTarget = (target: ExecutionTarget) =>
-      Effect.gen(function* () {
-        if (sessionOf(target)) return target;
-        if (target.kind !== "document")
-          return yield* new Refused({
-            problem: "target.no-session",
-            message: "A Revit step needs a session or document target",
-            status: 422,
-          });
-        const { documents } = yield* fleet.roster;
-        const matches = documents.filter(
-          (doc) =>
-            doc.act.key === target.key &&
-            (!("fence" in target) || sameJson(doc.act.fence, target.fence)),
-        );
-        if (matches.length !== 1)
-          return yield* new Refused({
-            problem: matches.length ? "target.ambiguous" : "target.document-closed",
-            message: matches.length
-              ? `${target.key} is open in several Revit sessions; name one`
-              : `${target.key} is not open in this exact lifetime`,
-            status: 409,
-          });
-        return { ...target, session: matches[0]!.sessionId };
       });
 
     /* ── `execute`: a typed `Command` whose run adds its steps as it goes ─────────────────── */
@@ -1233,7 +1272,14 @@ export const makeJournal = (options: JournalOptions = {}) =>
         yield* announce([id]);
         if (begun instanceof Refused) return yield* begun;
         const answer = yield* send(id, begun).pipe(Effect.mapError(storage));
-        return yield* settleStep(id, begun.step.id, answer, yield* proven(answer.evidence), "live");
+        const settled = yield* settleStep(
+          id,
+          begun.step.id,
+          answer,
+          yield* proven(answer.evidence),
+          "live",
+        );
+        return { ...settled, stepId: begun.step.id };
       });
 
     const unavailable = (kind: string) =>
@@ -1242,6 +1288,39 @@ export const makeJournal = (options: JournalOptions = {}) =>
         message: `This host has no runner for ${kind} steps`,
         status: 422,
       });
+
+    const appendConfirmed = (
+      tx: CoreDb,
+      draft: Draft,
+      bindId: symbol | undefined,
+      entries: ReadonlyArray<ConfirmedToken>,
+      strict: boolean,
+    ): Refused | null => {
+      const br = draft.boundRetirement;
+      if (!br || br.mode !== "tokens" || !bindId)
+        return strict
+          ? refuse("retirement.invalid-token", "Command has no bound token authority")
+          : null;
+      for (const { token, evidence } of entries) {
+        const rec = readConfirmationToken(token, bindId);
+        if (!rec) {
+          if (strict)
+            return refuse("retirement.invalid-token", "Invalid or foreign confirmation token");
+          continue;
+        }
+        const badStep =
+          rec.stepId !== undefined &&
+          (evidence.kind !== "op-attempt" || evidence.stepId !== rec.stepId);
+        if (badStep || !verifyWriteEvidence(tx, draft, rec.work, evidence)) {
+          if (strict) return refuse("retirement.unproven", "Write evidence could not be verified");
+          continue;
+        }
+        if (!br.confirmed.some((c) => c.cellIndex === rec.index))
+          br.confirmed.push({ cellIndex: rec.index, evidence });
+        if (evidence.kind === "home-write") recordClaimedHomeWrite(br, evidence.seq);
+      }
+      return null;
+    };
 
     const stepRunner = (id: string): StepRunner => ({
       native: (step) =>
@@ -1270,6 +1349,22 @@ export const makeJournal = (options: JournalOptions = {}) =>
           act: null,
         });
       },
+      confirm: (entries) =>
+        Effect.gen(function* () {
+          if (!entries.length) return;
+          const at = yield* Clock.currentTimeMillis;
+          const err = yield* db
+            .tx("journal.confirm", (tx) => {
+              const row = load(tx, id);
+              if (!row) return refuse("action.unknown", `Action ${id} not found`, 404);
+              const bad = appendConfirmed(tx, row.draft, liveBindIds.get(id), entries, true);
+              if (bad) return bad;
+              save(tx, row, at, undefined, onFact);
+              return null;
+            })
+            .pipe(Effect.mapError(storage));
+          if (err) return yield* err;
+        }),
     });
 
     /** Recovery reads for one command's own steps: `opState` only, never a second send. */
@@ -1386,19 +1481,56 @@ export const makeJournal = (options: JournalOptions = {}) =>
               });
               if (draft.retirements === "undecided") draft.retirements = [];
             }
+            const answer = Exit.isSuccess(exit) ? exit.value : undefined;
+            const br = draft.boundRetirement;
+            if (answer?.confirmedTokens?.length)
+              appendConfirmed(tx, draft, liveBindIds.get(id), answer.confirmedTokens, false);
             if (draft.state === "succeeded") {
-              const answer = Exit.isSuccess(exit) ? exit.value : {};
-              if (answer.result !== undefined) draft.result = answer.result;
-              const confirmed = narrowed(plan, answer.confirmedRetirement);
-              draft.retirements = confirmed.length
-                ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
-                : plan.length
-                  ? []
-                  : "none";
+              if (answer?.result !== undefined) draft.result = answer.result;
+              if (br?.mode === "tokens") {
+                const retired = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
+                draft.retirements =
+                  Array.isArray(retired) && retired.length
+                    ? retired
+                    : br.cells.length
+                      ? []
+                      : "none";
+              } else {
+                const hasAttempt = hasAnyLegacySucceededOpAttempt(tx, id);
+                const legacyWrites = answer?.legacyHomeWrites ?? [];
+                const confirmed = narrowed(plan, answer?.confirmedRetirement).filter((p) => {
+                  if (hasAttempt) return true;
+                  const hw = br
+                    ? legacyWrites
+                        .map((ev) => findValidHomeWrite(tx, draft, p.key, ev))
+                        .find((row) => row !== null)
+                    : null;
+                  if (hw) recordClaimedHomeWrite(br!, hw.seq);
+                  return Boolean(hw);
+                });
+                draft.retirements = confirmed.length
+                  ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
+                  : plan.length
+                    ? []
+                    : "none";
+              }
+            } else if (
+              br?.mode === "tokens" &&
+              br.confirmed.length > 0 &&
+              (draft.state === "incomplete" ||
+                draft.state === "cancelled" ||
+                draft.state === "failed")
+            ) {
+              // ADR 0050 exception (Shape E-B addendum): multi-leaf batches retire only leaves backed
+              // by BOTH a genuine ConfirmationToken and verified AuthorityDb evidence (`op_attempt` or
+              // `home_write`) with untouched valueHash; unconfirmed leaves stay staged.
+              const retired = retireConfirmedCells(tx, draft, workRoutes, at, onFact);
+              if (Array.isArray(retired) && retired.length) draft.retirements = retired;
             }
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
+            else liveBindIds.delete(id);
           })
           .pipe(Effect.mapError(storage));
         yield* announce([id]);
@@ -1487,11 +1619,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const intentSha =
           options?.intentSha ??
           sha256Hex(
-            canonicalJson(
-              options?.target !== undefined
-                ? { key: cmd.key, target: options.target, input }
-                : { key: cmd.key, input },
-            ),
+            canonicalJson({
+              key: cmd.key,
+              ...(options?.target !== undefined ? { target: options.target } : {}),
+              ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
+              input,
+            }),
           );
         const answer = (receipt: ActionReceipt) =>
           options?.wait === false ? Effect.succeed(receipt) : wait(id);
@@ -1517,7 +1650,16 @@ export const makeJournal = (options: JournalOptions = {}) =>
         if (resendRefusal) return yield* resendRefusal;
 
         const bound = yield* cmd
-          .bind(input, { by, requestId: by.requestId })
+          .bind(input, {
+            by,
+            requestId: by.requestId,
+            admissionId: id,
+            ...(options?.target !== undefined ? { target: options.target } : {}),
+            ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
+            incarnation: db.incarnation,
+            readReceipts: (query) =>
+              db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie),
+          })
           .pipe(Effect.provideService(RequestIdentity, by));
         // Two-guard held acts (ADR 0038 / ADR 0052): refused before any row, run or Revit call.
         if (bound.held)
@@ -1531,6 +1673,15 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
         const plan = bound.retire ?? [];
+        const authority = readBoundAuthority(bound);
+        const previewRef = bound.previewRef ?? options?.previewRef;
+        const claims: Claim[] = [...bound.claims];
+        if (
+          bound.previewRef &&
+          !claims.some((c) => c.kind === "receipt" && c.id === bound.previewRef)
+        ) {
+          claims.push({ kind: "receipt", id: bound.previewRef });
+        }
         const draft: Draft = {
           id,
           key: cmd.key,
@@ -1544,11 +1695,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
           basis: null,
           effects: bound.footprint,
           consumes: bound.consumes,
-          claims: bound.claims,
+          claims,
           // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
-          retirements: plan.length ? "undecided" : "none",
+          retirements: plan.length || (authority?.cells.length ?? 0) > 0 ? "undecided" : "none",
+          ...(previewRef !== undefined ? { previewRef } : {}),
           state: "running",
           steps: [],
         };
@@ -1562,13 +1714,35 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
+                const watermark = maxHomeWriteSeq(tx);
+                if (authority) {
+                  draft.boundRetirement = {
+                    mode: "tokens",
+                    admittedHomeWriteSeq: watermark,
+                    cells: authority.cells.map(({ bindId: _, index: __, ...cell }) => cell),
+                    confirmed: [],
+                  };
+                  liveBindIds.set(id, authority.bindId);
+                } else if (plan.length > 0) {
+                  draft.boundRetirement = {
+                    mode: "legacy-plan",
+                    admittedHomeWriteSeq: watermark,
+                    cells: [],
+                    confirmed: [],
+                  };
+                }
                 record(tx, draft, intentSha, runRef, at, onFact);
                 remark(tx, draft, false);
                 executing.add(id);
                 return { kind: "admitted" as const };
               })
               .pipe(
-                Effect.tapError(() => Effect.sync(() => executing.delete(id))),
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    executing.delete(id);
+                    liveBindIds.delete(id);
+                  }),
+                ),
                 Effect.mapError(storage),
               );
             if (result.kind !== "admitted") return result;
@@ -1702,7 +1876,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               if (!row || row.draft.state !== "running") return;
               blockPending(row.draft, blocked.restart);
               decide(row.draft);
-              strand(tx, row.draft);
+              strand(tx, row.draft, workRoutes, at, onFact);
               save(tx, row, at, undefined, onFact);
             });
             continue;
@@ -1754,7 +1928,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             const row = load(tx, id);
             if (!row || row.draft.state !== "running") return;
             decide(row.draft);
-            strand(tx, row.draft);
+            strand(tx, row.draft, workRoutes, at, onFact);
             save(tx, row, at, undefined, onFact);
           });
           yield* announce([id]);
@@ -1762,132 +1936,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
       }).pipe(Effect.orDie);
 
     const journal = ActionJournal.of({
-      admit: (
-        admission: ActionAdmission,
-        by: Writer,
-        options?: {
-          readonly resent?: boolean;
-          readonly sentAt?: string;
-          readonly intentSha?: Sha256;
-        },
-      ) =>
-        Effect.gen(function* () {
-          const { caller } = by;
-          const intentSha = options?.intentSha ?? rawAdmissionHash(admission);
-          // Replay first (P-076): an already-recorded id returns its stored receipt even if the
-          // sending device clock is >5 min ahead or the database was later discarded.
-          const prior = yield* db
-            .read((tx) => replayOf(tx, admission.id, intentSha, caller))
-            .pipe(Effect.mapError(storage));
-          if (prior?.kind === "refused") return yield* prior.refused;
-          if (prior) return asReceipt(prior.draft);
-          const fence = yield* db.fence.pipe(Effect.mapError(storage));
-          if (!fence.open)
-            return yield* new Refused({
-              problem: "journal.discarded",
-              message: fence.reason,
-              status: 409,
-            });
-          const resendRefusal = checkResendTimestamp(
-            admission.id,
-            options,
-            yield* Clock.currentTimeMillis,
-            fence.discardedAt,
-          );
-          if (resendRefusal) return yield* resendRefusal;
-          const spec = commands[admission.key];
-          const planned = spec?.steps?.(admission.input) ?? [
-            { key: admission.key, body: admission.input },
-          ];
-          const native = planned.some((step) => (step.kind ?? "native") === "native");
-          const unrun = planned.find(
-            (step) => step.kind && step.kind !== "native" && !runners.has(step.kind),
-          );
-          if (unrun)
-            return yield* new Refused({
-              problem: "step.unavailable",
-              message: `This host has no runner for ${unrun.kind} steps`,
-              status: 422,
-            });
-          const target = native ? yield* resolveTarget(admission.target) : admission.target;
-          const declared = spec?.retirement
-            ? yield* Effect.try({
-                try: () => spec.retirement!.declare(admission.input),
-                catch: (error) =>
-                  new Refused({
-                    problem: "retirement.undeclarable",
-                    message: String(error),
-                    status: 422,
-                  }),
-              })
-            : null;
-          const at = yield* Clock.currentTimeMillis;
-          const agent = agentOf(caller);
-          const runRef = agent?.run ? runKey(agent.run) : null;
-          const draft: Draft = {
-            id: admission.id,
-            key: admission.key,
-            caller,
-            target,
-            input: admission.input,
-            startedAt: iso(at),
-            basis: null,
-            effects: [],
-            consumes: [],
-            claims: [],
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: declared ? "undecided" : "none",
-            state: "running",
-            steps: planned.map((step) => ({
-              id: crypto.randomUUID(),
-              key: step.key,
-              kind: "native" as const,
-              ...(step.kind && step.kind !== "native" && { via: step.kind }),
-              input: step.body ?? null,
-              state: "running",
-            })),
-          };
-          const result = yield* db
-            .tx("journal.admit", (tx) => {
-              const prior = replayOf(tx, admission.id, intentSha, caller);
-              if (prior) return prior;
-              // Run admission reads the run book inside this transaction: no await between them.
-              const refusal = book.refusal(caller, "admit");
-              if (refusal) return { kind: "refused" as const, refused: refusal };
-              record(tx, draft, intentSha, runRef, at, onFact);
-              const act = actOf(target);
-              tx.insert(opAttempt)
-                .values(
-                  draft.steps.map((step, ord) => ({
-                    commandId: draft.id,
-                    id: step.id,
-                    ord,
-                    kind: step.kind,
-                    opKey: step.key,
-                    incarnation: db.incarnation,
-                    openFence: !step.via && act ? JSON.stringify(act.fence) : null,
-                    state: "pending" as const,
-                    dispatchedMs: null,
-                    evidenceSha: null,
-                  })),
-                )
-                .returning({ id: opAttempt.id })
-                .all();
-              if (declared)
-                tx.insert(kv)
-                  .values({ ns: RETIRE_NS, key: draft.id, value: JSON.stringify(declared) })
-                  .returning({ key: kv.key })
-                  .all();
-              return { kind: "admitted" as const };
-            })
-            .pipe(Effect.mapError(storage));
-          if (result.kind === "refused") return yield* result.refused;
-          if (result.kind === "replay") return asReceipt(result.draft);
-          yield* FiberMap.run(live, draft.id, runner(draft.id));
-          return asReceipt(draft);
-        }),
-
       execute,
       recover: (id, intentSha, caller, options) =>
         Effect.gen(function* () {
@@ -1931,28 +1979,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       read: (query) =>
         Effect.gen(function* () {
           const { caller } = yield* RequestIdentity;
-          const rows = yield* db
-            .read((tx) =>
-              tx
-                .select({ json: command.receiptJson })
-                .from(command)
-                .where(
-                  and(
-                    query.id === undefined ? undefined : eq(command.id, query.id),
-                    query.document === undefined
-                      ? undefined
-                      : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
-                  ),
-                )
-                .orderBy(desc(command.firstSeq))
-                .limit(500)
-                .all(),
-            )
-            .pipe(Effect.orDie);
-          return rows
-            .map(({ json }) => parseDraft(json))
-            .filter((draft) => visible(caller, draft.caller))
-            .map(asReceipt);
+          return yield* db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie);
         }),
 
       cancel: (id, by) =>
@@ -2113,6 +2140,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
   });
 
 /** The journal slice: `ActionJournal`, `RunRegistry`, `WorkRead` and `WorkWrite` from one build. */
-export const journalLayer = (options?: JournalOptions) => Layer.effectContext(makeJournal(options));
+export const journalLayer = () => Layer.effectContext(makeJournal());
 /** One host's Work route registry, shared by the journal and checkpoint history. */
 export const workRoutesLayer = Layer.sync(WorkRoutes, makeWorkRoutes);

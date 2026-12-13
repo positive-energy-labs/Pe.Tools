@@ -7,7 +7,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { Context, Effect, Exit, Layer, Ref, Scope, Semaphore, Stream } from "effect";
-import type { ActionAdmission, Caller, DocumentKey } from "@pe/host-contracts/agent";
+import type { Caller, DocumentKey, ExecutionTarget } from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
   BlobStore,
@@ -26,18 +26,20 @@ import {
   ActionJournal,
   FeedDeps,
   HomeRead,
+  Refused,
   RevitFleet,
   RevitRead,
   RunRegistry,
   WorkRead,
   WorkRoutes,
   WorkWrite,
+  type Command,
   type Dispatched,
   type FleetDocument,
 } from "../src/services.ts";
 import { revitReadLayer } from "../src/fleet/index.ts";
 import { homeReadLayer } from "../src/homes/index.ts";
-import { journalLayer, workRoutesLayer, type JournalCommand } from "../src/journal/index.ts";
+import { journalLayer, workRoutesLayer } from "../src/journal/index.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
 const decoder = new TextDecoder();
@@ -206,7 +208,6 @@ export const session = (sessionId: string): RevitSessionRef => ({
 export const bootHost = (
   name: string,
   options: {
-    readonly commands?: Readonly<Record<string, JournalCommand>>;
     readonly steps?: ReadonlyArray<StepContribution>;
   } = {},
 ) =>
@@ -235,11 +236,7 @@ export const bootHost = (
       ),
       yield* Layer.build(feed),
     );
-    const services = Layer.mergeAll(
-      journalLayer({ commands: options.commands ?? {} }),
-      revitReadLayer,
-      homeReadLayer(),
-    ).pipe(
+    const services = Layer.mergeAll(journalLayer(), revitReadLayer, homeReadLayer()).pipe(
       Layer.provide(
         Layer.succeed(HostContributions, { ...HostContributions.none, steps: options.steps ?? [] }),
       ),
@@ -324,15 +321,91 @@ export const asWrite =
       }),
       Effect.provide(host.ctx),
     );
-export const admission = (
-  id: string,
+export const docTarget: ExecutionTarget = { kind: "document", key: DOC, fence };
+
+/** Helper command for tests: resolves exact session/document target and executes one or more steps. */
+export const testCommand = (
   key: string,
-  input: Record<string, unknown>,
-): ActionAdmission => ({
-  id,
+  steps: ReadonlyArray<{
+    readonly key: string;
+    readonly via?: string;
+    readonly requestId?: string;
+  }> = [{ key }],
+  options: { readonly target?: ExecutionTarget; readonly pressOn?: boolean } = {},
+): Command<
+  Record<string, unknown>,
+  {
+    readonly sessionId: string | null;
+    readonly target: ExecutionTarget;
+    readonly input: Record<string, unknown>;
+  }
+> => ({
   key,
-  target: { kind: "document", key: DOC, fence },
-  input,
+  bind: (input) =>
+    Effect.gen(function* () {
+      const target = options.target ?? docTarget;
+      const needsNative = steps.some((s) => !s.via);
+      let sessionId =
+        (target.kind === "session" || target.kind === "document") && target.session
+          ? target.session
+          : null;
+      if (needsNative && !sessionId) {
+        if (target.kind !== "document")
+          return yield* new Refused({
+            problem: "target.no-session",
+            message: "A Revit step needs a session or document target",
+            status: 422,
+          });
+        const docs = yield* (yield* RevitRead).documents;
+        const match = docs.find((d) => d.act.key === target.key);
+        if (!match)
+          return yield* new Refused({
+            problem: "target.document-closed",
+            message: `${target.key} is not open in this exact lifetime`,
+            status: 409,
+          });
+        sessionId = match.sessionId;
+      }
+      return {
+        prepared: { sessionId, target, input },
+        claims: [],
+        consumes: [],
+        footprint: [],
+        target:
+          sessionId && target.kind === "document" ? { ...target, session: sessionId } : target,
+      };
+    }),
+  run: (prepared, step) =>
+    Effect.gen(function* () {
+      const act =
+        prepared.target.kind === "document" && "fence" in prepared.target
+          ? { key: prepared.target.key, fence: prepared.target.fence }
+          : null;
+      const results: unknown[] = [];
+      for (const spec of steps) {
+        const exec = spec.via
+          ? step.contributed({
+              kind: spec.via,
+              key: spec.key,
+              input: prepared.input,
+              requestId: spec.requestId,
+            })
+          : step.native({
+              key: spec.key,
+              sessionId: prepared.sessionId ?? "",
+              body: prepared.input,
+              target: act,
+              requestId: spec.requestId,
+            });
+        const sent = options.pressOn
+          ? yield* exec.pipe(Effect.catch(() => Effect.succeed(null)))
+          : yield* exec;
+        if (!sent) continue;
+        if (sent.outcome.kind === "succeeded") results.push(sent.outcome.result ?? null);
+        else if (!options.pressOn) return {};
+      }
+      return { result: steps.length === 1 ? (results[0] ?? null) : results };
+    }),
 });
 export const attempts = (host: Host, commandId: string) =>
   Context.get(host.ctx, AuthorityDb)

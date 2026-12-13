@@ -3,7 +3,6 @@
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
 import type {
-  ActionAdmission,
   ActionReceipt,
   Address,
   Caller,
@@ -136,9 +135,33 @@ export interface CommandRetirementPlan {
   readonly consumedAt: number;
   readonly paths: ReadonlyArray<WorkPath>;
 }
+export type WriteEvidence =
+  | { readonly kind: "op-attempt"; readonly stepId: string }
+  | { readonly kind: "home-write"; readonly seq: number; readonly sha256: Sha256 | null };
+export type StepDispatched = Dispatched & { readonly stepId: string };
+export interface RetirementCellSpec {
+  readonly work: WorkKey;
+  readonly consumedAt: number;
+  readonly path: WorkPath;
+  readonly valueHash: Sha256;
+  readonly stepId?: string;
+}
+export type ConfirmationToken = RetirementCellSpec;
+export type ConfirmedToken = {
+  readonly token: ConfirmationToken;
+  readonly evidence: WriteEvidence;
+};
 export interface BindContext {
   readonly by: Writer;
   readonly requestId: string;
+  readonly admissionId: string;
+  readonly target?: ExecutionTarget;
+  readonly previewRef?: string;
+  readonly incarnation: string;
+  readonly readReceipts: (query: {
+    readonly id?: string;
+    readonly document?: DocumentKey;
+  }) => Effect.Effect<ReadonlyArray<ActionReceipt>>;
 }
 export interface Bound<P> {
   readonly prepared: P;
@@ -146,12 +169,10 @@ export interface Bound<P> {
   readonly consumes: ReadonlyArray<Consumed>;
   readonly footprint: Footprint;
   readonly target?: ExecutionTarget;
+  readonly previewRef?: string;
   /** Held project-document acts (synchronize / discard — ADR 0038/0052) are refused unless explicitly released. */
   readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
-  /**
-   * The Work this command consumed, each at its revision: the most a confirmed success may retire,
-   * atomically with its receipt in the journal's settle transaction.
-   */
+  /** The Work this command consumed: the most a confirmed success may retire atomically with its receipt. */
   readonly retire?: ReadonlyArray<CommandRetirementPlan>;
 }
 export interface StepRunner {
@@ -163,13 +184,15 @@ export interface StepRunner {
     readonly requestId?: string;
     /** Optional override for derived command provenance; omitted stamps the owning command's `key`. */
     readonly via?: string | null;
-  }) => Effect.Effect<Dispatched, Refused>;
+  }) => Effect.Effect<StepDispatched, Refused>;
   readonly contributed: (step: {
     readonly kind: string;
     readonly key: string;
     readonly input: unknown;
     readonly requestId?: string;
-  }) => Effect.Effect<Dispatched, Refused>;
+  }) => Effect.Effect<StepDispatched, Refused>;
+  /** Durably records token confirmations after verifying real AuthorityDb write evidence in `tx`. */
+  readonly confirm: (entries: ReadonlyArray<ConfirmedToken>) => Effect.Effect<void, Refused>;
 }
 export interface StepRecovery {
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched, Refused>;
@@ -182,6 +205,13 @@ export interface CommandRunResult {
   readonly result?: unknown;
   /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
+  /** Runtime-unforgeable confirmation tokens paired with real write evidence for verified leaves. */
+  readonly confirmedTokens?: ReadonlyArray<ConfirmedToken>;
+  /** Exact `home_write` receipts applied by a legacy `plan` command during its own run. */
+  readonly legacyHomeWrites?: ReadonlyArray<{
+    readonly seq: number;
+    readonly sha256: Sha256 | null;
+  }>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;
@@ -202,17 +232,6 @@ export interface Command<I, P = unknown> {
 export class ActionJournal extends Context.Service<
   ActionJournal,
   {
-    /** One sync transaction: fence, run admission, intent dedupe, claims, retirement plan. Returns
-     *  the row as admitted (running), or the stored row when `id` + intent replay. */
-    readonly admit: (
-      admission: ActionAdmission,
-      by: Writer,
-      options?: {
-        readonly resent?: boolean;
-        readonly sentAt?: string;
-        readonly intentSha?: Sha256;
-      },
-    ) => Effect.Effect<ActionReceipt, Refused>;
     /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
     readonly execute: <I, P>(
       command: Command<I, P>,
@@ -221,6 +240,7 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly id?: string;
         readonly target?: ExecutionTarget;
+        readonly previewRef?: string;
         readonly intentSha?: Sha256;
         readonly wait?: boolean;
         readonly resent?: boolean;
@@ -410,6 +430,8 @@ export interface WorkRetirement {
   readonly consumedAt: number;
   /** Paths confirmed applied (e.g. cell-level `confirmedRetirement` paths). */
   readonly paths: ReadonlyArray<WorkPath>;
+  /** Optional per-path value digests bound at admission; mismatched values never retire. */
+  readonly valueHashes?: ReadonlyArray<Sha256 | undefined>;
   /** Action receipt id whose confirmed outcome retired these cells. */
   readonly receiptId: string;
 }

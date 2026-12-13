@@ -24,6 +24,7 @@ import {
   type FleetEvent,
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
+import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import {
   ActionJournal,
   BlobStore,
@@ -1165,16 +1166,31 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             readOnly: false,
           }).pipe(Effect.provide(ctx));
           const action = yield* journal
-            .admit(
+            .execute(
+              {
+                key: "duct.size",
+                bind: () =>
+                  Effect.succeed({
+                    prepared: null,
+                    claims: [],
+                    consumes: [],
+                    footprint: [],
+                    target: { kind: "session", session: "s1" },
+                  }),
+                run: (_p, step) =>
+                  step
+                    .native({ key: "duct.size", sessionId: "s1", body: {}, target: null })
+                    .pipe(Effect.as({})),
+              },
+              {},
+              by,
               {
                 id: "stop-between-turns",
-                key: "duct.size",
-                input: {},
                 target: { kind: "session", session: "s1" },
+                wait: false,
               },
-              by,
             )
-            .pipe(Effect.provide(ctx));
+            .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
           yield* Deferred.await(runArrived);
           const stop = yield* Effect.forkChild(journal.cancel(action.id, by));
           if (held) {

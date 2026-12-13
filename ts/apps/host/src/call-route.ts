@@ -43,6 +43,8 @@ import {
   RhvacRunner,
   RunRegistry,
   WorkRead,
+  defineCommand,
+  resolveOpenDocument,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
@@ -405,16 +407,39 @@ const readOnlyScript = (
       );
     const journal = yield* ActionJournal;
     const by = yield* writer(identity);
-    const admitted = yield* journal.admit(
-      actionAdmissionSchema.parse({
-        id: identity.requestId,
-        key,
-        target,
-        input: isRecord(request) ? request : {},
-      }),
-      by,
+    const body = isRecord(request) ? request : {};
+    const cmd = defineCommand(
+      { key },
+      {
+        bind: (input: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            const sessionId = target.session || (yield* resolveOpenDocument(target)).sessionId;
+            return {
+              prepared: { sessionId, input },
+              claims: [],
+              consumes: [],
+              footprint: [],
+              target: { ...target, session: sessionId },
+            };
+          }),
+        run: (p, step) =>
+          step
+            .native({
+              key,
+              sessionId: p.sessionId,
+              body: p.input,
+              target: "fence" in target ? { key: target.key, fence: target.fence } : null,
+            })
+            .pipe(
+              Effect.map((s) =>
+                s.outcome.kind === "succeeded" ? { result: s.outcome.result ?? null } : {},
+              ),
+            ),
+      },
     );
-    const settled = admitted.state === "running" ? yield* journal.wait(admitted.id) : admitted;
+    const settled = yield* journal
+      .execute(cmd, body, by, { id: identity.requestId, target, wait: true })
+      .pipe(Effect.provide(FeedDepsNoopLayer));
     if (settled.state !== "succeeded")
       return yield* refuse(
         "script.failed",

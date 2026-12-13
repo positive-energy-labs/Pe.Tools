@@ -190,37 +190,54 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
     });
 
     try {
-      const { journal, runs } = await bootCoreWithBridge(root, bridge.endpoint, scope);
+      const { journal, runs, revitRead, workRead, homeRead } = await bootCoreWithBridge(
+        root,
+        bridge.endpoint,
+        scope,
+      );
       const by = await settle(writer(HUMAN_ID).pipe(Effect.provideService(RunRegistry, runs)));
+      const runSessionCmd = (id: string, input: Record<string, unknown>) =>
+        journal
+          .execute(
+            {
+              key: OP_KEY,
+              bind: () =>
+                Effect.succeed({
+                  prepared: null,
+                  claims: [],
+                  consumes: [],
+                  footprint: [],
+                  target: { kind: "session", session: bridge.endpoint.sessionId },
+                }),
+              run: (_p, step) =>
+                step
+                  .native({
+                    key: OP_KEY,
+                    sessionId: bridge.endpoint.sessionId,
+                    body: input,
+                    target: null,
+                  })
+                  .pipe(Effect.as({})),
+            },
+            input,
+            by,
+            { id, target: { kind: "session", session: bridge.endpoint.sessionId }, wait: false },
+          )
+          .pipe(
+            Effect.provideService(RevitRead, revitRead),
+            Effect.provideService(WorkRead, workRead),
+            Effect.provideService(HomeRead, homeRead),
+            Effect.provide(FeedDepsNoopLayer),
+          );
 
       // Hold the session's serial slot with command 1.
       const act1 = `act-hold-${randomUUID()}`;
-      await settle(
-        journal.admit(
-          {
-            id: act1,
-            key: OP_KEY,
-            target: { kind: "session", session: bridge.endpoint.sessionId },
-            input: { first: true },
-          },
-          by,
-        ),
-      );
+      await settle(runSessionCmd(act1, { first: true }));
       await settle(Deferred.await(firstEntered));
 
       // Queue command 2 behind it, then cancel command 2 BEFORE it ever enters POST /op/run.
       const act2 = `act-stop-${randomUUID()}`;
-      await settle(
-        journal.admit(
-          {
-            id: act2,
-            key: OP_KEY,
-            target: { kind: "session", session: bridge.endpoint.sessionId },
-            input: { second: true },
-          },
-          by,
-        ),
-      );
+      await settle(runSessionCmd(act2, { second: true }));
       await settle(journal.cancel(act2, by));
 
       settleSync(Deferred.succeed(releaseFirst, undefined));
@@ -369,20 +386,51 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
     });
 
     try {
-      const { journal, runs } = await bootCoreWithBridge(root, bridge.endpoint, scope);
+      const { journal, runs, revitRead, workRead, homeRead } = await bootCoreWithBridge(
+        root,
+        bridge.endpoint,
+        scope,
+      );
       const by = await settle(writer(HUMAN_ID).pipe(Effect.provideService(RunRegistry, runs)));
 
       const actId = `act-w2-${randomUUID()}`;
       await settle(
-        journal.admit(
-          {
-            id: actId,
-            key: OP_KEY,
-            target: { kind: "session", session: bridge.endpoint.sessionId },
-            input: {},
-          },
-          by,
-        ),
+        journal
+          .execute(
+            {
+              key: OP_KEY,
+              bind: () =>
+                Effect.succeed({
+                  prepared: null,
+                  claims: [],
+                  consumes: [],
+                  footprint: [],
+                  target: { kind: "session", session: bridge.endpoint.sessionId },
+                }),
+              run: (_p, step) =>
+                step
+                  .native({
+                    key: OP_KEY,
+                    sessionId: bridge.endpoint.sessionId,
+                    body: {},
+                    target: null,
+                  })
+                  .pipe(Effect.as({})),
+            },
+            {},
+            by,
+            {
+              id: actId,
+              target: { kind: "session", session: bridge.endpoint.sessionId },
+              wait: false,
+            },
+          )
+          .pipe(
+            Effect.provideService(RevitRead, revitRead),
+            Effect.provideService(WorkRead, workRead),
+            Effect.provideService(HomeRead, homeRead),
+            Effect.provide(FeedDepsNoopLayer),
+          ),
       );
       const stepId = await settle(Deferred.await(runStarted));
 

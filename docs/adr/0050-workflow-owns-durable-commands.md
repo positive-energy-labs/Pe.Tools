@@ -24,3 +24,12 @@ Rejected, 2026-11-17, after the Converge spike (`.artifacts/runs/converge-202611
 Owner: "no, youve convinced me B is not worth. principle needs to meet pragmatism, the current journal was hardened over hundreds of agent writer hours and if effect doesnt make the hard part easy then is just an aesthetic choice."
 
 So ActionJournal stays the one durable owner, and native truth comes from the SDK's recorded attempt response. The inactive core (`ts/apps/host/src/commands/`, last present at `73d17472`) was deleted, not connected. The Decision above is the record of the rejected design: none of its rules bind, and its S4 gates (FND-02 upgrade identity, FND-03 discard provenance) lapse with it. The amendments it made to ADRs 0029, 0031, 0033 and 0039 do not apply. A later proposal to move durable commands off the journal needs a named field failure or a driven false answer ([Converge map](../features/host/CONVERGE-MAP.md), kernel rule 1).
+
+## Addendum (2026-12-13): Per-Cell Evidence Retirement (Shape E-B)
+
+In the single-owner `ActionJournal.execute` / `defineWorkWrite` path (`B1-Executor` Shape E-B), Work cell retirement is gated strictly on **persisted per-cell attempt evidence**, never on overall command completion alone:
+
+- Every bound Work cell carries its owning step ID and value digest (`workKey`, `rev`, `path`, `valueHash`, `stepId`), persisted in `receipt_json` at bind time.
+- A bound cell retires **only** when SQLite holds a persisted attempt row for its owning step with `op_attempt.state = 'succeeded'` **and** `op_attempt.evidence_sha IS NOT NULL`, and the Work cell still holds the bound value at/without newer edits (preserving newer Work edits).
+- This rule applies uniformly to normal completion (which also requires runtime-unforgeable confirmation tokens minted inside `bind`), partial cancellation/failure (`incomplete`/`cancelled`/`failed`), and crash-restart reconciliation (`strand`/`reconcile`).
+- Zero-attempt completions, cells without a matched evidenced step, and unconfirmed/unknown outcomes **never** retire staged Work, and recovery **never** silently re-dispatches.

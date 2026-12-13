@@ -15,7 +15,7 @@ import type {
 } from "@pe/host-contracts/agent/product";
 import type { AttemptHost } from "./action-execution.ts";
 import type { CommandCache, CommandExecutor, CommandFleet } from "./command-primitives.ts";
-import { declareHome, type HomeFiles, type HomeReader } from "./home-files.ts";
+import type { DeclaredHomeReader, HomeFiles, HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import type { RunPods } from "./pod-runner.ts";
 import type { RevitRead } from "@pe/host-core";
@@ -138,7 +138,8 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
   http: Record<string, (request: HttpRequest, deps: D) => Promise<unknown>>;
   local: Record<string, (input: unknown, deps: D) => LocalRun>;
   files: Record<string, FileBody<D>>;
-  register: () => void;
+  /** Immutable product-owned home reader declarations, wired per Host Layer instance. */
+  readonly homeReaders: Readonly<Record<string, DeclaredHomeReader>>;
   /** By the call key each emitting reading declares with a `snapshot` policy. */
   emitters: Record<string, Emitter<D>>;
 };
@@ -163,13 +164,15 @@ export function implement<D>(
     if (definition?.key !== handle.key) throw Error(`Wrong host body for ${handle.key}`);
     return definition;
   });
+  const homeReaders: Record<string, DeclaredHomeReader> = Object.create(null);
+  for (const [key, reader] of homes) {
+    if (Object.hasOwn(homeReaders, key)) throw Error(`Home '${key}' already has a reader`);
+    homeReaders[key] = Object.freeze(reader);
+  }
   return {
     product,
     reads,
-    /** The host registers these from its product list; importing a product registers nothing. */
-    register() {
-      for (const [key, reader] of homes) declareHome(key, reader);
-    },
+    homeReaders: Object.freeze(homeReaders),
     executors: (...args: Parameters<CommandBody<D>>) =>
       Object.fromEntries(
         Object.entries(bodies.commands).map(([key, make]) => [key, make(...args)]),

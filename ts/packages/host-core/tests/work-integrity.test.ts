@@ -18,19 +18,8 @@ import {
   type Command,
   type CommandRetirementPlan,
 } from "../src/services.ts";
-import type { JournalCommand } from "../src/journal/index.ts";
 import { effectTest } from "./effect-test.ts";
-import {
-  admission,
-  as,
-  asWrite,
-  bootHost as bootWith,
-  DOC,
-  fence,
-  human,
-  SESSION,
-  type Host,
-} from "./journal-harness.ts";
+import { as, asWrite, bootHost, DOC, fence, human, SESSION, type Host } from "./journal-harness.ts";
 
 const OTHER = "doc:rvt-2" as DocumentKey;
 const THIRD = "doc:rvt-3" as DocumentKey;
@@ -43,23 +32,55 @@ const rooms = (target: DocumentKey): WorkKey => ({ binding: "document", route: "
 const address = (key: WorkKey) =>
   key.binding === "document" ? `${key.route}/document:${key.target}` : "";
 
-/** The declared path (`journal.admit`): each named family retires on its own successful receipt. */
-const commands: Record<string, JournalCommand> = {
-  "families.apply": {
-    retirement: {
-      declare: (input) => ({
-        work: families(DOC),
-        consumedAt: input.consumedAt as number,
-        paths: (input.families as string[]).map((name) => ["cells", name]),
-      }),
-      confirm: (declared, [result]) => {
-        const receipts = (result as { receipts?: { familyName: string; success: boolean }[] })
-          .receipts;
-        const ok = new Set((receipts ?? []).filter((r) => r.success).map((r) => r.familyName));
-        return declared.paths.filter((path) => ok.has(String(path[1])));
-      },
-    },
+/** Each named family retires on its own successful receipt via `confirmedRetirement`. */
+const familiesApply: Command<
+  { readonly rid: string; readonly consumedAt: number; readonly families: readonly string[] },
+  { readonly rid: string; readonly plan: CommandRetirementPlan }
+> = {
+  key: "families.apply",
+  bind: (input) => {
+    const plan: CommandRetirementPlan = {
+      key: families(DOC),
+      consumedAt: input.consumedAt,
+      paths: input.families.map((name) => ["cells", name]),
+    };
+    return Effect.succeed({
+      prepared: { rid: input.rid, plan },
+      claims: [],
+      consumes: [],
+      footprint: [],
+      target: { kind: "document", key: DOC, fence },
+      retire: [plan],
+    });
   },
+  run: (prepared, step) =>
+    Effect.gen(function* () {
+      const sent = yield* step.native({
+        key: "families.apply",
+        sessionId: SESSION,
+        body: {},
+        target: { key: DOC, fence },
+        requestId: prepared.rid,
+      });
+      if (sent.outcome.kind === "unknown") return {};
+      if (sent.outcome.kind !== "succeeded")
+        return yield* Effect.fail(
+          new Refused({ problem: "test.failed", message: "The op failed", status: 422 }),
+        );
+      const receipts = (
+        sent.outcome.result as { receipts?: { familyName: string; success: boolean }[] } | null
+      )?.receipts;
+      const ok = new Set((receipts ?? []).filter((r) => r.success).map((r) => r.familyName));
+      return {
+        result: sent.outcome.result,
+        confirmedRetirement: [
+          {
+            ...prepared.plan,
+            paths: prepared.plan.paths.filter((path) => ok.has(String(path[1]))),
+          },
+        ],
+      };
+    }),
 };
 const succeeded = (...names: string[]) => ({
   verdict: "ok" as const,
@@ -108,7 +129,6 @@ const planned: Command<{ readonly rid: string }, { readonly rid: string }> = {
     }),
 };
 
-const bootHost = (name: string) => bootWith(name, { commands });
 const me = (host: Host) => asWrite(host, human);
 const put = (host: Host, key: WorkKey, doc: unknown) =>
   Effect.gen(function* () {
@@ -176,13 +196,15 @@ describe("Work row integrity through the real journal", () => {
         const staged = yield* patch(host, families(DOC), ["cells", "b"], "OLD-B");
         expect(staged.revision).toBe(2);
         // A Revit apply binds its retirement at revision 2 and is held on the wire.
-        const admitted = yield* me(host)((by) =>
-          journal.admit(
-            admission("aba-1", "families.apply", { consumedAt: 2, families: ["a", "b"] }),
+        const held = yield* host.controls.revit.holdOp("aba-1-step");
+        yield* me(host)((by) =>
+          journal.execute(
+            familiesApply,
+            { rid: "aba-1-step", consumedAt: 2, families: ["a", "b"] },
             by,
+            { id: "aba-1", wait: false },
           ),
         );
-        const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
         yield* Deferred.await(held.started);
         // Save As moves the Work away, then the person stages new Work at the vacated key.
         expect(
@@ -216,13 +238,15 @@ describe("Work row integrity through the real journal", () => {
         const journal = Context.get(host.ctx, ActionJournal);
         yield* put(host, families(DOC), { cells: { a: "OLD-A" } });
         yield* patch(host, families(DOC), ["cells", "b"], "OLD-B");
-        const admitted = yield* me(host)((by) =>
-          journal.admit(
-            admission("aba-2", "families.apply", { consumedAt: 2, families: ["a", "b"] }),
+        const held = yield* host.controls.revit.holdOp("aba-2-step");
+        yield* me(host)((by) =>
+          journal.execute(
+            familiesApply,
+            { rid: "aba-2-step", consumedAt: 2, families: ["a", "b"] },
             by,
+            { id: "aba-2", wait: false },
           ),
         );
-        const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
         yield* Deferred.await(held.started);
         // A new build declares the route's schema 2: the stored Work reads absent, not renumbered.
         Context.get(host.ctx, WorkRoutes).register("families", {
@@ -353,7 +377,7 @@ describe("Work row integrity through the real journal", () => {
   );
 
   effectTest(
-    "P-116: a declared retirement (journal.admit) consumes nothing when the command fails or its fate is unknown",
+    "P-116: a confirmed-retirement command consumes nothing when the command fails or its fate is unknown",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("declared-outcomes");
@@ -361,13 +385,15 @@ describe("Work row integrity through the real journal", () => {
         yield* put(host, families(DOC), { cells: { a: 1, b: 2 } });
         const seeded = yield* digest(host);
 
-        const failing = yield* me(host)((by) =>
-          journal.admit(
-            admission("dec-failed", "families.apply", { consumedAt: 1, families: ["a", "b"] }),
+        const held = yield* host.controls.revit.holdOp("dec-failed-step");
+        yield* me(host)((by) =>
+          journal.execute(
+            familiesApply,
+            { rid: "dec-failed-step", consumedAt: 1, families: ["a", "b"] },
             by,
+            { id: "dec-failed", wait: false },
           ),
         );
-        const held = yield* host.controls.revit.holdOp(failing.steps[0]!.id);
         yield* Deferred.await(held.started);
         // Revit answers failed, yet names both families as applied: only the verdict counts.
         yield* held.release({ ...succeeded("a", "b"), verdict: "failed" });
@@ -380,9 +406,11 @@ describe("Work row integrity through the real journal", () => {
 
         host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
         yield* me(host)((by) =>
-          journal.admit(
-            admission("dec-unknown", "families.apply", { consumedAt: 1, families: ["a", "b"] }),
+          journal.execute(
+            familiesApply,
+            { rid: "dec-unknown-step", consumedAt: 1, families: ["a", "b"] },
             by,
+            { id: "dec-unknown", wait: false },
           ),
         );
         expect(yield* journal.wait("dec-unknown")).toMatchObject({

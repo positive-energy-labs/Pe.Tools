@@ -36,15 +36,22 @@ export type HomeReader<T = unknown> = {
   readonly schema: z.ZodType<T>;
   readonly read: (homes: readonly Home[], bindHome: (home: Home) => HomeRoot) => Promise<T>;
 };
-type Declared = HomeReader & { readonly directory: string };
-const readers = new Map<string, Declared>();
-/**
- * Called by `implement()` for the product that owns the home. `home` is the home's `key`, so each
- * home has one reader under any name a product gives it.
- */
-export function declareHome(home: string, reader: Declared) {
-  if (readers.has(home)) throw Error(`Home '${home}' already has a reader`);
-  readers.set(home, reader);
+export type DeclaredHomeReader<T = unknown> = HomeReader<T> & { readonly directory: string };
+export type HomeReaderInput =
+  | Readonly<Record<string, DeclaredHomeReader>>
+  | ReadonlyArray<readonly [string, DeclaredHomeReader]>;
+
+function buildReaderLookup(
+  input: HomeReaderInput | undefined,
+): ReadonlyMap<string, DeclaredHomeReader> {
+  const lookup = new Map<string, DeclaredHomeReader>();
+  if (!input) return lookup;
+  const entries = Array.isArray(input) ? input : Object.entries(input);
+  for (const [home, reader] of entries) {
+    if (lookup.has(home)) throw Error(`Home '${home}' already has a reader`);
+    lookup.set(home, reader);
+  }
+  return lookup;
 }
 /**
  * Node filesystem source for reading product-owned home directories (such as `Catalogs/`).
@@ -151,8 +158,7 @@ export const desktopHomeDirectorySource = {
   },
 };
 
-export const isProductHome = (home: string) => readers.has(home);
-const declared = (home: string) => {
+const requireReader = (readers: ReadonlyMap<string, DeclaredHomeReader>, home: string) => {
   const reader = readers.get(home);
   if (!reader) throw Error(`Home '${home}' has no reader on this host`);
   return reader;
@@ -198,18 +204,20 @@ export class HomeFiles extends Context.Service<
       readonly homes: (pointer?: string | null) => readonly Home[];
       readonly ready?: (pointer?: string | null) => Promise<void>;
       readonly observeHomes?: (changed: () => void) => () => void;
+      readonly readers?: HomeReaderInput;
     } = {
       firm: firmRootPath,
       homes: (pointer) => homes(pointer ? { pointer } : undefined),
     },
   ) => {
     const firmRoot = () => (typeof roots.firm === "function" ? roots.firm() : roots.firm);
+    const readers = buildReaderLookup(roots.readers);
     return Layer.succeed(HomeFiles, {
       firm: (owner) => Effect.sync(() => readFirmFile(firmRoot(), owner)),
       home: (name, pointer) =>
         Effect.promise(async () => {
           await roots.ready?.(pointer);
-          return declared(name).read(roots.homes(pointer), bindHome);
+          return requireReader(readers, name).read(roots.homes(pointer), bindHome);
         }),
       subscribe: (changed) => {
         const watchInputs = (homes: readonly Home[]) => {
@@ -227,7 +235,7 @@ export class HomeFiles extends Context.Service<
                     const root = firmRoot();
                     return { root, files: await readFirmRoot(root) };
                   }
-                : () => declared(name).read(homes, bindHome);
+                : () => requireReader(readers, name).read(homes, bindHome);
             let closed = false;
             let value: string | undefined;
             const failed = (error: unknown) => {
