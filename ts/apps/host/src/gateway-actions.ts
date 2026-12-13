@@ -27,7 +27,6 @@ import { commands } from "@pe/product-catalog/actions";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
 import { type Context, Effect, Option, Schema } from "effect";
 import { createHash, randomUUID } from "node:crypto";
-import { rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
@@ -42,8 +41,8 @@ import {
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
 import { scriptCallerEvidence } from "./guards.ts";
-import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
-import { installPodFolder, pruneEmptyDirs } from "./installed-pods.ts";
+import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-apply.ts";
+import { podFolderConflict, pruneEmptyDirs } from "./installed-pods.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
 import { readNativeReceipt, type NativeProcess } from "./native-receipts.ts";
@@ -54,7 +53,13 @@ import {
   scriptNeedsDocument,
 } from "./operation-script.ts";
 import { sha256Hex, validatePageHtml } from "./page-artifacts.ts";
-import { captureDirectory, listPackages, productPodsRoots } from "./pod-index.ts";
+import {
+  activateImportedPackage,
+  captureDirectory,
+  listPackages,
+  productPodsRoots,
+  reconcilePackageChanges,
+} from "./pod-index.ts";
 import { scratchPageDirectory } from "./page-libraries.ts";
 import {
   archiveExportKind,
@@ -702,43 +707,60 @@ async function executePromote(
       409,
       "failed",
     );
+  const conflict = await podFolderConflict(promote.id, everyRoot);
+  if (conflict) throw new StepFailure(`${conflict}.`, 409, "failed");
+  const directory = join(podsRoot, promote.id);
   const homeRoot = dirname(podsRoot);
+  const sourceHome = contentHomes().find((h) => {
+    const away = relative(resolve(h.root), resolve(promote.source));
+    return away !== "" && !away.startsWith("..") && !isAbsolute(away);
+  }) ?? { tier: "user" as const, root: homeRoot };
+  const targetFiles = [...promote.files]
+    .sort((a, b) => Number(a.path === "pod.json") - Number(b.path === "pod.json"))
+    .map((f) => ({
+      path: join(directory, f.path),
+      rel: f.path,
+      bytes: Buffer.from(f.bytesBase64, "base64"),
+    }));
+  const scratchFiles = promote.scratch.map((s) => ({
+    path: join(promote.source, s.path),
+    sha256: s.sha256,
+  }));
+  const edits = [
+    ...targetFiles.map(({ path, bytes }) => ({
+      file: { tier: "user" as const, root: homeRoot, path },
+      bytes,
+      expectedSha256: null,
+    })),
+    ...scratchFiles.map(({ path, sha256 }) => ({
+      file: { tier: sourceHome.tier, root: sourceHome.root, path },
+      bytes: null,
+      expectedSha256: sha256,
+    })),
+  ];
   const machine = (config ?? resolveDesktopHostConfig()).stateTree();
   const identity = { requestId: randomUUID(), caller, readOnly: false };
   return withHomesServices(homesServices, machine, homeRoot, async (services) => {
-    const installed = await installPodFolder({
-      id: promote.id,
-      entries: promote.files.map((f) => [f.path, Buffer.from(f.bytesBase64, "base64")] as const),
-      podsRoot,
-      everyRoot,
-      services,
-      identity,
-      captures: pictures,
-      reconcile: true,
-    });
-    if (!installed.ok) throw new StepFailure(installed.message, installed.status, "failed");
-    const sourceHome = contentHomes().find((h) => {
-      const away = relative(resolve(h.root), resolve(promote.source));
-      return away !== "" && !away.startsWith("..") && !isAbsolute(away);
-    }) ?? { tier: "user" as const, root: homeRoot };
-    const removedPaths: string[] = [];
-    for (const item of promote.scratch) {
-      const path = join(promote.source, item.path);
-      const removed = await applyHome(
-        services,
-        { tier: sourceHome.tier, root: sourceHome.root, path },
-        null,
-        item.sha256,
-        identity,
+    const applied = await applyHomeEdits(services, edits, identity);
+    if (!applied.ok) {
+      await pruneEmptyDirs(
+        podsRoot,
+        targetFiles.map((f) => f.path),
       );
-      if (removed.ok) removedPaths.push(path);
+      throw new StepFailure(applied.refused.message, applied.refused.status, "failed");
     }
-    await pruneEmptyDirs(promote.source, removedPaths);
-    await rmdir(promote.source).catch(() => {});
+    await pruneEmptyDirs(
+      dirname(promote.source),
+      scratchFiles.map((f) => f.path),
+    );
+    for (const f of targetFiles)
+      if (/^captures\/[0-9a-f]{64}\.png$/.test(f.rel)) await pictures.adopt(f.bytes);
+    await activateImportedPackage(promote.id, podsRoot);
+    await reconcilePackageChanges();
     return {
       id: promote.id,
       folder: promote.id,
-      directory: installed.directory,
+      directory,
       key: `page:@${promote.id}/pages/${promote.page}`,
     };
   });

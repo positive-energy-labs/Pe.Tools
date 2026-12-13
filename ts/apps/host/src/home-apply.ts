@@ -147,7 +147,8 @@ export const applyHome = async (
 
 /**
  * Apply file writes/deletions through `HomesService.apply` with real `home_write.seq` history and
- * automatic rollback on failure. Pass `concurrency > 1` for independent creates so blob fsyncs coalesce.
+ * automatic rollback on failure. With `concurrency > 1`, leading edits run concurrently and the
+ * final edit (e.g. `pod.json`) lands strictly last; any failure rolls back every landed write.
  */
 export const applyHomeEdits = (
   services: Context.Context<HomesServices>,
@@ -169,18 +170,20 @@ export const applyHomeEdits = (
       if (!options?.concurrency || options.concurrency <= 1 || resolved.length <= 1)
         return yield* homes.apply(resolved, by);
       const settled = yield* Effect.forEach(
-        resolved,
+        resolved.slice(0, -1),
         (edit) => Effect.exit(homes.apply([edit], by)),
         { concurrency: options.concurrency },
       );
       const landed = settled.flatMap((exit) => (Exit.isSuccess(exit) ? exit.value : []));
       const failed = settled.find(Exit.isFailure);
-      if (failed) {
+      const tail = failed ? undefined : yield* Effect.exit(homes.apply([resolved.at(-1)!], by));
+      const failure = failed ?? (tail && Exit.isFailure(tail) ? tail : undefined);
+      if (failure) {
         for (const write of [...landed].reverse())
           yield* homes.undo(write.seq, by).pipe(Effect.ignore);
-        return yield* Effect.failCause(failed.cause);
+        return yield* Effect.failCause(failure.cause);
       }
-      return landed;
+      return [...landed, ...(tail && Exit.isSuccess(tail) ? tail.value : [])];
     }),
   );
 
@@ -267,32 +270,30 @@ export type HomeWriteRecord = HomeWrite & {
   readonly undoOfSeq: number | null;
 };
 
-/** Effect-native read of every applied home write in `seq` order, with its author. */
-const homeWriteLogEffect: Effect.Effect<readonly HomeWriteRecord[], never, AuthorityDb> =
-  Effect.gen(function* () {
-    const db = yield* AuthorityDb;
-    return yield* db.read((d) => d.select().from(homeWrite).orderBy(homeWrite.seq).all());
-  }).pipe(
-    Effect.orDie,
-    Effect.map((rows) =>
-      rows
-        .filter((row) => row.state === "applied")
-        .map((row) => ({
-          seq: row.seq,
-          at: { tier: row.tier as HomeTier, homeId: row.homeId, relPath: row.relPath },
-          sha256: row.sha256 as Sha256 | null,
-          priorSha256: row.priorSha256 as Sha256 | null,
-          atMs: row.atMs,
-          undoneBySeq: row.undoneBySeq,
-          undoOfSeq: row.undoOfSeq,
-          by: JSON.parse(row.byJson) as Caller,
-        })),
-    ),
-  );
-
 /** Every applied home write in `seq` order, with its author. */
 export const homeWriteLog = (
   services: Context.Context<AuthorityDb>,
 ): Promise<readonly HomeWriteRecord[]> =>
   // effect-edge: island, phase 5
-  Effect.runPromise(Effect.provideContext(homeWriteLogEffect, services));
+  Effect.runPromise(
+    Effect.flatMap(AuthorityDb, (db) =>
+      db.read((d) => d.select().from(homeWrite).orderBy(homeWrite.seq).all()),
+    ).pipe(
+      Effect.orDie,
+      Effect.map((rows) =>
+        rows
+          .filter((r) => r.state === "applied")
+          .map((r) => ({
+            seq: r.seq,
+            at: { tier: r.tier as HomeTier, homeId: r.homeId, relPath: r.relPath },
+            sha256: r.sha256 as Sha256 | null,
+            priorSha256: r.priorSha256 as Sha256 | null,
+            atMs: r.atMs,
+            undoneBySeq: r.undoneBySeq,
+            undoOfSeq: r.undoOfSeq,
+            by: JSON.parse(r.byJson) as Caller,
+          })),
+      ),
+      Effect.provideContext(services),
+    ),
+  );

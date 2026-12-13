@@ -7,8 +7,8 @@
  * - Zero `pod-transfer.ts` callers outside `pod.export` / `pod.import`
  */
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync } from "node:fs";
+import { chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";
@@ -491,6 +491,204 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       if (prevHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
       else process.env.PE_TOOLS_PRODUCT_HOME = prevHome;
     }
+  });
+
+  test("PUR-013: op:pod.promote rolls back target and preserves source on read-only scratch subdir or concurrent edit, and retries cleanly", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-pod-promote-fail-"));
+    cleanup.push(root);
+    const home = join(root, "home");
+    const lockedDir = join(home, "Pages", "locked-page");
+    const lockedSub = join(lockedDir, "sub");
+    const raceDir = join(home, "Pages", "race-page");
+    await mkdir(lockedSub, { recursive: true });
+    await mkdir(raceDir, { recursive: true });
+    await writeFile(join(lockedDir, "index.html"), "<!doctype html><title>Locked</title>");
+    await writeFile(join(lockedSub, "helper.js"), "export const v = 1;\n");
+    await writeFile(join(raceDir, "index.html"), "<!doctype html><title>Race</title>");
+    await writeFile(join(raceDir, "math.js"), "export const n = 1;\n");
+
+    const prevHome = process.env.PE_TOOLS_PRODUCT_HOME;
+    process.env.PE_TOOLS_PRODUCT_HOME = home;
+    try {
+      const { stateDir, services } = await makeHomesEnv(root, home);
+      const pictures = pictureCaptures(join(stateDir, "captures"));
+      const emptyFleet = {
+        roster: Effect.succeed({ sessions: [], documents: [] }),
+      } as unknown as CommandFleet;
+      const attemptLayer = Layer.mergeAll(
+        NodeServices.layer,
+        FetchHttpClient.layer,
+        Layer.succeed(RequestIdentity, humanIdentity),
+      );
+      const runPromote = async (page: string, id: string, beforeRun?: () => Promise<void>) => {
+        const executor = gatewayExecutor("pod.promote", emptyFleet, () => Effect.void, pictures, {
+          homesServices: services,
+        });
+        const ctx: CommandContext = {
+          admission: {
+            id: `act-${id}`,
+            key: "pod.promote",
+            target: { kind: "host" },
+            input: { page, id },
+          },
+          caller: { kind: "human", via: "local" },
+          act: () => {
+            throw Error("no doc act");
+          },
+        } as unknown as CommandContext;
+        const bound = await executor.bind(ctx);
+        const prepared = await bound.prepare!();
+        if (beforeRun) await beforeRun();
+        const execution = {
+          prepared,
+          step: ((_k, _key, _in, run) => run(`req-${id}`)) as ActionExecution["step"],
+        } as ActionExecution;
+        return settle(executor.run(ctx, execution).pipe(Effect.provide(attemptLayer)));
+      };
+
+      // A. Read-only scratch subdirectory causes real EACCES on unchanged bytes: must refuse, roll back target, keep full source intact.
+      try {
+        await expect(
+          runPromote("locked-page", "locked-pod", async () => {
+            await chmod(lockedSub, 0o555);
+          }),
+        ).rejects.toThrow();
+        expect(existsSync(join(lockedDir, "index.html"))).toBe(true);
+        expect(existsSync(join(lockedSub, "helper.js"))).toBe(true);
+        expect(existsSync(join(home, "Pods", "locked-pod"))).toBe(false);
+      } finally {
+        await chmod(lockedSub, 0o755);
+      }
+      // Retry after restoring permissions succeeds cleanly and moves the page:
+      const retriedLocked = (await runPromote("locked-page", "locked-pod")) as Record<
+        string,
+        unknown
+      >;
+      expect(retriedLocked.key).toBe("page:@locked-pod/pages/locked-page");
+      expect(existsSync(lockedDir)).toBe(false);
+      expect(
+        existsSync(join(home, "Pods", "locked-pod", "pages", "locked-page", "sub", "helper.js")),
+      ).toBe(true);
+
+      // B. Concurrent edit to math.js after capture: must refuse (409), retain edited math.js AND index.html, and roll back target.
+      await expect(
+        runPromote("race-page", "race-pod", async () => {
+          await writeFile(join(raceDir, "math.js"), "export const n = 2;\n");
+        }),
+      ).rejects.toThrow();
+      expect(existsSync(join(raceDir, "index.html"))).toBe(true);
+      expect(await readFile(join(raceDir, "math.js"), "utf8")).toBe("export const n = 2;\n");
+      expect(existsSync(join(home, "Pods", "race-pod"))).toBe(false);
+
+      // Retry after concurrent edit captures the updated math.js cleanly:
+      const retriedRace = (await runPromote("race-page", "race-pod")) as Record<string, unknown>;
+      expect(retriedRace.key).toBe("page:@race-pod/pages/race-page");
+      expect(existsSync(raceDir)).toBe(false);
+      expect(
+        await readFile(join(home, "Pods", "race-pod", "pages", "race-page", "math.js"), "utf8"),
+      ).toBe("export const n = 2;\n");
+    } finally {
+      if (prevHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+      else process.env.PE_TOOLS_PRODUCT_HOME = prevHome;
+    }
+  });
+
+  test("PUR-016: bootstrap rolls back members when pod.json is obstructed and retries cleanly once cleared", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-pod-obstruct-"));
+    cleanup.push(root);
+    const home = join(root, "home");
+    const podsRoot = join(home, "Pods");
+    const shippedRoot = join(root, "shipped");
+    await mkdir(join(shippedRoot, "demo"), { recursive: true });
+    await writeFile(
+      join(shippedRoot, "demo", "pod.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: "demo",
+        name: "Demo",
+        version: "1.0.0",
+        entrypoints: [],
+      }),
+    );
+    await writeFile(join(shippedRoot, "demo", "README.md"), "hello demo\n");
+
+    const stateDir = join(root, "state");
+    const machine = stateMachine(stateDir);
+    let obstructManifest = true;
+    const baseContent = desktopContentStoreLayer({
+      resolveHomes: async () => [{ tier: "user", root: home, writable: true }],
+      stateRoot: () => stateTree(dirname(machine.state)),
+    });
+    const obstructingContent = Layer.effect(
+      ContentStore,
+      Effect.map(ContentStore, (real) =>
+        ContentStore.of({
+          ...real,
+          write: (at, bytes, expectArg) => {
+            if (obstructManifest && at.relPath === "Pods/demo/pod.json")
+              mkdirSync(join(podsRoot, "demo", "pod.json"), { recursive: true });
+            return real.write(at, bytes, expectArg);
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(baseContent));
+    const baseLayer = Layer.mergeAll(
+      desktopAuthorityDbLayer(join(stateDir, "pe.db")),
+      desktopBlobStoreLayer(join(stateDir, "blobs")),
+      obstructingContent,
+      Layer.succeed(
+        RunRegistry,
+        RunRegistry.of({
+          open: () => Effect.void,
+          apply: () => Effect.void,
+          assertRunAdmission: () => Effect.void,
+        }),
+      ),
+    );
+    const fullLayer = Layer.mergeAll(baseLayer, homesServiceLayer.pipe(Layer.provide(baseLayer)));
+    const scope = Scope.makeUnsafe();
+    scopes.push(scope);
+    const built = await settle(Layer.buildWithScope(fullLayer, scope));
+    const services: Context.Context<HomesServices> = Context.make(
+      HomesService,
+      Context.get(built, HomesService),
+    ).pipe(
+      Context.add(ContentStore, Context.get(built, ContentStore)),
+      Context.add(AuthorityDb, Context.get(built, AuthorityDb)),
+      Context.add(RunRegistry, Context.get(built, RunRegistry)),
+    );
+    const ledger = ledgerFixture(join(stateDir, "shipped-pods.json"));
+    const captures = pictureCaptures(join(stateDir, "captures"));
+
+    // Boot 1: real EISDIR directory obstruction on pod.json AFTER README.md landed -> must refuse AND roll back README.md!
+    const boot1 = await importShippedPods({
+      shippedRoot,
+      podsRoot,
+      machine,
+      ledger,
+      captures,
+      homesServices: services,
+    });
+    expect(boot1.outcomes.find((o) => o.archive === "demo")?.outcome).toBe("refused");
+    expect(existsSync(join(podsRoot, "demo", "README.md"))).toBe(false);
+
+    // Clear the obstruction and boot 2: must import cleanly (NOT skip as offered-before)!
+    obstructManifest = false;
+    await rm(join(podsRoot, "demo"), { recursive: true, force: true });
+    const boot2 = await importShippedPods({
+      shippedRoot,
+      podsRoot,
+      machine,
+      ledger,
+      captures,
+      homesServices: services,
+    });
+    expect(boot2.outcomes.find((o) => o.archive === "demo")?.outcome).toBe("imported");
+    expect(existsSync(join(podsRoot, "demo", "README.md"))).toBe(true);
+    expect(existsSync(join(podsRoot, "demo", "pod.json"))).toBe(true);
+    const listing = await listPackages({ podsRoots: podsRoot });
+    expect(listing.packages.some((p) => p.id === "demo")).toBe(true);
+    expect(listing.unreadable).toEqual([]);
   });
 
   test("zero pod-transfer.ts callers remain in installed-pods.ts, stage-web.ts, or pod.promote", async () => {

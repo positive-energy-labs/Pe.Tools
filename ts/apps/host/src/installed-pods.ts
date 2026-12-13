@@ -17,6 +17,7 @@ import type { RequestIdentityValue } from "@pe/host-core";
 import type { PictureCaptures } from "./captures-route.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import {
+  applyHome,
   applyHomeEdits,
   withHomesServices,
   type HomeFileEdit,
@@ -73,6 +74,8 @@ const shippedStateSchema = z.object({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   members: z.record(z.string(), z.string()),
 });
+const wasOffered = (entry?: { outcome: string }) =>
+  entry !== undefined && entry.outcome !== "refused";
 const CAPTURE_REF = /\/captures\/([0-9a-f]{64})\.png/g;
 const CAPTURE_MEMBER = /^captures\/([0-9a-f]{64})\.(png|json)$/;
 const bootstrapIdentity = (): RequestIdentityValue => ({
@@ -154,53 +157,15 @@ const adoptCaptures = async (
   for (const [p, b] of entries) if (CAPTURE_MEMBER.exec(p)?.[2] === "png") await captures.adopt(b);
 };
 
-/** Create a brand-new Pod folder directly via `HomesService.apply` (members first, `pod.json` last). */
-export async function installPodFolder(opts: {
-  id: string;
-  entries: readonly (readonly [string, Buffer])[];
-  podsRoot: string;
-  everyRoot: string | readonly string[];
-  services: Context.Context<HomesServices>;
-  identity: RequestIdentityValue;
-  captures?: PictureCaptures;
-  reconcile?: boolean;
-  concurrency?: number;
-  signal?: AbortSignal;
-}): Promise<
-  { ok: true; directory: string } | { ok: false; status: number; message: string; exists?: boolean }
-> {
-  for (const root of [opts.everyRoot].flat()) {
-    const taken = join(root, opts.id);
-    if (await lstat(taken).catch(isNotFound))
-      return {
-        ok: false,
-        status: 409,
-        message: `Pod folder already exists: ${taken}`,
-        exists: true,
-      };
+export async function podFolderConflict(
+  id: string,
+  everyRoot: string | readonly string[],
+): Promise<string | undefined> {
+  for (const root of [everyRoot].flat()) {
+    const taken = join(root, id);
+    if (await lstat(taken).catch(isNotFound)) return `Pod folder already exists: ${taken}`;
   }
-  const directory = join(opts.podsRoot, opts.id);
-  const homeRoot = dirname(opts.podsRoot);
-  const toEdit = ([p, b]: readonly [string, Buffer]): HomeFileEdit => ({
-    file: { tier: "user", root: homeRoot, path: join(directory, p) },
-    bytes: b,
-    expectedSha256: null,
-  });
-  const members = opts.entries.filter(([p]) => p !== "pod.json").map(toEdit);
-  const manifests = opts.entries.filter(([p]) => p === "pod.json").map(toEdit);
-  opts.signal?.throwIfAborted();
-  const mRes = members.length
-    ? await applyHomeEdits(opts.services, members, opts.identity, { concurrency: opts.concurrency })
-    : { ok: true as const, value: [] };
-  const fRes =
-    mRes.ok && manifests.length
-      ? await applyHomeEdits(opts.services, manifests, opts.identity)
-      : mRes;
-  if (!fRes.ok) return { ok: false, status: fRes.refused.status, message: fRes.refused.message };
-  await adoptCaptures(opts.entries, opts.captures);
-  await activateImportedPackage(opts.id, opts.podsRoot);
-  if (opts.reconcile) await reconcilePackageChanges();
-  return { ok: true, directory };
+  return undefined;
 }
 
 function vendorSettings(podId: string, files: Map<string, Buffer>, listing: PackageListing): void {
@@ -377,22 +342,30 @@ async function offerOne(
     return { archive, sha256: fingerprint, outcome: "updated", id, folder: installed.folder };
   }
 
-  const created = await installPodFolder({
-    id,
-    entries: [...files.entries()],
-    podsRoot: env.podsRoot,
-    everyRoot: env.everyRoot,
-    services: env.services,
-    identity: bootstrapIdentity(),
-    captures: env.captures,
+  const conflict = await podFolderConflict(id, env.everyRoot);
+  if (conflict) return present(conflict);
+  const dir = join(env.podsRoot, id);
+  const edits: HomeFileEdit[] = [...files.entries()]
+    .sort(([a], [b]) => Number(a === "pod.json") - Number(b === "pod.json"))
+    .map(([p, b]) => ({
+      file: { tier: "user", root: env.homeRoot, path: join(dir, p) },
+      bytes: b,
+      expectedSha256: null,
+    }));
+  env.signal?.throwIfAborted();
+  const created = await applyHomeEdits(env.services, edits, bootstrapIdentity(), {
     concurrency: 8,
-    signal: env.signal,
   });
-  if (!created.ok)
-    return created.exists
-      ? present(created.message)
-      : { archive, sha256: fingerprint, outcome: "refused", reason: created.message };
+  if (!created.ok) {
+    await pruneEmptyDirs(
+      env.podsRoot,
+      edits.map((e) => e.file.path),
+    );
+    return { archive, sha256: fingerprint, outcome: "refused", reason: created.refused.message };
+  }
+  await adoptCaptures(files, env.captures);
   recordState();
+  await activateImportedPackage(id, env.podsRoot);
   return { archive, sha256: fingerprint, outcome: "imported", id, folder: id };
 }
 
@@ -414,16 +387,19 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
     const existing = await listPackages({ podsRoots: everyRoot });
     options.signal?.throwIfAborted();
     const def = scriptingWorkspaceIdentity.defaultWorkspaceKey;
-    if (!existing.packages.some((p) => p.id === def)) {
+    if (
+      !existing.packages.some((p) => p.id === def) &&
+      !(await podFolderConflict(def, everyRoot))
+    ) {
       const body = `${JSON.stringify({ schemaVersion: 2, id: def, name: def, version: "0.1.0", entrypoints: [] }, null, 2)}\n`;
-      await installPodFolder({
-        id: def,
-        entries: [["pod.json", Buffer.from(body)]],
-        podsRoot,
-        everyRoot,
+      const wrote = await applyHome(
         services,
-        identity: bootstrapIdentity(),
-      });
+        { tier: "user", root: homeRoot, path: join(podsRoot, def, "pod.json") },
+        body,
+        null,
+        bootstrapIdentity(),
+      );
+      if (wrote.ok) await activateImportedPackage(def, podsRoot);
     }
     if (!shippedRoot) return { shippedRoot, outcomes: [] };
     let shipped: PackageListing;
@@ -471,20 +447,22 @@ async function run(options: ShippedPodOptions): Promise<ShippedPodsReport> {
             options.captures,
           );
           const installed = installedById.get(pod.id);
-          if (ledger.offered[fingerprint] && !installed)
+          const offeredBefore = wasOffered(ledger.offered[fingerprint]);
+          if (offeredBefore && !installed)
             return { archive: pod.folder, sha256: fingerprint, outcome: "offered-before" };
           const outcome = await offerOne(env, pod, installed, files, hashes, fingerprint);
           const recorded: ShippedPodOutcome =
-            ledger.offered[fingerprint] &&
+            offeredBefore &&
             outcome.outcome === "present" &&
             (!installed || !hasShippedPodUpdateRefusal(installed.id))
               ? { archive: pod.folder, sha256: fingerprint, outcome: "offered-before" }
               : outcome;
-          ledger.offered[fingerprint] = {
-            archive: pod.folder,
-            at: new Date().toISOString(),
-            outcome: recorded.outcome,
-          };
+          if (recorded.outcome !== "refused")
+            ledger.offered[fingerprint] = {
+              archive: pod.folder,
+              at: new Date().toISOString(),
+              outcome: recorded.outcome,
+            };
           return recorded;
         } catch (error) {
           options.signal?.throwIfAborted();

@@ -145,8 +145,7 @@ export async function raceTimeout<T>(work: Promise<T>, ms: number, onTimeout: ()
           } catch (e) {
             fail(e);
           }
-        }, ms);
-        timer.unref();
+        }, ms).unref();
       }),
     ]);
   } finally {
@@ -154,12 +153,12 @@ export async function raceTimeout<T>(work: Promise<T>, ms: number, onTimeout: ()
   }
 }
 
-export function isPackageMember(path: string): boolean {
-  const parts = packageMemberPathSchema.parse(path).toLowerCase().split("/");
-  return !parts.some(
-    (p) => DEBRIS.has(p) || p === ".env" || p.startsWith(".env.") || p === "context.token",
-  );
-}
+export const isPackageMember = (path: string) =>
+  !packageMemberPathSchema
+    .parse(path)
+    .toLowerCase()
+    .split("/")
+    .some((p) => DEBRIS.has(p) || p === ".env" || p.startsWith(".env.") || p === "context.token");
 
 export const imageMediaType = (path: string) => {
   const media = PAGE_MEDIA[extname(path).toLowerCase()];
@@ -235,18 +234,21 @@ export const setShippedPodUpdateRefusal = (id: string, notice?: string) =>
   notice === undefined ? void updateRefusals.delete(id) : void updateRefusals.set(id, notice);
 export const hasShippedPodUpdateRefusal = (id: string) => updateRefusals.has(id);
 
-function projectDiagnostics(id: string, issues: readonly MemberIssue[]): MemberIssue[] {
+const projectDiagnostics = (id: string, issues: readonly MemberIssue[]): MemberIssue[] => {
   const out = issues.filter((i) => i.code !== "ShippedExampleUpdateKept");
   const notice = updateRefusals.get(id);
-  if (notice)
-    out.push({
-      code: "ShippedExampleUpdateKept",
-      path: "pod.json",
-      message: notice,
-      severity: "warning",
-    });
-  return out;
-}
+  return notice
+    ? [
+        ...out,
+        {
+          code: "ShippedExampleUpdateKept",
+          path: "pod.json",
+          message: notice,
+          severity: "warning",
+        },
+      ]
+    : out;
+};
 
 /* ── ONE directory walker & Pod reader ───────────────────────────────────────────────────── */
 
@@ -300,7 +302,9 @@ export async function captureDirectory(
             schema = typeof parsed?.$schema === "string" ? parsed.$schema : null;
           } catch {
             diagnostics.push({
-              ...problem("JsonParseError", path, "Member is not valid JSON."),
+              code: "JsonParseError",
+              path,
+              message: "Member is not valid JSON.",
               severity: "warning",
             });
           }
@@ -445,28 +449,26 @@ async function walkPodsHome(
   const packages: AdmittedPackage[] = [];
   const unreadable: { folder: string; message: string }[] = [];
   await Promise.all(
-    entries
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map(async (entry) => {
+    entries.map(async (entry) => {
+      signal.throwIfAborted();
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
+      const dir = join(podsRoot, entry.name);
+      try {
+        if (entry.isSymbolicLink()) throw Error("Pod folders cannot be links.");
+        if (
+          !(await lstat(join(dir, "pod.json")).catch((e: NodeJS.ErrnoException) =>
+            e.code === "ENOENT" ? null : Promise.reject(e),
+          ))
+        )
+          return;
+        packages.push(await readPackageDirectory(dir, entry.name, signal));
+      } catch (err) {
         signal.throwIfAborted();
-        if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
-        const dir = join(podsRoot, entry.name);
-        try {
-          if (entry.isSymbolicLink()) throw Error("Pod folders cannot be links.");
-          try {
-            await lstat(join(dir, "pod.json"));
-          } catch (err) {
-            if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-            throw err;
-          }
-          packages.push(await readPackageDirectory(dir, entry.name, signal));
-        } catch (err) {
-          signal.throwIfAborted();
-          const prior = priorByDir.get(rootKey(dir));
-          if (prior && isIo(err)) packages.push({ ...prior, rereadFailure: message(err) });
-          else unreadable.push({ folder: entry.name, message: message(err) });
-        }
-      }),
+        const prior = priorByDir.get(rootKey(dir));
+        if (prior && isIo(err)) packages.push({ ...prior, rereadFailure: message(err) });
+        else unreadable.push({ folder: entry.name, message: message(err) });
+      }
+    }),
   );
   packages.sort((a, b) => a.folder.localeCompare(b.folder));
   unreadable.sort((a, b) => a.folder.localeCompare(b.folder));
@@ -801,21 +803,17 @@ export function createPodIndex(
 
   const refresh = () => {
     const next = queue.catch(() => current).then(() => (closed ? current : scan()));
-    queue = next;
-    void next.catch(() => {});
+    void (queue = next).catch(() => {});
     return next;
   };
   const stopRoots = options.packages
     ? undefined
-    : observeContentRoots(() => {
-        if (!closed) void refresh();
-      });
+    : observeContentRoots(() => !closed && void refresh());
 
   return {
     ready,
-    requestRefresh: () => {
-      if (!closed && Date.now() - refreshedAt >= contentRootsRefreshMs) return refresh();
-    },
+    requestRefresh: () =>
+      !closed && Date.now() - refreshedAt >= contentRootsRefreshMs ? refresh() : undefined,
     refresh,
     listing: () => current,
     listingOutcome: () =>
