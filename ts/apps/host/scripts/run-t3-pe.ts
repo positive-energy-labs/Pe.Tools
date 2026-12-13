@@ -34,7 +34,7 @@ const { values } = parseArgs({
 const usage = `Usage: node apps/host/scripts/run-t3-pe.ts [--t3-dir <path>] [--port <n>] [--base-dir <dir>] [--dev <url>]
 
   --t3-dir <path>    Use a built p3 checkout for co-development. Default: the Windows x64 runtime
-                     pinned by product.payloads.json, downloaded and verified on first use.
+                     pinned by product.payloads.json. Other platforms use a local plugin host.
   --port <n>         The SDK chooses the checkout port unless one is specified.
   --base-dir <dir>   T3 stores threads and auth under this directory. Defaults to checkout state.
   --frontend         Start the checkout Vite frontend once the plugin holds the service claim.
@@ -68,19 +68,20 @@ if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536))
 /** Each input the server needs, and the one command that produces it. */
 const runtime = t3Dir
   ? { directory: resolve(t3Dir, "apps", "server"), revision: undefined }
-  : await preparePinnedT3Runtime().catch((error: Error) => fail(error.message));
-const bundledT3Web = join(runtime.directory, "dist", "client", "index.html");
+  : process.platform === "win32"
+    ? await preparePinnedT3Runtime().catch((error: Error) => fail(error.message))
+    : undefined;
+const bundledT3Web = runtime && join(runtime.directory, "dist", "client", "index.html");
+const t3Web =
+  t3Dir && bundledT3Web && !existsSync(bundledT3Web)
+    ? resolve(t3Dir, "apps", "web", "dist", "index.html")
+    : bundledT3Web;
 const inputs = {
   server: {
-    path: join(runtime.directory, "dist", "bin.mjs"),
+    path: runtime
+      ? join(runtime.directory, "dist", "bin.mjs")
+      : join(hostDir, "scripts", "portable-plugin-host.ts"),
     make: "build the server in the p3 checkout",
-  },
-  t3Web: {
-    path:
-      t3Dir && !existsSync(bundledT3Web)
-        ? resolve(t3Dir, "apps", "web", "dist", "index.html")
-        : bundledT3Web,
-    make: "T3CODE_WEB_BASE=/_t3/ vp build in the p3 checkout's apps/web",
   },
   plugin: {
     path: source ? join(hostDir, "src", "plugin.ts") : join(hostDir, "dist", "pe-plugin.mjs"),
@@ -93,7 +94,7 @@ const inputs = {
 };
 for (const { path, make } of [
   inputs.server,
-  inputs.t3Web,
+  ...(t3Web ? [{ path: t3Web, make: "build the p3 web app with T3CODE_WEB_BASE=/_t3/" }] : []),
   inputs.plugin,
   ...(source ? [] : [inputs.web]),
 ])
@@ -134,22 +135,26 @@ if (!source) {
 }
 
 // T3 under the plugin lives at /_t3/; a web build for / would load blank (T3 refuses it too).
-if (!readFileSync(inputs.t3Web.path, "utf8").includes('src="/_t3/assets/'))
-  fail(`${inputs.t3Web.path} is not built for /_t3/ (${inputs.t3Web.make}).`);
+if (t3Web && !readFileSync(t3Web, "utf8").includes('src="/_t3/assets/'))
+  fail(`${t3Web} is not built for /_t3/. Rebuild the p3 web app with T3CODE_WEB_BASE=/_t3/.`);
 
 // T3's desktop bootstrap requires a concrete port. The SDK chooses the remembered port
 // when free. Its zero result means bind elsewhere before attempting the claim.
 const installedPort = Number(new URL(hostProcessIdentity.defaultHostBaseUrl).port);
 if (port === installedPort) fail("This port is reserved for the installed host.");
-let listen = port ?? (await chooseServicePort(config.rootPath, config.serviceName, 0));
-if (!listen || listen === installedPort) {
-  const probe = createServer().listen(0, "127.0.0.1");
+async function probePort(port: number) {
+  const probe = createServer().listen({ port, host: "127.0.0.1", exclusive: true });
   await once(probe, "listening");
-  const address = probe.address();
-  if (!address || typeof address === "string") throw Error("No TCP port available.");
-  listen = address.port;
-  await new Promise<void>((done) => probe.close(() => done()));
+  try {
+    const address = probe.address();
+    if (!address || typeof address === "string") throw Error("No TCP port available.");
+    return address.port;
+  } finally {
+    await new Promise<void>((done) => probe.close(() => done()));
+  }
 }
+let listen = port ?? (await chooseServicePort(config.rootPath, config.serviceName, 0));
+if (!listen || listen === installedPort) listen = await probePort(0);
 
 const baseDir = values["base-dir"]
   ? resolve(values["base-dir"])
@@ -157,13 +162,9 @@ const baseDir = values["base-dir"]
 const args = [
   ...(source ? ["--import", import.meta.resolve("tsx")] : []),
   inputs.server.path,
-  "serve",
-  "--port",
-  String(listen),
-  "--base-dir",
-  baseDir,
-  "--bootstrap-fd",
-  "0",
+  ...(runtime
+    ? ["serve", "--port", String(listen), "--base-dir", baseDir, "--bootstrap-fd", "0"]
+    : [String(listen)]),
 ];
 const env = {
   ...process.env,
@@ -185,7 +186,7 @@ const env = {
 console.log(
   [
     `run-t3-pe: ${process.execPath} ${args.join(" ")}`,
-    ...(runtime.revision ? [`  Pinned p3 revision: ${runtime.revision}`] : []),
+    ...(runtime?.revision ? [`  Pinned p3 revision: ${runtime.revision}`] : []),
     `  T3CODE_PLUGIN_ENTRY=${env.T3CODE_PLUGIN_ENTRY}`,
     `  PE_TOOLS_WEB_DIST=${env.PE_TOOLS_WEB_DIST}`,
     ...(values.dev
@@ -244,9 +245,8 @@ async function prepareTakeover() {
     JSON.parse(readFileSync(path, "utf8")).token === process.env.PE_SERVICE_LEASE_TOKEN;
   console.log(`Taking over checkout service ${serviceName}`);
   if (!inherited) {
-    // Let the SDK reconcile abandoned leases before attempting exclusive creation.
-    await sweepDeadServiceFiles(rootPath, { prefix: serviceName });
     const deadline = Date.now() + 90_000;
+    let waiting = false;
     while (true) {
       assertParentConnected();
       try {
@@ -255,6 +255,10 @@ async function prepareTakeover() {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline)
           throw error;
+        // A supervisor can die at any point in the wait. The SDK reconciles its lease.
+        await sweepDeadServiceFiles(rootPath, { prefix: serviceName });
+        if (!waiting) console.log("Waiting for checkout supervisor lease");
+        waiting = true;
         await delay(100);
       }
     }
@@ -270,6 +274,7 @@ async function prepareTakeover() {
     if (current) {
       if (current.instanceId !== incumbent.instanceId)
         throw Error("The checkout service changed during takeover.");
+      if (port !== undefined && port !== current.port) await probePort(port);
       assertParentConnected();
       await requestFromOwner(current, hostProcessIdentity.shutdownPath);
       const deadline = Date.now() + 30_000;
@@ -305,7 +310,7 @@ const child = spawn(process.execPath, args, {
   stdio: ["pipe", "inherit", "inherit", "ipc"],
   windowsHide: true,
 });
-console.log(`T3 server pid=${child.pid}`);
+console.log(`Plugin host pid=${child.pid}`);
 let stopping = false;
 let failed = false;
 const stop = () => {
@@ -351,19 +356,21 @@ child.on("message", (claim) => {
 });
 // T3's desktop envelope (DesktopBackendBootstrap). It reads fd 0 once and closes it; T3 derives
 // the rotating owner token from the secret, and only Pe's loopback sign-in door asks for one.
-child.stdin!.end(
-  JSON.stringify({
-    mode: "desktop",
-    noBrowser: true,
-    port: listen,
-    host: "127.0.0.1",
-    t3Home: baseDir,
-    desktopBootstrapToken: "derived-from-secret",
-    desktopBootstrapSecret: randomBytes(32).toString("base64url"),
-    tailscaleServeEnabled: false,
-    tailscaleServePort: 443,
-  }) + "\n",
-);
+if (runtime)
+  child.stdin!.end(
+    JSON.stringify({
+      mode: "desktop",
+      noBrowser: true,
+      port: listen,
+      host: "127.0.0.1",
+      t3Home: baseDir,
+      desktopBootstrapToken: "derived-from-secret",
+      desktopBootstrapSecret: randomBytes(32).toString("base64url"),
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    }) + "\n",
+  );
+else child.stdin!.end();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);
 if (supervised) {
   process.once("disconnect", stop);

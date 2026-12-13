@@ -344,9 +344,8 @@ checkout's. The launcher requires a web build made for this checkout.
 On Windows x64, the launcher verifies the archive pinned in `product.payloads.json` on first use and
 caches the extracted runtime under `%LOCALAPPDATA%/Positive Energy/Pe.Tools/cache/t3-runtime/<sha256>`.
 `python tools/acceptance.py setup <run> --web` prepares that runtime and builds the checkout's Pe
-plugin and web app. Use `--t3-dir` for a built p3 checkout when co-developing the fork. Linux needs
-a built checkout until a Linux runtime archive is published and pinned. Set `T3CODE_PE_DIR`
-to its path for `@pe/host` start, attach, watch, host tests, and Chromium product tests.
+plugin and web app. Use `--t3-dir` for a built p3 checkout when co-developing the fork. On Linux the checkout launches the same Pe plugin on a loopback HTTP/WebSocket server.
+Set `T3CODE_PE_DIR` to a built p3 checkout to include T3 sessions, providers, and web.
 `start` loads the source plugin with the Pe backend only. `attach` adds Vite after the
 service claim succeeds. The dev watcher restarts the same launcher when host sources change.
 

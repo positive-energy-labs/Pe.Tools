@@ -136,7 +136,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const file = await waitFor(() => readServiceFile(appBase, hostOwnership.serviceName));
     expect(file.port).toBeGreaterThan(0);
     expect(reveal(file.token)).toMatch(/^[0-9a-f-]{36}$/);
-    expect(log).toContain(`T3 server pid=${file.pid}\n`);
+    expect(log).toContain(`Plugin host pid=${file.pid}\n`);
     expect(file.lane).toBe("dev");
 
     const base = `http://127.0.0.1:${file.port}`;

@@ -259,6 +259,7 @@ export default async function registerPePlugin(
   const requestScope = Scope.forkUnsafe(pluginScope, "parallel");
   let boundPort = 0;
   let activePort = (req?: IncomingMessage) => boundPort || req?.socket.localPort || 0;
+  let claimedExporter: ReceiptExport["Service"] | undefined;
   let claimPromise: Promise<void> | undefined;
   let closed = false;
   let shutdownPromise: Promise<void> | undefined;
@@ -293,11 +294,24 @@ export default async function registerPePlugin(
       yield* Effect.addFinalizer(() => Effect.sync(release));
     }
     // T3 owns fatal exit. Observing preserves local evidence and Node's fatal handling.
-    const fatal = (error: Error, origin: string) =>
-      writeFatalEvidence(
-        origin === "unhandledRejection" ? "process.unhandled-rejection" : "process.uncaught",
-        error,
-      );
+    const fatal = (error: Error, origin: string) => {
+      const code =
+        origin === "unhandledRejection" ? "process.unhandled-rejection" : "process.uncaught";
+      writeFatalEvidence(code, error);
+      if (claimedExporter) {
+        // Node exits after the monitor returns. Commit locally under SQLite's bounded busy timeout.
+        // effect-edge: process-main
+        const result = Effect.runSyncExit(
+          claimedExporter.recordEffect({ kind: "diagnostic", code }),
+        );
+        if (Exit.isFailure(result))
+          console.error("Could not commit fatal diagnostic", result.cause);
+        // Give the exporter's bounded drain any time the outer server allows before exit.
+        void claimedExporter
+          .close()
+          .catch((error) => console.error("Fatal telemetry drain failed", error));
+      }
+    };
     process.on("uncaughtExceptionMonitor", fatal);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => process.off("uncaughtExceptionMonitor", fatal)),
@@ -506,6 +520,11 @@ export default async function registerPePlugin(
     // Write the exact schemaVersion 3 service receipt file on bind so Pe.Host.Tray,
     // Pe.App, Edge PWA, and @pe/browser attach cleanly with zero tray rewrites.
     const claim = acquireHostServiceClaim(port, Math.round(process.uptime() * 1000)).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          claimedExporter = runtime.telemetry;
+        }),
+      ),
       Effect.tap(({ claim }) =>
         runtime.telemetry
           .recordEffect({

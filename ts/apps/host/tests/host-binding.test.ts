@@ -1,4 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { exited, stopOwned, wait } from "../../../tests/e2e/owned-runtime.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -101,3 +109,106 @@ const temp = () => {
   roots.push(root);
   return root;
 };
+
+test("the launcher selects a free port, the plugin claims it and records a fatal diagnostic before exit", async () => {
+  const root = temp();
+  const foreign = createServer((_req, res) => res.end("existing listener"));
+  const home = process.env.PE_TOOLS_PRODUCT_HOME;
+  process.env.PE_TOOLS_PRODUCT_HOME = root;
+  let host: ChildProcess | undefined;
+  try {
+    foreign.listen(0, "127.0.0.1");
+    await once(foreign, "listening");
+    const addr = foreign.address();
+    if (!addr || typeof addr === "string") throw Error("Expected a loopback port");
+    const cwd = join(import.meta.dirname, "..");
+    const build = join(root, "fixture");
+    const exec = promisify(execFile);
+    await exec(
+      "dotnet",
+      ["build", "scripts/launcher-fixture/LauncherFixture.csproj", "-o", build],
+      { cwd },
+    );
+    const resolvePort = async (preferred: number) =>
+      Number(
+        (
+          await exec("dotnet", [
+            join(build, "LauncherFixture.dll"),
+            "--resolve-port",
+            String(preferred),
+          ])
+        ).stdout.trim(),
+      );
+    const port = await resolvePort(addr.port);
+    expect(port).toBeGreaterThan(0);
+    expect(port).not.toBe(addr.port);
+    expect(await resolvePort(port)).toBe(port);
+
+    const cfg = resolveDesktopHostConfig(["--no-revit"]);
+    const trigger = join(root, "crash-pid");
+    const preload = join(root, "crash.mjs");
+    writeFileSync(
+      preload,
+      `
+      import { readFileSync, existsSync } from "node:fs";
+      import { isMainThread } from "node:worker_threads";
+      const trigger = ${JSON.stringify(trigger)};
+      if (isMainThread) setInterval(() => {
+        if (existsSync(trigger) && readFileSync(trigger, "utf8") === String(process.pid))
+          throw Error("claimed host crash witness");
+      }, 50).unref();
+    `,
+    );
+    host = spawn(
+      process.execPath,
+      ["scripts/run-t3-pe.ts", "--no-web", "--no-revit", "--port", String(port)],
+      {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+        env: {
+          ...process.env,
+          NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=" + pathToFileURL(preload).href]
+            .filter(Boolean)
+            .join(" "),
+        },
+      },
+    );
+    let log = "";
+    for (const stream of [host.stdout, host.stderr])
+      stream?.on("data", (chunk) => {
+        log = (log + chunk).slice(-6000);
+      });
+    const receipt = await wait(
+      async () => {
+        if (host!.exitCode !== null) throw Error(log);
+        return (await discoverService(cfg.rootPath, cfg.serviceName)) ?? undefined;
+      },
+      "plugin claim",
+      90_000,
+    );
+    expect(receipt.port).toBe(port);
+    expect((await fetch(`http://127.0.0.1:${port}/host/status`)).status).toBe(200);
+    expect(await (await fetch(`http://127.0.0.1:${addr.port}/`)).text()).toBe("existing listener");
+
+    writeFileSync(trigger, String(receipt.pid));
+    await exited(host, 15_000);
+    expect(host.exitCode).toBeGreaterThan(0);
+    expect(readFileSync(join(cfg.rootPath, "logs", "host-fatal.jsonl"), "utf8")).toContain(
+      "claimed host crash witness",
+    );
+    using db = new DatabaseSync(desktopPeDbPath(cfg), { readOnly: true });
+    const rows = db
+      .prepare(
+        "SELECT json_extract(payload_json, '$.body.code') AS code FROM host_fact WHERE kind = 'receipt' AND json_extract(payload_json, '$.body.kind') = 'diagnostic'",
+      )
+      .all();
+    expect(rows).toContainEqual({ code: "process.uncaught" });
+  } finally {
+    if (host?.connected) host.disconnect();
+    if (host) await exited(host, 20_000).catch(() => stopOwned(host!));
+    if (home === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+    else process.env.PE_TOOLS_PRODUCT_HOME = home;
+    foreign.closeAllConnections();
+    await new Promise<void>((done) => foreign.close(() => done()));
+  }
+}, 150_000);

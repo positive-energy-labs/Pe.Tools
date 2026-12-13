@@ -76,7 +76,7 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
           const service = await readServiceFile(appBase, name);
           if (
             !service ||
-            !output.includes(`T3 server pid=${service.pid}\n`) ||
+            !output.includes(`Plugin host pid=${service.pid}\n`) ||
             !output.includes("Browser: http")
           )
             return false;

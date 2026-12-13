@@ -65,7 +65,7 @@ async function run() {
         f.endsWith(".json"),
       )) {
         const row = JSON.parse(await readFile(join(serviceDir, file), "utf8").catch(() => "{}"));
-        if (!log.includes(`T3 server pid=${row.pid}\n`)) continue;
+        if (!log.includes(`Plugin host pid=${row.pid}\n`)) continue;
         phases.serviceFile ??= at();
         // The SDK loader's own readiness probe: the payload's `service.health` route.
         const ok = await fetch(`http://127.0.0.1:${row.port}/host/status`, {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { once } from "node:events";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,8 +27,13 @@ test(
     const claimPath = join(root, "state/service/host.json");
     const serverLog = join(root, "started");
     const windowLog = join(root, "opened");
+    const openedWindows = async () =>
+      Promise.all(
+        (await readdir(windowLog)).map((name) => readFile(join(windowLog, name), "utf8")),
+      );
     const jobLog = join(root, "job.log");
     const ready = join(root, "publish-receipt");
+    const foreign = createServer((_req, res) => res.end("existing listener"));
     const launches = [];
     const open = async (option) => {
       const child = spawn(host, [option], {
@@ -44,6 +50,9 @@ test(
       (await readFile(serverLog, "utf8")).trim().split("\n").filter(Boolean).map(Number);
     let coldOpens = [];
     try {
+      foreign.listen(0, "127.0.0.1");
+      await once(foreign, "listening");
+      const preferredPort = foreign.address().port;
       const build = join(root, "build");
       execFileSync(
         "dotnet",
@@ -67,24 +76,27 @@ test(
         mkdirSync(dir, { recursive: true });
       copyFileSync(process.execPath, node);
       writeFileSync(serverLog, "");
-      writeFileSync(windowLog, "");
+      mkdirSync(windowLog);
       writeFileSync(
         join(root, "product.payloads.json"),
         JSON.stringify({
-          payloads: [{ name: "host", service: { preferredPort: 5180 } }],
+          payloads: [{ name: "host", service: { preferredPort } }],
         }),
       );
       writeFileSync(
         script,
         `
       import assert from "node:assert/strict";
+      import { spawn } from "node:child_process";
       import { appendFile, access, rename, writeFile } from "node:fs/promises";
       import { createServer } from "node:http";
       import { setTimeout as pause } from "node:timers/promises";
       import { once } from "node:events";
       let input = "";
       for await (const chunk of process.stdin) input += chunk;
-      const { desktopBootstrapSecret: secret, desktopBootstrapToken: token } = JSON.parse(input);
+      const { desktopBootstrapSecret: secret, desktopBootstrapToken: token, port } = JSON.parse(input);
+      assert.equal(Number(process.argv[process.argv.indexOf("--port") + 1]), port);
+      assert.notEqual(port, ${preferredPort});
       assert.match(secret, /^[a-f0-9]{64}$/);
       assert.equal(token, "");
       assert.deepEqual(process.argv.slice(-2), ["--bootstrap-fd", "0"]);
@@ -96,14 +108,19 @@ test(
         if (attempt === 150) throw Error("No fixture readiness signal");
         await pause(100);
       }
+      const start = new Date(Date.now() - process.uptime() * 1000).toISOString();
+      const receipt = ${JSON.stringify(claimPath)};
+      const tray = spawn(${JSON.stringify(join(trayDir, "Pe.Host.Tray.exe"))}, [
+        "--parent-pid", String(pid), "--parent-start", start, "--service-file", receipt,
+      ], { stdio: ["pipe", "ignore", "inherit"] });
       const server = createServer((_req, res) => {
+        tray.stdin.end();
         res.end();
         server.close();
-      }).listen(0, "127.0.0.1");
+      }).listen(port, "127.0.0.1");
       await once(server, "listening");
-      const receipt = ${JSON.stringify(claimPath)};
       await writeFile(receipt + ".new", JSON.stringify({
-        pid, port: server.address().port, processStartUtc: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+        pid, port: server.address().port, processStartUtc: start,
         schemaVersion: 3, lane: "installed", instanceId: "fixture", version: "0.7.42",
         token: "fixture-service-token", health: "/host/status",
       }));
@@ -112,21 +129,21 @@ test(
     `,
       );
 
-      assert.equal(await open("--show-tray"), 1);
-      assert.deepEqual(await serverPids(), [], "--show-tray must leave Node stopped");
-      coldOpens = [open("--open"), open("--open")];
+      // Cold tray activation starts the host; concurrent opens must reuse it.
+      coldOpens = [open("--show-tray")];
       for (const launch of coldOpens) void launch.catch(() => {});
       for (let attempt = 0; (await serverPids()).length === 0 && attempt < 30; attempt++)
         await pause(100);
-      assert.equal((await serverPids()).length, 1, "cold --open must start one Node");
-      assert.equal(await readFile(windowLog, "utf8"), "", "wait for the live service receipt");
+      assert.equal((await serverPids()).length, 1, "cold --show-tray must start one Node");
+      coldOpens.push(open("--open"), open("--open"));
+      assert.deepEqual(await openedWindows(), [], "wait for the live service receipt");
       writeFileSync(ready, "");
-      assert.deepEqual(await Promise.all(coldOpens), [0, 0]);
+      assert.deepEqual(await Promise.all(coldOpens), [0, 0, 0]);
       const { port, pid } = JSON.parse(await readFile(claimPath, "utf8"));
       const url = `http://127.0.0.1:${port}/`;
-      assert.deepEqual((await readFile(windowLog, "utf8")).trim().split("\n"), [url, url]);
+      assert.deepEqual(await openedWindows(), [url, url]);
       assert.equal(await open("--open"), 0);
-      assert.deepEqual((await readFile(windowLog, "utf8")).trim().split("\n"), [url, url, url]);
+      assert.deepEqual(await openedWindows(), [url, url, url]);
       assert.deepEqual(await serverPids(), [pid], "warm --open must reuse the live Node");
       const recordedJobs = (await readFile(jobLog, "utf8")).trim().split("\n").filter(Boolean);
       assert.equal(recordedJobs[0], "Pe.Host.exe:True", "Host must enable explicit breakaway only");
@@ -153,7 +170,13 @@ test(
       const [badCode] = await once(badBreakaway, "exit");
       assert.equal(badCode, 1, "--breakaway without an executable must exit 1");
       assert.equal((await fetch(url)).ok, true);
+      assert.equal(
+        await (await fetch(`http://127.0.0.1:${preferredPort}`)).text(),
+        "existing listener",
+      );
     } finally {
+      foreign.closeAllConnections();
+      foreign.close();
       for (const { pid } of launches) {
         if (pid === undefined) continue;
         try {
@@ -319,9 +342,14 @@ test(
     const cli = execFileSync(pea, args, { cwd: root, encoding: "utf8", windowsHide: true });
     assert.deepEqual(JSON.parse(cli), { args, cwd: root });
 
+    const foreign = createServer((_req, res) => res.end("existing listener"));
+    foreign.listen(0, "127.0.0.1");
+    await once(foreign, "listening");
+    t.after(() => foreign.close());
+    const preferredPort = foreign.address().port;
     artifact(
       "product.payloads.json",
-      JSON.stringify({ payloads: [{ name: "host", service: { preferredPort: 5180 } }] }),
+      JSON.stringify({ payloads: [{ name: "host", service: { preferredPort } }] }),
     );
     artifact(
       "bin/t3/dist/bin.mjs",
@@ -333,7 +361,7 @@ test(
     const server = createServer((req, res) => {
       res.end();
       server.close();
-    }).listen(0, "127.0.0.1", () => {
+    }).listen(bootstrap.port, "127.0.0.1", () => {
       console.log(JSON.stringify({
         pid: process.pid, port: server.address().port, argv: process.argv.slice(2), bootstrap,
         web: process.env.PE_TOOLS_WEB_DIST, plugin: process.env.T3CODE_PLUGIN_ENTRY,
@@ -354,12 +382,17 @@ test(
       }),
     ]);
     const server = JSON.parse(line);
+    assert.notEqual(server.port, preferredPort);
+    assert.equal(
+      await (await fetch(`http://127.0.0.1:${preferredPort}`)).text(),
+      "existing listener",
+    );
     assert.deepEqual(server.argv, [
       "serve",
       "--mode",
       "desktop",
       "--port",
-      "5180",
+      String(server.port),
       "--host",
       "127.0.0.1",
       "--base-dir",
@@ -371,7 +404,7 @@ test(
       mode: "desktop",
       noBrowser: true,
       host: "127.0.0.1",
-      port: 5180,
+      port: server.port,
       tailscaleServeEnabled: false,
       tailscaleServePort: 443,
     });
