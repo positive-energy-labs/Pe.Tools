@@ -13,8 +13,8 @@ export const DIAGRAM_TOOL_ID = "diagram";
 
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
-export const diagramShapes = ["box", "round", "stadium", "circle", "diamond", "cylinder"] as const;
-export const diagramEdgeStyles = ["solid", "dashed", "thick"] as const;
+const diagramShapes = ["box", "round", "stadium", "circle", "diamond", "cylinder"] as const;
+const diagramEdgeStyles = ["solid", "dashed", "thick"] as const;
 
 const idSchema = z
   .string()
@@ -131,8 +131,8 @@ export const diagramSpecSchema = z
     });
   });
 
-export type DiagramSpec = z.output<typeof diagramSpecSchema>;
-export type DiagramSpecInput = z.input<typeof diagramSpecSchema>;
+type DiagramSpec = z.output<typeof diagramSpecSchema>;
+type DiagramSpecInput = z.input<typeof diagramSpecSchema>;
 
 /**
  * Label text as a quoted mermaid string that cannot close its node, edge, or group, start a
@@ -162,7 +162,7 @@ const GLYPH: Record<string, string> = {
   "`": "ˋ",
 };
 
-export function mermaidLabel(text: string): string {
+function mermaidLabel(text: string): string {
   const safe = text
     .replace(/["[\](){}|<>&#;%\\*~`]/g, (char) => GLYPH[char]!)
     .replace(/\t/g, " ")

@@ -55,7 +55,7 @@ const observed = <K extends string, P extends z.ZodRawShape, E extends z.ZodType
 const sha = z.string();
 const memberHash = z.strictObject({ path: z.string(), sha256: sha });
 const jsonValue: z.ZodType<GraphJsonValue> = z.json();
-export const directorySnapshotSchema = z.strictObject({
+const directorySnapshotSchema = z.strictObject({
   members: z.array(memberHash),
   diagnostics: z.array(packageDiagnosticSchema),
 });
@@ -139,37 +139,6 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
   heldSchema,
 ]);
 export type CommandRefusal = z.infer<typeof commandRefusalSchema>;
-export function commandCounts(
-  rows: readonly { state: import("./action-receipts.ts").ActionReceipt["state"] }[],
-) {
-  const counts = { completed: 0, failed: 0, cancelled: 0, running: 0, unresolved: 0 };
-  for (const row of rows) {
-    switch (row.state) {
-      case "succeeded":
-        counts.completed++;
-        break;
-      case "failed":
-        counts.failed++;
-        break;
-      case "cancelled":
-        counts.cancelled++;
-        break;
-      case "running":
-        counts.running++;
-        break;
-      case "unknown":
-      case "incomplete":
-        counts.unresolved++;
-        break;
-      default: {
-        const unhandled: never = row.state;
-        throw new TypeError(`Unknown command state ${unhandled}`);
-      }
-    }
-  }
-  return counts;
-}
-export type CommandCounts = ReturnType<typeof commandCounts>;
 export type ActionNeed = import("./capability.ts").CapabilityNeeds;
 
 /** A portable operation contract. Execution belongs to the host journal. */
@@ -220,17 +189,8 @@ export function receiptsForWork<
   );
 }
 
-export function busyForWork<R extends { consumes: Consumed[]; state: string }>(
-  rows: readonly R[],
-  key: import("./route-state.ts").WorkKey,
-): R[] {
-  return receiptsForWork(rows, key).filter((row) =>
-    ["running", "unknown", "incomplete"].includes(row.state),
-  );
-}
-
 /** Expand the declared locations without interpreting a user's property names as cell metadata. */
-export function editableCells(
+function editableCells(
   doc: unknown,
   paths: readonly WorkPath[],
 ): { path: (string | number)[]; cell: import("./draft.ts").CellLike }[] {

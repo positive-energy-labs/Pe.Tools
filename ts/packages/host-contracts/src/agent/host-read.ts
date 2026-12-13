@@ -1,5 +1,4 @@
 import type { EntryContract } from "./route-types.ts";
-import type { UseSource } from "./reading-source.ts";
 import { z } from "zod";
 import type { ExecutionTarget } from "./target.ts";
 import type { PeRouteId } from "./command-catalog.ts";
@@ -14,7 +13,7 @@ export interface HostRead {
   fixtures?: FixtureProviders<any, unknown>;
   endpoint?: PeRouteId;
   request?(args: any, target?: ExecutionTarget): object;
-  source: Omit<UseSource, "open"> & {
+  source: {
     provide?(name: string, args: unknown): StatelessRead | Promise<StatelessRead>;
   };
 }
@@ -79,8 +78,6 @@ export function hostRead<K extends string, D>(
     },
     fixtures,
     source: {
-      kind: "use" as const,
-      dirties: ["snapshot"],
       ...(fixtures
         ? {
             provide(name: string, args: unknown) {

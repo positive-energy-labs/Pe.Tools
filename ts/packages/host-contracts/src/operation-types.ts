@@ -16,28 +16,16 @@ type SchemaType<T extends Schema.Schema<any>> = Schema.Schema.Type<T>;
 
 // --- APS auth (TS-owned ops) ---------------------------------------------------
 
-export const ApsAuthFlowKind = {
-  TwoLegged: "TwoLegged",
-  ThreeLeggedConfidential: "ThreeLeggedConfidential",
-} as const;
-export const apsAuthFlowKindSchema = Schema.Literals(["TwoLegged", "ThreeLeggedConfidential"]);
-export type ApsAuthFlowKind = Schema.Schema.Type<typeof apsAuthFlowKindSchema>;
+const apsAuthFlowKindSchema = Schema.Literals(["TwoLegged", "ThreeLeggedConfidential"]);
 
-export const ApsScopeProfile = {
-  ParameterService: "ParameterService",
-  AutomationManagement: "AutomationManagement",
-  AutomationUserContext: "AutomationUserContext",
-  AutomationArtifactStorage: "AutomationArtifactStorage",
-} as const;
-export const apsScopeProfileSchema = Schema.Literals([
+const apsScopeProfileSchema = Schema.Literals([
   "ParameterService",
   "AutomationManagement",
   "AutomationUserContext",
   "AutomationArtifactStorage",
 ]);
-export type ApsScopeProfile = Schema.Schema.Type<typeof apsScopeProfileSchema>;
 
-export const apsTokenRequestSchema = Schema.Struct({
+const apsTokenRequestSchema = Schema.Struct({
   explicitScopes: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   flowKind: Schema.optional(apsAuthFlowKindSchema),
   scopeProfile: Schema.optional(apsScopeProfileSchema),
@@ -51,7 +39,6 @@ export const apsPersistedTokenStatusSchema = Schema.Struct({
   hasRefreshToken: Schema.Boolean,
   scopeProfile: apsScopeProfileSchema,
 });
-export type ApsPersistedTokenStatus = Schema.Schema.Type<typeof apsPersistedTokenStatusSchema>;
 
 export const apsTokenResultSchema = Schema.Struct({
   accessToken: Schema.String,
@@ -59,12 +46,10 @@ export const apsTokenResultSchema = Schema.Struct({
   flowKind: apsAuthFlowKindSchema,
   scopeProfile: apsScopeProfileSchema,
 });
-export type ApsTokenResult = Schema.Schema.Type<typeof apsTokenResultSchema>;
 
 export const apsLogoutResultSchema = Schema.Struct({
   loggedOut: Schema.Boolean,
 });
-export type ApsLogoutResult = Schema.Schema.Type<typeof apsLogoutResultSchema>;
 
 // Preserve the long-standing operation-types import surface while the transport constant itself
 // lives below the generated-contract boundary (host-typegen must not import its own output).
@@ -75,7 +60,7 @@ export {
   HOST_RPC_ORIGIN_HEADER,
 } from "./contracts/session-contracts.ts";
 
-export const hostSessionScopeSchema = Schema.Struct({
+const hostSessionScopeSchema = Schema.Struct({
   session: Schema.optional(
     Schema.Union([
       Schema.Struct({ id: Schema.String }),
@@ -109,7 +94,7 @@ export const HostLogTarget = {
 
 export type HostLogTarget = (typeof HostLogTarget)[keyof typeof HostLogTarget];
 
-export const hostLogTargetSchema = Schema.Literals(["Host", "Revit", "All"]);
+const hostLogTargetSchema = Schema.Literals(["Host", "Revit", "All"]);
 
 export type HostLogFileData = Schema.Schema.Type<typeof hostLogFileDataSchema>;
 
@@ -117,27 +102,27 @@ export type HostLogsData = Schema.Schema.Type<typeof hostLogsDataSchema>;
 
 export type HostLogsRequest = Schema.Schema.Type<typeof hostLogsRequestSchema>;
 
-export const hostLogFileDataSchema = Schema.Struct({
+const hostLogFileDataSchema = Schema.Struct({
   label: Schema.String,
   filePath: Schema.String,
   lines: Schema.Array(Schema.String),
 });
 
-export const hostLogsDataSchema = Schema.Struct({
+const hostLogsDataSchema = Schema.Struct({
   files: Schema.Array(hostLogFileDataSchema),
 });
 
-export const hostLogsRequestSchema = Schema.Struct({
+const hostLogsRequestSchema = Schema.Struct({
   target: hostLogTargetSchema,
   tailLineCount: Schema.Number,
 });
 
-export const hostShellOpenRequestSchema = Schema.Struct({
+const hostShellOpenRequestSchema = Schema.Struct({
   path: Schema.String,
 });
 export type HostShellOpenRequest = Schema.Schema.Type<typeof hostShellOpenRequestSchema>;
 
-export const hostShellOpenDataSchema = Schema.Struct({
+const hostShellOpenDataSchema = Schema.Struct({
   opened: Schema.Boolean,
   path: Schema.String,
 });
@@ -156,27 +141,23 @@ const pointerSchema = Schema.Struct({
   label: Schema.String,
   at: Schema.String,
 });
-export const pointersPointRequestSchema = Schema.Struct({
+const pointersPointRequestSchema = Schema.Struct({
   route: Schema.String,
   target: pointerTargetSchema,
   label: Schema.String,
 });
 /** A person names the thread; Pea's own thread comes from its caller context, never its input. */
-export const pointersThreadRequestSchema = Schema.Struct({
+const pointersThreadRequestSchema = Schema.Struct({
   thread: Schema.optional(Schema.String),
 });
-export const pointersDismissRequestSchema = Schema.Struct({
+const pointersDismissRequestSchema = Schema.Struct({
   thread: Schema.optional(Schema.String),
   id: Schema.String,
 });
-export const pointersDataSchema = Schema.Struct({
+const pointersDataSchema = Schema.Struct({
   threadId: Schema.String,
   pointers: Schema.Array(pointerSchema),
 });
-export type PointersPointRequest = Schema.Schema.Type<typeof pointersPointRequestSchema>;
-export type PointersThreadRequest = Schema.Schema.Type<typeof pointersThreadRequestSchema>;
-export type PointersDismissRequest = Schema.Schema.Type<typeof pointersDismissRequestSchema>;
-export type PointersData = Schema.Schema.Type<typeof pointersDataSchema>;
 
 // --- Pod members (host-local: the host owns member I/O so the web works offline) -------------
 
@@ -184,7 +165,7 @@ export type PointersData = Schema.Schema.Type<typeof pointersDataSchema>;
 export const podMemberSchema = Schema.Struct({ pod: Schema.String, path: Schema.String });
 export type PodMember = Schema.Schema.Type<typeof podMemberSchema>;
 
-export const memberIssueSchema = Schema.Struct({
+const memberIssueSchema = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
   path: Schema.String,
@@ -206,7 +187,7 @@ const podEntrypointSchema = Schema.Struct({
 });
 
 /** One admitted contribution (`packages.ts`): kind follows the path; `key` is the canonical host key. */
-export const podContributionSchema = Schema.Struct({
+const podContributionSchema = Schema.Struct({
   kind: Schema.Literals(["script", "page", "skill", "member", "route"]),
   path: Schema.String,
   memberPath: Schema.String,
@@ -215,10 +196,9 @@ export const podContributionSchema = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   icon: Schema.optional(Schema.String),
 });
-export type PodContribution = Schema.Schema.Type<typeof podContributionSchema>;
 
 /** The content home a pod sits in (ADR 0037): its tier and the home's folder. Absent outside the homes (the demo lane). */
-export const podHomeSchema = Schema.Struct({
+const podHomeSchema = Schema.Struct({
   tier: Schema.Literals(["user", "project", "firm"]),
   path: Schema.String,
 });
@@ -249,7 +229,7 @@ export const podListResponseSchema = Schema.Struct({
   unreadable: Schema.Array(Schema.Struct({ folder: Schema.String, message: Schema.String })),
 });
 export type PodList = Schema.Schema.Type<typeof podListResponseSchema>;
-export const podListRequestSchema = Schema.Union([
+const podListRequestSchema = Schema.Union([
   Schema.Struct({ projection: Schema.optional(Schema.Literals(["full"])) }),
   Schema.Struct({ projection: Schema.Literals(["identity"]), folder: Schema.String }),
 ]);
@@ -262,9 +242,8 @@ const podListIdentityResponseSchema = Schema.Struct({
  * One pod's frozen execution input, read once from its admitted package. The native palette reads
  * this before it dispatches into Revit; the host never calls back into Revit to answer it.
  */
-export const podCaptureRequestSchema = Schema.Struct({ pod: Schema.String });
-export type PodCaptureRequest = Schema.Schema.Type<typeof podCaptureRequestSchema>;
-export const podCaptureResponseSchema = Schema.Struct({
+const podCaptureRequestSchema = Schema.Struct({ pod: Schema.String });
+const podCaptureResponseSchema = Schema.Struct({
   id: Schema.String,
   folder: Schema.String,
   directory: Schema.String,
@@ -277,7 +256,6 @@ export const podCaptureResponseSchema = Schema.Struct({
     files: Schema.Array(Schema.Struct({ path: Schema.String, bytesBase64: Schema.String })),
   }),
 });
-export type PodCapture = Schema.Schema.Type<typeof podCaptureResponseSchema>;
 
 // --- Pod transport (host-only: no Revit session; pod-transfer.ts) ------------------------------
 
@@ -327,34 +305,31 @@ export const podImportResponseSchema = Schema.Struct({
 });
 export type PodImport = Schema.Schema.Type<typeof podImportResponseSchema>;
 
-export const podPromoteRequestSchema = Schema.Struct({
+const podPromoteRequestSchema = Schema.Struct({
   /** The scratch Page folder under Pages/. */
   page: Schema.String,
   /** The new pod's manifest id. */
   id: Schema.String,
   name: Schema.optional(Schema.String),
 });
-export type PodPromoteRequest = Schema.Schema.Type<typeof podPromoteRequestSchema>;
-export const podPromoteResponseSchema = Schema.Struct({
+const podPromoteResponseSchema = Schema.Struct({
   id: Schema.String,
   folder: Schema.String,
   directory: Schema.String,
   /** The promoted Page's canonical key, `page:@<id>/pages/<page>`. */
   key: Schema.String,
 });
-export type PodPromote = Schema.Schema.Type<typeof podPromoteResponseSchema>;
 
 /** Runs of one pod, optionally narrowed to the member a route has open. */
-export const podRunsRequestSchema = Schema.Struct({
+const podRunsRequestSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type PodRunsRequest = Schema.Schema.Type<typeof podRunsRequestSchema>;
 
 /** The C# `PodRunOrigin`: a saved member's bytes, a supplied draft, or operation input with no member. */
-export const podRunOriginSchema = Schema.Literals(["SavedMember", "SuppliedDraft", "Operation"]);
 /** The C# `PodRunOutcome`; Cancelled is its own answer, never a rollback claim. */
-export const podRunOutcomeSchema = Schema.Literals(["Succeeded", "Failed", "Cancelled"]);
+const podRunOutcomeSchema = Schema.Literals(["Succeeded", "Failed", "Cancelled"]);
 
 /**
  * What `PodRuns.WriteReceipt` writes into `output/<runId>/receipt.json`. `memberSha256` names saved
@@ -370,7 +345,7 @@ const podReceiptFields = {
   outputs: Schema.Array(Schema.String),
   reason: Schema.NullOr(Schema.String),
 };
-export const podReceiptSchema = Schema.Union([
+const podReceiptSchema = Schema.Union([
   Schema.Struct({
     ...podReceiptFields,
     origin: Schema.Literal("Operation"),
@@ -390,7 +365,7 @@ export type PodReceipt = Schema.Schema.Type<typeof podReceiptSchema>;
  * What a run consumed, from its `input.json`: a pod composition (saved member or supplied draft), a pod
  * script bundle, or operation input with no member. The consumed bytes stay in the run folder.
  */
-export const podRunSourceSchema = Schema.Struct({
+const podRunSourceSchema = Schema.Struct({
   kind: Schema.String,
   origin: Schema.optional(Schema.String),
   pod: Schema.optional(Schema.NullOr(Schema.String)),
@@ -415,7 +390,7 @@ export const podRunsResponseSchema = Schema.Struct({
 });
 export type PodRuns = Schema.Schema.Type<typeof podRunsResponseSchema>;
 
-export const podMemberReadResponseSchema = Schema.Struct({
+const podMemberReadResponseSchema = Schema.Struct({
   content: Schema.String,
   sha256: Schema.String,
   bytesBase64: Schema.String,
@@ -426,7 +401,7 @@ export const podMemberReadResponseSchema = Schema.Struct({
 export type PodMemberRead = Schema.Schema.Type<typeof podMemberReadResponseSchema>;
 
 /** Create only: refuses an existing path. */
-export const podMemberWriteRequestSchema = Schema.Struct({
+const podMemberWriteRequestSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.String,
   content: Schema.String,
@@ -434,7 +409,7 @@ export const podMemberWriteRequestSchema = Schema.Struct({
 export type PodMemberWriteRequest = Schema.Schema.Type<typeof podMemberWriteRequestSchema>;
 
 /** Overwrite only the exact bytes the editor read. */
-export const podMemberSaveRequestSchema = Schema.Struct({
+const podMemberSaveRequestSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.String,
   content: Schema.String,
@@ -442,14 +417,14 @@ export const podMemberSaveRequestSchema = Schema.Struct({
 });
 export type PodMemberSaveRequest = Schema.Schema.Type<typeof podMemberSaveRequestSchema>;
 
-export const podMemberWrittenSchema = Schema.Struct({
+const podMemberWrittenSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.String,
   sha256: Schema.String,
 });
 export type PodMemberWritten = Schema.Schema.Type<typeof podMemberWrittenSchema>;
 
-export const podMemberComposeRequestSchema = Schema.Struct({
+const podMemberComposeRequestSchema = Schema.Struct({
   /** Real pod context for a saved member or @local composition; drafts may omit it. */
   pod: Schema.optional(Schema.String),
   path: Schema.String,
@@ -566,17 +541,13 @@ export const hostProbeDataSchema = Schema.Struct({
 // The operator's map (ADR 0003 glance tier, host-side): host identity + every
 // connected session in one snapshot, replacing the host.status + bridge.sessions.list
 // client-side join. observedAtUtc is host clock — topology is a transport fact.
-export const hostTopologyDataSchema = Schema.Struct({
+const hostTopologyDataSchema = Schema.Struct({
   observedAtUtc: Schema.String,
   host: hostProbeDataSchema,
   sessions: bridgeSessionsListSchema.fields.sessions,
 });
 
-export type HostTopologyData = Schema.Schema.Type<typeof hostTopologyDataSchema>;
-
-export type HostResourceFileStateData = Schema.Schema.Type<typeof hostResourceFileStateDataSchema>;
-
-export const hostResourceFileStateDataSchema = Schema.Struct({
+const hostResourceFileStateDataSchema = Schema.Struct({
   exists: Schema.Boolean,
   label: Schema.String,
   lastWriteTimeUnixMs: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -586,25 +557,17 @@ export const hostResourceFileStateDataSchema = Schema.Struct({
   sizeBytes: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
-export type HostParameterResourceData = Schema.Schema.Type<typeof hostParameterResourceDataSchema>;
-
-export const hostParameterResourceDataSchema = Schema.Struct({
+const hostParameterResourceDataSchema = Schema.Struct({
   globalStateDirectoryPath: Schema.String,
   parameterServiceCacheFiles: Schema.Array(hostResourceFileStateDataSchema),
   sharedParametersFile: hostResourceFileStateDataSchema,
 });
 
-export type HostWorkbenchResourcesData = Schema.Schema.Type<
-  typeof hostWorkbenchResourcesDataSchema
->;
-
-export const hostWorkbenchResourcesDataSchema = Schema.Struct({
+const hostWorkbenchResourcesDataSchema = Schema.Struct({
   parameters: hostParameterResourceDataSchema,
 });
 
-export type HostActiveDocumentSummary = Schema.Schema.Type<typeof hostActiveDocumentSummarySchema>;
-
-export const hostActiveDocumentSummarySchema = Schema.Struct({
+const hostActiveDocumentSummarySchema = Schema.Struct({
   cloudModelGuid: Schema.optional(Schema.NullOr(Schema.String)),
   cloudModelUrn: Schema.optional(Schema.NullOr(Schema.String)),
   cloudProjectGuid: Schema.optional(Schema.NullOr(Schema.String)),
@@ -640,8 +603,8 @@ export const hostSessionSummaryDataSchema = Schema.Struct({
 
 /** Homes MAP slice 6b: one tier's `Settings/<owner>.json` as read. host-contracts/agent's `settingTierSchema` is the same shape for the read graph. */
 const settingTier = Schema.Literals(["user", "project", "firm"]);
-export const settingsTiersReadRequestSchema = Schema.Struct({ owner: Schema.String });
-export const settingsTiersDataSchema = Schema.Struct({
+const settingsTiersReadRequestSchema = Schema.Struct({ owner: Schema.String });
+const settingsTiersDataSchema = Schema.Struct({
   tiers: Schema.Array(
     Schema.Struct({
       tier: settingTier,
@@ -655,7 +618,7 @@ export const settingsTiersDataSchema = Schema.Struct({
     }),
   ),
 });
-export const ribbonReadRequestSchema = Schema.Struct({
+const ribbonReadRequestSchema = Schema.Struct({
   picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
 });
 export const ribbonReadDataSchema = Schema.Struct({
@@ -685,11 +648,11 @@ const settingWriteHome = Schema.Struct({
   /** Required for Project toolbar writes, from the same read as expectedSha256. */
   expectedHomeId: Schema.optional(Schema.String),
 });
-export const settingsTiersWriteRequestSchema = Schema.Union([
+const settingsTiersWriteRequestSchema = Schema.Union([
   Schema.Struct({ ...settingWriteHome.fields, ...settingWriteBinding.fields }),
   Schema.Struct({ ...settingWriteHome.fields, changes: Schema.NonEmptyArray(settingWriteBinding) }),
 ]);
-export const settingsTiersWrittenSchema = Schema.Struct({
+const settingsTiersWrittenSchema = Schema.Struct({
   tier: settingTier,
   path: Schema.String,
   sha256: Schema.String,
@@ -1070,7 +1033,6 @@ export function isHostOperationKey(key: string): key is HostOperationKey {
  */
 export type OpKey = AnyOperationKey;
 
-export type OpRequestOf<K extends AnyOperationKey> = HostOpRequest<K>;
 export type OpResponseOf<K extends AnyOperationKey> = HostOpResponse<K>;
 
 /**
@@ -1090,15 +1052,15 @@ export type HostOpResponse<K extends AnyOperationKey> = K extends TsOnlyOperatio
     ? HostOps[K]["response"]
     : never;
 
-export type HostOpRequest<K extends AnyOperationKey> = K extends TsOnlyOperationKey
+export type OpRequestOf<K extends AnyOperationKey> = K extends TsOnlyOperationKey
   ? TsOnlyRequest<K>
   : K extends HostOperationKey
     ? HostOps[K]["request"]
     : never;
 
-export const hostProblemDetailsSchema = Schema.Record(Schema.String, Schema.Unknown);
+const hostProblemDetailsSchema = Schema.Record(Schema.String, Schema.Unknown);
 
-export type HostProblemDetails = Schema.Schema.Type<typeof hostProblemDetailsSchema>;
+type HostProblemDetails = Schema.Schema.Type<typeof hostProblemDetailsSchema>;
 
 export class HostCallError extends Error {
   readonly status: number;

@@ -29,7 +29,7 @@ import { defineSettingOwners } from "./setting-owners.ts";
 import { subjectRefCodeSchema, type SubjectRefCode } from "./subject-ref.ts";
 import { writeSettingTier } from "./tiered-setting.ts";
 import { writeIntentSchema } from "./write-intent.ts";
-import type { StatelessRead } from "./value.ts";
+import type { ReadingLoad as ReadHandleLoad, StatelessRead } from "./value.ts";
 
 /** Unexported, so only cell() makes a cell. */
 const made: unique symbol = Symbol("declared");
@@ -187,18 +187,16 @@ function routeTools(
 }
 
 /** Load policy (S6 owns the meaning). Absent is today's behaviour. */
-export type ReadingLoad = Readonly<{
-  alone?: true;
-  freshBy?: readonly ["document-mark"];
-  slow?: string;
-  calls?: Readonly<Partial<Record<AnyOperationKey, CallPolicy>>>;
-  resource?: true;
-  /** With `resource`: what a retained body belongs to. Its input names `target`, or only `session`. */
-  scope?: "document" | "session";
-  /** With `resource`: the request fields each call fixes, so one declaration maps request to call and back. */
-  fixes?: Readonly<Partial<Record<AnyOperationKey, Readonly<Record<string, unknown>>>>>;
-  basisHeaders?: Readonly<Record<string, string>>;
-}>;
+export type ReadingLoad = ReadHandleLoad &
+  Readonly<{
+    calls?: Readonly<Partial<Record<AnyOperationKey, CallPolicy>>>;
+    resource?: true;
+    /** With `resource`: what a retained body belongs to. Its input names `target`, or only `session`. */
+    scope?: "document" | "session";
+    /** With `resource`: the request fields each call fixes, so one declaration maps request to call and back. */
+    fixes?: Readonly<Partial<Record<AnyOperationKey, Readonly<Record<string, unknown>>>>>;
+    basisHeaders?: Readonly<Record<string, string>>;
+  }>;
 /** What a product keeps, by kind: the kernel store mints `id` from the content of each kept value. */
 export type Captures = Readonly<Record<string, z.ZodType<{ readonly id: string }>>>;
 export type Reading<Source extends PropertyKey = string, Kind extends PropertyKey = string> = {
