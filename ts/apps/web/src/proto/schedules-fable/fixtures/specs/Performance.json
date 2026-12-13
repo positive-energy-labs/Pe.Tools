@@ -1,0 +1,25 @@
+{
+  "Items": [
+    {
+      "ParameterName": "PE_M_Fan_AirFlowDesign",
+      "ColumnHeaderOverride": "Design Flow Rate (CFM)",
+      "HeaderGroup": "Fan Performance",
+      "FormatOptions": {
+        "UnitTypeId": "Cubic feet per minute"
+      }
+    },
+    {
+      "ParameterName": "PE_M_Fan_ExternalStaticPressure",
+      "ColumnHeaderOverride": "External Static\r\nPressure\r\n(in. w.g.)",
+      "HeaderGroup": "Fan Performance",
+      "FormatOptions": {
+        "UnitTypeId": "Inches of water (60 °F)"
+      }
+    },
+    {
+      "ParameterName": "PE_M_Fan_Filter",
+      "ColumnHeaderOverride": "Filter",
+      "HeaderGroup": "Fan Performance"
+    }
+  ]
+}

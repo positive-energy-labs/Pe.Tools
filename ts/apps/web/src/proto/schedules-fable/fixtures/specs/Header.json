@@ -1,0 +1,37 @@
+{
+  "Items": [
+    {
+      "ParameterName": "PE_G___TagInstance",
+      "ColumnHeaderOverride": "Tag",
+      "ColumnWidth": 0.05
+    },
+    {
+      "ParameterName": "Count",
+      "ColumnHeaderOverride": "Count",
+      "ColumnWidth": 0.05
+    },
+    {
+      "ParameterName": "PE_G___Description",
+      "ColumnHeaderOverride": "Description",
+      "ColumnWidth": 0.3
+    },
+    {
+      "ParameterName": "PE_G___Manufacturer",
+      "ColumnHeaderOverride": "Manufacturer"
+    },
+    {
+      "ParameterName": "PE_G___Model",
+      "ColumnHeaderOverride": "Model"
+    },
+    {
+      "ParameterName": "PE_G___Location",
+      "ColumnHeaderOverride": "Location",
+      "ColumnWidth": 0.15
+    },
+    {
+      "ParameterName": "PE_G___Serves",
+      "ColumnHeaderOverride": "Serves",
+      "ColumnWidth": 0.15
+    }
+  ]
+}
