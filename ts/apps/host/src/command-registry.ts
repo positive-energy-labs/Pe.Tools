@@ -743,7 +743,6 @@ export function bindCommandRuntime(
         ),
       writeCaptureRun: (pods, at, member, operation, outputs) =>
         localFile(writeCaptureRun(pods, at, member, operation, outputs)),
-      view: (work) => deps.workspace.view(work, work.route),
       publish: (work, by, receipt, patches, revision) =>
         deps.workspace.publish(work, work.route, by, patches, revision, receipt),
       readWork: (work) => deps.workspace.read(work, work.route),
@@ -775,7 +774,7 @@ export function bindCommandRuntime(
             };
           }),
         run: (input, step) =>
-          step.contributed({ kind: "rhvac", key, input: { input } }).pipe(
+          step.contributed({ kind: op.stepKind, key, input: { input } }).pipe(
             Effect.flatMap(stepResult),
             Effect.map((result) => ({ result })),
           ),

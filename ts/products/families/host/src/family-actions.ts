@@ -31,9 +31,7 @@ import {
   editedEntries,
   parameterLinksRouteState,
   mergeParameterProfile,
-  CatalogWorkRefused,
   parameterLinksDataSchema,
-  type ParameterLinkProfile,
   parameterLinksReadingSchema,
   settingsCandidate,
   podMemberFile,
@@ -47,7 +45,6 @@ import {
   familiesObservationSchema,
   summarizeFamiliesObservation,
   type FamilyActionKey,
-  type FamilyReadKey,
   type DocumentActTarget,
   type DocumentKey,
   type PodDraftSource,
@@ -85,6 +82,7 @@ import {
   openProductDocument,
   productDecode,
   productIO,
+  productTry,
   productRefusal as refused,
   productWorkWrite,
   readProductWork,
@@ -150,7 +148,6 @@ interface FamilyCommandPorts<Pods> {
     operation: string,
     outputs: Record<string, string>,
   ) => Effect.Effect<string, Refused>;
-  readonly view: (work: WorkKey) => Promise<{ doc: unknown; revision: number } | null>;
   readonly publish: (
     work: WorkKey,
     by: Writer,
@@ -158,7 +155,7 @@ interface FamilyCommandPorts<Pods> {
     patches: RouteStatePatch[],
     revision: number,
   ) => Promise<{ ok: true; revision: number } | { ok: false }>;
-  readonly readWork: (work: WorkKey) => Promise<unknown>;
+  readonly readWork: (work: WorkKey) => Promise<{ doc: unknown; revision: number } | null>;
 }
 
 const familiesWork = builtinTools.families.work;
@@ -174,11 +171,13 @@ const sourceMember = z.strictObject({
   sha256: z.string(),
   bytesBase64: z.string(),
 });
+const decodeStrictBase64 = (value: string) => {
+  if (/\s/.test(value)) throw Error("Source base64 contains whitespace");
+  return Uint8Array.fromBase64(value, { lastChunkHandling: "strict" });
+};
 const sourceHashMatches = ({ bytesBase64, sha256 }: { bytesBase64: string; sha256: string }) => {
   try {
-    return (
-      sha256Hex(Uint8Array.fromBase64(bytesBase64, { lastChunkHandling: "strict" })) === sha256
-    );
+    return sha256Hex(decodeStrictBase64(bytesBase64)) === sha256;
   } catch {
     return false;
   }
@@ -193,7 +192,7 @@ export const sealedFamilySource = z.strictObject({
 });
 const rootText = (source: Sealed["source"]) =>
   new TextDecoder("utf-8", { ignoreBOM: true })
-    .decode(Uint8Array.fromBase64(source.root.bytesBase64, { lastChunkHandling: "strict" }))
+    .decode(decodeStrictBase64(source.root.bytesBase64))
     .replace(/^\uFEFF/, "");
 const unstamped = (source: Sealed["source"]) => {
   const { $schema: _, ...rest } = JSON.parse(rootText(source));
@@ -464,7 +463,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         ...(input.source ? items[0]! : { kind: "batch" as const, items }),
         id: ctx.admissionId,
         opening,
-        work,
       },
       claims: [],
       footprint: [],
@@ -488,7 +486,8 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         Effect.gen(function* () {
           const read: PlanRead = (key, input) =>
             Effect.flatMap(model(opening, step)(key, input), stepResult);
-          if (plan.kind !== "batch") return { result: yield* preview(id, opening, plan, read) };
+          if (plan.kind !== "batch")
+            return { result: { ...(yield* preview(id, opening, plan, read)), sealedPlan: plan } };
           const results = yield* Effect.forEach(plan.items, (item) =>
             preview(id, opening, item, read),
           );
@@ -496,6 +495,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             result: {
               id,
               executionContext: opening.act,
+              sealedPlan: plan,
               results,
               plan: results.flatMap((row) => row.plan),
               included: Object.assign({}, ...results.map((row) => row.included)),
@@ -525,7 +525,6 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           if (
             row?.key !== "families.plan" ||
             row.state !== "succeeded" ||
-            row.prepared.state !== "ready" ||
             row.target.kind !== "document" ||
             !("fence" in row.target) ||
             !sameOpenFence(row.target.fence, ctx.act.fence) ||
@@ -545,7 +544,11 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               "Families Work changed since the plan; plan again",
               "preview.stale",
             );
-          const saved = yield* productDecode(plans, row.prepared.value, "preview.stale");
+          const { sealedPlan: saved } = yield* productDecode(
+            z.object({ sealedPlan: plans }),
+            row.result,
+            "preview.stale",
+          );
           const process = yield* productIO("families.process", () => deps.process(target));
           if (saved.kind === "batch") {
             const { results } = yield* productDecode(planResults, row.result, "preview.stale");
@@ -875,7 +878,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               evidence: { kind: "home-write", seq: home.seq, sha256: home.sha256 },
             })),
           );
-          const live = yield* productIO("settings.publication", () => deps.view(handle.key));
+          const live = yield* productIO("settings.publication", () => deps.readWork(handle.key));
           if (!live) return yield* refused("Member saved; its Work is no longer open");
           const publication = yield* publish({ ...handle, revision: live.revision }, ctx, [
             {
@@ -1044,7 +1047,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             return yield* refused(
               saved.progress.message ?? `Families read ${saved.progress.state}`,
             );
-          const live = yield* productIO("work.read", () => deps.view(handle.key));
+          const live = yield* productIO("work.read", () => deps.readWork(handle.key));
           if (
             !live ||
             canonicalRouteInput(stagedFilter(familiesWork.schema.parse(live.doc))) !==
@@ -1127,48 +1130,38 @@ export const readFamily = Effect.fn("Family.read")(function* (
     projectReader: (target: DocumentActTarget) => Effect.Effect<ProjectReader, unknown>;
   },
 ) {
-  if (!Object.hasOwn(familyReads, raw.key)) return yield* refused("Unknown Family reading");
-  const key = raw.key as FamilyReadKey;
-  const input = familyReads[key].input.parse(raw.input ?? {});
   const { captures } = deps;
-  if (key === "family.saved")
-    return yield* productIO("family.saved", () =>
-      captures.family(familyReads[key].input.parse(input).id),
-    );
-
-  const scope = workKeySchema.parse(raw.scope);
+  if (raw.key === "family.saved") {
+    const { id } = yield* productDecode(familyReads[raw.key].input, raw.input ?? {});
+    return yield* productIO("family.saved", () => captures.family(id));
+  }
+  if (raw.key !== "parameter-links.read") return yield* refused("Unknown Family reading");
+  const { evaluate } = yield* productDecode(familyReads[raw.key].input, raw.input ?? {});
+  const scope = yield* productDecode(workKeySchema, raw.scope);
   if (!raw.target) return yield* refused("A document key is required for a live Family reading");
   const reader = yield* deps.projectReader(raw.target);
-  // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.
   const view = yield* productIO("family.work", () => deps.readWork(scope));
   if (!view) return yield* refused("Author this route's Work before reading it");
-  const document = parameterLinksRouteState.schema.parse(view.doc);
-  const { evaluate } = familyReads["parameter-links.read"].input.parse(input);
+  const document = yield* productDecode(parameterLinksRouteState.schema, view.doc);
   const stored = yield* reader.read("revit.detail.parameter-links", { includeEvaluation: false });
-  // Evaluate the profile apply would send: staged ids laid over the stored profile, never staged ids alone.
+  const { profile: liveProfile } = yield* productDecode(parameterLinksDataSchema, stored);
   const profile = evaluate
-    ? (() => {
-        try {
-          return mergeParameterProfile(document, storedProfile(stored)).request.profile;
-        } catch (error) {
-          throw error instanceof CatalogWorkRefused ? refused(error.message) : error;
-        }
-      })()
+    ? yield* productTry(
+        "family.read",
+        () => mergeParameterProfile(document, liveProfile ?? null).request.profile,
+      )
     : null;
   const data = profile
     ? yield* reader.read("revit.apply.parameter-links.preview", { profile, reconcile: false })
     : stored;
-  const reading: FamilyCapture["reading"] = {
-    kind: "parameter-links",
-    value: parameterLinksReadingSchema.parse({
+  const reading = {
+    kind: "parameter-links" as const,
+    value: yield* productDecode(parameterLinksReadingSchema, {
       ...(data as object),
-      basis: canonicalRouteInput(profile ?? storedProfile(stored)),
+      basis: canonicalRouteInput(profile ?? liveProfile ?? null),
       workRevision: view.revision,
       evaluated: evaluate,
-      // What Revit holds arrives as `profile` on the detail read; `stored` names it for what it is.
-      stored: storedProfile(stored),
-      // A stored-profile read observes Revit, never the staged profile: it carries no
-      // evaluation, so it can never arm an apply of a profile it did not evaluate.
+      stored: liveProfile,
       evaluation: evaluate ? (data as { evaluation?: unknown }).evaluation : null,
     }),
   };
@@ -1185,6 +1178,3 @@ export const readFamily = Effect.fn("Family.read")(function* (
     ),
   );
 });
-
-const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
-  parameterLinksDataSchema.shape.profile.parse((detail as { profile?: unknown }).profile) ?? null;

@@ -12,12 +12,17 @@ import type { CommandCache } from "./command-primitives.ts";
 import type { DeclaredHomeReader, HomeFiles, HomeReader } from "./home-files.ts";
 import type { CaptureKinds } from "./kept-captures.ts";
 import {
-  Refused,
+  type Refused,
   type RhvacRunner,
   type RevitRead,
   type Command as CoreCommand,
 } from "@pe/host-core";
-import type { ProductDocumentMark } from "./product-command.ts";
+import {
+  productDecode,
+  productIO,
+  productRefusal,
+  type ProductDocumentMark,
+} from "./product-command.ts";
 import type { RegisteredRead } from "@pe/host-core/reads";
 
 export type { Sha256 as CommandSha256 } from "@pe/host-core/ports";
@@ -75,27 +80,28 @@ export type CommandBody<D = Dependencies> = (deps: D) => CoreCommand<any, any>;
 export type LocalRun = Effect.Effect<unknown, unknown, RhvacRunner>;
 /**
  * What the kernel hands and takes from an `emits` body: the `snapshot` call it answers through
- * `/call`, and the answer beside the value the kernel keeps. `selected` reads the open document.
+ * `/call`, and the answer beside the value the kernel keeps.
  */
 export type EmitCall = {
   call: {
     readonly target: Extract<ExecutionTarget, { kind: "document" }>;
     readonly request: unknown;
   };
-  answer: {
-    readonly value: unknown;
-    readonly nativeRequestId?: string;
-  };
+  answer: { readonly value: unknown };
   needs: RevitRead | Effect.Services<ReturnType<RevitRead["Service"]["native"]>>;
 };
 /** One emitting call as the call route runs it: the declared kind, its schema and the body. */
 export type Emitter<D> = {
   readonly kind: string;
   readonly schema: z.ZodType<{ readonly id: string }>;
-  readonly run: (
+  /** Validate the request before the capture store begins acquisition. */
+  readonly bind: (
     call: EmitCall["call"],
     deps: D,
-  ) => Effect.Effect<EmitCall["answer"] & { readonly capture: object }, unknown, EmitCall["needs"]>;
+  ) => Effect.Effect<
+    Effect.Effect<EmitCall["answer"] & { readonly capture: object }, unknown, EmitCall["needs"]>,
+    Refused
+  >;
 };
 
 type ContractBodies<P extends ProductDeclaration, D> = HostBodies<
@@ -107,14 +113,22 @@ type ContractBodies<P extends ProductDeclaration, D> = HostBodies<
   EmitCall,
   HomeReader
 >;
-type ProductBodies<P extends ProductDeclaration, D> = Omit<ContractBodies<P, D>, "local"> & {
+type EventBodies<P extends ProductDeclaration, D> = NonNullable<ContractBodies<P, D>["emits"]>;
+type BindEmitter<F> = F extends (...args: infer A) => infer R
+  ? (...args: A) => Effect.Effect<R, Refused>
+  : never;
+type LocalStep = { readonly stepKind: string };
+type ProductBodies<P extends ProductDeclaration, D> = Omit<
+  ContractBodies<P, D>,
+  "local" | "emits"
+> & {
   readonly commands: { [K in keyof P["commands"]]: CommandBody<D> };
-  readonly local?: Pick<
-    NonNullable<ContractBodies<P, D>["local"]>,
-    {
-      [K in keyof P["local"]]: P["local"][K] extends { effect: "SessionWrite" } ? never : K;
-    }[keyof P["local"]]
-  >;
+  readonly local?: {
+    [K in keyof P["local"]]: P["local"][K] extends { effect: "SessionWrite" }
+      ? LocalStep
+      : NonNullable<ContractBodies<P, D>["local"]>[K];
+  };
+  readonly emits?: { [K in keyof EventBodies<P, D>]: BindEmitter<EventBodies<P, D>[K]> };
 };
 
 /**
@@ -140,6 +154,7 @@ type ProductMount<P extends ProductDeclaration, D> = {
     | { readonly effect: "Read"; readonly run: (input: unknown, deps: D) => LocalRun }
     | {
         readonly effect: "SessionWrite";
+        readonly stepKind: string;
         readonly prepare: (
           input: unknown,
         ) => Effect.Effect<{ input: unknown; paths: readonly string[] }, Refused>;
@@ -157,7 +172,7 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
 ): ProductMount<P, D> {
   const bodies = checked as unknown as ProductBodies<ProductDeclaration, D>;
   // With its names erased a declaration emits nothing, so the table is read by reading name.
-  const emitting: Readonly<Record<string, Emitter<D>["run"] | undefined>> = bodies.emits ?? {};
+  const emitting: Readonly<Record<string, Emitter<D>["bind"] | undefined>> = bodies.emits ?? {};
   const readers: Readonly<Record<string, HomeReader | undefined>> = bodies.homes ?? {};
   const homes = Object.entries(product.homes).flatMap(([key, home]) => {
     if (home.read !== "product" || home.owner !== product.id) return [];
@@ -178,6 +193,9 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
     if (Object.hasOwn(homeReaders, key)) throw Error(`Home '${key}' already has a reader`);
     homeReaders[key] = Object.freeze(reader);
   }
+  const local: Readonly<
+    Record<string, LocalStep | ((input: unknown, deps: D) => LocalRun) | undefined>
+  > = bodies.local ?? {};
   return {
     product,
     reads,
@@ -193,28 +211,15 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
       return {
         route,
         run: (request: Omit<HttpRequest, "input"> & { body: unknown; params?: unknown }, deps: D) =>
-          Effect.gen(function* () {
-            const parsed = route.input.safeParse({
-              params: request.params ?? {},
-              query: Object.fromEntries(request.query),
-              body: request.body,
-            });
-            if (!parsed.success)
-              return yield* new Refused({
-                problem: "input.invalid",
-                status: 422,
-                message: parsed.error.message,
-              });
-            return yield* Effect.tryPromise({
-              try: () => handler({ ...request, input: parsed.data.body }, deps),
-              catch: (error) =>
-                new Refused({
-                  problem: "product.http",
-                  status: 409,
-                  message: error instanceof Error ? error.message : String(error),
-                }),
-            });
-          }),
+          productDecode(route.input, {
+            params: request.params ?? {},
+            query: Object.fromEntries(request.query),
+            body: request.body,
+          }).pipe(
+            Effect.flatMap(({ body }) =>
+              productIO("product.http", () => handler({ ...request, input: body }, deps)),
+            ),
+          ),
       };
     }),
     local: Object.fromEntries(
@@ -222,32 +227,31 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
         ([key, entry]): readonly [string, ProductMount<P, D>["local"][string]] => {
           // Generated local contracts use synchronous, service-free codecs.
           const schema = entry.request as Schema.Codec<unknown, unknown, never, never> | undefined;
-          const prepare = (raw: unknown) =>
-            (schema
+          const decode = (raw: unknown) =>
+            schema
               ? Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })(raw ?? {}).pipe(
-                  Effect.mapError(
-                    (error) =>
-                      new Refused({
-                        problem: "input.invalid",
-                        status: 422,
-                        message: error.message,
-                      }),
-                  ),
+                  Effect.mapError((error) => productRefusal(error.message, "input.invalid", 422)),
                 )
-              : Effect.succeed(raw ?? {})
-            ).pipe(Effect.map((input) => ({ input, paths: entry.effects?.(input) ?? [] })));
-          if (entry.effect === "SessionWrite")
-            return [key, { effect: entry.effect, prepare }] as const;
-          const execute = bodies.local?.[key];
-          if (!execute) throw Error(`No host body for the local operation ${key}`);
+              : Effect.succeed(raw ?? {});
+          const body = local[key];
+          if (entry.effect === "SessionWrite") {
+            if (!body || typeof body === "function" || !body.stepKind)
+              throw Error(`No step kind for local operation ${key}`);
+            const prepare = (raw: unknown) =>
+              decode(raw).pipe(
+                Effect.map((input) => ({ input, paths: entry.effects?.(input) ?? [] })),
+              );
+            return [key, { effect: entry.effect, stepKind: body.stepKind, prepare }];
+          }
+          if (typeof body !== "function")
+            throw Error(`No host body for the local operation ${key}`);
           return [
             key,
             {
               effect: "Read",
-              run: (raw: unknown, deps: D) =>
-                Effect.flatMap(prepare(raw), ({ input }) => execute(input, deps)),
+              run: (raw, deps) => Effect.flatMap(decode(raw), (input) => body(input, deps)),
             },
-          ] as const;
+          ];
         },
       ),
     ),
@@ -255,12 +259,12 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
     emitters: Object.fromEntries(
       Object.entries(product.readings).flatMap(([name, { emits, load }]) => {
         if (emits === undefined) return [];
-        const run = emitting[name];
+        const bind = emitting[name];
         const schema = product.captures[emits];
-        if (!run || !schema) throw Error(`No host body or capture kind for the reading ${name}`);
+        if (!bind || !schema) throw Error(`No host body or capture kind for the reading ${name}`);
         return Object.entries(load?.calls ?? {})
           .filter(([, policy]) => policy?.snapshot)
-          .map(([key]) => [key, { kind: emits, schema, run }]);
+          .map(([key]) => [key, { kind: emits, schema, bind }]);
       }),
     ),
   };

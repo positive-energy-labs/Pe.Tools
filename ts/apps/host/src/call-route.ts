@@ -17,7 +17,6 @@ import {
   type Caller,
   type DocumentActTarget,
   type ExecutionTarget,
-  type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
@@ -545,10 +544,11 @@ const runReadOperation = (
       const { act, sessionId, openDoc } = yield* resolveOpenDocument(named);
       const target = { kind: "document" as const, ...act, session: sessionId };
       const opening = { ...act, version: documentFreshnessVersion(openDoc) };
+      const collect = yield* emitter.bind({ target, request }, offer);
       let value: unknown;
       yield* kept.of(emitter.kind, emitter.schema).acquire(
         opening,
-        emitter.run({ target, request }, offer).pipe(
+        collect.pipe(
           Effect.provideService(RequestIdentity, identity),
           Effect.map((answer) => {
             value = answer.value;
@@ -910,11 +910,13 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const readFamilyDirect = (
     key: string,
     input: unknown,
-    scope: WorkKey,
+    scope: unknown,
     target?: DocumentActTarget & { readonly session?: string },
   ) =>
     readFamily({ key, input, scope, target }, familyReader).pipe(
-      Effect.mapError((error) => refuse("family.read", 409, said(error))),
+      Effect.mapError((error) =>
+        error instanceof Refused ? error : refuse("family.read", 409, said(error)),
+      ),
     );
   const readScheduleDirect = (
     key: string,
@@ -949,7 +951,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
             yield* readFamilyDirect(
               body.key,
               body.input,
-              body.scope as WorkKey,
+              body.scope,
               yield* docTargetFromHeaders(req.headers),
             ),
           );

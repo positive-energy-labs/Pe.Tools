@@ -4,6 +4,7 @@ import {
   bindWork,
   sameOpenFence,
   workKey,
+  workHandleSchema,
   type WorkPath,
   type WorkHandle,
   type Consumed,
@@ -42,21 +43,23 @@ export type ProductDocumentMark = (
 export const productRefusal = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, message, status });
 
-export const productIO = <A>(problem: string, run: () => Promise<A>) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (error) =>
-      error instanceof Refused
-        ? error
-        : productRefusal(error instanceof Error ? error.message : String(error), problem),
-  });
+const productFailure = (problem: string) => (error: unknown) =>
+  error instanceof Refused
+    ? error
+    : productRefusal(error instanceof Error ? error.message : String(error), problem);
 
-export const productDecode = <A>(
-  schema: z.ZodType<A>,
+export const productIO = <A>(problem: string, run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: productFailure(problem) });
+
+export const productTry = <A>(problem: string, run: () => A) =>
+  Effect.try({ try: run, catch: productFailure(problem) });
+
+export const productDecode = <S extends z.ZodType>(
+  schema: S,
   raw: unknown,
   problem = "input.invalid",
-): Effect.Effect<A, Refused> => {
-  const result = schema.safeParse(raw);
+): Effect.Effect<z.output<S>, Refused> => {
+  const result = z.safeParse(schema, raw);
   return result.success
     ? Effect.succeed(result.data)
     : Effect.fail(productRefusal(result.error.message, problem, 422));
@@ -155,7 +158,6 @@ type ProductWriteContext<D> = BindContext &
     readonly authored: unknown;
     readonly work: WorkHandle;
     readonly readWorks?: Record<string, WorkHandle>;
-    readonly previewOnly: boolean;
     readonly preview?: import("@pe/host-contracts/agent").ActionReceipt;
     readonly previewId: string;
     readonly mint: (path: WorkPath) => ConfirmationToken | undefined;
@@ -194,11 +196,16 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           ? undefined
           : selectPreviewReceipt(
               (yield* ctx.readReceipts({ id: ctx.previewRef, document: opening.act.key })).filter(
-                (r) =>
-                  r.target.kind === "document" &&
-                  "fence" in r.target &&
-                  sameOpenFence(r.target.fence, opening.act.fence) &&
-                  (!r.target.session || r.target.session === opening.sessionId),
+                (r) => {
+                  const own = workHandleSchema.safeParse(r.input.work).data?.key;
+                  return (
+                    r.target.kind === "document" &&
+                    "fence" in r.target &&
+                    sameOpenFence(r.target.fence, opening.act.fence) &&
+                    (!r.target.session || r.target.session === opening.sessionId) &&
+                    (ctx.previewRef || (own && workKey(own) === workKey(handle.key)))
+                  );
+                },
               ),
               previewKey,
               opening.act,
@@ -206,10 +213,9 @@ export function productWorkWrite<D, P extends ProductPrepared>(
               ctx.previewRef,
             );
         if (selected instanceof Refused) return yield* selected;
-        const authored = yield* Effect.try({
-          try: () => contract.writeBoundary.derive(doc),
-          catch: (error) => productRefusal(error instanceof Error ? error.message : String(error)),
-        });
+        const authored = yield* productTry("domain.refused", () =>
+          contract.writeBoundary.derive(doc),
+        );
         const p = yield* prepare({
           ...ctx,
           ...opening,
@@ -217,14 +223,12 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           authored,
           work: handle,
           readWorks: admission.readWorks,
-          previewOnly,
           preview: selected?.preview,
           previewId: selected?.preview.id ?? ctx.admissionId,
           mint: (path) =>
             previewOnly ? undefined : confirmable(ctx.mintConfirmation, handle, doc, path),
         });
-        const project = p.consumes ?? [];
-        const consumes = [consumedWork(handle, doc, [], work.editable), ...project];
+        const consumes = [consumedWork(handle, doc, [], work.editable), ...(p.consumes ?? [])];
         // The desktop mark carries the host observation epoch across native reads. Portable callers use their opening revision.
         const current = mark
           ? yield* productIO("document.mark", () => mark(opening.act))

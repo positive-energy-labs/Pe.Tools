@@ -22,6 +22,7 @@ import {
   documentKeySchema,
   familiesRouteState,
   familyCellKey,
+  parameterLinksRouteState,
   podMemberFile,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
@@ -53,6 +54,7 @@ import {
 } from "@pe/host-core";
 import { eq } from "drizzle-orm";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { snapshot as ductSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
 import { localOperations } from "@pe/rooms-contract/local-operations";
 import {
@@ -61,6 +63,7 @@ import {
   takeoffSnapshotSchema,
 } from "@pe/rooms-contract/takeoffs";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { tools } from "@pe/product-catalog/actions";
 import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { bindHostOrigin } from "@pe/runtime/context";
 import { Context, Deferred, Effect, Layer, Option, Schema, Scope, Stream } from "effect";
@@ -411,8 +414,12 @@ function commandClient(
 ) {
   const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) };
   const journal = Context.get(host.serviceContext, ActionJournal);
-  const admit = async (key: string, input: unknown, target: unknown = exactTarget) => {
-    const id = randomUUID();
+  const admit = async (
+    key: string,
+    input: unknown,
+    target: unknown = exactTarget,
+    id: string = randomUUID(),
+  ) => {
     const res = await fetch(`${host.baseUrl}/actions`, {
       method: "POST",
       headers,
@@ -429,8 +436,8 @@ function commandClient(
     admit,
     headers,
     wait: (id: string) => settle(journal.wait(id)),
-    execute: async (key: string, input: unknown, target?: unknown) => {
-      const row = await admit(key, input, target);
+    execute: async (key: string, input: unknown, target?: unknown, id?: string) => {
+      const row = await admit(key, input, target, id);
       return row.state === "running" ? settle(journal.wait(row.id)) : row;
     },
   };
@@ -462,6 +469,7 @@ test("Rooms retires only unchanged cells with exact native readback and retains 
       }
       if (key === "rooms.roster")
         result = { levels: [], regions: [], trackedRegionIds: [regionA, regionB] };
+      if (key === "ducts.snapshot.roster" || key === "ducts.snapshot.walk") result = ductSnapshot;
       if (key === "rooms.write") {
         held.resolve();
         await release.promise;
@@ -535,6 +543,14 @@ test("Rooms retires only unchanged cells with exact native readback and retains 
     const sheetInput = { work: { key, revision } };
     const planned = await client.execute("sheet.plan", sheetInput);
     expect(planned).toMatchObject({ state: "succeeded", result: { evidence: { regions: null } } });
+    const ductKey = bindWork("duct-systems", DOC_KEY);
+    const ductWork = await settle(
+      write.put(ductKey, { doc: tools.ducts.work.schema.parse({}), expectedRevision: 0 }, by),
+    );
+    const ductPlan = await client.execute("sheet.plan", {
+      work: { key: ductKey, revision: ductWork.revision },
+    });
+    expect(ductPlan).toMatchObject({ state: "succeeded", target: planned.target });
     const apply = await client.admit("sheet.apply", sheetInput);
     expect(apply.state, JSON.stringify(apply)).toBe("running");
     await Promise.race([
@@ -820,7 +836,60 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
       Context.get(host.serviceContext, WorkRead).get(work).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
     expect(takeoffsWork.schema.parse(live.doc).edits[addr]?.edit).toBeUndefined();
-    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject([{ identifier: 101, people: 6 }]);
+    const appliedFile = readFileSync(file);
+    expect(JSON.parse(appliedFile.toString())).toMatchObject([{ identifier: 101, people: 6 }]);
+
+    const snapshot = structuredClone(capture.snapshot);
+    const room = snapshot.world.zones[0]!.rooms[0]!;
+    room.r10 = null;
+    room.ceilingFt = 0;
+    room.data = { people: 6, lightingW: 0, equipSensible: 0, equipLatent: 0, ventilationCfm: 0 };
+    const badCapture = await settle(
+      kept.of("takeoff", takeoffCaptureSchema).acquire(
+        { ...document.act, version: documentFreshnessVersion(document) },
+        Effect.succeed({
+          provenance: { kind: "live", target: document.act },
+          capturedAt,
+          snapshot,
+        }),
+      ),
+    );
+    const invalid = takeoffsWork.schema.parse({
+      writeIntent: {
+        "takeoffs.sync": {
+          edit: {
+            by: "human",
+            value: {
+              path: file,
+              captureId: badCapture.id,
+              zones: ["zone-1"],
+              fileVersion: sha256Hex(appliedFile),
+            },
+          },
+        },
+      },
+    });
+    const badWork = await settle(
+      Context.get(host.serviceContext, WorkWrite).put(
+        work,
+        { doc: invalid, expectedRevision: live.revision },
+        by,
+      ),
+    );
+    const refused = await fetch(`${host.baseUrl}/actions`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({
+        id: randomUUID(),
+        key: "takeoffs.sync.preview",
+        target: exactTarget,
+        input: { work: { key: work, revision: badWork.revision } },
+      }),
+    });
+    expect(refused.headers.get("x-pe-refusal")).toBe("rhvac.insert");
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain("invalid ceiling height 0");
+    expect(readFileSync(file)).toEqual(appliedFile);
   } finally {
     retireContext(token);
     await host.close();
@@ -879,12 +948,15 @@ test("Family Foundry verifies the bytes of a BOM root and its ordered Pod includ
       expect(Buffer.from(entry.bytesBase64, "base64")).toEqual(expected);
       expect(entry.sha256).toBe(hash(expected));
     }
-    expect(
-      sealedFamilySource.safeParse({
-        ...source,
-        root: { ...source.root, bytesBase64: source.root.bytesBase64 + "!" },
-      }).success,
-    ).toBe(false);
+    const bytes = source.root.bytesBase64;
+    for (const invalid of [bytes + "!", bytes.slice(0, 4) + "\n " + bytes.slice(4)]) {
+      expect(
+        sealedFamilySource.safeParse({
+          ...source,
+          root: { ...source.root, bytesBase64: invalid },
+        }).success,
+      ).toBe(false);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1094,14 +1166,106 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
       Context.get(host.serviceContext, WorkRead).get(work).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
     expect(familiesRouteState.schema.parse(afterPartial.doc).patch).toEqual(patch);
+    const namedPlanId = randomUUID();
+    const reviewed = await settle(
+      writes.put(
+        work,
+        {
+          doc: familiesRouteState.schema.parse({
+            ...familiesRouteState.schema.parse(afterPartial.doc),
+            writeIntent: {
+              "families.apply": { edit: { by: "human", value: { plan: namedPlanId } } },
+            },
+          }),
+          expectedRevision: afterPartial.revision,
+        },
+        by,
+      ),
+    );
+    const namedInput = { work: { key: work, revision: reviewed.revision } };
+    expect(
+      await client.execute("families.plan", namedInput, exactTarget, namedPlanId),
+    ).toMatchObject({
+      state: "succeeded",
+      prepared: { state: "unprepared" },
+      result: { sealedPlan: { kind: "batch" } },
+    });
     convergedPatch = true;
-    expect(await client.execute("families.apply.preview", patchInput)).toMatchObject({
+    expect(await client.execute("families.apply.preview", namedInput)).toMatchObject({
       state: "succeeded",
     });
-    expect(await client.execute("families.apply", patchInput)).toMatchObject({
+    expect(await client.execute("families.apply", namedInput)).toMatchObject({
       state: "succeeded",
       retirements: [{ paths: [["patch", "edit"]] }],
     });
+    expect(nativeInputs.at(-1)).toMatchObject({ plan: namedPlanId });
+  } finally {
+    retireContext(token);
+    await host.close();
+  }
+});
+
+test("Family reading refuses malformed input and a valid evaluation with no staged profile edits", async () => {
+  const token = mintContext({ kind: "human", via: "cli" });
+  const host = await bootLiveHost({
+    revit: true,
+    exchangeHandler: (_session, request) => {
+      const { key, requestId, target } = JSON.parse(request.body!);
+      expect(key).toBe("revit.detail.parameter-links");
+      const result = {
+        profile: null,
+        evaluation: null,
+        status: {
+          hasStoredProfile: false,
+          updaterRegistered: false,
+          activeDefinitionCount: 0,
+          activeAssignmentCount: 0,
+        },
+        profileChanged: false,
+        appliedWriteCount: 0,
+      };
+      return {
+        status: 200,
+        body: encoder.encode(
+          JSON.stringify({
+            key,
+            requestId,
+            verdict: "ok",
+            ranOn: target,
+            result,
+          }),
+        ),
+      };
+    },
+  });
+  try {
+    const scope = bindWork("parameter-links", DOC_KEY);
+    const by = await settle(writer(localWriter()).pipe(Effect.provideContext(host.serviceContext)));
+    await settle(
+      Context.get(host.serviceContext, WorkWrite).put(
+        scope,
+        { doc: parameterLinksRouteState.schema.parse({}), expectedRevision: 0 },
+        by,
+      ),
+    );
+    const post = (key: string, input: unknown) =>
+      fetch(`${host.baseUrl}/family/readings`, {
+        method: "POST",
+        headers: {
+          ...commandClient(host, token).headers,
+          [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(DOC_KEY),
+          [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(DOC_FENCE)),
+        },
+        body: JSON.stringify({ key, input, scope }),
+      });
+    const malformed = await post("family.saved", { id: 5 });
+    expect(malformed.status).toBe(422);
+    expect(malformed.headers.get("x-pe-refusal")).toBe("input.invalid");
+    const refused = await post("parameter-links.read", { evaluate: true });
+    expect(refused.status).toBe(409);
+    expect(refused.headers.get("x-pe-refusal")).toBe("family.read");
+    expect(await refused.text()).toContain("Stage a parameter-link definition or assignment first");
   } finally {
     retireContext(token);
     await host.close();
@@ -1279,6 +1443,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
           const body = await response.json();
           expect(response.status, JSON.stringify(body)).toBe(200);
           expect(body).toEqual(nativeReply);
+          const malformed = await call(
+            host.baseUrl,
+            "takeoffs.snapshot",
+            { views: "bad" },
+            exactHeaders,
+          );
+          expect(malformed.status).toBe(422);
+          expect(malformed.headers.get("x-pe-refusal")).toBe("input.invalid");
           expect(snapshots).toBe(1);
           const rows = await saved(host.baseUrl);
           expect(rows).toHaveLength(1);

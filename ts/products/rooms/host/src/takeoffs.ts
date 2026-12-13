@@ -16,6 +16,7 @@ import {
   productDecode,
   productIO,
   productRefusal,
+  productTry,
   productWorkWrite,
   stepResult,
 } from "@pe/host-internal/product-command";
@@ -229,13 +230,16 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
         return {
           targetPath: input.path,
           updates,
-          inserts: inserts.map(({ zone, room }, index) =>
-            edits.has(room.guid)
-              ? applyStaged(
-                  buildRhvacInsert(room, firstRoomNumber + index, systems.get(zone.tags[0]!)!),
-                  edits.get(room.guid)!,
-                )
-              : buildRhvacInsert(room, firstRoomNumber + index, systems.get(zone.tags[0]!)!),
+          inserts: yield* productTry("rhvac.insert", () =>
+            inserts.map(({ zone, room }, index) => {
+              const insert = buildRhvacInsert(
+                room,
+                firstRoomNumber + index,
+                systems.get(zone.tags[0]!)!,
+              );
+              const edit = edits.get(room.guid);
+              return edit ? applyStaged(insert, edit) : insert;
+            }),
           ),
           systems: [
             ...before.systems.map((system) => ({

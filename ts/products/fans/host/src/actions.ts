@@ -16,7 +16,7 @@ import { stagedValues } from "@pe/duct-systems-contract/ducts";
 
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-import { productRefusal } from "@pe/host-internal/product-command";
+import { productRefusal, productTry } from "@pe/host-internal/product-command";
 
 import {
   buildCalc,
@@ -270,12 +270,14 @@ const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPr
   const staged = fanWriteCells(fans, snapshot);
   const cells = [...(doc.writeIntent.edit?.value?.cells ?? []), ...staged];
   // Timestamp is authored-revision stable; wall time would invalidate an identical preview.
-  const { claim, legs, request, fittingRules } = fanWriteRequest(input, {
-    appliedAt: appliedAt ?? "",
-    slots: snapshot.slots,
-    peerClaims,
-    ...fanRulings(design, snapshot, appliedAt ?? ""),
-  });
+  const { claim, legs, request, fittingRules } = yield* productTry("ducts.mint-refused", () =>
+    fanWriteRequest(input, {
+      appliedAt: appliedAt ?? "",
+      slots: snapshot.slots,
+      peerClaims,
+      ...fanRulings(design, snapshot, appliedAt ?? ""),
+    }),
+  );
   const scoped = scopeApplyRequest(request, snapshot.store, cells, snapshot, fittingRules);
   const fittingIds = new Set(scoped.fittings.map((fitting) => fitting.id));
   for (const { elementId, evidence } of Object.values(legs)) {

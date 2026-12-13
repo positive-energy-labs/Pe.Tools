@@ -24,7 +24,7 @@ export const host = implement<typeof product, Deps>(product, {
     "sheet.apply": roomsSheet("sheet.apply"),
   },
   http,
-  local,
+  local: { ...local, "rhvac.sync": { stepKind: "rhvac" }, "rhvac.launch": { stepKind: "rhvac" } },
   files,
   emits,
 });

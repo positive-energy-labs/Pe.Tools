@@ -1039,7 +1039,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       });
       expect(rosterRes.status).toBe(200);
       const rosterBody = JSON.parse(rosterRes.text) as {
-        value?: { rows?: Array<{ uniqueId?: string; portIndex?: number }> };
+        value?: { rows?: Array<{ uniqueId?: string; unitId: number; portIndex?: number }> };
         error?: string;
       };
       expect(rosterBody.error).toBeUndefined();
@@ -1132,6 +1132,31 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           "Ducts preparation requires the root native Read capability",
         );
       }
+      const staged = await ws.write(workKey, "fans", by, {
+        kind: "apply",
+        expectedRevision: viewed!.revision,
+        press: randomUUID(),
+        label: "Stage a fan port for an incomplete claim",
+        patches: [
+          {
+            path: ["writeIntent", "edit"],
+            value: { value: { walk: { unitId: firstFan.unitId, portIndex: firstFan.portIndex } } },
+          },
+        ],
+      });
+      expect(staged.ok).toBe(true);
+      const invalid = await rawHttp(`${host.baseUrl}/actions`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          id: randomUUID(),
+          key: "sheet.plan",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input: { work: { key: workKey, revision: (await ws.view(workKey, "fans"))!.revision } },
+        }),
+      });
+      expect(invalid.status, invalid.text).toBe(409);
+      expect(JSON.parse(invalid.text)).toMatchObject({ error: { code: "ducts.claim-incomplete" } });
     } finally {
       retireContext(humanContext);
       await host.close();
