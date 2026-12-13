@@ -155,7 +155,11 @@ function parameterClaims(documentKey: DocumentKey, evidence: unknown): Parameter
   const claims = new Map<string, ParameterClaim>();
   for (const row of before) {
     const parsed = targetIdentity.safeParse(row);
-    if (!parsed.success) continue;
+    if (!parsed.success)
+      throw refused(
+        "The planned parameter target identity is missing or invalid. Plan again.",
+        "preview.stale",
+      );
     const { uniqueId, parameterId } = parsed.data;
     const guid = sharedGuid.safeParse(parsed.data.sharedGuid);
     if (!guid.success)

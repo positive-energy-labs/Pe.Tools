@@ -143,7 +143,7 @@ const sheetHost = Effect.gen(function* () {
               ids: { mint: () => crypto.randomUUID() },
             };
             const sent = host.sent.length;
-            const bound = yield* Effect.promise(() => executor.bind(ctx));
+            const bound = yield* bindingStep(() => executor.bind(ctx));
             expect(host.sent).toHaveLength(sent);
             if (bound.preflight) {
               answerRead();
@@ -246,32 +246,29 @@ for (const [current, parameterKey] of [
   );
 }
 
-effectTest("sheet.apply skips unresolved identities without dropping the valid claim or plan", () =>
-  Effect.gen(function* () {
-    const { execute } = yield* sheetHost;
-    for (const [index, invalid] of [
-      { ...target(22), uniqueId: null },
-      { ...target(22), uniqueId: " " },
-      { ...target(22), uniqueId: "15" },
-      target(0),
-      target(-2147483649),
-      target(Number.MAX_SAFE_INTEGER + 1),
-    ].entries()) {
-      const rows = [invalid, target(19)];
-      const id = `plan-${index}`;
-      yield* execute(id, "sheet.plan", rows);
-      expect(yield* execute(`apply-${index}`, "sheet.apply", rows)).toMatchObject({
-        state: "succeeded",
-        claims: [
-          {
-            kind: "parameter-target",
-            documentKey: DOC,
-            ownerUniqueId: "fan-1",
-            parameterKey: { kind: "definition", id: 19 },
-          },
-          { kind: "receipt", id },
-        ],
-      });
-    }
-  }),
+effectTest(
+  "sheet.apply fails closed on invalid target identities without dispatching unclaimed edits",
+  () =>
+    Effect.gen(function* () {
+      const { host, execute } = yield* sheetHost;
+      for (const [index, invalid] of [
+        { ...target(22), uniqueId: null },
+        { ...target(22), uniqueId: " " },
+        { ...target(22), uniqueId: "15" },
+        target(0),
+        target(-2147483649),
+        target(Number.MAX_SAFE_INTEGER + 1),
+      ].entries()) {
+        const rows = [invalid, target(19)];
+        const id = `plan-${index}`;
+        yield* execute(id, "sheet.plan", rows);
+        const sentBefore = host.sent.length;
+        const outcome = yield* Effect.flip(execute(`apply-${index}`, "sheet.apply", rows));
+        expect(outcome).toMatchObject({
+          refusal: { kind: "domain", code: "preview.stale" },
+          status: 409,
+        });
+        expect(host.sent).toHaveLength(sentBefore);
+      }
+    }),
 );

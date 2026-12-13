@@ -1319,9 +1319,15 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const w2 = await readWalkDirect();
       expect(w1.body.document.readAt).not.toBe(w2.body.document.readAt);
       expect(w1.body.document.elapsedMs).not.toBe(w2.body.document.elapsedMs);
-      expect(w1.version).toBe(
-        `doc:${DOC_FENCE.incarnationId}:${DOC_FENCE.openId}:${DOC_FENCE.keyEpoch}:1`,
-      );
+      expect(w1.version.startsWith("doc:")).toBe(true);
+      expect(JSON.parse(w1.version.slice(4))).toMatchObject({
+        incarnationId: DOC_FENCE.incarnationId,
+        openId: DOC_FENCE.openId,
+        keyEpoch: DOC_FENCE.keyEpoch,
+        changeRevision: 1,
+        writeSeq: 0,
+        closedSeq: 0,
+      });
       expect(w2.version).toBe(w1.version);
 
       const apiHeaders = {
@@ -1401,9 +1407,16 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       // ── Witness 10B: Document-change invalidation (kills constant/static version) ──
       await host.emitDocumentChanged(2);
       const w3 = await readWalkDirect();
-      expect(w3.version).toBe(
-        `doc:${DOC_FENCE.incarnationId}:${DOC_FENCE.openId}:${DOC_FENCE.keyEpoch}:2`,
-      );
+      expect(w3.version.startsWith("doc:")).toBe(true);
+      expect(JSON.parse(w3.version.slice(4))).toMatchObject({
+        incarnationId: DOC_FENCE.incarnationId,
+        openId: DOC_FENCE.openId,
+        keyEpoch: DOC_FENCE.keyEpoch,
+        changeRevision: 2,
+        writeSeq: 0,
+        closedSeq: 0,
+      });
+      expect(w3.version).not.toBe(w1.version);
       expect(w3.version).not.toBe(w1.version);
 
       // A detail read carrying the pre-change `overviewBasis` MUST now honestly fail "Stale sheet basis"!
