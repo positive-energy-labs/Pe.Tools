@@ -1,19 +1,21 @@
 import { NodeHttpServer } from "@effect/platform-node";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { homes } from "@pe/host-internal/target-homes";
+import { Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { HttpRouter } from "effect/http";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Deferred, Effect, Exit, Layer, Scope } from "effect";
-import { HttpRouter } from "effect/http";
 import { afterEach, expect, test } from "vite-plus/test";
-import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { reveal } from "@pe/host-contracts/credential-read";
-import { homes } from "@pe/host-contracts/node/product-paths";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { pageRefusalCodes } from "../src/page-publication.ts";
+import type { ServiceHostHandle } from "../src/service-credentials.ts";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { pageRefusalCodes } from "@pe/host-contracts/pe-api";
+
 import {
   Refused,
   RequestIdentity,

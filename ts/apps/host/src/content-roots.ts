@@ -1,24 +1,29 @@
-import { refreshDiagnosticFirmHome } from "./diagnostics/diagnostics-homes.ts";
-import { isAbsolute, relative, resolve } from "node:path";
-import {
-  homesConfigPath,
-  homesConfigKind,
-  knownUserRoot,
-  refreshHomesConfig,
-  resolveHomes,
-  resolveProjectHome,
-  noFirmHomeText,
-  knownToldHome,
-} from "@pe/host-contracts/node/product-paths";
 import {
   homesPatchSchema,
+  homesStatusSchema,
   type FirmHome,
   type Home,
-  type FoundHome,
-  type HomesStatus,
 } from "@pe/host-contracts/homes";
-import { patchState } from "@pe/host-contracts/node/kinds";
+import {
+  homesConfig,
+  homesConfigKind,
+  noFirmHomeText,
+} from "@pe/host-contracts/node/product-paths";
+import {
+  knownToldHome,
+  knownUserRoot,
+  resolveHomes,
+  resolveProjectHome,
+  type FoundHome,
+} from "@pe/host-internal/target-homes";
+import { isAbsolute, relative, resolve } from "node:path";
+import { z } from "zod";
+import { refreshDiagnosticFirmHome } from "./diagnostics/diagnostics-homes.ts";
+import { patchState } from "./run-files.ts";
+
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+
+type HomesStatus = z.infer<typeof homesStatusSchema>;
 
 export const contentRootsRefreshMs = 30_000;
 const contentRootsResolveTimeoutMs = 5_000;
@@ -99,7 +104,7 @@ function owner() {
     process.env.PE_TOOLS_PRODUCT_HOME,
     process.env.PE_TOOLS_SHARED_ROOT,
     process.env.PE_TEST_HOME_ROOT,
-    homesConfigPath(),
+    homesConfig.path(),
   ]);
   const existing = owners.get(key);
   if (existing) return existing;
@@ -324,7 +329,7 @@ export function acquireContentRoots() {
 
 /** What Settings shows: the chosen paths, and every home as resolved now with how it was found. */
 export async function homesStatus(): Promise<HomesStatus> {
-  const config = await refreshHomesConfig();
+  const config = await homesConfig.refresh();
   const found = contentHomesFound();
   return {
     config,

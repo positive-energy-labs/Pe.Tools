@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
-import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
+import { registerRowSchema } from "./notice-feed.ts";
 import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
-const domain = z.enum(shellDomains);
+export const domain = z.enum(shellDomains);
 const counter = z.int().nonnegative();
 export const shellBasisSchema = z.strictObject({
   incarnation: counter,
@@ -14,8 +14,6 @@ export const shellBasisSchema = z.strictObject({
   rev: counter,
 });
 export type ShellBasis = z.infer<typeof shellBasisSchema>;
-export const shellVectorSchema = z.record(domain, shellBasisSchema);
-export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
 export const shellRunsSchema = z.strictObject({
@@ -33,7 +31,6 @@ const at = placeSchema.shape.at;
 export const placeOpenIdentitySchema = placeOpenTicketSchema.extend({
   requestId: placeId,
 });
-export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
 export const openPlaceActSchema = placeOpenIdentitySchema.extend({
   kind: z.literal("open-place"),
   reads: placeReads,
@@ -109,15 +106,6 @@ export const shellActSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ShellAct = z.infer<typeof shellActSchema>;
-
-export const shellActReads = {
-  "open-place": [],
-  "retarget-place": [],
-  "patch-place": [],
-  "close-place": [],
-  see: ["Runs"],
-  native: ["Inventory"],
-} as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 
 const placeCommitSchemas = [
   z.strictObject({

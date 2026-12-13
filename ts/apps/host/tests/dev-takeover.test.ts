@@ -1,3 +1,4 @@
+import { serviceFilePath } from "../src/service-credentials.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -5,7 +6,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { readServiceFile, serviceFilePath } from "@pe/host-contracts/node/service-credentials";
+import { readServiceFile } from "../src/service-credentials.ts";
+
 import { sourceHostServiceName } from "@pe/host-contracts/node/service-identity";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 

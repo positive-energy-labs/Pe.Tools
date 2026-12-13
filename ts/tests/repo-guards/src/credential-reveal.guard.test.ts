@@ -11,6 +11,7 @@ const allow = new Set([
   "apps/host/src/page-identity.ts",
   "apps/host/src/pages-route.ts",
   "apps/host/src/receipt-export.ts",
+  "apps/host/src/service-credentials.ts",
   "packages/host-contracts/src/node/shared-keys.ts",
   "packages/host-contracts/src/node/service-credentials.ts",
   "packages/product-catalog/src/node/host-config.ts",

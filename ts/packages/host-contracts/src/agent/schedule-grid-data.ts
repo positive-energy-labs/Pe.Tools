@@ -16,7 +16,7 @@ import { z } from "zod";
  * cell draws "`value` `unit`" — one rendering rule, so what is reviewed is what is applied. The
  * text the person typed is not kept (ruling 2026-09-22).
  */
-export const measuredValueSchema = z.object({
+const measuredValueSchema = z.object({
   value: z.string(),
   unit: z.string(),
   display: z.string().optional(),

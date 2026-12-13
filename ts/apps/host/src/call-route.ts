@@ -1,16 +1,12 @@
-import { refusalJson } from "./http-problems.ts";
-import type { HomesServices } from "./home-apply.ts";
-import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import type { FamiliesReader } from "@pe/families-host";
 import { readFamily } from "@pe/families-host";
 import {
   ADMISSION_RESEND_HEADER,
   actionAdmissionSchema,
-  blobUploadSchema,
-  nativePrincipals,
-  receiptsForWork,
   actionStatusSchema,
+  blobUploadSchema,
   documentKeySchema,
+  nativePrincipals,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -18,6 +14,12 @@ import {
   type DocumentActTarget,
   type ExecutionTarget,
 } from "@pe/host-contracts/agent";
+import type { HomesServices } from "./home-apply.ts";
+import { receiptsForWork } from "./host-facts.ts";
+import { refusalJson } from "./http-problems.ts";
+import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
+
+import { NodeFileSystem } from "@effect/platform-node";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -52,7 +54,6 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HomeFiles } from "@pe/host-internal/home-files";
-import { DesktopBlobStore } from "./local/blob-store.ts";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -62,15 +63,14 @@ import {
   isTsOnlyOperationKey,
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
-import { NodeFileSystem } from "@effect/platform-node";
 import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
-import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
+import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
-import { cloudVersionDownloader } from "./cloud-version.ts";
-import { PictureCaptureStore } from "./captures-route.ts";
 import { isPageDeniedOperation } from "./capability-act.ts";
+import { PictureCaptureStore } from "./captures-route.ts";
+import { cloudVersionDownloader } from "./cloud-version.ts";
 import {
   bindCommandRuntime,
   hostDoor,
@@ -82,9 +82,9 @@ import {
 } from "./command-registry.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
+import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
 import { admitAnonymousCall, consentedRead, requireEligibleCaller } from "./gateway-catalog.ts";
-import { notifyCaptureChanged } from "./feed.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   getBridgeSessionSummary,
@@ -93,16 +93,16 @@ import {
   openShellPath,
   tailLogs,
 } from "./local-ops.ts";
+import { DesktopBlobStore } from "./local/blob-store.ts";
 import { capturePackage } from "./pod-index.ts";
 import {
-  productFiles,
   productEmitters,
+  productFiles,
   productHttp,
   productLocal,
 } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
-import { FindingsRuntime } from "./slots/findings.ts";
 import {
   readExecutionTarget,
   readSessionScope,
@@ -116,6 +116,7 @@ import {
   saveMember,
   writeMember,
 } from "./settings.ts";
+import { FindingsRuntime } from "./slots/findings.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 

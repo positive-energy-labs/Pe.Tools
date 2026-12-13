@@ -7,19 +7,19 @@ import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts
  * `needs` filter replace hiding.
  */
 import { z } from "zod";
+import type { HostOperationActor } from "../contracts/index.ts";
 import {
   capabilityProjectionSchema,
   contributionKindSchema,
   contributionSourcePath,
   contributionSourceSchema,
-  scriptModeSchema,
   isCanonicalSlug,
   pageSlugOf,
   parseContributionKey,
+  scriptModeSchema,
 } from "./contribution.ts";
 import { machineSchema } from "./machine.ts";
 import { principalSchema, type Principal } from "./principal.ts";
-import type { HostOperationActor } from "../contracts/index.ts";
 
 /** Project C# source metadata once; Work and semantic commands use actual principals. */
 export const nativePrincipals = (actor: HostOperationActor | undefined): Principal[] | undefined =>
@@ -51,9 +51,6 @@ export const capabilityKindSchema = z.enum([
   "recent",
 ]);
 export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
-
-export const revitCommandKey = (commandId: string) => `revit:${commandId}` as const;
-export const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
 /** The Ops console is person-only. Pea invokes catalog operations directly. */
 export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
@@ -191,7 +188,6 @@ export const capabilitySourceStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ready"), reason: z.string().optional() }),
   z.strictObject({ state: z.literal("unknown"), reason: z.string() }),
 ]);
-export type CapabilitySourceStatus = z.infer<typeof capabilitySourceStatusSchema>;
 
 export const capabilityCatalogSchema = z.object({
   at: z.string(),
@@ -343,18 +339,4 @@ function scoreCapability(row: Capability, terms: readonly string[]) {
     quality += Math.max(keyMatch, aliasMatch, titleMatch, descriptionMatch);
   }
   return { score, quality };
-}
-
-/** The compressed map: counts per kind and a few rows per kind. Map before territory. */
-export function capabilityMap(rows: readonly Capability[], perKind = 4) {
-  const kinds = capabilityKindSchema.options.map((kind) => {
-    const of = rows.filter((row) => row.kind === kind).sort((a, b) => b.rank - a.rank);
-    return {
-      kind,
-      count: of.length,
-      mutating: of.filter((row) => row.mutates).length,
-      top: of.slice(0, perKind).map((row) => ({ key: row.key, title: row.title })),
-    };
-  });
-  return { total: rows.length, kinds: kinds.filter((entry) => entry.count > 0) };
 }

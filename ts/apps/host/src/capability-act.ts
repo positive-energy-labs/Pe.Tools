@@ -1,6 +1,3 @@
-import { z } from "zod";
-import { randomUUID } from "node:crypto";
-import { Effect, Option } from "effect";
 import {
   actionAdmissionSchema,
   actionControls,
@@ -8,9 +5,9 @@ import {
   canonicalRouteInput,
   capabilityActOutcomeSchema,
   capabilityPrincipals,
+  doCapabilityKindOf,
   documentActTargetSchema,
   documentKeySchema,
-  doCapabilityKindOf,
   familyReads,
   instancesReading,
   jsonValue,
@@ -36,18 +33,17 @@ import {
   type ExecutionTarget,
   type FamilyReadKey,
   type JsonValue,
-  type PlaceOpenIdentity,
   type ScheduleReadKey,
-  type ScriptMode,
-  type SdkReading,
 } from "@pe/host-contracts/agent";
+import { Effect, Option } from "effect";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { SdkReading } from "./pe-services.ts";
+import type { ScriptMode } from "./pod-index.ts";
+import type { PlaceOpenIdentity } from "./shell-state.ts";
+
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { commands, commandTarget, type SemanticActionKey } from "@pe/product-catalog/actions";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { retainedScriptIntent } from "@pe/product-catalog/client/script-intent";
-import { productAdmissionPreflights } from "@pe/product-catalog/guides";
-import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import {
   Refused,
   RequestIdentity,
@@ -60,6 +56,11 @@ import {
   type Sha256,
 } from "@pe/host-core";
 import { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
+import { commands, commandTarget, type SemanticActionKey } from "@pe/product-catalog/actions";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { retainedScriptIntent } from "@pe/product-catalog/client/script-intent";
+import { productAdmissionPreflights } from "@pe/product-catalog/guides";
+import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { CallRouteOwners } from "./call-route.ts";
 import { PackageDiscoveryExceeded } from "./pod-index.ts";

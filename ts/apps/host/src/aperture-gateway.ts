@@ -1,3 +1,10 @@
+import {
+  apertureFamilies,
+  apertureGatewaySchema,
+  apertureSaveSchema,
+  apertureStatusSchema,
+} from "@pe/host-contracts/aperture";
+import { z } from "zod";
 /**
  * The Aperture gateway lane (ADR 0068; MAP `wa-aperture-gateway`). Pe keeps one value, the gateway
  * URL (`Settings/aperture.json`, user tier over firm tier). From `GET <gateway>/v1/models` it derives
@@ -13,20 +20,23 @@
  * engines still load the person's own settings and MCP servers (SEAMS P9).
  */
 import { createHash } from "node:crypto";
-import { z } from "zod";
-import {
-  apertureFamilies,
-  apertureGatewaySchema,
-  apertureModelIdSchema,
-  apertureSaveSchema,
-  type ApertureFamily,
-  type ApertureStatus,
-} from "@pe/host-contracts/aperture";
-import { readTier } from "@pe/host-internal/settings-files";
+
 import { Refused, type RequestIdentityValue } from "@pe/host-core";
+import { readTier } from "@pe/host-internal/settings-files";
 import type { Context } from "effect";
 import type { HomesServices } from "./home-apply.ts";
 import { writeSettingTierThen } from "./tiered-settings.ts";
+
+/** Bounded, control-char-free model id allowlist for `GET <gateway>/v1/models` rows. */
+const apertureModelIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._:/-]+$/);
+
+type ApertureFamily = (typeof apertureFamilies)[number];
+
+type ApertureStatus = z.infer<typeof apertureStatusSchema>;
 
 /** The T3 plugin-host seam, as `t3code-pe` serves it: plain JSON, decoded on T3's side. */
 export interface T3ProviderInstances {

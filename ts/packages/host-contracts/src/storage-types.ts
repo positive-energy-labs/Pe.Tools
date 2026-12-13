@@ -46,13 +46,6 @@ export type LogKind<T, Args extends readonly unknown[]> = {
   in(root: StateRoot | StateDirectory, ...args: Args): StoredLog<T>;
 };
 
-/** A derived folder is the one place that is a home for one caller and state for another. */
-export type DerivedDir<P extends HomePath | StatePath = HomePath | StatePath> = {
-  readonly path: P;
-  readonly machine: StateRoot;
-  readonly file: (name: string) => P;
-};
-
 export type HomeWrite =
   | { ok: true; sha256: string; priorSha256: string | null; priorBlob: string | null }
   | { ok: false; kind: "conflict"; actualSha256: string | null };

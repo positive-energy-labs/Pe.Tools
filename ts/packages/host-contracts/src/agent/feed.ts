@@ -111,7 +111,6 @@ export const feedEventSchema = z.discriminatedUnion("kind", [
     dep: feedDepSchema,
   }),
 ]);
-export type FeedEvent = z.infer<typeof feedEventSchema>;
 
 export const feedFactSchema = z.strictObject({
   seq: z.number().int().positive(),

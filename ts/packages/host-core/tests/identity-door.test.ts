@@ -1,3 +1,10 @@
+import {
+  callerSchema,
+  documentKeySchema,
+  type Caller,
+  type WorkKey,
+} from "@pe/host-contracts/agent";
+import type { HumanVia } from "../src/identity.ts";
 /**
  * Gate 3 for `identity.ts`, `door.ts` and `compose.ts`: every case runs the real `hostCoreLayer`
  * (real `:memory:` SQLite, the real Fleet over the in-memory Revit wire) and real `HttpRouter`
@@ -5,16 +12,11 @@
  * answers for `http://pe.invalid`, a name that never resolves (RFC 6761), so any escape to
  * `globalThis.fetch` would fail instead of answering.
  */
-import {
-  callerSchema,
-  documentKeySchema,
-  type HumanVia,
-  type Caller,
-  type WorkKey,
-} from "@pe/host-contracts/agent";
+
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { describe, expect } from "vite-plus/test";
+import { z } from "zod";
 import {
   ContentStore,
   hostCoreLayer,
@@ -50,7 +52,6 @@ import {
 import { sha256Hex } from "../src/sha256.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, type InMemoryHostControls } from "./in-memory-layer.ts";
-import { z } from "zod";
 
 /* ── Harness ───────────────────────────────────────────────────────────────────────────────── */
 

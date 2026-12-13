@@ -1,25 +1,26 @@
+import type { ServiceHostHandle } from "../src/service-credentials.ts";
 /**
  * Wave 2 Phase 1 desktop seam proofs (zero mocks):
  * 1. Two independent `HomeFiles.layer` instances own isolated reader maps with duplicate validation (zero module globals).
  * 2. `makeRevitLaunchStep` pre-send exact-process/document fence refusal + `expectSession`/`keepEnvelope` reply classification.
  * 3. Consented read-only `scripting.execute` via `POST /call` runs through `journal.execute` (zero `journal.admit`), preserving caller requestId, exact document target, native body, and receipt status semantics (`succeeded` 200 & `script.failed` 409).
  */
-import { createServer } from "node:http";
-import { once } from "node:events";
-import { mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { NodeHttpServer } from "@effect/platform-node";
-import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
-import { HttpRouter } from "effect/http";
-import { describe, expect, test } from "vite-plus/test";
-import { z } from "zod";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
-import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
+import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { once } from "node:events";
+import { mkdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vite-plus/test";
+import { z } from "zod";
+import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
+
 import {
   ActionJournal,
   RequestIdentity,

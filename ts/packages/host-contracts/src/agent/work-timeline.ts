@@ -1,5 +1,5 @@
-import { authorSchema } from "./author.ts";
 import { z } from "zod";
+import { authorSchema } from "./author.ts";
 import { callerSchema } from "./caller.ts";
 import { workKeySchema } from "./route-state.ts";
 
@@ -43,7 +43,6 @@ export const homeWriteRowSchema = z.strictObject({
   /** The later write that restored this one's prior bytes. */
   undoneBySeq: z.number().int().positive().nullable(),
 });
-export type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
 
 /** Row identity: `work` plus `revision` for edit and restore, `id` for receipt and point, `seq` for a home write. */
 export const timelineRowSchema = z.union([
@@ -87,7 +86,6 @@ export const timelineRowSchema = z.union([
   }),
   homeWriteRowSchema.extend({ undoable: z.boolean() }),
 ]);
-export type TimelineRow = z.infer<typeof timelineRowSchema>;
 
 export const workTimelineSchema = z.strictObject({
   /** Host order is the order; a reader never sorts by `at`. */
@@ -115,7 +113,6 @@ export const workStepRequestSchema = z.strictObject({
   document: workTimelineArgsSchema.shape.document,
   expected: stepRefSchema,
 });
-export type WorkStepRequest = z.infer<typeof workStepRequestSchema>;
 
 /** The read's key, published through the one value door. */
 export const WORK_TIMELINE_READ = "work.timeline";

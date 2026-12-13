@@ -1,20 +1,20 @@
-import { documentActTargetSchema, type DocumentActTarget } from "./document-key.ts";
-import type { Command } from "./command.ts";
 import { z } from "zod";
-import { parsedDocViewSchema } from "./grounded-doc.ts";
-import { nativeProcessSchema } from "./native-process.ts";
-import { workKeySchema } from "./route-state.ts";
+import type { Command } from "./command.ts";
 import { workHandleSchema } from "./command.ts";
-import { podDraftSourceSchema, podMemberSchema, podMemberSourceSchema } from "./settings.ts";
+import { documentActTargetSchema, type DocumentActTarget } from "./document-key.ts";
 import {
-  familiesObservationSummarySchema,
   diagnosticSchema,
+  familiesObservationSummarySchema,
   familyExecutionOptionsSchema,
   ffPlanEntrySchema,
   ffReceiptSchema,
   type FfPlanEntry,
 } from "./families.ts";
+import { parsedDocViewSchema } from "./grounded-doc.ts";
+import { nativeProcessSchema } from "./native-process.ts";
 import { parameterLinksReadingSchema } from "./parameter-links.ts";
+import { workKeySchema } from "./route-state.ts";
+import { podDraftSourceSchema, podMemberSchema, podMemberSourceSchema } from "./settings.ts";
 
 /** Native evidence is preserved; semantic callers consume the command result, never its steps. */
 export const familyNativeApplyResultSchema = z.looseObject({
@@ -80,7 +80,6 @@ export type FamilyCapture = z.infer<typeof familyCaptureSchema>;
  * The capture writer and saved spec asset reader share the Pod folder.
  */
 export const FAMILY_MEMBER_DIR = "settings/family/";
-export const familyMemberPath = (name: string) => `${FAMILY_MEMBER_DIR}${name}.json`;
 const planSourceSchema = z.union([podMemberSourceSchema.strict(), podDraftSourceSchema.strict()]);
 const applySourceSchema = z.strictObject({
   source: planSourceSchema,
@@ -218,5 +217,4 @@ export const familyReads = {
     }),
   },
 } as const satisfies Record<string, Command>;
-export type FamilyActionKey = keyof typeof familyActions;
 export type FamilyReadKey = keyof typeof familyReads;

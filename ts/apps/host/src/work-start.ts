@@ -1,10 +1,21 @@
+import { refusalText } from "@pe/host-contracts/agent";
+import type { RouteStateSpec } from "@pe/host-contracts/agent/route-state";
 import { Effect } from "effect";
-import { hostAuthoredRefusal, refusalText } from "@pe/host-contracts/agent";
+import { z } from "zod";
+
 import { defineCommand } from "@pe/host-core";
 import { productIO, productRefusal, productTry } from "@pe/host-internal/product-command";
 import { commands } from "@pe/product-catalog/actions";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
+
+/** Why the generic apply and start doors refuse this Work, or null when it takes generic writes. */
+export const hostAuthoredRefusal = (
+  spec: Pick<RouteStateSpec<z.ZodType>, "title" | "authoredThrough"> | undefined,
+) =>
+  spec?.authoredThrough
+    ? `${spec.title} are written through the ${spec.authoredThrough} command, which stamps the author from the caller`
+    : null;
 
 /** `work.start`: seeds absent Work through the door, authored by the command's admitted `Writer`. */
 export const workStartExecutor = (

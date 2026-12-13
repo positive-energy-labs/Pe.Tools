@@ -1,6 +1,8 @@
-import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
-import { catalogWorkSpecs } from "@pe/host-contracts/agent";
+import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
+import { catalogWorkSpecs } from "./catalog-work-actions.ts";
+import { authorizeShutdownFor } from "./service-credentials.ts";
+
 import {
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -8,11 +10,10 @@ import {
   hostProcessIdentity,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { findCredential } from "@pe/host-contracts/credential-read";
+import { credentialRegistry } from "@pe/host-contracts/credential-read";
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
-import { authorizeShutdownFor } from "@pe/host-contracts/node/service-credentials";
-import { settingsSchemaPath } from "./settings-schema.ts";
+
 import {
   CacheDb,
   CheckpointHistory,
@@ -34,7 +35,6 @@ import {
 import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
-import { productHomeReaders } from "./product-executors.generated.ts";
 import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
@@ -60,7 +60,6 @@ import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
 import { feedRoute } from "./feed.ts";
 import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
-import { identityRefusal } from "./http-problems.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   adminShutdownRoute,
@@ -68,7 +67,7 @@ import {
   HostLifecycle,
   resolveHostVersion,
 } from "./host-lifecycle.ts";
-import { peRoutesLayer } from "./pe-services.ts";
+import { identityRefusal } from "./http-problems.ts";
 import { getHostStatus, listBridgeSessions } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
@@ -88,17 +87,20 @@ import {
   pageLoadOf,
   pagePreflight,
 } from "./page-identity.ts";
-import { nativeViews } from "./page-native-view.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
+import { nativeViews } from "./page-native-view.ts";
 import { pagesRoute } from "./pages-route.ts";
-import { threadPointerPort } from "./thread-pointers.ts";
+import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
+import { peRoutesLayer } from "./pe-services.ts";
+import { productHomeReaders } from "./product-executors.generated.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
+import { settingsSchemaPath } from "./settings-schema.ts";
 import { staticSpaLayer } from "./static-spa.ts";
+import { threadPointerPort } from "./thread-pointers.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
 
@@ -322,8 +324,8 @@ export const coreRequestIdentityMiddleware = (
         // Sandboxed Page opaque-origin requests (ADR 0062).
         if (directLoopback && origin === OPAQUE_ORIGIN) {
           const loadToken =
-            findCredential(flatHeaders[PAGE_LOAD_HEADER]) ??
-            findCredential(url.searchParams.get(PAGE_LOAD_QUERY) ?? undefined);
+            credentialRegistry.find(flatHeaders[PAGE_LOAD_HEADER]) ??
+            credentialRegistry.find(url.searchParams.get(PAGE_LOAD_QUERY) ?? undefined);
           const load = pageLoadOf(loadToken);
           if (load) {
             const pageCaller = {

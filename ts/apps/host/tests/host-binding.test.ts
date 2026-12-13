@@ -1,20 +1,23 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { exited, stopOwned, wait } from "../../../tests/e2e/owned-runtime.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import {
   authorizeShutdownFor,
   claimServiceHost,
-} from "@pe/host-contracts/node/service-credentials";
-import { currentDiagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
-import { discoverService, readServiceFile } from "@pe/host-contracts/node/service-credentials";
+  discoverService,
+  readServiceFile,
+} from "../src/service-credentials.ts";
+
+import { diagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
+
 import { writeServiceFile } from "@pe/revit-client/pe-service";
 import { afterEach, expect, test } from "vite-plus/test";
 
@@ -75,14 +78,14 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
   const { handle } = result;
   const token = reveal(handle.serviceFile.token);
   try {
-    expect(currentDiagnosticSecrets().has(token)).toBe(true);
+    expect(diagnosticSecrets.current().has(token)).toBe(true);
     const record = await readServiceFile(root, descriptor.name);
     if (!record) throw Error("Missing service receipt");
-    const before = currentDiagnosticSecrets();
+    const before = diagnosticSecrets.current();
     expect(before.has(token)).toBe(true);
     const denied = await claimServiceHost(root, descriptor);
     expect(denied.claimed).toBe(false);
-    expect(currentDiagnosticSecrets()).toEqual(before);
+    expect(diagnosticSecrets.current()).toEqual(before);
     expect(authorizeShutdownFor(handle)({ "x-pe-service-token": token }, null)).toBe(true);
     expect(JSON.stringify(handle)).not.toContain(token);
 
@@ -98,7 +101,7 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
     const successor = await readServiceFile(root, descriptor.name);
     expect(successor?.instanceId).toBe("successor");
     expect(reveal(successor!.token)).toBe(successorToken);
-    expect(currentDiagnosticSecrets().has(successorToken)).toBe(true);
+    expect(diagnosticSecrets.current().has(successorToken)).toBe(true);
   } finally {
     await handle.release();
   }

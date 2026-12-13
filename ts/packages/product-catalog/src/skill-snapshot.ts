@@ -1,4 +1,7 @@
-import { contributionKey, type ContributionSource } from "@pe/host-contracts/agent";
+import { contributionKey, contributionSourceSchema } from "@pe/host-contracts/agent";
+import { z } from "zod";
+
+type ContributionSource = z.infer<typeof contributionSourceSchema>;
 
 export type SkillFile = { path: string; bytes: Uint8Array; sha256: string };
 export type SkillSnapshot = {

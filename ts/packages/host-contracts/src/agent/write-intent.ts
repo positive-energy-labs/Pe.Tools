@@ -1,8 +1,8 @@
-import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
+import { workHandleForRoute, workHandleSchema, type Command, type WorkHandle } from "./command.ts";
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
-import { workHandleSchema, workHandleForRoute, type Command, type WorkHandle } from "./command.ts";
 
 /** Operation options are authored cells; suggestions never authorize a write. */
 export const writeIntentSchema = z.record(
@@ -29,7 +29,6 @@ export const writeSealSchema = z.object({
   incarnation: z.unknown(),
   dependencies: z.string(),
 });
-export type WriteSeal = z.infer<typeof writeSealSchema>;
 
 /** The write boundary owns this envelope for plan and apply alike. */
 export const writeResponseSchema = z.object({

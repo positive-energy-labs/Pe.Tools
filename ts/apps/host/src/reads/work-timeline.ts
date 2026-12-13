@@ -1,25 +1,30 @@
-import type { Writer } from "@pe/host-core/identity";
-import { authorSchema } from "@pe/host-contracts/agent";
-import { z } from "zod";
-import { settingOwners } from "@pe/product-catalog/contracts";
 import {
   actionStatusSchema,
+  authorSchema,
   isFileWorkRoute,
-  siblingWork,
   refuse,
-  workTimelineArgsSchema,
-  workTimelineSchema,
+  siblingWork,
   WORK_TIMELINE_READ,
   workKey,
+  workStepRequestSchema,
+  workTimelineArgsSchema,
+  workTimelineSchema,
   type ActionStatus,
   type Caller,
   type StepRef,
   type WorkAuthor,
   type WorkKey,
-  type WorkStepRequest,
   type WorkTimeline,
 } from "@pe/host-contracts/agent";
+import type { Writer } from "@pe/host-core/identity";
+import { z } from "zod";
+
+import { settingOwners } from "@pe/product-catalog/contracts";
+
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { FINDINGS_OWNER } from "@pe/host-contracts/agent/slots";
+import type { ActionJournal, RequestIdentity } from "@pe/host-core";
+import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
 import {
   mergeTimeline,
   sameStep,
@@ -27,13 +32,12 @@ import {
   type TimelinePart,
   type TimelineReceipts,
 } from "@pe/runtime";
-import type { ActionJournal, RequestIdentity } from "@pe/host-core";
 import { Effect } from "effect";
-import { feedDep } from "@pe/host-contracts/agent/feed";
-import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { readPromise } from "./read-promise.ts";
-import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import type { DocumentRow } from "../session-inventory.ts";
+import type { DesktopReadRuntime } from "./desktop-reads.ts";
+import { readPromise } from "./read-promise.ts";
+
+type WorkStepRequest = z.infer<typeof workStepRequestSchema>;
 
 /**
  * A second source of Timeline rows and steps beside the Work journals (contract K-A5). It answers

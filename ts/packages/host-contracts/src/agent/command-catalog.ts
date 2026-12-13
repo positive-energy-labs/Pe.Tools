@@ -1,38 +1,24 @@
-import { callPolicies, type CallPolicy } from "./call-policy.ts";
-import { commandCatalogAxes, commandTable } from "./command-axes.ts";
+import { type CatalogAxes, type CatalogLink } from "./catalog.ts";
+import { commandTable } from "./command-axes.ts";
 import { effects } from "./command-handle.ts";
-import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
-import { builtinLocalCatalog } from "../operation-types.ts";
-import { actionAdmissionSchema, actionControls, type LocalCatalog } from "./semantic-actions.ts";
-import type { HostOperationDefinition } from "../contracts/index.ts";
-import type { Command } from "./command.ts";
-import { capabilityPrincipals } from "./capability.ts";
-import {
-  commandLink,
-  nativeAxes,
-  link,
-  requireLinkedCatalog,
-  type CatalogLink,
-  type CatalogAxes,
-  type LinkedCatalog,
-} from "./catalog.ts";
+import { actionAdmissionSchema, actionControls } from "./semantic-actions.ts";
 
 import { z } from "zod";
-import {
-  definePeRouteApi,
-  route,
-  type PeApi,
-  bootstrapAlignmentSchema,
-  pagePublicationSchema,
-  pagePublicationResultSchema,
-  pageSeenSchema,
-  threadPresenceSchema,
-} from "../pe-api.ts";
-import { hostDescriptorSchema } from "../host-descriptor.ts";
-import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
-import { apertureSaveSchema, apertureStatusSchema } from "../aperture.ts";
 import type { RevitMatrixLoadedFamilies } from "../../generated/host-ops.generated.ts";
+import { apertureSaveSchema, apertureStatusSchema } from "../aperture.ts";
+import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
+import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
+import {
+  bootstrapAlignmentSchema,
+  definePeRouteApi,
+  pagePublicationResultSchema,
+  pagePublicationSchema,
+  pageSeenSchema,
+  route,
+  threadPresenceSchema,
+  type PeApi,
+} from "../pe-api.ts";
 import {
   actionReceiptSchema,
   actionStatusSchema,
@@ -199,7 +185,7 @@ function door(owner: ReturnType<typeof route>["owner"]) {
   };
 }
 
-function axes(
+export function axes(
   subject: CatalogAxes["subject"],
   effect: CatalogAxes["effect"],
   cost: CatalogAxes["cost"],
@@ -568,286 +554,14 @@ export const httpRoutes = {
     { principal: "caller" },
   ),
 };
-type Routes = typeof httpRoutes;
+export type Routes = typeof httpRoutes;
 const api = definePeRouteApi(httpRoutes);
 
-export function assertProductCatalogKeys(
-  product: string,
-  kind: "call policy" | "route axes",
-  rows: Readonly<Record<string, unknown>>,
-) {
-  const builtins = kind === "call policy" ? callPolicies : httpRoutes;
-  for (const [key, row] of Object.entries(rows)) {
-    if (Object.hasOwn(builtins, key))
-      throw Error(`Product ${product} cannot declare built-in ${kind} '${key}'`);
-    if (
-      kind === "call policy" &&
-      row &&
-      typeof row === "object" &&
-      "admission" in row &&
-      row.admission === "intrinsic"
-    )
-      throw Error(`Product ${product} cannot declare intrinsic admission for '${key}'`);
-  }
-}
-
 export type HttpRead = ReturnType<typeof route> & { axes: CatalogAxes };
-type HttpReads = Readonly<Record<string, HttpRead>>;
-export type PeCatalog<Extra extends HttpReads = Record<never, never>> = PeApi<Routes & Extra> & {
-  peRoutes: { [K in keyof (Routes & Extra)]: (Routes & Extra)[K] & { catalog: CatalogRow } };
-  linkedCatalog(): LinkedCatalog<CatalogRow>;
-};
-
-/** What the products add to the catalog. Every table is required, so leaving one out drops no row. */
-export type ProductRows<Extra extends HttpReads> = {
-  readonly local: LocalCatalog;
-  readonly reads: { inputs: Readonly<Record<string, z.ZodType>>; help: string };
-  readonly policies: Readonly<Record<string, CallPolicy>>;
-  readonly http: Extra;
-};
-/** The rows of a catalog that holds no product, which a caller names to say so. */
-export const noProducts: ProductRows<Record<never, never>> = {
-  local: builtinLocalCatalog,
-  reads: { inputs: {}, help: "" },
-  policies: {},
-  http: {},
-};
-
-export function createPeCatalog<const Extra extends HttpReads>(
-  actions: Readonly<Record<string, Command>>,
-  { local, reads, policies: productPolicies, http: extra }: ProductRows<Extra>,
-): PeCatalog<Extra> {
-  assertProductCatalogKeys("HTTP readings", "route axes", extra);
-  const routes = Object.assign({}, httpRoutes, extra);
-  const transport = definePeRouteApi(routes);
-  const opEntry = (op: HostOperationDefinition) =>
-    nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
-  const valueReadInput = namedReadInput(reads.inputs);
-  const routeAxes = hostRouteAxes(
-    [
-      ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),
-      ...local.map(opEntry),
-      ...Object.entries(actions).map(([key, action]) => commandAxes(key, action)),
-    ],
-    local,
-  );
-  const peRoutes: { [K in keyof typeof routes]: (typeof routes)[K] & { catalog: CatalogRow } } = {
-    ...(Object.fromEntries(
-      Object.entries(routes).map(([key, row]) => {
-        const discovery = "discovery" in row ? row.discovery : undefined;
-        return [
-          key,
-          {
-            ...row,
-            catalog: {
-              ...(extra[key] ? { ...extra[key].axes, uses: [] } : routeAxes[key as PeRouteId]),
-              key: `route:${key}`,
-              ...(discovery
-                ? {
-                    discovery: {
-                      key: `route:${key}`,
-                      title: key,
-                      description:
-                        discovery.namedReads && reads.help
-                          ? discovery.description + " " + reads.help
-                          : discovery.description,
-                      needs: "nothing",
-                      effect: "query",
-                      principal: ["human", "pea"],
-                      input: z.toJSONSchema(
-                        discovery.namedReads ? valueReadInput : (discovery.input ?? row.body),
-                        { io: "input" },
-                      ),
-                    },
-                  }
-                : {}),
-            } satisfies CatalogRow,
-          },
-        ];
-      }),
-    ) as unknown as { [K in keyof typeof routes]: (typeof routes)[K] & { catalog: CatalogRow } }),
-    ...Object.fromEntries(
-      local.map((op) => [
-        `op:${op.key}`,
-        {
-          kind: "operation",
-          catalog: opEntry(op),
-        },
-      ]),
-    ),
-    ...Object.fromEntries(
-      Object.entries(actions).map(([key, action]) => [
-        `command:${key}`,
-        {
-          kind: "command",
-          input: action.input,
-          catalog: {
-            ...commandAxes(key, action),
-            discovery: {
-              key: `op:${key}`,
-              title: key,
-              description: action.says,
-              needs: action.needs,
-              input: z.toJSONSchema(action.input),
-              effect: action.effect,
-              principal: capabilityPrincipals(action.effect === "command", action.principal),
-            },
-          } satisfies CatalogRow,
-        },
-      ]),
-    ),
-  };
-
-  let linked: LinkedCatalog<CatalogRow> | undefined;
-  /**
-   * The linked catalog of native ops and Pe routes, linked once on first use (host boot). Not linked at
-   * import, so a module that only imports this file never sees a catalog refusal.
-   */
-  function linkedCatalog(): LinkedCatalog<CatalogRow> {
-    return (linked ??= requireLinkedCatalog(
-      link<CatalogRow>([
-        ...hostOpCatalog.filter((op) => !local.some((local) => local.key === op.key)).map(opEntry),
-        ...Object.values(peRoutes).flatMap((row) =>
-          "catalog" in row ? [row.catalog as CatalogRow] : [],
-        ),
-      ]),
-    ));
-  }
-  return { ...transport, peRoutes, linkedCatalog };
-}
-
-function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {
-  const named = Object.entries(inputs);
-  return named.length
-    ? z.union([
-        ...named.map(([read, args]) =>
-          statelessReadRequest.extend({ read: z.literal(read), args }),
-        ),
-        statelessReadRequest.extend({
-          read: z
-            .string()
-            .regex(
-              new RegExp(
-                "^(?!(?:" + named.map(([key]) => key.replaceAll(".", "\\.")).join("|") + ")$)",
-              ),
-            ),
-        }),
-      ])
-    : statelessReadRequest;
-}
-
-export interface CatalogRow extends CatalogLink {
-  call?: CallPolicy;
-  discovery?: {
-    key: string;
-    title: string;
-    description: string;
-    needs: string;
-    input: Record<string, unknown>;
-    effect: string;
-    principal?: readonly import("./principal.ts").Principal[];
-    finds?: readonly string[];
-  };
-}
-/** Explicit native write -> plan/rehearsal sibling links (replaces `.plan`/`.preview` suffix inference). */
-const NATIVE_PREVIEW_LINKS: Readonly<Record<string, string>> = {
-  "ducts.apply": "ducts.apply.plan",
-  "ducts.assign-fan": "ducts.assign-fan.preview",
-  "ducts.heal": "ducts.heal.preview",
-  "revit.apply.parameter-links": "revit.apply.parameter-links.preview",
-};
-
-function nativeEntry(op: HostOperationDefinition, call: CallPolicy | undefined): CatalogRow {
-  const previewBy = NATIVE_PREVIEW_LINKS[op.key];
-  return { key: op.key, call, ...nativeAxes(op), ...(previewBy ? { previewBy } : {}), uses: [] };
-}
-function commandAxes(key: string, action: Command): CatalogLink {
-  const axes = commandCatalogAxes[key as keyof typeof commandCatalogAxes];
-  if (!axes) throw Error(`Command ${key} has no declared catalog axes`);
-  return commandLink(key, action, axes);
-}
 export const createPeClient: PeApi<Routes>["createPeClient"] = api.createPeClient;
 export type PeRouteId = keyof Routes;
 
-/** Dispatch a discoverable HTTP entry through its declared method and schema. */
-export async function callCatalogRoute(
-  base: string,
-  key: string,
-  input: unknown,
-  transport: typeof fetch = fetch,
-): Promise<Response> {
-  const id = key.replace(/^route:/, "") as keyof Routes;
-  const row = httpRoutes[id];
-  if (!row?.discovery) throw Error(`No callable catalog route: ${key}`);
-  const url = new URL(row.path, base);
-  if (row.method === "GET") {
-    url.searchParams.set(
-      "query",
-      JSON.stringify(row.discovery.input ? row.discovery.input.parse(input) : input),
-    );
-    return transport(url);
-  }
-  return transport(url, {
-    method: row.method,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(row.body.parse(input)),
-  });
-}
-
-export {
-  commandLink,
-  link,
-  requireLinkedCatalog,
-  type CatalogAxes,
-  type CatalogLink,
-  type LinkedCatalog,
-  type LinkResult,
-} from "./catalog.ts";
-
-/** Audited against pe-routes.ts and its owner dispatchers, not HTTP methods or principals.
- * SessionWrite includes durable host files, caches, receipts and thread events. ModelWrite
- * means a Revit model may change. Dynamic doors declare the union of their possible children;
- * a particular request still needs the selected child's admission and cost assessment.
- */
-function hostRouteAxes(
-  leaves: readonly CatalogLink[],
-  local: LocalCatalog,
-): Record<PeRouteId, CatalogLink> {
-  const reads = [
-    ...new Set(
-      [...hostOpCatalog, ...local]
-        .filter((op) => op.effect === "Read" || op.effect === "TransactRead")
-        .map((op) => op.key),
-    ),
-  ];
-  // The registry resolves both semantic commands and raw gateway operations.
-  const commands = leaves.map((row) => row.key);
-  const entries = new Map(leaves.map((row) => [row.key, row]));
-  const declarations = Object.entries(httpRoutes).map(([id, { policy }]) => {
-    const uses = typeof policy.uses === "function" ? policy.uses({ reads, commands }) : policy.uses;
-    const row = { ...policy, key: `route:${id}`, uses };
-    entries.set(row.key, row);
-    return [id, row] as const;
-  });
-  function touches(row: CatalogLink): CatalogAxes["touches"] {
-    return [
-      ...new Set([
-        ...row.touches,
-        ...row.uses.flatMap((use) => {
-          const child = entries.get(typeof use === "string" ? use : use.key);
-          if (!child)
-            throw Error(
-              `${row.key}: unknown dependency ${typeof use === "string" ? use : use.key}`,
-            );
-          return touches(child);
-        }),
-      ]),
-    ];
-  }
-  return Object.fromEntries(
-    declarations.map(([id, row]) => [id, { ...row, touches: touches(row) }]),
-  ) as Record<PeRouteId, CatalogLink>;
-}
+export { type CatalogAxes, type CatalogLink } from "./catalog.ts";
 
 /** A multiplexed read door's budget is the union of its declared commands, not another policy. */
 function routedCommandAxes(route: string): DoorPolicy {

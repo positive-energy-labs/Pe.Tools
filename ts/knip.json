@@ -30,7 +30,7 @@
     },
     "packages/host-internal": { "entry": ["tests/*.typecheck.ts"] },
     "packages/product-catalog": {
-      "entry": ["scripts/*.ts"],
+      "entry": ["scripts/*.ts", "src/catalog-rows.typecheck.ts"],
       "ignoreDependencies": ["effect"]
     },
     "products/*/contract": {

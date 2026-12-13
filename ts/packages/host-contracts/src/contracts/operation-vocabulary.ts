@@ -15,14 +15,12 @@ export const hostOperationCostTierSchema = Schema.Literals([
   "Expensive",
   "Mutation",
 ]);
-export type HostOperationCostTier = Schema.Schema.Type<typeof hostOperationCostTierSchema>;
 
 export const hostOperationVisibilitySchema = Schema.Literals([
   "DefaultVisible",
   "EscalationVisible",
   "ExpertOnly",
 ]);
-export type HostOperationVisibility = Schema.Schema.Type<typeof hostOperationVisibilitySchema>;
 
 export const hostOperationNeedsSchema = Schema.Literals([
   "nothing",
@@ -30,7 +28,6 @@ export const hostOperationNeedsSchema = Schema.Literals([
   "project-document",
   "family-document",
 ]);
-export type HostOperationNeeds = Schema.Schema.Type<typeof hostOperationNeedsSchema>;
 
 /** Source vocabulary of C# OpActor; product eligibility projects to actual principals. */
 export const hostOperationActorSchema = Schema.Literals(["any", "human"]);
@@ -41,9 +38,6 @@ export const hostOperationRequestExampleSchema = Schema.Struct({
   description: Schema.String,
   json: Schema.String,
 });
-export type HostOperationRequestExample = Schema.Schema.Type<
-  typeof hostOperationRequestExampleSchema
->;
 
 export const hostOperationDefinitionSchema = Schema.Struct({
   key: Schema.String,

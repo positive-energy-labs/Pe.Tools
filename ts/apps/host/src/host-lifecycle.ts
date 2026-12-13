@@ -1,20 +1,21 @@
-import { requireHostMount } from "./command-registry.ts";
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { rememberServicePort } from "@pe/host-contracts/node/service-credentials";
+import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import {
-  readServiceFile,
-  sweepDeadServiceFiles,
-} from "@pe/host-contracts/node/service-credentials";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { requireHostMount } from "./command-registry.ts";
+import { trayOwnerArguments } from "./desktop-config.ts";
 import {
   claimServiceHost,
-  rememberServicePort,
+  readServiceFile,
+  sweepDeadServiceFiles,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-credentials";
+} from "./service-credentials.ts";
+
 import {
   DesktopHostConfig,
   resolveDesktopHostConfig,
@@ -22,10 +23,7 @@ import {
 } from "./desktop-config.ts";
 
 import { trayExecutable } from "./installed-tray.ts";
-import {
-  runtimeOwnerRejection,
-  trayOwnerArguments,
-} from "@pe/host-contracts/node/service-identity";
+
 import { RequestIdentity, type InProcDoor } from "@pe/host-core";
 import { writeTerminalContext } from "./page-identity.ts";
 

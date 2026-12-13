@@ -1,20 +1,22 @@
-import { contextFetch } from "@pe/runtime/context";
-import { isPeRouteId, createPeClient } from "@pe/product-catalog/catalog";
-import { define } from "gunshi";
-import { readFileSync } from "node:fs";
-import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import {
   capabilityKindSchema,
+  capabilityNeedsSchema,
   capabilityOpensPlace,
   doCapabilityKindOf,
-  capabilityNeedsSchema,
   findCapabilities,
-  mentionOf,
 } from "@pe/host-contracts/agent";
-import { ActionResultError } from "@pe/product-catalog/client/actions";
-import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
+import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
+import { createPeClient, isPeRouteId } from "@pe/product-catalog/catalog";
+import { contextFetch } from "@pe/runtime/context";
+import { define } from "gunshi";
+import { readFileSync } from "node:fs";
+import { mentionOf } from "./mention.ts";
+
 import type { PodList } from "@pe/host-contracts/operation-types";
-import { readCatalog } from "./capability-tools.ts";
+import { ActionResultError } from "@pe/product-catalog/client/actions";
+import { asOptionalString, firstNonBlank } from "@pe/product-catalog/client/cli-values";
+import { resolveHostBaseUrl, resolveWorkspaceKey } from "@pe/product-catalog/node/host-config";
+import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
 import {
   ScriptingTools,
   assertPendingDoMatch,
@@ -27,8 +29,7 @@ import {
   scriptClientTimeoutMs,
   unwrapDoOutcome,
 } from "../shared/scripting.ts";
-import { resolveHostBaseUrl, resolveWorkspaceKey } from "@pe/product-catalog/node/host-config";
-import { asOptionalString, firstNonBlank } from "@pe/product-catalog/client/cli-values";
+import { readCatalog } from "./capability-tools.ts";
 
 export interface PeaCliCommandOptions {
   hostBaseUrl?: string;

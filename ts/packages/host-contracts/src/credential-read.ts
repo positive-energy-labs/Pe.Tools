@@ -44,16 +44,16 @@ class Secret {
 export type { Secret };
 
 /** Read a credential the host holds, including values it issues itself. */
-export function readCredential(slot: string, read: () => string): Secret;
-export function readCredential(slot: string, read: () => null): null;
-export function readCredential(slot: string, read: () => undefined): undefined;
-export function readCredential(slot: string, read: () => string | null): Secret | null;
-export function readCredential(slot: string, read: () => string | undefined): Secret | undefined;
-export function readCredential(
+function readCredential(slot: string, read: () => string): Secret;
+function readCredential(slot: string, read: () => null): null;
+function readCredential(slot: string, read: () => undefined): undefined;
+function readCredential(slot: string, read: () => string | null): Secret | null;
+function readCredential(slot: string, read: () => string | undefined): Secret | undefined;
+function readCredential(
   slot: string,
   read: () => string | null | undefined,
 ): Secret | null | undefined;
-export function readCredential(slot: string, read: () => string | null | undefined) {
+function readCredential(slot: string, read: () => string | null | undefined) {
   const value = read();
   if (typeof value === "string") return Secret.register(slot, value);
   releaseCredential(slot);
@@ -61,11 +61,11 @@ export function readCredential(slot: string, read: () => string | null | undefin
 }
 
 /** Resolve a presented value without adding it to the redaction inventory. */
-export const findCredential = (value: string | null | undefined) =>
+const findCredential = (value: string | null | undefined) =>
   typeof value === "string" ? credentials.get(value)?.values().next().value : undefined;
 
 /** An old scope cannot release a replacement published in the same slot. */
-export function releaseCredential(slot: string, expected?: Secret): void {
+function releaseCredential(slot: string, expected?: Secret): void {
   const secret = slots.get(slot);
   if (!secret || (expected && secret !== expected)) return;
   const value = Secret.unwrap(secret);
@@ -77,14 +77,14 @@ export function releaseCredential(slot: string, expected?: Secret): void {
 /** Only credential sinks may turn a registered value back into transport bytes. */
 export const reveal = (value: Secret): string => Secret.unwrap(value);
 
-export function registerDiagnosticSecrets(source: () => Iterable<string>) {
+function registerDiagnosticSecrets(source: () => Iterable<string>) {
   sources.add(source);
   return () => {
     sources.delete(source);
   };
 }
 
-export const currentDiagnosticSecrets = () =>
+const currentDiagnosticSecrets = () =>
   new Set([
     ...rotated,
     ...Array.from(credentials.keys()).filter(
@@ -92,3 +92,16 @@ export const currentDiagnosticSecrets = () =>
     ),
     ...Array.from(sources).flatMap((source) => [...source()]),
   ]);
+
+/** The live credential registry owns lookup as well as issuance and release. */
+export const credentialRegistry = {
+  read: readCredential,
+  find: findCredential,
+  release: releaseCredential,
+};
+
+/** Redaction shares one inventory with the owners that register retired credentials. */
+export const diagnosticSecrets = {
+  current: currentDiagnosticSecrets,
+  register: registerDiagnosticSecrets,
+};

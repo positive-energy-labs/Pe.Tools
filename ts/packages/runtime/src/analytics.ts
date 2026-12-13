@@ -4,7 +4,7 @@ import { redactDiagnosticLines } from "@pe/host-contracts/agent/diagnostic-redac
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/node/shared-keys";
-import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
+import { credentialRegistry, type Secret } from "@pe/host-contracts/credential-read";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "./runtime-owner.ts";
@@ -31,7 +31,7 @@ export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | nu
             | { telemetry?: { posthog?: { apiKey: string; host: string } } }
             | undefined
         )?.telemetry?.posthog;
-  const installedKey = readCredential("analytics:installed", () =>
+  const installedKey = credentialRegistry.read("analytics:installed", () =>
     typeof config?.apiKey === "string" ? config.apiKey.trim() : undefined,
   );
   const key =

@@ -46,7 +46,6 @@ export type Place = z.infer<typeof placeSchema>;
 export const placesFileSchema = z.strictObject({
   places: z.array(placeSchema).max(THREAD_TABS_MAX),
 });
-export type PlacesFile = z.infer<typeof placesFileSchema>;
 export const placeOpenTicketSchema = z.strictObject({
   hostStart: z.uuid(),
   ticket: z.int().positive(),

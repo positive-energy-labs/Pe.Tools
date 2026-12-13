@@ -1,3 +1,5 @@
+import { humanViaSchema, type Caller } from "@pe/host-contracts/agent";
+import { z } from "zod";
 /**
  * Request identity projection and branded `Writer` minting (ADR 0072, P-021).
  *
@@ -11,7 +13,7 @@
  * MCP client that never registers a Pea run.
  */
 import { Effect } from "effect";
-import { humanViaSchema, type Caller, type HumanVia } from "@pe/host-contracts/agent";
+
 import {
   RequestIdentity,
   type AgentRunRef,
@@ -20,6 +22,8 @@ import {
   type Writer,
 } from "./ports.ts";
 import { Refused, RunRegistry } from "./services.ts";
+
+export type HumanVia = z.infer<typeof humanViaSchema>;
 
 export type { RequestIdentityValue, Writer };
 

@@ -1,11 +1,12 @@
-import { Effect } from "effect";
-import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
-import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { Effect } from "effect";
+import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
+import { HOST_CONTRACT_VERSION } from "./local-ops.ts";
+
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Refused, RevitFleet, RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";

@@ -1,10 +1,11 @@
-import { readdir, readFile, unlink } from "node:fs/promises";
-import { existsSync, watch, type FSWatcher } from "node:fs";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Home } from "@pe/host-contracts/homes";
-import { isStateTemporary, writeHome } from "@pe/host-contracts/node/kinds";
-import { resolveProjectHome } from "@pe/host-contracts/node/product-paths";
+import { resolveProjectHome } from "@pe/host-internal/target-homes";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { readdir, readFile, unlink } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isStateTemporary, writeHome } from "../run-files.ts";
+
 import type { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ContentError,

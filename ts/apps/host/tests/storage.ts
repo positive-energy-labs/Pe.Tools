@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import type { ActionReceipt } from "@pe/host-contracts/agent";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import {
   closeAllSharedPeDbs,
   closeSharedPeDb,
@@ -8,19 +8,20 @@ import {
   type OpAttemptState,
 } from "@pe/host-internal/sqlite";
 import { sql } from "drizzle-orm";
-import { rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { copyFileSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { HostFacts } from "../src/host-facts.ts";
 import {
-  canonicalRouteInput,
+  HostFacts,
   persistedReceiptSchema,
   projectReceipt,
-  type ActionStep,
   type PersistedReceipt,
-} from "@pe/host-contracts/agent";
-import { updateAdmissionKind } from "../src/update-reader.ts";
+} from "../src/host-facts.ts";
+
 import { ledgerKind } from "../src/installed-pods.ts";
+import { updateAdmissionKind } from "../src/update-reader.ts";
 
 const { command, hostFact, kv, opAttempt } = peDbSchema;
 const sha256 = (value: unknown) =>
@@ -37,7 +38,7 @@ function runRef(receipt: PersistedReceipt): string | null {
       : "run" in body && body.run;
   return run && "thread" in run && "turn" in run ? `${run.thread}:${run.turn}` : null;
 }
-function seedAttemptState(step: ActionStep): OpAttemptState {
+function seedAttemptState(step: ActionReceipt["steps"][number]): OpAttemptState {
   switch (step.state) {
     case "running":
       return step.dispatchedAt ? "dispatched" : "pending";

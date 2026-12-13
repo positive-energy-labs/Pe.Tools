@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { subjectRefCodeSchema, type SubjectRefCode } from "../subject-ref.ts";
 import { viewportKey, viewportSchema } from "../page-keys.ts";
 import { sceneViewSchema } from "../scene-view.ts";
+import { subjectRefCodeSchema, type SubjectRefCode } from "../subject-ref.ts";
 
 /*
  * The picture slot (ADR 0035 rules 1 and 2). A scope is a SubjectRef set, a box or a prism with a
@@ -12,9 +12,9 @@ import { sceneViewSchema } from "../scene-view.ts";
 
 /** Model feet, z up (the scene's host-internal frame). */
 export type Vec3 = readonly [number, number, number];
-export type Vec2 = readonly [number, number];
+type Vec2 = readonly [number, number];
 /** A plane frame: `z` is `x × y`. */
-export interface Frame {
+interface Frame {
   readonly origin: Vec3;
   readonly x: Vec3;
   readonly y: Vec3;
@@ -33,10 +33,10 @@ export type PictureScope =
 
 /** Closed set of illustration forms: ring, outline, bar, volume, plus a label. */
 export const MARK_KINDS = ["ring", "outline", "bar", "volume", "label"] as const;
-export type MarkKind = (typeof MARK_KINDS)[number];
+type MarkKind = (typeof MARK_KINDS)[number];
 
 /** Where a mark sits: on a subject's geometry (the kernel resolves it), or at model coordinates. */
-export type MarkAt =
+type MarkAt =
   | SubjectRefCode
   | { readonly point: Vec3 }
   | { readonly from: Vec3; readonly to: Vec3 };

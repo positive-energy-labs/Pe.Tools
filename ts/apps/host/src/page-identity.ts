@@ -1,14 +1,12 @@
-import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
+import { parseContributionKey, type Caller, type DocumentKey } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import {
-  findCredential,
-  readCredential,
-  registerDiagnosticSecrets,
-  releaseCredential,
+  credentialRegistry,
+  diagnosticSecrets,
   reveal,
   type Secret,
 } from "@pe/host-contracts/credential-read";
-import { parseContributionKey, type Caller, type DocumentKey } from "@pe/host-contracts/agent";
+import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -16,11 +14,11 @@ import { dirname } from "node:path";
 const hostCredentials = new Map<Secret, { readonly slot: string; cleanup?: () => void }>();
 const RECENT_RETIRED_LIMIT = 256;
 const retiredCredentials: string[] = [];
-registerDiagnosticSecrets(() => retiredCredentials);
+diagnosticSecrets.register(() => retiredCredentials);
 
 function mintHostCredential(kind: "page-load" | "page-request" | "context"): Secret {
   const slot = `${kind}:${randomUUID()}`;
-  const token = readCredential(slot, () => randomBytes(32).toString("base64url"));
+  const token = credentialRegistry.read(slot, () => randomBytes(32).toString("base64url"));
   hostCredentials.set(token, { slot });
   return token;
 }
@@ -34,7 +32,7 @@ function retireHostCredential(token: Secret): void {
   } finally {
     retiredCredentials.push(reveal(token));
     if (retiredCredentials.length > RECENT_RETIRED_LIMIT) retiredCredentials.shift();
-    releaseCredential(credential.slot, token);
+    credentialRegistry.release(credential.slot, token);
   }
 }
 
@@ -93,7 +91,7 @@ export function retireContext(token: Secret): void {
 
 /** Resolve a host-minted caller context token presented on `x-pe-context`. */
 export function contextCallerOf(rawHeader: string | undefined): Caller | undefined {
-  const token = findCredential(rawHeader);
+  const token = credentialRegistry.find(rawHeader);
   return token ? contexts.get(token) : undefined;
 }
 
@@ -188,7 +186,7 @@ export function opaqueAdmitted(
   method: string,
 ) {
   if (headers.origin !== OPAQUE_ORIGIN) return false;
-  if (pageLoadOf(findCredential(headers[PAGE_LOAD_HEADER]))) return true;
+  if (pageLoadOf(credentialRegistry.find(headers[PAGE_LOAD_HEADER]))) return true;
   return method === "GET" && PAGE_ASSET.test(new URL(path, "http://127.0.0.1").pathname);
 }
 

@@ -1,45 +1,17 @@
-import { documentActTargetSchema } from "./document-key.ts";
-import { OP_RESULT_STATES } from "../sdk-contract.ts";
 import { z } from "zod";
-import { documentKeySchema } from "./document-key.ts";
-import {
-  actionReceiptSchema,
-  nativeProcessSchema,
-  persistedActionReceiptSchema,
-  projectActionReceipt,
-} from "./action-receipts.ts";
+import { OP_RESULT_STATES } from "../sdk-contract.ts";
+import { actionReceiptSchema, nativeProcessSchema } from "./action-receipts.ts";
+import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+
 import { callerRunRefSchema, identityRefusalCodes, refusalCodes } from "./caller.ts";
 import { routeKeys } from "./route-address.ts";
 import { shellRefusalCodes } from "./shell-state.ts";
 
 const uuid = z.uuid();
-const token = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
+export const receiptLabelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
 const count = z.number().int().nonnegative();
 const milliseconds = z.number().finite().nonnegative();
 export const receiptComponentSchema = z.enum(["host", "web", "revit", "pea", "tray", "installer"]);
-export const receiptStampSchema = z
-  .strictObject({
-    installId: uuid,
-    processSessionId: uuid,
-    component: receiptComponentSchema,
-    lane: z.enum(["dev", "installed"]),
-    version: token,
-    build: token,
-    commit: z.string().regex(/^[0-9a-f]{40}$/),
-  })
-  .readonly();
-export type ReceiptStamp = z.infer<typeof receiptStampSchema>;
-export const receiptJoinSchema = z
-  .strictObject({
-    actionId: uuid.optional(),
-    requestId: uuid,
-    parentRequestId: uuid.optional(),
-    browserSessionId: uuid.optional(),
-    threadId: uuid.optional(),
-    turnId: uuid.optional(),
-  })
-  .readonly();
-export type ReceiptJoin = z.infer<typeof receiptJoinSchema>;
 
 export const receiptFaultCodeSchema = z.enum([
   "reading.timeout",
@@ -118,26 +90,26 @@ export const receiptCountersSchema = z.strictObject({
   status: z.number().int().min(100).max(599).optional(),
   outcome: outcome.optional(),
   faultCode: receiptFaultCodeSchema.optional(),
-  op: token.optional(),
+  op: receiptLabelSchema.optional(),
   originClass: z.enum(["human", "pea", "page", "external", "system"]).optional(),
   tsOnly: z.boolean().optional(),
-  revitVersion: token.optional(),
-  hostVersion: token.optional(),
-  commandCode: token.optional(),
-  palette: token.optional(),
-  tab: token.optional(),
-  itemKind: token.optional(),
-  mode: token.optional(),
-  readingKind: token.optional(),
-  streamKind: token.optional(),
-  routeCode: token.optional(),
+  revitVersion: receiptLabelSchema.optional(),
+  hostVersion: receiptLabelSchema.optional(),
+  commandCode: receiptLabelSchema.optional(),
+  palette: receiptLabelSchema.optional(),
+  tab: receiptLabelSchema.optional(),
+  itemKind: receiptLabelSchema.optional(),
+  mode: receiptLabelSchema.optional(),
+  readingKind: receiptLabelSchema.optional(),
+  streamKind: receiptLabelSchema.optional(),
+  routeCode: receiptLabelSchema.optional(),
   reasonCode: receiptReasonCodeSchema.optional(),
   phase: z
     .enum(["started", "finished", "failed", "available", "applying", "restarting"])
     .optional(),
-  candidateVersion: token.optional(),
+  candidateVersion: receiptLabelSchema.optional(),
   /** The installed version an update replaced; the export owner validates it as a version. */
-  fromVersion: token.optional(),
+  fromVersion: receiptLabelSchema.optional(),
   /** An update's phase timings. Every field is a bounded whole-millisecond count, never text. */
   downloadMs: milliseconds.optional(),
   handoffWaitMs: milliseconds.optional(),
@@ -153,7 +125,7 @@ export const receiptCountersSchema = z.strictObject({
   claimAttempts: z.number().int().positive().optional(),
   postUpdate: z.boolean().optional(),
   /** An update's first unfinished leg (an SDK-owned name) and that leg's exit code. */
-  failedLeg: token.optional(),
+  failedLeg: receiptLabelSchema.optional(),
   exitCode: z.number().int().optional(),
   producer: receiptComponentSchema.optional(),
   /** Pe.Tools add-in manifests Revit can load that are not this install's own. */
@@ -166,19 +138,19 @@ export const receiptCountersSchema = z.strictObject({
 export const safeMcpMetadataSchema = z.strictObject({
   sessionId: uuid.optional(),
   source: z.literal("server"),
-  toolName: token.optional(),
+  toolName: receiptLabelSchema.optional(),
   durationMs: milliseconds.optional(),
   isError: z.boolean().optional(),
-  inputKeys: z.array(token).max(64).optional(),
-  clientName: token.optional(),
-  clientVersion: token.optional(),
-  protocolVersion: token.optional(),
-  serverName: token,
-  serverVersion: token,
-  serverBuild: token,
+  inputKeys: z.array(receiptLabelSchema).max(64).optional(),
+  clientName: receiptLabelSchema.optional(),
+  clientVersion: receiptLabelSchema.optional(),
+  protocolVersion: receiptLabelSchema.optional(),
+  serverName: receiptLabelSchema,
+  serverVersion: receiptLabelSchema,
+  serverBuild: receiptLabelSchema,
   faultCode: receiptFaultCodeSchema.optional(),
 });
-const machineReadingLegSchema = z.enum([
+export const machineReadingLegSchema = z.enum([
   "sessions",
   "attachments",
   "actions",
@@ -190,7 +162,6 @@ const machineReadingLegSchema = z.enum([
   "update",
   "holdings",
 ]);
-export type MachineReadingLeg = z.infer<typeof machineReadingLegSchema>;
 
 export const navigationReceiptSchema = z.strictObject({
   source: z.enum([
@@ -234,10 +205,10 @@ const diagnosticReceipt = z.strictObject({
   code: receiptFaultCodeSchema,
   elapsedMs: milliseconds.optional(),
   localRef: receiptEvidenceRefSchema.optional(),
-  readingKind: token.optional(),
+  readingKind: receiptLabelSchema.optional(),
   readingLeg: machineReadingLegSchema.optional(),
-  streamKind: token.optional(),
-  routeCode: token.optional(),
+  streamKind: receiptLabelSchema.optional(),
+  routeCode: receiptLabelSchema.optional(),
   navigation: navigationReceiptSchema.optional(),
 });
 const usageReceipt = z.strictObject({
@@ -245,6 +216,12 @@ const usageReceipt = z.strictObject({
   event: receiptUsageEventSchema,
   counters: receiptCountersSchema,
 });
+/** Variants the SDK can publish directly. The durable envelope also accepts host-owned facts. */
+export const nativeProducerBodies = {
+  usage: usageReceipt,
+  diagnostic: diagnosticReceipt,
+  native: nativeReceiptBody,
+};
 export const receiptBodySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("action"), value: actionReceiptSchema }),
   z.strictObject({
@@ -255,7 +232,7 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     waitMs: milliseconds.optional(),
     processSessionId: uuid,
   }),
-  nativeReceiptBody,
+  nativeProducerBodies.native,
   z.strictObject({
     kind: z.literal("document-read"),
     target: documentActTargetSchema,
@@ -269,8 +246,8 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     durationMs: milliseconds.optional(),
     toolCount: count.optional(),
   }),
-  diagnosticReceipt,
-  usageReceipt,
+  nativeProducerBodies.diagnostic,
+  nativeProducerBodies.usage,
   z.strictObject({
     kind: z.literal("mcp"),
     event: z.enum(["$mcp_tool_call", "$mcp_initialize", "$exception"]),
@@ -283,59 +260,3 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ReceiptBody = z.infer<typeof receiptBodySchema>;
-export type ReceiptFact = Exclude<ReceiptBody, { kind: "action" }>;
-/** Native producer; the host owns the installation and verifies the process identity and lane. */
-export const receiptProducerSchema = z.strictObject({
-  schema: z.literal(1),
-  id: uuid,
-  at: z.iso.datetime(),
-  join: z.strictObject({ requestId: uuid }),
-  body: z.discriminatedUnion("kind", [usageReceipt, diagnosticReceipt, nativeReceiptBody]),
-  emitter: z.strictObject({
-    version: z.string().max(128).nullable(),
-    build: z.string().max(128).nullable(),
-    commit: z.string().max(128).nullable(),
-  }),
-});
-export type ReceiptProducer = z.infer<typeof receiptProducerSchema>;
-const receiptEnvelope = z.strictObject({
-  schema: z.literal(1),
-  id: uuid,
-  revision: z.number().int().positive(),
-  at: z.iso.datetime(),
-  // Historical/local-only evidence has no admitted emitter identity. Never backfill it with
-  // the current host's build. Export requires a non-null stamp.
-  stamp: receiptStampSchema.nullable(),
-  join: receiptJoinSchema,
-  body: receiptBodySchema,
-});
-export const receiptSchema = receiptEnvelope
-  .refine(
-    (r) => r.body.kind !== "native" || r.body.localRef.requestId === r.join.requestId,
-    "Native receipt joins must retain the exact SDK request UUID",
-  )
-  .readonly();
-export type Receipt = z.infer<typeof receiptSchema>;
-const [actionBody, ...otherBodies] = receiptBodySchema.options;
-export const persistedReceiptSchema = receiptEnvelope
-  .extend({
-    body: z.discriminatedUnion("kind", [
-      actionBody.extend({ value: persistedActionReceiptSchema }),
-      ...otherBodies,
-    ]),
-  })
-  .refine(
-    (r) => r.body.kind !== "native" || r.body.localRef.requestId === r.join.requestId,
-    "Native receipt joins must retain the exact SDK request UUID",
-  )
-  .readonly();
-export type PersistedReceipt = z.infer<typeof persistedReceiptSchema>;
-export function projectReceipt(receipt: PersistedReceipt): Receipt {
-  return {
-    ...receipt,
-    body:
-      receipt.body.kind === "action"
-        ? { ...receipt.body, value: projectActionReceipt(receipt.body.value) }
-        : receipt.body,
-  };
-}

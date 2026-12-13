@@ -1,4 +1,4 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { credentialRegistry, reveal } from "@pe/host-contracts/credential-read";
 import { randomUUID, createHash } from "node:crypto";
 import { linkSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -89,7 +89,7 @@ const boundOutbox = (slot: string) => {
 /* ── Out-of-process action outbox (CLI) ───────────────────────────────────────────────────── */
 
 function terminalToken() {
-  return readCredential(
+  return credentialRegistry.read(
     "caller:terminal",
     () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
   );

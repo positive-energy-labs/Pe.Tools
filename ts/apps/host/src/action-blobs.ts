@@ -1,6 +1,10 @@
-import type { BlobRef } from "@pe/host-contracts/agent";
-import { rest } from "@pe/host-contracts/node/kinds";
+import { blobRefSchema } from "@pe/host-contracts/agent";
+import { z } from "zod";
+import { rest } from "./run-files.ts";
+
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+
+type BlobRef = z.infer<typeof blobRefSchema>;
 
 // PictureCaptures owns PNG observations. This store owns arbitrary command input/output bytes.
 export async function put(

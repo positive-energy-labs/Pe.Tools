@@ -1,11 +1,11 @@
+import { sha256Hex } from "@pe/host-contracts/node/kinds";
+import { homes } from "@pe/host-internal/target-homes";
+import { writeHome } from "../src/run-files.ts";
 /**
  * The desktop Homes door on a real temp home, real `pe.db` and real files (ADR 0072 seam 5): a
  * settings save is a `home_write` row by logical address, undo and the Timeline key on `seq`, and
  * an Aperture clear whose T3 apply fails puts the tier file back and says so.
  */
-import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
 import {
   AuthorityDb,
   ContentStore,
@@ -14,13 +14,15 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { readTier } from "@pe/host-internal/settings-files";
-import { homes } from "@pe/host-contracts/node/product-paths";
-import { sha256Hex, writeHome } from "@pe/host-contracts/node/kinds";
+import { Context, Exit, Layer, Scope } from "effect";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { bindT3ProviderInstances, saveApertureGateway } from "../src/aperture-gateway.ts";
 import { desktopHostLayer } from "../src/compose.ts";
-import { homeFileKind, homeWriteLog, type HomesServices } from "../src/home-apply.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { homeFileKind, homeWriteLog, type HomesServices } from "../src/home-apply.ts";
 import { createHomeWriteTimelineSource, writeSettingTier } from "../src/tiered-settings.ts";
 import { settle } from "./effect-test.ts";
 

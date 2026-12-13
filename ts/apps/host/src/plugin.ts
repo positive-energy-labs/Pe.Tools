@@ -1,10 +1,13 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "./service-credentials.ts";
+
 import { AuthorityDb } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { writeFatalEvidence } from "@pe/runtime/analytics";
+import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { existsSync } from "node:fs";
@@ -21,18 +24,15 @@ import {
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
+import { captureInstalledConsole } from "./console-log.ts";
 import {
   desktopPeDbPath,
   resolveDesktopHostConfig,
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
-import { hostUpdateLifecycle } from "./update-route.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
-import { captureInstalledConsole } from "./console-log.ts";
-import { writeFatalEvidence } from "@pe/runtime/analytics";
-import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
+import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   isDirectLoopback,
@@ -44,6 +44,7 @@ import { normalizePePath, signInNext } from "./pe-path.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { logHttpResponse } from "./request-log.ts";
+import { hostUpdateLifecycle } from "./update-route.ts";
 
 export type {
   T3McpSession,

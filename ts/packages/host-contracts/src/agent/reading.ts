@@ -1,24 +1,20 @@
-import { documentKeySchema, type DocumentKey } from "./document-key.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { workAdmissionSchema } from "./work-journal-door.ts";
-import type { HeldElement, ProcessIdentity } from "../sdk-contract.ts";
-import type { MachineLeg } from "./machine.ts";
-import type { SdkSessionSelection } from "./sdk-session.ts";
+
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 /**
  * Reading — anything observed from Revit, the host, or disk. One subject, one observation time,
  * one lifecycle. Receipts, inventory, files and captures are Reading kinds.
  */
 import { z } from "zod";
-export { shellActSchema, shellActResultSchema } from "./shell-state.ts";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { workKey, workKeySchema } from "./route-state.ts";
 import { addressSchema, executionTargetSchema } from "./target.ts";
+export { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 
-export const NATIVE_BODY_VERSION_HEADER = "x-pe-native-body-version";
-
-export { addressSchema, sameAddress, type Address } from "./target.ts";
+export { addressSchema, type Address } from "./target.ts";
 
 /** One subject observed once: the document it describes, its version, and when it was seen. */
 export const observationSchema = z.object({
@@ -28,6 +24,7 @@ export const observationSchema = z.object({
 });
 
 export { familiesReadProgressSchema } from "./families-progress.ts";
+export { holdingsReadingSchema } from "./holdings-reading.ts";
 
 /* ── The lifecycle every Reading has ──────────────────────────────────────────────────────── */
 
@@ -69,33 +66,6 @@ export const sdkReadingSchema = z.discriminatedUnion("read", [
   sdkSessionReadingSchema,
   holdingsReadingSchema,
 ]);
-export { holdingsReadingSchema, type HoldingsReading } from "./holdings-reading.ts";
-export type HoldingsReadingResult =
-  | { state: "refused"; code: string; detail: string }
-  | {
-      state: "ok";
-      process: ProcessIdentity;
-      session: SdkSessionSelection;
-      key: DocumentKey;
-      title: string;
-      observedAtUtc: string;
-      leg: MachineLeg;
-      source: string;
-      digest: string;
-      empty: boolean;
-      savedNotSynced: boolean | null;
-      unsaved: boolean;
-      workshared: boolean;
-      section: "elements" | "worksets";
-      total: number;
-      elementCount: number;
-      worksetCount: number;
-      offset: number;
-      rows: readonly HeldElement[] | readonly string[];
-      nextCursor: string | null;
-    };
-
-export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
 export const readingRequestSchema = z.discriminatedUnion("kind", [
   /** Every thread's remembered documents and unfinished Work, one owner-backed batch. */
@@ -196,8 +166,6 @@ export interface ProductReadings {}
 export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
   | ProductReadings[keyof ProductReadings];
-
-export const READING_MAX_FRAME_BYTES = 2 * 1024 * 1024;
 
 export const readingKey = (request: ReadingRequest): string => {
   if (request.kind === "work") {

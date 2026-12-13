@@ -5,7 +5,6 @@ export const blobRefSchema = z.strictObject({
   size: z.number().int().nonnegative(),
   fileName: z.string(),
 });
-export type BlobRef = z.infer<typeof blobRefSchema>;
 
 export const blobUploadSchema = z.strictObject({
   fileName: z.string().min(1),

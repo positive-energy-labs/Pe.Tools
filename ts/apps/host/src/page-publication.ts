@@ -1,18 +1,38 @@
-import { pageKeyOf, pageOpenUrl, type Caller } from "@pe/host-contracts/agent";
+import { pageKeyOf, pageSlugOf, type Caller } from "@pe/host-contracts/agent";
+import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { defineCommand, Refused, type RequestIdentityValue } from "@pe/host-core";
 import { productIO } from "@pe/host-internal/product-command";
-import { type Context, Effect } from "effect";
-import { contentHomes } from "./content-roots.ts";
-import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
-import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
+import { Effect, type Context } from "effect";
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
-import { validatePageHtml } from "./page-artifacts.ts";
-import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
+import { contentHomes } from "./content-roots.ts";
+import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
+import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
+
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import { validatePageHtml } from "./page-artifacts.ts";
+import { scratchPageDescriptors, scratchPageDirectory, type PagesRoots } from "./page-libraries.ts";
+
+export function pageOpenUrl(key: string): string | null {
+  const slug = pageSlugOf(key);
+  return slug === null ? null : `/pages/${slug}/`;
+}
+
+/**
+ * The journal refusal codes of a Page publication refused before anything is written: at validation
+ * (`check`), or at the save because the Page's file changed since it was read
+ * (`changed`) or more than one place claims its name (`claimed`).
+ */
+export const pageRefusalCodes = {
+  check: "page.check",
+  changed: "page.changed",
+  claimed: "page.claimed",
+} as const;
+/** The Page refusal codes a frame may report; any other code is logged as `other`. */
+export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
 
 export const escapeHtml = (text: string) =>
   text.replace(

@@ -5,10 +5,10 @@ import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
  * belong to ActionJournal; observations and readback use trusted host publication contracts.
  */
 import { z } from "zod";
-import { shellTimelineActorSchema, type ShellTimelineActor } from "./caller.ts";
-import { documentKeySchema, type DocumentKey } from "./document-key.ts";
-import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 import { productPathNames } from "../contracts/product.ts";
+import { shellTimelineActorSchema, type ShellTimelineActor } from "./caller.ts";
+import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
+import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 
 export interface RouteStateSpec<TSchema extends z.ZodType> {
   /** Route name, e.g. `parameter-links` — the URL segment transport adapters key on. */
@@ -42,14 +42,6 @@ export interface RouteStateSpec<TSchema extends z.ZodType> {
    */
   authoredThrough?: string;
 }
-
-/** Why the generic apply and start doors refuse this Work, or null when it takes generic writes. */
-export const hostAuthoredRefusal = (
-  spec: Pick<RouteStateSpec<z.ZodType>, "title" | "authoredThrough"> | undefined,
-) =>
-  spec?.authoredThrough
-    ? `${spec.title} are written through the ${spec.authoredThrough} command, which stamps the author from the caller`
-    : null;
 
 /**
  * A registration's check on a write the schema already admitted, run before it lands, for
@@ -215,11 +207,6 @@ export const workQuery = (key: WorkKey): { target: DocumentKey } | { file: strin
     ? { target: key.target }
     : { file: `${key.file.home}/${key.file.path}` };
 
-/** What a caller must supply before this route's Work opens: an open document, or nothing. */
-export const routeNeeds = (
-  spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">,
-): "document" | "nothing" => (spec.scopeKind === "file" ? "nothing" : "document");
-
 /** A segment-array patch. Omit `value` to delete. Host-issued restore may replace the root at []. */
 export const routeStatePatchSchema = z.strictObject({
   path: z.array(z.union([z.string(), z.number()]), {
@@ -233,8 +220,6 @@ const historyMetaSchema: z.ZodType<JsonValue> = z.json();
 /** The host write door's history-detail refusals; every reader names them from here. */
 export const historyMetaRefusalCodes = ["invalid_meta", "meta_too_large"] as const;
 export type HistoryMetaRefusalCode = (typeof historyMetaRefusalCodes)[number];
-/** Serialized history detail ceiling at the host write door. */
-export const HISTORY_META_MAX_BYTES = 4096;
 
 /** One invocation, never one identity per patch. Authorship comes from the host principal. */
 export const workWriteSchema = z.object({
@@ -248,7 +233,6 @@ export const workWriteSchema = z.object({
   kind: z.enum(["apply", "restore"]).default("apply"),
   restoreOf: z.number().int().positive().optional(),
 });
-export type WorkWrite = z.infer<typeof workWriteSchema>;
 export type WorkWriteAck = {
   key: WorkKey;
   kind: "apply" | "restore" | "publish";
@@ -314,55 +298,6 @@ export interface WorkEdit {
   readonly revision: number;
   readonly base: number;
   readonly record: WorkEditRecord;
-}
-
-/** Who a Work edit counts as on the Timeline: Pea for a Pea actor, the person otherwise. */
-export const workAuthorOf = (actor: ShellTimelineActor): import("./route-doc.ts").WorkAuthor =>
-  actor.kind === "pea" ? "pea" : "human";
-
-/** The step an `apply` is undone and redone as (ADR 0042): its press, or its revision. */
-const stepOf = (edit: WorkEdit) =>
-  `${workAuthorOf(edit.record.actor)}:${edit.record.press ?? `r${edit.revision}`}`;
-
-/**
- * The Timeline's ack of one stored edit, derived (never stored): forward patches from each change's
- * `after`, inverse from its `before`. A `retire` is a host publication carrying its receipt.
- */
-export function workEditAck(
-  key: WorkKey,
-  edit: WorkEdit,
-  history: readonly WorkEdit[],
-): WorkWriteAck {
-  const { record } = edit;
-  // A redo restores an undo: the step is the apply at the root of the restore chain.
-  let restored: WorkEdit | undefined = edit;
-  while (restored?.record.kind === "restore") {
-    const target: number | undefined = restored.record.restores;
-    restored = history.find((other) => other.revision === target);
-  }
-  const patch = (path: RouteStatePatch["path"], value: unknown): RouteStatePatch =>
-    value === undefined ? { path: [...path] } : { path: [...path], value: structuredClone(value) };
-  return {
-    key,
-    kind: record.kind === "retire" ? "publish" : record.kind,
-    by: workAuthorOf(record.actor),
-    actor: record.actor,
-    eventScope: key.binding === "document" ? { document: key.target } : null,
-    press: record.kind === "apply" ? (record.press ?? null) : null,
-    ...(record.kind === "apply" && record.label !== undefined && { label: record.label }),
-    ...(record.kind === "apply" && record.meta !== undefined && { meta: record.meta }),
-    ...(record.kind === "apply" && { step: stepOf(edit) }),
-    ...(record.kind === "restore" && { restoreOf: record.restores }),
-    ...(record.kind === "restore" &&
-      restored?.record.kind === "apply" && { step: stepOf(restored) }),
-    ...(record.receipt !== undefined && { receiptId: record.receipt }),
-    base: edit.base,
-    revision: edit.revision,
-    patches: record.changes.map(({ path, after }) => patch(path, after)),
-    inverse: record.changes.map(({ path, before }) => patch(path, before)),
-    undoable: record.kind === "apply",
-    at: record.at,
-  };
 }
 
 export type RouteWriteKind = "error" | "refused" | "advisory" | "partial";

@@ -1,20 +1,157 @@
-import {
-  documentKeySchema,
-  feedDepSchema,
-  receiptSchema,
-  persistedReceiptSchema,
-  projectReceipt,
-  type FeedDep,
-} from "@pe/host-contracts/agent";
-import { and, asc, desc, eq, gt, inArray, lte, max, min, or, sql } from "drizzle-orm";
+import * as Agent from "@pe/host-contracts/agent";
+
 import {
   peDbSchema,
   yieldEventLoop,
   type PeDb,
   type PeDbConnection,
 } from "@pe/host-internal/sqlite";
+import { and, asc, desc, eq, gt, inArray, lte, max, min, or, sql } from "drizzle-orm";
 
 import { z } from "zod";
+
+import { executionTargetSchema, type ExecutionTarget } from "@pe/host-contracts/agent/target";
+
+type RetainedOriginalTarget = z.infer<typeof Agent.retainedOriginalTargetSchema>;
+
+/** A narrow projection of script result evidence, including retained string-only results. */
+export const scriptHoldResultSchema = z.object({
+  held: z.string(),
+  heldDetails: z
+    .strictObject({
+      origin: Agent.holdOriginSchema.nullable(),
+      documents: z
+        .array(
+          z.strictObject({
+            act: Agent.guardedActSchema,
+            documentKey: Agent.documentKeySchema.nullable(),
+          }),
+        )
+        .min(1),
+    })
+    .nullish(),
+});
+
+type ReceiptTarget = ExecutionTarget | z.infer<typeof Agent.unavailableOriginalTargetSchema>;
+
+function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
+  // A restored row is the target it was admitted with: its exact key and fence are the act a
+  // recovered step carries (owner ruling 5). Only a retained session incarnation is unavailable.
+  const fresh = executionTargetSchema.safeParse(original);
+  return fresh.success ? fresh.data : { kind: "unavailable-original", original };
+}
+
+/** Storage owns this decoder. Live identity schema changes cannot discard retained evidence. */
+const persistedActionReceiptSchema = Agent.receiptStates(
+  Agent.retainedAttempt.extend({
+    retirements: Agent.retainedAttempt.shape.retirements.removeDefault(),
+    effects: Agent.retainedFootprintSchema,
+    consumes: z.array(Agent.retainedConsumedSchema),
+  }),
+);
+export const receiptStampSchema = z
+  .strictObject({
+    installId: z.uuid(),
+    processSessionId: z.uuid(),
+    component: Agent.receiptComponentSchema,
+    lane: z.enum(["dev", "installed"]),
+    version: Agent.receiptLabelSchema,
+    build: Agent.receiptLabelSchema,
+    commit: z.string().regex(/^[0-9a-f]{40}$/),
+  })
+  .readonly();
+export type ReceiptStamp = z.infer<typeof receiptStampSchema>;
+export const receiptJoinSchema = z
+  .strictObject({
+    actionId: z.uuid().optional(),
+    requestId: z.uuid(),
+    parentRequestId: z.uuid().optional(),
+    browserSessionId: z.uuid().optional(),
+    threadId: z.uuid().optional(),
+    turnId: z.uuid().optional(),
+  })
+  .readonly();
+export type ReceiptJoin = z.infer<typeof receiptJoinSchema>;
+
+export type ReceiptFact = Exclude<Agent.ReceiptBody, { kind: "action" }>;
+const { usage, diagnostic, native } = Agent.nativeProducerBodies;
+/** Native producer; the host owns the installation and verifies the process identity and lane. */
+export const receiptProducerSchema = z.strictObject({
+  schema: z.literal(1),
+  id: z.uuid(),
+  at: z.iso.datetime(),
+  join: z.strictObject({ requestId: z.uuid() }),
+  body: z.discriminatedUnion("kind", [usage, diagnostic, native]),
+  emitter: z.strictObject({
+    version: z.string().max(128).nullable(),
+    build: z.string().max(128).nullable(),
+    commit: z.string().max(128).nullable(),
+  }),
+});
+export type ReceiptProducer = z.infer<typeof receiptProducerSchema>;
+const receiptEnvelope = z.strictObject({
+  schema: z.literal(1),
+  id: z.uuid(),
+  revision: z.number().int().positive(),
+  at: z.iso.datetime(),
+  // Historical/local-only evidence has no admitted emitter identity. Never backfill it with
+  // the current host's build. Export requires a non-null stamp.
+  stamp: receiptStampSchema.nullable(),
+  join: receiptJoinSchema,
+  body: Agent.receiptBodySchema,
+});
+const checkReceiptJoin = (row: {
+  body: { kind: string } | { kind: "native"; localRef: { requestId: string } };
+  join: { requestId: string };
+}) =>
+  row.body.kind !== "native" ||
+  ("localRef" in row.body && row.body.localRef.requestId === row.join.requestId);
+const joinMismatch = "Native receipt joins must retain the exact SDK request UUID";
+export const receiptSchema = receiptEnvelope.refine(checkReceiptJoin, joinMismatch).readonly();
+export type Receipt = z.infer<typeof receiptSchema>;
+const [actionBody, ...otherBodies] = Agent.receiptBodySchema.options;
+export const persistedReceiptSchema = receiptEnvelope
+  .extend({
+    body: z.discriminatedUnion("kind", [
+      actionBody.extend({ value: persistedActionReceiptSchema }),
+      ...otherBodies,
+    ]),
+  })
+  .refine(checkReceiptJoin, joinMismatch)
+  .readonly();
+export type PersistedReceipt = z.infer<typeof persistedReceiptSchema>;
+export function projectReceipt(receipt: PersistedReceipt): Receipt {
+  return {
+    ...receipt,
+    body:
+      receipt.body.kind === "action"
+        ? {
+            kind: "action",
+            value: Agent.actionReceiptSchema.parse({
+              ...receipt.body.value,
+              target: projectReceiptTarget(receipt.body.value.target),
+            }),
+          }
+        : receipt.body,
+  };
+}
+
+export function receiptsForWork<
+  R extends {
+    consumes: z.output<typeof Agent.retainedConsumedSchema>[];
+    refusal?: z.output<typeof Agent.retainedRefusalSchema>;
+  },
+>(rows: readonly R[], key: import("@pe/host-contracts/agent/route-state").WorkKey): R[] {
+  const matches = (items: z.output<typeof Agent.retainedConsumedSchema>[]) =>
+    items.some((item) => item.kind === "work" && Agent.sameReceiptWork(item.probe.handle.key, key));
+  return rows.filter(
+    (row) =>
+      matches(row.consumes) ||
+      (row.refusal?.kind === "stale_revision" &&
+        Agent.sameReceiptWork(row.refusal.handle.key, key)) ||
+      (row.refusal?.kind === "stale" && matches(row.refusal.consumed)),
+  );
+}
 
 /**
  * One published host fact (`pe.db` `host_fact`, ADR 0067): the host's one sequenced, durable,
@@ -28,8 +165,8 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("document-lifecycle"),
     action: z.enum(["document-opened", "document-closed", "document-moved"]),
-    document: documentKeySchema,
-    next: documentKeySchema.nullable(),
+    document: Agent.documentKeySchema,
+    next: Agent.documentKeySchema.nullable(),
     lifetime: z.string(),
   }),
   /** One committed Work revision: `key` is the Work's address (`workKey`). */
@@ -42,7 +179,7 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
    * A reading's source changed: whoever holds a value read under `key` or holding `dep` reads it
    * again. The appender names `dep` (Seam 2); the feed never guesses it from `key`.
    */
-  z.strictObject({ kind: z.literal("reading"), key: z.string().min(1), dep: feedDepSchema }),
+  z.strictObject({ kind: z.literal("reading"), key: z.string().min(1), dep: Agent.feedDepSchema }),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;
 
@@ -162,7 +299,7 @@ export class HostFacts {
     private readonly open: () => PeDb,
     private readonly now: () => number,
     private readonly onCommitted?: (
-      entries: ReadonlyArray<{ readonly dep: FeedDep; readonly seq: number }>,
+      entries: ReadonlyArray<{ readonly dep: Agent.FeedDep; readonly seq: number }>,
     ) => void,
     private readonly retention: { readonly retainFacts?: number; readonly page?: number } = {},
   ) {}
@@ -202,7 +339,7 @@ export class HostFacts {
     if (!events.length) return Promise.resolve();
     const written = this.appended.then(async () => {
       const committed = this.handle.transaction("host-fact.append", (tx) => {
-        const landed: Array<{ readonly dep: FeedDep; readonly seq: number }> = [];
+        const landed: Array<{ readonly dep: Agent.FeedDep; readonly seq: number }> = [];
         for (const event of events) {
           const inserted = tx
             .insert(hostFact)

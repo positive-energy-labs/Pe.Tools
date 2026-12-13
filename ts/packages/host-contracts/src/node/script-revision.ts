@@ -9,14 +9,3 @@ export function scriptSourceRevision(members: readonly { path: string; sha256: s
     .map((member) => [member.path, member.sha256]);
   return createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
 }
-
-export function scriptSourceBundleRevision(bundle: {
-  files: readonly { path: string; bytesBase64: string }[];
-}): string {
-  return scriptSourceRevision(
-    bundle.files.map((file) => ({
-      path: file.path,
-      sha256: createHash("sha256").update(Buffer.from(file.bytesBase64, "base64")).digest("hex"),
-    })),
-  );
-}

@@ -1,6 +1,6 @@
 import { reveal } from "@pe/host-contracts/credential-read";
-import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
-import { claimServiceHost } from "@pe/host-contracts/node/service-credentials";
+import { claimServiceHost, readServiceFile } from "../src/service-credentials.ts";
+
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
 import { peRoutes } from "@pe/product-catalog/catalog";

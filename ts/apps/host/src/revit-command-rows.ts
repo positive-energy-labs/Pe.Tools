@@ -2,11 +2,13 @@ import {
   capabilityPrincipals,
   defaultCapabilityIcon,
   doCapabilityKindOf,
-  revitCommandKey,
   type Capability,
 } from "@pe/host-contracts/agent";
+
 import type { HostOps } from "@pe/host-contracts/generated";
 import { createHash } from "node:crypto";
+
+const revitCommandKey = (commandId: string) => `revit:${commandId}` as const;
 
 const MAX_PNG_BYTES = 8_192;
 const PNG_HEADER = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");

@@ -1,6 +1,42 @@
+import {
+  holdingsReadingSchema,
+  type Machine,
+  type SdkSessionSelection,
+} from "@pe/host-contracts/agent";
+import type { DocumentKey } from "@pe/host-contracts/agent/subject-ref";
+import type { HeldElement, ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
 import { createHash } from "node:crypto";
-import type { Machine, HoldingsReading, HoldingsReadingResult } from "@pe/host-contracts/agent";
+import { z } from "zod";
+import type { MachineLeg } from "./machine.ts";
+
 import { machineAttachments } from "@pe/host-contracts/agent";
+
+type HoldingsReading = z.infer<typeof holdingsReadingSchema>;
+
+type HoldingsReadingResult =
+  | { state: "refused"; code: string; detail: string }
+  | {
+      state: "ok";
+      process: ProcessIdentity;
+      session: SdkSessionSelection;
+      key: DocumentKey;
+      title: string;
+      observedAtUtc: string;
+      leg: MachineLeg;
+      source: string;
+      digest: string;
+      empty: boolean;
+      savedNotSynced: boolean | null;
+      unsaved: boolean;
+      workshared: boolean;
+      section: "elements" | "worksets";
+      total: number;
+      elementCount: number;
+      worksetCount: number;
+      offset: number;
+      rows: readonly HeldElement[] | readonly string[];
+      nextCursor: string | null;
+    };
 
 /** Pages the one SDK-probed Machine observation; no second cache or writable state. */
 export function readHoldings(machine: Machine, request: HoldingsReading): HoldingsReadingResult {

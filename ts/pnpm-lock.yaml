@@ -621,6 +621,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../host-contracts
+      '@pe/revit-client':
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.242.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.242.tgz
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../../products/rooms/contract

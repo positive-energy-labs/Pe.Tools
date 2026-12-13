@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { documentActTargetSchema } from "./document-key.ts";
 import { nativeProcessSchema } from "./action-receipts.ts";
+import { documentActTargetSchema } from "./document-key.ts";
 import {
   holdingsReadingSchema,
   sdkMachineReadingSchema,
@@ -26,7 +26,6 @@ export const cloudVersionSchema = z.strictObject({
   itemId: z.string().min(1),
   versionId: z.string().regex(/^urn:adsk\.[^:]+:fs\.file:vf\.[^?]+\?version=\d+$/),
 });
-export type CloudVersion = z.infer<typeof cloudVersionSchema>;
 
 /**
  * One launch: a source opened into a running session or into a new Revit. Every option is the
@@ -54,20 +53,6 @@ export const instancesLaunchSchema = z.strictObject({
   /** Reload the latest central changes into this open document lifetime; `source` is its key. */
   reload: documentActTargetSchema.optional(),
 });
-export type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
-
-/** A Revit cloud identity. Every other source is a local path or a `recent:` title. */
-export const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
-/**
- * The SDK's `--unsynced` answer for one open: a cloud source open has no default and must say,
- * and the launch keeps this machine's unsynced work; the SDK refuses the flag on any other open
- * ("unsynced belongs to a cloud open"). A `recent:` title the SDK resolves to a cloud model
- * refuses `doc.unsynced-required`; name its `cld://` identity instead.
- */
-export const launchUnsynced = (
-  launch: Pick<InstancesLaunch, "source" | "template" | "reload">,
-): "keep" | undefined =>
-  !launch.template && !launch.reload && isCloudSource(launch.source) ? "keep" : undefined;
 
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),

@@ -105,7 +105,6 @@
     "./agent/slots/sheet": "./src/agent/slots/sheet.ts",
     "./agent/command-handle": "./src/agent/command-handle.ts",
     "./agent/list-search": "./src/agent/list-search.ts",
-    "./agent/page-keys": "./src/agent/page-keys.ts",
     "./agent/product": "./src/agent/product.ts",
     "./homes": "./src/homes.ts",
     "./node/kinds": "./src/node/kinds.ts",
@@ -119,7 +118,9 @@
     "./node/windows-path": "./src/node/windows-path.ts",
     "./runtime-owner": "./src/runtime-owner.ts",
     "./script-inputs": "./src/script-inputs.ts",
-    "./storage-types": "./src/storage-types.ts"
+    "./storage-types": "./src/storage-types.ts",
+    "./store-paths": "./src/store-paths.ts",
+    "./node/store": "./src/node/store.ts"
   },
   "publishConfig": {
     "access": "public"

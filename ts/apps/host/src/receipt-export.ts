@@ -1,34 +1,41 @@
-import { and, asc, eq, gt, max, notExists, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
-import { peDbSchema } from "@pe/host-internal/sqlite";
-import { reveal } from "@pe/host-contracts/credential-read";
-import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
-import { peRoutes } from "@pe/product-catalog/catalog";
-import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
-import { randomUUID } from "node:crypto";
-import { receiptBuildStamp } from "./build-stamp.ts";
-import { maskSerializedSecrets } from "@pe/host-contracts/agent/diagnostic-redaction";
-import { PostHog } from "posthog-node";
-import { z } from "zod";
-import { isDeepStrictEqual } from "node:util";
 import {
   callerSchema,
   canonicalRouteInput,
-  receiptSchema,
-  receiptStampSchema,
-  receiptReasonCodeSchema,
+  maskLiterals,
+  orderedSecrets,
+  pair,
   readingRequestSchema,
+  receiptReasonCodeSchema,
+  redactTokens,
   type Caller,
   type DocumentActTarget,
+} from "@pe/host-contracts/agent";
+import { diagnosticSecrets } from "@pe/host-contracts/credential-read";
+import { redacted } from "@pe/host-contracts/agent/diagnostic-redaction";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { peRoutes } from "@pe/product-catalog/catalog";
+import { and, asc, eq, gt, max, notExists, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
+import { randomUUID } from "node:crypto";
+import { receiptBuildStamp } from "./build-stamp.ts";
+import {
+  receiptSchema,
+  receiptStampSchema,
   type Receipt,
   type ReceiptFact,
-  type ReceiptStamp,
   type ReceiptJoin,
   type ReceiptProducer,
-} from "@pe/host-contracts/agent";
-import type { Lane } from "@pe/host-contracts/contracts";
-import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
-import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
+  type ReceiptStamp,
+} from "./host-facts.ts";
+import type { Lane } from "./local-ops.ts";
+
+import { isDeepStrictEqual } from "node:util";
+import { PostHog } from "posthog-node";
+import { z } from "zod";
+
 import {
   ActionJournal,
   AuthorityDb,
@@ -36,6 +43,8 @@ import {
   RequestIdentity,
   type CoreDb,
 } from "@pe/host-core";
+import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
+import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
 import {
   DesktopHostConfig,
   resolveDesktopHostConfig,
@@ -44,6 +53,34 @@ import {
 import type { UpdateFact } from "./update-reader.ts";
 import type { Receipt as UpdateRecordReceipt } from "./update-record.ts";
 import type { readUpdateTimings } from "./update-timings.ts";
+
+/** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
+export function maskSerializedSecrets(json: string): string {
+  const known = orderedSecrets(diagnosticSecrets.current());
+  const exact = new Set(known);
+  return json.replace(
+    /"(?:\\.|[^"\\])*"|[\[,:]\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
+    (literal, number?: string) => {
+      if (number !== undefined)
+        return exact.has(number)
+          ? literal.slice(0, -number.length) + JSON.stringify(redacted)
+          : literal;
+      const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
+      if (typeof decoded !== "string") return literal;
+      const masked = redactOutputPatterns(maskLiterals(decoded, known));
+      return masked === decoded ? literal : JSON.stringify(masked);
+    },
+  );
+}
+
+const redactOutputPatterns = (text: string) =>
+  redactTokens(
+    text.replace(pair, (match, name, quote) =>
+      !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
+        ? redacted
+        : match,
+    ),
+  );
 
 const mcpFields = [
   "$session_id",

@@ -1,15 +1,16 @@
 import {
   canonicalRouteInput,
   refusalText,
-  workKey,
   sameReceiptWork,
+  workKey,
   type RouteStatePatch,
   type RouteStateWriteResult,
   type WorkKey,
-  type WorkWrite,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
-import type { InvocationOutcome, ActionStatus } from "@pe/host-contracts/agent";
+import type { WorkWrite } from "./route-workspace.ts";
+
+import type { ActionStatus, InvocationOutcome } from "@pe/host-contracts/agent";
 import { compareRevision } from "./basis.ts";
 interface TimelineEntry {
   kind: "receipt";

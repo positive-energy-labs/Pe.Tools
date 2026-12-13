@@ -29,18 +29,6 @@ export const pagePublicationResultSchema = z.strictObject({
   openUrl: z.url(),
 });
 /**
- * The journal refusal codes of a Page publication refused before anything is written: at validation
- * (`check`), or at the save because the Page's file changed since it was read
- * (`changed`) or more than one place claims its name (`claimed`).
- */
-export const pageRefusalCodes = {
-  check: "page.check",
-  changed: "page.changed",
-  claimed: "page.claimed",
-} as const;
-/** The Page refusal codes a frame may report; any other code is logged as `other`. */
-export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
-/**
  * A canonical Page key and nothing else: a scratch Page as publication mints it
  * (`page:@pages/<folder>`) or a Pod's (`page:@<pod>/pages/<page>`), in the characters such a key can
  * hold. A path, title or other free text never passes, so a report cannot carry one into the host
@@ -69,7 +57,6 @@ export const threadPresenceSchema = z.strictObject({
   visible: z.boolean(),
   focused: z.boolean(),
 });
-export type ThreadPresence = z.infer<typeof threadPresenceSchema>;
 export const bootstrapAlignmentSchema = z.strictObject({
   id: z.string().min(1).max(200),
   year: z.string().regex(/^20\d{2}$/),

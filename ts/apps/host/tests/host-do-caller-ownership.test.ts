@@ -1,3 +1,11 @@
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTEXT_VARIABLE,
+  hostProcessIdentity,
+  PE_MCP_PATH,
+} from "@pe/host-contracts/contracts";
+import { HOST_CONTRACT_VERSION } from "../src/local-ops.ts";
+import { claimServiceHost, type ServiceHostHandle } from "../src/service-credentials.ts";
 /**
  * Zero-mock live-integrity falsifiers for `w1-b1-caller-host-owns-do`:
  * 1. Trap 1: Admitted mutations run 100% in-process with ZERO loopback HTTP, ZERO `/ops` /
@@ -16,6 +24,14 @@
  *    and held project-document acts (`synchronize` + `discard`) refuse `action.held` before any
  *    SQLite `command` / `op_attempt` row allocation or native dispatch.
  */
+import { NodeHttpServer } from "@effect/platform-node";
+import {
+  ADMISSION_RESEND_HEADER,
+  canonicalRouteInput,
+  documentKeySchema,
+  type CapabilityActOutcome,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
@@ -37,26 +53,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { NodeHttpServer } from "@effect/platform-node";
-import {
-  ADMISSION_RESEND_HEADER,
-  canonicalRouteInput,
-  documentKeySchema,
-  type CapabilityActOutcome,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_CONTEXT_VARIABLE,
-  HOST_CONTRACT_VERSION,
-  hostProcessIdentity,
-  PE_MCP_PATH,
-} from "@pe/host-contracts/contracts";
+
 import { reveal } from "@pe/host-contracts/credential-read";
-import {
-  claimServiceHost,
-  type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-credentials";
+
 import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
@@ -70,10 +69,10 @@ import {
 } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
-import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
+import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { actCapability, type CapabilityActPorts } from "../src/capability-act.ts";

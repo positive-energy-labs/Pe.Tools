@@ -1,10 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { nativeProcessSchema } from "@pe/host-contracts/agent";
-import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
-import {
-  osLocalAppDataRoot,
-  runtimeOwnerRejection,
-} from "@pe/host-contracts/node/service-identity";
+import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
+import { osLocalAppDataRoot } from "../desktop-config.ts";
+import { computeBridgeSessionId } from "../local-ops.ts";
+
 import {
   BridgeWireRoutes,
   SESSION_FILES_ROOT_ENV,

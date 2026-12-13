@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** A scratch Page is its folder as named: one URL segment, `--` reserved for `<pod>--<page>`. */
 const pageFolder = /^[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-))*$/;
 /** The canonical lowercase slug; a scratch Page named otherwise works and carries a warning. */
@@ -16,7 +16,6 @@ export const packageIdSchema = namespaceIdSchema.refine(
   "Reserved package namespace",
 );
 export const contributionKindSchema = z.enum(["script", "page", "skill", "member"]);
-export type ContributionKind = z.infer<typeof contributionKindSchema>;
 
 /** Exact portable spelling; never normalize untrusted keys into another member. */
 export const packageMemberPathSchema = z
@@ -88,10 +87,6 @@ export function pageSlugOf(key: string): string | null {
     ? ref.path
     : `${ref.packageId}--${ref.path.slice("pages/".length)}`;
 }
-export function pageOpenUrl(key: string): string | null {
-  const slug = pageSlugOf(key);
-  return slug === null ? null : `/pages/${slug}/`;
-}
 /**
  * A Page's frame address (ADR 0062): its slug, its own query and fragment, and the document it works
  * on as `target`. The one way to write it: the Place pane, the host's redirect and Pea's links use it.
@@ -138,7 +133,6 @@ export const packageDiagnosticSchema = z.strictObject({
  * A Page that declares nothing needs no document: most Pages are explanations.
  */
 export const pageNeedsSchema = z.enum(["none", "document", "project", "family"]);
-export type PageNeeds = z.infer<typeof pageNeedsSchema>;
 /** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({
   pane: z.string().min(1).optional(),
@@ -150,9 +144,7 @@ export const contributionSourceSchema = z.strictObject({
   path: packageMemberPathSchema,
   sha256: packageMemberSchema.shape.sha256,
 });
-export type ContributionSource = z.infer<typeof contributionSourceSchema>;
 export const scriptModeSchema = z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]);
-export type ScriptMode = z.infer<typeof scriptModeSchema>;
 export const contributionProjectionSchema = z
   .strictObject({
     key: contributionKeySchema,
@@ -211,4 +203,3 @@ export const packageProjectionSchema = z
       keys.add(contribution.key);
     }
   });
-export type PackageProjection = z.infer<typeof packageProjectionSchema>;

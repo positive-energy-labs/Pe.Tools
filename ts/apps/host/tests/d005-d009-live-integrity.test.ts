@@ -1,3 +1,13 @@
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
+  HOST_RUNTIME_SERVICE_HEADER,
+  HOST_RUNTIME_SERVICE_QUERY,
+  PE_MCP_PATH,
+} from "@pe/host-contracts/contracts";
+import { HOST_CONTRACT_VERSION } from "../src/local-ops.ts";
+import type { ServiceHostHandle } from "../src/service-credentials.ts";
 /**
  * Zero-mock live-integrity witnesses for Wave 5 Priority-0 regressions D-005 through D-009:
  * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)
@@ -30,18 +40,7 @@
  *   `via: "route:capabilities.find"` past a gate that mirrors `OpCallGate.Require`, while a direct
  *   `POST /call` for the same op sends no `via` and is refused.
  */
-import { readFeedUntil } from "./feed-test.ts";
-import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
-import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { channel } from "node:diagnostics_channel";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { createServer, request as nodeHttpRequest } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { NodeHttpServer } from "@effect/platform-node";
-import { snapshot as ductSliceSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import {
   actionReceiptSchema,
   bindWork,
@@ -52,18 +51,21 @@ import {
   type ActionReceipt,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_CONTRACT_VERSION,
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_KEY_HEADER,
-  HOST_RUNTIME_SERVICE_HEADER,
-  HOST_RUNTIME_SERVICE_QUERY,
-  PE_MCP_PATH,
-} from "@pe/host-contracts/contracts";
+import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
+import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer, request as nodeHttpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { snapshot as ductSliceSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
+import { readFeedUntil } from "./feed-test.ts";
+
 import { reveal } from "@pe/host-contracts/credential-read";
 import { bridgeSessionsListSchema } from "@pe/host-contracts/operation-types";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
@@ -81,10 +83,10 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeSharedPeDb, openPeDb } from "@pe/host-internal/sqlite";
+import { SaveAsOccupied } from "@pe/runtime";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
-import { SaveAsOccupied } from "@pe/runtime";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -93,8 +95,8 @@ import {
   resolveDesktopHostConfig,
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
-import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { T3McpSession } from "../src/local/plugin-types.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 

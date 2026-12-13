@@ -1,12 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { instrument, getToolInputProperties, type BeforeSendFn } from "@posthog/mcp";
+import { safeMcpMetadataSchema } from "@pe/host-contracts/agent";
 import { peaProductTools } from "@pe/mcps";
-import {
-  safeMcpMetadataSchema,
-  receiptJoinSchema,
-  type ReceiptJoin,
-  type ReceiptFact,
-} from "@pe/host-contracts/agent";
+import { getToolInputProperties, instrument, type BeforeSendFn } from "@posthog/mcp";
+import { randomUUID } from "node:crypto";
+import { receiptJoinSchema, type ReceiptFact, type ReceiptJoin } from "./host-facts.ts";
+
 import type { Caller } from "@pe/host-contracts/agent";
 import type { ReceiptExporter } from "./receipt-export.ts";
 

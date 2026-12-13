@@ -1,16 +1,23 @@
 import {
   attention,
   invocationOutcome,
+  navigationSnapshotSchema,
+  noticeRowSchema,
   routeAddress,
-  scriptHoldResultSchema,
   type ActionReceipt,
   type Machine,
-  type NavigationWork,
-  type NoticeRow,
   type RegisterRow,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
+import { scriptHoldResultSchema } from "./host-facts.ts";
+
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
+
+type NoticeRow = z.infer<typeof noticeRowSchema>;
+
+type NavigationSnapshot = z.infer<typeof navigationSnapshotSchema>;
+type NavigationWork = NavigationSnapshot["works"][number];
 
 /**
  * A row as built. Its revision is its source's own durable counter (a

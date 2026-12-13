@@ -1,11 +1,30 @@
-import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/host-contracts/agent";
+import { isOfferedUpdate, updateSourceSchema } from "@pe/host-contracts/agent";
+import { kind, under, type KindSpec } from "@pe/host-contracts/node/kinds";
+import { mintStatePath } from "@pe/host-contracts/store-paths";
+import type { MachineLeg } from "./machine.ts";
+
 import {
   machineUpdatePlanSchema,
   sdkSchema,
   type MachineUpdatePlan,
 } from "@pe/host-contracts/decoders";
-import { fenceKind } from "@pe/host-contracts/node/kinds";
+
 import { z } from "zod";
+
+/** Replay authority cannot turn rejected bytes into an empty default. */
+const fenceKind = <T, Args extends readonly unknown[] = []>(
+  spec: KindSpec<T, Args> & { empty?: never; onInvalid?: never },
+) =>
+  kind(
+    "state",
+    spec,
+    (root, segments) => ({
+      path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
+      machine: "machine" in root ? root.machine : root,
+    }),
+    undefined,
+    "fence",
+  );
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });

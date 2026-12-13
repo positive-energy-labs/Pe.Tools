@@ -1,4 +1,11 @@
+import { NodeServices } from "@effect/platform-node";
+import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
+import { homes, projectHome } from "@pe/host-internal/target-homes";
+import { settingOwners } from "@pe/product-catalog/contracts";
+import { Effect, type Context } from "effect";
+import { z } from "zod";
+import { fileHomes } from "./file-homes.ts";
 import {
   applyHome,
   applyHomeThen,
@@ -10,12 +17,8 @@ import {
   type HomesServices,
   type HomeWriteRecord,
 } from "./home-apply.ts";
-import { fileHomes } from "./file-homes.ts";
-import { throughPodUndoDoor } from "./settings.ts";
-import { type Context, Effect } from "effect";
-import { NodeServices } from "@effect/platform-node";
 import { reconcilePackageChanges } from "./pod-index.ts";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { throughPodUndoDoor } from "./settings.ts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
  * the target model's project home and the firm home. A read returns every tier's file as it stands
@@ -27,11 +30,12 @@ import { settingOwners } from "@pe/product-catalog/contracts";
  */
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
-import type { Caller, HomeWriteRow, SettingTier } from "@pe/host-contracts/agent";
-import { projectHome, homes } from "@pe/host-contracts/node/product-paths";
+
 import { productPathNames } from "@pe/host-contracts/contracts";
 import type { Refused, RequestIdentityValue } from "@pe/host-core";
 import type { TimelineSource } from "./reads/work-timeline.ts";
+
+type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
 
 /** What a home write is, read from its logical address: a setting owner's file or a Pod member. */
 type HomeWriteOf =

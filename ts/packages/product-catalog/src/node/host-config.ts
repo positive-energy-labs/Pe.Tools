@@ -1,15 +1,19 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
-import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
 import {
   HOST_CONTEXT_VARIABLE,
   hostProcessIdentity,
   scriptingWorkspaceIdentity,
 } from "@pe/host-contracts/contracts";
+import { credentialRegistry, reveal } from "@pe/host-contracts/credential-read";
 import {
-  discoverServiceSync,
+  type ServiceFile,
   normalizeSourceRoot,
+  receipt,
+  wrapReceiptToken,
 } from "@pe/host-contracts/node/service-credentials";
+import { discoverServiceSync as sdkDiscoverServiceSync } from "@pe/revit-client/pe-service";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import {
   checkoutRootFrom,
@@ -17,10 +21,14 @@ import {
   productRoot,
   runtimeOwnerRejection,
 } from "@pe/host-contracts/node/service-identity";
-import { firstNonBlank } from "../client/cli-values.ts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
+import { firstNonBlank } from "../client/cli-values.ts";
 
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
+
+function discoverServiceSync(appBase: string, name: string): ServiceFile | null {
+  return receipt(appBase, name, sdkDiscoverServiceSync(appBase, name, wrapReceiptToken));
+}
 
 /**
  * A non-URL `--host` value is a lane token: `installed`, `dev` (this location's worktree), or a
@@ -142,7 +150,7 @@ export async function adoptTerminalContext() {
   }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
-    const token = readCredential(
+    const token = credentialRegistry.read(
       "caller:terminal",
       () =>
         readFileSync(

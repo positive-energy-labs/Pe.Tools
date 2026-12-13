@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { stateKind, updateState } from "@pe/host-contracts/node/kinds";
-import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
+import { serviceFilePath } from "./service-credentials.ts";
 import { z } from "zod";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 

@@ -1,6 +1,7 @@
+import { hostOpKeys } from "@pe/host-contracts/generated";
 import { operationWrites } from "@pe/host-contracts/native-homes";
 import type { LocalOperation, ProductDeclaration } from "@pe/host-contracts/agent/product";
-import type { HostLocalCatalogEntry } from "@pe/host-contracts/operation-types";
+import type { HostLocalCatalogEntry, HostOperationKey } from "@pe/host-contracts/operation-types";
 
 /** The catalog rows of one product's local operations: each declaration is its own row. */
 export function localCatalog<K extends string>(
@@ -125,4 +126,10 @@ export function assertProductDoor(product: string, declaration: Declared) {
   const refusals = doorRefusals(declaration);
   if (refusals.length)
     throw Error(`Product ${product} contradicts the write door:\n${refusals.join("\n")}`);
+}
+
+const hostOperationKeySet: ReadonlySet<string> = new Set(hostOpKeys);
+
+export function isHostOperationKey(key: string): key is HostOperationKey {
+  return hostOperationKeySet.has(key);
 }

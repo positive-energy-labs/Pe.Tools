@@ -1,12 +1,37 @@
 import {
-  diagnosticStdioCapture,
+  diagnosticLineWriter,
   redactDiagnosticLines,
 } from "@pe/host-contracts/agent/diagnostic-redaction";
+
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { randomUUID } from "node:crypto";
 import { appendStateLine } from "@pe/host-contracts/node/kinds";
+import { randomUUID } from "node:crypto";
 import { renameSync, rmSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
+
+/** The file and the terminal receive the same projected text. */
+function diagnosticStdioCapture(append: (line: string) => void) {
+  let forwarded = "";
+  const writer = diagnosticLineWriter((line) => {
+    forwarded += line;
+    append(line);
+  });
+  const take = () => {
+    const output = forwarded;
+    forwarded = "";
+    return output;
+  };
+  return {
+    push(text: string) {
+      writer.push(text);
+      return take();
+    },
+    flush() {
+      writer.flush();
+      return take();
+    },
+  };
+}
 
 const segmentBytes = 5 * 1024 * 1024;
 const segments = 4;

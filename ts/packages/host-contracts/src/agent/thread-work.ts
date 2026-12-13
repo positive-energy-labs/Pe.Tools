@@ -37,4 +37,3 @@ export const threadWorkSnapshotSchema = z.strictObject({
   observedAt: z.iso.datetime(),
   threads: z.array(threadWorkSchema),
 });
-export type ThreadWorkSnapshot = z.infer<typeof threadWorkSnapshotSchema>;

@@ -1,16 +1,42 @@
+import { credentialRegistry, type Secret } from "@pe/host-contracts/credential-read";
+import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
+import { firmHome, noFirmHomeText } from "@pe/host-contracts/node/product-paths";
+import {
+  type KeyRefusal,
+  type KeyRole,
+  minimumInferenceKeyLength,
+  resolveKey,
+} from "@pe/host-contracts/node/shared-keys";
+import type { OutwardSend } from "@pe/host-contracts/outward-sends";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { randomUUID } from "node:crypto";
-import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
+import { appendLine } from "./derived-store.ts";
 /**
  * The node-only half of a hosted parse: the key lookup and the send notice. `llama-parse.ts` holds
  * no node-only import, so nothing that reaches it reaches the key resolver or the notice store
  * (host-build-boundary guard). No web module imports it since the web parse route was deleted.
  */
-import type { StateRoot } from "@pe/host-contracts/storage-types";
-import { recordOutwardSend } from "@pe/host-contracts/node/outward-sends";
-import { keyRefusalText, resolveKey } from "@pe/host-contracts/node/shared-keys";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { LLAMA_CLOUD_KEY_VAR, type LlamaSend } from "./llama-parse.ts";
+
+function recordOutwardSend(
+  machine: StateRoot,
+  send: Omit<OutwardSend, "at" | "payer"> & { payer: Exclude<OutwardSend["payer"], "unknown"> },
+): void {
+  appendLine(outwardSendsKind.in(machine), { ...send, at: new Date().toISOString() });
+}
+
+/** What a refusal says to a person: the reason and where it looked, never a key byte. */
+const keyRefusalText = (refused: KeyRefusal, role: KeyRole): string =>
+  refused === "no-shared-root"
+    ? `No key '${role}': none of your own. ${noFirmHomeText(firmHome())}`
+    : refused === "no-shared-key"
+      ? `No key '${role}': none of your own, and the firm keys.json has no '${role}'.`
+      : refused === "key-too-short"
+        ? `The key for '${role}' must be at least ${minimumInferenceKeyLength} characters.`
+        : `No key '${role}': the firm keys.json is unreadable or not a flat { role: value } map.`;
 
 /**
  * The one notice a hosted send leaves (ADR 0052): the file's name, the service and the pages, in
@@ -50,7 +76,7 @@ export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): {
   value: Secret;
   payer: LlamaPayer;
 } {
-  const own = readCredential(
+  const own = credentialRegistry.read(
     "provider:local:llamaparse.api-key",
     () => env[LLAMA_CLOUD_KEY_VAR]?.trim() || undefined,
   );

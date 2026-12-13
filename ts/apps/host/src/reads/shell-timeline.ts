@@ -1,27 +1,32 @@
-import type { HostFactEntry } from "../host-facts.ts";
 import {
+  callerRunRefSchema,
+  documentKeySchema,
   SHELL_TIMELINE_LIMIT,
   SHELL_TIMELINE_READ,
   shellTimelineActor,
   shellTimelineArgsSchema,
   shellTimelineSchema,
-  documentKeySchema,
   workKey,
   type ActionReceipt,
   type DocumentKey,
-  type RunRef,
   type ShellTimeline,
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
-import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
-import { feedDep } from "@pe/host-contracts/agent/feed";
-import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { readPromise } from "./read-promise.ts";
-import type { DesktopReadRuntime } from "./desktop-reads.ts";
-import { DateTime, Effect } from "effect";
 import { z } from "zod";
+import type { HostFactEntry } from "../host-facts.ts";
+
+import { feedDep } from "@pe/host-contracts/agent/feed";
+import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
+import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
+import { DateTime, Effect } from "effect";
+import type { DesktopReadRuntime } from "./desktop-reads.ts";
+import { readPromise } from "./read-promise.ts";
+
 import { receiptHold } from "../runs.ts";
+
+/** Immutable causal identity, minted before the harness receives a prompt. */
+type RunRef = z.infer<typeof callerRunRefSchema>;
 
 /**
  * Moves with this document's lifecycle and receipts, and with `shell`: the host publishes it for

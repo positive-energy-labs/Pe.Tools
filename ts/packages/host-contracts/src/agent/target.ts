@@ -1,42 +1,12 @@
-import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 import { z } from "zod";
-import { capabilityNeedsSchema } from "./capability-needs.ts";
-import type { BridgeStateSnapshot } from "../contracts/index.ts";
-import {
-  documentKeySchema,
-  documentActTargetSchema,
-  openFenceSchema,
-  type DocumentKey,
-  type DocumentResolution,
-  type OpenFence,
-} from "./document-key.ts";
+import { documentActTargetSchema, documentKeySchema, type OpenFence } from "./document-key.ts";
+import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 
 // The Pod read door imports this effect-free subpath; the key travels with the target contract.
 export { documentKeySchema, type DocumentKey } from "./document-key.ts";
 
 export const sameOpenFence = (a: OpenFence, b: OpenFence): boolean =>
   a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
-
-type RosterIdentity = Pick<BridgeStateSnapshot["openDocuments"][number], "key" | "fence"> & {
-  session?: string;
-};
-type Resolution<T> =
-  | { readonly kind: "resolved"; readonly document: T }
-  | Exclude<DocumentResolution, { kind: "resolved" }>;
-
-/** Resolve an address against a complete roster cut. */
-export function resolveDocumentKey<T extends RosterIdentity>(
-  key: DocumentKey,
-  roster: readonly T[],
-  session?: string,
-): Resolution<T> {
-  const [document, duplicate] = roster.filter(
-    (row) => row.key === key && (session === undefined || row.session === session),
-  );
-  if (!document) return { kind: "document-closed" };
-  if (duplicate) return { kind: "ambiguous" };
-  return { kind: "resolved", document };
-}
 
 const documentAddressPattern =
   /^(?:[A-Za-z]:[\\/]|\\\\)|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,38 +21,13 @@ export const addressSchema = z
   .brand<"Address">();
 export type Address = z.infer<typeof addressSchema>;
 
-/** GUID case and Windows path case/separators do not distinguish documents. */
-export const sameAddress = (a: Address, b: Address): boolean =>
-  a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
-
 export const documentRequestSchema = z.strictObject({
   kind: z.literal("document"),
   key: documentKeySchema,
   session: z.string().min(1).optional(),
 });
-export type DocumentRequest = z.infer<typeof documentRequestSchema>;
-
-/** `needs` comes from the host's capability record, never from untrusted call input.
- * A call override never rewrites thread scope or authored work. */
-export const callTargetSchema = z.discriminatedUnion("needs", [
-  z.strictObject({ needs: z.literal("nothing") }),
-  z.strictObject({ needs: z.literal("session"), target: sdkSessionSelectionSchema.optional() }),
-  z.strictObject({
-    needs: capabilityNeedsSchema.exclude(["nothing", "session"]),
-    target: documentRequestSchema.optional(),
-  }),
-]);
-export type CallTarget = z.infer<typeof callTargetSchema>;
 
 const exactIdentity = documentActTargetSchema.unwrap().shape;
-// A roster row can report an address before it has published a fence.
-const inventoryDocument = z.strictObject({
-  openId: z.string().min(1),
-  address: addressSchema.nullable(),
-  kind: z.enum(["project", "family"]),
-  key: documentKeySchema.nullable(),
-  fence: openFenceSchema.nullable(),
-});
 
 // ADR 0060: an address is the key alone; an act carries the key and its exact open lifetime.
 // A caller can constrain either to one bridge session.
@@ -91,29 +36,6 @@ const documentExecutionTarget = z.union([
   documentRequestSchema,
 ]);
 
-export const targetInventorySchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("checking") }),
-  z.strictObject({ kind: z.literal("failed"), message: z.string() }),
-  z.strictObject({
-    kind: z.literal("ready"),
-    // Absence is authoritative only in a complete registry snapshot. A bridge outage keeps
-    // the session here with checking/failed documents until process closure is confirmed.
-    sessions: z.record(
-      z.string().min(1),
-      z.discriminatedUnion("kind", [
-        z.strictObject({ kind: z.literal("checking") }),
-        z.strictObject({ kind: z.literal("failed"), message: z.string() }),
-        z.strictObject({
-          kind: z.literal("ready"),
-          // All open documents, including inactive, cloud and unsaved documents.
-          values: z.array(inventoryDocument),
-        }),
-      ]),
-    ),
-  }),
-]);
-export type TargetInventory = z.infer<typeof targetInventorySchema>;
-
 export const executionTargetSchema = z.union([
   z.strictObject({ kind: z.literal("host") }),
   z.strictObject({ kind: z.literal("sdk-session"), selection: sdkSessionSelectionSchema }),
@@ -121,103 +43,9 @@ export const executionTargetSchema = z.union([
   documentExecutionTarget,
 ]);
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>;
-export type DocumentExecutionTarget = Extract<ExecutionTarget, { kind: "document" }>;
 
 /** Document reads accept a bare key or a document target and read by the key alone. */
 export const documentReadTargetSchema = z.union([
   documentKeySchema,
   documentExecutionTarget.transform((target) => target.key),
 ]);
-
-export type TargetResolution =
-  | {
-      kind: "resolved";
-      target: ExecutionTarget;
-    }
-  | { kind: "checking" }
-  | { kind: "failed"; message: string }
-  | {
-      kind: "choose";
-      reason:
-        | "missing"
-        | "several-targets"
-        | "session-gone"
-        | "document-closed"
-        | "wrong-document-kind"
-        | "ambiguous";
-    };
-
-/** The caller names a document. Admission separately decides whether it may write. */
-export function resolveCallTarget(
-  call: Exclude<CallTarget, { needs: "session" }>,
-  inventory: TargetInventory,
-): TargetResolution {
-  if (call.needs === "nothing") return { kind: "resolved", target: { kind: "host" } };
-  const request = call.target;
-  if (!request) return { kind: "choose", reason: "missing" };
-  const result = resolveInventoryDocument(request.key, inventory, request.session);
-  if (result.kind !== "resolved" || result.target.kind !== "document") return result;
-  const document = locateInventoryDocument(request.key, inventory, request.session)?.doc;
-  if (
-    (call.needs === "family-document" && document?.kind !== "family") ||
-    (call.needs === "project-document" && document?.kind !== "project")
-  )
-    return { kind: "choose", reason: "wrong-document-kind" };
-  return result;
-}
-
-/** Every roster row that holds this key, with the session that reported it. */
-const inventoryMatches = (key: DocumentKey, inventory: TargetInventory, named?: string) =>
-  inventory.kind !== "ready"
-    ? []
-    : Object.entries(inventory.sessions).flatMap(([session, observation]) =>
-        (named === undefined || session === named) && observation.kind === "ready"
-          ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
-          : [],
-      );
-
-/**
- * The one roster row a key names, with its session. Null when no row or more than one holds the
- * key: a duplicate is never settled by first match (ADR 0060).
- */
-export function locateInventoryDocument(
-  key: DocumentKey,
-  inventory: TargetInventory,
-  session?: string,
-) {
-  const matches = inventoryMatches(key, inventory, session);
-  return matches.length === 1 ? matches[0]! : null;
-}
-
-/** Resolve a key across the full roster to an act on its one open lifetime. */
-export function resolveInventoryDocument(
-  key: DocumentKey,
-  inventory: TargetInventory,
-  session?: string,
-): TargetResolution {
-  if (inventory.kind !== "ready") return inventory;
-  const matches = inventoryMatches(key, inventory, session);
-  if (matches.length > 1) return { kind: "choose", reason: "ambiguous" };
-  const observed =
-    session === undefined
-      ? Object.values(inventory.sessions)
-      : [inventory.sessions[session]].filter((row) => row !== undefined);
-  const unread = observed.find(
-    (observation): observation is Exclude<typeof observation, { kind: "ready" }> =>
-      observation.kind !== "ready",
-  );
-  if (unread) return unread;
-  const match = matches[0];
-  if (match && !match.doc.fence) return { kind: "checking" };
-  return match?.doc.fence
-    ? {
-        kind: "resolved",
-        target: {
-          kind: "document",
-          key,
-          fence: match.doc.fence,
-          ...(session === undefined ? {} : { session }),
-        },
-      }
-    : { kind: "choose", reason: "document-closed" };
-}

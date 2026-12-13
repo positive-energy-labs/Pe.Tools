@@ -9,4 +9,3 @@ export const holdingsReadingSchema = z.strictObject({
   limit: z.number().int().min(1).max(100).default(50),
   cursor: z.string().max(300).optional(),
 });
-export type HoldingsReading = z.infer<typeof holdingsReadingSchema>;

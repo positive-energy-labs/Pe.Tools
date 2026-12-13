@@ -1,13 +1,12 @@
 import { z } from "zod";
+import { pageKeySchema } from "./contribution.ts";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
-import { pageKeySchema } from "./contribution.ts";
 
 /* ── Caller identity (ADR 0017 D2) ───────────────────────────────────────────────────── */
 
 /** How a human reached the host: a browser on loopback or the tailnet, or their own terminal. */
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
-export type HumanVia = z.infer<typeof humanViaSchema>;
 
 /**
  * Who is crossing. The host mints it from the transport and `x-pe-context`; it is never parsed
@@ -124,7 +123,6 @@ export const basisSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("empty-user-session"), session: z.string() }),
 ]);
-export type Basis = z.infer<typeof basisSchema>;
 
 export const refusalCodes = [
   "run.none",
@@ -171,7 +169,6 @@ export const refusalSchema = z.strictObject({
   remedy: z.string().optional(),
   lifetime: documentActTargetSchema.optional(),
 });
-export type Refusal = z.infer<typeof refusalSchema>;
 
 export const shellTimelineActorSchema = z.discriminatedUnion("kind", [
   callerSchema.options[0],

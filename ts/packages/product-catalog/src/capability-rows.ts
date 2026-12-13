@@ -2,12 +2,13 @@ import {
   capabilityPrincipals,
   capabilitySchema,
   defaultCapabilityIcon,
-  type AdmittedListing,
+  type AdmittedView,
   type Capability,
   type CapabilityIcon,
-  type PackageProjection,
   type RouteStateSpec,
 } from "@pe/host-contracts/agent";
+import type { PackageProjection } from "./capability-projections.ts";
+
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import { z } from "zod";
@@ -16,6 +17,9 @@ import { commands } from "./product-actions.generated.ts";
 import { linkedCatalog } from "./product-catalog.generated.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-snapshot.ts";
+
+/** A live registration as discovery reads it: no Place field table. */
+export type AdmittedListing = Omit<AdmittedView, "place">;
 
 type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];

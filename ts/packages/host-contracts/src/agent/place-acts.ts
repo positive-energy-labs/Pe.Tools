@@ -1,5 +1,4 @@
 import type { DocumentKey, DocumentLineageEvent } from "./document-key.ts";
-import { canonicalRouteJson } from "./route-graph.ts";
 import { THREAD_TABS_MAX, type JsonValue, type Place, type PlaceFields } from "./places.ts";
 import {
   canonicalPlace,
@@ -8,6 +7,7 @@ import {
   placePolicy,
   type RegisteredPlace,
 } from "./route-address.ts";
+import { canonicalRouteJson } from "./route-graph.ts";
 import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
 
 /** The live registrations: each route's key, path and field table. */
@@ -30,20 +30,9 @@ const spelled = (value: JsonValue) => {
 export const samePlaceValue = (a: JsonValue | undefined, b: JsonValue | undefined) =>
   a !== undefined && b !== undefined && spelled(a) === spelled(b);
 /** Two field records hold the same values under the same names. */
-const sameFields = (a: PlaceFields, b: PlaceFields) =>
+export const sameFields = (a: PlaceFields, b: PlaceFields) =>
   Object.keys(a).length === Object.keys(b).length &&
   Object.entries(a).every(([name, value]) => samePlaceValue(value, b[name]));
-
-/** A saved row must already be canonical under the current declaration. */
-export function matchesPlaceDeclaration(place: Place, registered?: RegisteredPlace) {
-  const checked = canonicalPlace(
-    place.route,
-    place,
-    registered,
-    new Set(Object.keys(place.fields)),
-  );
-  return checked.ok && sameFields(place.fields, checked.fields);
-}
 
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;

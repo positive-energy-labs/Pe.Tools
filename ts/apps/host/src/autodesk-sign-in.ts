@@ -1,11 +1,12 @@
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { credentialRegistry } from "@pe/host-contracts/credential-read";
 import {
   apsLogoutResultSchema,
   apsPersistedTokenStatusSchema,
   apsTokenResultSchema,
-  type ApsTokenRequest,
 } from "@pe/host-contracts/operation-types";
-import { trayOwnerArguments } from "@pe/host-contracts/node/service-identity";
+import { trayOwnerArguments } from "./desktop-config.ts";
+import type { ApsTokenRequest } from "./local-ops.ts";
+
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { Effect, Schema } from "effect";
@@ -162,7 +163,7 @@ export function makeAutodeskSignIn(start = startNativeAuth) {
     async token(input: ApsTokenRequest) {
       const result = await enqueue("token", input, apsTokenResultSchema);
       // Enroll the bearer in Host redaction before the HTTP or cloud-download boundary uses it.
-      readCredential("aps:access", () => result.accessToken);
+      credentialRegistry.read("aps:access", () => result.accessToken);
       return result;
     },
     close() {

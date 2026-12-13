@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import {
   bindWork,
   sameOpenFence,
@@ -7,9 +6,13 @@ import {
   type Consumed,
   type Tool,
 } from "@pe/host-contracts/agent";
+import { SHEET_COMMANDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
+import { domainDataSchema, schemaOf } from "@pe/host-contracts/agent/slots/sheet";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { commands, tools } from "@pe/product-catalog/actions";
-import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/host-contracts/agent/slots";
+import { Effect } from "effect";
+import { z } from "zod";
+
 import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import type {
   RevitApplyParameterValues,
@@ -41,6 +44,18 @@ import {
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DocumentMarks } from "../document-marks.ts";
 import { projectReader } from "../fleet-helpers.ts";
+
+function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
+  if ("shape" in domain) return z.fromJSONSchema(domain.shape);
+  if (domain.kind === "object")
+    return z.strictObject(
+      Object.fromEntries(
+        Object.entries(domain.fields).map(([key, value]) => [key, schemaOfData(value)]),
+      ),
+    );
+  if (domain.kind === "options") return z.string().min(1);
+  return schemaOf(domain);
+}
 
 /*
  * The host side of the sheet slot (ADR 0030 rule 4; ADR 0035 rule 3). One pair, `sheet.plan` and

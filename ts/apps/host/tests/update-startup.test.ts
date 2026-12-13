@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
+import { serviceFilePath } from "../src/service-credentials.ts";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import { BlobStore, RevitFleet, RevitTransport, type RevitRoster } from "@pe/host-core";

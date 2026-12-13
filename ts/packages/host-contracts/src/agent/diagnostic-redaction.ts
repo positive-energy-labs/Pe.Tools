@@ -1,5 +1,4 @@
-import { currentDiagnosticSecrets, minimumKnownCredentialLength } from "../credential-read.ts";
-export { currentDiagnosticSecrets, registerDiagnosticSecrets } from "../credential-read.ts";
+import { diagnosticSecrets, minimumKnownCredentialLength } from "../credential-read.ts";
 
 export const redacted = "[redacted]";
 const fieldLimit = 8 * 1024;
@@ -29,7 +28,7 @@ const labeledTokens = [
   /(https?:\/\/)[^/\s:@]+:[^/\s@]+(?=@)/gi,
   /(\b(?:encodedcommand|encodedarguments|timinginput)[ \t]+["']?)[A-Za-z0-9+/=]+/gi,
 ];
-const pair =
+export const pair =
   /(?<![\w.-])([\w.-]+)(["']?)[ \t]*[:=][ \t]*("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[redacted\]|[^\s"'<>\[{},;\]}]+)/gi;
 const secretFlag = /(?<!\S)(--?([\w.-]+)[ \t]+)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\S+)/g;
 const percentRun = /%[\da-f]{2}(?:%[\da-f]{2}|[\w.~-])*/gi;
@@ -93,7 +92,7 @@ function redactKnownValues(text: string, knownValues: Iterable<string>, encoded 
 }
 const base64url = (value: string) => value.replaceAll("+", "-").replaceAll("/", "_");
 
-function redactTokens(text: string) {
+export function redactTokens(text: string) {
   for (const pattern of tokens) text = text.replace(pattern, redacted);
   for (const pattern of labeledTokens) text = text.replace(pattern, `$1${redacted}`);
   const privateKeyStart = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g;
@@ -112,26 +111,7 @@ function redactTokens(text: string) {
   return text;
 }
 
-/** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
-export function maskSerializedSecrets(json: string): string {
-  const known = orderedSecrets(currentDiagnosticSecrets());
-  const exact = new Set(known);
-  return json.replace(
-    /"(?:\\.|[^"\\])*"|[\[,:]\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
-    (literal, number?: string) => {
-      if (number !== undefined)
-        return exact.has(number)
-          ? literal.slice(0, -number.length) + JSON.stringify(redacted)
-          : literal;
-      const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
-      if (typeof decoded !== "string") return literal;
-      const masked = redactOutputPatterns(maskLiterals(decoded, known));
-      return masked === decoded ? literal : JSON.stringify(masked);
-    },
-  );
-}
-
-const orderedSecrets = (values: Iterable<string>) =>
+export const orderedSecrets = (values: Iterable<string>) =>
   [...values]
     .filter((value) => value.length >= minimumKnownCredentialLength)
     .sort((left, right) => right.length - left.length);
@@ -162,19 +142,10 @@ function maskLogRecord(text: string, known: readonly string[]) {
   return boundDiagnosticText(result + redactDiagnosticText(text.slice(offset), known));
 }
 
-function maskLiterals(text: string, known: readonly string[]) {
+export function maskLiterals(text: string, known: readonly string[]) {
   for (const value of known) text = text.replaceAll(value, redacted);
   return text;
 }
-
-const redactOutputPatterns = (text: string) =>
-  redactTokens(
-    text.replace(pair, (match, name, quote) =>
-      !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
-        ? redacted
-        : match,
-    ),
-  );
 
 function redactValues(text: string, knownValues: Iterable<string>) {
   text = redactTokens(redactKnownValues(text, knownValues, true));
@@ -193,7 +164,7 @@ function redactValues(text: string, knownValues: Iterable<string>) {
 
 export function redactDiagnosticText(
   text: string,
-  knownValues: Iterable<string> = currentDiagnosticSecrets(),
+  knownValues: Iterable<string> = diagnosticSecrets.current(),
 ): string {
   text = boundDiagnosticText(text).replace(percentRun, (encoded) => {
     let decoded = encoded;
@@ -313,7 +284,7 @@ export function diagnosticLineWriter(write: (line: string) => void) {
   };
   return {
     push(chunk: string) {
-      const known = currentDiagnosticSecrets();
+      const known = diagnosticSecrets.current();
       for (const value of heldSecrets) known.add(value);
       // Find incomplete matches in the raw text before replacing any overlapping shorter value.
       const text = held + chunk;
@@ -349,30 +320,6 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       if (pending) finish(ending);
       if (privateKey?.masked) write(privateKey.masked + ending);
       privateKey = undefined;
-    },
-  };
-}
-
-/** The file and the terminal receive the same projected text. */
-export function diagnosticStdioCapture(append: (line: string) => void) {
-  let forwarded = "";
-  const writer = diagnosticLineWriter((line) => {
-    forwarded += line;
-    append(line);
-  });
-  const take = () => {
-    const output = forwarded;
-    forwarded = "";
-    return output;
-  };
-  return {
-    push(text: string) {
-      writer.push(text);
-      return take();
-    },
-    flush() {
-      writer.flush();
-      return take();
     },
   };
 }

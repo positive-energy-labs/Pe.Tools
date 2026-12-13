@@ -1,7 +1,18 @@
-import { randomUUID } from "node:crypto";
-import { Context, Effect } from "effect";
+import { stampSchema } from "@pe/host-contracts/agent";
+import {
+  admitsVerdict,
+  FINDING_KINDS,
+  FINDINGS_DOORS,
+  FINDINGS_OWNER,
+  findingSchema,
+  findingsWorkSchema,
+  type Finding,
+} from "@pe/host-contracts/agent/slots";
 import { subjectName } from "@pe/host-contracts/agent/subject-ref";
+import { Context, Effect } from "effect";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
+
 import {
   bindWork,
   refusalText,
@@ -12,16 +23,7 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { commands } from "@pe/product-catalog/actions";
-import {
-  FINDING_KINDS,
-  FINDINGS_DOORS,
-  FINDINGS_OWNER,
-  admitsVerdict,
-  findingSchema,
-  findingsWorkSchema,
-  type Finding,
-  type Stamp,
-} from "@pe/host-contracts/agent/slots";
+
 import {
   defineCommand,
   type Command as CoreCommand,
@@ -32,6 +34,8 @@ import { productIO, productRefusal, productTry } from "@pe/host-internal/product
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
+
+type Stamp = z.output<typeof stampSchema>;
 
 /*
  * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per

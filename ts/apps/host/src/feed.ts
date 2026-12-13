@@ -1,12 +1,14 @@
-import type { HostEvent, HostFactEntry } from "./host-facts.ts";
 import {
   FEED_PATH,
   feedDep,
   parseWorkKey,
   type FeedDep,
-  type FeedEvent,
   type FeedFact,
 } from "@pe/host-contracts/agent";
+import { feedEventSchema } from "@pe/host-contracts/agent/feed";
+import { z } from "zod";
+import type { HostEvent, HostFactEntry } from "./host-facts.ts";
+
 import { sharedPeDb } from "@pe/host-internal/sqlite";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Clock, Effect } from "effect";
@@ -15,6 +17,8 @@ import { requireHostMount } from "./command-registry.ts";
 import { DesktopHostConfig, desktopPeDbPath } from "./desktop-config.ts";
 import type { DocumentMarks } from "./document-marks.ts";
 import { HostFacts } from "./host-facts.ts";
+
+type FeedEvent = z.infer<typeof feedEventSchema>;
 
 /** A reader further behind than this re-reads its snapshots; the host does not replay that far. */
 const REPLAY_MAX = 2_000;

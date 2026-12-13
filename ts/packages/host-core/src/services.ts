@@ -1,7 +1,8 @@
+import type { Safety } from "@pe/host-contracts/agent";
+import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
 // @pe/host-core/src/services.ts — the inter-slice contract. Tags and types only: no Layer, no body.
 // Each tag names its ONE owning slice; every other slice only consumes it. Owners add `static layer`
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
-import { Context, Effect, type Option, Schema, type Stream } from "effect";
 import type {
   ActionReceipt,
   Address,
@@ -22,7 +23,8 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
-import type { CatalogReadKey, NativeVia, ReadHandle } from "@pe/host-contracts/agent/handle";
+import { Context, Effect, type Option, Schema, type Stream } from "effect";
+
 import type {
   AgentRunRef,
   AttemptOutcome,
@@ -37,6 +39,23 @@ import type {
   Sha256,
   Writer,
 } from "./ports.ts";
+
+/**
+ * Catalog Reads Revit declares `Internal = true`: its `OpCallGate.Require` refuses them unless the
+ * call carries the derived command (or route) that owns them, so no plain read surface can reach one.
+ */
+type InternalReadKey = {
+  [K in CatalogReadKey]: Safety[K] extends { internal: true } ? K : never;
+}[CatalogReadKey];
+/**
+ * The derived-command provenance a native read must carry: an internal Read names its owner, so
+ * `null` (or nothing) does not compile for one; every other Read may say `null`.
+ */
+type NativeVia<K extends CatalogReadKey> = NativeViaTable[K];
+// The lookup lets a door generic over public read keys pass `null`.
+type NativeViaTable = {
+  [K in CatalogReadKey]: K extends InternalReadKey ? string : string | null;
+};
 
 /** The one failure that crosses a slice boundary. Port errors (`DbError`, `BlobError`,
  *  `TransportLost`, `ContentError`) are mapped by the slice that owns the port call, never leaked. */

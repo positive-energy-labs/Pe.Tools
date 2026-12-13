@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { jsonValue, type JsonValue } from "./places.ts";
-import { placeOpenIdentitySchema } from "./shell-state.ts";
+import { jsonValue } from "./places.ts";
 import {
   routeAddress,
   routeViewRoutes,
   type PlaceFieldTable,
   type RouteViewRoute,
 } from "./route-address.ts";
+import { placeOpenIdentitySchema } from "./shell-state.ts";
 
 type AdmittedFields = Readonly<
   Record<
@@ -35,8 +35,6 @@ export interface AdmittedView {
   /** The admitted route's Work: Pea's Work doors list it like any builtin's (ADR 0030 rule 1, V3). */
   work?: import("./route-state.ts").RouteStateSpec<import("zod").ZodType>;
 }
-/** A live registration as discovery reads it: no Place field table. */
-export type AdmittedListing = Omit<AdmittedView, "place">;
 /** A route that leases a view, as Pea discovers, opens and sets it. `builtin` names the builtin address. */
 export interface ViewRoute extends Omit<AdmittedView, "fields" | "work" | "place"> {
   fields: AdmittedFields | null;
@@ -59,32 +57,6 @@ export function viewRoute(
   return admitted?.key === route && agentFields(admitted.fields).length
     ? { ...admitted, builtin: null }
     : null;
-}
-/** Every leasing route once: builtin agent addresses, then registered opt-in admissions. */
-export const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
-  ...routeViewRoutes.map(
-    (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
-  ),
-  ...admitted.flatMap((each) =>
-    builtinViewRoute(each.key) ? [] : (viewRoute(each.key, each) ?? []),
-  ),
-];
-/**
- * The fields an open puts a Place on: a builtin's subject, as values (the `view.set` patch). A
- * registered Pod's fields are its owner's, so it opens on a document only and its fields are set
- * once open.
- */
-export function viewOpenFields(
-  view: ViewRoute,
-  subject?: Record<string, JsonValue>,
-): { ok: true; fields?: Record<string, JsonValue> } | { ok: false; error: string } {
-  if (!subject) return { ok: true };
-  if (!view.builtin)
-    return { ok: false, error: `${view.key} opens on a document only; set its fields once open` };
-  const checked = routeAddress(view.builtin).agent.patch.safeParse(subject);
-  return checked.success
-    ? { ok: true, fields: checked.data }
-    : { ok: false, error: `${view.key} subject: ${checked.error.message}` };
 }
 
 /** A tool's face other than the tool: its Tutorial or its own settings. In the browser it is the
@@ -112,7 +84,7 @@ export const routeViewSetSchema = z.strictObject({
 });
 
 /** Why a Page refused a move: the one list a Page owner's refusals use. */
-export const routeViewRefusalCodes = [
+const routeViewRefusalCodes = [
   "not-ready",
   "no-target",
   "busy",

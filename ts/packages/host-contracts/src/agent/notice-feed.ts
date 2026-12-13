@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { callerSchema } from "./caller.ts";
 import { receiptTargetSchema } from "./action-receipts.ts";
+import { callerSchema } from "./caller.ts";
 import { retainedBasisSchema } from "./receipt-evidence.ts";
 
 /** In the order the eye takes them; waits and working lead and never fold. */
@@ -32,7 +32,6 @@ export const noticeRowSchema = z.strictObject({
   visibleDetail: z.string().optional(),
   act: noticeActSchema.nullable(),
 });
-export type NoticeRow = z.infer<typeof noticeRowSchema>;
 
 /** The committed Register row carries source identity independently of presentation text. */
 export const registerRowSchema = noticeRowSchema.extend({

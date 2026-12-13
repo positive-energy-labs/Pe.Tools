@@ -13,7 +13,6 @@ export const turnElementNamesRequestSchema = z.strictObject({
   turnId: z.string().min(1).max(200),
   ids: z.array(elementIdSchema).max(TURN_ELEMENT_NAMES_LIMIT),
 });
-export type TurnElementNamesRequest = z.infer<typeof turnElementNamesRequestSchema>;
 
 /** Exact open lifetimes confirmed by the turn receipts. */
 export const turnElementNamesSnapshotSchema = z
@@ -25,7 +24,6 @@ export const turnElementNamesSnapshotSchema = z
     complete: z.boolean(),
   })
   .readonly();
-export type TurnElementNamesSnapshot = z.infer<typeof turnElementNamesSnapshotSchema>;
 
 export const turnElementNameSchema = z.discriminatedUnion("state", [
   z.strictObject({
@@ -42,7 +40,6 @@ export const turnElementNameSchema = z.discriminatedUnion("state", [
     reason: z.enum(["evidence-incomplete", "no-targets", "read-unavailable", "missing"]),
   }),
 ]);
-export type TurnElementName = z.infer<typeof turnElementNameSchema>;
 
 /** The read result carries provenance and grants no execution authority. */
 export const turnElementNamesObservationSchema = z.strictObject({
@@ -50,4 +47,3 @@ export const turnElementNamesObservationSchema = z.strictObject({
   observedAt: z.iso.datetime(),
   entries: z.array(turnElementNameSchema).max(TURN_ELEMENT_NAMES_LIMIT),
 });
-export type TurnElementNamesObservation = z.infer<typeof turnElementNamesObservationSchema>;

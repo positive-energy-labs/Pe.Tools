@@ -1,4 +1,3 @@
-import { Effect, Schema } from "effect";
 import {
   shellTimelineActor,
   type Caller,
@@ -9,7 +8,9 @@ import {
   type Principal,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { Effect, Schema } from "effect";
+import { HOST_CONTRACT_VERSION } from "./local-ops.ts";
+
 import { Refused, RequestIdentity, type FleetRoster, type RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";

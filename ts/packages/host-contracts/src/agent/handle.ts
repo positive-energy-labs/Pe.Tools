@@ -6,14 +6,14 @@
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import type { hostOpSafety } from "../../generated/host-ops.generated.ts";
+import type { HostOperationKey } from "../operation-types.ts";
+import { nativeAxes, type CatalogAxes } from "./catalog.ts";
 import {
   nativeReadInput,
   nativeReadValue,
   type NativeArgs,
   type NativeValue,
 } from "./native-output-read.ts";
-import type { HostOperationKey } from "../operation-types.ts";
-import { nativeAxes, type CatalogAxes } from "./catalog.ts";
 import type { SubjectKeyKind } from "./subject-ref.ts";
 import { statelessReadResponse, type ReadingLoad, type StatelessRead } from "./value.ts";
 
@@ -45,7 +45,7 @@ export interface ReadContract<
   readonly input: I;
 }
 const costs = ["Cheap", "Bounded", "Expensive", "Mutation"] as const;
-type Safety = typeof hostOpSafety;
+export type Safety = typeof hostOpSafety;
 /** The generated effect admits Read and TransactRead keys. */
 export type CatalogReadKey = {
   [K in keyof Safety]: Safety[K] extends { effect: "Read" } | { effect: "TransactRead" }
@@ -53,22 +53,6 @@ export type CatalogReadKey = {
     : never;
 }[keyof Safety] &
   HostOperationKey;
-/**
- * Catalog Reads Revit declares `Internal = true`: its `OpCallGate.Require` refuses them unless the
- * call carries the derived command (or route) that owns them, so no plain read surface can reach one.
- */
-export type InternalReadKey = {
-  [K in CatalogReadKey]: Safety[K] extends { internal: true } ? K : never;
-}[CatalogReadKey];
-/**
- * The derived-command provenance a native read must carry: an internal Read names its owner, so
- * `null` (or nothing) does not compile for one; every other Read may say `null`.
- */
-export type NativeVia<K extends CatalogReadKey> = NativeViaTable[K];
-// The lookup lets a door generic over public read keys pass `null`.
-type NativeViaTable = {
-  [K in CatalogReadKey]: K extends InternalReadKey ? string : string | null;
-};
 // Only `native()` writes this table, under the handle's own key, so the key says which handle it is.
 const nativeHandles = new Map<string, AnyReadHandle>();
 const mintedFor = <K extends CatalogReadKey>(

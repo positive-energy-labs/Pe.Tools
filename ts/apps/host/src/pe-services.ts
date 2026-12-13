@@ -1,15 +1,25 @@
-import { HttpRouter } from "effect/http";
-import { bindShellInventory } from "./session-inventory.ts";
-import { httpProblems } from "./http-problems.ts";
-import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
-  feedDep,
-  type FeedDep,
-  type SdkReading,
   discoveryMachine,
+  feedDep,
+  sdkReadingSchema,
   shellTimelineArgsSchema,
+  type AdmittedRoutes,
+  type FeedDep,
 } from "@pe/host-contracts/agent";
+import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
+import type { OutwardSend } from "@pe/host-contracts/outward-sends";
+import { threadPresenceSchema } from "@pe/host-contracts/pe-api";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
+import { homeLogLines } from "@pe/host-internal/target-homes";
+import { HttpRouter } from "effect/http";
+import { z } from "zod";
+import { stateScope } from "./desktop-config.ts";
+import type { Receipt } from "./host-facts.ts";
+import { httpProblems } from "./http-problems.ts";
+import { readLines } from "./run-files.ts";
+import { bindShellInventory } from "./session-inventory.ts";
+
 import {
   ActionJournal,
   AuthorityDb,
@@ -26,10 +36,9 @@ import {
   WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { homeLogLines } from "@pe/host-contracts/node/product-paths";
-import { stateScope } from "@pe/host-contracts/node/service-identity";
-import { settleOnce } from "@pe/runtime/obligation";
+
 import type { ShellBasis } from "@pe/host-contracts/agent";
+import { settleOnce } from "@pe/runtime/obligation";
 import type { CallRouteOwners } from "./call-route.ts";
 import {
   acquireContentRoots,
@@ -40,15 +49,17 @@ import {
 import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
-import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/node/outward-sends";
-import type { ThreadPresence } from "@pe/host-contracts/pe-api";
+import { projectHomeKey } from "@pe/host-core/fleet";
 import { Context, Effect, FiberSet, Layer, Stream } from "effect";
+import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
+import { openHostFacts, publishFeedSources } from "./feed.ts";
+import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
@@ -62,20 +73,25 @@ import {
 } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
-import { ReceiptExport } from "./receipt-export.ts";
-import { openHostFacts, publishFeedSources } from "./feed.ts";
-import { projectHomeKey } from "@pe/host-core/fleet";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
-import { buildRuns, type NoticeSources } from "./runs.ts";
-import type { HomesServices } from "./home-apply.ts";
-import { openThreadPointers } from "./thread-pointers.ts";
-import { createHomeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
 import { projectShellTimeline, shellTimelineLogFact } from "./reads/shell-timeline.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
+import { ReceiptExport } from "./receipt-export.ts";
+import { buildRuns, type NoticeSources } from "./runs.ts";
+import { openThreadPointers } from "./thread-pointers.ts";
+import { createHomeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
-import { randomUUID } from "node:crypto";
+
+export type SdkReading = z.infer<typeof sdkReadingSchema>;
+
+export type ThreadPresence = z.infer<typeof threadPresenceSchema>;
+
+function readOutwardSends(machine: StateRoot): OutwardSend[] {
+  const read = readLines(outwardSendsKind.in(machine));
+  return read.kind === "ok" ? read.values : [];
+}
 
 const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRecents: Effect.Effect<unknown, unknown>,

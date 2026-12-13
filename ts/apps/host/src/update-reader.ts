@@ -2,17 +2,13 @@ import {
   isOfferedUpdate,
   updateAppReady,
   updateInProgress,
-  type MachineUpdate,
   type UpdateLifecycle,
   type UpdateProgress,
-  type UpdateSource,
 } from "@pe/host-contracts/agent";
-import {
-  createStateCache,
-  stateMarker,
-  StateRejected,
-  updateFence,
-} from "@pe/host-contracts/node/kinds";
+import { createStateCache, StateRejected } from "@pe/host-contracts/node/kinds";
+import type { MachineUpdate, UpdateSource } from "./machine.ts";
+import { stateMarker, updateFence } from "./run-files.ts";
+
 import { updateApplyArgv, updateCheckArgv } from "@pe/host-contracts/pe-revit-contract";
 import { Context } from "effect";
 import { randomUUID } from "node:crypto";

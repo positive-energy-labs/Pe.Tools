@@ -1,4 +1,8 @@
 import { z } from "zod";
+import type { OpRequestOf } from "../../operation-types.ts";
+import { authorSchema, type Author } from "../author.ts";
+import type { native } from "../handle.ts";
+import { canonicalRouteInput } from "../route-doc.ts";
 import {
   SETTING_TIERS,
   serveSetting,
@@ -6,10 +10,6 @@ import {
   type SettingTierRead,
 } from "../tiered-setting.ts";
 import type { ValueSource } from "../work-value.ts";
-import { authorSchema, type Author } from "../author.ts";
-import { canonicalRouteInput } from "../route-doc.ts";
-import type { native } from "../handle.ts";
-import type { OpRequestOf } from "../../operation-types.ts";
 type OptionsRequest = OpRequestOf<"revit.catalog.field-options">;
 export type OptionsDomain = {
   kind: "options";
@@ -287,17 +287,6 @@ const domainData = (domain: Domain): DomainData => {
       return domain;
   }
 };
-export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
-  if ("shape" in domain) return z.fromJSONSchema(domain.shape);
-  if (domain.kind === "object")
-    return z.strictObject(
-      Object.fromEntries(
-        Object.entries(domain.fields).map(([key, value]) => [key, schemaOfData(value)]),
-      ),
-    );
-  if (domain.kind === "options") return z.string().min(1);
-  return schemaOf(domain);
-}
 
 /* ── The host-computed 7-axis cell (wire-safe) ─────────────────────────────── */
 

@@ -3,15 +3,16 @@
  * T3 reads its desktop bootstrap secret from stdin. The checkout launcher owns the
  * child processes and the plugin owns the Pe service receipt.
  */
+import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { once } from "node:events";
 import { join, resolve } from "node:path";
-import { createJiti } from "jiti";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import type * as ServiceCredentials from "../src/service-credentials.ts";
 import { preparePinnedT3Runtime } from "./stage-t3-runtime.mjs";
 
 const { values } = parseArgs({
@@ -109,9 +110,7 @@ const { resolveDesktopHostConfig } = await jiti.import<typeof import("../src/des
   "../src/desktop-config.ts",
 );
 const { chooseServicePort, discoverService, serviceFilePath, sweepDeadServiceFiles } =
-  await jiti.import<typeof import("@pe/host-contracts/node/service-credentials")>(
-    "@pe/host-contracts/node/service-credentials",
-  );
+  await jiti.import<typeof ServiceCredentials>("../src/service-credentials.ts");
 const { hostProcessIdentity } = await jiti.import<typeof import("@pe/host-contracts/contracts")>(
   "@pe/host-contracts/contracts",
 );
