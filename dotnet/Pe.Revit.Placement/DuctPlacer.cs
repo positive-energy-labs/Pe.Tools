@@ -185,6 +185,7 @@ public sealed class DuctPlacer
         int nx = (int)((x1 - x0) / cell) + 1, ny = (int)((y1 - y0) / cell) + 1;
 
         var ix = ObstacleIndex.Build(_doc, x0, y0, x1, y1, z0 - 1, z1 + 1);
+        W($"SPACE OBSTACLES: {ix.Summary}");
         Func<string, bool> hard = g => g == "walls" || g == "structure";
         Func<string, bool> all = g => g == "walls" || g == "structure" || g == "mep" || g == "equipment";
         var occH = ix.Occupancy(x0, y0, nx, ny, cell, it.TrunkWFt / 2, z0, z1, it.ClearanceFt, hard);

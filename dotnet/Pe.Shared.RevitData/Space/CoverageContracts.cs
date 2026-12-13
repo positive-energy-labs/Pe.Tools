@@ -47,7 +47,74 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     Resolved Resolved, IReadOnlyList<SourceObservation> Sources, IReadOnlyList<Acquisition> Acquisition,
     IReadOnlyList<CoverageGap> Coverage) : IObserved {
     public const string HostInternalFt = "host-internal-ft";
+    public const int DefaultMaxSummaryGaps = 16;
+
+    private SpatialEvidenceSummary? _summary;
+
     public GeometryCost? GeometryCost { get; init; }
+
+    /// <summary>Fixed-size source, acquisition and coverage summary. Preserved across <see cref="Summarize" />.</summary>
+    public SpatialEvidenceSummary Summary {
+        get => this._summary ??= SpatialEvidenceSummary.From(this);
+        init => this._summary = value;
+    }
+
+    /// <summary>True only when every source is loaded and zero coverage gaps were recorded.</summary>
+    public bool HasCompleteCoverage() => this.Summary.Complete;
+
+    /// <summary>
+    ///     Project evidence into a bounded summary for RPC/MCP callers: keeps <see cref="Sources" />
+    ///     (loaded/unloaded/unavailable links), fixed acquisition and coverage counts in <see cref="Summary" />,
+    ///     and at most <paramref name="maxGaps" /> top coverage gaps while dropping the per-element
+    ///     <see cref="Acquisition" /> dump so scoped verbs never spill MCP token budgets.
+    /// </summary>
+    public SpatialEvidence Summarize(int maxGaps = DefaultMaxSummaryGaps, string? fullEvidenceRef = null) {
+        if (maxGaps < 0) throw new ArgumentOutOfRangeException(nameof(maxGaps));
+        var existing = this._summary;
+        SpatialEvidenceSummary summary;
+        if (existing is not null) {
+            var totalGaps = Math.Max(existing.Coverage.TotalGaps, this.Coverage.Count);
+            var keptGaps = Math.Min(this.Coverage.Count, maxGaps);
+            summary = existing with {
+                Coverage = existing.Coverage with {
+                    TotalGaps = totalGaps,
+                    OmittedGaps = Math.Max(0, totalGaps - keptGaps),
+                },
+                AcquisitionTruncated = existing.AcquisitionTruncated || this.Acquisition.Count > 0,
+                FullEvidenceRef = fullEvidenceRef ?? existing.FullEvidenceRef,
+            };
+        } else {
+            summary = SpatialEvidenceSummary.From(
+                this,
+                keptGaps: Math.Min(this.Coverage.Count, maxGaps),
+                acquisitionTruncated: this.Acquisition.Count > 0,
+                fullEvidenceRef: fullEvidenceRef);
+        }
+
+        var gaps = this.Coverage.Count <= maxGaps
+            ? this.Coverage
+            : this.Coverage
+                .OrderBy(g => g.Reason switch {
+                    CoverageReason.SourceUnread => 0,
+                    CoverageReason.FailedGeometry => 1,
+                    CoverageReason.PartialGeometry => 2,
+                    CoverageReason.Deferred => 3,
+                    _ => 4
+                })
+                .Take(maxGaps)
+                .ToArray();
+
+        var resolved = this.Resolved.Reach is { Count: > 8 }
+            ? this.Resolved with { Reach = this.Resolved.Reach.Take(8).ToArray() }
+            : this.Resolved;
+
+        return this with {
+            Resolved = resolved,
+            Acquisition = [],
+            Coverage = gaps,
+            Summary = summary,
+        };
+    }
 
     public bool SameSources(SpatialEvidence other) => this.Sources.Count == other.Sources.Count
         && this.Sources.All(s => other.Sources.Any(o => o.Placement == s.Placement && o.DocumentKey == s.DocumentKey
@@ -66,6 +133,58 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
             || this.Acquisition.Any(a => string.IsNullOrEmpty(a.SubjectUniqueId) || !this.Sources.Any(s => s.Placement == a.Placement))
             || this.Coverage.Any(g => g.Count < 1 || !this.Sources.Any(s => s.Placement == g.Placement)))
             throw new InvalidOperationException("Space evidence has no matching observed document basis.");
+    }
+}
+
+public sealed record SpatialCoverageSummary(
+    bool Complete,
+    int SourceUnread,
+    int PartialGeometry,
+    int FailedGeometry,
+    int Deferred,
+    int Approximate,
+    int TotalGaps,
+    int OmittedGaps
+);
+
+public sealed record SpatialEvidenceSummary(
+    bool Complete,
+    SceneSourceCounts Sources,
+    SceneAcquisitionCounts Acquisition,
+    SpatialCoverageSummary Coverage,
+    bool AcquisitionTruncated,
+    string? FullEvidenceRef = null
+) {
+    public static SpatialEvidenceSummary From(
+        SpatialEvidence evidence,
+        int? keptGaps = null,
+        bool acquisitionTruncated = false,
+        string? fullEvidenceRef = null
+    ) {
+        var sources = new SceneSourceCounts(
+            evidence.Sources.Count(s => s.Availability == SceneSourceState.Loaded),
+            evidence.Sources.Count(s => s.Availability == SceneSourceState.Unloaded),
+            evidence.Sources.Count(s => s.Availability == SceneSourceState.Unavailable));
+        var acquisition = new SceneAcquisitionCounts(
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Acquired),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Empty),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Partial),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Failed),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Deferred),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Approximate),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.OutsideScope));
+        var totalGaps = evidence.Coverage.Count;
+        var omittedGaps = keptGaps is { } k && totalGaps > k ? totalGaps - k : 0;
+        var coverage = new SpatialCoverageSummary(
+            Complete: sources.Unloaded == 0 && sources.Unavailable == 0 && totalGaps == 0,
+            SourceUnread: evidence.Coverage.Where(g => g.Reason == CoverageReason.SourceUnread).Sum(g => g.Count),
+            PartialGeometry: evidence.Coverage.Where(g => g.Reason == CoverageReason.PartialGeometry).Sum(g => g.Count),
+            FailedGeometry: evidence.Coverage.Where(g => g.Reason == CoverageReason.FailedGeometry).Sum(g => g.Count),
+            Deferred: evidence.Coverage.Where(g => g.Reason == CoverageReason.Deferred).Sum(g => g.Count),
+            Approximate: evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count),
+            TotalGaps: totalGaps,
+            OmittedGaps: omittedGaps);
+        return new SpatialEvidenceSummary(coverage.Complete, sources, acquisition, coverage, acquisitionTruncated, fullEvidenceRef);
     }
 }
 

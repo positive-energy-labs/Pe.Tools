@@ -1,63 +1,139 @@
+using System.Security.Cryptography;
+using System.Text;
 using Autodesk.Revit.DB;
 using Pe.Revit.Space;
-using Pe.Shared.RevitData.Space;
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.Product;
+using Pe.Shared.RevitData.Space;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>Document-owned reads over the operation-owned spatial world. Each operation captures only its own question's scope.</summary>
+/// <summary>Document-owned reads over the operation-owned spatial world. Each operation captures only its own question's scope and projects bounded evidence summaries by default.</summary>
 internal static class SpaceOps {
     [Op("revit.detail.space-status", OpSubject.Document, OpTouches.Metadata, Does = "Read the current change epoch and level elevations without capturing geometry. Geometry is operation-owned; status reports no retained world.", Title = "Get Space World Status", Finds = ["space", "world", "status", "stamp", "sources", "levels"], Cost = OpCost.Cheap)]
-    private static StatusAnswer Status(NoRequest _, ProjectDocument document) => SpaceView.Status(document.Value);
+    private static StatusAnswer Status(NoRequest _, ProjectDocument document) {
+        var answer = SpaceView.Status(document.Value);
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, includeFull: false) };
+    }
 
-    [Op("revit.detail.space-rows", OpSubject.Region, OpTouches.Geometry, Does = "Read element rows intersecting the declared room, space or box region and passing a filter, as parallel arrays with legend lists for category, kind, layer and height role, plus each row's box and triangle count.", Title = "Get Space Rows", Finds = ["space", "rows", "elements", "boxes", "categories"], Cost = OpCost.Expensive)]
-    private static RowsAnswer Rows(RowsRequest request, ProjectDocument document) =>
-        SpaceView.Rows(document.Value, (request.Filter ?? new FilterRequest()).ToFilter(), request.Region.Resolve(document.Value));
+    [Op("revit.detail.space-rows", OpSubject.Region, OpTouches.Geometry, Does = "Read element rows intersecting the declared room, space or box region and passing a filter, as parallel arrays with legend lists for category, kind, layer and height role, plus each row's box and triangle count. Evidence is summarized by default; pass includeFullEvidence=true for per-element acquisition logs.", Title = "Get Space Rows", Finds = ["space", "rows", "elements", "boxes", "categories"], Cost = OpCost.Expensive)]
+    private static RowsAnswer Rows(RowsRequest request, ProjectDocument document) {
+        var answer = SpaceView.Rows(document.Value, (request.Filter ?? new FilterRequest()).ToFilter(), request.Region.Resolve(document.Value));
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
+    }
 
-    [Op("revit.detail.space-tree", OpSubject.Region, OpTouches.Geometry, Does = "Read one source's BVH captured inside a declared room, space or box region down to a depth: each node's box, depth, leaf flag and triangle count, so a viewer can draw how a sweep prunes.", Title = "Get Space BVH", Finds = ["space", "bvh", "tree", "nodes"], Cost = OpCost.Expensive)]
-    private static TreeAnswer Tree(TreeRequest request, ProjectDocument document) =>
-        SpaceView.Tree(document.Value, request.Source ?? 0, request.MaxDepth ?? 8, request.Region.Resolve(document.Value));
+    [Op("revit.detail.space-tree", OpSubject.Region, OpTouches.Geometry, Does = "Read one source's BVH captured inside a declared room, space or box region down to a depth: each node's box, depth, leaf flag and triangle count, so a viewer can draw how a sweep prunes. Evidence is summarized by default; pass includeFullEvidence=true for per-element acquisition logs.", Title = "Get Space BVH", Finds = ["space", "bvh", "tree", "nodes"], Cost = OpCost.Expensive)]
+    private static TreeAnswer Tree(TreeRequest request, ProjectDocument document) {
+        var answer = SpaceView.Tree(document.Value, request.Source ?? 0, request.MaxDepth ?? 8, request.Region.Resolve(document.Value));
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
+    }
 
-    [Op("revit.detail.space-census", OpSubject.Region, OpTouches.Geometry, Does = "Count what lies inside a box, by source, category, kind and DWG layer, plus the ten fattest elements by triangle count. Reads only that box: an element is admitted when its own-frame box meets the box.", Title = "Census Space World", Finds = ["space", "census", "count", "categories", "box"], Cost = OpCost.Expensive)]
-    private static CensusAnswer Census(CensusRequest request, ProjectDocument document) =>
-        Verbs.Census(document.Value, Box(request.Box, nameof(request.Box)), (request.Filter ?? new FilterRequest()).ToFilter());
+    [Op("revit.detail.space-census", OpSubject.Region, OpTouches.Geometry, Does = "Count what lies inside a box, by source, category, kind and DWG layer, plus the ten fattest elements by triangle count. Reads only that box: an element is admitted when its own-frame box meets the box. Evidence is summarized by default; pass includeFullEvidence=true for per-element acquisition logs.", Title = "Census Space World", Finds = ["space", "census", "count", "categories", "box"], Cost = OpCost.Expensive)]
+    private static CensusAnswer Census(CensusRequest request, ProjectDocument document) {
+        var answer = Verbs.Census(document.Value, Box(request.Box, nameof(request.Box)), (request.Filter ?? new FilterRequest()).ToFilter());
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
+    }
 
-    [Op("revit.detail.space-slice", OpSubject.Region, OpTouches.Geometry, Does = "Slice the operation-owned world with a horizontal band z0..z1: every triangle clipped to the band and flattened to convex xy pieces per element, the exact footprint the partition solver reads; capped at maxPieces with whole elements, and the answer says when it truncated and the total it found. Reads only the band within the declared region.", Title = "Slice Space World", Finds = ["space", "slice", "band", "footprint", "plan"], Cost = OpCost.Expensive)]
+    [Op("revit.detail.space-slice", OpSubject.Region, OpTouches.Geometry, Does = "Slice the operation-owned world with a horizontal band z0..z1 inside the declared region. Defaults to mode='footprints' (one merged simplified 2D convex hull + box2D + Z-span per element, ranked by area and capped at maxElements default 16 so responses stay bounded). Pass mode='pieces' for raw triangle slivers capped at maxPieces (default 50000). Evidence is summarized by default.", Title = "Slice Space World", Finds = ["space", "slice", "band", "footprint", "plan"], Cost = OpCost.Expensive)]
     private static SliceCapped Slice(SliceRequest request, ProjectDocument document) {
         Finite(request.Z0, nameof(request.Z0));
         Finite(request.Z1, nameof(request.Z1));
         var region = request.Region.Resolve(document.Value);
         if (request.Z0 < region.MinZ || request.Z1 > region.MaxZ || request.Z1 <= request.Z0)
             throw new ArgumentException("Slice heights must lie inside the region.");
-        return SpaceView.Slice(document.Value, request.Z0, request.Z1, (request.Filter ?? new FilterRequest()).ToFilter(),
-            region, request.MaxPieces ?? 50_000);
+        var filter = (request.Filter ?? new FilterRequest()).ToFilter();
+        var mode = string.IsNullOrWhiteSpace(request.Mode) ? "footprints" : request.Mode.Trim().ToLowerInvariant();
+        SliceCapped answer = mode switch {
+            "footprints" => SpaceView.SliceFootprints(document.Value, request.Z0, request.Z1, filter, region,
+                request.MaxElements ?? SpaceView.DefaultMaxFootprintElements),
+            "pieces" => SpaceView.Slice(document.Value, request.Z0, request.Z1, filter, region, request.MaxPieces ?? 50_000),
+            _ => throw new ArgumentException("Slice mode must be 'footprints' or 'pieces'.", nameof(request.Mode))
+        };
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
     }
 
-    [Op("revit.detail.space-probe", OpSubject.Region, OpTouches.Geometry, Does = "Probe straight down and straight up from one point: the first thing under it and over it, with the Handle and distance of each; null when nothing is hit within maxDistanceFt. The region is admission only: the point must lie inside it, and the column may leave it (a floor slab and ceiling sit at or past a room's box). Only the column is read. Cost is reported in the geometry stamp; large reads remain available.", Title = "Probe Space World", Finds = ["space", "probe", "floor", "ceiling", "ray"], Cost = OpCost.Expensive)]
+    [Op("revit.detail.space-probe", OpSubject.Region, OpTouches.Geometry, Does = "Probe straight down and straight up from one point (at), an explicit batch (points[]), or a uniform 2D grid (grid) in a single SpaceWorld prepare. Returns floor/ceiling hits plus compact per-point headroom samples { floorZ, ceilingSoffitZ, lowestStructureZ, lowestMepZ, clearBandFt }. The region is admission only: every probe point must lie inside it while vertical columns may leave it. Evidence is summarized by default.", Title = "Probe Space World", Finds = ["space", "probe", "floor", "ceiling", "headroom", "plenum", "ray"], Cost = OpCost.Expensive)]
     private static ProbeAnswer Probe(ProbeRequest request, ProjectDocument document) {
         var distance = request.MaxDistanceFt ?? 200;
         Positive(distance, nameof(request.MaxDistanceFt));
         var purpose = request.Purpose ?? ProbePurpose.Obstructions;
         if (!Enum.IsDefined(typeof(ProbePurpose), purpose)) throw new ArgumentOutOfRangeException(nameof(request.Purpose));
-        var at = Point(request.At, nameof(request.At));
-        request.Region.Resolve(document.Value).AdmitProbe(at);
-        // The region is admission only: Verbs.Probe prepares the probe's own column, never the region box.
-        return Verbs.Probe(document.Value, at, (request.Filter ?? new FilterRequest()).ToFilter(), distance, purpose);
+        var filter = (request.Filter ?? new FilterRequest()).ToFilter();
+        var region = request.Region.Resolve(document.Value);
+
+        var modes = (request.At is not null ? 1 : 0)
+            + (request.Points is { Length: > 0 } ? 1 : 0)
+            + (request.Grid is not null ? 1 : 0);
+        if (modes == 0) throw new ArgumentException("Provide one of at, points, or grid.");
+        if (modes > 1) throw new ArgumentException("Provide only one of at, points, or grid per probe call.");
+
+        ProbeAnswer answer;
+        if (request.Grid is not null) {
+            var expanded = Verbs.ExpandProbeGrid(region, request.Grid);
+            var xyzPoints = expanded.Select(p => new XYZ(p.X, p.Y, p.Z)).ToList();
+            answer = Verbs.ProbeBatch(document.Value, xyzPoints, filter, distance, purpose);
+        } else if (request.Points is { Length: > 0 }) {
+            if (request.Points.Length > Verbs.DefaultMaxProbePoints)
+                throw new ArgumentOutOfRangeException(nameof(request.Points), $"At most {Verbs.DefaultMaxProbePoints} points per probe call.");
+            var xyzPoints = request.Points.Select(p => Point(p, nameof(request.Points))).ToList();
+            foreach (var pt in xyzPoints) region.AdmitProbe(pt);
+            answer = Verbs.ProbeBatch(document.Value, xyzPoints, filter, distance, purpose);
+        } else {
+            var at = Point(request.At, nameof(request.At));
+            region.AdmitProbe(at);
+            answer = Verbs.Probe(document.Value, at, filter, distance, purpose);
+        }
+
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
     }
 
-    [Op("revit.detail.space-sweep", OpSubject.Region, OpTouches.Geometry, Does = "Sweep a rectangular profile (widthFt across, heightFt up) along a polyline and report observed surface HIT or NEAR per segment, otherwise UNKNOWN because containment is unsupported, with a nullable surface gap and the witness element's Handle. The region is admission only: every polyline point must lie inside it, while the profile and clearance may extend past it. Only the sweep's own reach is read (plus CAD ribbons when the filter asks for Curve2D). Cost is reported in the geometry stamp; large reads remain available.", Title = "Sweep Space World", Finds = ["space", "sweep", "clearance", "duct", "collision"], Cost = OpCost.Expensive)]
+    [Op("revit.detail.space-sweep", OpSubject.Region, OpTouches.Geometry, Does = "Sweep a rectangular profile (widthFt across, heightFt up) along a polyline and report up to maxWitnesses (default 8) distinct colliding/near elements per segment with distance, relation (HIT/INSIDE/NEAR), Z-span, category and closest point. Certifies CLEAR with minClearanceFt and nearest-miss witness only when coverage is complete and closed-manifold containment proves the segment is outside every enclosing solid; reports UNKNOWN with incomplete-coverage or non-manifold-enclosure otherwise. The region is admission only. Evidence is summarized by default.", Title = "Sweep Space World", Finds = ["space", "sweep", "clearance", "duct", "collision"], Cost = OpCost.Expensive)]
     private static SweepAnswer Sweep(SweepRequest request, ProjectDocument document) {
         if (request.Polyline is not { Length: >= 2 }) throw new ArgumentException("polyline needs at least two coordinate triples.");
         Positive(request.WidthFt, nameof(request.WidthFt));
         Positive(request.HeightFt, nameof(request.HeightFt));
         Finite(request.ClearanceFt, nameof(request.ClearanceFt));
         if (request.ClearanceFt < 0) throw new ArgumentOutOfRangeException(nameof(request.ClearanceFt));
+        var maxWitnesses = request.MaxWitnesses ?? Verbs.DefaultMaxSweepWitnesses;
+        if (maxWitnesses is < 1 or > 64)
+            throw new ArgumentOutOfRangeException(nameof(request.MaxWitnesses), "maxWitnesses must be between 1 and 64.");
         var polyline = request.Polyline.Select(p => Point(p, nameof(request.Polyline))).ToList();
         request.Region.Resolve(document.Value).AdmitSweep(polyline);
         // The region is admission only: Verbs.Sweep prepares the sweep's own reach and its Curve2D ribbons, never the region box.
-        return Verbs.Sweep(document.Value, polyline, request.WidthFt, request.HeightFt, request.ClearanceFt,
-            (request.Filter ?? new FilterRequest()).ToFilter());
+        var answer = Verbs.Sweep(document.Value, polyline, request.WidthFt, request.HeightFt, request.ClearanceFt,
+            (request.Filter ?? new FilterRequest()).ToFilter(), maxWitnesses);
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
+    }
+
+    internal static SpatialEvidence ProjectEvidence(SpatialEvidence evidence, bool includeFull, string? cacheRoot = null) {
+        if (includeFull) return evidence;
+        string? fullRef = null;
+        if (evidence.Acquisition.Count > 0 || evidence.Coverage.Count > SpatialEvidence.DefaultMaxSummaryGaps)
+            fullRef = TryCacheFullEvidence(evidence, cacheRoot);
+        return evidence.Summarize(SpatialEvidence.DefaultMaxSummaryGaps, fullRef);
+    }
+
+    private static string? TryCacheFullEvidence(SpatialEvidence evidence, string? cacheRoot = null) {
+        try {
+            var root = cacheRoot ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-evidence");
+            Directory.CreateDirectory(root);
+            var json = SliceJson.SerializeCompact(evidence);
+            var bytes = Encoding.UTF8.GetBytes(json);
+            string sha;
+            using (var hash = SHA256.Create())
+                sha = BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            var id = sha.Substring(0, 16);
+            var path = Path.Combine(root, id + ".json");
+            if (!File.Exists(path)) {
+                var tmp = Path.Combine(root, id + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllBytes(tmp, bytes);
+                try { File.Move(tmp, path); } catch (IOException) when (File.Exists(path)) { try { File.Delete(tmp); } catch { } }
+            }
+            return $"space-evidence/{id}";
+        } catch {
+            return null;
+        }
     }
 
     private static Aabb Box(double[]? values, string name) {

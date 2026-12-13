@@ -179,10 +179,12 @@ public record RevitShowElementsData(
 /// <param name="ElementIds">Model element ids to box, from any handle-returning op.</param>
 /// <param name="Name">The 3D view's name; made when missing, refreshed when present. Default "Pe lens".</param>
 /// <param name="PaddingFeet">Room around the elements' union box, in feet. Default 4.</param>
+/// <param name="IncludeLinks">Keep Revit links visible inside the tightly cropped section box. Default true; pass false to hide OST_RvtLinks.</param>
 public record RevitLensRequest(
     List<long> ElementIds,
     string? Name = null,
-    double? PaddingFeet = null
+    double? PaddingFeet = null,
+    bool? IncludeLinks = null
 );
 
 /// <summary>What revit.context.lens made or refreshed.</summary>

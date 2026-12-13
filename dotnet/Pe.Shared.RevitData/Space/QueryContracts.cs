@@ -1,5 +1,15 @@
 namespace Pe.Shared.RevitData.Space;
 
+/// <summary>One distinct obstacle element witnessed by a sweep segment.</summary>
+public sealed record SweepWitness(
+    Handle Handle,
+    string Relation,
+    double DistanceFt,
+    double[] ClosestPoint,
+    double[] ZSpanFt,
+    string Category
+);
+
 /// <summary>One segment of a swept profile and what it found.</summary>
 public sealed record SweepSegment(
     int Index,
@@ -8,19 +18,31 @@ public sealed record SweepSegment(
     Handle? Nearest,
     double[]? ClosestPoint,
     string SurfaceObservation,
-    string ClearanceReason
+    string ClearanceReason,
+    IReadOnlyList<SweepWitness>? Witnesses = null,
+    int TotalWitnesses = 0,
+    double? MinClearanceFt = null
 );
 
 /// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting and elapsed milliseconds.</summary>
 public sealed record SweepAnswer(SpatialEvidence Evidence, Searched Searched, IReadOnlyList<SweepSegment> Segments, double Ms) : IEvidenced<SpatialEvidence>;
 
-/// <summary>One census row. <see cref="Layer" /> is the DWG layer on a Curve2D bucket, null otherwise.</summary>
 /// <summary>
 ///     One element's 2D footprint inside a slab: its Handle once, and its convex pieces, each a flat
 ///     <c>x0, y0, x1, y1, ...</c> ring of 3 to 5 points. One Handle per element rather than per piece,
 ///     because a knee band on project-a is 164 k pieces over 6.6 k elements.
 /// </summary>
 public sealed record SliceElement(Handle Handle, IReadOnlyList<double[]> Pieces);
+
+/// <summary>One element's merged and simplified 2D footprint inside a horizontal slice band.</summary>
+public sealed record SliceFootprint(
+    Handle Handle,
+    double[] Box2D,
+    double[] Hull,
+    double AreaSqFt,
+    int RawPieces,
+    double[]? ZSpanFt = null
+);
 
 public sealed record SliceAnswer(
     SpatialEvidence Evidence,
@@ -33,10 +55,28 @@ public sealed record SliceAnswer(
 /// <summary>What a vertical probe met, and how far away it was.</summary>
 public sealed record ProbeHit(Handle Handle, double DistanceFt, double Z);
 
+/// <summary>Compact ceiling-plenum headroom summary at one probe point.</summary>
+public sealed record ProbePointSample(
+    double[] At,
+    double? FloorZ,
+    double? CeilingSoffitZ,
+    double? LowestStructureZ,
+    double? LowestMepZ,
+    double? ClearBandFt
+);
+
+/// <summary>Uniform 2D XY grid specification at elevation Z for batch probing.</summary>
+public sealed record ProbeGridRequest(
+    double Z,
+    double StepFt,
+    double[]? Box2D = null,
+    int? MaxPoints = null
+);
+
 /// <summary>
-///     What is under and over one point. <see cref="Floor" /> and <see cref="Ceiling" /> are null when
-///     nothing was hit inside the search distance, which is the honest answer for a point outside the
-///     building rather than a fabricated elevation.
+///     What is under and over one point (or a batch of points in <see cref="Samples" />).
+///     <see cref="Floor" /> and <see cref="Ceiling" /> are null when nothing was hit inside the search
+///     distance, which is the honest answer for a point outside the building rather than a fabricated elevation.
 /// </summary>
 public sealed record ProbeAnswer(
     SpatialEvidence Evidence,
@@ -45,7 +85,8 @@ public sealed record ProbeAnswer(
     ProbeHit? Ceiling,
     double MaxDistanceFt,
     double Ms,
-    ProbePurpose Purpose = ProbePurpose.Obstructions
+    ProbePurpose Purpose = ProbePurpose.Obstructions,
+    IReadOnlyList<ProbePointSample>? Samples = null
 ) : IEvidenced<SpatialEvidence>;
 
 public sealed record CensusBucket(
@@ -72,28 +113,56 @@ public sealed record CensusAnswer(
 public sealed record Region(string Kind, string? UniqueId = null, double[]? Box = null);
 
 /// <summary>Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.</summary>
-public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
+public sealed record RowsRequest(Region Region, FilterRequest? Filter = null, bool? IncludeFullEvidence = null);
 
 /// <summary>Read Source's BVH through MaxDepth inclusive. Source defaults to host (0), depth to 8.</summary>
-public sealed record TreeRequest(Region Region, int? Source = null, int? MaxDepth = null);
+public sealed record TreeRequest(Region Region, int? Source = null, int? MaxDepth = null, bool? IncludeFullEvidence = null);
 
 /// <summary>Count rows overlapping Box, six ordered host-internal-feet bounds, under Filter.</summary>
-public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null);
+public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null, bool? IncludeFullEvidence = null);
 
 /// <summary>
 /// Slice z0..z1 inside the declared Region in host internal feet.
-/// MaxPieces defaults to 50000 and retains whole elements in source order; zero emits none.
+/// Mode defaults to "footprints" (one merged 2D hull + box per element, capped by MaxElements default 16);
+/// pass Mode="pieces" for raw triangle slivers capped by MaxPieces (default 50000).
 /// </summary>
-public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterRequest? Filter = null, int? MaxPieces = null);
+public sealed record SliceRequest(
+    Region Region,
+    double Z0,
+    double Z1,
+    FilterRequest? Filter = null,
+    int? MaxPieces = null,
+    string? Mode = null,
+    int? MaxElements = null,
+    bool? IncludeFullEvidence = null
+);
 
 /// <summary>
-/// Probe At (three host-internal-feet coordinates). MaxDistanceFt defaults to 200.
-/// Purpose defaults to Obstructions; RoomHeights applies architectural height-role predicates.
+/// Probe one point (At), explicit Points[], or a 2D Grid in one shared SpaceWorld prepare.
+/// MaxDistanceFt defaults to 200. Purpose defaults to Obstructions; RoomHeights applies architectural height-role predicates.
 /// </summary>
-public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
+public sealed record ProbeRequest(
+    Region Region,
+    double[]? At = null,
+    FilterRequest? Filter = null,
+    double? MaxDistanceFt = null,
+    ProbePurpose? Purpose = null,
+    double[][]? Points = null,
+    ProbeGridRequest? Grid = null,
+    bool? IncludeFullEvidence = null
+);
 
 /// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.</summary>
-public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null);
+public sealed record SweepRequest(
+    Region Region,
+    double[][] Polyline,
+    double WidthFt,
+    double HeightFt,
+    double ClearanceFt,
+    FilterRequest? Filter = null,
+    int? MaxWitnesses = null,
+    bool? IncludeFullEvidence = null
+);
 
 /// <summary>The filter as the wire spells it: enum names as strings, every axis optional.</summary>
 public sealed record FilterRequest(
@@ -156,8 +225,10 @@ public sealed record RowsAnswer(
 ) : IEvidenced<SpatialEvidence>;
 
 /// <summary>
-///     A <see cref="SliceAnswer" /> cut to a piece budget, whole elements or nothing, for the
-///     browser frame budget: a knee band across a whole storey is 164 k pieces. <see cref="Total" /> is what the slice found regardless.
+///     A <see cref="SliceAnswer" /> projected for Pea or the browser: either merged per-element
+///     <see cref="Footprints" /> (<see cref="Mode" /> = "footprints") or raw clipped triangle
+///     <see cref="Elements" /> (<see cref="Mode" /> = "pieces"). <see cref="Total" /> is total raw
+///     clipped pieces found regardless of capping.
 /// </summary>
 public sealed record SliceCapped(
     SpatialEvidence Evidence,
@@ -166,7 +237,10 @@ public sealed record SliceCapped(
     int Pieces,
     int Total,
     bool Truncated,
-    double Ms
+    double Ms,
+    string Mode = "pieces",
+    IReadOnlyList<SliceFootprint>? Footprints = null,
+    int TotalElements = 0
 ) : IEvidenced<SpatialEvidence>;
 
 /// <summary>One source BVH, through MaxDepth inclusive, in post-order with the root last.</summary>

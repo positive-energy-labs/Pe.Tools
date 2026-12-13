@@ -1465,7 +1465,7 @@ internal sealed class RevitDataRequestService {
         return Answer(target, note);
     }
 
-    [Op("revit.context.lens", OpSubject.Elements, OpTouches.Geometry, Does = "Make or refresh this document's lens: a 3D view (default name 'Pe lens') with its section box around the elements, medium detail and hidden lines. Turns off supported clutter categories; hidden reports only switches that held, with host-document instance counts and PeDefault reason. It does not evaluate filters, phases, worksets, occlusion or linked-document contents. Answers the view id to pass to revit.context.show-elements. Adds or updates that one view and changes nothing else; the document may be headless.", Title = "Lens (Box a 3D View Around Elements)", Finds = ["lens", "3d", "view", "section-box", "box", "isolate", "zoom", "show", "focus", "look"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Default, Example = "{ \"elementIds\": [12345, 67890] }")]
+    [Op("revit.context.lens", OpSubject.Elements, OpTouches.Geometry, Does = "Make or refresh this document's lens: a 3D view (default name 'Pe lens') with its section box tightly cropped around the elements (default paddingFeet=4), medium detail and hidden lines. Keeps linked models visible by default inside the cropped box (pass includeLinks=false to hide OST_RvtLinks) and turns off supported clutter categories; hidden reports only switches that held, with host-document instance counts and PeDefault reason. It does not evaluate filters, phases, worksets, occlusion or linked-document contents. Answers the view id to pass to revit.context.show-elements. Adds or updates that one view and changes nothing else; the document may be headless.", Title = "Lens (Box a 3D View Around Elements)", Finds = ["lens", "3d", "view", "section-box", "box", "isolate", "zoom", "show", "focus", "look"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Default, Example = "{ \"elementIds\": [12345, 67890] }")]
     private static RevitLensData LensCore(RevitLensRequest request, RevitDocument activeDocument, SessionWrite scope) {
         var document = activeDocument.Value;
         var requested = (request.ElementIds ?? []).Distinct().ToList();
@@ -1489,6 +1489,7 @@ internal sealed class RevitDataRequestService {
 
         var name = string.IsNullOrWhiteSpace(request.Name) ? "Pe lens" : request.Name.Trim();
         var pad = request.PaddingFeet ?? 4.0;
+        var includeLinks = request.IncludeLinks ?? true;
         var view = new FilteredElementCollector(document).OfClass(typeof(View3D)).Cast<View3D>()
             .FirstOrDefault(v => !v.IsTemplate && v.Name == name);
         var created = view is null;
@@ -1503,9 +1504,13 @@ internal sealed class RevitDataRequestService {
         }
         view.DetailLevel = ViewDetailLevel.Medium;
         view.DisplayStyle = DisplayStyle.HLR;
-        foreach (var (category, _) in RevitViewImageExporter.LensCategories) {
+        foreach (var (category, _) in RevitViewImageExporter.LensHiddenCategories(includeLinks)) {
             var id = new ElementId(category);
             try { if (view.CanCategoryBeHidden(id)) view.SetCategoryHidden(id, true); } catch (Autodesk.Revit.Exceptions.ApplicationException) { }
+        }
+        if (includeLinks) {
+            var linksId = new ElementId(BuiltInCategory.OST_RvtLinks);
+            try { if (view.CanCategoryBeHidden(linksId)) view.SetCategoryHidden(linksId, false); } catch (Autodesk.Revit.Exceptions.ApplicationException) { }
         }
         var margin = new XYZ(pad, pad, pad);
         view.SetSectionBox(new BoundingBoxXYZ {

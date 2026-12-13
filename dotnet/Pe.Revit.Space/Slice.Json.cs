@@ -1,4 +1,6 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Serialization;
 
 namespace Pe.Revit.Space;
 
@@ -24,6 +26,13 @@ public static class SliceJson {
         DateTimeZoneHandling = DateTimeZoneHandling.Utc,
     });
 
+    private static readonly JsonSerializerSettings CompactWireSettings = new() {
+        Formatting = Formatting.None,
+        ContractResolver = new CamelCasePropertyNamesContractResolver(),
+        NullValueHandling = NullValueHandling.Ignore,
+        Converters = [new StringEnumConverter()],
+    };
+
     public static void Write(SliceAnswer answer, Stream stream) {
         using var w = new StreamWriter(stream, System.Text.Encoding.UTF8, 1 << 16, true);
         using var j = new JsonTextWriter(w) { CloseOutput = false };
@@ -37,4 +46,7 @@ public static class SliceJson {
         return Serializer.Deserialize<SliceAnswer>(j)
             ?? throw new InvalidDataException("slice json deserialized to null");
     }
+
+    /// <summary>Serialize a compact Pea-facing spatial answer using camelCase wire settings.</summary>
+    public static string SerializeCompact(object value) => JsonConvert.SerializeObject(value, CompactWireSettings);
 }

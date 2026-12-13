@@ -20,11 +20,12 @@ namespace Pe.Revit.DocumentData.AgentContext;
 /// </summary>
 public static class RevitViewImageExporter {
     // One policy for setting the lens and disclosing category switches on any referenced view.
-    // A whole-house Fine 3D view with architectural links hung the UI thread for 10+ minutes (2026-10-01).
-    // The Pe default stays boxed at Medium with these categories off; their counts disclose that tradeoff.
+    // The lens view uses a tight section box padded around the target elements (default 4 ft),
+    // so Revit draws only the cropped box rather than the whole building. Linked models stay
+    // visible by default so architectural/structural/MEP links appear in the cropped lens;
+    // pass includeLinks: false to hide OST_RvtLinks explicitly.
     public static IReadOnlyList<(BuiltInCategory Category, HiddenKind Kind)> LensCategories { get; } =
         Array.AsReadOnly(new[] {
-            (BuiltInCategory.OST_RvtLinks, HiddenKind.Links),
             (BuiltInCategory.OST_VolumeOfInterest, HiddenKind.ScopeBoxes),
             (BuiltInCategory.OST_Levels, HiddenKind.Levels),
             (BuiltInCategory.OST_Grids, HiddenKind.Grids),
@@ -35,9 +36,36 @@ public static class RevitViewImageExporter {
             (BuiltInCategory.OST_Areas, HiddenKind.Areas),
         });
 
+    private static readonly IReadOnlyList<(BuiltInCategory Category, HiddenKind Kind)> DisclosedHiddenCategories =
+        Array.AsReadOnly(new[] { (BuiltInCategory.OST_RvtLinks, HiddenKind.Links) }.Concat(LensCategories).ToArray());
+
+    /// <summary>Categories hidden by a Pe lens. Links stay visible by default; pass <c>includeLinks: false</c> to hide them.</summary>
+    public static IReadOnlyList<(BuiltInCategory Category, HiddenKind Kind)> LensHiddenCategories(bool includeLinks = true) =>
+        includeLinks ? LensCategories : DisclosedHiddenCategories;
+
+    /// <summary>RevitAPI-free lens visibility policy mirror for deterministic tests and offline inspection.</summary>
+    public static class Policy {
+        public static IReadOnlyList<HiddenKind> DefaultHiddenKinds { get; } = Array.AsReadOnly(new[] {
+            HiddenKind.ScopeBoxes,
+            HiddenKind.Levels,
+            HiddenKind.Grids,
+            HiddenKind.ReferencePlanes,
+            HiddenKind.Spaces,
+            HiddenKind.Zones,
+            HiddenKind.Rooms,
+            HiddenKind.Areas,
+        });
+
+        private static readonly IReadOnlyList<HiddenKind> AllHiddenKinds =
+            Array.AsReadOnly(new[] { HiddenKind.Links }.Concat(DefaultHiddenKinds).ToArray());
+
+        public static IReadOnlyList<HiddenKind> HiddenKinds(bool includeLinks = true) =>
+            includeLinks ? DefaultHiddenKinds : AllHiddenKinds;
+    }
+
     /// <summary>Reports only category switches, with host-document instance counts. Other visibility causes are not evaluated.</summary>
     public static IReadOnlyList<Hidden> ReadHidden(Document document, View view, HiddenWhy why = HiddenWhy.NotEvaluated) =>
-        LensCategories.Where(item => view.CanCategoryBeHidden(new ElementId(item.Category))
+        DisclosedHiddenCategories.Where(item => view.CanCategoryBeHidden(new ElementId(item.Category))
                                      && view.GetCategoryHidden(new ElementId(item.Category)))
             .Select(item => new Hidden(item.Kind,
                 new FilteredElementCollector(document).OfCategory(item.Category).WhereElementIsNotElementType().GetElementCount(), why))
