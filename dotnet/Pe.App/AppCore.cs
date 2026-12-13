@@ -64,6 +64,7 @@ public sealed class AppCore : IPePayload {
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
         DocumentCacheMaintenance.Wire(documents);
+        Pe.Revit.DocumentClock.Wire(documents);
         Pe.Revit.Space.SpaceWorld.Wire(documents, work => {
             EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>? once = null;
             once = (_, _) => {
