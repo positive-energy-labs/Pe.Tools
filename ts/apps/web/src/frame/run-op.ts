@@ -66,7 +66,7 @@ type FindWebView = {
 // The global `webview` type lists the pane's own messages; One Find's frozen wire adds these.
 const isWebView = (view: unknown): view is FindWebView =>
   typeof view === "object" && view !== null && "postMessage" in view;
-export const findPage = () => {
+export const findPage = (): FindWebView | undefined => {
   const view = window.chrome?.webview;
   return isWebView(view) ? view : undefined;
 };
