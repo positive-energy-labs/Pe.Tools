@@ -166,6 +166,7 @@ export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
   if (!pathname) return false;
   if (PE_HTTP_EXACT_PATHS.has(pathname)) return true;
   if (ROOT_STATIC_ASSET.test(pathname)) return true;
+  if (pathname.startsWith("/proto-")) return true;
   for (const prefix of PE_HTTP_PREFIXES) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return true;
   }
