@@ -1,0 +1,32 @@
+{
+  "ScheduleFiles": [
+    "MechEquip\\AWHP Perf.json",
+    "MechEquip\\AWHP.json",
+    "MechEquip\\B.json",
+    "MechEquip\\BB.json",
+    "MechEquip\\BT.json",
+    "MechEquip\\DH.json",
+    "MechEquip\\DS.json",
+    "MechEquip\\EHRV.json",
+    "MechEquip\\Fan.json",
+    "MechEquip\\FR.json",
+    "MechEquip\\FS.json",
+    "MechEquip\\HP.json",
+    "MechEquip\\HU.json",
+    "MechEquip\\IU Hydronic Perf.json",
+    "MechEquip\\IU Hydronic.json",
+    "MechEquip\\IU VRF Perf.json",
+    "MechEquip\\IU VRF.json",
+    "MechEquip\\MA.json",
+    "MechEquip\\MUAS.json",
+    "MechEquip\\P.json",
+    "MechEquip\\SH.json",
+    "MechEquip\\UH.json",
+    "MechEquip\\WAHP Perf.json",
+    "MechEquip\\WAHP.json",
+    "MechEquip\\WS.json",
+    "MechEquip\\WWHP Perf.json",
+    "MechEquip\\WWHP.json"
+  ],
+  "$schema": "http://127.0.0.1:5180/schemas/settings/CmdScheduleManager/batch.json"
+}
