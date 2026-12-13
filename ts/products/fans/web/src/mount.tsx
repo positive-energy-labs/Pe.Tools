@@ -72,7 +72,9 @@ export function useCalcData(
   const value = valueOf(calc);
   const sheet = value?.open ?? null;
   const fans = value?.fans;
-  const roster = rosterOrder(value?.rows ?? fans?.rows ?? []);
+  // One array per reading: a fresh sort on every render would pass a new roster down the picture.
+  const rows = value?.rows ?? fans?.rows;
+  const roster = useMemo(() => rosterOrder(rows ?? []), [rows]);
   const nameOf = useMemo(() => subjectNamer(snapshot), [snapshot]);
   const selected = selectedIds.join(",");
   const changeInputs = async (

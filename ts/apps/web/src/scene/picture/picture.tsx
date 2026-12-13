@@ -2,7 +2,7 @@
  * The one route-level 3D picture shell: capture, retention, orbit/pose, stage verbs, attention
  * selection/hover, section editor, context controls, annotations overlay, readout, and furniture.
  */
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   sceneViewSchema,
@@ -65,6 +65,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -81,6 +82,7 @@ import { Scene3D } from "#/scene/scene3d";
 import { SectionControls, SectionHandles } from "#/scene/section-controls";
 import { SectionEditor } from "#/scene/section-editor";
 import { SectionEditorController } from "#/scene/section-editor-controller";
+import { createStickyLabels } from "#/scene/sticky-labels";
 import { PictureStage, projectBounds, stageViewport, useStage } from "#/scene/stage-controller";
 import { pictureModes } from "#/scene/stage-teaching";
 import { strandLayers } from "#/scene/strands";
@@ -92,6 +94,7 @@ import "./picture.css";
 type PictureContext = Extract<ContextRepresentation, "overview" | "meshes">;
 const CONTEXT_DEFAULT: PictureContext = "overview";
 const NONE: ReadonlySet<string> = new Set();
+const NO_IDS: ReadonlySet<number> = new Set();
 const NO_MEMBERS: Members = new Map();
 const NO_STRANDS: readonly PictureStrand[] = [];
 const CONTEXT_LIMITS: Record<string, string> = {
@@ -261,6 +264,17 @@ function useDevStrands(
   return result;
 }
 
+/**
+ * Attention's selection as element ids, lifted only when its content changes. Attention also
+ * carries hover, which moves with the pointer: this leaf re-renders for it so the picture never does.
+ */
+function SelectionProbe({ onChange }: { onChange: (ids: ReadonlySet<number>) => void }): null {
+  const { selected } = useElementAttention();
+  const content = [...selected].join();
+  useEffect(() => onChange(selected), [content]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 export function Picture<L extends string, F extends string>({
   selection,
   source,
@@ -286,9 +300,12 @@ export function Picture<L extends string, F extends string>({
   onPose?: (pose: OrbitViewport | null) => void;
   jump?: RefObject<((key: SubjectKey) => void) | null>;
 }) {
+  // By content: the page hands a fresh array for the same layers on every route render, and a
+  // fresh array here would rebuild every drawn layer below.
+  const layersKey = layersOn(page.layers, content.layerOptions).join("\n");
   const visibleLayers = useMemo(
     () => layersOn(page.layers, content.layerOptions),
-    [page.layers, content.layerOptions],
+    [layersKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const doc = useContext(AttentionDocument);
   if (!doc) throw new Error("Picture requires an AttentionScope (attention document)");
@@ -303,10 +320,10 @@ export function Picture<L extends string, F extends string>({
   const setContextRepresentation = (representation: PictureContext) =>
     setDetailedScope(representation === "meshes" ? detailScope : null);
 
-  const { lit: attentionLit, selected: attentionSelected } = useElementAttention();
+  // Hover moves with the pointer, so nothing here subscribes to it: the selection arrives through
+  // `SelectionProbe`, and the hover-lit set is read by the leaves that draw it.
+  const [attentionSelected, setAttentionSelected] = useState(NO_IDS);
   const elements = useElementIndex();
-  const over = useAtomValue(hoveredRef);
-  const hoveredElement = over?.doc === doc && elementUniqueId(over.key) !== null ? over.key : null;
   const hoveredIssue = useHoveredIssue();
   const onIssueHover = useIssueHover();
   const observation = useNativeObservation();
@@ -351,11 +368,11 @@ export function Picture<L extends string, F extends string>({
     ? { ...request, contextRepresentation: "overview" as const }
     : null;
   const captured = useCapture(
-    pictureSize ? (contextRepresentation === "meshes" ? request : overviewRequest) : null,
+    pictureSize ? overviewRequest : null,
+    pictureSize && contextRepresentation === "meshes" ? request : null,
     native,
     source.version,
     content.capture?.cuts,
-    overviewRequest,
   );
   const fixture = content.capture?.meshes;
   const capture = fixture ? { ...captured, meshes: fixture, focusMeshes: fixture } : captured;
@@ -445,8 +462,15 @@ export function Picture<L extends string, F extends string>({
     [coreLayer, content.layers, visibleLayers],
   );
 
-  const hoveredStrand =
-    over?.doc === doc && strands.some((strand) => strand.key === over.key) ? over.key : null;
+  // A derived atom changes only when the hovered strand does, not with every hovered element.
+  const hoveredStrandAtom = useMemo(() => {
+    const keys = new Set<string>(strands.map((strand) => strand.key));
+    return Atom.make((get) => {
+      const over = get(hoveredRef);
+      return over?.doc === doc && keys.has(over.key) ? over.key : null;
+    });
+  }, [strands, doc]);
+  const hoveredStrand = useAtomValue(hoveredStrandAtom);
   const selectedStrand = strands.find((strand) => selectedKeysAtom.has(strand.key))?.key ?? "";
   const picture = page.picture;
   const flat = content.flat;
@@ -468,21 +492,15 @@ export function Picture<L extends string, F extends string>({
     ]);
   }, [selectedSig, pickedId, widen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const groupsOf = useMemo(
-    () =>
-      content.hoverGroups && content.members
-        ? hoverGroupsOf(content.members, content.hoverGroups)
-        : null,
-    [content.members, content.hoverGroups],
-  );
-  const hoverGroup = hoveredElement ? (groupsOf?.get(hoveredElement) ?? null) : null;
-  const lit = useMemo(
-    () =>
-      hoverGroup
-        ? new Set([...attentionLit, ...hoverGroup.map(elements.idOf).filter(Number.isFinite)])
-        : attentionLit,
-    [attentionLit, hoverGroup],
-  );
+  // Hovering an element lights its smallest admitted group (a section), as element ids.
+  const hoverGroup = useMemo(() => {
+    if (!content.hoverGroups || !content.members) return undefined;
+    const groups = new Map<SubjectKey, readonly number[]>();
+    for (const [leaf, group] of hoverGroupsOf(content.members, content.hoverGroups))
+      if (elementUniqueId(leaf) !== null)
+        groups.set(leaf, group.map(elements.idOf).filter(Number.isFinite));
+    return (hovered: SubjectKey) => groups.get(hovered);
+  }, [content.members, content.hoverGroups, elements]);
 
   // Section, clip, plane, and annotation overlay state (folded from ModelPicture).
   const sceneView = useMemo(() => sceneViewSchema.parse(page.sceneView), [page.sceneView]);
@@ -584,16 +602,10 @@ export function Picture<L extends string, F extends string>({
   const livePose = useSyncExternalStore(orbit.subscribe, () =>
     meshes && held.current && orbit.moving() ? held.current : (held.current = orbit.read()),
   );
-  const fade = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!meshes) return;
-    return orbit.subscribe(() => {
-      const flying = orbit.moving();
-      if (fade.current && (fade.current.dataset.flying === "") !== flying)
-        if (flying) fade.current.dataset.flying = "";
-        else delete fade.current.dataset.flying;
-    });
-  }, [orbit, meshes]);
+  // The overlay is laid out for a settled camera. While the camera moves its labels follow their
+  // elements outside React (`sticky-labels.ts`) instead of fading out and popping back.
+  const annotations = useRef<HTMLDivElement | null>(null);
+  const [sticky] = useState(createStickyLabels);
   const [said, setSaid] = useState<string | null>(null);
   const [framed, setFramed] = useState<{ project: Project; size: Size } | null>(null);
   const lastFrame = useRef(framed);
@@ -605,9 +617,17 @@ export function Picture<L extends string, F extends string>({
     : livePose && bounds && pictureSize
       ? { project: viewportProject(livePose, bounds.scene, pictureSize), size: pictureSize }
       : null;
-  const annotationProject =
-    overlayFrame &&
-    sectionProject(overlayFrame.project, clip.refusal ? null : shownView.section, bounds?.scene);
+  const overlayProject = overlayFrame?.project;
+  const overlaySection = clip.refusal ? null : shownView.section;
+  const annotationProject = useMemo(
+    () =>
+      overlayProject
+        ? sticky.record(sectionProject(overlayProject, overlaySection, bounds?.scene))
+        : null,
+    [sticky, overlayProject, overlaySection, bounds?.scene],
+  );
+  // A freshly laid-out overlay stands where React put it: drop the travel from the last move.
+  useLayoutEffect(() => sticky.settle(), [sticky, annotationProject]);
   const plane = useMemo(
     () =>
       axis && bounds && pictureSize
@@ -631,7 +651,6 @@ export function Picture<L extends string, F extends string>({
   const toKeys = (ids: ReadonlySet<number>) =>
     ids.size ? new Set([...ids].flatMap((id) => keysOf.get(id) ?? [])) : NONE;
   const selectedMeshKeys = useMemo(() => toKeys(selected), [selected, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
-  const litMeshKeys = useMemo(() => toKeys(lit), [lit, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScreen = (b: Bounds | null): DOMRect | null => {
     const rect = pictureHost?.querySelector("[data-model-picture]")?.getBoundingClientRect();
@@ -716,8 +735,7 @@ export function Picture<L extends string, F extends string>({
     lines: content.lines,
     meshes,
     orbit,
-    lit,
-    selected: attentionSelected,
+    hoverGroup,
     swap,
     flat: flat && { key: flat.key, label: flat.label, small: () => flat.render("inset") },
   });
@@ -833,7 +851,7 @@ export function Picture<L extends string, F extends string>({
               orbitPivot={stage.orbitPivot}
               wheelHost={pictureHost}
               selected={selectedMeshKeys}
-              lit={litMeshKeys}
+              hoverGroup={hoverGroup}
               paintOf={paintOf}
               contextMode={
                 page.context === "off"
@@ -860,7 +878,8 @@ export function Picture<L extends string, F extends string>({
               onIssuePick={pickMark}
               onProject={(project, at, _ray, moving) => {
                 lastFrame.current = { project, size: at };
-                if (!moving && !orbit.moving()) setFramed(lastFrame.current);
+                if (moving || orbit.moving()) sticky.follow(annotations.current, project);
+                else setFramed(lastFrame.current);
               }}
               onDoubleClick={(hit) => frameAt(hit?.instance.key ?? null)}
               onPick={(hit, event) => {
@@ -948,8 +967,8 @@ export function Picture<L extends string, F extends string>({
             {overlayFrame && annotationProject ? (
               <div
                 inert={read.pending || undefined}
-                ref={fade}
-                className="pointer-events-none absolute inset-0 transition-opacity duration-(--motion-release) data-flying:opacity-0"
+                ref={annotations}
+                className="pointer-events-none absolute inset-0"
               >
                 {meshes && (
                   <svg className="pointer-events-none absolute inset-0 size-full">
@@ -1021,6 +1040,7 @@ export function Picture<L extends string, F extends string>({
                   setLanded(null);
               }}
             >
+              <SelectionProbe onChange={setAttentionSelected} />
               <Docks value={docks}>
                 {picture === "model" || !flat ? model : flat.render("main", readout)}
                 {absent ? (

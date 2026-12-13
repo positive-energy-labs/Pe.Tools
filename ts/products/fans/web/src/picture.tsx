@@ -8,7 +8,7 @@ import { systemScope } from "@pe/ducts-domain/system-scope";
 import { espWord } from "@pe/host-contracts/agent/slots";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { SubjectKey } from "@pe/web-kernel/attention";
-import { useRef, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { CalcPicture } from "./calc/picture.tsx";
 import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { CalcEmpty, CalcFrame, calcSnapshot, useCalcData } from "./mount.tsx";
@@ -59,7 +59,10 @@ export function espWarnings({ rated, required }: Immutable<FanEspValues>): strin
 }
 
 export function FanPicture(props: FanPictureProps) {
-  const snapshot = calcSnapshot(valueOf(props.calc)?.calcSnapshot);
+  // One drawing clone per reading. A clone per render (a camera save re-renders the route) is a
+  // new snapshot to every memo below, which re-derived the whole walk and rebuilt its marks.
+  const source = valueOf(props.calc)?.calcSnapshot;
+  const snapshot = useMemo(() => calcSnapshot(source), [source]);
   return "kind" in snapshot ? (
     <CalcEmpty value={props.calc} />
   ) : (
@@ -82,7 +85,12 @@ function FanWalk({
     { calc, selected },
     snapshot,
   );
-  const picked = fan.kind === "all" ? "all" : fan.ids;
+  // By content: the route parses a fresh `fan` on every render for the same picked fans.
+  const picked = fan.kind === "all" ? null : fan.ids.join("\n");
+  const fans = useMemo(() => {
+    const ids = picked === null ? null : new Set(picked.split("\n"));
+    return roster.filter((row) => !ids || ids.has(fanKey(row)));
+  }, [roster, picked, fanKey]);
   const jump = useRef<((key: SubjectKey) => void) | null>(null);
   const esp = sheet?.overview.espValues,
     direction = sheet?.overview.fan?.directionMismatch?.evidence;
@@ -112,7 +120,7 @@ function FanWalk({
         snapshot={snapshot}
         sheet={sheet}
         opened={value?.opened}
-        fans={roster.filter((row) => picked === "all" || picked.includes(fanKey(row)))}
+        fans={fans}
         blockers={state.blockers}
         systemFans={(system) => {
           // A system's fans: the units on the runs that price it, or the roster's own word.

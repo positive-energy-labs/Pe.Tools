@@ -2,10 +2,12 @@
  * The one 3D renderer mount in the web app. Owns WebGL renderer lifecycle, async worker
  * preparation/staging, live orbit/pointer/wheel bindings, and prop synchronization.
  */
+import { RegistryContext } from "@effect/atom-react";
 import { viewportCodec } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
+import { AttentionDocument, setHovered } from "@pe/web-kernel/attention";
+import { useElementIndex } from "@pe/web-kernel/element-index";
 import { revitTarget } from "@pe/web-kernel/revit/element-target";
-import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { RevitTarget, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { LOOK } from "@pe/web-kernel/scene/grounds";
@@ -23,9 +25,12 @@ import {
   type Layer3D,
   type PaintOf,
   type Pick,
+  type SceneInstance,
 } from "@pe/web-kernel/scene/types";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
+  useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -33,10 +38,12 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { browserAddress } from "#/route/url";
+import { useLitElements, type HoverGroup } from "./lit-elements";
 import type { LiveOrbit, OrbitGesture } from "./live-orbit";
-import { isClick, pickAt } from "./picking";
+import { isClick } from "./picking";
 import { prepareScene } from "./preparation";
 import { presetLook, type ScenePreset } from "./presets";
 import { createRenderer, type SceneRenderer } from "./renderer";
@@ -55,6 +62,8 @@ export type Scene3DProps = {
   thumbs?: Partial<Record<PlaneAxis, HTMLCanvasElement | null>>;
   selected?: ReadonlySet<string>;
   lit?: ReadonlySet<string>;
+  /** Hovering a subject also lights these elements (its section). */
+  hoverGroup?: HoverGroup;
   hidden?: ReadonlySet<string>;
   isolated?: ReadonlySet<string> | null;
   paintOf?: PaintOf;
@@ -71,7 +80,6 @@ export type Scene3DProps = {
   contextRadiusFt?: number;
   onPick?: (pick: Pick | null, event: MouseEvent) => void;
   onDoubleClick?: (pick: Pick | null, event: MouseEvent) => void;
-  clip?: (hit: Pick) => boolean;
   clipVolume?: ClipVolume | null;
   onProject?: (project: Project, size: Size, ray: Ray, moving: boolean) => void;
   still?: { current: (() => Promise<Blob>) | null };
@@ -156,32 +164,73 @@ function waitTwoFrames(signal: AbortSignal): Promise<void> {
   });
 }
 
-export function Scene3D(props: Scene3DProps): ReactNode {
-  const { hovered, onHover, lit: subjectLit, selected: subjectSelected } = useElementAttention();
-  const lit = useMemo(
-    () =>
-      new Set([
-        ...(props.lit ?? []),
-        ...(props.meshes?.instances
-          .filter(
-            (i) =>
-              (hovered !== null && i.revitId === hovered) ||
-              (i.revitId !== null && subjectLit.has(i.revitId)),
-          )
-          .map((i) => i.key) ?? []),
-      ]),
-    [props.lit, props.meshes, hovered, subjectLit],
-  );
+/** The instance the canvas pointer is on, with its element id: attention carries only the id. */
+type PointerHover = { revitId: number | null; key: string } | null;
+const NO_KEYS: readonly string[] = [];
+
+/**
+ * Attention's selection, lighting and hover, painted onto the renderer. A leaf on purpose: hover
+ * changes with every element the pointer crosses, and only this component re-renders for it. The
+ * renderer compares the sets by content and re-marks only the elements that moved.
+ */
+function SceneAttention(p: {
+  renderer: SceneRenderer | null;
+  version: unknown;
+  meshes: SceneMeshes | null;
+  selected?: ReadonlySet<string>;
+  lit?: ReadonlySet<string>;
+  hidden?: ReadonlySet<string>;
+  isolated?: ReadonlySet<string> | null;
+  hoverGroup?: HoverGroup;
+  pointer: RefObject<PointerHover>;
+}): null {
+  const attention = useLitElements(p.hoverGroup);
+  const keysOf = useMemo(() => {
+    const out = new Map<number, string[]>();
+    for (const i of p.meshes?.instances ?? [])
+      if (i.revitId !== null) out.set(i.revitId, [...(out.get(i.revitId) ?? []), i.key]);
+    return out;
+  }, [p.meshes]);
+  const keys = (own: ReadonlySet<string> | undefined, ids: ReadonlySet<number>) =>
+    new Set([...(own ?? NO_KEYS), ...[...ids].flatMap((id) => keysOf.get(id) ?? NO_KEYS)]);
   const selected = useMemo(
-    () =>
-      new Set([
-        ...(props.selected ?? []),
-        ...(props.meshes?.instances
-          .filter((i) => i.revitId !== null && subjectSelected.has(i.revitId))
-          .map((i) => i.key) ?? []),
-      ]),
-    [props.selected, props.meshes, subjectSelected],
+    () => keys(p.selected, attention.selected),
+    [p.selected, attention.selected, keysOf],
+  ); // eslint-disable-line react-hooks/exhaustive-deps
+  const lit = useMemo(() => keys(p.lit, attention.lit), [p.lit, attention.lit, keysOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { renderer, version, hidden, isolated, pointer } = p;
+  useEffect(() => {
+    if (renderer && version) renderer.paint(selected, hidden, isolated, lit);
+  }, [renderer, version, selected, hidden, isolated, lit]);
+  const hovered = attention.hovered;
+  useEffect(() => {
+    if (!renderer || !version) return;
+    // The pointer already named its instance; a row's hover names the element's first.
+    const over = pointer.current;
+    const key =
+      hovered == null
+        ? null
+        : over?.revitId === hovered
+          ? over.key
+          : (keysOf.get(hovered)?.[0] ?? null);
+    renderer.hoverElement(key);
+  }, [renderer, version, hovered, keysOf, pointer]);
+  return null;
+}
+
+export function Scene3D(props: Scene3DProps): ReactNode {
+  // Hover is written here and read only by `SceneAttention`: this component never re-renders for it.
+  const attentionDoc = useContext(AttentionDocument);
+  const registry = useContext(RegistryContext);
+  const elements = useElementIndex();
+  const onHover = useCallback(
+    (id: number | null) => {
+      const key = id == null ? null : elements.keyOf(id);
+      if (attentionDoc) setHovered(registry, key === null ? null : { doc: attentionDoc, key });
+    },
+    [registry, attentionDoc, elements],
   );
+  const pointerHover = useRef<PointerHover>(null);
 
   const host = useRef<HTMLDivElement>(null);
   const observation = useNativeObservation();
@@ -417,6 +466,8 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       wheelEnd = undefined;
     };
     let hover = 0;
+    /** Each aim supersedes the ones before it: a slow read never lands on a newer pointer. */
+    let aimed = 0;
     let over: PointerEvent | null = null;
     let down: { x: number; y: number; button: number } | null = null;
     const pointers = new Set<number>();
@@ -430,6 +481,8 @@ export function Scene3D(props: Scene3DProps): ReactNode {
     };
     const pointerLeave = () => {
       over = null;
+      aimed++;
+      pointerHover.current = null;
       latest.current.onHover(null);
       latest.current.onIssueHover?.(null);
       delete canvas.dataset.issue;
@@ -438,7 +491,9 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       r.hoverElement(null);
       for (const name of ATTRS) canvas.removeAttribute(name);
     };
-    const aim = (at: PointerEvent | MouseEvent) => {
+    /** `now` answers within the event (a context menu decides on it); a moving pointer reads
+     * the element without waiting on the GPU and applies it when the read lands. */
+    const aim = (at: PointerEvent | MouseEvent, now = false) => {
       if (latest.current.pickingEnabled === false || !isFocusLive()) return pointerLeave();
       const issue = r.pickIssue(at);
       latest.current.onIssueHover?.(issue);
@@ -446,7 +501,15 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       else delete canvas.dataset.issue;
       canvas.style.cursor = issue ? "pointer" : "";
       r.reach(issue ? null : at);
-      const instance = pickAt(r, at, latest.current.clip)?.instance;
+      const turn = ++aimed;
+      if (now) return aimAt(issue, r.pickElement(at));
+      void r.pickElementSoon(at).then((instance) => {
+        if (turn === aimed) aimAt(issue, instance);
+      });
+    };
+    const aimAt = (issue: IssueTarget | null, instance: SceneInstance | null) => {
+      pointerHover.current =
+        issue || !instance ? null : { revitId: instance.revitId, key: instance.key };
       if (!issue) latest.current.onHover(instance?.revitId ?? null);
       r.hoverElement(issue ? null : (instance?.key ?? null));
       const target = instance ? sceneTarget(latest.current.observation, instance) : null;
@@ -479,15 +542,15 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       if (event.button !== 0 || down?.button !== 0 || !isClick(down, event)) return;
       const issue = r.pickIssue(event);
       if (issue && latest.current.onIssuePick) return latest.current.onIssuePick(issue, event);
-      latest.current.onPick?.(pickAt(r, event, latest.current.clip), event);
+      latest.current.onPick?.(r.pick(event), event);
     };
     const doubleClick = (event: MouseEvent) => {
       if (latest.current.pickingEnabled === false || !isFocusLive()) return;
-      latest.current.onDoubleClick?.(pickAt(r, event, latest.current.clip), event);
+      latest.current.onDoubleClick?.(r.pick(event), event);
     };
     const contextMenu = (event: MouseEvent) => {
       if (down?.button !== 2 || !isClick(down, event)) return event.preventDefault();
-      aim(event);
+      aim(event, true);
       if (!ATTRS.some((name) => canvas.hasAttribute(name))) event.preventDefault();
     };
     wheelHost.addEventListener("wheel", wheel, { capture: true, passive: true });
@@ -506,6 +569,7 @@ export function Scene3D(props: Scene3DProps): ReactNode {
     return () => {
       clearTimeout(wheelEnd);
       cancelAnimationFrame(hover);
+      aimed++;
       wheelHost.removeEventListener("wheel", wheel, true);
       canvas.removeEventListener("pointerdown", interruptWheel, true);
       canvas.removeEventListener("pointercancel", cancel, true);
@@ -592,18 +656,6 @@ export function Scene3D(props: Scene3DProps): ReactNode {
   }, [live, commitVersion, props.thumbs]);
   useEffect(() => {
     if (!live || !commitVersion) return;
-    live.paint(selected, props.hidden, props.isolated, lit);
-  }, [live, commitVersion, selected, props.hidden, props.isolated, lit]);
-  useEffect(() => {
-    if (!live || !commitVersion) return;
-    const key =
-      hovered == null
-        ? null
-        : (props.meshes?.instances.find((i) => i.revitId === hovered)?.key ?? null);
-    live.hoverElement(key);
-  }, [live, commitVersion, hovered, props.meshes]);
-  useEffect(() => {
-    if (!live || !commitVersion) return;
     live.setLayers(props.layers);
   }, [live, commitVersion, props.layers]);
   useEffect(() => {
@@ -646,6 +698,17 @@ export function Scene3D(props: Scene3DProps): ReactNode {
         className={`relative min-h-0 overflow-hidden ${props.className ?? ""}`}
       >
         {failure ? <p className="p-2 text-ink-2">{failure}</p> : null}
+        <SceneAttention
+          renderer={live}
+          version={commitVersion}
+          meshes={props.meshes}
+          selected={props.selected}
+          lit={props.lit}
+          hidden={props.hidden}
+          isolated={props.isolated}
+          hoverGroup={props.hoverGroup}
+          pointer={pointerHover}
+        />
         {props.children}
         {props.readout}
       </div>

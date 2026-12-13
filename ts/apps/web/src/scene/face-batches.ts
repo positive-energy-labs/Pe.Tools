@@ -7,14 +7,21 @@ import { primitiveKey, primitiveMatrix, primitiveTemplate } from "@pe/web-kernel
 type Part = {
   mesh: THREE.BatchedMesh;
   instances: readonly SceneInstance[];
+  /** The scene index of each batch instance: what an element-id pixel decodes through. */
+  ids: readonly number[];
   release(this: void): void;
 };
 /** The release closure must not capture the asynchronous preparation frame and its face arrays. */
-function facePart(mesh: THREE.BatchedMesh, instances: readonly SceneInstance[]): Part {
+function facePart(
+  mesh: THREE.BatchedMesh,
+  instances: readonly SceneInstance[],
+  ids: readonly number[],
+): Part {
   let owned = true;
   return {
     mesh,
     instances,
+    ids,
     release() {
       if (!owned) return;
       owned = false;
@@ -26,28 +33,83 @@ function facePart(mesh: THREE.BatchedMesh, instances: readonly SceneInstance[]):
 type Address = { part: Part; local: number };
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/** A context bounds proxy is not the element's shape: it has no faces to shade, pick or cap, so
+ * it never enters a batch. The renderer draws it as a hairline wireframe instead. */
+export const isGhost = (paint: Pick<Paint, "tier">, instance: SceneInstance) =>
+  paint.tier === "context" && instance.primitive?.kind === "oriented-box";
+
+const triangle = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const;
+const local = new THREE.Ray();
+const met = new THREE.Vector3();
+const matrix = new THREE.Matrix4();
+const inverse = new THREE.Matrix4();
+
 /** Ownership follows the existing render passes, not focus/context membership. All shells and
- * context remain in ONE back-to-front sort; splitting those by owner would corrupt translucency. */
+ * context remain in ONE back-to-front sort; splitting those by owner would corrupt translucency.
+ * Ghosts have no address: they keep a shown state and nothing else. */
 export class FaceBatches {
+  private readonly shown: boolean[] = [];
   constructor(
     readonly depth: Part | undefined,
     readonly translucent: Part | undefined,
-    private readonly addresses: readonly Address[],
-  ) {}
+    private readonly addresses: readonly (Address | undefined)[],
+  ) {
+    // A retained part keeps its instances' visibility across replacement: start from it.
+    addresses.forEach((at, id) => {
+      if (at) this.shown[id] = at.part.mesh.getVisibleAt(at.local);
+    });
+  }
   get parts() {
     return [this.depth, this.translucent].filter((p): p is Part => !!p);
   }
   getVisibleAt(id: number) {
-    const at = this.addresses[id]!;
-    return at.part.mesh.getVisibleAt(at.local);
+    return this.shown[id] ?? true;
   }
   setVisibleAt(id: number, visible: boolean) {
-    const at = this.addresses[id]!;
-    at.part.mesh.setVisibleAt(at.local, visible);
+    this.shown[id] = visible;
+    const at = this.addresses[id];
+    at?.part.mesh.setVisibleAt(at.local, visible);
   }
   setColorAt(id: number, color: THREE.Vector4) {
-    const at = this.addresses[id]!;
-    at.part.mesh.setColorAt(at.local, color);
+    const at = this.addresses[id];
+    at?.part.mesh.setColorAt(at.local, color);
+  }
+  /** The instance's index within its batch: the number its element-id pixels carry. */
+  localOf(id: number) {
+    return this.addresses[id]?.local;
+  }
+  /** The scene index an element-id pixel names: its batch part and the instance within it. */
+  elementAt(translucent: boolean, instance: number): number | undefined {
+    return (translucent ? this.translucent : this.depth)?.ids[instance];
+  }
+  /**
+   * Where a ray first meets one element's own triangles, in world feet. The picture's element-id
+   * buffer already answered *which* element; this reads only that element's packed range, so the
+   * point has exactly the drawn float32 rounding. `keep` drops hits a section cut removed.
+   */
+  pointOn(id: number, ray: THREE.Ray, keep: (point: THREE.Vector3) => boolean) {
+    const at = this.addresses[id];
+    if (!at) return null;
+    const { mesh } = at.part;
+    const range = mesh.getGeometryRangeAt(mesh.getGeometryIdAt(at.local))!;
+    const positions = mesh.geometry.getAttribute("position");
+    mesh.getMatrixAt(at.local, matrix).premultiply(mesh.matrixWorld);
+    local.copy(ray).applyMatrix4(inverse.copy(matrix).invert());
+    let nearest = Infinity;
+    let point: [number, number, number] | null = null;
+    const [a, b, c] = triangle;
+    for (let i = range.start; i < range.start + range.count; i += 3) {
+      a.fromBufferAttribute(positions, i);
+      b.fromBufferAttribute(positions, i + 1);
+      c.fromBufferAttribute(positions, i + 2);
+      if (!local.intersectTriangle(a, b, c, false, met)) continue;
+      met.applyMatrix4(matrix);
+      const distance = ray.origin.distanceToSquared(met);
+      if (distance >= nearest || !keep(met)) continue;
+      nearest = distance;
+      point = met.toArray();
+    }
+    return point;
   }
   addTo(scene: THREE.Scene) {
     for (const part of this.parts) scene.add(part.mesh);
@@ -112,10 +174,11 @@ export async function prepareFaceBatches(
 ) {
   const depth: number[] = [],
     translucent: number[] = [];
-  paints.forEach((p, i) =>
-    (p.tier === "context" || p.tier === "envelope" ? translucent : depth).push(i),
-  );
-  const addresses: Address[] = [];
+  paints.forEach((p, i) => {
+    if (isGhost(p, next.instances[i]!)) return;
+    (p.tier === "context" || p.tier === "envelope" ? translucent : depth).push(i);
+  });
+  const addresses: (Address | undefined)[] = [];
   const owned: Part[] = [];
   const make = async (indices: number[], retained?: Part): Promise<Part | undefined> => {
     if (!indices.length) return undefined;
@@ -124,6 +187,7 @@ export async function prepareFaceBatches(
       const part = {
         mesh: retained.mesh,
         instances: indices.map((i) => next.instances[i]!),
+        ids: indices,
         release: retained.release,
       };
       indices.forEach((global, local) => {
@@ -158,6 +222,7 @@ export async function prepareFaceBatches(
     const part = facePart(
       mesh,
       indices.map((i) => next.instances[i]!),
+      indices,
     );
     owned.push(part);
     const geometryIds = new Map<string, number>();

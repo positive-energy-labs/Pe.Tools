@@ -9,7 +9,7 @@ import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
 import { planPaint, type ScenePlan } from "./scene-plan";
 import { SceneMeshes } from "@pe/web-kernel/scene/types";
-import { instancePositions } from "@pe/web-kernel/scene/primitives";
+import { instancePositions, primitiveMatrix } from "@pe/web-kernel/scene/primitives";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { createGlow, GLOW_LAYER, OCCLUDER_LAYER } from "./glow";
@@ -41,8 +41,11 @@ import {
   wheelPixels,
   wheelPlane,
 } from "@pe/web-kernel/scene/gestures";
-import { contextPickable, createFacePicker } from "./picking";
-import { FaceBatches, prepareFaceBatches, uploadFaceBatches } from "./face-batches";
+import { pixelAt, rayAt } from "./picking";
+import { FaceBatches, isGhost, prepareFaceBatches, uploadFaceBatches } from "./face-batches";
+import { createIdBuffer, ID_LAYER, idUniforms, writeElementIds, type ElementCode } from "./id-pass";
+import { createEdgePass } from "./edge-pass";
+import { layerSignature } from "./layer-signature";
 import { contextVisible } from "./context";
 import { clipContains, rebaseCaps, rebaseClip, sectionPlanes } from "@pe/web-kernel/scene/section";
 import { sectionCaps } from "./section-caps";
@@ -84,13 +87,7 @@ import {
 } from "@pe/web-kernel/scene/projection";
 import { setDamageHue } from "@pe/web-kernel/scene/damage";
 import { kindHue, kindL } from "@pe/web-kernel/scene/kinds";
-import {
-  routeColour,
-  routeLines,
-  surfaceEdges,
-  shellLines,
-  surfaceAlpha,
-} from "@pe/web-kernel/scene/surfaces";
+import { routeColour, surfaceAlpha } from "@pe/web-kernel/scene/surfaces";
 import type {
   IssueState,
   IssueTarget,
@@ -117,8 +114,6 @@ const CONTEXT_LAYER = 5;
 const SHELL_LAYER = 6;
 /** Stub fragments of the subject batch: depth-only pre-pass, then the once-per-pixel fill. */
 const STUB_LAYER = 7;
-/** Stub seams draw after the stub fill, so they sit on top of it and never tint through it. */
-const STUB_SEAM_LAYER = 8;
 /** Every layer `drawScene` renders Lambert faces on alone (`shown.layers.set`): three only lights a
  * pass with the lights whose layers meet the camera's, so each one needs the lights. */
 const LIT_FACE_LAYERS = {
@@ -126,6 +121,8 @@ const LIT_FACE_LAYERS = {
   context: CONTEXT_LAYER,
   shell: SHELL_LAYER,
   stub: STUB_LAYER,
+  // Unlit data, but the same light set keeps the id passes on the picture's compiled program.
+  ids: ID_LAYER,
 } as const;
 
 /** The scene's two lights, on every face-pass layer. */
@@ -192,19 +189,23 @@ const BOX_EDGES = [
 ] as const;
 type Mark = AttentionMark;
 
-/** Keep only edge storage after upload; the completed async preparation must not own face arrays. */
-function preparedEdges(
-  meshes: SceneMeshes,
-  edges: PreparedGeometry["edges"],
-  angles: PreparedGeometry["angles"],
-  ids: ReadonlyMap<string, number>,
-) {
-  const fallback = surfaceEdges(meshes);
-  return (instance: SceneInstance, angle: number) => {
-    const id = ids.get(instance.key)!;
-    return angles[id] === angle && edges[id] ? edges[id]! : fallback(instance, angle);
-  };
+const NO_KEYS: ReadonlySet<string> = new Set();
+/** The keys in exactly one of two sets: what a selection or lighting change actually touches. */
+function* changedKeys(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  if (a === b) return;
+  for (const key of a) if (!b.has(key)) yield key;
+  for (const key of b) if (!a.has(key)) yield key;
 }
+const sameKeys = (a: ReadonlySet<string> | null, b: ReadonlySet<string> | null) =>
+  a === b || (!!a && !!b && a.size === b.size && changedKeys(a, b).next().done === true);
+const samePaint = (a: InstancePaint, b: InstancePaint) =>
+  a.tier === b.tier &&
+  a.kind === b.kind &&
+  a.key === b.key &&
+  a.variant === b.variant &&
+  !a.neighbour === !b.neighbour;
+/** The twelve edges of a unit box, as corner index pairs (bit n = the +half on axis n). */
+const GHOST_EDGES = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7];
 
 export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, wheelHost = mount) {
   let meshes = new SceneMeshes(new Float32Array(), initialMeshes.bounds, []);
@@ -366,6 +367,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     sectionCount: { value: 0 },
   };
   let clipVolume: ClipVolume | null | undefined;
+  let clipStamp = "";
   const caps = new Map<number, THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>>();
   let capStamp = "";
   const material = new THREE.MeshLambertMaterial({ ...GROUND_MATERIAL, side: THREE.DoubleSide });
@@ -395,7 +397,17 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   /** The Context dial: off draws nothing, lines the creases alone, glass creases plus the pane. */
   let contextMode: ContextMode = "glass";
   veilMaterial(material, veil, "tier");
-  // Context is a line drawing: creases at one weight, faded per fragment by the veil field.
+  // The same fragments that draw an element also name it (`id-pass.ts`): picking and the edge
+  // pass read that buffer, so both follow the cuts, the fade and visibility by construction.
+  const idState = idUniforms();
+  writeElementIds(material, idState);
+  const ids = createIdBuffer(renderer);
+  const edges = createEdgePass(ids);
+  /** Bumped by whatever changes which element holds a pixel, apart from the camera and size. */
+  let idsRevision = 0;
+  let idsKey = "";
+  // A context bounds proxy is a ghost: hairline box edges, faded per fragment by the veil field.
+  // True context shapes get their lines from the edge pass like everything else.
   const contextMaterial = new THREE.LineBasicMaterial({
     color: grounds.ink,
     transparent: true,
@@ -431,6 +443,27 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     outline.setOccluded(look.depth.occludedAlpha, look.depth.occludedWidth);
     occluded.value = look.depth.occludedAlpha;
     glow.setLook(look.glow);
+    edges.setLook({
+      widthPx: look.routes.edgeWidth,
+      subject: {
+        creaseDeg: look.routes.edgeAngle,
+        alpha: look.routes.edgeOpacity,
+        opacity: look.subject.opacity,
+      },
+      shell: {
+        creaseDeg: look.shell.edgeAngle,
+        alpha: look.shell.edgeOpacity,
+        opacity: look.shell.opacity,
+        ink: grounds.shell,
+      },
+      context: {
+        creaseDeg: CONTEXT_CREASE_DEG,
+        alpha: look.veil.lineAlpha,
+        opacity: veil.veilFill.value,
+        ink,
+      },
+    });
+    idsRevision++;
   };
   applyStage();
   const byId: SceneInstance[] = [];
@@ -515,6 +548,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   let thumbsStale = true;
   let hasContext = false;
   let hasShell = false;
+  let hasStub = false;
   // The 2026-10-26 ruling supersedes subject-over-context compositing: front context tints
   // the subject, while rear context fails its depth test. Translucent duct fill still occludes
   // equipment edges; opacity is not permission to draw those edges through a duct.
@@ -559,6 +593,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     contextDepth.viewport.copy(renderer.getViewport(new THREE.Vector4())).multiplyScalar(ratio);
     const target = renderer.getRenderTarget();
     veil.contextDepthSize.value.set(0, 0);
+    // Unbound while it is drawn into: sampling the target being written is a GL feedback loop,
+    // which drops the draw and leaves last frame's pane empty.
+    veil.contextDepth.value = null;
     glass(true);
     renderer.setRenderTarget(contextDepth);
     renderer.clear();
@@ -567,7 +604,53 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     veil.contextDepth.value = contextDepth.depthTexture;
     veil.contextDepthSize.value.set(buffer.x, buffer.y);
   };
-  const drawScene = (shown: THREE.Camera, overlay?: () => void) => {
+  /** Element ids, view normals and drawn opacity for the main picture, redrawn only when the
+   * camera, the size or what holds a pixel changed: a hover or a selection never redraws them.
+   * Context goes down first and everything else over it whatever its depth, the inspection rule
+   * (the subject reads through its translucent surroundings); shells and stubs share the
+   * subject's depth, so the nearest of those owns the pixel. */
+  const refreshIds = (shown: THREE.Camera) => {
+    shown.updateMatrixWorld();
+    const buffer = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const key = `${idsRevision}|${buffer.x}x${buffer.y}|${shown.matrixWorld.elements.join()}|${shown.projectionMatrix.elements.join()}`;
+    if (key === idsKey) return;
+    idsKey = key;
+    scene.updateMatrixWorld();
+    ids.setSize(buffer.x, buffer.y);
+    const mask = shown.layers.mask;
+    const autoClear = renderer.autoClear;
+    const faces = [material, ...Array.from(caps.values(), (cap) => cap.material)];
+    for (const face of faces) {
+      // Ids are data: written whole, never blended with what the pixel held.
+      face.blending = THREE.NoBlending;
+      face.depthWrite = true;
+    }
+    material.colorWrite = true;
+    material.depthFunc = THREE.LessEqualDepth;
+    veil.contextDepthSize.value.set(0, 0);
+    idState.sceneIdPass.value = true;
+    ids.begin();
+    renderer.autoClear = false;
+    const pass = (layer: number, scenePass: number) => {
+      shown.layers.set(layer);
+      veil.scenePass.value = scenePass;
+      renderer.render(scene, shown);
+    };
+    if (hasContext && contextMode !== "off" && batch.translucent) {
+      pass(CONTEXT_LAYER, 5);
+      renderer.clearDepth();
+    }
+    if (hasShell) pass(SHELL_LAYER, 4);
+    if (hasStub) pass(STUB_LAYER, 6);
+    pass(ID_LAYER, 1);
+    ids.end();
+    renderer.autoClear = autoClear;
+    idState.sceneIdPass.value = false;
+    veil.scenePass.value = 1;
+    shown.layers.mask = mask;
+    for (const face of faces) face.blending = THREE.NormalBlending;
+  };
+  const drawScene = (shown: THREE.Camera, overlay?: () => void, lines = false) => {
     const mask = shown.layers.mask;
     const autoClear = renderer.autoClear;
     renderer.clear();
@@ -588,9 +671,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     material.colorWrite = true;
     shown.layers.mask = mask;
     // Stub fill: only the pixel's nearest stub passes EQUAL, so overlapping translucent pieces
-    // blend once. Stub seams follow on their own layer, above the fill.
+    // blend once.
     shown.layers.set(STUB_LAYER);
-    shown.layers.enable(STUB_SEAM_LAYER);
     veil.scenePass.value = 2;
     material.depthWrite = false;
     material.depthFunc = THREE.EqualDepth;
@@ -624,6 +706,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     shown.layers.mask = mask;
     veil.scenePass.value = 1;
     glass(true);
+    // Silhouettes and creases land on the finished faces, under the highlights.
+    if (lines) edges.render(renderer, shown);
     overlay?.();
     renderer.autoClear = autoClear;
   };
@@ -734,15 +818,22 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       }
       // Geometry is unchanged between the main, thumbnail, glow and outline passes.
       if (appearanceChanged && markBatch?.sync()) fitLines(markBatch.group);
+      if (outlineDirty.size) syncOutlines();
       // Update transforms once, including any frame callback's changes, before all passes.
       scene.updateMatrixWorld();
       if (thumbsStale) drawThumbs();
       const shown = active();
-      drawScene(shown, () => {
-        if (glowing) glow.render(scene, shown, () => seedOccluders(shown));
-        if (outlined.children.length)
-          outline.render(scene, shown, outlined, () => seedOccluders(shown));
-      });
+      const lines = edges.on() && byId.length > 0;
+      if (lines) refreshIds(shown);
+      drawScene(
+        shown,
+        () => {
+          if (glowing) glow.render(scene, shown, () => seedOccluders(shown));
+          if (outlined.children.length)
+            outline.render(scene, shown, outlined, () => seedOccluders(shown));
+        },
+        lines,
+      );
       // The drawing buffer is this frame's only until the task ends: toBlob copies it now.
       for (const done of stills.splice(0)) canvas.toBlob(done, "image/png");
       if (measuring) fence(started);
@@ -888,6 +979,10 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     {
       layer: Layer3D;
       group: THREE.Group;
+      /** What the group draws, taken as it was built (`layer-signature.ts`). */
+      signature: string;
+      /** The latest other layer object proven to draw the same thing. */
+      twin?: Layer3D;
       appearance?: {
         revision: number;
         state: IssueState;
@@ -923,7 +1018,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   /** The one re-apply path: a theme change or a look change re-reads grounds and re-tints. */
   const applyLook = () => {
     layerRevision++;
-    routeGeometryDirty = true;
     const next = sceneGrounds(mount, look);
     ground.copy(next.ground);
     ink.copy(next.ink);
@@ -931,7 +1025,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     applyStage();
     byId.forEach((_, id) => tint(id, marked.get(id) ?? null));
     thumbsStale = true;
-    paintNow(...painted);
+    applyVisibility();
   };
   const theme = new MutationObserver(applyLook);
   theme.observe(document.documentElement, {
@@ -1011,185 +1105,107 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   const outlined = new THREE.Group();
   outlined.position.copy(origin);
   scene.add(outlined);
-  const envelopes = new THREE.Group();
-  scene.add(envelopes);
-  let edgesOf = surfaceEdges(meshes);
-  const routes = new THREE.Group();
-  scene.add(routes);
-  let routeStamp = "";
-  const rebuildRoutes = () => {
-    const ids = paints.flatMap(({ tier }, id) =>
-      (tier === "subject" || tier === "stub" || tier === "obstacle") && batch.getVisibleAt(id)
-        ? [id]
-        : [],
-    );
-    const stamp = JSON.stringify([
-      ids.map((id) => [id, paints[id]]),
-      look.routes,
-      grounds.subject.getHex(),
-      grounds.obstacle.getHex(),
-      huesStamp,
-    ]);
-    if (stamp === routeStamp) return;
-    routeStamp = stamp;
-    while (routes.children.length) {
-      const child = routes.children[0]!;
-      routes.remove(child);
-      disposeTree(child);
-    }
-    // One draw per (tier, ink): stub seams live on their own layer, drawn above the stub fill.
-    const groups = new Map<string, { hex: number; stub: boolean; positions: number[] }>();
-    for (const id of ids) {
-      const p = paints[id]!;
-      const hex = (
-        p.tier === "obstacle"
-          ? grounds.obstacle
-          : routeColour(subjectHue(p), p, isDark(), subjectL(p))
-      ).getHex();
-      const stub = p.tier === "stub";
-      const key = `${stub}|${hex}`;
-      const group = groups.get(key) ?? { hex, stub, positions: [] };
-      for (const n of edgesOf(byId[id]!, look.routes.edgeAngle)) group.positions.push(n);
-      groups.set(key, group);
-    }
-    for (const { hex, stub, positions } of groups.values()) {
-      const lines = routeLines(positions, new THREE.Color(hex), look);
-      if (stub) {
-        // Stub bodies stay whole (proximity must not lie); their seams fade with the reach, like
-        // context lines, so a neighbour's outline never runs past the proximity space.
-        lines.layers.set(STUB_SEAM_LAYER);
-        lines.material.fog = true;
-        veilOutline(lines.material, veil, true);
-      }
-      applyClip(lines.material);
-      fitLines(lines);
-      routes.add(lines);
-    }
-  };
+  /** Context bounds proxies, by scene index: drawn as box edges, never as faces. */
+  let ghosts: number[] = [];
   const contextLines = new THREE.LineSegments(new THREE.BufferGeometry(), contextMaterial);
   contextLines.frustumCulled = false;
   contextLines.renderOrder = 2;
   scene.add(contextLines);
   const syncContextLines = () => (contextLines.visible = contextMode !== "off");
   let fieldRevision = 0;
-  let contextStamp = "";
-  /** Creases of visible context whose reach can show: a segment is kept if any of its two ends or
-   * its middle lies inside the veil's far edge. The fragment fade does the rest. */
-  const rebuildContextLines = () => {
-    const ids = byId.flatMap((_, id) =>
-      paints[id]!.tier === "context" && batch.getVisibleAt(id) ? [id] : [],
-    );
-    const stamp = JSON.stringify([ids, fieldRevision, veil.veilFar.value]);
-    if (stamp === contextStamp) return;
-    contextStamp = stamp;
-    const positions: number[] = [];
+  let ghostRevision = 0;
+  let ghostStamp = "";
+  /** The shown ghosts whose reach can show: a box is kept when its nearest possible point lies
+   * inside the veil's far edge (one field read per box). The fragment fade does the rest. */
+  const rebuildGhosts = () => {
     const reach = veil.veilFar.value;
-    for (const id of ids) {
-      const edges = edgesOf(byId[id]!, CONTEXT_CREASE_DEG);
-      for (let n = 0; n + 5 < edges.length; n += 6) {
-        const a = [edges[n]!, edges[n + 1]!, edges[n + 2]!];
-        const b = [edges[n + 3]!, edges[n + 4]!, edges[n + 5]!];
-        const m = a.map((v, i) => (v + b[i]!) / 2);
-        if ([a, m, b].some((point) => veilDistance(field, point) < reach))
-          positions.push(...a, ...b);
+    const stamp = `${ghostRevision}|${fieldRevision}|${reach}`;
+    if (stamp === ghostStamp) return;
+    ghostStamp = stamp;
+    const kept = ghosts.filter((id) => {
+      const box = byId[id]!.primitive;
+      if (box?.kind !== "oriented-box" || !batch.getVisibleAt(id)) return false;
+      return veilDistance(field, box.box.center) - Math.hypot(...box.box.halfSize) < reach;
+    });
+    const positions = new Float32Array(kept.length * GHOST_EDGES.length * 3);
+    const corner = new THREE.Vector3();
+    let at = 0;
+    for (const id of kept) {
+      // Bounds-centred like the batch, so a far-from-origin model keeps its hairlines steady.
+      const matrix = primitiveMatrix(byId[id]!.primitive!, origin);
+      for (const n of GHOST_EDGES) {
+        corner.set(n & 1 ? 0.5 : -0.5, n & 2 ? 0.5 : -0.5, n & 4 ? 0.5 : -0.5).applyMatrix4(matrix);
+        corner.toArray(positions, at);
+        at += 3;
       }
     }
+    contextLines.position.copy(origin);
     contextLines.geometry.dispose();
     contextLines.geometry = new THREE.BufferGeometry().setAttribute(
       "position",
-      new THREE.Float32BufferAttribute(positions, 3),
+      new THREE.BufferAttribute(positions, 3),
     );
   };
   const batchIdByKey = new Map(byId.map((instance, id) => [instance.key, id]));
-  let envelopeStamp = "";
-  const rebuildEnvelopes = () => {
-    const ids = byId.flatMap((_, id) =>
-      paints[id]!.tier === "envelope" && batch.getVisibleAt(id) ? [id] : [],
-    );
-    const stamp = JSON.stringify([ids, look.shell, grounds.shell.getHex()]);
-    if (stamp === envelopeStamp) return;
-    envelopeStamp = stamp;
-    while (envelopes.children.length) {
-      const child = envelopes.children[0]!;
-      envelopes.remove(child);
-      disposeTree(child);
-    }
-    if (!ids.length) return;
-    const positions: number[] = [];
-    for (const id of ids)
-      for (const n of edgesOf(byId[id]!, look.shell.edgeAngle)) positions.push(n);
-    const lines = shellLines(positions, grounds.shell, look);
-    applyClip(lines.material);
-    fitLines(lines);
-    envelopes.add(lines);
-  };
   const marked = new Map<number, Mark>();
   /** Revit ids of the selected elements, for marks standing on them. */
   const selectedIds = new Set<number>();
   const litIds = new Set<number>();
-  let hoveredElement: string | null = null;
-  type Paint = [
-    selected: ReadonlySet<string> | undefined,
-    hidden: ReadonlySet<string> | undefined,
-    isolated: ReadonlySet<string> | null | undefined,
-    lit: ReadonlySet<string> | undefined,
-  ];
-  let painted: Paint = [undefined, undefined, undefined, undefined];
-  let routeGeometryDirty = true;
-  const paintNow = (...[selected, hidden, isolated, lit]: Paint) => {
+  /** What the page asked to be painted. Held by reference: the sets are never mutated. */
+  let selectedKeys = NO_KEYS;
+  let litKeys = NO_KEYS;
+  let hiddenKeys = NO_KEYS;
+  let isolatedKeys: ReadonlySet<string> | null = null;
+  let hoveredKey: string | null = null;
+  let hoveredId: number | undefined;
+  let marksChanged = false;
+  /** Marks whose outline mesh no longer matches `marked`; rebuilt once, on the next frame. */
+  const outlineDirty = new Set<Mark>();
+  /** One element's mark from what is painted now. Its fill and outline follow in place; nothing
+   * else is touched, so a hover costs the element left and the element entered. */
+  const remark = (id: number) => {
+    const { key } = byId[id]!;
+    const mark = batch.getVisibleAt(id)
+      ? attentionMark(selectedKeys.has(key), id === hoveredId, litKeys.has(key))
+      : null;
+    const before = marked.get(id) ?? null;
+    if (mark === before) return;
+    if (mark) marked.set(id, mark);
+    else marked.delete(id);
+    tint(id, mark);
+    if (before) outlineDirty.add(before);
+    if (mark) outlineDirty.add(mark);
+    marksChanged = true;
+  };
+  /** After a batch of `remark`s: what marks standing on those elements read, then one frame. */
+  const settleMarks = () => {
+    if (!marksChanged) return;
+    marksChanged = false;
     layerRevision++;
-    hasContext = false;
-    hasShell = false;
-    const next = new Map<number, Mark>();
-    byId.forEach(({ key, categoryId }, id) => {
-      const shown =
-        !hidden?.has(key) &&
-        (!isolated || isolated.has(key)) &&
-        contextVisible(categoryId, paints[id]!.tier, look.layers, paints[id]!.neighbour);
-      if (batch.getVisibleAt(id) !== shown) {
-        batch.setVisibleAt(id, shown);
-        routeGeometryDirty = true;
-      }
-      hasContext ||= shown && paints[id]!.tier === "context";
-      hasShell ||= shown && paints[id]!.tier === "envelope";
-      const cap = caps.get(id);
-      if (cap) cap.visible = shown && !clipVolume?.preview;
-      const mark: Mark | null = !shown
-        ? null
-        : attentionMark(!!selected?.has(key), key === hoveredElement, !!lit?.has(key));
-      if (mark) next.set(id, mark);
-      if (mark !== (marked.get(id) ?? null)) tint(id, mark);
-    });
-    marked.clear();
-    // Selection and hover change ink, not route geometry. Do not serialize the whole building
-    // merely to discover that its route stamp is unchanged on every pointer crossing.
-    if (routeGeometryDirty) {
-      rebuildEnvelopes();
-      rebuildRoutes();
-      rebuildContextLines();
-      routeGeometryDirty = false;
-    }
     selectedIds.clear();
     litIds.clear();
-    for (const [id, mark] of next) {
-      marked.set(id, mark);
+    for (const [id, mark] of marked) {
       const revitId = byId[id]!.revitId;
-      if (revitId != null) litIds.add(revitId);
-      if (mark === "selected" && revitId != null) selectedIds.add(revitId);
+      if (revitId == null) continue;
+      litIds.add(revitId);
+      if (mark === "selected") selectedIds.add(revitId);
     }
-    for (const child of [...outlined.children]) {
-      outlined.remove(child);
-      disposeTree(child);
-    }
-    for (const mark of ["selected", "lit", "hover"] as const) {
+    render();
+  };
+  /** The silhouette mask meshes of the marks that changed; the others keep theirs. */
+  const syncOutlines = () => {
+    for (const mark of outlineDirty) {
+      for (const child of outlined.children.filter((child) => child.userData.mark === mark)) {
+        outlined.remove(child);
+        disposeTree(child);
+      }
       const marks = [...marked].filter(([, m]) => m === mark).slice(0, OUTLINED);
       // One mesh per tier: context outlines veil (`veilOutline`), subject outlines do not.
       for (const context of [false, true]) {
-        const ids = marks.filter(
-          ([id]) => (paintOf(byId[id]!, paintBy).tier === "context") === context,
-        );
-        if (!ids.length) continue;
-        const sources = ids.map(([id]) => instancePositions(meshes, byId[id]!));
+        const sources = marks
+          .filter(([id]) => (paints[id]!.tier === "context") === context)
+          .map(([id]) => instancePositions(meshes, byId[id]!));
+        if (!sources.length) continue;
         const positions = new Float32Array(sources.reduce((n, p) => n + p.length, 0));
         let at = 0;
         for (const source of sources) {
@@ -1216,19 +1232,45 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         veilOutline(mesh.material, veil, context);
         mesh.layers.set(OUTLINE_LAYER);
         mesh.frustumCulled = false;
+        mesh.userData.mark = mark;
         outlined.add(mesh);
       }
     }
-    render();
+    outlineDirty.clear();
+  };
+  /** What is shown at all: the hidden and isolated sets and the look's context filters. The one
+   * pass over every element, run when those change, never for a selection or a hover. */
+  const applyVisibility = () => {
+    hasContext = false;
+    hasShell = false;
+    hasStub = false;
+    byId.forEach(({ key, categoryId }, id) => {
+      const { tier, neighbour } = paints[id]!;
+      const ghost = isGhost(paints[id]!, byId[id]!);
+      const shown =
+        !hiddenKeys.has(key) &&
+        (!isolatedKeys || isolatedKeys.has(key)) &&
+        contextVisible(categoryId, tier, look.layers, neighbour);
+      if (batch.getVisibleAt(id) !== shown) {
+        batch.setVisibleAt(id, shown);
+        if (ghost) ghostRevision++;
+        else idsRevision++;
+      }
+      hasContext ||= shown && tier === "context" && !ghost;
+      hasShell ||= shown && tier === "envelope";
+      hasStub ||= shown && tier === "stub";
+      const cap = caps.get(id);
+      if (cap) cap.visible = shown && !clipVolume?.preview;
+      remark(id);
+    });
+    rebuildGhosts();
+    marksChanged = true;
+    settleMarks();
   };
 
-  // Inspection prefers the subject through its translucent surroundings, then nearest in that tier.
-  // This callback outlives replacement. Do not create it in the async preparation scope: that
-  // scope also contains comparison closures over ~140 MB of temporary worker arrays.
-  const pickPriority = (i: SceneInstance) => (paintOf(i, paintBy).tier === "context" ? 0 : 1);
-  let pick = createFacePicker(batch, pickPriority);
   const rebuildCaps = () => {
     const stamp = JSON.stringify([clipVolume?.section, look.section.cap]);
+    idsRevision++;
     if (clipVolume?.preview) {
       caps.forEach((cap) => {
         cap.visible = false;
@@ -1276,11 +1318,14 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       });
       applyClip(capMaterial);
       veilMaterial(capMaterial, veil, "tier");
+      // A cut face is its element's: it names the same instance its batch faces do.
+      writeElementIds(capMaterial, idState, batch.localOf(id));
       const cap = new THREE.Mesh(geometry, capMaterial);
       cap.position.copy(origin);
       cap.visible = batch.getVisibleAt(id);
       if (paints[id]!.tier === "context") cap.layers.set(CONTEXT_LAYER);
       else if (paints[id]!.tier === "envelope") cap.layers.set(SHELL_LAYER);
+      else cap.layers.enable(ID_LAYER);
       scene.add(cap);
       caps.set(id, cap);
       tint(id, marked.get(id) ?? null);
@@ -1288,18 +1333,36 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   };
   const capRay = new THREE.Raycaster();
   capRay.layers.enableAll();
+  /** The element an id pixel names. Context is a surface the pointer can meet only as the glass
+   * pane: in lines mode its pixels carry lines, never a pick. */
+  const elementOf = (code: ElementCode | null): SceneInstance | null => {
+    if (!code || (code.context && contextMode !== "glass")) return null;
+    const id = batch.elementAt(code.translucent, code.instance);
+    return id === undefined ? null : (byId[id] ?? null);
+  };
+  /** A layer's drawing, built once, with what it draws taken before any material is extended. */
+  const drawLayer = (layer: Layer3D) => {
+    const group = new THREE.Group();
+    group.name = layer.key;
+    layer.build(group);
+    return { group, signature: layerSignature(layer, group) };
+  };
   const api = {
     meshes: () => meshes,
     clear() {
       api.setLayers([]);
       batch.disposeExcept();
       batch = new FaceBatches(undefined, undefined, []);
-      for (const group of [outlined, routes, envelopes]) {
-        for (const child of group.children.slice()) {
-          group.remove(child);
-          disposeTree(child);
-        }
+      for (const child of outlined.children.slice()) {
+        outlined.remove(child);
+        disposeTree(child);
       }
+      marked.clear();
+      outlineDirty.clear();
+      hoveredId = undefined;
+      ghosts = [];
+      ghostRevision++;
+      idsRevision++;
       caps.forEach((cap) => {
         scene.remove(cap);
         disposeTree(cap);
@@ -1311,11 +1374,10 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       batchIdByKey.clear();
       meshes = new SceneMeshes(new Float32Array(), bounds, []);
       paintBy = undefined;
-      edgesOf = () => new Float32Array();
-      pick = createFacePicker(batch, pickPriority);
       field = { data: new Uint8Array([255]), dims: [1, 1, 1], min: [0, 0, 0], cellFt: 1 };
       fieldRevision++;
       setVeilField(veil, field);
+      rebuildGhosts();
     },
     frameBounds: () => bounds,
     /** Camera zoom belongs to the caller's picture, independently of edit geometry bounds. */
@@ -1351,22 +1413,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         throw error;
       }
       const reusedDepth = !!incoming.depth && incoming.depth.mesh === batch.depth?.mesh;
-      // Keep immutable world-space edges and their programs only when their exact arrays match.
-      // Matching keys alone would reuse stale lines after geometry or edge-angle changes.
-      const sameEdges =
-        preserveLayers &&
-        next.instances.every((instance, index) => {
-          const angle = ready.angles[index];
-          if (angle == null) return true;
-          const id = batchIdByKey.get(instance.key);
-          if (id === undefined) return false;
-          const previous = edgesOf(byId[id]!, angle),
-            edge = ready.edges[index];
-          return (
-            !!edge && previous.length === edge.length && edge.every((n, i) => n === previous[i])
-          );
-        });
-      mark("uploaded", { instances: next.instances.length, reusedDepth, sameEdges });
+      mark("uploaded", { instances: next.instances.length, reusedDepth });
       let owned = true;
       return {
         release() {
@@ -1390,11 +1437,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           });
           caps.clear();
           capStamp = "";
-          for (const group of sameEdges ? [outlined] : [outlined, routes, envelopes]) {
-            for (const child of group.children.slice()) {
-              group.remove(child);
-              disposeTree(child);
-            }
+          for (const child of outlined.children.slice()) {
+            outlined.remove(child);
+            disposeTree(child);
           }
           batch.disposeExcept(incoming);
           batch = incoming;
@@ -1405,6 +1450,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           // sorts a whole batch, and the discarded half used to cost as much as the drawn one.
           batch.depth?.mesh.layers.enable(OCCLUDER_LAYER);
           batch.depth?.mesh.layers.enable(STUB_LAYER);
+          batch.depth?.mesh.layers.enable(ID_LAYER);
           batch.translucent?.mesh.layers.set(CONTEXT_LAYER);
           batch.translucent?.mesh.layers.enable(SHELL_LAYER);
           batch.addTo(scene);
@@ -1413,6 +1459,10 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           paints.splice(0, paints.length, ...nextPaints);
           batchIdByKey.clear();
           byId.forEach((i, id) => batchIdByKey.set(i.key, id));
+          ghosts = byId.flatMap((i, id) => (isGhost(paints[id]!, i) ? [id] : []));
+          ghostRevision++;
+          idsRevision++;
+          hoveredId = hoveredKey === null ? undefined : batchIdByKey.get(hoveredKey);
           LOOK.offer(
             "layers",
             "hiddenCategories",
@@ -1432,28 +1482,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
           field = ready.field;
           fieldRevision++;
           setVeilField(veil, field);
-          edgesOf = preparedEdges(meshes, ready.edges, ready.angles, batchIdByKey);
-          // Edge angles are structural: publish them with their prepared edge storage. Theme,
-          // colour and opacity still apply immediately to the accepted geometry.
-          if (
-            look.shell.edgeAngle !== plan.shellAngle ||
-            look.routes.edgeAngle !== plan.routeAngle
-          ) {
-            look = {
-              ...look,
-              shell: { ...look.shell, edgeAngle: plan.shellAngle },
-              routes: { ...look.routes, edgeAngle: plan.routeAngle },
-            };
-          }
-
-          pick = createFacePicker(batch, pickPriority);
+          // Scene indices changed owners: every mark is re-derived, every outline rebuilt.
           marked.clear();
-          if (!sameEdges) {
-            routeStamp = "";
-            envelopeStamp = "";
-            contextStamp = "";
-          }
-          routeGeometryDirty = true;
+          for (const mark of ["selected", "lit", "hover"] as const) outlineDirty.add(mark);
           byId.forEach((_, id) => tint(id));
           subjectBounds =
             boundsOfInstances(meshes, (i) => paintOf(i, paintBy).tier !== "context") ??
@@ -1463,7 +1494,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
             : null;
           returning = null;
           applyStage();
-          paintNow(...painted);
+          applyVisibility();
           rebuildCaps();
           thumbsStale = true;
           moves.dispatchEvent({ type: "change" });
@@ -1484,42 +1515,58 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     moves,
     /** The camera the picture shows now: the orbit's, or the plane's. */
     active,
-    pick(ray: THREE.Ray, clip?: (hit: Pick) => boolean) {
-      const kept = (hit: Pick) => {
-        if (!clipContains(clipVolume, hit.point, origin.toArray())) return false;
-        // Only the glass pane the picture draws is pickable; creases and faded panes are not.
+    /** The element the picture shows under the pointer, read now: one pixel of the id buffer.
+     * For a press that must answer in its own event (a click, a context menu). */
+    pickElement(at: { clientX: number; clientY: number }): SceneInstance | null {
+      if (!byId.length) return null;
+      refreshIds(active());
+      const pixel = pixelAt(canvas, at, ids.width(), ids.height());
+      return pixel ? elementOf(ids.read(pixel.x, pixel.y)) : null;
+    },
+    /** The same element without waiting on the GPU, for the moving pointer. It resolves a frame
+     * or two later; an answer for a scene that was replaced meanwhile is null. */
+    async pickElementSoon(at: { clientX: number; clientY: number }) {
+      if (!byId.length) return null;
+      refreshIds(active());
+      const pixel = pixelAt(canvas, at, ids.width(), ids.height());
+      if (!pixel) return null;
+      const asked = batch;
+      const code = await ids.readSoon(pixel.x, pixel.y);
+      return asked === batch ? elementOf(code) : null;
+    },
+    /** A click's hit: the element from the id buffer, then the world point where the pointer's
+     * ray first meets that one element's surviving surface (its own triangles or its cut face). */
+    pick(at: { clientX: number; clientY: number }): Pick | null {
+      const instance = api.pickElement(at);
+      const ray = instance && rayAt(canvas, at, active());
+      if (!instance || !ray) return null;
+      const id = batchIdByKey.get(instance.key)!;
+      const kept = (point: THREE.Vector3) =>
+        clipContains(clipVolume, point.toArray(), origin.toArray());
+      let point = batch.pointOn(id, ray, kept);
+      const cap = caps.get(id);
+      if (cap?.visible) {
+        capRay.ray.copy(ray);
+        const cut = capRay.intersectObject(cap, false).find((hit) => kept(hit.point))?.point;
         if (
-          paintOf(hit.instance, paintBy).tier === "context" &&
-          !contextPickable(contextMode, veilDistance(field, hit.point), {
-            near: veil.veilNear.value,
-            far: veil.veilFar.value,
-            curve: veil.veilCurve.value,
-            fill: veil.veilFill.value,
-          })
+          cut &&
+          (!point ||
+            cut.distanceToSquared(ray.origin) <
+              new THREE.Vector3(...point).distanceToSquared(ray.origin))
         )
-          return false;
-        return clip?.(hit) ?? true;
-      };
-      let hit = pick(ray, kept);
-      capRay.ray.copy(ray);
-      for (const [id, cap] of caps) {
-        if (!cap.visible) continue;
-        const point = capRay
-          .intersectObject(cap, false)
-          .find(({ point }) => kept({ instance: byId[id]!, point: point.toArray() }))?.point;
-        if (!point) continue;
-        const next: Pick = { instance: byId[id]!, point: point.toArray() };
-        const rank = paints[id]!.tier === "context" ? 0 : 1;
-        const prior = hit ? (paintOf(hit.instance, paintBy).tier === "context" ? 0 : 1) : -1;
-        if (
-          rank > prior ||
-          (rank === prior &&
-            point.distanceToSquared(ray.origin) <
-              new THREE.Vector3(...hit!.point).distanceToSquared(ray.origin))
-        )
-          hit = next;
+          point = cut.toArray();
       }
-      return hit;
+      // The pixel is the element's, so a ray that grazes past every triangle still names it:
+      // answer with the ray's closest approach to the element.
+      const box = point ? null : boundsOfInstances(meshes, (i) => i === instance);
+      return {
+        instance,
+        point:
+          point ??
+          ray
+            .closestPointToPoint(new THREE.Vector3(...center(box ?? bounds)), new THREE.Vector3())
+            .toArray(),
+      };
     },
     pickIssue(at: { clientX: number; clientY: number }): IssueTarget | null {
       const rect = canvas.getBoundingClientRect();
@@ -1615,6 +1662,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       render();
     },
     setThumbs(next: Partial<Record<PlaneAxis, HTMLCanvasElement | null>>) {
+      const axes = new Set([...Object.keys(thumbs), ...Object.keys(next)]) as Set<PlaneAxis>;
+      if ([...axes].every((axis) => (thumbs[axis] ?? null) === (next[axis] ?? null))) return;
       thumbs = next;
       thumbsStale = true;
       render();
@@ -1628,19 +1677,42 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       framed = "";
       tell();
     },
-    paint(...args: Paint) {
-      // The thumbnails are each axis's overview: they redraw when what is shown changes, never for
-      // a selection or a hover. A redraw is three scene renders and a GPU readback, ~200 ms of
-      // main thread on a 1,600-element capture, which every click and hover used to pay.
-      if (args[1] !== painted[1] || args[2] !== painted[2]) thumbsStale = true;
-      painted = args;
-      paintNow(...args);
+    /** What is selected, hidden, isolated and lit, by element key. Compared by content: an equal
+     * set under a new object does nothing, and a changed one re-marks only the keys that moved. */
+    paint(
+      selected: ReadonlySet<string> = NO_KEYS,
+      hidden: ReadonlySet<string> = NO_KEYS,
+      isolated: ReadonlySet<string> | null = null,
+      lit: ReadonlySet<string> = NO_KEYS,
+    ) {
+      const reshown = !sameKeys(hidden, hiddenKeys) || !sameKeys(isolated, isolatedKeys);
+      const moved = [...changedKeys(selectedKeys, selected), ...changedKeys(litKeys, lit)];
+      selectedKeys = selected;
+      litKeys = lit;
+      hiddenKeys = hidden;
+      isolatedKeys = isolated;
+      if (reshown) {
+        // The thumbnails are each axis's overview: they redraw when what is shown changes, never
+        // for a selection or a hover (three scene renders and a GPU readback, ~200 ms).
+        thumbsStale = true;
+        return applyVisibility();
+      }
+      for (const key of moved) {
+        const id = batchIdByKey.get(key);
+        if (id !== undefined) remark(id);
+      }
+      settleMarks();
     },
-    /** The element under the pointer: a lighter fill and a thin outline. Null when none. */
+    /** The element under the pointer: a lighter fill and a thin outline. Null when none. Only
+     * the element left and the element entered change. */
     hoverElement(key: string | null) {
-      if (key === hoveredElement) return;
-      hoveredElement = key;
-      paintNow(...painted);
+      if (key === hoveredKey) return;
+      hoveredKey = key;
+      const before = hoveredId;
+      hoveredId = key === null ? undefined : batchIdByKey.get(key);
+      if (before !== undefined) remark(before);
+      if (hoveredId !== undefined) remark(hoveredId);
+      settleMarks();
     },
     /** Re-apply a changed look (the dev knobs) without rebuilding the scene. */
     setLook(next: Look) {
@@ -1648,35 +1720,31 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       const changedBounds =
         next.camera.zoomOutFactor !== look.camera.zoomOutFactor ||
         next.camera.panMargin !== look.camera.panMargin;
-      look =
-        next.shell.edgeAngle === look.shell.edgeAngle &&
-        next.routes.edgeAngle === look.routes.edgeAngle
-          ? next
-          : {
-              ...next,
-              shell: { ...next.shell, edgeAngle: look.shell.edgeAngle },
-              routes: { ...next.routes, edgeAngle: look.routes.edgeAngle },
-            };
+      look = next;
       applyLook();
       rebuildCaps();
       if (changedBounds) returnInside();
     },
     /** Purely visual: no capture or distance-field bake when a context layer changes. */
     setContextMode(mode: ContextMode = "glass", radiusFt?: number) {
+      if (mode === contextMode && radiusFt === contextRadiusFt) return;
       contextRadiusFt = radiusFt;
       contextMode = mode;
       setVeilLook(veil, look.veil, contextRadiusFt);
       syncContextLines();
-      rebuildContextLines();
+      rebuildGhosts();
+      idsRevision++;
       thumbsStale = true;
       render();
     },
     /** Hue table and Colour dial: retint only, no capture or bake. */
     setHues(next: Kinds, mode: ColourMode) {
+      // The table is plain data: an equal one under a new object retints nothing.
+      const stamp = JSON.stringify([next, mode]);
+      if (stamp === huesStamp) return;
+      huesStamp = stamp;
       kinds = next;
       colourMode = mode;
-      huesStamp = JSON.stringify([next, mode]);
-      routeGeometryDirty = true;
       byId.forEach((_, id) => tint(id, marked.get(id) ?? null));
       thumbsStale = true;
       render();
@@ -1684,26 +1752,34 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     /** Presentation cannot change the accepted structural plan or start a worker. */
     setAppearance(plan: ScenePlan, next: PaintOf | undefined) {
       paintBy = planPaint(plan, next);
-      routeGeometryDirty = true;
-      byId.forEach((instance, id) => {
+      // The plan pins every tier, so a new callback can only move inks. Compare what it answers,
+      // never its identity: an equal answer retints nothing and redraws no thumbnail.
+      const changed = byId.flatMap((instance, id) => {
         const paint = paintOf(instance, paintBy);
+        const same = samePaint(paint, paints[id]!);
         paints[id] = paint;
+        return same ? [] : [id];
       });
-      byId.forEach((_, id) => tint(id, marked.get(id) ?? null));
-      caps.forEach((cap, id) =>
-        cap.layers.set(
-          paints[id]!.tier === "context"
-            ? CONTEXT_LAYER
-            : paints[id]!.tier === "envelope"
-              ? SHELL_LAYER
-              : 0,
-        ),
-      );
-      paintNow(...painted);
+      if (!changed.length) return;
+      for (const id of changed) tint(id, marked.get(id) ?? null);
       thumbsStale = true;
       render();
     },
     setClip(volume: ClipVolume | null | undefined, sourceBounds = meshes.bounds) {
+      // The same cut under a new object clips, caps and redraws nothing.
+      const stamp = JSON.stringify([
+        volume && [
+          Array.from(volume.data),
+          volume.counts,
+          volume.keepInside,
+          volume.section,
+          volume.preview,
+        ],
+        center(sourceBounds),
+        origin.toArray(),
+      ]);
+      if (stamp === clipStamp) return;
+      clipStamp = stamp;
       volume = rebaseClip(volume, center(sourceBounds), origin.toArray());
       layerRevision++;
       clipVolume = volume;
@@ -1726,14 +1802,28 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       thumbsStale = true;
       render();
     },
-    /** One group per key, rebuilt when its layer object is replaced, disposed when its key leaves. */
+    /** One group per key, kept while its layer draws the same thing (`layer-signature.ts`),
+     * rebuilt when the drawing changes, disposed when its key leaves. A page that hands over new
+     * layer objects for an unchanged picture rebuilds no group, batch or thumbnail. */
     setLayers(next: readonly Layer3D[] = []) {
-      // An equal layer list must not schedule three thumbnail renders and GPU readbacks.
-      if (
-        layers.size === next.length &&
-        next.every((layer) => layers.get(layer.key)?.layer === layer)
-      )
-        return;
+      const fresh = new Map<string, ReturnType<typeof drawLayer>>();
+      const kept = next.map((layer) => {
+        const held = layers.get(layer.key);
+        if (!held) return false;
+        if (held.layer === layer || held.twin === layer) return true;
+        const drawn = drawLayer(layer);
+        if (
+          drawn.signature === held.signature &&
+          held.layer.damage?.meshes === layer.damage?.meshes
+        ) {
+          disposeTree(drawn.group);
+          held.twin = layer;
+          return true;
+        }
+        fresh.set(layer.key, drawn);
+        return false;
+      });
+      if (layers.size === next.length && kept.every(Boolean)) return;
       if (damageBatch) {
         scene.remove(damageBatch.group);
         damageBatch.dispose();
@@ -1743,7 +1833,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         markBatch.dispose();
       }
       for (const [key, held] of layers) {
-        if (next.includes(held.layer)) continue;
+        if (next.some((layer, index) => layer.key === key && kept[index])) continue;
         scene.remove(held.group);
         disposeTree(held.group);
         layers.delete(key);
@@ -1751,9 +1841,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       }
       for (const layer of next) {
         if (layers.has(layer.key)) continue;
-        const group = new THREE.Group();
-        group.name = layer.key;
-        layer.build(group);
+        const { group, signature } = fresh.get(layer.key) ?? drawLayer(layer);
         group.traverse((object) => {
           if (object instanceof THREE.Mesh || object instanceof THREE.Line)
             for (const m of [object.material].flat() as THREE.Material[]) {
@@ -1762,10 +1850,12 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
             }
         });
         scene.add(group);
-        layers.set(layer.key, { layer, group });
+        layers.set(layer.key, { layer, group, signature });
         if (layer.targets?.length) reachOf.set(layer.key, segmentsOf(group));
       }
-      damageBatch = next.some((layer) => layer.damage) ? createDamageBatch(next, occluded) : null;
+      // Each kept layer answers by the object its group and appearance were built from.
+      const held = Array.from(layers.values(), ({ layer }) => layer);
+      damageBatch = held.some((layer) => layer.damage) ? createDamageBatch(held, occluded) : null;
       if (damageBatch) {
         damageBatch.group.traverse((object) => {
           if (object instanceof THREE.Mesh) {
@@ -1820,6 +1910,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       material.dispose();
       veil.veilField.value.dispose();
       contextDepth?.dispose();
+      ids.dispose();
+      edges.dispose();
       disposeTree(scene);
       scene.clear();
       glow.dispose();

@@ -152,6 +152,30 @@ export const beyondLabels = (
   }));
 };
 
+/**
+ * The readout line: hovering a context element past a stopping unit names it (no tooltip, whose
+ * air it is); otherwise the fan's own line. Its own component because hover moves with the
+ * pointer: it re-renders this one line, never the walk around it.
+ */
+function BeyondOr({
+  markOf,
+  nameOf,
+  children,
+}: {
+  markOf: ReadonlyMap<number, string>;
+  nameOf: (id: number) => ReactNode;
+  children: ReactNode;
+}) {
+  const { hovered } = useElementAttention();
+  return hovered != null && markOf.has(hovered) ? (
+    <span data-calc-picture-beyond="" className="text-ink-2">
+      {nameOf(hovered)}
+    </span>
+  ) : (
+    children
+  );
+}
+
 export function CalcPicture({
   props,
   snapshot,
@@ -312,9 +336,6 @@ export function CalcPicture({
     const name = namer(id);
     return mark ? `${name} · ${beyondWords(mark)}` : name;
   };
-  // Hovering a context element names it in the readout (no tooltip): whose air it is.
-  const { hovered } = useElementAttention();
-  const hoveredBeyond = hovered != null && beyond.markOf.has(hovered) ? hovered : null;
   const encoding = useMemo(() => {
     const directions = new Map(snapshot.groups.flatMap((g) => [...flowDirections(snapshot, g.id)]));
     const value = encodingFor(page.encoding, scene, directions);
@@ -383,12 +404,8 @@ export function CalcPicture({
       </p>
     );
   const esp = sheet?.overview.totals?.requiredEspInWg ?? null;
-  const summary =
-    hoveredBeyond != null ? (
-      <span data-calc-picture-beyond="" className="text-ink-2">
-        {nameOf(hoveredBeyond)}
-      </span>
-    ) : (
+  const summary = (
+    <BeyondOr markOf={beyond.markOf} nameOf={nameOf}>
       <span data-calc-picture-state="">
         {fan.mark} · port {fan.portIndex} ·{" "}
         {esp == null ? (
@@ -409,7 +426,8 @@ export function CalcPicture({
             </span>
           ))}
       </span>
-    );
+    </BeyondOr>
+  );
   return picture({
     source: props.source,
     label: "fan sheet",

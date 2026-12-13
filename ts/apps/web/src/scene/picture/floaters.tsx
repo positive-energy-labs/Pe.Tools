@@ -10,6 +10,7 @@ import type { Key } from "@pe/ui/write";
 import type { PicturePage } from "@pe/host-contracts/agent";
 import { StageGlobe } from "#/scene/stage-globe";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
+import { useLitElements, type HoverGroup } from "#/scene/lit-elements";
 import type { LiveOrbit } from "#/scene/live-orbit";
 import { Scene3D } from "#/scene/scene3d";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
@@ -56,6 +57,29 @@ export type PictureFloater = Pick<ComponentProps<typeof Floater>, "corner" | "re
   body: ReactNode;
 };
 
+type GlobeLine = readonly (readonly number[])[];
+
+/**
+ * The globe with what the schematic marks: the hover-lit set heavy, the selection underlaid. Its
+ * own component because hover moves with the pointer: it re-renders the globe, not the picture.
+ */
+function LitGlobe(p: {
+  orbit: LiveOrbit;
+  lines: readonly GlobeLine[] | undefined;
+  segments: readonly PictureLine[];
+  hoverGroup?: HoverGroup;
+}) {
+  const elements = useElementIndex();
+  const { lit, selected } = useLitElements(p.hoverGroup);
+  const linesOf = (ids: ReadonlySet<number>) =>
+    p.lines?.filter((_, index) => ids.has(elements.idOf(p.segments[index]?.key ?? "")));
+  const litLines = useMemo(() => linesOf(lit), [p.lines, p.segments, lit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedLines = useMemo(() => linesOf(selected), [p.lines, p.segments, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <StageGlobe orbit={p.orbit} lines={p.lines} litLines={litLines} selectedLines={selectedLines} />
+  );
+}
+
 export function usePictureFloaters({
   picture,
   pose,
@@ -63,8 +87,7 @@ export function usePictureFloaters({
   lines: drawn,
   meshes,
   orbit,
-  lit,
-  selected,
+  hoverGroup,
   swap,
   flat,
 }: {
@@ -74,13 +97,12 @@ export function usePictureFloaters({
   lines: readonly PictureLine[];
   meshes: SceneMeshes | null;
   orbit: LiveOrbit;
-  lit: ReadonlySet<number>;
-  selected: ReadonlySet<number>;
+  /** Hovering an element also lights these on the globe (its section). */
+  hoverGroup?: HoverGroup;
   swap: () => void;
   /** The flat picture, drawn small; absent = the picture has one mode and no corner. */
   flat?: { key: string; label: string; small: () => ReactNode };
 }): PictureFloater[] {
-  const elements = useElementIndex();
   const [globe, setGlobe] = useState(true);
   const [corner, setCorner] = useState(true);
   const segments = useMemo(() => drawn.filter((line) => line.points.length > 1), [drawn]);
@@ -92,11 +114,6 @@ export function usePictureFloaters({
     const k = 0.8 / Math.max(Math.hypot(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ) / 2, 1);
     return segments.map((line) => line.points.map((p) => p.map((v, j) => (v - c[j]!) * k)));
   }, [bounds, segments]);
-  // The globe marks what the schematic marks: the hover-lit set heavy, the selection underlaid.
-  const linesOf = (ids: ReadonlySet<number>) =>
-    lines?.filter((_, index) => ids.has(elements.idOf(segments[index]?.key ?? "")));
-  const litLines = useMemo(() => linesOf(lit), [lines, segments, lit]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedLines = useMemo(() => linesOf(selected), [lines, segments, selected]); // eslint-disable-line react-hooks/exhaustive-deps
   return [
     {
       key: "globe",
@@ -108,7 +125,7 @@ export function usePictureFloaters({
       open: globe && picture === "model",
       toggle: () => setGlobe(!globe),
       body: pose ? (
-        <StageGlobe orbit={orbit} lines={lines} litLines={litLines} selectedLines={selectedLines} />
+        <LitGlobe orbit={orbit} lines={lines} segments={segments} hoverGroup={hoverGroup} />
       ) : (
         <p className="p-2 text-ink-2">no pose yet</p>
       ),
