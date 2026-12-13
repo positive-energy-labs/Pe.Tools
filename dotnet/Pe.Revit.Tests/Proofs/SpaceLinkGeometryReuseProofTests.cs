@@ -148,7 +148,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         // As Scene does: one partition keeps its pack open across captures while another link's partition builds.
         using (first.Store!.Open(_ => null, _ => false)) { // a holder: a link pack opens only witnessed; this one samples nothing
             var second = fixture.Read();
-            Assert.That((second.Reuse!.Held, second.Reuse.Hits, second.Reuse.Appended), Is.EqualTo((false, n, 0)), "Held means another process, never another link of this one.");
+            Assert.That((second.Reuse!.Held, second.Reuse.Hits, second.Reuse.Appended), Is.EqualTo((false, n, 0)), "Concurrent readers share immutable segments.");
             fixture.AssertFresh(second);
         }
     }
@@ -290,7 +290,13 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     [Test]
     public void TripwireDiscardsAPackWithOneCorruptedVertexBeforeAnyHit(UIApplication uiApplication) =>
         AssertCorruptionDiscarded(uiApplication, payload => {
-            if (Fields(payload).Triangles == 0) return false;
+            using var reader = new BinaryReader(new MemoryStream(payload), Encoding.UTF8);
+            reader.ReadString(); // address
+            reader.ReadString(); // host document key
+            if (reader.ReadBoolean()) reader.ReadString();
+            reader.ReadString(); // subject
+            reader.ReadByte(); reader.ReadByte(); // acquisition outcome and reason
+            if (reader.ReadInt32() == 0) return false; // No cube geometry
             payload[payload.Length - 40] ^= 1; // the low mantissa bit of the last triangle's first coordinate
             return true;
         }, mismatched: 1);
@@ -298,33 +304,25 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     [Test]
     public void TripwireDiscardsAPackWhosePayloadVersionNoLongerMatchesItsKey(UIApplication uiApplication) =>
         AssertCorruptionDiscarded(uiApplication, payload => {
-            var (text, start, _) = Fields(payload);
+            using var reader = new BinaryReader(new MemoryStream(payload), Encoding.UTF8);
+            var text = reader.ReadString();
+            var start = (int)reader.BaseStream.Position - Encoding.UTF8.GetByteCount(text);
             var at = start + text.IndexOf('|') + 1; // first hex digit of `UniqueId|VersionGuid|kind`
             payload[at] = (byte)(payload[at] == (byte)'0' ? '1' : '0');
             return true;
         }, mismatched: 0);
 
-    /// <summary>The payload's key text, the offset where it starts, and its triangle count (the layout `LinkedGeometryStore.Encode` writes).</summary>
-    private static (string Text, int Start, int Triangles) Fields(byte[] payload) {
-        using var reader = new BinaryReader(new MemoryStream(payload), Encoding.UTF8);
-        reader.ReadInt32();
-        var text = reader.ReadString();
-        var start = (int)reader.BaseStream.Position - Encoding.UTF8.GetByteCount(text);
-        reader.ReadString(); reader.ReadString(); reader.ReadString(); // worksets, rows, acquisition
-        return (text, start, reader.ReadInt32());
-    }
-
     private static void AssertCorruptionDiscarded(UIApplication uiApplication, Func<byte[], bool> corrupt, int mismatched) {
         // Only the cubes are read, so the pack holds fewer records than the tripwire's minimum sample and every one is re-read.
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
-        var path = fixture.Read().Store!.PackPath;
+        var path = Directory.GetFiles(fixture.Read().Store!.SegmentDirectory, "*.pseg").Single();
         Fixture.Rewrite(path, corrupt);
         LinkedGeometryStore.Witnessed.Clear(); // as a new process: the tripwire has not run on this pack
         var read = fixture.Read();
         Assert.That(read.Reuse!.Hits, Is.Zero, "No record is served from a pack the tripwire refused.");
         Assert.That((read.Reuse.Discarded, read.Reuse.Mismatched), Is.EqualTo((true, mismatched)));
         fixture.AssertFresh(read);
-        // The pack was emptied in place and refilled with this lifetime's fresh captures under a new generation, served unsampled.
+        // The rejected segment was replaced with this lifetime's fresh captures under a new generation, served unsampled.
         var again = fixture.Read();
         Assert.That((again.Reuse!.Hits, again.Reuse.Sampled, again.Reuse.Discarded), Is.EqualTo((read.Reuse.Appended, 0, false)));
         fixture.AssertFresh(again);
@@ -443,22 +441,28 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         ///     the key check can see it.</summary>
         public static void Rewrite(string pack, Func<byte[], bool> corrupt) {
             var bytes = File.ReadAllBytes(pack);
-            const int key = 32, length = 4, checksum = 32;
-            using var header = new BinaryReader(new MemoryStream(bytes), Encoding.UTF8);
-            header.ReadInt64(); header.ReadString(); header.ReadBytes(16); // signature and schema, identity, generation nonce
-            for (var at = (int)header.BaseStream.Position; at < bytes.Length;) {
-                var size = BitConverter.ToInt32(bytes, at + key);
-                var body = at + key + length + checksum;
-                var payload = bytes.Skip(body).Take(size).ToArray();
-                if (corrupt(payload)) {
-                    using var hash = SHA256.Create();
-                    var digest = hash.ComputeHash(bytes.Skip(at).Take(key).Concat(BitConverter.GetBytes(size)).Concat(payload).ToArray());
-                    Array.Copy(digest, 0, bytes, at + key + length, checksum);
-                    Array.Copy(payload, 0, bytes, body, size);
-                    File.WriteAllBytes(pack, bytes);
-                    return;
-                }
-                at = body + size;
+            using var reader = new BinaryReader(new MemoryStream(bytes), Encoding.UTF8);
+            reader.ReadInt64(); reader.ReadString(); reader.ReadBytes(16);
+            var header = (int)reader.BaseStream.Position;
+            var footer = bytes.Length - 12 - checked((int)BitConverter.ToInt64(bytes, bytes.Length - 12));
+            reader.BaseStream.Position = footer;
+            reader.ReadString(); // worksets
+            var count = reader.ReadInt32();
+            for (var i = 0; i < count; i++) {
+                reader.ReadString();
+                var offset = reader.ReadInt32();
+                var length = reader.ReadInt32();
+                var checksum = (int)reader.BaseStream.Position;
+                reader.ReadBytes(32);
+                var payload = bytes.Skip(offset).Take(length).ToArray();
+                if (!corrupt(payload)) continue;
+                using var hash = SHA256.Create();
+                payload.CopyTo(bytes, offset);
+                hash.ComputeHash(payload).CopyTo(bytes, checksum);
+                var digest = bytes.Length - 12 - 32;
+                hash.ComputeHash(bytes.Take(header).Concat(bytes.Skip(footer).Take(digest - footer)).ToArray()).CopyTo(bytes, digest);
+                File.WriteAllBytes(pack, bytes);
+                return;
             }
             Assert.Fail("No record accepted the corruption.");
         }

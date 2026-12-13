@@ -94,18 +94,18 @@ public sealed class SpaceCleanHostGeometryProofTests {
             var beforeClose = SpaceWorld.HostGeneration(document)!;
             Assert.That(beforeClose.Lifetime.Key, Is.EqualTo(PeDocumentIdentity.KeyOf(document)), "The generation names the document by its SDK key.");
             SpaceWorld.Prepare(document);
-            string closedPack;
-            using (var closing = LinkedGeometryStore.ForHost(document, beforeClose)) closedPack = closing!.PackPath;
-            Assert.That(File.Exists(closedPack), Is.True, "Verb preparation wrote this open's host pack.");
+            string closedDirectory;
+            using (var closing = LinkedGeometryStore.ForHost(document, beforeClose)) closedDirectory = closing!.SegmentDirectory;
+            Assert.That(Directory.GetFiles(closedDirectory, "*.pseg"), Is.Not.Empty, "Verb preparation wrote host geometry.");
             document.Close(false);
             document = null;
-            Assert.That(File.Exists(closedPack), Is.False, "Closing the document deletes that open's host packs.");
+            Assert.That(Directory.Exists(closedDirectory), Is.False, "Closing the document deletes that open's host packs.");
             document = uiApplication.Application.OpenDocumentFile(path);
             var reopened = SpaceWorld.HostGeneration(document)!;
             Assert.That(reopened.Lifetime.Key, Is.EqualTo(beforeClose.Lifetime.Key), "The SDK key survives the reopen.");
             Assert.That(reopened.Lifetime.Fence, Is.Not.EqualTo(beforeClose.Lifetime.Fence), "A reopen mints a new fence.");
             using (var fresh = LinkedGeometryStore.ForHost(document, reopened))
-                Assert.That(fresh!.PackPath, Is.Not.EqualTo(closedPack), "A reopen never reads the old open's pack.");
+                Assert.That(fresh!.SegmentDirectory, Is.Not.EqualTo(closedDirectory), "A reopen never reads the old open's pack.");
         } finally {
             document?.Close(false);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);

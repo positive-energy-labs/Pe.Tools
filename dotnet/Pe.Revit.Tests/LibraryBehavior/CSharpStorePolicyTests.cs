@@ -8,16 +8,17 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public class CSharpStorePolicyTests {
     [Test]
-    public void Torn_geometry_tail_keeps_the_complete_prefix() {
+    public void Truncated_geometry_segment_keeps_prior_segments() {
         var folder = Path.Combine(Path.GetTempPath(), "pe-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var store = new LinkedGeometryStore(folder)) store.Read("first", () => new([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None)));
-            var path = Path.Combine(folder, "geometry.pack");
+            var path = Directory.GetFiles(folder, "*.pseg").Single();
             var prefix = new FileInfo(path).Length;
             using (var store = new LinkedGeometryStore(folder)) store.Read("torn", () => new([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None)));
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write)) stream.SetLength(stream.Length - 4);
+            var torn = Directory.GetFiles(folder, "*.pseg").Single(p => p != path);
+            using (var stream = new FileStream(torn, FileMode.Open, FileAccess.Write)) stream.SetLength(stream.Length - 4);
             using (var store = new LinkedGeometryStore(folder).Open()) {
-                Assert.That(File.Exists(path), Is.True, "A torn tail is not a corrupt header");
+                Assert.That(File.Exists(torn), Is.False);
                 Assert.That(new FileInfo(path).Length, Is.EqualTo(prefix));
                 store.Read("first", () => throw new AssertionException("The complete prefix must stay cached"));
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
@@ -27,23 +28,23 @@ public class CSharpStorePolicyTests {
     }
 
     [Test]
-    public void Geometry_checksum_miss_discards_the_whole_pack() {
+    public void Geometry_checksum_miss_discards_the_whole_segment() {
         var folder = Path.Combine(Path.GetTempPath(), "pe-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var store = new LinkedGeometryStore(folder).Open()) {
                 store.Read("bad", () => new([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None)));
                 store.Read("good", () => new([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None)));
             }
-            var path = Path.Combine(folder, "geometry.pack");
+            var path = Directory.GetFiles(folder, "*.pseg").Single();
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write)) {
-                stream.Position = 25 + 32 + 4; // First record checksum, after the pack header (signature, schema, empty identity, nonce), key and length.
+                stream.Position = 25; // First byte of the first record.
                 stream.WriteByte(0xFF);
             }
             using (var store = new LinkedGeometryStore(folder).Open()) {
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("bad", () => captured), Is.SameAs(captured));
-                Assert.That(store.Stats.Discarded, Is.True, "A checksum failure is an identity anomaly: the whole pack is discarded");
-                Assert.That(store.Read("good", () => captured), Is.SameAs(captured), "Nothing more is served from a discarded pack");
+                Assert.That(store.Stats.Discarded, Is.True, "A checksum failure is an identity anomaly: the whole segment is discarded");
+                Assert.That(store.Read("good", () => captured), Is.SameAs(captured), "Nothing more is served from a discarded segment");
             }
         } finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
@@ -57,10 +58,10 @@ public class CSharpStorePolicyTests {
             File.WriteAllText(colors, "bad");
             Assert.That(DocumentColorLedger.ReadData(colors), Is.Null);
             Assert.That(File.ReadAllText(colors), Is.EqualTo("bad"));
-            var pack = Path.Combine(folder, "geometry.pack");
+            var pack = Path.Combine(folder, $"{Guid.NewGuid():N}.pseg");
             File.WriteAllText(pack, "bad");
             using (var store = new LinkedGeometryStore(folder).Open()) {
-                Assert.That(new FileInfo(pack).Length, Is.EqualTo(25), "The bad bytes are replaced in place by a fresh header.");
+                Assert.That(File.Exists(pack), Is.False, "Unreadable segments are removed.");
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("test", () => captured), Is.SameAs(captured));
             }

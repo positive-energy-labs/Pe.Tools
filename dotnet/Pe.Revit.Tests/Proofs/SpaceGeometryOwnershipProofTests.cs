@@ -24,11 +24,11 @@ public sealed class SpaceGeometryOwnershipProofTests {
             Assert.That(captures, Is.EqualTo(1), "A second operation reads geometry without extraction.");
             Assert.That(second.Rows, Is.EqualTo(first.Rows));
             Assert.That(second.Triangles[0].B, Is.EqualTo(new Vector3(2, 0, 0)));
-            var file = Directory.GetFiles(directory, "*.pack").Single();
+            var file = Directory.GetFiles(directory, "*.pseg").Single();
             File.WriteAllBytes(file, [1, 2, 3]);
             store.Read("element", Capture);
             Assert.That(captures, Is.EqualTo(2), "Corrupt entries recapture.");
-            File.Delete(file);
+            File.Delete(Directory.GetFiles(directory, "*.pseg").Single());
             store.Read("element", Capture);
             Assert.That(captures, Is.EqualTo(3), "Missing entries recapture.");
             new LinkedGeometryStore(Path.Combine(directory, "new-generation")).Read("element", Capture);
@@ -59,22 +59,21 @@ public sealed class SpaceGeometryOwnershipProofTests {
                 Read(repeated, "c/mesh", 3);
             }
             Assert.That(captures, Is.EqualTo(new[] { "a/mesh", "b/mesh", "c/mesh" }));
-            Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EqualTo(new[] { "geometry.pack" }));
+            Assert.That(Directory.GetFiles(directory, "*.pseg"), Has.Length.EqualTo(2));
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
     [Test]
-    public void CorruptPackEntryDiscardsTheWholePack() {
+    public void CorruptRecordDiscardsItsEntireSegment() {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var first = new LinkedGeometryStore(directory).Open()) {
                 first.Read("a", () => Sample(1));
                 first.Read("b", () => Sample(2));
             }
-            var path = Path.Combine(directory, "geometry.pack");
-            // Pack header: signature/schema (8), empty identity (1), generation nonce (16); then entry key (32), length (4), checksum (32).
+            var path = Directory.GetFiles(directory, "*.pseg").Single();
             using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite)) {
-                file.Position = 25 + 32 + 4 + 32;
+                file.Position = 25; // First payload after magic, schema, empty identity and nonce.
                 var original = file.ReadByte();
                 file.Position--;
                 file.WriteByte((byte)(original ^ 1));
@@ -84,62 +83,56 @@ public sealed class SpaceGeometryOwnershipProofTests {
                 Assert.That(repair.Read("b", () => throw new InvalidOperationException("A good entry read before the anomaly is served")).Rows.Single().ElementId, Is.EqualTo(2));
                 Assert.That(repair.Read("a", () => { captures++; return Sample(3); }).Rows.Single().ElementId, Is.EqualTo(3));
                 Assert.That(repair.Stats.Discarded, Is.True);
-                Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EqualTo(new[] { "geometry.pack" }), "The pack is emptied in place, never renamed.");
+                Assert.That(File.Exists(path), Is.False, "The entire rejected generation is gone.");
                 Assert.That(repair.Read("b", () => { captures++; return Sample(2); }).Rows.Single().ElementId, Is.EqualTo(2));
             }
             Assert.That(captures, Is.EqualTo(2), "After the discard every element is captured fresh.");
             using (var reopened = new LinkedGeometryStore(directory).Open())
                 Assert.That(reopened.Read("a", () => throw new InvalidOperationException("The refilled pack serves")).Rows.Single().ElementId, Is.EqualTo(3),
-                    "The discarding operation refilled the emptied pack.");
+                    "The discarding operation published a fresh generation.");
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
     [TestCase(false)]
     [TestCase(true)]
-    public void GeometryPackRecoversOnlyItsCompletePrefixAfterInterruptedAppend(bool truncatePayload) {
+    public void InterruptedPublicationLeavesEarlierSegmentsIntact(bool truncatePayload) {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
-            var path = Path.Combine(directory, "geometry.pack");
-            using (var first = new LinkedGeometryStore(directory).Open()) first.Read("a", () => Sample(1));
-            var prefixLength = new FileInfo(path).Length;
+            new LinkedGeometryStore(directory).Read("a", () => Sample(1));
+            var first = Directory.GetFiles(directory, "*.pseg").Single();
+            var original = File.ReadAllBytes(first);
+            new LinkedGeometryStore(directory).Read("b", () => Sample(2));
+            var second = Directory.GetFiles(directory, "*.pseg").Single(p => p != first);
             if (truncatePayload) {
-                using (var second = new LinkedGeometryStore(directory).Open()) second.Read("b", () => Sample(2));
-                using var file = new FileStream(path, FileMode.Open, FileAccess.Write);
-                file.SetLength(file.Length - 1);
-            } else {
-                using var file = new FileStream(path, FileMode.Append, FileAccess.Write);
-                file.Write(new byte[] { 1, 2, 3, 4, 5 }, 0, 5);
-            }
+                using var file = new FileStream(second, FileMode.Open, FileAccess.Write);
+                file.SetLength(32);
+            } else File.Move(second, second + ".tmp");
             using (var recovered = new LinkedGeometryStore(directory).Open()) {
-                Assert.That(new FileInfo(path).Length, Is.EqualTo(prefixLength));
-                Assert.That(recovered.Read("a", () => throw new InvalidOperationException("Complete prefix must survive")).Rows.Single().ElementId, Is.EqualTo(1));
-                var recaptures = 0;
-                recovered.Read("b", () => { recaptures++; return Sample(2); });
-                Assert.That(recaptures, Is.EqualTo(1));
+                Assert.That(recovered.Stats.Discarded, Is.EqualTo(truncatePayload));
+                recovered.Read("a", () => throw new InvalidOperationException("Earlier generation must survive"));
+                recovered.Read("b", () => Sample(3));
+                Assert.That(recovered.Stats.Misses, Is.EqualTo(1));
             }
-            using (var repeated = new LinkedGeometryStore(directory).Open())
-                Assert.That(repeated.Read("b", () => throw new InvalidOperationException("Recaptured tail must survive reopening")).Rows.Single().ElementId, Is.EqualTo(2));
+            Assert.That(File.ReadAllBytes(first), Is.EqualTo(original));
+            Assert.That(new LinkedGeometryStore(directory).Read("b", () => throw new InvalidOperationException()).Rows[0].ElementId, Is.EqualTo(3));
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
     [Test]
-    public void GeometryPackDiscardsAnImpossibleRecordLengthBeforeAllocatingItsPayload() {
+    public void ImpossibleFooterLengthIsRejectedBeforeAllocation() {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
-            var path = Path.Combine(directory, "geometry.pack");
-            using (var first = new LinkedGeometryStore(directory).Open()) first.Read("a", () => Sample(1));
-            using (var file = new FileStream(path, FileMode.Append, FileAccess.Write))
+            new LinkedGeometryStore(directory).Read("a", () => Sample(1));
+            var path = Directory.GetFiles(directory, "*.pseg").Single();
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
             using (var writer = new BinaryWriter(file)) {
-                writer.Write(new byte[32]);
-                writer.Write(int.MaxValue);
-                writer.Write(new byte[32]);
+                file.Position = file.Length - 12;
+                writer.Write(long.MaxValue);
             }
-            using (var recovered = new LinkedGeometryStore(directory).Open()) {
-                // No torn append writes an impossible length, so it is an anomaly, not a tail to cut off.
-                Assert.That(recovered.Stats.Discarded, Is.True);
-                Assert.That(new FileInfo(path).Length, Is.EqualTo(25), "Emptied in place to a fresh header.");
-                Assert.That(recovered.Read("a", () => Sample(2)).Rows.Single().ElementId, Is.EqualTo(2));
-            }
+            using var recovered = new LinkedGeometryStore(directory).Open();
+            Assert.That(recovered.Stats.Discarded, Is.True);
+            Assert.That(File.Exists(path), Is.False);
+            Assert.That(recovered.Read("a", () => Sample(2)).Rows.Single().ElementId, Is.EqualTo(2));
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 

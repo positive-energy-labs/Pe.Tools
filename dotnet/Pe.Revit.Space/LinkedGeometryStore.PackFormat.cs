@@ -1,90 +1,197 @@
 using System.IO;
-using System.Numerics;
+using Extrusion = Pe.Shared.RevitData.Space.Extrusion;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
-using Newtonsoft.Json;
 
 namespace Pe.Revit.Space;
 
 internal sealed partial class LinkedGeometryStore {
-    /// <summary>A record's key text and worksets, each read by its declared length, unverified. A field past
-    ///     <see cref="MaxAddressBytes" /> or past the record, or an unreadable one, throws: a corrupt pack, discarded, so no record
-    ///     is ever ineligible for the sample for its size.</summary>
-    private (string Text, string Worksets) Prefix((long Offset, int Length) record) {
-        var stream = this._stream!;
-        stream.Position = record.Offset;
-        using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-        if (record.Length < 4 || reader.ReadInt32() != Schema) throw new InvalidDataException("Geometry record schema mismatch");
-        return (Field(), Field());
-        string Field() {
-            var length = ReadLength(reader);
-            if (length < 0 || length > MaxAddressBytes || stream.Position + length > record.Offset + record.Length)
-                throw new InvalidDataException("Impossible geometry record address length");
-            var bytes = reader.ReadBytes(length);
-            if (bytes.Length != length) throw new InvalidDataException("Truncated geometry record address");
-            return Encoding.UTF8.GetString(bytes);
+    private const int Magic = 0x47455350; // PSEG
+    private const int EndMagic = 0x50534547; // GESP
+    private const int DigestBytes = 32;
+    private const int MaxEntryBytes = 32 << 20;
+    private const int MaxSegmentBytes = 32 << 20;
+    private const int MaxAddressBytes = 64 << 10;
+    internal const int MaxIndexEntries = 16_384; // Rotate to another segment at either limit.
+    private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+
+    private sealed record Entry(string Text, int Offset, int Length, byte[] Checksum);
+    private sealed class Segment(string path, string worksets, Entry[] entries, long length, DateTime stamp) {
+        internal readonly string Path = path;
+        internal readonly string Worksets = worksets;
+        internal readonly Entry[] Entries = entries;
+        internal readonly long Length = length;
+        internal DateTime Stamp = stamp;
+        internal volatile bool Removed;
+    }
+
+    // Header | contiguous records | worksets, count, (address, offset, length, SHA256)*,
+    // SHA256(header + directory) | Int64 footer length | GESP. The directory digest binds
+    // the ordered payload checksums to the identity and nonce without reading all triangles.
+    private static void WriteSegment(FileStream file, string identity, Guid nonce, string worksets,
+        MemoryStream payload, IEnumerable<Entry> entries, int count) {
+        using var metadata = new MemoryStream();
+        using var writer = new BinaryWriter(metadata, Utf8, true);
+        writer.Write(Magic);
+        writer.Write(Schema);
+        writer.Write(identity);
+        writer.Write(nonce.ToByteArray());
+        var header = (int)metadata.Length;
+        file.Write(metadata.GetBuffer(), 0, header);
+        payload.WriteTo(file);
+        writer.Write(worksets);
+        writer.Write(count);
+        foreach (var entry in entries) {
+            writer.Write(entry.Text);
+            writer.Write(header + entry.Offset);
+            writer.Write(entry.Length);
+            writer.Write(entry.Checksum);
+        }
+        using var sha = SHA256.Create();
+        writer.Write(sha.ComputeHash(metadata.GetBuffer(), 0, (int)metadata.Length));
+        writer.Write(metadata.Length - header);
+        writer.Write(EndMagic);
+        file.Write(metadata.GetBuffer(), header, (int)metadata.Length - header);
+        file.Flush(true);
+    }
+
+    private static FileStream Reader(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, FileOptions.RandomAccess);
+
+    private static Segment ReadDirectory(FileInfo file, string identity) {
+        using var stream = Reader(file.FullName);
+        using var reader = new BinaryReader(stream, Utf8, true);
+        if (stream.Length < 12 || stream.Length > 4L * MaxSegmentBytes || reader.ReadInt32() != Magic
+            || reader.ReadInt32() != Schema || reader.ReadString() != identity
+            || new Guid(reader.ReadBytes(16)).ToString("N") != Path.GetFileNameWithoutExtension(file.Name))
+            throw new InvalidDataException("Geometry segment identity mismatch");
+        var header = (int)stream.Position;
+        stream.Position = stream.Length - 12;
+        var footer = reader.ReadInt64();
+        var end = stream.Length - 12 - footer;
+        if (reader.ReadInt32() != EndMagic || footer < DigestBytes + 5 || footer > 2L * MaxSegmentBytes
+            || end <= header || end > header + 2L * MaxSegmentBytes)
+            throw new InvalidDataException("Invalid segment footer length");
+        var bytes = new byte[header + (int)footer - DigestBytes];
+        stream.Position = 0;
+        ReadFully(stream, bytes, 0, header);
+        stream.Position = end;
+        ReadFully(stream, bytes, header, bytes.Length - header);
+        using var sha = SHA256.Create();
+        if (!sha.ComputeHash(bytes).AsSpan().SequenceEqual(reader.ReadBytes(DigestBytes)))
+            throw new InvalidDataException("Geometry directory checksum mismatch");
+        using var index = new BinaryReader(new MemoryStream(bytes, header, bytes.Length - header), Utf8);
+        var worksets = index.ReadString();
+        var count = index.ReadInt32();
+        if (count is < 1 or > MaxIndexEntries || Utf8.GetByteCount(worksets) > MaxAddressBytes)
+            throw new InvalidDataException("Invalid geometry directory");
+        var entries = new Entry[count];
+        var offset = header;
+        for (var i = 0; i < count; i++) {
+            var entry = new Entry(index.ReadString(), index.ReadInt32(), index.ReadInt32(), index.ReadBytes(DigestBytes));
+            if (entry.Offset != offset || entry.Length is < 1 or > MaxEntryBytes || offset + entry.Length > end
+                || entry.Checksum.Length != DigestBytes || Utf8.GetByteCount(entry.Text) > MaxAddressBytes)
+                throw new InvalidDataException("Invalid geometry record bounds");
+            entries[i] = entry;
+            offset += entry.Length;
+        }
+        if (offset != end || index.BaseStream.Position != index.BaseStream.Length)
+            throw new InvalidDataException("Incomplete geometry directory");
+        return new Segment(file.FullName, worksets, entries, stream.Length, file.LastWriteTimeUtc);
+    }
+
+    private static void ReadFully(Stream stream, byte[] buffer, int offset, int length) {
+        while (length > 0) {
+            var read = stream.Read(buffer, offset, length);
+            if (read == 0) throw new EndOfStreamException();
+            offset += read;
+            length -= read;
         }
     }
 
-    // String lengths are non-negative Int32s. .NET Framework's decoder wraps an overflowing fifth byte.
-    private static int ReadLength(BinaryReader reader) {
-        var length = 0;
-        for (var shift = 0; shift <= 28; shift += 7) {
-            var next = reader.ReadByte();
-            if (shift == 28 && next > 0x07) break;
-            length |= (next & 0x7f) << shift;
-            if (next < 0x80) return length;
-        }
-        throw new InvalidDataException("Invalid geometry record address length encoding");
-    }
-
-    private byte[] Digest(byte[] key, byte[] payload) {
-        var hash = this._hash!;
-        hash.Initialize();
-        hash.TransformBlock(key, 0, key.Length, null, 0);
-        var length = BitConverter.GetBytes(payload.Length);
-        hash.TransformBlock(length, 0, length.Length, null, 0);
-        // TransformFinalBlock returns a copy of its input, which the record checksum does not use.
-        hash.TransformBlock(payload, 0, payload.Length, null, 0);
-        hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        return hash.Hash!;
-    }
-
-    private static byte[] Encode(string text, string worksets, Geometry geometry) {
-        using var payload = new MemoryStream();
-        using (var writer = new BinaryWriter(payload, Encoding.UTF8, true)) {
-            writer.Write(Schema); writer.Write(text); writer.Write(worksets);
-            writer.Write(JsonConvert.SerializeObject(geometry.Rows)); writer.Write(JsonConvert.SerializeObject(geometry.Acquisition));
-            writer.Write(geometry.Triangles.Length);
-            foreach (var triangle in geometry.Triangles) {
-                Write(triangle.A); Write(triangle.B); Write(triangle.C); writer.Write(triangle.Prim);
+    private static void Encode(MemoryStream stream, string text, Geometry geometry) {
+        using var writer = new BinaryWriter(stream, Utf8, true);
+        writer.Write(text);
+        var acquisition = geometry.Acquisition;
+        writer.Write(acquisition.Placement.HostDocumentKey);
+        Optional(acquisition.Placement.LinkUniqueId);
+        writer.Write(acquisition.SubjectUniqueId);
+        writer.Write((byte)acquisition.Outcome);
+        writer.Write((byte)acquisition.Reason);
+        writer.Write(geometry.Rows.Length);
+        foreach (var row in geometry.Rows) {
+            if (row.UniqueId != acquisition.SubjectUniqueId) throw new InvalidDataException("Geometry subject mismatch");
+            writer.Write(row.Source);
+            writer.Write(row.ElementId);
+            writer.Write(row.Category);
+            writer.Write((byte)row.Kind);
+            writer.Write(row.Box.MinX); writer.Write(row.Box.MinY); writer.Write(row.Box.MinZ);
+            writer.Write(row.Box.MaxX); writer.Write(row.Box.MaxY); writer.Write(row.Box.MaxZ);
+            writer.Write(row.Triangles);
+            Optional(row.Layer);
+            writer.Write(row.Extrusion is not null);
+            if (row.Extrusion is { } extrusion) {
+                writer.Write(extrusion.MaxHeightFt);
+                writer.Write(extrusion.Reasons.Count);
+                foreach (var reason in extrusion.Reasons) writer.Write(reason);
             }
-            void Write(Vector3 point) { writer.Write(point.X); writer.Write(point.Y); writer.Write(point.Z); }
+            writer.Write((byte)row.HeightRole);
         }
-        return payload.ToArray();
+        writer.Write(geometry.Triangles.Length);
+        var raw = MemoryMarshal.Cast<Tri, byte>(geometry.Triangles.AsSpan());
+        var start = (int)stream.Position;
+        stream.SetLength(start + raw.Length);
+        raw.CopyTo(stream.GetBuffer().AsSpan(start));
+        stream.Position = stream.Length;
+        void Optional(string? value) {
+            writer.Write(value is not null);
+            if (value is not null) writer.Write(value);
+        }
     }
 
-    private static (string Text, string Worksets, Geometry Geometry) Decode(byte[] bytes) {
-        using var reader = new BinaryReader(new MemoryStream(bytes));
-        if (reader.ReadInt32() != Schema) throw new InvalidDataException("Geometry schema mismatch");
-        var text = reader.ReadString();
-        var worksets = reader.ReadString();
-        var rows = JsonConvert.DeserializeObject<PrimRow[]>(reader.ReadString()) ?? throw new InvalidDataException("Missing geometry rows");
-        var acquisition = JsonConvert.DeserializeObject<Acquisition>(reader.ReadString()) ?? throw new InvalidDataException("Missing acquisition evidence");
-        if (acquisition.Placement is null || string.IsNullOrEmpty(acquisition.SubjectUniqueId)
-            || acquisition.Outcome is not (AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.OutsideScope)
-            || rows.Any(r => r.UniqueId != acquisition.SubjectUniqueId)
-            || (rows.Length > 0) != (acquisition.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Partial))
-            throw new InvalidDataException("Invalid acquisition evidence");
+    private static Geometry Decode(byte[] bytes, int offset, Entry entry, long? liveElementId) {
+        using var stream = new MemoryStream(bytes, offset, entry.Length, false);
+        using var reader = new BinaryReader(stream, Utf8);
+        if (reader.ReadString() != entry.Text) throw new InvalidDataException("Geometry address mismatch");
+        var placement = new Pe.Shared.RevitData.Space.Placement(reader.ReadString(), Optional());
+        var acquisition = new Acquisition(placement, reader.ReadString(), (AcquisitionOutcome)reader.ReadByte(), (AcquisitionReason)reader.ReadByte());
+        var rowCount = reader.ReadInt32();
+        if (string.IsNullOrEmpty(acquisition.SubjectUniqueId) || rowCount < 0 || rowCount > entry.Length / 69
+            || acquisition.Outcome is not (AcquisitionOutcome.Acquired or AcquisitionOutcome.Partial or AcquisitionOutcome.Empty or AcquisitionOutcome.OutsideScope)
+            || (rowCount > 0) != (acquisition.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Partial))
+            throw new InvalidDataException("Invalid geometry acquisition");
+        var rows = new PrimRow[rowCount];
+        long total = 0;
+        for (var i = 0; i < rows.Length; i++) {
+            var source = reader.ReadInt32();
+            var id = reader.ReadInt64();
+            var category = reader.ReadString();
+            var kind = (PrimKind)reader.ReadByte();
+            var box = new Aabb(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
+            var size = reader.ReadInt32();
+            if (size < 0 || kind > PrimKind.Element) throw new InvalidDataException("Invalid geometry row");
+            total += size;
+            var layer = Optional();
+            Extrusion? extrusion = null;
+            if (reader.ReadBoolean()) {
+                var height = reader.ReadDouble();
+                var reasons = reader.ReadInt32();
+                if (reasons < 0 || reasons > stream.Length - stream.Position) throw new InvalidDataException("Invalid extrusion");
+                var list = new string[reasons];
+                for (var j = 0; j < list.Length; j++) list[j] = reader.ReadString();
+                extrusion = new Extrusion(height, list);
+            }
+            rows[i] = new PrimRow(source, liveElementId ?? id, acquisition.SubjectUniqueId, category, kind, box, size,
+                layer, extrusion, (HeightRole)reader.ReadByte());
+        }
         var count = reader.ReadInt32();
-        if (count < 0 || count > MaxEntryBytes / 40 || rows.Any(r => r.Triangles < 0)
-            || rows.Sum(r => (long)r.Triangles) != count || reader.BaseStream.Length - reader.BaseStream.Position != count * 40L)
+        if (total != count || stream.Length - stream.Position != count * 40L)
             throw new InvalidDataException("Invalid geometry length");
         var triangles = new Tri[count];
-        for (var i = 0; i < count; i++) triangles[i] = new Tri {
-            A = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()),
-            B = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()),
-            C = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()), Prim = reader.ReadInt32()
-        };
-        return (text, worksets, new Geometry(rows, triangles, acquisition));
+        bytes.AsSpan(offset + (int)stream.Position, count * 40).CopyTo(MemoryMarshal.Cast<Tri, byte>(triangles.AsSpan()));
+        return new Geometry(rows, triangles, acquisition);
+
+        string? Optional() => reader.ReadBoolean() ? reader.ReadString() : null;
     }
 }
