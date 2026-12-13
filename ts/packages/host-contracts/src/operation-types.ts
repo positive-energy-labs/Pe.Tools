@@ -257,54 +257,6 @@ const podCaptureResponseSchema = Schema.Struct({
   }),
 });
 
-// --- Pod transport (host-only: no Revit session; pod-transfer.ts) ------------------------------
-
-const podMemberDigestSchema = Schema.Struct({ path: Schema.String, sha256: Schema.String });
-
-export const podExportRequestSchema = Schema.Struct({
-  pod: Schema.String,
-  archivePath: Schema.String,
-});
-export type PodExportRequest = Schema.Schema.Type<typeof podExportRequestSchema>;
-export const podExportResponseSchema = Schema.Struct({
-  id: Schema.String,
-  archivePath: Schema.String,
-  archiveSha256: Schema.String,
-  members: Schema.Array(podMemberDigestSchema),
-  /** Foreign fragments carried under settings/_vendor/<id>/, with the sha of their original bytes. */
-  vendored: Schema.Array(
-    Schema.Struct({ id: Schema.String, path: Schema.String, sha256: Schema.String }),
-  ),
-  /** Every member the crossing rewrote, with hashes before and after. */
-  transforms: Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      transform: Schema.Literals(["vendor-references", "portable-project"]),
-      beforeSha256: Schema.String,
-      afterSha256: Schema.String,
-    }),
-  ),
-  /** Capture shas carried as captures/<sha>.png. */
-  captures: Schema.Array(Schema.String),
-});
-export type PodExport = Schema.Schema.Type<typeof podExportResponseSchema>;
-
-export const podImportRequestSchema = Schema.Struct({
-  archivePath: Schema.String,
-  /** Local folder under Pods/; the pod.json id when omitted. The folder is only an address. */
-  folder: Schema.optional(Schema.String),
-});
-export type PodImportRequest = Schema.Schema.Type<typeof podImportRequestSchema>;
-export const podImportResponseSchema = Schema.Struct({
-  id: Schema.String,
-  folder: Schema.String,
-  directory: Schema.String,
-  archiveSha256: Schema.String,
-  members: Schema.Array(podMemberDigestSchema),
-  diagnostics: Schema.Array(memberIssueSchema),
-});
-export type PodImport = Schema.Schema.Type<typeof podImportResponseSchema>;
-
 const podPromoteRequestSchema = Schema.Struct({
   /** The scratch Page folder under Pages/. */
   page: Schema.String,
@@ -761,30 +713,6 @@ export const builtinLocalSchemas = {
     requestTypeName: "PodCaptureRequest",
     responseTypeName: "PodCapture",
     searchTerms: ["pod", "capture", "source", "bundle", "entrypoints", "palette"],
-  },
-  "pod.export": {
-    request: podExportRequestSchema,
-    response: podExportResponseSchema,
-    effect: "SessionWrite",
-    displayName: "Export Pod",
-    description:
-      "Export an installed pod (by manifest id) as a .zip archive at an absolute path, without Revit. Foreign $include/$preset fragments are vendored under settings/_vendor/<id>/ with references rewritten to @local/_vendor/<id>/...; PeScripts.csproj is made portable; captures a member names travel as captures/<sha>.png. Bindings, grants and run output never travel. Every rewrite is reported with hashes before and after; a missing capture or foreign member refuses.",
-    costTier: "Mutation",
-    requestTypeName: "PodExportRequest",
-    responseTypeName: "PodExport",
-    searchTerms: ["pod", "export", "publish", "share", "zip", "archive", "vendor"],
-  },
-  "pod.import": {
-    request: podImportRequestSchema,
-    response: podImportResponseSchema,
-    effect: "SessionWrite",
-    displayName: "Import Pod",
-    description:
-      "Import a pod .zip archive into a new folder under Pods in the content home (default: the manifest id), without Revit. Bounded, all-or-nothing: refuses an installed id, an existing folder, host state, traversal, links, case twins or oversized entries. Bytes land unchanged; the import record (archive sha256, archive name, date) is this machine's state, not a file in the pod; carried captures join this host's store by hash.",
-    costTier: "Mutation",
-    requestTypeName: "PodImportRequest",
-    responseTypeName: "PodImport",
-    searchTerms: ["pod", "import", "install", "zip", "archive"],
   },
   "pod.promote": {
     request: podPromoteRequestSchema,
