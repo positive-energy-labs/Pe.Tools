@@ -8,7 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { homes } from "@pe/host-internal/target-homes";
 import { hostEventSchema, persistedReceiptSchema } from "../src/host-facts.ts";
-import type { ServiceHostHandle } from "../src/service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { readFeedUntil } from "./feed-test.ts";
 /**
  * Zero-mock Stage S2 Grand Cutover Round 2 product-surface drives and mutant witnesses (`P-062`..`P-072`):
@@ -52,7 +52,7 @@ import {
 import { reveal } from "@pe/host-contracts/credential-read";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { builtinLocalSchemas, ribbonReadDataSchema } from "@pe/host-contracts/operation-types";
+import { builtinLocalSchemas } from "@pe/host-contracts/operation-types";
 import {
   FactClock,
   HeavyReadCache,
@@ -937,7 +937,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const currentRibbon = await ribbon(DOC_FENCE.keyEpoch);
       expect(currentRibbon.status).toBe(200);
       expect(
-        Schema.decodeUnknownSync(ribbonReadDataSchema)(await currentRibbon.json()).projectHome,
+        Schema.decodeUnknownSync(builtinLocalSchemas["toolbar.ribbon.read"].response)(
+          await currentRibbon.json(),
+        ).projectHome,
       ).toBe("needs-folder");
       const staleRibbon = await ribbon(DOC_FENCE.keyEpoch + 1);
       expect(staleRibbon.status).toBe(409);

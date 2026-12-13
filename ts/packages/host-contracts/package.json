@@ -118,9 +118,7 @@
     "./node/windows-path": "./src/node/windows-path.ts",
     "./runtime-owner": "./src/runtime-owner.ts",
     "./script-inputs": "./src/script-inputs.ts",
-    "./storage-types": "./src/storage-types.ts",
-    "./store-paths": "./src/store-paths.ts",
-    "./node/store": "./src/node/store.ts"
+    "./storage-types": "./src/storage-types.ts"
   },
   "publishConfig": {
     "access": "public"

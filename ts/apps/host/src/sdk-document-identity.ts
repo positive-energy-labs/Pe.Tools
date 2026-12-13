@@ -39,3 +39,17 @@ export function documentCensus(rows: readonly unknown[]) {
     throw Error("The document census has missing fences or duplicate keys");
   return documents.sort((a, b) => a.key.localeCompare(b.key));
 }
+
+/** Same process incarnation across SDK census observations and native receipts. */
+export async function computeBridgeSessionId(identity: {
+  readonly processId: number;
+  readonly processStartUtcUnixMs?: number | null;
+}): Promise<string | null> {
+  const start = identity.processStartUtcUnixMs;
+  if (typeof start !== "number" || !Number.isFinite(start) || start <= 0) return null;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${identity.processId}:${start}`),
+  );
+  return `session-${Array.from(new Uint8Array(digest).slice(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}

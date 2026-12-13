@@ -9,7 +9,7 @@ import { workKeySchema } from "./route-state.ts";
  */
 
 /** The step the host would take now, for this caller. A home save has no Work, so it is its own arm. */
-export const stepRefSchema = z.union([
+const stepRefSchema = z.union([
   z.strictObject({
     work: workKeySchema,
     revision: z.number().int().nonnegative(),

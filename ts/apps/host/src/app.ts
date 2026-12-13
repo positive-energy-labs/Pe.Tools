@@ -1,7 +1,7 @@
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
-import { authorizeShutdownFor } from "./service-credentials.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import {
   HOST_CONTEXT_HEADER,
@@ -279,7 +279,7 @@ export const coreRequestIdentityMiddleware = (
           const tokenMatches =
             presentedServiceToken !== undefined &&
             claimed !== undefined &&
-            authorizeShutdownFor(claimed)(flatHeaders, undefined);
+            serviceCredentials.authorizeShutdownFor(claimed)(flatHeaders, undefined);
           const preClaimShutdown =
             pathname === "/admin/shutdown" &&
             claimed === undefined &&

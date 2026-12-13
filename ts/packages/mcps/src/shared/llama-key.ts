@@ -10,7 +10,7 @@ import {
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { randomUUID } from "node:crypto";
-import { appendLine } from "./derived-store.ts";
+import { appendStateLine } from "@pe/host-contracts/node/kinds";
 /**
  * The node-only half of a hosted parse: the key lookup and the send notice. `llama-parse.ts` holds
  * no node-only import, so nothing that reaches it reaches the key resolver or the notice store
@@ -25,7 +25,10 @@ function recordOutwardSend(
   machine: StateRoot,
   send: Omit<OutwardSend, "at" | "payer"> & { payer: Exclude<OutwardSend["payer"], "unknown"> },
 ): void {
-  appendLine(outwardSendsKind.in(machine), { ...send, at: new Date().toISOString() });
+  appendStateLine(
+    outwardSendsKind.in(machine).path,
+    JSON.stringify({ ...send, at: new Date().toISOString() }),
+  );
 }
 
 /** What a refusal says to a person: the reason and where it looked, never a key byte. */

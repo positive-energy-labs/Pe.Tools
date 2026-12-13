@@ -22,7 +22,7 @@ export const historyBindingSchema = z.object({
   state: z.enum(["current", "refresh-needed"]),
   reason: z.string().optional(),
 });
-export const historyStateSchema = z.object({
+const historyStateSchema = z.object({
   address: documentKeySchema,
   poses: z.array(historyPoseSchema),
   publications: z.array(historyBindingSchema).max(128),

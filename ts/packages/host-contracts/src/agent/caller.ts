@@ -25,7 +25,7 @@ export const callerRunRefSchema = z.strictObject({
  * Codex's call id) when the engine sent one. The id names a call only inside its run: a transcript
  * tool item carries the same id, and it is the only join from a journal row to the call that made it.
  */
-export const callerRunSchema = callerRunRefSchema.extend({
+const callerRunSchema = callerRunRefSchema.extend({
   engineCallId: z.string().min(1).optional(),
 });
 

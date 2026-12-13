@@ -7,7 +7,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { PNG } from "pngjs";
 import z from "zod";
-import { derivedKey, writeDerivedIn } from "./derived-store.ts";
+import { derivedKey } from "./derived-store.ts";
 
 import {
   llamaParser,
@@ -213,7 +213,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
         pages: parsed.pages.map((page) => ({ pageNum: page.pageNum, text: page.text })),
       };
     }
-    writeDerivedIn(store, key, JSON.stringify(kept));
+    store.write(key, JSON.stringify(kept));
   }
   const pageTexts = kept.pages;
   const counted = hosted

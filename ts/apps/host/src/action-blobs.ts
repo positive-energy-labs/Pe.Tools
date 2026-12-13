@@ -1,6 +1,6 @@
+import { storedFiles } from "@pe/host-contracts/node/kinds";
 import { blobRefSchema } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import { rest } from "./run-files.ts";
 
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
@@ -12,6 +12,6 @@ export async function put(
   fileName: string,
   config: Pick<DesktopHostConfigValue, "stateTree"> = resolveDesktopHostConfig(),
 ): Promise<BlobRef> {
-  const { sha256: digest } = rest(config.stateTree(), bytes);
+  const { sha256: digest } = storedFiles.rest(config.stateTree(), bytes);
   return { digest, size: bytes.byteLength, fileName };
 }

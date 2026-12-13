@@ -52,7 +52,7 @@ export const showCellValue = (value: unknown): string => {
 
 /* ── Catalog (revit.catalog.schedules, Summary) — every schedule in the document ── */
 
-export const scheduleCatalogEntrySchema = z.object({
+const scheduleCatalogEntrySchema = z.object({
   scheduleId: z.number().int(),
   /** The schedule's Work id (document address + UniqueId); null when the document has no path. */
   workspaceId: z.string().nullish(),
@@ -70,7 +70,7 @@ export type ScheduleCatalog = z.infer<typeof scheduleCatalogSchema>;
 
 /* ── Snapshot (revit.detail.schedules, Rows + includeBindings) ─────────────── */
 
-export const scheduleColumnSchema = z.object({
+const scheduleColumnSchema = z.object({
   columnNumber: z.number().int(),
   headerText: z.string(),
   fieldName: z.string(),
@@ -86,7 +86,7 @@ export const scheduleColumnSchema = z.object({
  * One native parameter behind a rendered cell: the reviewed evidence `schedule.cells.apply` compares
  * inside its transaction. Every field is required; `hasValue` keeps unset apart from stored zero/empty.
  */
-export const scheduleCellBindingTargetSchema = z.object({
+const scheduleCellBindingTargetSchema = z.object({
   elementId: z.number().int(),
   parameterId: z.number().int(),
   parameterName: z.string().nullish(),
@@ -118,7 +118,7 @@ export const measuredDisplayUnitSchema = z.object({
 export type MeasuredDisplayUnit = z.infer<typeof measuredDisplayUnitSchema>;
 
 /** The write surface behind one rendered cell — the reviewed binding push hands back unchanged. */
-export const scheduleCellBindingSchema = z.object({
+const scheduleCellBindingSchema = z.object({
   columnNumber: z.number().int(),
   targetElementIds: z.array(z.number().int()).default([]),
   parameterName: z.string().nullish(),
@@ -137,7 +137,7 @@ export const scheduleCellBindingSchema = z.object({
   displayUnit: measuredDisplayUnitSchema.nullish(),
 });
 
-export const scheduleRowSchema = z.object({
+const scheduleRowSchema = z.object({
   rowNumber: z.number().int(),
   kind: z.string().default("Data"),
   values: z.array(z.string()).default([]),

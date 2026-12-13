@@ -31,7 +31,7 @@ export interface CatalogLink extends CatalogAxes {
   derive?: NonNullable<import("./command.ts").Command["derivation"]>["derive"];
   preview?: NonNullable<import("./command.ts").Command["derivation"]>["preview"];
 }
-export function axis<T extends string>(values: Record<string, T>, value: string): T {
+function axis<T extends string>(values: Record<string, T>, value: string): T {
   const found = Object.values(values).find((candidate) => candidate === value);
   if (found === undefined) throw Error(`Unknown native axis: ${value}`);
   return found;

@@ -77,7 +77,7 @@ export type AppliedFilter = z.infer<typeof appliedScopeSchema>;
  * One page of the loaded-families catalog a scope may resolve to. The band's matrix and the host's
  * plan both read it at this budget, so they count the same families; more refuses rather than pages.
  */
-export const FAMILY_CATALOG_LIMIT = 5000;
+const FAMILY_CATALOG_LIMIT = 5000;
 
 /**
  * The `revit.catalog.loaded-families` request that answers a scope's family names AND every type.
@@ -167,7 +167,7 @@ export const showFamilyCell = (value: unknown): string => {
   const cell = familyCellValueSchema.parse(value);
   return showCellValue(cell);
 };
-export const familyCellStateSchema = draftCellSchema(familyCellValueSchema);
+const familyCellStateSchema = draftCellSchema(familyCellValueSchema);
 export type FamilyCellState = z.infer<typeof familyCellStateSchema>;
 
 export interface FamilyCellAddress {
@@ -213,10 +213,10 @@ const familyCellKeySchema = z.string().refine(
   { error: "a family cell key is the SubjectRef name:[family,type]#field:<parameter>" },
 );
 
-export const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
+const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
 
 /** Supplied Family Foundry patch bytes. Native schema and semantic validation remain FF's job. */
-export const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
+const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
   try {
     const value: unknown = JSON.parse(source.content);
     return (
@@ -235,7 +235,7 @@ export const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((s
     return false;
   }
 }, "Supply JSON for the native Family Foundry patches schema");
-export const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
+const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
 
 /** Who held a family back. The route door checks it is the writer, so it is never just claimed. */
 export const exclusionAuthorSchema = authorSchema;

@@ -1,3 +1,4 @@
+import type { StoredFile } from "@pe/host-contracts/node/kinds";
 import type { FinalUpdateOutcome } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import type { Receipt, updateAdmissionKind } from "./update-record.ts";
@@ -51,7 +52,7 @@ export interface UpdateReaderOptions {
   readonly manifest?: string;
   readonly serviceFile?: string;
   /** Present means automatic updates are off; absent (the default) means on. */
-  readonly automaticOffPath?: string;
+  readonly automaticOff?: StoredFile<string, "state">;
   /** The spine's intake for update facts; absent in tests that do not observe them. */
   readonly fact?: (fact: UpdateFact) => void;
   /**

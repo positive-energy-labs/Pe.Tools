@@ -20,7 +20,7 @@ const machineNoticeSchema = z.strictObject({
 });
 export type NativeNotice = z.infer<typeof machineNoticeSchema>;
 
-export const rendererMessageSchema = z.discriminatedUnion("type", [
+const rendererMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("chrome-ready") }),
   z.strictObject({ type: z.literal("panel-pin"), pinned: z.boolean() }),
   z.strictObject({ type: z.literal("panel-hide"), unpinnedOnly: z.boolean() }),

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** A remembered document connection is display context, never native execution authority. */
-export const threadWorkSchema = z.strictObject({
+const threadWorkSchema = z.strictObject({
   threadId: z.string().min(1),
   /** What could not be read for this chat; absent when everything was. */
   gaps: z

@@ -2,7 +2,7 @@ import { NodeServices } from "@effect/platform-node";
 import { nativeProcessSchema } from "@pe/host-contracts/agent";
 import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { osLocalAppDataRoot } from "../desktop-config.ts";
-import { computeBridgeSessionId } from "../local-ops.ts";
+import { computeBridgeSessionId } from "../sdk-document-identity.ts";
 
 import {
   BridgeWireRoutes,

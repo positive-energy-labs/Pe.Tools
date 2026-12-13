@@ -48,7 +48,7 @@ export const retainedWorkKeySchema = z.discriminatedUnion("binding", [
   workKeySchema.options[1],
 ]);
 export type RetainedWorkKey = z.infer<typeof retainedWorkKeySchema>;
-export const handle = z.strictObject({
+const handle = z.strictObject({
   key: retainedWorkKeySchema,
   revision: z.number().int().nonnegative(),
 });

@@ -44,7 +44,7 @@ export const scheduleApplyResultSchema = z.object({
 });
 export type ScheduleApplyResult = z.infer<typeof scheduleApplyResultSchema>;
 
-export const scheduleCaptureInputSchema = z.strictObject({
+const scheduleCaptureInputSchema = z.strictObject({
   pod: packageIdSchema,
   scheduleId: z.number().int(),
   path: packageMemberPathSchema.optional(),

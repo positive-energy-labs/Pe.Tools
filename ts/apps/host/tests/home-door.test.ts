@@ -1,6 +1,7 @@
+import { storedFiles } from "@pe/host-contracts/node/kinds";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import { homes } from "@pe/host-internal/target-homes";
-import { writeHome } from "../src/run-files.ts";
+
 /**
  * The desktop Homes door on a real temp home, real `pe.db` and real files (ADR 0072 seam 5): a
  * settings save is a `home_write` row by logical address, undo and the Timeline key on `seq`, and
@@ -215,7 +216,7 @@ describe("desktop Homes door", () => {
 
     // First save publishes atomically and leaves no temp file beside the target.
     const fresh = fileIn("fresh.json");
-    const wrote = writeHome(fresh, '{"a":1}', null);
+    const wrote = storedFiles.writeHome(fresh, '{"a":1}', null);
     expect(wrote).toEqual({
       ok: true,
       sha256: sha256Hex('{"a":1}'),
@@ -225,7 +226,7 @@ describe("desktop Homes door", () => {
     expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
 
     // A file already there is a conflict naming its hash; nothing is touched or staged.
-    expect(writeHome(fresh, '{"a":2}', null)).toEqual({
+    expect(storedFiles.writeHome(fresh, '{"a":2}', null)).toEqual({
       ok: false,
       kind: "conflict",
       actualSha256: sha256Hex('{"a":1}'),
@@ -233,7 +234,9 @@ describe("desktop Homes door", () => {
     expect([readFileSync(fresh.path, "utf8"), temps(fresh.path)]).toEqual(['{"a":1}', []]);
 
     // Overwrite with matching expectedSha256 succeeds and respects `{ restPrior: false }` (P-022a).
-    const updated = writeHome(fresh, '{"a":2}', sha256Hex('{"a":1}'), { restPrior: false });
+    const updated = storedFiles.writeHome(fresh, '{"a":2}', sha256Hex('{"a":1}'), {
+      restPrior: false,
+    });
     expect(updated).toEqual({
       ok: true,
       sha256: sha256Hex('{"a":2}'),
@@ -245,7 +248,7 @@ describe("desktop Homes door", () => {
     // Stale expectedSha256 on an existing file conflicts without altering bytes.
     const raced = fileIn("raced.json");
     writeFileSync(raced.path, "theirs");
-    expect(writeHome(raced, "mine", null)).toEqual({
+    expect(storedFiles.writeHome(raced, "mine", null)).toEqual({
       ok: false,
       kind: "conflict",
       actualSha256: sha256Hex("theirs"),

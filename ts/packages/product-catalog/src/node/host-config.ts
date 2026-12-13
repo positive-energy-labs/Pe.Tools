@@ -5,12 +5,9 @@ import {
 } from "@pe/host-contracts/contracts";
 import { credentialRegistry, reveal } from "@pe/host-contracts/credential-read";
 import {
-  type ServiceFile,
   normalizeSourceRoot,
-  receipt,
-  wrapReceiptToken,
+  serviceCredentials,
 } from "@pe/host-contracts/node/service-credentials";
-import { discoverServiceSync as sdkDiscoverServiceSync } from "@pe/revit-client/pe-service";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
@@ -25,10 +22,6 @@ import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { firstNonBlank } from "../client/cli-values.ts";
 
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
-
-function discoverServiceSync(appBase: string, name: string): ServiceFile | null {
-  return receipt(appBase, name, sdkDiscoverServiceSync(appBase, name, wrapReceiptToken));
-}
 
 /**
  * A non-URL `--host` value is a lane token: `installed`, `dev` (this location's worktree), or a
@@ -65,7 +58,7 @@ function laneTokenBaseUrl(token: string): string | null | undefined {
 }
 
 function discoverOwnHost(expected: ReturnType<typeof resolveLaneAndRoot>): string | null {
-  const live = discoverServiceSync(productRoot(expected), expected.serviceName);
+  const live = serviceCredentials.discoverServiceSync(productRoot(expected), expected.serviceName);
   if (!live) return null;
   if (
     expected.lane === "installed" &&

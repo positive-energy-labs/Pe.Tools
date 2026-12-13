@@ -13,7 +13,7 @@ const count = z.number().int().nonnegative();
 const milliseconds = z.number().finite().nonnegative();
 export const receiptComponentSchema = z.enum(["host", "web", "revit", "pea", "tray", "installer"]);
 
-export const receiptFaultCodeSchema = z.enum([
+const receiptFaultCodeSchema = z.enum([
   "reading.timeout",
   "reading.failed",
   "stream.failed",
@@ -48,25 +48,25 @@ export const receiptReasonCodeSchema = z.enum([
   ...identityRefusalCodes,
   "refused",
 ]);
-export const receiptEvidenceRefSchema = z.strictObject({
+const receiptEvidenceRefSchema = z.strictObject({
   path: z.string().min(1),
   target: documentKeySchema.optional(),
 });
-export const exactSdkReceiptRefSchema = z.strictObject({
+const exactSdkReceiptRefSchema = z.strictObject({
   requestId: uuid,
   key: z.string().min(1),
   process: nativeProcessSchema,
   target: documentKeySchema.optional(),
 });
 // The host can also record missing or indeterminate evidence.
-export const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
+const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
 const nativeReceiptBody = z.strictObject({
   kind: z.literal("native"),
   verdict: nativeVerdictSchema,
   localRef: exactSdkReceiptRefSchema,
 });
 const outcome = z.enum(["succeeded", "failed", "cancelled", "unknown", "incomplete", "refused"]);
-export const receiptUsageEventSchema = z.enum([
+const receiptUsageEventSchema = z.enum([
   "app_boot",
   "version_mismatch",
   "host_op",
@@ -82,7 +82,7 @@ export const receiptUsageEventSchema = z.enum([
   "$exception",
 ]);
 /** Closed field names; registry-valued labels are validated again by the export owner. */
-export const receiptCountersSchema = z.strictObject({
+const receiptCountersSchema = z.strictObject({
   count: count.optional(),
   durationMs: milliseconds.optional(),
   elapsedMs: milliseconds.optional(),
@@ -163,7 +163,7 @@ export const machineReadingLegSchema = z.enum([
   "holdings",
 ]);
 
-export const navigationReceiptSchema = z.strictObject({
+const navigationReceiptSchema = z.strictObject({
   source: z.enum([
     "address",
     "link",

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { stateKind } from "@pe/host-contracts/node/kinds";
 import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
 import { readUpdateTimings } from "./update-timings.ts";
 import { requireHostMount } from "./command-registry.ts";
@@ -7,7 +9,7 @@ import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { serviceFilePath } from "./service-credentials.ts";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
   createUpdateReader,
@@ -132,6 +134,12 @@ const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   });
 };
 
+const automaticOffKind = stateKind({
+  schema: z.string(),
+  place: () => "Automatic update pause",
+  segments: () => ["host-update-automatic-off"],
+});
+
 export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
   handoff?: (requestId: string, warningMs: number) => void,
@@ -141,7 +149,7 @@ export const makeInstalledUpdateReader = (
   createUpdateReader({
     handoff,
     file: updateAdmissionKind.in(config.stateTree()),
-    automaticOffPath: join(config.rootPath, "state", "host-update-automatic-off"),
+    automaticOff: automaticOffKind.in(config.stateTree()),
     fact,
     run: updateVerb,
     installed: config.lane === "installed",

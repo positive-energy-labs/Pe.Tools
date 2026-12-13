@@ -22,7 +22,7 @@ const settingsProposalSourceSchema = z.object({
   note: z.string().nullish(),
 });
 /** The one cell over any JSON value. Deletable: `/family` and the pods reviewer stage deletes. */
-export const settingsFieldStateSchema = draftCellSchema(z.unknown(), {
+const settingsFieldStateSchema = draftCellSchema(z.unknown(), {
   deletable: true,
   extend: {
     /** Multi-citation: one value may be grounded by several regions (a table
@@ -30,7 +30,7 @@ export const settingsFieldStateSchema = draftCellSchema(z.unknown(), {
     sources: z.array(settingsProposalSourceSchema).nullish(),
   },
 });
-export type SettingsFieldState = z.infer<typeof settingsFieldStateSchema>;
+type SettingsFieldState = z.infer<typeof settingsFieldStateSchema>;
 
 /* ── Ephemeral member read (pod.member.read / pod.member.compose) ─────────── */
 
@@ -64,7 +64,7 @@ export const podMemberFile = (member: PodMember): FileAddress => ({
 /* ── The document ──────────────────────────────────────────────────────────── */
 
 /** The saved bytes a file Work's edits stage over, and the file they were read from. */
-export const settingsBasisSchema = z.object({
+const settingsBasisSchema = z.object({
   file: fileAddressSchema,
   rawContent: z.string(),
   sha256: z.string().min(1),
@@ -135,7 +135,7 @@ export const settingsFileActions = {
 } as const satisfies Record<string, Command>;
 
 /** Decode an RFC 6901 JSON Pointer field key into property segments. */
-export function settingsFieldSegments(pointer: string): string[] {
+function settingsFieldSegments(pointer: string): string[] {
   if (pointer === "") return [];
   if (!pointer.startsWith("/"))
     throw new Error(
@@ -148,7 +148,7 @@ export function settingsFieldSegments(pointer: string): string[] {
 }
 
 /** Locate a raw directive boundary without expanding or choosing a fragment's winning fields. */
-export function settingsFieldDirectives(root: unknown, segments: string[]): string[] | null {
+function settingsFieldDirectives(root: unknown, segments: string[]): string[] | null {
   let cursor = root;
   let inherited: string[] | null = null;
   for (const [index, segment] of segments.entries()) {

@@ -77,12 +77,12 @@ export function draftCellSchema(
 }
 
 /** What a rung writes: a value, or the deletion of the addressed property. */
-export interface Rung {
+interface Rung {
   value?: unknown;
   delete?: true;
 }
 
-export type Change = Rung & {
+type Change = Rung & {
   by?: Author;
   ref?: string;
   at?: string | null;
@@ -99,7 +99,7 @@ export interface CellLike {
  * proven native success. A `set` equal to `baseline` stages nothing (the cell resolves to the model).
  * `baseline` omitted means the caller already diffed against its own baseline (Family's draft).
  */
-export type CellWrite =
+type CellWrite =
   | { kind: "set"; rung: Rung; baseline?: Rung }
   | { kind: "clear" }
   | { kind: "retire"; consumedAt: number; writtenAt: number | null };

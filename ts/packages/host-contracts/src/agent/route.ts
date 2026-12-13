@@ -9,8 +9,8 @@ import { canonicalRouteInput } from "./route-doc.ts";
 export { hostRead, type HostRead } from "./host-read.ts";
 export { subjectSchema } from "./route-types.ts";
 
-export type FieldRole = "pose" | "query" | "subject" | "stage";
-export const field = <S extends z.ZodType, const R extends FieldRole>(
+type FieldRole = "pose" | "query" | "subject" | "stage";
+const field = <S extends z.ZodType, const R extends FieldRole>(
   schema: S,
   initial: z.input<S>,
   role: R,
@@ -33,7 +33,7 @@ export function localField<S extends z.ZodType, const R extends "query" | "subje
   return field(schema, initial, role);
 }
 
-export type TargetField =
+type TargetField =
   | "subject"
   | {
       read: HostRead & { args(): object };
@@ -80,7 +80,7 @@ export const targetSubject = (schema: ReturnType<typeof subjectSchema>) => ({
  * (`picturePoseSchemas`): nothing here states one. `route()` puts `picturePose` on the Page of every route
  * that declares `picture`; a route spreads it into `fields` only to read the pose in its own typed context.
  */
-export const poseFields = (s: typeof picturePoseSchemas) => ({
+const poseFields = (s: typeof picturePoseSchemas) => ({
   contextRadiusFt: field(s.contextRadiusFt, s.contextRadiusFt.parse(undefined), "pose"),
   sceneView: field(s.sceneView, s.sceneView.parse(undefined), "pose"),
   viewport: field(s.viewport, s.viewport.parse(undefined), "pose"),

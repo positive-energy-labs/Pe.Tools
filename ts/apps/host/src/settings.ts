@@ -1,3 +1,4 @@
+import { storedFiles } from "@pe/host-contracts/node/kinds";
 import type { StoredFile } from "@pe/host-contracts/node/kinds";
 import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
 import type {
@@ -23,7 +24,7 @@ import type {
   PodRunSource,
   PodRunsRequest,
 } from "./local-ops.ts";
-import { writeRunOutput } from "./run-files.ts";
+
 import { settingsSchemaPath } from "./settings-schema.ts";
 
 import type { PodDraftSource, PodMemberSource, SettingTier } from "@pe/host-contracts/agent";
@@ -419,7 +420,7 @@ export const writeRun = (
         // Run output is kept machine evidence, so replacement preserves the prior bytes.
         yield* Effect.try({
           try: () =>
-            writeRunOutput(
+            storedFiles.writeRunOutput(
               runFileKind.in(runsDirectory(pod, ctx), runId, name.split(/[\\\\/]/)),
               content,
             ),

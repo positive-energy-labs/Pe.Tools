@@ -34,7 +34,7 @@ export type FeedDep = z.infer<typeof feedDepSchema>;
  * One home a file dep names: a settings tier (`firm`, `user`, `project`) or a declared home's key
  * (`home-file:Catalogs`). No slash, so the first `/` always ends the home.
  */
-export const homeIdSchema = z.string().regex(/^[^/\s]+$/);
+const homeIdSchema = z.string().regex(/^[^/\s]+$/);
 const fileDep = (home: string, path: string) =>
   feedDepSchema.parse(`file:${homeIdSchema.parse(home)}/${z.string().min(1).parse(path)}`);
 /** The one place a dependency key is spelled. */

@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
 import { cliFence } from "./sdk-document-identity.ts";
-import { discoverService, readServiceFile } from "./service-credentials.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
@@ -1152,7 +1152,9 @@ export function machineSources(
         ),
       ),
     host: Effect.fn("machine.host")(function* () {
-      const file = yield* attempt(() => readServiceFile(config.rootPath, config.serviceName));
+      const file = yield* attempt(() =>
+        serviceCredentials.readServiceFile(config.rootPath, config.serviceName),
+      );
       if (!file || file.pid !== process.pid)
         return yield* unreadable("This host has no matching SDK service identity.");
       const roster = fleet ? yield* fleet.roster : undefined;
@@ -1344,9 +1346,11 @@ async function readMachinePeers(
       .map(async (filename) => {
         const serviceName = filename.slice(0, -5);
         if (serviceName === ownServiceName) return null;
-        const file = await readServiceFile(appBase, serviceName);
+        const file = await serviceCredentials.readServiceFile(appBase, serviceName);
         if (!file || file.lane !== "dev") return null;
-        const live = await discoverService(appBase, serviceName, { verifyOwner: true });
+        const live = await serviceCredentials.discoverService(appBase, serviceName, {
+          verifyOwner: true,
+        });
         let reachable = false;
         if (live?.instanceId === file.instanceId && file.health) {
           const url = new URL(file.health, `http://127.0.0.1:${file.port}`);

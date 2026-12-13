@@ -7,7 +7,7 @@ import {
   productRoot,
   productScratchPath,
 } from "@pe/host-contracts/node/service-identity";
-import { serviceFilePath } from "../src/service-credentials.ts";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { publishDevTraySession } from "./dev-tray-session.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 

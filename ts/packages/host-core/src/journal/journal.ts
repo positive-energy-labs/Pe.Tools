@@ -1,3 +1,4 @@
+import type { NativeStepEvidence } from "../ports.ts";
 /**
  * `ActionJournal` + `RunRegistry` + `WorkRead` + `WorkWrite` over `AuthorityDb` (ADR 0050, 0038).
  *
@@ -33,9 +34,6 @@ import type {
   ExecutionTarget,
   FeedDep,
   Footprint,
-  NativeReceipt,
-  Observed,
-  Touched,
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
@@ -103,7 +101,7 @@ import {
 type StepState = "running" | "succeeded" | "failed" | "unknown" | "cancelled";
 /** A command also settles `incomplete`: a known succeeded step is never erased by a later failure. */
 type CommandState = StepState | "incomplete";
-interface Step {
+interface Step extends NativeStepEvidence {
   readonly id: string;
   readonly key: string;
   /** Core steps are ADR 0050 `native` attempts. */
@@ -120,11 +118,6 @@ interface Step {
   status?: number;
   notDispatched?: true;
   evidence?: { readonly result: unknown };
-  transport?: "bridge" | "sdk";
-  touched?: Touched;
-  nativeEvidence?: Observed;
-  opReceipt?: NativeReceipt;
-  bridgeReply?: "touched" | "missing-touched" | "invalid-touched";
 }
 interface PersistedBoundRetirement {
   readonly mode: "tokens" | "legacy-plan";

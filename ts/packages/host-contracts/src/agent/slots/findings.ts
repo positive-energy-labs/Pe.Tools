@@ -24,7 +24,7 @@ export const FINDING_KINDS = {
   claim: ["yes", "no", "not-this"],
   check: ["pass", "fail"],
 } as const;
-export type FindingKind = keyof typeof FINDING_KINDS;
+type FindingKind = keyof typeof FINDING_KINDS;
 
 export const FINDINGS_OWNER = "findings" as const;
 export const FINDINGS_DOORS = {

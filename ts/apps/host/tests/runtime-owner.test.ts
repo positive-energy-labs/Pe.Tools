@@ -3,11 +3,11 @@ import { Deferred, Effect, Fiber, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import type { ServiceHostHandle } from "../src/service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { serviceHeaders } from "./callers.ts";
 
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { sourceHostServiceName } from "@pe/host-contracts/node/service-identity";
+import { hostServiceName } from "@pe/host-contracts/node/service-identity";
 import { expect, test } from "vite-plus/test";
 import { coreRequestIdentityMiddleware, hostStatusRoute } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -44,7 +44,7 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
       serviceName: config.serviceName,
       runtimeMatch: "disconnected",
     });
-    const foreign = sourceHostServiceName("C:/checkout-B");
+    const foreign = hostServiceName("dev", "C:/checkout-B");
     const wrong = await fetch(`${base}/host/status`, {
       headers: { [HOST_RUNTIME_SERVICE_HEADER]: foreign },
     });

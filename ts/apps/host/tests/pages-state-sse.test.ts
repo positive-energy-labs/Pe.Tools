@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { pageRefusalCodes } from "../src/page-publication.ts";
-import type { ServiceHostHandle } from "../src/service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 

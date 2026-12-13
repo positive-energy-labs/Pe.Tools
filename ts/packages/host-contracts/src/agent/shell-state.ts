@@ -31,7 +31,7 @@ const at = placeSchema.shape.at;
 export const placeOpenIdentitySchema = placeOpenTicketSchema.extend({
   requestId: placeId,
 });
-export const openPlaceActSchema = placeOpenIdentitySchema.extend({
+const openPlaceActSchema = placeOpenIdentitySchema.extend({
   kind: z.literal("open-place"),
   reads: placeReads,
   destination: z.union([
@@ -170,14 +170,14 @@ const refusalText = {
   "invalid-place-link": "This tool link contains values the tool cannot use.",
 } satisfies Record<ShellActRefusal["reason"], string>;
 export const shellRefusalText = (reason: ShellActRefusal["reason"]) => refusalText[reason];
-export const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
+const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
 export type ShellDispatchFence = z.infer<typeof shellDispatchFenceSchema>;
 
-export const shellOutcomeSchema = z.discriminatedUnion("kind", [
+const shellOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("success"), value: z.unknown() }),
   z.strictObject({ kind: z.literal("failure"), error: z.string() }),
 ]);
-export const shellFrameSchema = z.strictObject({
+const shellFrameSchema = z.strictObject({
   domain,
   hostStart: z.uuid().optional(),
   basis: shellBasisSchema,

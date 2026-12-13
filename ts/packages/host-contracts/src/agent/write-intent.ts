@@ -31,7 +31,7 @@ export const writeSealSchema = z.object({
 });
 
 /** The write boundary owns this envelope for plan and apply alike. */
-export const writeResponseSchema = z.object({
+const writeResponseSchema = z.object({
   previewOnly: z.boolean(),
   derivedRequest: z.unknown(),
   seal: writeSealSchema,
@@ -46,7 +46,7 @@ export const writePreviewSchema = writeResponseSchema
   })
   .loose();
 
-export const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$loose>>(
+const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$loose>>(
   result: R = z.looseObject({}) as unknown as R,
 ) =>
   z.union([
@@ -58,12 +58,12 @@ export const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z
  * Work → authored input, for every Work command: the derivation the host runs before a leaf and the
  * `authoredInput` schema the web stages into Work. It carries no preview and no seal.
  */
-export interface WorkIntentBinding {
+type WorkIntentBinding = {
   /** The Work owner, or `ANY_ROUTE` for a door every route shares (the sheet pair): the handle names the route. */
   route: string;
   key: string;
   derive(work: unknown): unknown;
-}
+};
 /** A write door bound to no one owner: its input takes any route's Work handle (ADR 0035 rule 3, the sheet pair). */
 export const ANY_ROUTE = "*";
 

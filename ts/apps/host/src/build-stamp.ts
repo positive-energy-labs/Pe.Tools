@@ -62,3 +62,6 @@ export function receiptBuildDefines(kind: "release" | "dev") {
     __PE_SOURCE_COMMIT__: JSON.stringify(receipt.commit),
   };
 }
+
+// 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.
+export const HOST_CONTRACT_VERSION = 58 as const;

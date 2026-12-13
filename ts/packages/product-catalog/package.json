@@ -30,7 +30,6 @@
     "@pe/ducts-contract": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.242.tgz",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
     "effect": "catalog:",

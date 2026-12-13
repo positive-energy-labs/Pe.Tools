@@ -1,10 +1,11 @@
+import { storedFiles } from "@pe/host-contracts/node/kinds";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import type { Home } from "@pe/host-contracts/homes";
 import { resolveProjectHome } from "@pe/host-internal/target-homes";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { readdir, readFile, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isStateTemporary, writeHome } from "../run-files.ts";
+import { isStateTemporary } from "../run-files.ts";
 
 import type { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
@@ -363,7 +364,9 @@ export function desktopContentStoreLayer(
             );
             if (expect !== "any") {
               // HomesService rests prior bytes into BlobStore before calling ContentStore.write (P-022a).
-              const outcome = writeHome(file, snapshot, expect.priorSha256, { restPrior: false });
+              const outcome = storedFiles.writeHome(file, snapshot, expect.priorSha256, {
+                restPrior: false,
+              });
               if (!outcome.ok) {
                 throw new ContentError({
                   op: "write",
@@ -381,7 +384,7 @@ export function desktopContentStoreLayer(
             const initial = await readBytesOrNull(target);
             let expected: string | null = initial === null ? null : sha256Hex(initial);
             for (let attempt = 0; attempt < 4; attempt++) {
-              const outcome = writeHome(file, snapshot, expected, { restPrior: false });
+              const outcome = storedFiles.writeHome(file, snapshot, expected, { restPrior: false });
               if (outcome.ok) {
                 return {
                   sha256: outcome.sha256 as Sha256,

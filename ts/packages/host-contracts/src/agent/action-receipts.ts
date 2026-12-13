@@ -32,7 +32,7 @@ export const receiptTargetSchema = z.union([
   unavailableOriginalTargetSchema,
 ]);
 /** One public outcome vocabulary across host receipts, Pea and the shell Timeline. */
-export const invocationOutcomeSchema = z.strictObject({
+const invocationOutcomeSchema = z.strictObject({
   id: z.string(),
   state: z.enum([
     "running",
@@ -112,7 +112,7 @@ function stepStates<T extends z.ZodRawShape>(transport: T) {
   ]);
 }
 /** A bridge reply or a decoded C# op receipt carries model-change evidence; dispatch transport stays immutable. */
-export const actionStepSchema = z.union([
+const actionStepSchema = z.union([
   stepStates({
     transport: z.literal("bridge"),
     touched: z.lazy(() => touchedSchema).optional(),
@@ -128,7 +128,7 @@ export const actionStepSchema = z.union([
   stepStates({ transport: z.literal("sdk").optional() }),
 ]);
 /** Host-filed receipt checkpoint. TODO: docs/features/routes/LEDGER.md#s7-b8dae54505 resolve these references in the owed ?at= viewer. */
-export const timelineSnapshotSchema = z.strictObject({
+const timelineSnapshotSchema = z.strictObject({
   id: z.string(),
   address: workKeySchema,
   workRevision: z.number().int().nonnegative(),
@@ -146,7 +146,7 @@ const retirement = z.strictObject({
   route: z.string().min(1),
   paths: z.array(workPathSchema),
 });
-export const actionRetirementsSchema = z.array(retirement);
+const actionRetirementsSchema = z.array(retirement);
 // "unrecorded" is live too: a first declaration failure commits it with its failure step (PU-51a).
 const retirementState = z.union([
   actionRetirementsSchema,
@@ -297,7 +297,7 @@ export const nativeReceiptSchema = z.object({
 export type NativeReceipt = z.infer<typeof nativeReceiptSchema>;
 
 /** A view is named with its document: an op can touch more than one. */
-export const viewRefSchema = z.strictObject({
+const viewRefSchema = z.strictObject({
   documentKey: z.string(),
   uniqueId: z.string(),
   id: z.number().int(),

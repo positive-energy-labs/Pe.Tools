@@ -1,4 +1,4 @@
-import type { ServiceHostHandle } from "../src/service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Wave 2 Phase 1 desktop seam proofs (zero mocks):
  * 1. Two independent `HomeFiles.layer` instances own isolated reader maps with duplicate validation (zero module globals).

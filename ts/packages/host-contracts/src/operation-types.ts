@@ -152,7 +152,7 @@ const pointersDataSchema = Schema.Struct({
 // --- Pod members (host-local: the host owns member I/O so the web works offline) -------------
 
 /** A pod member, everywhere: manifest `id` plus the member's pod-relative path. */
-export const podMemberSchema = Schema.Struct({ pod: Schema.String, path: Schema.String });
+const podMemberSchema = Schema.Struct({ pod: Schema.String, path: Schema.String });
 export type PodMember = Schema.Schema.Type<typeof podMemberSchema>;
 
 const memberIssueSchema = Schema.Struct({
@@ -553,7 +553,7 @@ const settingsTiersDataSchema = Schema.Struct({
 const ribbonReadRequestSchema = Schema.Struct({
   picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
 });
-export const ribbonReadDataSchema = Schema.Struct({
+const ribbonReadDataSchema = Schema.Struct({
   projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
   projectSettingsHomeId: Schema.NullOr(Schema.String),
   tiers: Schema.Array(

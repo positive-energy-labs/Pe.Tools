@@ -121,7 +121,7 @@ const spaceConflict = (page: Record<string, unknown>) => {
 };
 
 /** The Space picture's layers, in strip order; `meshes`, `context` and `cuts` are the scene's own. */
-export const SPACE_LAYERS = [
+const SPACE_LAYERS = [
   "meshes",
   "context",
   "cuts",

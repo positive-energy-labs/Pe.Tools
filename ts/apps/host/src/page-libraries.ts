@@ -9,7 +9,6 @@ import {
   type Capability,
   type CapabilityIcon,
 } from "@pe/host-contracts/agent";
-import { pageOpenUrl } from "./page-publication.ts";
 import type { PageNeeds } from "./pod-index.ts";
 /** The Page projection, with no HTTP: one descriptor per Page the host serves. */
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -356,4 +355,9 @@ export async function packagePageDescriptors(
     )
     .sort((a, b) => a.key.localeCompare(b.key));
   return Promise.all(pages.map(async (page) => ({ ...page, icon: await page.icon })));
+}
+
+export function pageOpenUrl(key: string): string | null {
+  const slug = pageSlugOf(key);
+  return slug === null ? null : `/pages/${slug}/`;
 }

@@ -1,4 +1,4 @@
-import { serviceFilePath } from "../src/service-credentials.ts";
+import { serviceFilePath, serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -6,16 +6,15 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { readServiceFile } from "../src/service-credentials.ts";
 
-import { sourceHostServiceName } from "@pe/host-contracts/node/service-identity";
+import { hostServiceName } from "@pe/host-contracts/node/service-identity";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 
 test("dev takeover keeps the incumbent serving until the SDK claim can proceed", async () => {
   const state = mkdtempSync(join(tmpdir(), "pe-host-takeover-"));
   const previousLocalAppData = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = state;
-  const name = `${sourceHostServiceName(resolve(import.meta.dirname, "../../../.."))}-no-revit`;
+  const name = `${hostServiceName("dev", resolve(import.meta.dirname, "../../../.."))}-no-revit`;
   const appBase = resolveDesktopHostConfig().rootPath;
   const serviceDir = join(appBase, "state", "service");
   const lockPath = join(serviceDir, `${name}.lock`);
@@ -57,11 +56,11 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
   const start = 120_000;
   try {
     const first = launch(false);
-    let incumbent = await readServiceFile(appBase, name);
+    let incumbent = await serviceCredentials.readServiceFile(appBase, name);
     await expect
       .poll(
         async () => {
-          incumbent = await readServiceFile(appBase, name);
+          incumbent = await serviceCredentials.readServiceFile(appBase, name);
           return incumbent?.pid;
         },
         { timeout: start },
@@ -115,11 +114,11 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
     const dead = once(holder, "exit");
     holder.kill();
     await dead;
-    let successor = await readServiceFile(appBase, name);
+    let successor = await serviceCredentials.readServiceFile(appBase, name);
     await expect
       .poll(
         async () => {
-          successor = await readServiceFile(appBase, name);
+          successor = await serviceCredentials.readServiceFile(appBase, name);
           return successor?.pid;
         },
         { timeout: 30_000 },

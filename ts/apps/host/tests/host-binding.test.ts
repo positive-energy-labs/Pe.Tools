@@ -9,12 +9,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { exited, stopOwned, wait } from "../../../tests/e2e/owned-runtime.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import {
-  authorizeShutdownFor,
-  claimServiceHost,
-  discoverService,
-  readServiceFile,
-} from "../src/service-credentials.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import { diagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
 
@@ -29,7 +24,7 @@ afterEach(() => {
 test("SDK verified discovery finds a live claimed incumbent via its owner lock without spawning PowerShell", async () => {
   const root = temp();
   const emptyPathDir = temp();
-  const claimed = await claimServiceHost(root, {
+  const claimed = await serviceCredentials.claimServiceHost(root, {
     name: "host",
     lane: "installed",
     version: "0.7.31",
@@ -43,16 +38,22 @@ test("SDK verified discovery finds a live claimed incumbent via its owner lock w
   const prevPathWin = process.env.Path;
   try {
     expect(claimed.handle.serviceFile.lockIdentity).toBeTruthy();
-    expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
+    expect(await serviceCredentials.discoverService(root, "host")).toEqual(
+      claimed.handle.serviceFile,
+    );
     // SDK beta.242 probes the kernel-released SQLite owner lock rather than spawning PowerShell,
     // so discovery succeeds even when PATH holds no executables.
     process.env.PATH = emptyPathDir;
     if (prevPathWin !== undefined) process.env.Path = emptyPathDir;
-    expect(await discoverService(root, "host", { verifyOwner: true })).toEqual(
+    expect(await serviceCredentials.discoverService(root, "host", { verifyOwner: true })).toEqual(
       claimed.handle.serviceFile,
     );
-    expect(await readServiceFile(root, "host")).toEqual(claimed.handle.serviceFile);
-    expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
+    expect(await serviceCredentials.readServiceFile(root, "host")).toEqual(
+      claimed.handle.serviceFile,
+    );
+    expect(await serviceCredentials.discoverService(root, "host")).toEqual(
+      claimed.handle.serviceFile,
+    );
   } finally {
     if (prevPath === undefined) delete process.env.PATH;
     else process.env.PATH = prevPath;
@@ -73,20 +74,22 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
     shutdown: "/admin/shutdown",
     policy: { evicts: [] },
   };
-  const result = await claimServiceHost(root, descriptor);
+  const result = await serviceCredentials.claimServiceHost(root, descriptor);
   if (!result.claimed) throw Error(result.reason);
   const { handle } = result;
   const token = reveal(handle.serviceFile.token);
   try {
     expect(diagnosticSecrets.current().has(token)).toBe(true);
-    const record = await readServiceFile(root, descriptor.name);
+    const record = await serviceCredentials.readServiceFile(root, descriptor.name);
     if (!record) throw Error("Missing service receipt");
     const before = diagnosticSecrets.current();
     expect(before.has(token)).toBe(true);
-    const denied = await claimServiceHost(root, descriptor);
+    const denied = await serviceCredentials.claimServiceHost(root, descriptor);
     expect(denied.claimed).toBe(false);
     expect(diagnosticSecrets.current()).toEqual(before);
-    expect(authorizeShutdownFor(handle)({ "x-pe-service-token": token }, null)).toBe(true);
+    expect(
+      serviceCredentials.authorizeShutdownFor(handle)({ "x-pe-service-token": token }, null),
+    ).toBe(true);
     expect(JSON.stringify(handle)).not.toContain(token);
 
     const successorToken = "fixture-successor-credential";
@@ -98,7 +101,7 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
     await handle.release();
     expect(() => reveal(handle.serviceFile.token)).toThrow(TypeError);
     expect(() => reveal(record.token)).toThrow(TypeError);
-    const successor = await readServiceFile(root, descriptor.name);
+    const successor = await serviceCredentials.readServiceFile(root, descriptor.name);
     expect(successor?.instanceId).toBe("successor");
     expect(reveal(successor!.token)).toBe(successorToken);
     expect(diagnosticSecrets.current().has(successorToken)).toBe(true);
@@ -184,7 +187,9 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
     const receipt = await wait(
       async () => {
         if (host!.exitCode !== null) throw Error(log);
-        return (await discoverService(cfg.rootPath, cfg.serviceName)) ?? undefined;
+        return (
+          (await serviceCredentials.discoverService(cfg.rootPath, cfg.serviceName)) ?? undefined
+        );
       },
       "plugin claim",
       90_000,

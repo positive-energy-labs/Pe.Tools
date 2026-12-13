@@ -7,7 +7,7 @@
  */
 import type { CoreDiagnosticCode } from "./sdk-contract.ts";
 
-export interface FailureSummary {
+interface FailureSummary {
   /** The refusal code the text opened with, when it opened with one. */
   code: string | null;
   summary: string;

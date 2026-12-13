@@ -22,7 +22,7 @@ export type KeyRole = (typeof keyRoles)[number] | "posthog.api-key";
 // Eight characters excludes placeholders and is a lower bound, not a provider format check.
 export const minimumInferenceKeyLength = minimumKnownCredentialLength;
 export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable" | "key-too-short";
-export type ResolvedKey = { value: Secret; from: "user" | "shared" } | { refused: KeyRefusal };
+type ResolvedKey = { value: Secret; from: "user" | "shared" } | { refused: KeyRefusal };
 
 const keysFile = z.record(z.string(), z.string().trim().min(1));
 const keysKind = homeKind({
@@ -39,7 +39,7 @@ const keysKind = homeKind({
  * context, telemetry or error text. A refusal names the file, never its bytes.
  */
 type SharedKeys = { keys: Record<string, string> } | { refused: KeyRefusal };
-export function sharedKeys(machine: StateRoot): SharedKeys {
+function sharedKeys(machine: StateRoot): SharedKeys {
   const root = firmHome().root;
   if (root === null) return { refused: "no-shared-root" };
   return interpretKeys(read(keysKind.in({ root, tier: "firm", machine })));
@@ -59,7 +59,7 @@ const validKey = (role: KeyRole, value: Secret) =>
   (role !== "openai.api-key" && role !== "anthropic.api-key") ||
   reveal(value).length >= minimumInferenceKeyLength;
 
-export function keyForRole(shared: SharedKeys, role: KeyRole): ResolvedKey {
+function keyForRole(shared: SharedKeys, role: KeyRole): ResolvedKey {
   const slot = `provider:firm:${role}`;
   if ("refused" in shared) {
     if (shared.refused === "no-shared-root") credentialRegistry.release(slot);

@@ -35,7 +35,7 @@ export const pagePublicationResultSchema = z.strictObject({
  * log. `@pe/host-contracts/agent`' `pageKeySchema` is the full rule (reserved names too); its tests hold
  * that every key it accepts has this shape.
  */
-export const pageKeyShape =
+const pageKeyShape =
   /^page:@(?:pages\/[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-)){0,99}|[a-z0-9]+(?:-[a-z0-9]+)*\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
 /** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */
 export const pageSeenSchema = z.strictObject({
@@ -45,7 +45,7 @@ export const pageSeenSchema = z.strictObject({
   code: z.string().max(100).optional(),
 });
 
-export const peErrorSchema = z.object({
+const peErrorSchema = z.object({
   error: z.object({
     code: z.string(),
     message: z.string(),
@@ -144,7 +144,7 @@ export type PeRouteInput<T extends Record<string, PeRouteLike>, K extends keyof 
 export type PeRouteOutput<T extends Record<string, PeRouteLike>, K extends keyof T> = z.output<
   T[K]["output"]
 >;
-export interface PeClient<T extends Record<string, PeRouteLike>> {
+interface PeClient<T extends Record<string, PeRouteLike>> {
   call<K extends keyof T & string>(
     id: K,
     input: PeRouteInput<T, K>,

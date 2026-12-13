@@ -6,8 +6,8 @@ import {
   HOST_RUNTIME_SERVICE_QUERY,
   PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
-import { HOST_CONTRACT_VERSION } from "../src/local-ops.ts";
-import type { ServiceHostHandle } from "../src/service-credentials.ts";
+import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock live-integrity witnesses for Wave 5 Priority-0 regressions D-005 through D-009:
  * - D-005: Pea MCP `POST /pe/mcp` -> `pe_do` (`op:scripting.execute`, no pre-filled `documentFence`)

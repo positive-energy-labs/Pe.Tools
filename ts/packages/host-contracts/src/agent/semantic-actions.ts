@@ -13,7 +13,7 @@ import { builtinLocalCatalog, type HostLocalCatalogEntry } from "../operation-ty
 import { workKeySchema } from "./route-state.ts";
 
 import type { Command } from "./command.ts";
-export type { ActionNeed } from "./command.ts";
+
 export const actionAdmissionSchema = z.strictObject({
   id: z.string().min(1),
   key: z.string().min(1),
@@ -117,7 +117,7 @@ export const builtinTools = {
     },
   },
 } satisfies Record<string, Tool>;
-export const builtinCommandHead = {
+const builtinCommandHead = {
   "work.start": {
     catalogEffect: "SessionWrite",
     says: "Start this Work",

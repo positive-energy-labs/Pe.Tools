@@ -1,20 +1,21 @@
+import { productPathNames } from "@pe/host-contracts/contracts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { readServiceFile } from "../src/service-credentials.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
-import { sourceHostServiceName, stateRoot } from "@pe/host-contracts/node/service-identity";
+import { hostServiceName } from "@pe/host-contracts/node/service-identity";
 
 test("the dev tray host recovers after a competing supervisor outlasts the first claim", async () => {
   const cwd = resolve(import.meta.dirname, "..");
   const sourceRoot = resolve(cwd, "../../..");
-  const name = sourceHostServiceName(sourceRoot);
+  const name = hostServiceName("dev", sourceRoot);
   const isolated = await mkdtemp(join(tmpdir(), "pe-dev-host-restart-"));
   const productHome = join(isolated, "product");
-  const appBase = stateRoot("dev", sourceRoot, productHome);
+  const appBase = join(productHome, productPathNames.localStateDirectoryName);
   const serviceDir = join(appBase, "state", "service");
   const lock = join(serviceDir, `${name}.lock`);
   await mkdir(serviceDir, { recursive: true });
@@ -64,7 +65,7 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
   try {
     await expect.poll(() => output, { timeout: 150_000 }).toContain("busy in another supervisor");
     try {
-      expect(await readServiceFile(appBase, name)).toBeNull();
+      expect(await serviceCredentials.readServiceFile(appBase, name)).toBeNull();
     } finally {
       await rm(lock);
     }
@@ -74,7 +75,7 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
     const recovered = expect
       .poll(
         async () => {
-          const service = await readServiceFile(appBase, name);
+          const service = await serviceCredentials.readServiceFile(appBase, name);
           if (
             !service ||
             !output.includes(`Plugin host pid=${service.pid}\n`) ||

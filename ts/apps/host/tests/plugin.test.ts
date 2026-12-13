@@ -1,5 +1,5 @@
 import { reveal } from "@pe/host-contracts/credential-read";
-import { claimServiceHost, readServiceFile } from "../src/service-credentials.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
@@ -164,7 +164,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
     // 1. Verify exact schemaVersion 3 service receipt file is written on onListening.
     const receipt = await expect
-      .poll(() => readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName))
+      .poll(() =>
+        serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
+      )
       .toMatchObject({
         schemaVersion: 3,
         port,
@@ -173,7 +175,10 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
         processStartUtc: expect.any(String),
       });
     void receipt;
-    const serviceFile = await readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName);
+    const serviceFile = await serviceCredentials.readServiceFile(
+      hostOwnership.rootPath,
+      hostOwnership.serviceName,
+    );
     expect(serviceFile).not.toBeNull();
 
     // 2. Direct loopback works cleanly without a T3 browser cookie (authResult.authenticated = false).
@@ -550,7 +555,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     await expect.poll(() => harness.shutdownRequested).toBe(1);
 
     // 10. Pe has released its receipt before the outer server is asked to leave.
-    expect(await readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName)).toBeNull();
+    expect(
+      await serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
+    ).toBeNull();
     // The database files remain readable after shutdown, in WAL mode.
     const peDbPath = join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db");
     const cacheDbPath = join(
@@ -565,7 +572,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     // 11. Fire onShutdown and prove clean release of service receipt + WAL DB handles.
     await harness.closeAll();
 
-    expect(await readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName)).toBeNull();
+    expect(
+      await serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
+    ).toBeNull();
     for (const dbPath of [peDbPath, cacheDbPath]) {
       const check = new DatabaseSync(dbPath);
       try {
@@ -611,7 +620,7 @@ test("S2 + L5: POST /admin/shutdown before onListening does not hang and invokes
 
 test("S2: refused service claim stops serving immediately, closes DB handles, and invokes host.requestShutdown()", async () => {
   const tempRoot = mkdtempSync(join(tmpdir(), "pe-plugin-claim-refused-"));
-  const incumbent = await claimServiceHost(tempRoot, {
+  const incumbent = await serviceCredentials.claimServiceHost(tempRoot, {
     name: hostOwnership.serviceName,
     lane: "dev",
     version: "dev",
@@ -711,7 +720,7 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
     expect(outcome.openDbFds).toEqual([]);
 
     // Incumbent service file remains completely untouched.
-    const recorded = await readServiceFile(tempRoot, hostOwnership.serviceName);
+    const recorded = await serviceCredentials.readServiceFile(tempRoot, hostOwnership.serviceName);
     expect(recorded?.port).toBe(49999);
     const db = new DatabaseSync(
       join(tempRoot, "state", "host", hostOwnership.serviceName, "pe.db"),

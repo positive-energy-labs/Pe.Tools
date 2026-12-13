@@ -32,8 +32,8 @@ export * from "./route-graph.ts";
 export * from "./route-state.ts";
 export * from "./route-view.ts";
 export { type PicturePage } from "./routes/picture.ts";
-export { threadSearchDefault } from "./routes/shared.ts";
-export { SPACE_LAYERS, spaceElementKey } from "./routes/space.ts";
+
+export { spaceElementKey } from "./routes/space.ts";
 export * from "./run-registry.ts";
 export * from "./scene-view.ts";
 export * from "./schedule-actions.ts";
@@ -89,9 +89,9 @@ export * from "./shell-timeline.ts";
 export { receiptStates, retainedAttempt } from "./action-receipts.ts";
 export { type CallPolicy } from "./call-policy.ts";
 export { native } from "./catalog-work.ts";
-export { axis } from "./catalog.ts";
-export { axes, type Routes } from "./command-catalog.ts";
-export { slug } from "./contribution.ts";
+
+export { type Routes } from "./command-catalog.ts";
+
 export { maskLiterals, orderedSecrets, pair, redactTokens } from "./diagnostic-redaction.ts";
 export { CALLER_META, ONE_WRITE, deletableRung, oneWrite, valueRung } from "./draft.ts";
 export { type Safety } from "./handle.ts";
@@ -100,7 +100,6 @@ export { inventoryKnown, type MentionMachine } from "./mention.ts";
 export { sameFields } from "./place-acts.ts";
 export { type Emitting, type OwnRead } from "./product-bodies.ts";
 export {
-  handle,
   retainedConsumedSchema,
   retainedFootprintSchema,
   retainedRefusalSchema,

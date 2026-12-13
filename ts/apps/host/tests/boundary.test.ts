@@ -6,7 +6,6 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   builtinLocalSchemas,
-  ribbonReadDataSchema,
 } from "@pe/host-contracts/operation-types";
 import { RequestIdentity } from "@pe/host-core";
 import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
@@ -26,7 +25,7 @@ import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config
 import { httpProblems } from "../src/http-problems.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { addPeHttpRoutes } from "../src/pe-routes.ts";
-import { readServiceFile } from "../src/service-credentials.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 import { effectTest } from "./effect-test.ts";
 
 /**
@@ -132,7 +131,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       )
       .toBe(true);
     // (1) service file exists with the ACTUAL bound port + token.
-    const file = await waitFor(() => readServiceFile(appBase, hostOwnership.serviceName));
+    const file = await waitFor(() =>
+      serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName),
+    );
     expect(file.port).toBeGreaterThan(0);
     expect(reveal(file.token)).toMatch(/^[0-9a-f-]{36}$/);
     expect(log).toContain(`Plugin host pid=${file.pid}\n`);
@@ -202,7 +203,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const ribbon = await call("toolbar.ribbon.read");
     expect.soft(ribbon.status, "toolbar.ribbon.read").toBe(200);
     if (ribbon.ok) {
-      const data = Schema.decodeUnknownSync(ribbonReadDataSchema)(await ribbon.json());
+      const data = Schema.decodeUnknownSync(builtinLocalSchemas["toolbar.ribbon.read"].response)(
+        await ribbon.json(),
+      );
       expect(data.projectHome).toBe("no-project");
       expect(data.tiers.map(({ tier }) => tier).sort()).toEqual(["firm", "project", "user"]);
     }
@@ -298,7 +301,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     } finally {
       db.close();
     }
-    expect(await readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
+    expect(await serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
     await expect(fetch(`${base}/host/status`)).rejects.toBeDefined();
   } finally {
     if (host.connected) host.disconnect();

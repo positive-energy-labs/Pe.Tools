@@ -29,7 +29,7 @@ import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-serv
  * under a content home (ADR 0037 rule 6): `homes` is the home list, and every home in it fences.
  * The C# twin is `ProductPathing.StateRoot`; both suites assert `runtime-ownership.fixture.json`.
  */
-export function stateRoot(
+function stateRoot(
   lane: HostLane,
   ownerRoot: string,
   productHome?: string,
@@ -180,7 +180,7 @@ export const hostContextTokenPath = (root: string, serviceName: string): string 
   productPath(root).join(root, "state", "service", `${serviceName}.context`);
 
 /** An installed app runs on the shared, manifest-declared Node image. */
-export function installedNodeRoot(executablePath = process.execPath): string | null {
+function installedNodeRoot(executablePath = process.execPath): string | null {
   const path = productPath(executablePath);
   const node = productInstallLayout["VersionedApp:runtime"];
   const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
@@ -227,7 +227,7 @@ export function installedNodeApp() {
 }
 
 /** Worktree-scoped dev-host name for a checkout root (SDK hash — byte-stable across languages). */
-export function sourceHostServiceName(sourceRoot: string): string {
+function sourceHostServiceName(sourceRoot: string): string {
   return sourceServiceName(hostProcessIdentity.serviceName, sourceRoot);
 }
 
@@ -239,8 +239,8 @@ export function sourceHostServiceName(sourceRoot: string): string {
  * other. Vite walks to the next free port on a collision; the host learns the origin that actually
  * bound (dev.ts), never this number.
  */
-export const DEV_LANE_FRONTEND_PORT = 5175;
-export const DEV_FRONTEND_PORTS = { first: 5200, count: 800 } as const;
+const DEV_LANE_FRONTEND_PORT = 5175;
+const DEV_FRONTEND_PORTS = { first: 5200, count: 800 } as const;
 export function devFrontendPort(sourceRoot: string): number {
   // An isolated product home shares the checkout; it takes any free port, never the owner's.
   if (process.env[productPathNames.productHomeVariable]?.trim()) return 0;

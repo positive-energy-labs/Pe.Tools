@@ -5,7 +5,7 @@ export { settingLayer } from "./slots/sheet.ts";
 
 export const NO_SHARED_ROOT =
   "No firm home, so the firm files (Settings/<owner>.json) are not read. Set your firm home in Settings";
-export type SettingDeclaration = {
+type SettingDeclaration = {
   name: string;
   label: string;
   default: unknown;

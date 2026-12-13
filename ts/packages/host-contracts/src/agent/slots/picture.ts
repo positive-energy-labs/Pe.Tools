@@ -32,7 +32,7 @@ export type PictureScope =
     };
 
 /** Closed set of illustration forms: ring, outline, bar, volume, plus a label. */
-export const MARK_KINDS = ["ring", "outline", "bar", "volume", "label"] as const;
+const MARK_KINDS = ["ring", "outline", "bar", "volume", "label"] as const;
 type MarkKind = (typeof MARK_KINDS)[number];
 
 /** Where a mark sits: on a subject's geometry (the kernel resolves it), or at model coordinates. */
@@ -51,7 +51,7 @@ export interface Mark {
 
 /** Plan coordinates are model XY in feet. Registration locates three corners of the PNG. */
 export type XY = readonly [number, number];
-export type PlanRaster = {
+type PlanRaster = {
   readonly href: string;
   readonly registration: {
     readonly width: number;
@@ -83,7 +83,7 @@ export const markSchema = z.strictObject({
 });
 
 /** How context around the scope draws: off, as lines, or as glass surfaces. One key; no layer aliases it. */
-export const PICTURE_CONTEXT = ["off", "lines", "glass"] as const;
+const PICTURE_CONTEXT = ["off", "lines", "glass"] as const;
 /**
  * The pose the kernel owns for every picture: the camera, the section, the context reach and how it
  * draws, the layers on, the encoding and the picture mode. `layers: "default"` is the picture's own

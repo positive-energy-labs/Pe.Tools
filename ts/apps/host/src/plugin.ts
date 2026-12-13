@@ -1,7 +1,7 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import type { ServiceHostHandle } from "./service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { AuthorityDb } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";

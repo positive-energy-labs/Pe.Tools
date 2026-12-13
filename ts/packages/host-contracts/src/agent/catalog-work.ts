@@ -19,7 +19,7 @@ import type { ActionReadingKey } from "./reading.ts";
 import { workWriteCommands } from "./write-intent.ts";
 
 /** One staged id the plan changes: the model's value it read (null: absent), the result, and its author. */
-export interface CatalogTouch {
+interface CatalogTouch {
   path: WorkPath;
   before: unknown;
   after: unknown;
@@ -64,14 +64,14 @@ export class CatalogWorkRefused extends Error {}
  */
 const slot = z.string().regex(/^(text|number):(0|[1-9]\d{0,2})$/);
 const rowKey = z.string().min(1);
-export const dataTablesWorkSchema = z.strictObject({
+const dataTablesWorkSchema = z.strictObject({
   name: draftCellSchema(z.string().min(1)).default({}),
   columns: z.record(slot, draftCellSchema(z.string().min(1), { deletable: true })).default({}),
   rows: z.record(rowKey, z.record(slot, draftCellSchema(z.string().nullable()))).default({}),
 });
 type DataTablesWork = z.infer<typeof dataTablesWorkSchema>;
 /** The stored table by slot: headings, and each row's cells. Null: the document has no table of that name. */
-export type DataTableBase = {
+type DataTableBase = {
   name: string;
   columns: Record<string, string>;
   rows: Record<string, Record<string, string | null>>;

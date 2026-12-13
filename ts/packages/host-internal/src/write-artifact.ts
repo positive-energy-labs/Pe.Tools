@@ -1,31 +1,9 @@
-import { StoredFile, sha256Hex, stateValue } from "@pe/host-contracts/node/kinds";
-import { changeState, decodeState, decodeStored } from "@pe/host-contracts/node/store";
+import { storedFiles, sha256Hex, type StoredFile } from "@pe/host-contracts/node/kinds";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import type { At } from "@pe/host-contracts/storage-types";
-
-/** Publish machine evidence under its content address. Valid distinct evidence is a conflict. */
-function publishStateArtifact(file: StoredFile<unknown, "state">, bytes: Buffer): void {
-  StoredFile.assert(file, ["state"]);
-  const hash = sha256Hex(bytes);
-  const exactAddress = basename(file.path).startsWith(hash + ".");
-  changeState(file.path, (prior) => {
-    if (!prior) return bytes;
-    if (prior.equals(bytes)) return;
-    const decoded = decodeState(file.path, prior, (raw) => {
-      if (exactAddress) {
-        if (sha256Hex(raw) !== hash) throw Error("Artifact hash does not match its address");
-        return true;
-      }
-      return decodeStored(file, raw);
-    });
-    if (stateValue(decoded))
-      throw Error("ContentAddressCorruption: artifact differs at " + file.path);
-    return bytes;
-  });
-}
 
 function artifactRelative(root: string, path: string) {
   const from = relative(resolve(root), resolve(path));
@@ -76,7 +54,7 @@ export async function writeArtifact(
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    publishStateArtifact(file, bytes);
+    storedFiles.publishArtifact(file, bytes);
     return path;
   }
   const expected = sha256Hex(bytes);

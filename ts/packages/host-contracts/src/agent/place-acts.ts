@@ -27,7 +27,7 @@ const spelled = (value: JsonValue) => {
   }
 };
 /** Two stored values are the same JSON, whatever order their keys were written in. */
-export const samePlaceValue = (a: JsonValue | undefined, b: JsonValue | undefined) =>
+const samePlaceValue = (a: JsonValue | undefined, b: JsonValue | undefined) =>
   a !== undefined && b !== undefined && spelled(a) === spelled(b);
 /** Two field records hold the same values under the same names. */
 export const sameFields = (a: PlaceFields, b: PlaceFields) =>

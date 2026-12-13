@@ -1,4 +1,4 @@
-import { pageKeyOf, pageSlugOf, type Caller } from "@pe/host-contracts/agent";
+import { pageKeyOf, type Caller } from "@pe/host-contracts/agent";
 import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
@@ -14,12 +14,12 @@ import { applyHome, withHomesServices, type HomesServices } from "./home-apply.t
 
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import { validatePageHtml } from "./page-artifacts.ts";
-import { scratchPageDescriptors, scratchPageDirectory, type PagesRoots } from "./page-libraries.ts";
-
-export function pageOpenUrl(key: string): string | null {
-  const slug = pageSlugOf(key);
-  return slug === null ? null : `/pages/${slug}/`;
-}
+import {
+  pageOpenUrl,
+  scratchPageDescriptors,
+  scratchPageDirectory,
+  type PagesRoots,
+} from "./page-libraries.ts";
 
 /**
  * The journal refusal codes of a Page publication refused before anything is written: at validation

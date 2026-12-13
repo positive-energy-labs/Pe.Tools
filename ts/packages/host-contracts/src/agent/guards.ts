@@ -6,7 +6,7 @@ import { documentKeySchema, type DocumentKey } from "./document-key.ts";
  * This list is the whole set: nothing else asks. Growing it is a visible edit and the owner's
  * decision. A guarded act never waits inside a tool call: its door returns "held" at once.
  */
-export const GUARDED_ACTS = ["synchronize", "overwrite-or-discard"] as const;
+const GUARDED_ACTS = ["synchronize", "overwrite-or-discard"] as const;
 export const guardedActSchema = z.enum(GUARDED_ACTS);
 
 export const holdOriginSchema = z.strictObject({

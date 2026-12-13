@@ -1,6 +1,5 @@
 import type { At, HomeRoot, LogKind, PathAt, StateDirectory, StateRoot } from "../storage-types.ts";
 /** A kind binds location, decode and preservation. Only Kind.in mints a StoredFile. */
-import { join } from "node:path";
 import type { z } from "zod";
 export {
   appendStateLine,
@@ -8,26 +7,25 @@ export {
   read,
   readState,
   readStateAsync,
-  serializeStateSync,
   sha256Hex,
-  StateOverLimit,
   StateRejected,
   StateUnavailable,
   stateValue,
+  storedFiles,
   updateState,
-  type StateRead,
 } from "./store.ts";
 
 const mintToken = Symbol("kind-mint");
 
 import { mintHomePath, mintStatePath } from "../store-paths.ts";
+import { under } from "./store.ts";
 
 type RootAt<A extends At> = {
   home: HomeRoot;
   state: StateRoot | StateDirectory;
 }[A];
 
-export type KindSpec<T, Args extends readonly unknown[]> = {
+type KindSpec<T, Args extends readonly unknown[]> = {
   /** The location in words a person knows. */
   readonly place: (...args: Args) => string;
   readonly schema: z.ZodType<T>;
@@ -50,7 +48,7 @@ type KindRule<T, A extends At> = {
    *  bounded handle, and a write that would cross it is refused (`StateOverLimit`). */
   readonly maxBytes?: number;
 };
-export type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
+type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
   in(root: RootAt<A>, ...args: Args): StoredFile<T, A>;
 };
@@ -100,14 +98,7 @@ export class StoredFile<T, A extends At> {
 }
 Object.freeze(StoredFile);
 
-export const under = (root: string, segments: readonly string[]): string => {
-  for (const segment of segments)
-    if (!segment || segment === "." || segment === ".." || /[\\/]/.test(segment))
-      throw Error(`'${segment}' is not one path segment, so no stored path is made from it.`);
-  return join(root, ...segments);
-};
-
-export function kind<T, A extends At, Args extends readonly unknown[]>(
+function kind<T, A extends At, Args extends readonly unknown[]>(
   at: A,
   spec: KindSpec<T, Args>,
   bind: (root: RootAt<A>, segments: readonly string[]) => { path: PathAt<A>; machine: StateRoot },
@@ -137,10 +128,11 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
 /** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
   spec: KindSpec<T, Args> & {
-    empty?: () => NoInfer<T>;
-    onInvalid?: "discard" | "keep";
     maxBytes?: number;
-  },
+  } & (
+      | { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" }
+      | { empty?: never; onInvalid: "fence" }
+    ),
 ) =>
   kind(
     "state",

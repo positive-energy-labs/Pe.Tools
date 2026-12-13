@@ -19,7 +19,7 @@ import { statelessReadResponse, type ReadingLoad, type StatelessRead } from "./v
 
 import { effects, mint, type minted } from "./command-handle.ts";
 export * from "./command-handle.ts";
-export type RowKey = { kind: SubjectKeyKind; sub?: "port" | "field" };
+type RowKey = { kind: SubjectKeyKind; sub?: "port" | "field" };
 export interface ReadHandle<K extends string = string, I = unknown, D = unknown> {
   readonly [minted]: true;
   readonly key: K;
@@ -35,9 +35,9 @@ export interface ReadHandle<K extends string = string, I = unknown, D = unknown>
   readonly load?: ReadingLoad;
 }
 /** A read handle with its input and data erased: what a registry or a `uses` list holds. */
-export type AnyReadHandle = Pick<ReadHandle, typeof minted | "key" | "axes">;
+type AnyReadHandle = Pick<ReadHandle, typeof minted | "key" | "axes">;
 /** Keep schema outputs named at declaration boundaries, including recursive JSON. */
-export interface ReadContract<
+interface ReadContract<
   K extends string,
   I extends z.ZodType<z.output<I>>,
   D extends z.ZodType,

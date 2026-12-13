@@ -125,12 +125,7 @@ const wait = progress.extend({
   deadlineAtUtc: z.string(),
 });
 const handoff = progress.strict().extend({ state: z.enum(["handing-off", "host-stopping"]) });
-export const updateVerdictSchema = z.enum([
-  "succeeded",
-  "failed",
-  "not-confirmed",
-  "not-attempted",
-]);
+const updateVerdictSchema = z.enum(["succeeded", "failed", "not-confirmed", "not-attempted"]);
 export type UpdateVerdict = z.infer<typeof updateVerdictSchema>;
 const resultContext = z.strictObject({
   closure: z.array(z.object({ session: z.string(), verdict: updateVerdictSchema })),
@@ -251,7 +246,7 @@ export type MachineNotice = NativeNotice;
    Settings body (web) say the same sentences. */
 
 /** The SDK only offers a release when it has a version to install. */
-export type OfferedUpdatePlan = MachineUpdatePlan & { available: true; latest: string };
+type OfferedUpdatePlan = MachineUpdatePlan & { available: true; latest: string };
 export function isOfferedUpdate(plan: MachineUpdatePlan): plan is OfferedUpdatePlan {
   return plan.available && !!plan.latest;
 }

@@ -1,5 +1,10 @@
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { rememberServicePort } from "@pe/host-contracts/node/service-credentials";
+import { rememberServicePort } from "@pe/revit-client/pe-service-host";
+import {
+  type ServiceHostDescriptor,
+  type ServiceHostHandle,
+  serviceCredentials,
+} from "@pe/host-contracts/node/service-credentials";
 import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
@@ -8,13 +13,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { requireHostMount } from "./command-registry.ts";
 import { trayOwnerArguments } from "./desktop-config.ts";
-import {
-  claimServiceHost,
-  readServiceFile,
-  sweepDeadServiceFiles,
-  type ServiceHostDescriptor,
-  type ServiceHostHandle,
-} from "./service-credentials.ts";
 
 import {
   DesktopHostConfig,
@@ -145,7 +143,9 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
       `pe-host service claim requested name=${ownership.serviceName} leaseHandoff=${Boolean(process.env.PE_SERVICE_LEASE_PATH)}`,
     );
     if (ownership.lane === "dev") {
-      const existing = yield* Effect.promise(() => readServiceFile(appBase, ownership.serviceName));
+      const existing = yield* Effect.promise(() =>
+        serviceCredentials.readServiceFile(appBase, ownership.serviceName),
+      );
       if (existing) {
         const rejection = runtimeOwnerRejection(ownership, {
           ...existing,
@@ -167,7 +167,7 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     const acquireClaim = Effect.acquireRelease(
       Effect.promise(() => {
         claimAttempts++;
-        return claimServiceHost(appBase, buildHostDescriptor(port, ownership));
+        return serviceCredentials.claimServiceHost(appBase, buildHostDescriptor(port, ownership));
       }).pipe(
         Effect.flatMap((result) =>
           result.claimed ? Effect.succeed(result.handle) : Effect.fail(result.reason),
@@ -224,7 +224,7 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     // our own live claim, never the installed "host", never unreadable files — those are doctor's).
     yield* Effect.result(
       Effect.promise(() =>
-        sweepDeadServiceFiles(appBase, {
+        serviceCredentials.sweepDeadServiceFiles(appBase, {
           prefix: `${hostProcessIdentity.serviceName}-source-`,
           exclude: [ownership.serviceName],
         }),

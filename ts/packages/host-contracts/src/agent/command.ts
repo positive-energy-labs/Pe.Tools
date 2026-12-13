@@ -136,7 +136,7 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
   // A guarded act (ADR 0038): not done, waiting on the person. Never a person's refusal.
   heldSchema,
 ]);
-export type ActionNeed = import("./capability.ts").CapabilityNeeds;
+type ActionNeed = import("./capability.ts").CapabilityNeeds;
 
 /** A portable operation contract. Execution belongs to the host journal. */
 export interface Command<I = unknown, R = unknown> {

@@ -35,10 +35,7 @@ function trackedAndUnignoredScripts(cwd: string) {
 function contractExempt(file: string) {
   const name = file.slice(contracts.length);
   return (
-    /^(?:.*\/)?(?:generated|vendor)\//.test(name) ||
-    name === "agent/routes/table.generated.ts" ||
-    // Product-Work Insulation Contract: the product-only Work authoring subpath stays stable.
-    name === "agent/work-value.ts"
+    /^(?:.*\/)?(?:generated|vendor)\//.test(name) || name === "agent/routes/table.generated.ts"
   );
 }
 
@@ -62,12 +59,30 @@ function moduleName(node: ts.Node) {
   return undefined;
 }
 
+type PackageExports = Record<string, string | Record<string, string>>;
+function packageEntries() {
+  const { exports }: { exports: PackageExports } = JSON.parse(
+    readFileSync(resolve(root, contractPackage, "package.json"), "utf8"),
+  );
+  return Object.entries(exports).flatMap(([subpath, target]) =>
+    [...new Set(typeof target === "string" ? [target] : Object.values(target))].map(
+      (file) =>
+        [posix.join(contractPackage, file), `@pe/host-contracts${subpath.slice(1)}`] as const,
+    ),
+  );
+}
+
 test("all workspace imports enter host-contracts through package exports", () => {
   const violations: string[] = [];
-  const contractSource = `ts/${contracts}`;
+  const privateTrees = [`ts/${contracts}`, `ts/${contractPackage}generated/`];
+  const storageInternals = new Set([`${contracts}node/store.ts`, `${contracts}store-paths.ts`]);
+  for (const [file, subpath] of packageEntries()) {
+    if (storageInternals.has(file))
+      violations.push(`${subpath} exposes private storage in ${file}`);
+  }
   for (const file of trackedAndUnignoredScripts(checkout)) {
     // Relative imports within the same package, including its generators, remain local.
-    if (file.startsWith("ts/packages/host-contracts/")) continue;
+    const internal = file.startsWith(`ts/${contractPackage}`);
     const source = ts.createSourceFile(
       file,
       readFileSync(resolve(checkout, file), "utf8"),
@@ -75,11 +90,20 @@ test("all workspace imports enter host-contracts through package exports", () =>
     );
     function inspect(node: ts.Node) {
       // Literal module paths include type imports, dynamic imports, re-exports and require().
-      if (ts.isStringLiteralLike(node) && /^\.\.?[/\\]/.test(node.text)) {
-        const path = posix
-          .join(posix.dirname(file), node.text.replaceAll("\\", "/"))
-          .split(/[?#]/, 1)[0]!;
-        if (path === contractSource.slice(0, -1) || path.startsWith(contractSource)) {
+      if (ts.isStringLiteralLike(node)) {
+        const specifier = node.text.replaceAll("\\", "/");
+        const app = /^ts\/(apps\/(?:host|web))\//.exec(file)?.[1];
+        const from = app && /^[#@]\//.test(specifier) ? `ts/${app}/src` : posix.dirname(file);
+        const relative = app && /^[#@]\//.test(specifier) ? `./${specifier.slice(2)}` : specifier;
+        const path = /^\.\.?\//.test(relative)
+          ? posix.join(from, relative.split(/[?#]/, 1)[0]!)
+          : undefined;
+        if (
+          /^@pe\/host-contracts\/(?:src|generated)\//.test(specifier) ||
+          (!internal &&
+            path &&
+            privateTrees.some((tree) => path === tree.slice(0, -1) || path.startsWith(tree)))
+        ) {
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
           violations.push(`${file}:${line} use a package export instead of ${node.text}`);
         }
@@ -198,13 +222,26 @@ const insulation = [
   {
     side: "products/fans/contract",
     reason: "The product keeps its current contract imports.",
-    declarations: [["agent/route.ts", "listFields"]],
+    declarations: [
+      ["agent/route.ts", "listFields"],
+      ["agent/work-value.ts", "AuthoredValue"],
+      ["agent/work-value.ts", "authoredValueSchema"],
+    ],
   },
   {
     side: "products/fans/web",
     reason: "The product keeps its current contract imports.",
     declarations: [["agent/slots/sheet.ts", "espWord"]],
   },
+] as const;
+
+// These declarations are the tooling-only surface that predates the guard.
+const toolingOnly = [
+  [
+    "native-adapter.ts#nativeAdapterSchema",
+    "packages/host-contracts/scripts/native-adapter-schema.ts",
+  ],
+  ["node/service-identity.ts#devFrontendPort", "apps/web/vite.config.ts"],
 ] as const;
 
 function protectedPath(file: string) {
@@ -222,7 +259,7 @@ function forwarded(entry: string, origin: string) {
     case `${contracts}node/sdk-cli.ts`:
       return /\/node_modules\/@pe\/revit-client\/pe-revit-cli\.ts$/.test(origin);
     case `${contracts}node/service-credentials.ts`:
-      return /\/node_modules\/@pe\/revit-client\/pe-service(?:-host)?\.ts$/.test(origin);
+      return /\/node_modules\/@pe\/revit-client\/pe-service\.ts$/.test(origin);
     case `${contracts}agent/catalog.ts`:
       return origin === `${contractPackage}generated/host-ops.generated.ts`;
     default:
@@ -231,15 +268,7 @@ function forwarded(entry: string, origin: string) {
 }
 
 test("each host-contracts export serves at least two production sides", () => {
-  const manifest: { exports: Record<string, string | Record<string, string>> } = JSON.parse(
-    readFileSync(resolve(root, contractPackage, "package.json"), "utf8"),
-  );
-  const entryPoints = Object.entries(manifest.exports).flatMap(([subpath, target]) =>
-    [...new Set(typeof target === "string" ? [target] : Object.values(target))].map(
-      (file) =>
-        [`${contractPackage}${file.slice(2)}`, `@pe/host-contracts${subpath.slice(1)}`] as const,
-    ),
-  );
+  const entryPoints = packageEntries();
   const sources = trackedAndUnignoredScripts(root).filter(
     (file) => (file.startsWith(contracts) && !testOrTool.test(file)) || sideOf(file),
   );
@@ -523,7 +552,7 @@ test("each host-contracts export serves at least two production sides", () => {
         !symbol ||
         allowed.has(symbol) ||
         !consumers?.size ||
-        ![...consumers].some(protectedPath) ||
+        ![...consumers].every(protectedPath) ||
         callers?.size !== 1 ||
         !callers.has(side)
       ) {
@@ -532,6 +561,20 @@ test("each host-contracts export serves at least two production sides", () => {
         allowed.add(symbol);
       }
     }
+  }
+
+  const allowedTooling = new Set<ts.Symbol>();
+  for (const [key, file] of toolingOnly) {
+    const symbol = definitions.get(key);
+    const callers = symbol && sides.get(symbol);
+    if (
+      !symbol ||
+      callers?.size !== 1 ||
+      !callers.has(`tooling:${file}`) ||
+      !direct.get(symbol)?.has(file)
+    )
+      violations.push(`${contracts}${key}: stale or invalid tooling-only export (${file})`);
+    else allowedTooling.add(symbol);
   }
 
   const crossModule = new Set<ts.Symbol>();
@@ -546,13 +589,20 @@ test("each host-contracts export serves at least two production sides", () => {
   for (const [key, symbol] of definitions) {
     const callers = [...(sides.get(symbol) ?? [])].sort();
     const roots = [...(origins.get(symbol) ?? [])];
-    if (callers.length >= 2 || callers[0]?.startsWith("tooling:") || allowed.has(symbol)) continue;
+    const demanded = direct.get(symbol)?.size || crossModule.has(symbol);
+    const production = callers.some((caller) => !caller.startsWith("tooling:"));
+    if (
+      (callers.length >= 2 && production && demanded) ||
+      allowed.has(symbol) ||
+      allowedTooling.has(symbol)
+    )
+      continue;
     // Only a dependency crossing a source-module boundary needs an export of its own.
     if (crossModule.has(symbol) && roots.length && roots.every((origin) => allowed.has(origin)))
       continue;
     const subpaths = [...(entries.get(symbol) ?? [])].sort();
     violations.push(
-      `${contracts}${key} [${subpaths.join(", ") || "package-private export"}]: ${callers.join(", ") || "no production side"}`,
+      `${contracts}${key} [${subpaths.join(", ") || "package-private export"}]: ${callers.join(", ") || "no production side"}${callers.length && !demanded ? " (same-file only)" : ""}`,
     );
   }
   expect(violations.sort()).toEqual([]);

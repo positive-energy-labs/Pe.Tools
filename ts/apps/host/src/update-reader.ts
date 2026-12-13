@@ -1,3 +1,4 @@
+import { storedFiles } from "@pe/host-contracts/node/kinds";
 import {
   isOfferedUpdate,
   updateAppReady,
@@ -7,7 +8,6 @@ import {
 } from "@pe/host-contracts/agent";
 import { createStateCache, StateRejected } from "@pe/host-contracts/node/kinds";
 import type { MachineUpdate, UpdateSource } from "./machine.ts";
-import { stateMarker, updateFence } from "./run-files.ts";
 
 import { updateApplyArgv, updateCheckArgv } from "@pe/host-contracts/pe-revit-contract";
 import { Context } from "effect";
@@ -68,7 +68,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   /** Set when a record at this path was discarded: the reader no longer knows what was applied. */
   let discardedAtUtc: string | null = null;
   const saved = createStateCache(options.file, (value) => value);
-  const marker = options.automaticOffPath ? stateMarker(options.automaticOffPath) : undefined;
+  const marker = options.automaticOff ? storedFiles.stateMarker(options.automaticOff) : undefined;
   let stored: StoredUpdate | undefined;
   let rejected = false;
   let refreshing: Promise<MachineUpdate> | undefined;
@@ -103,7 +103,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   function save(change: (fresh: StoredUpdate | undefined) => StoredUpdate, newAdmission = false) {
     const before = stored;
     let written!: StoredUpdate;
-    updateFence(options.file, (read): StoredUpdate => {
+    storedFiles.updateFence(options.file, (read): StoredUpdate => {
       if (read.kind === "unavailable") {
         if (!(read.error instanceof StateRejected)) throw read.error;
         if (!newAdmission || !rejected) throw new UpdateApplyRefusal(RECHECK);

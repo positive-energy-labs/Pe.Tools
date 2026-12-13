@@ -8,7 +8,7 @@ import {
   podMemberFile,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import type { ServiceHostHandle } from "../src/service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock driven-fix witnesses for D-003 and D-004:
  * - D-003: real `@pe/product-catalog/client/actions` (`runSemanticAction`) against a live cutover

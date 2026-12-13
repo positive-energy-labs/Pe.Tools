@@ -97,7 +97,7 @@ type WorkShape<C extends Cells> = {
       : ReturnType<typeof keyed<Schema<C[K]>>>;
 };
 /** What Pea may edit is every cell, so no second list can name a cell the schema lacks. */
-export type EditablePath<C extends Cells> = {
+type EditablePath<C extends Cells> = {
   [K in keyof C & string]: C[K]["per"] extends "route" ? readonly [K] : readonly [K, "*"];
 }[keyof C & string];
 // `Object.entries` keeps no key types, so these two overloads state what the cell list builds.
@@ -187,7 +187,7 @@ function routeTools(
 }
 
 /** Load policy (S6 owns the meaning). Absent is today's behaviour. */
-export type ReadingLoad = ReadHandleLoad &
+type ReadingLoad = ReadHandleLoad &
   Readonly<{
     calls?: Readonly<Partial<Record<AnyOperationKey, CallPolicy>>>;
     resource?: true;
@@ -198,8 +198,8 @@ export type ReadingLoad = ReadHandleLoad &
     basisHeaders?: Readonly<Record<string, string>>;
   }>;
 /** What a product keeps, by kind: the kernel store mints `id` from the content of each kept value. */
-export type Captures = Readonly<Record<string, z.ZodType<{ readonly id: string }>>>;
-export type Reading<Source extends PropertyKey = string, Kind extends PropertyKey = string> = {
+type Captures = Readonly<Record<string, z.ZodType<{ readonly id: string }>>>;
+type Reading<Source extends PropertyKey = string, Kind extends PropertyKey = string> = {
   readonly handle: ReadHandle;
   /**
    * The declared capture this reading's `snapshot` call produces. The product owes one `emits` body;
@@ -271,7 +271,7 @@ type Named<R extends string = string> = R | readonly [R, (page: never) => unknow
  * nothing the host need not serve. `screen()` checks the rest against the kernel's specification, and
  * `panes` names every pane it must draw, no more and no fewer.
  */
-export type ProductRoute<R extends string = string> = {
+type ProductRoute<R extends string = string> = {
   readonly name: string;
   readonly directory: Omit<RouteDirectory, "path" | "title" | "category" | "blurb"> & {
     readonly group: string;
@@ -346,12 +346,12 @@ function bind(readings: Readings, routes: Readonly<Record<string, ProductRoute>>
   );
 }
 /** Judgment text only: what no schema can say. */
-export type Guide = {
+type Guide = {
   readonly instructions: string;
   readonly skills: readonly { readonly name: string; readonly content: string }[];
 };
 /** A check Pea runs before it submits `sheet.plan` for one of `routes`. A throw refuses the plan. */
-export type Preflight = {
+type Preflight = {
   readonly routes: readonly string[];
   run(
     input: Record<string, unknown>,
@@ -389,7 +389,7 @@ type SheetNative = {
 };
 type Stored = Pick<ProductDeclaration, "homes" | "cells" | "commands" | "sheetWrites">;
 /** Platform commands and product commands use the same home-to-cells map. */
-export const productWrites = ({
+const productWrites = ({
   homes,
   cells,
   commands,
@@ -405,7 +405,7 @@ export const productWrites = ({
   ),
 });
 /** The home each cell lands in. A cell with no writer stays in Work. */
-export function landings(declared: Stored): Readonly<Record<string, string>> {
+function landings(declared: Stored): Readonly<Record<string, string>> {
   const lands = new Map<string, string>();
   for (const writes of Object.values(productWrites(declared)))
     for (const [home, cells] of Object.entries(writes))
@@ -432,7 +432,7 @@ export const sheetCells = (declared: Stored) => {
 };
 
 /** Refuses a key the declaration does not have, even through a variable or a spread. */
-export type NoExtras<Actual, Expected> = Record<Exclude<keyof Actual, keyof Expected>, never>;
+type NoExtras<Actual, Expected> = Record<Exclude<keyof Actual, keyof Expected>, never>;
 const noGuide: Guide = { instructions: "", skills: [] };
 type Declared = Pick<ProductDeclaration, "says" | "cells" | "commands"> & {
   readonly works?: RouteWorks<Cells>;

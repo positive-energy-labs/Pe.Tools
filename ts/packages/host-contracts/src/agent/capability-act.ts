@@ -6,7 +6,7 @@ import { placeSchema } from "./places.ts";
 import { executionTargetSchema } from "./target.ts";
 
 /** A navigation hint. Caller identity, including Pea's thread, comes from admitted transport. */
-export const capabilityActSurfaceSchema = z.enum([
+const capabilityActSurfaceSchema = z.enum([
   "web",
   "pwa",
   "tray",

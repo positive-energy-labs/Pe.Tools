@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** A scratch Page is its folder as named: one URL segment, `--` reserved for `<pod>--<page>`. */
 const pageFolder = /^[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-))*$/;
 /** The canonical lowercase slug; a scratch Page named otherwise works and carries a warning. */
@@ -9,7 +9,7 @@ const namespaceIdSchema = z
   .string()
   .regex(slug)
   .refine((id) => id.trim() === id);
-export const reservedPackageIds = ["pages", "skills", "product"] as const;
+const reservedPackageIds = ["pages", "skills", "product"] as const;
 /** Installed identity comes from pod.json, never its folder or version. */
 export const packageIdSchema = namespaceIdSchema.refine(
   (id) => !reservedPackageIds.some((reserved) => reserved === id),
@@ -43,7 +43,7 @@ export const packageMemberPathSchema = z
     "Expected an exact portable package-relative path",
   );
 
-export const contributionReferenceSchema = z
+const contributionReferenceSchema = z
   .strictObject({
     kind: contributionKindSchema,
     packageId: namespaceIdSchema,
@@ -59,7 +59,7 @@ export const contributionReferenceSchema = z
     if (kind === "skill") return /^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
     return true;
   }, "Contribution kind does not match its namespace or entry path");
-export type ContributionReference = z.infer<typeof contributionReferenceSchema>;
+type ContributionReference = z.infer<typeof contributionReferenceSchema>;
 
 export function parseContributionKey(key: string): ContributionReference | null {
   const match = /^([^:]+):@([^/]+)\/(.+)$/.exec(key);
@@ -108,7 +108,7 @@ export function contributionKey(reference: ContributionReference): string {
   const { kind, packageId, path } = contributionReferenceSchema.parse(reference);
   return `${kind}:@${packageId}/${path}`;
 }
-export const contributionKeySchema = z
+const contributionKeySchema = z
   .string()
   .refine((key) => parseContributionKey(key) !== null, "Expected a canonical contribution key");
 export const pageKeySchema = contributionKeySchema.refine(
@@ -116,7 +116,7 @@ export const pageKeySchema = contributionKeySchema.refine(
   "Expected a Page key",
 );
 
-export const packageMemberSchema = z.strictObject({
+const packageMemberSchema = z.strictObject({
   path: packageMemberPathSchema,
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   sizeBytes: z.number().int().nonnegative(),
@@ -145,7 +145,7 @@ export const contributionSourceSchema = z.strictObject({
   sha256: packageMemberSchema.shape.sha256,
 });
 export const scriptModeSchema = z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]);
-export const contributionProjectionSchema = z
+const contributionProjectionSchema = z
   .strictObject({
     key: contributionKeySchema,
     sourcePath: packageMemberPathSchema,

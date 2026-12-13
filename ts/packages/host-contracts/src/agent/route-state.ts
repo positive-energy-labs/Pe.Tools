@@ -56,7 +56,7 @@ export type RouteWriteAdmission = (
 /* ── Real-scope Work: a document or one home file ────────────────────────── */
 
 /** A Work route's name as it appears in a key: no `/` or `:`, so a key splits at its first `/`. */
-export const workRouteSchema = z
+const workRouteSchema = z
   .string()
   .min(1)
   .max(100)
@@ -74,7 +74,7 @@ const projectIdSchema = z
   );
 export type FileHome = "user" | "firm" | `project:${string}` | `pod:${string}`;
 /** The home a file lives under. A project home resolves at bind; an unresolved one refuses there. */
-export const fileHomeSchema: z.ZodType<FileHome, string> = z
+const fileHomeSchema: z.ZodType<FileHome, string> = z
   .string()
   .refine(
     (home): home is FileHome =>
@@ -115,8 +115,8 @@ export type FileAddress = z.output<typeof fileAddressSchema>;
 export const fileWorkRoute = (file: Pick<FileAddress, "home">): FileWorkRoute =>
   file.home.startsWith("pod:") ? "pods" : "settings";
 /** The routes whose Work is a file's; a document's Work never takes one of these routes. */
-export const FILE_WORK_ROUTES = ["pods", "settings"] as const;
-export type FileWorkRoute = (typeof FILE_WORK_ROUTES)[number];
+const FILE_WORK_ROUTES = ["pods", "settings"] as const;
+type FileWorkRoute = (typeof FILE_WORK_ROUTES)[number];
 export const isFileWorkRoute = (route: string): route is FileWorkRoute =>
   (FILE_WORK_ROUTES as readonly string[]).includes(route);
 
@@ -148,8 +148,8 @@ export const workKeySchema = z
     },
   );
 export type WorkKey = z.infer<typeof workKeySchema>;
-export type WorkScopeKind = WorkKey["binding"];
-export type DocumentWorkKey = Extract<WorkKey, { binding: "document" }>;
+type WorkScopeKind = WorkKey["binding"];
+type DocumentWorkKey = Extract<WorkKey, { binding: "document" }>;
 
 export function bindWork(route: string, target: DocumentKey): DocumentWorkKey {
   if (isFileWorkRoute(route)) throw Error(`${route} Work binds a file, never a document`);
@@ -208,7 +208,7 @@ export const workQuery = (key: WorkKey): { target: DocumentKey } | { file: strin
     : { file: `${key.file.home}/${key.file.path}` };
 
 /** A segment-array patch. Omit `value` to delete. Host-issued restore may replace the root at []. */
-export const routeStatePatchSchema = z.strictObject({
+const routeStatePatchSchema = z.strictObject({
   path: z.array(z.union([z.string(), z.number()]), {
     error: 'must be a segment array, e.g. ["scope","edit"]',
   }),
@@ -218,7 +218,7 @@ export type RouteStatePatch = z.infer<typeof routeStatePatchSchema>;
 
 const historyMetaSchema: z.ZodType<JsonValue> = z.json();
 /** The host write door's history-detail refusals; every reader names them from here. */
-export const historyMetaRefusalCodes = ["invalid_meta", "meta_too_large"] as const;
+const historyMetaRefusalCodes = ["invalid_meta", "meta_too_large"] as const;
 export type HistoryMetaRefusalCode = (typeof historyMetaRefusalCodes)[number];
 
 /** One invocation, never one identity per patch. Authorship comes from the host principal. */

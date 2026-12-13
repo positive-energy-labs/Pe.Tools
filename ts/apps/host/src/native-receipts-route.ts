@@ -1,7 +1,7 @@
 import { NodeHttpServerRequest } from "@effect/platform-node";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { receiptProducerSchema } from "./host-facts.ts";
-import { computeBridgeSessionId } from "./local-ops.ts";
+import { computeBridgeSessionId } from "./sdk-document-identity.ts";
 
 import { HostConfig, RequestIdentity, RevitFleet } from "@pe/host-core";
 import { ByteSize, Effect, Layer } from "effect";

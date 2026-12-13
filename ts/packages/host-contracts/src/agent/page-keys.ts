@@ -17,7 +17,7 @@ export interface Codec<T> {
 }
 
 /** Viewport: one of three kinds. `viewportCodec` writes the link and lease form. */
-export type ScrollViewport = { kind: "scroll"; top: number; left: number };
+type ScrollViewport = { kind: "scroll"; top: number; left: number };
 export type PlaneViewport = { kind: "plane"; scale: number; tx: number; ty: number };
 export type OrbitViewport = {
   kind: "orbit";

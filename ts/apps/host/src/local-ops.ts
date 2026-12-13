@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import {
   bridgeSessionsListSchema,
@@ -41,23 +42,6 @@ export type PodRunsRequest = Request<"pod.runs">;
 export type PodReceipt = NonNullable<Data<"pod.runs">["runs"][number]["receipt"]>;
 export type PodRunSource = NonNullable<Data<"pod.runs">["runs"][number]["source"]>;
 export type PodMemberComposeRequest = Request<"pod.member.compose">;
-
-// 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.
-export const HOST_CONTRACT_VERSION = 58 as const;
-
-/** Same process incarnation across SDK census observations and native receipts. */
-export async function computeBridgeSessionId(identity: {
-  readonly processId: number;
-  readonly processStartUtcUnixMs?: number | null;
-}): Promise<string | null> {
-  const start = identity.processStartUtcUnixMs;
-  if (typeof start !== "number" || !Number.isFinite(start) || start <= 0) return null;
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`${identity.processId}:${start}`),
-  );
-  return `session-${Array.from(new Uint8Array(digest).slice(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-}
 
 /** The SDK calls the source payload `checkout`; only presentation calls it `dev`. */
 export type Lane = import("./desktop-config.ts").HostLane;

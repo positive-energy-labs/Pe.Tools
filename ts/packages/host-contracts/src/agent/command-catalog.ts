@@ -185,7 +185,7 @@ function door(owner: ReturnType<typeof route>["owner"]) {
   };
 }
 
-export function axes(
+function axes(
   subject: CatalogAxes["subject"],
   effect: CatalogAxes["effect"],
   cost: CatalogAxes["cost"],

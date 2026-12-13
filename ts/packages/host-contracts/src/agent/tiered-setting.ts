@@ -21,7 +21,7 @@ export const settingWrittenSchema = z.strictObject({
 });
 
 /** One tier's `Settings/<owner>.json` as the host read it. */
-export const settingTierSchema = z.strictObject({
+const settingTierSchema = z.strictObject({
   tier: z.enum(SETTING_TIERS),
   /** The home's folder. Null: this machine or model has no such home, and `notFound` says where it looked. */
   home: z.string().nullable(),
@@ -48,7 +48,7 @@ const at = (json: unknown, path: readonly string[]) =>
   );
 
 /** What served a setting: the tier, its home, and what the sheet says about it. */
-export interface ServedSetting<T = unknown> {
+interface ServedSetting<T = unknown> {
   readonly value: T | null;
   /** `default` when no declared tier states a valid value. It is never a tier whose home was not found. */
   readonly tier: SettingTier | "default";

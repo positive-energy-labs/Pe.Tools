@@ -38,7 +38,7 @@ export function capabilityPrincipals(
 }
 
 export const DO_CAPABILITY_KINDS = ["op", "script", "page", "tool", "revit"] as const;
-export type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
+type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
 
 export const capabilityKindSchema = z.enum([
   "op",
@@ -50,7 +50,7 @@ export const capabilityKindSchema = z.enum([
   "document",
   "recent",
 ]);
-export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
+type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
 /** The Ops console is person-only. Pea invokes catalog operations directly. */
 export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
@@ -73,7 +73,7 @@ export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
 export const capabilityAssetPathSchema = z
   .string()
   .regex(/^\/(?!\/)[^\\\u0000-\u0020\u007f]*$/u, "Expected a same-origin path");
-export const capabilityIconSchema = z.union([
+const capabilityIconSchema = z.union([
   z.strictObject({ glyph: z.string().min(1) }),
   z.strictObject({ image: capabilityAssetPathSchema }),
 ]);
@@ -255,7 +255,7 @@ export function parseRouteKey(key: string): { route: string; member?: string } |
   return dot === -1 ? { route: rest } : { route: rest.slice(0, dot), member: rest.slice(dot + 1) };
 }
 
-export interface CapabilityQuery {
+interface CapabilityQuery {
   key?: string;
   query?: string;
   kind?: CapabilityKind;

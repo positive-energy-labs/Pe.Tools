@@ -7,22 +7,17 @@ import { Schema } from "effect";
 export const isReadEffect = (effect: string): boolean =>
   effect === "Read" || effect === "TransactRead";
 
-export const hostOperationIntentSchema = Schema.Literals(["Read", "Mutate"]);
+const hostOperationIntentSchema = Schema.Literals(["Read", "Mutate"]);
 
-export const hostOperationCostTierSchema = Schema.Literals([
-  "Cheap",
-  "Bounded",
-  "Expensive",
-  "Mutation",
-]);
+const hostOperationCostTierSchema = Schema.Literals(["Cheap", "Bounded", "Expensive", "Mutation"]);
 
-export const hostOperationVisibilitySchema = Schema.Literals([
+const hostOperationVisibilitySchema = Schema.Literals([
   "DefaultVisible",
   "EscalationVisible",
   "ExpertOnly",
 ]);
 
-export const hostOperationNeedsSchema = Schema.Literals([
+const hostOperationNeedsSchema = Schema.Literals([
   "nothing",
   "document",
   "project-document",
@@ -30,10 +25,10 @@ export const hostOperationNeedsSchema = Schema.Literals([
 ]);
 
 /** Source vocabulary of C# OpActor; product eligibility projects to actual principals. */
-export const hostOperationActorSchema = Schema.Literals(["any", "human"]);
+const hostOperationActorSchema = Schema.Literals(["any", "human"]);
 export type HostOperationActor = Schema.Schema.Type<typeof hostOperationActorSchema>;
 
-export const hostOperationRequestExampleSchema = Schema.Struct({
+const hostOperationRequestExampleSchema = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
   json: Schema.String,

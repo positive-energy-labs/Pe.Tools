@@ -5,7 +5,7 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { Effect } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
-import { HOST_CONTRACT_VERSION } from "./local-ops.ts";
+import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Refused, RevitFleet, RevitRead } from "@pe/host-core";

@@ -15,7 +15,7 @@ export function boundDiagnosticText(text: string, limit = fieldLimit): string {
 // Mirrors the credential value matchers in tools/diagnostics/Export-Privacy.ps1.
 const credentialName =
   /secret|token|key|passw(?:or)?d|credential|auth(?!or(?!iz))|cookie|passphrase|hostcontext|pecontext|pepageload|sharedaccesssignature/i;
-export const isCredentialName = (name: string) => credentialName.test(name.replace(/[._-]/g, ""));
+const isCredentialName = (name: string) => credentialName.test(name.replace(/[._-]/g, ""));
 
 const tokens = [
   /(?:sk-(?:ant-|proj-|svcacct-)?|llx-|phc_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|npm_|glpat-|pypi-)[a-z0-9_-]{4,}/gi,

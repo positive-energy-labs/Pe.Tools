@@ -1,10 +1,10 @@
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import type { ServiceFile } from "@pe/host-contracts/node/service-credentials";
-import { serviceFilePath } from "./service-credentials.ts";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join } from "node:path";
 import { trayOwnerArguments } from "./desktop-config.ts";
-import type { ServiceHostHandle } from "./service-credentials.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 

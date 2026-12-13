@@ -4,8 +4,11 @@ import {
   hostProcessIdentity,
   PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
-import { HOST_CONTRACT_VERSION } from "../src/local-ops.ts";
-import { claimServiceHost, type ServiceHostHandle } from "../src/service-credentials.ts";
+import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import {
+  type ServiceHostHandle,
+  serviceCredentials,
+} from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock live-integrity falsifiers for `w1-b1-caller-host-owns-do`:
  * 1. Trap 1: Admitted mutations run 100% in-process with ZERO loopback HTTP, ZERO `/ops` /
@@ -301,7 +304,7 @@ async function bootHost(options: {
   const addr = server.address();
   port = addr && typeof addr !== "string" ? addr.port : 0;
 
-  const claimed = await claimServiceHost(productRoot(baseOwnership), {
+  const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
     name: hostOwnership.serviceName,
     port,
     version: "0.0.0-test",

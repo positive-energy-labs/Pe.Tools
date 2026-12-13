@@ -17,7 +17,7 @@ import { workKeySchema } from "./route-state.ts";
 import { podDraftSourceSchema, podMemberSchema, podMemberSourceSchema } from "./settings.ts";
 
 /** Native evidence is preserved; semantic callers consume the command result, never its steps. */
-export const familyNativeApplyResultSchema = z.looseObject({
+const familyNativeApplyResultSchema = z.looseObject({
   receipts: z.array(ffReceiptSchema.loose()),
   diagnostics: z.array(diagnosticSchema.loose()),
   receiptPath: z.string().nullish(),
