@@ -50,6 +50,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HomeFiles } from "@pe/host-internal/home-files";
+import { createCasStore } from "@pe/host-internal/cas";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -60,7 +61,7 @@ import {
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
@@ -76,7 +77,7 @@ import {
   type CommandRuntime,
   type Offer,
 } from "./command-registry.ts";
-import { DesktopHostConfig } from "./desktop-config.ts";
+import { desktopBlobsRoot, DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { projectReader } from "./fleet-helpers.ts";
 import { runPods } from "./pod-command-helpers.ts";
@@ -765,7 +766,12 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
     (yield* HomeFiles.pipe(
       Effect.provide(HomeFiles.layer(config.stateTree().home, { firm: null, homes: () => [] })),
     ));
-  const kept = new CaptureKinds(config.stateTree().directory("captures"));
+  const captureReads = yield* FiberSet.make();
+  const kept = new CaptureKinds({
+    db: authorityDb,
+    cas: createCasStore(desktopBlobsRoot(config)),
+    run: yield* FiberSet.runtimePromise(captureReads)(),
+  });
   // Keep capture invalidation live with Revit document changes (P-069).
   yield* kept.follow(fleet.events);
   const offer = makeHostOffer(cache, homeFiles, { kept }, config);
@@ -805,15 +811,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
             status: 409,
             message: "The snapshot document opening changed before the capture could be kept.",
           });
-        const { capture } = yield* kept
+        const capture = yield* kept
           .of(file.emits.kind, file.emits.schema)
-          .refresh(
-            opening.key,
-            read.pipe(
-              Effect.map((value) => ({ capture: z.object({}).passthrough().parse(value) })),
-            ),
-            fleet.roster.pipe(Effect.map(isCurrent)),
-          )
+          .acquire(opening.key, read, fleet.roster.pipe(Effect.map(isCurrent)))
           .pipe(
             Effect.mapError(
               (error) => new Refused({ problem: "read.file", status: 409, message: said(error) }),

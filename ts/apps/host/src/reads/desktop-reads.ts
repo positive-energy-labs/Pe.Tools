@@ -178,12 +178,12 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       return yield* listBridgeSessions(fleet.roster);
     case "work": {
       const { kind: _kind, admission: _admission, ...work } = request;
-      return yield* readPromise(() => workspace.readUncaptured(work, work.route));
+      return yield* readPromise(() => workspace.read(work, work.route));
     }
     case "work-acks":
       return (
-        (yield* readPromise(() => workspace.viewUncaptured(request.work, request.work.route)))
-          ?.history?.acks ?? []
+        (yield* readPromise(() => workspace.view(request.work, request.work.route)))?.history
+          ?.acks ?? []
       );
     case "thread-work":
       return yield* readPromise(() => readThreadWork(workspace, source.navigation));

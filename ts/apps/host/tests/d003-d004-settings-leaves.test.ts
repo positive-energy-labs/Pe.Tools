@@ -25,10 +25,13 @@ import {
   RevitTransport,
   RunRegistry,
   WorkRead,
+  writer,
   sha256Hex,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
+import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { takeoffCaptureSchema } from "@pe/rooms-contract/takeoffs";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { bindHostOrigin } from "@pe/runtime/context";
@@ -101,7 +104,7 @@ const makeFakeRevitTransport = (options: {
         key: DOC_KEY,
         fence: DOC_FENCE,
         title: "Hospital.rvt",
-        path: "/models/Hospital.rvt",
+        path: "C:/models/Hospital.rvt",
         isActive: true,
         isFamilyDocument: false,
         changeRevision: 1,
@@ -212,12 +215,13 @@ const makeFakeRevitTransport = (options: {
 };
 
 async function bootLiveHost(options?: {
+  readonly root?: string;
   readonly revit?: boolean;
   readonly seedProjectHome?: boolean;
   readonly inventory?: Stream.Stream<string>;
   readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
 }) {
-  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
+  const isolatedRoot = options?.root ?? makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
   const stateDir = join(isolatedRoot, "state");
   const userHome = join(isolatedRoot, "user-home");
   const sharedDrive = join(isolatedRoot, "shared-drive");
@@ -348,12 +352,87 @@ async function bootLiveHost(options?: {
       else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
-      rmSync(isolatedRoot, { recursive: true, force: true });
+      closeSharedPeDb(dbPath);
+      if (!options?.root) rmSync(isolatedRoot, { recursive: true, force: true });
     },
   };
 }
 
 describe("D-003 & D-004 live cutover host witnesses", () => {
+  test("saved takeoffs remain readable after host restart and cache.db replacement", async () => {
+    const root = makeIsolatedTempDir(join(tmpdir(), "pe-takeoff-restart-"));
+    const token = mintContext({ kind: "human", via: "cli" });
+    const call = (base: string, key: string, request: unknown = {}) =>
+      fetch(`${base}/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) },
+        body: JSON.stringify({ key, request }),
+      });
+    const saved = async (base: string, request?: unknown) => {
+      const response = await call(base, "takeoffs.saved", request);
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+      return body;
+    };
+    try {
+      const host = await bootLiveHost({ root, revit: true });
+      const opening = { key: DOC_KEY, fence: DOC_FENCE };
+      const at = "C:/models/Hospital.rvt";
+      const args = {
+        target: DOC_KEY,
+        snapshot: {
+          reading: { at, version: null, observedAt: "2026-01-02T03:04:05.000Z" },
+          snapshot: { status: { systems: [] }, zoneFrs: [], regionsByZone: {} },
+        },
+        views: [{ name: "Level 1", level: "Level 1" }],
+      };
+      const capture = await (async () => {
+        try {
+          const unavailable = await call(host.baseUrl, "takeoffs.snapshot");
+          expect(unavailable.status).toBe(409);
+          expect(unavailable.headers.get("x-pe-refusal")).toBe("operation.unavailable");
+          const file = host.readRuntime.productFile!;
+          await expect(
+            settle(
+              file("takeoff-capture", args, {
+                key: DOC_KEY,
+                fence: { ...DOC_FENCE, keyEpoch: 2 },
+              }),
+            ),
+          ).rejects.toThrow();
+          expect(await saved(host.baseUrl)).toEqual([]);
+          return takeoffCaptureSchema.parse(await settle(file("takeoff-capture", args, opening)));
+        } finally {
+          await host.close();
+        }
+      })();
+      rmSync(join(root, "state", "cache.db"));
+      const restarted = await bootLiveHost({ root });
+      try {
+        expect(await saved(restarted.baseUrl)).toMatchObject([{ id: capture.id, document: at }]);
+        expect(await saved(restarted.baseUrl, { captureId: capture.id })).toEqual(capture);
+        const reading = await fetch(`${restarted.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) },
+          body: JSON.stringify({
+            read: "takeoffs.captures",
+            args: { target: DOC_KEY, capture: capture.id },
+          }),
+        });
+        const envelope = await reading.json();
+        expect(reading.status, JSON.stringify(envelope)).toBe(200);
+        expect(envelope.value).toMatchObject({ captures: [{ id: capture.id }], saved: capture });
+        const artifact = await saved(restarted.baseUrl, { captureId: capture.id, text: true });
+        expect(readFileSync(artifact.path, "utf8")).toBe(artifact.text);
+        expect(JSON.parse(artifact.text)).toEqual(capture);
+      } finally {
+        await restarted.close();
+      }
+    } finally {
+      retireContext(token);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   test("D-003: real action-client settings.adopt + Stage + settings.apply passes assertIdentity, persists firm file, and binds target in intentSha", async () => {
     const host = await bootLiveHost();
     const cliToken = mintContext({ kind: "human", via: "cli" });
@@ -546,13 +625,18 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       //    and strictly before the journal's settle transaction retires the cells it consumed).
       const workspace = host.readRuntime.workspace!;
       let editBWrite: Promise<unknown> | undefined;
-      unsubscribe = workspace.subscribeUncaptured((event) => {
+      const author = await settle(
+        writer(localWriter()).pipe(
+          Effect.provideService(RunRegistry, Context.get(host.serviceContext, RunRegistry)),
+        ),
+      );
+      unsubscribe = workspace.subscribe((event) => {
         // The basis publication is the one change past edit A; the door announces it on its
         // write tail, so edit B queues there ahead of the run's own readback and its settle.
         if (editBWrite || event.route !== "settings" || event.revision !== stagedA.revision + 1) {
           return;
         }
-        editBWrite = workspace.write(fileWork, "settings", localWriter(), {
+        editBWrite = workspace.write(fileWork, "settings", author, {
           kind: "apply",
           expectedRevision: event.revision,
           press: "press-da4-b",

@@ -15,7 +15,7 @@ export * from "./route-types.ts";
 export { commandCatalogAxes } from "./command-axes.ts";
 export { threadListFields } from "./routes/shared.ts";
 export { workFeedFailureMessage } from "./work-journal-door.ts";
-export type { WorkFeedFailure } from "./work-journal-door.ts";
+export type { NativeOutcome, WorkFeedFailure } from "./work-journal-door.ts";
 export * from "./history.ts";
 export * from "./work-timeline.ts";
 

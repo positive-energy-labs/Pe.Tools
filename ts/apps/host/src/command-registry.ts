@@ -568,8 +568,8 @@ function toCoreCommand(
         const door = () => workspace ?? Promise.reject(refused("Work storage is unavailable"));
         // Every Work write the command makes is authored by its own admitted `Writer` (P-088).
         const workPort: CommandContext["work"] = {
-          read: async (workKey, route) => (await door()).readUncaptured(workKey, route),
-          view: async (workKey, route) => (await door()).viewUncaptured(workKey, route),
+          read: async (workKey, route) => (await door()).read(workKey, route),
+          view: async (workKey, route) => (await door()).view(workKey, route),
           publish: async (workKey, route, patches, expectedRevision) =>
             (await door()).publish(workKey, route, by, patches, expectedRevision, meta.id),
           write: async (workKey, route, write) => (await door()).write(workKey, route, by, write),

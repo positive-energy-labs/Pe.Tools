@@ -634,6 +634,12 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../host-core
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
       ws:
         specifier: 'catalog:'
         version: 8.23.1(bufferutil@4.1.0)

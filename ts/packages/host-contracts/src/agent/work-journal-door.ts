@@ -22,10 +22,9 @@ export const workAdmissionSchema = z.strictObject({
   fingerprint: workFingerprintSchema,
   reading: z.string().optional(),
 });
-export type WorkAdmission = z.infer<typeof workAdmissionSchema>;
 
 /** ADR 0029 rule 10: transport cancellation alone cannot establish a native outcome. */
-type NativeOutcome =
+export type NativeOutcome =
   | "never-dispatched"
   | "native-cancel-requested"
   | "native-acknowledged"

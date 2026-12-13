@@ -98,11 +98,14 @@ import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
 /** A local person's admitted identity, as the door mints it per request. */
-const localWriter = () => ({
-  requestId: randomUUID(),
-  caller: { kind: "human" as const, via: "local" as const },
-  readOnly: false,
-});
+const localWriter = (runs: RunRegistry["Service"]) =>
+  settle(
+    writer({
+      requestId: randomUUID(),
+      caller: { kind: "human" as const, via: "local" as const },
+      readOnly: false,
+    }).pipe(Effect.provideService(RunRegistry, runs)),
+  );
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-w5-live-integrity");
 const DOC_FENCE = { incarnationId: "inc-w5-live", openId: "open-w5-1", keyEpoch: 1 };
@@ -1040,10 +1043,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       // ── Witness 7B: sheet.plan invokes wired deps.nativeRead cleanly (never "requires the root native Read capability") ──
       nativeReadsSeen.length = 0;
       const ws = host.readRuntime.workspace!;
+      const by = await localWriter(host.runs);
       const workKey = bindWork("fans", DOC_KEY);
-      const started = await ws.start(workKey, {}, localWriter(), randomUUID());
+      const started = await ws.start(workKey, {}, by, randomUUID());
       expect(started.ok).toBe(true);
-      const viewed = await ws.viewUncaptured(workKey, "fans");
+      const viewed = await ws.view(workKey, "fans");
       expect(viewed).not.toBeNull();
 
       const planId = randomUUID();
@@ -1486,13 +1490,14 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       // Seed both sibling Work docs and stage one rule table edit on `duct-systems` so `sheet.plan`
       // has real work to plan (`nothingToWrite: false`) and MUST dispatch `ducts.apply.plan`!
       const ws = host.readRuntime.workspace!;
+      const by = await localWriter(host.runs);
       const fansWorkKey = bindWork("fans", DOC_KEY);
       const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
-      expect((await ws.start(fansWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
-      expect((await ws.start(ductsWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
-      const ductsInitial = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      expect((await ws.start(fansWorkKey, {}, by, randomUUID())).ok).toBe(true);
+      expect((await ws.start(ductsWorkKey, {}, by, randomUUID())).ok).toBe(true);
+      const ductsInitial = await ws.view(ductsWorkKey, "duct-systems");
       expect(ductsInitial).not.toBeNull();
-      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", localWriter(), {
+      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", by, {
         kind: "apply",
         expectedRevision: ductsInitial!.revision,
         press: "press-d011-plan",
@@ -1505,7 +1510,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         ],
       });
       expect(stagedRule.ok).toBe(true);
-      const ductsViewed = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      const ductsViewed = await ws.view(ductsWorkKey, "duct-systems");
       expect(ductsViewed).not.toBeNull();
 
       const planId = randomUUID();
@@ -1640,13 +1645,14 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
 
       // Stage one rule table edit on `duct-systems` so `sheet.plan` + `sheet.apply` dispatch `ducts.apply`!
       const ws = host.readRuntime.workspace!;
+      const by = await localWriter(host.runs);
       const fansWorkKey = bindWork("fans", DOC_KEY);
       const ductsWorkKey = bindWork("duct-systems", DOC_KEY);
-      expect((await ws.start(fansWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
-      expect((await ws.start(ductsWorkKey, {}, localWriter(), randomUUID())).ok).toBe(true);
-      const ductsInitial = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      expect((await ws.start(fansWorkKey, {}, by, randomUUID())).ok).toBe(true);
+      expect((await ws.start(ductsWorkKey, {}, by, randomUUID())).ok).toBe(true);
+      const ductsInitial = await ws.view(ductsWorkKey, "duct-systems");
       expect(ductsInitial).not.toBeNull();
-      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", localWriter(), {
+      const stagedRule = await ws.write(ductsWorkKey, "duct-systems", by, {
         kind: "apply",
         expectedRevision: ductsInitial!.revision,
         press: "press-d012-apply",
@@ -1659,7 +1665,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         ],
       });
       expect(stagedRule.ok).toBe(true);
-      const ductsViewed = await ws.viewUncaptured(ductsWorkKey, "duct-systems");
+      const ductsViewed = await ws.view(ductsWorkKey, "duct-systems");
       expect(ductsViewed).not.toBeNull();
 
       // 1. Run `sheet.plan`, then `sheet.apply` -> `ducts.apply` MUST carry `via: "sheet.apply"` and succeed!
@@ -1796,9 +1802,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const writeFirmSetting = async (designFriction: number) => {
         const tier = (await readTiers()).find(({ home }) => home.tier === "firm");
         if (!tier?.sha256) throw new Error("Expected existing firm ducts settings");
-        const by = await settle(
-          writer(localWriter()).pipe(Effect.provideService(RunRegistry, host.runs)),
-        );
+        const by = await localWriter(host.runs);
         const receipt = await settle(
           host.homesService.apply(
             [
@@ -2348,10 +2352,9 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     try {
       await settle(host.runs.open(peaRun, [], false));
       const ws = host.readRuntime.workspace!;
-      expect((await ws.start(bindWork("fans", DOC_KEY), {}, localWriter(), randomUUID())).ok).toBe(
-        true,
-      );
-      expect((await ws.start(ductsKey, {}, localWriter(), randomUUID())).ok).toBe(true);
+      const by = await localWriter(host.runs);
+      expect((await ws.start(bindWork("fans", DOC_KEY), {}, by, randomUUID())).ok).toBe(true);
+      expect((await ws.start(ductsKey, {}, by, randomUUID())).ok).toBe(true);
 
       // 1. The person stages two rule tables in one edit, and the Sheet plans them.
       const staged = await stage(human, "press-w5-stage", [
@@ -2398,7 +2401,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const laterEdit = rows.find((row) => row.record.press === "press-w5-later")!;
       expect(laterEdit.record.actor).toMatchObject({ kind: "pea", thread: peaRun.thread });
       expect(laterEdit.record.consumedBy).toBeUndefined();
-      const ack = (await ws.viewUncaptured(ductsKey, "duct-systems"))!.history!.acks.find(
+      const ack = (await ws.view(ductsKey, "duct-systems"))!.history!.acks.find(
         (entry) => entry.revision === staged,
       )!;
       expect(ack.receiptId ?? stagedEdit.record.consumedBy).toBe(applyId);
@@ -2493,16 +2496,15 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         | undefined;
     try {
       const ws = host.readRuntime.workspace!;
+      const by = await localWriter(host.runs);
       const OTHER = documentKeySchema.parse("doc-w5-save-as-other");
       const THIRD = documentKeySchema.parse("doc-w5-save-as-third");
       for (const route of ["fans", "duct-systems"])
-        expect((await ws.start(bindWork(route, DOC_KEY), {}, localWriter(), randomUUID())).ok).toBe(
-          true,
-        );
+        expect((await ws.start(bindWork(route, DOC_KEY), {}, by, randomUUID())).ok).toBe(true);
       const ducts = bindWork("duct-systems", DOC_KEY);
-      const staged = await ws.write(ducts, "duct-systems", localWriter(), {
+      const staged = await ws.write(ducts, "duct-systems", by, {
         kind: "apply",
-        expectedRevision: (await ws.viewUncaptured(ducts, "duct-systems"))!.revision,
+        expectedRevision: (await ws.view(ducts, "duct-systems"))!.revision,
         press: "press-w5-save-as",
         label: "Stage a rule table before Save As",
         patches: [
@@ -2512,9 +2514,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       if (!staged.ok) throw Error(`staging refused: ${JSON.stringify(staged)}`);
 
       // 1. Another Work already holds the destination for one route: nothing moves, for any route.
-      expect(
-        (await ws.start(bindWork("duct-systems", OTHER), {}, localWriter(), randomUUID())).ok,
-      ).toBe(true);
+      expect((await ws.start(bindWork("duct-systems", OTHER), {}, by, randomUUID())).ok).toBe(true);
       const before = rows();
       let published = 0;
       const occupied = await ws
@@ -2532,20 +2532,20 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(published).toBe(0);
 
       // 2. A free destination: every route's Work moves with its edits; each source is left vacant.
-      const history = (await ws.viewUncaptured(ducts, "duct-systems"))!.history!.acks;
+      const history = (await ws.view(ducts, "duct-systems"))!.history!.acks;
       await ws.applyDocumentLineage(
         [{ id: "lin-free#1", from: DOC_KEY, to: THIRD }],
         () => published++,
       );
       expect(published).toBe(1);
-      const moved = (await ws.viewUncaptured(bindWork("duct-systems", THIRD), "duct-systems"))!;
+      const moved = (await ws.view(bindWork("duct-systems", THIRD), "duct-systems"))!;
       expect(moved.doc).toMatchObject({
         rules: { "elbow-round-smooth": { edit: { value: { table: "CD3-21" } } } },
       });
       expect(moved.history!.acks.map((ack) => [ack.revision, ack.press])).toEqual(
         history.map((ack) => [ack.revision, ack.press]),
       );
-      expect((await ws.viewUncaptured(bindWork("fans", THIRD), "fans"))!.revision).toBe(1);
+      expect((await ws.view(bindWork("fans", THIRD), "fans"))!.revision).toBe(1);
       for (const route of ["fans", "duct-systems"]) {
         const left = vacant(route, DOC_KEY)!;
         expect(left.doc_json).toBe("null");

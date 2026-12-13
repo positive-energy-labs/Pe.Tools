@@ -1,11 +1,10 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Cause, Effect, Exit, Stream, type Scope } from "effect";
 import type { z } from "zod";
 import type { DocumentKey } from "@pe/host-contracts/agent";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import type { AuthorityDb } from "@pe/host-core/ports";
 import { sha256Hex, type CasStore } from "./cas/index.ts";
-import { blob, reading } from "./sqlite/cache-db.schema.ts";
-import type { OpenedSqliteDatabase } from "./sqlite/open.ts";
+import { kv } from "./sqlite/schema-meta.ts";
 
 /** Structural subset of `@pe/host-core` `FleetEvent` used to invalidate tracked captures. */
 export type CaptureInvalidationEvent =
@@ -37,75 +36,126 @@ const previousOf = (state: CaptureStatus) =>
       ? { previousId: state.previousId }
       : {};
 
-const keyOf = (target: DocumentKey) => target;
-
 const enoent = (label: string) =>
   Object.assign(Error(`ENOENT: no readable capture '${label}'`), { code: "ENOENT" });
 
 /** One kind's live state. It holds ids only, so it is the same for every kind. */
 class Live {
-  readonly changed: () => void;
   readonly states = new Map<string, CaptureStatus>();
   readonly generations = new Map<string, number>();
   readonly refreshing = new Map<string, number>();
-  readonly memory = new Map<string, string>();
-  constructor(changed: () => void) {
-    this.changed = changed;
-  }
-  clear() {
-    this.states.clear();
-    this.generations.clear();
-    this.refreshing.clear();
-    this.memory.clear();
-  }
   invalidate(target: DocumentKey) {
-    const key = keyOf(target);
-    const state = this.states.get(key) ?? { kind: "empty", target };
-    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
-    this.states.set(key, {
+    const state = this.states.get(target) ?? { kind: "empty", target };
+    this.generations.set(target, (this.generations.get(target) ?? 0) + 1);
+    this.states.set(target, {
       kind: "failed",
       target,
       error: "The document changed after this capture was read.",
       ...previousOf(state),
     });
-    this.changed();
   }
 }
 
-/**
- * One declared capture kind backed by Drizzle `cache.db` + `CasStore` (zero flat-file fallback,
- * zero raw `.prepare()`). Retained while `products/rooms/host/src/takeoffs.ts` migrates onto
- * `@pe/host-core/cache` `HeavyReadCache`.
- */
+type CaptureStorage = {
+  db: AuthorityDb["Service"];
+  cas: CasStore;
+  run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
+};
+
+/** Saved captures have durable CAS bytes and an id in pe.db, independent of cache.db eviction. */
 export class KeptCaptures<T extends Kept> {
   private readonly kind: string;
   private readonly schema: z.ZodType<T>;
   private readonly live: Live;
-  private readonly db?: OpenedSqliteDatabase;
-  private readonly cas?: CasStore;
-  constructor(
-    _storage: StateDirectory,
-    kind: string,
-    schema: z.ZodType<T>,
-    live: Live,
-    db?: OpenedSqliteDatabase,
-    cas?: CasStore,
-  ) {
+  private readonly storage: CaptureStorage;
+  constructor(kind: string, schema: z.ZodType<T>, live: Live, storage: CaptureStorage) {
     this.kind = kind;
     this.schema = schema;
     this.live = live;
-    this.db = db;
-    this.cas = cas;
+    this.storage = storage;
   }
-  private get readingKind() {
+  private get namespace() {
     return `kept:${this.kind}`;
   }
   status(target: DocumentKey): CaptureStatus {
-    return this.live.states.get(keyOf(target)) ?? { kind: "empty", target };
+    return this.live.states.get(target) ?? { kind: "empty", target };
   }
 
+  readonly acquire = Effect.fn("KeptCaptures.acquire")(function* <E, R, E2, R2>(
+    this: KeptCaptures<T>,
+    target: DocumentKey,
+    collect: Effect.Effect<unknown, E, R>,
+    current: Effect.Effect<boolean, E2, R2>,
+  ) {
+    const { schema, namespace } = this;
+    const { cas, db } = this.storage;
+    const { states, generations, refreshing } = this.live;
+    const generation = generations.get(target) ?? 0;
+    const fenced = () => (generations.get(target) ?? 0) !== generation;
+    const previous = previousOf(this.status(target));
+    refreshing.set(target, (refreshing.get(target) ?? 0) + 1);
+    states.set(target, { kind: "reading", target, ...previous });
+    const assertCurrent = Effect.gen(function* () {
+      if (fenced() || !(yield* current))
+        return yield* Effect.fail(
+          new Error("Snapshot target or generation changed before publication."),
+        );
+    });
+    return yield* Effect.gen(function* () {
+      const value = yield* collect;
+      yield* assertCurrent;
+      const capture = yield* Effect.try({
+        try: () => {
+          if (!value || typeof value !== "object" || Array.isArray(value))
+            throw Error("A capture must be an object");
+          const id = sha256Hex(Buffer.from(JSON.stringify(value)));
+          return schema.parse({ ...value, id });
+        },
+        catch: (error) => error,
+      });
+      const stored = yield* Effect.tryPromise({
+        try: () => cas.putBytesAsync(Buffer.from(JSON.stringify(capture))),
+        catch: (error) => error,
+      });
+      // The durable blob may already exist. Only index it once the opening and generation still match.
+      yield* assertCurrent;
+      const saved = yield* db.tx("kept.save", (tx) => {
+        if (fenced()) return false;
+        tx.insert(kv)
+          .values({ ns: namespace, key: capture.id, value: stored.sha256 })
+          .onConflictDoNothing()
+          .run();
+        return true;
+      });
+      if (!saved)
+        return yield* Effect.fail(Error("The document changed before the capture could be kept."));
+      if (!fenced()) states.set(target, { kind: "ready", target, captureId: capture.id });
+      return capture;
+    }).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          const left = (refreshing.get(target) ?? 1) - 1;
+          if (left) refreshing.set(target, left);
+          else refreshing.delete(target);
+          if (Exit.isSuccess(exit) || left || fenced()) return;
+          const error = Cause.hasInterrupts(exit.cause)
+            ? Error("Snapshot read was cancelled.")
+            : Cause.squash(exit.cause);
+          states.set(target, {
+            kind: "failed",
+            target,
+            error:
+              typeof error === "object" && error !== null && "message" in error
+                ? String(error.message)
+                : String(error),
+            ...previousOf(this.status(target)),
+          });
+        }),
+      ),
+    );
+  });
+
   async saved(id: string): Promise<T> {
-    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
     const { text } = await this.savedText(id);
     let parsedJson: unknown;
     try {
@@ -120,83 +170,49 @@ export class KeptCaptures<T extends Kept> {
 
   async savedText(id: string): Promise<{ path: string; text: string }> {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
-    if (this.db && this.cas) {
-      const row = this.db.db
-        .select({ blobSha: reading.blobSha })
-        .from(reading)
-        .where(and(eq(reading.id, `${this.readingKind}:${id}`), eq(reading.kind, this.readingKind)))
-        .limit(1)
-        .get();
-      if (!row?.blobSha) throw enoent(`${this.kind}/${id}`);
-      const bytes = this.cas.getBytes(row.blobSha);
-      if (!bytes) throw enoent(`${this.kind}/${id}`);
-      return { path: this.cas.pathOf(row.blobSha), text: bytes.toString("utf8") };
-    }
-    const mem = this.live.memory.get(id);
-    if (mem === undefined) throw enoent(`${this.kind}/${id}`);
-    return { path: `memory:${this.kind}/${id}`, text: mem };
+    const row = await this.storage.run(
+      this.storage.db.read((db) =>
+        db
+          .select({ sha: kv.value })
+          .from(kv)
+          .where(and(eq(kv.ns, this.namespace), eq(kv.key, id)))
+          .get(),
+      ),
+    );
+    const bytes = row && this.storage.cas.getBytes(row.sha);
+    if (!row || !bytes) throw enoent(`${this.kind}/${id}`);
+    return { path: this.storage.cas.pathOf(row.sha), text: bytes.toString("utf8") };
   }
 
   async list(): Promise<T[]> {
-    if (this.db && this.cas) {
-      const rows = this.db.db
-        .select({ blobSha: reading.blobSha })
-        .from(reading)
-        .where(eq(reading.kind, this.readingKind))
-        .orderBy(desc(reading.completedAt))
-        .all();
-      const out: T[] = [];
-      for (const row of rows) {
-        if (!row.blobSha) continue;
-        const bytes = this.cas.getBytes(row.blobSha);
-        if (!bytes) continue;
-        try {
-          const parsed = this.schema.safeParse(JSON.parse(bytes.toString("utf8")));
-          if (parsed.success) out.push(parsed.data);
-        } catch {
-          // Skip corrupt cache entries cleanly.
-        }
-      }
-      return out;
-    }
-    const out: T[] = [];
-    for (const raw of this.live.memory.values()) {
+    const rows = await this.storage.run(
+      this.storage.db.read((db) =>
+        db.select({ sha: kv.value }).from(kv).where(eq(kv.ns, this.namespace)).all(),
+      ),
+    );
+    return rows.flatMap(({ sha }) => {
+      const bytes = this.storage.cas.getBytes(sha);
+      if (!bytes) return [];
       try {
-        const parsed = this.schema.safeParse(JSON.parse(raw));
-        if (parsed.success) out.push(parsed.data);
+        return [this.schema.parse(JSON.parse(bytes.toString("utf8")))];
       } catch {
-        // Skip invalid entries.
+        return [];
       }
-    }
-    return out;
+    });
   }
 }
 
-/** Every declared kind of one store, each with one live state for the store's life. */
+/** Every kind shares its document status across the readers of this host. */
 export class CaptureKinds {
   private readonly kinds = new Map<string, Live>();
-  private readonly storage: StateDirectory;
-  private readonly db?: OpenedSqliteDatabase;
-  private readonly cas?: CasStore;
-  private readonly changed: () => void;
-  constructor(
-    storage: StateDirectory,
-    db?: OpenedSqliteDatabase,
-    cas?: CasStore,
-    changed: () => void = () => {},
-  ) {
+  private readonly storage: CaptureStorage;
+  constructor(storage: CaptureStorage) {
     this.storage = storage;
-    this.db = db;
-    this.cas = cas;
-    this.changed = changed;
   }
   of<T extends Kept>(kind: string, schema: z.ZodType<T>): KeptCaptures<T> {
-    const live = this.kinds.get(kind) ?? new Live(this.changed);
+    const live = this.kinds.get(kind) ?? new Live();
     this.kinds.set(kind, live);
-    return new KeptCaptures(this.storage, kind, schema, live, this.db, this.cas);
-  }
-  clear() {
-    for (const live of this.kinds.values()) live.clear();
+    return new KeptCaptures(kind, schema, live, this.storage);
   }
   invalidate(target?: DocumentKey) {
     for (const live of this.kinds.values()) {

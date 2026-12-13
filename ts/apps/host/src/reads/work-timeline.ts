@@ -1,3 +1,4 @@
+import type { Writer } from "@pe/host-core/identity";
 import { authorSchema } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { settingOwners } from "@pe/product-catalog/contracts";
@@ -25,7 +26,6 @@ import {
   type RouteWorkspace,
   type TimelinePart,
   type TimelineReceipts,
-  type WorkWriter,
 } from "@pe/runtime";
 import type { ActionJournal, RequestIdentity } from "@pe/host-core";
 import { Effect } from "effect";
@@ -121,7 +121,7 @@ export function hostTimeline(
       request: WorkStepRequest,
       caller: Caller,
       by: WorkAuthor,
-      writer: WorkWriter,
+      writer: Writer,
     ): Promise<unknown> {
       const members = membersOf(request.works, request.document);
       const receipts = await receiptsNow();
