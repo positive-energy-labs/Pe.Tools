@@ -154,11 +154,6 @@ export type CapabilityActPorts = {
     request: CapabilityActRequest,
     caller: Caller,
   ): Promise<CapabilityActOutcome>;
-  /**
-   * Whether this caller is a Page's pane press, which acts under its own fresh action id and is
-   * never recovered by id. The page door owns pane presses; absent, no caller is one.
-   */
-  panePress?(caller: Caller): boolean;
 };
 
 export async function actCapability(
@@ -169,7 +164,6 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
-  const panePress = ports.panePress?.(caller) ?? false;
   if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
   // A registered journal command can share its key with an Internal native leaf.
@@ -229,7 +223,7 @@ export async function actCapability(
       ...(input.input === undefined ? {} : { input: input.input }),
       ...(input.timeoutSeconds === undefined ? {} : { timeoutSeconds: input.timeoutSeconds }),
     };
-    if (!panePress && request.id && (kind === "revit" || kind === "script")) {
+    if (request.id && (kind === "revit" || kind === "script")) {
       const recovered = await recoverAction(
         request.id,
         kind === "revit" ? "revit.apply.command.execute" : key,

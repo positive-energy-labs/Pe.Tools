@@ -99,36 +99,7 @@ import type { ShellState } from "./shell-state.ts";
 
 type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
 
-const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
-
-/** The document and SDK session a request's transport headers name (never its body). */
-function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
-  const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
-  const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
-  const fence = headers[HOST_RPC_DOCUMENT_FENCE_HEADER];
-  if (key !== undefined && !key) throw Error("Pass one document key");
-  return {
-    ...(key === undefined ? {} : { documentKey: decodeURIComponent(key) }),
-    ...(fence === undefined
-      ? {}
-      : {
-          documentFence: documentActTargetSchema.parse({
-            key: key && decodeURIComponent(key),
-            fence: JSON.parse(decodeURIComponent(fence)),
-          }).fence,
-        }),
-    ...(raw === undefined ? {} : { session: sdkSessionTargetSchema.parse(JSON.parse(raw)) }),
-  };
-}
-
 const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
-
-/** A refusal as the door's 403/409 body, its dotted code in `x-pe-refusal`. */
-const refusalResponse = (error: Refused) =>
-  Response.json(
-    { ok: false, kind: "error", error: error.message, refusal: { code: error.problem } },
-    { status: error.status, headers: refusalHeaders(error.problem) },
-  );
 
 export interface HostWork {
   workspace: RouteWorkspace;
@@ -148,10 +119,6 @@ export interface PeRoutesOptions {
   alignBootstrap?: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
   /** The host's state root; scene artifacts are read from `<root>/cache/space-scenes`. */
   stateRoot?: string;
-  /** The native session a Page's catalog reads are pinned to; the page door owns it. */
-  pageCatalogSession?: (caller: Caller) => string | undefined;
-  /** The Timeline's receipts, when they do not come from `journal` (a host whose journal is reopened). */
-  timelineReceipts?: TimelineReceipts;
   /** The one Work door, over the core Work owner. */
   workspace: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
@@ -189,22 +156,13 @@ export interface PeRoutesOptions {
 
 export interface PeRouteInvocation {
   readonly requestId?: string;
-  readonly readGraph?: (
-    request: unknown,
-    headers?: Headers,
-    identity?: RequestIdentityValue,
-  ) => Promise<unknown>;
-  readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
   /** The identity the door admitted this request under (core `RequestIdentity`). */
   readonly identity?: RequestIdentityValue;
-  /** This request's write admission: undefined when its `Writer` mints, else the refusal. */
-  readonly admitWrite?: () => Promise<Response | undefined>;
   /** Mints a core `Writer` for this request, or returns a refusal Response. */
   readonly mintWriter?: () => Promise<
     | { readonly ok: true; readonly writer: import("@pe/host-core").Writer }
     | { readonly ok: false; readonly response: Response }
   >;
-  readonly finish?: (result: { response: Response } | { error: unknown }) => Promise<void>;
 }
 
 type PeMatchedRoute = {
@@ -213,12 +171,6 @@ type PeMatchedRoute = {
   readonly params: Record<string, string>;
   readonly input: ParsedPeInput;
 };
-
-export type PeInvocationFactory = (
-  context: RequestContext,
-  request: Request,
-  matched: PeMatchedRoute,
-) => Promise<PeRouteInvocation>;
 
 export type PeOwnerRouteHandler = (
   request: Request,
@@ -236,11 +188,6 @@ const placeRefusal = (result: ShellActResult) =>
   result.kind !== "refused"
     ? { error: `unexpected ${result.kind}` }
     : { reason: result.reason, error: shellRefusalText(result.reason) };
-
-const telemetryOf = (options: { telemetry?: ReceiptExporter }): ReceiptExporter => {
-  if (!options.telemetry) throw Error("Receipt export is unavailable: provide ReceiptExport.");
-  return options.telemetry;
-};
 
 type RouteContext<B = unknown> = {
   readonly id: string;
@@ -971,33 +918,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     return handler({ id, params, body, request, url, caller, invocation });
   }
 
-  /** Direct Request entrypoint for unit tests: the same validate/dispatch/output-check path the router serves. */
-  async function fetch(request: Request, invocation: PeRouteInvocation = {}): Promise<Response> {
-    const url = new URL(request.url);
-    if (
-      request.method === "GET" &&
-      (url.pathname.startsWith("/pe/pod-icons/") ||
-        url.pathname.startsWith("/pe/revit-command-icons/"))
-    )
-      return icon(request);
-    const checked = matchPeRouteChecked(request.method, url.pathname);
-    if (!checked.ok) return invalidParamEncoding();
-    const declared = checked.match;
-    if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
-    return serveDeclaredRoute(
-      declared.id,
-      declared.route,
-      declared.params,
-      request,
-      (req, _, input) => dispatch(declared.id, input, req, invocation),
-    );
-  }
-
   return {
     workspace: work,
     icon,
     dispatch,
-    fetch,
   };
 }
 

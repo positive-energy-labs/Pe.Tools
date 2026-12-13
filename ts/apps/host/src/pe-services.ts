@@ -89,29 +89,6 @@ import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { randomUUID } from "node:crypto";
 
-/** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
-const missingTelemetry = (): ReceiptExporter => {
-  throw Error("Receipt export is unavailable: provide ReceiptExport.");
-};
-/** The `@pe/host-core` services the `/pe/*` surface is built over (no bridge, no ambient state). */
-export interface HostPeCore {
-  readonly config: DesktopHostConfigValue;
-  readonly fleet: RevitFleet["Service"];
-  readonly revitRead: RevitRead["Service"];
-  readonly journal: ActionJournal["Service"];
-  readonly runs: RunRegistry["Service"];
-  readonly cache: HeavyReadCache["Service"];
-  readonly history: CheckpointHistory["Service"];
-  readonly readDoor: ReadDoor["Service"];
-  readonly factClock: FactClock["Service"];
-  readonly homes: HomesService["Service"];
-  readonly homeRead: HomeRead["Service"];
-  readonly homesServices: Context.Context<HomesServices>;
-  readonly workRead: WorkRead["Service"];
-  readonly workWrite: WorkWrite["Service"];
-  readonly workRoutes: WorkRoutes["Service"];
-}
-
 function* hostPeRoutes(
   hostBaseUrl: string | (() => string),
   core: HostPeCore,

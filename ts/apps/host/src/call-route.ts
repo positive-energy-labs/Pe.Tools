@@ -128,18 +128,6 @@ import { settingsGatewayLocal } from "./tiered-settings.ts";
 
 const HISTORY_POINT_HEADER = "x-pe-history-point";
 
-/** A refusal at a door: its status, its dotted code in `x-pe-refusal`, and never dispatched. */
-const refusedResponse = (error: Refused) =>
-  Response.jsonUnsafe(
-    {
-      error: error.message,
-      message: error.message,
-      refusal: { code: error.problem, reason: error.message },
-      notDispatched: true,
-    },
-    { status: error.status, headers: refusalHeaders(error.problem) },
-  );
-
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 
@@ -179,28 +167,6 @@ const problemResponse = (error: unknown) => {
 const writerOf = (identity: RequestIdentityValue) => writer(identity);
 
 /* ── Targets ─────────────────────────────────────────────────────────────────────────────── */
-
-/** What the request's transport headers name (never its body): a document, a session, or none. */
-function headerTarget(
-  headers: Readonly<Record<string, string | undefined>>,
-  rawFence?: string,
-): ExecutionTarget | undefined {
-  const rawKey = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
-  const session = headers[HOST_RPC_BRIDGE_SESSION_HEADER]?.trim() || undefined;
-  if (rawKey) {
-    const key = documentKeySchema.parse(decodeURIComponent(rawKey));
-    const fence =
-      rawFence === undefined
-        ? undefined
-        : openFenceSchema.parse(JSON.parse(decodeURIComponent(rawFence)));
-    return { kind: "document", key, ...(session ? { session } : {}), ...(fence ? { fence } : {}) };
-  }
-  if (session) return { kind: "session", session };
-  const sdk = headers[HOST_RPC_SDK_SESSION_HEADER];
-  if (sdk)
-    return { kind: "sdk-session", selection: sdkSessionSelectionSchema.parse(JSON.parse(sdk)) };
-  return undefined;
-}
 
 /**
  * The target a native read runs on. A named target is taken as named (core resolves it against the
@@ -756,13 +722,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
     Context.add(AuthorityDb, authorityDb),
     Context.add(RunRegistry, runs),
   );
-  const marks = Option.getOrUndefined(yield* Effect.serviceOption(HostDocumentMarks));
-  const pictures = Option.getOrUndefined(yield* Effect.serviceOption(PictureCaptureStore));
-  const homeFiles =
-    Option.getOrUndefined(yield* Effect.serviceOption(HomeFiles)) ??
-    (yield* HomeFiles.pipe(
-      Effect.provide(HomeFiles.layer(config.stateTree().home, { firm: null, homes: () => [] })),
-    ));
   const captureReads = yield* FiberSet.make();
   const kept = new CaptureKinds({
     db: authorityDb,

@@ -102,16 +102,6 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "page.call": "Command",
   "page.act": "Command",
   "page.publish": "Command",
-  "work.apply": "Act",
-  "work.history": "Act",
-  "view.open": "Act",
-  "view.set": "Act",
-  "notices.presence": "Act",
-  "work.list": "Reading",
-  "work.get": "Reading",
-  "view.get": "Reading",
-  "reads.value": "Reading",
-  "actions.read": "Reading",
 };
 
 const readEffect = (route: (typeof peRoutes)[keyof typeof peRoutes]) =>
