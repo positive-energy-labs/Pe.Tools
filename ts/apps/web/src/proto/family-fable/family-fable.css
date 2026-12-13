@@ -1,0 +1,325 @@
+/* Call-site layout and the round's own marks for /proto-family-fable. Tokens only: every colour,
+   dash and shadow is one of ground's. Throwaway with the round. */
+
+/* The cut-sheet page: paper stays paper in both schemes (it is a photograph of a document). */
+.pf-sheet {
+  position: relative;
+  overflow: clip;
+  inline-size: 100%;
+  background: white;
+  box-shadow: 0 0 0 1px var(--edge);
+}
+.pf-sheet img {
+  display: block;
+  inline-size: 100%;
+  user-select: none;
+}
+.pf-sheet-scroll {
+  padding: var(--spacing-gutter);
+  background: var(--recess);
+}
+.pf-sheet-scroll[data-zoom="2x"] > .pf-sheet {
+  inline-size: 200%;
+}
+.pf-sheet-well {
+  max-block-size: 46dvh;
+  overflow: auto;
+  box-shadow: var(--shadow-well);
+}
+.pf-sheet-text {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+/* A region box is ink on paper, so it uses fixed dark ink, not the scheme's. */
+.pf-region,
+.pf-reach,
+.pf-spot {
+  position: absolute;
+  border-radius: var(--radius);
+  --paper-ink: #211d18;
+}
+.pf-region {
+  cursor: pointer;
+  background: transparent;
+  outline: 1px solid color-mix(in srgb, var(--paper-ink) 22%, transparent);
+}
+.pf-region[data-source="refined"] {
+  outline-style: dashed;
+}
+.pf-region:is(:hover, [data-hot]) {
+  outline: 2px solid var(--paper-ink);
+  background: color-mix(in srgb, var(--paper-ink) 8%, transparent);
+}
+.pf-reach {
+  pointer-events: none;
+  outline: 2px solid var(--paper-ink);
+  background: color-mix(in srgb, var(--paper-ink) 10%, transparent);
+}
+.pf-spot {
+  pointer-events: none;
+  outline: 2px solid var(--paper-ink);
+  outline-offset: 2px;
+}
+.pf-spot[data-source="refined"] {
+  outline-style: dashed;
+}
+/* The first spotlit region dims the rest of the page; the sheet clips the spread. */
+.pf-sheet[data-spot] .pf-spot:first-of-type {
+  box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--paper-ink) 34%, transparent);
+}
+.pf-key-solid,
+.pf-key-dashed {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 9px;
+  vertical-align: baseline;
+  outline: 1px solid var(--ink-2);
+}
+.pf-key-dashed {
+  outline-style: dashed;
+}
+
+.pf-pages {
+  border-inline-end: 1px solid var(--line);
+}
+.pf-page-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--spacing-row);
+  padding-inline: var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+}
+.pf-page-tab:hover {
+  background-color: var(--hover);
+}
+
+/* The drawn family. Lines are ink; a dimension wears its parameter's provenance. */
+.pf-drawing svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+.pf-drawing [data-shape] rect {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.pf-drawing [data-shape="cab"] rect {
+  fill: var(--artifact);
+}
+.pf-drawing [data-shape="open"] rect {
+  fill: var(--recess);
+}
+.pf-drawing [data-shape="acc"] rect {
+  fill: var(--page);
+  stroke-width: 1;
+}
+.pf-drawing [data-shape="clear"] rect {
+  stroke: var(--ink-mute);
+  stroke-width: 1;
+  stroke-dasharray: var(--dash-void);
+}
+.pf-drawing [data-ghost] rect {
+  fill: none;
+  stroke: var(--ink-mute);
+  stroke-dasharray: var(--dash-seam);
+}
+.pf-shape-label {
+  fill: var(--ink-mute);
+  font: var(--text-small) / 1 var(--font-sans);
+}
+.pf-dim {
+  cursor: pointer;
+  outline: none;
+}
+.pf-dim line,
+.pf-dim path {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+  fill: none;
+}
+.pf-dim text {
+  fill: var(--ink);
+  font: var(--text-small) / 1 var(--font-mono);
+}
+.pf-dim-plate {
+  fill: var(--on);
+  stroke: none;
+}
+.pf-dim[data-kind="estimated"] line {
+  stroke-dasharray: var(--dash-seam);
+}
+.pf-dim[data-kind="estimated"] .pf-dim-plate {
+  stroke: var(--ink-mute);
+  stroke-dasharray: var(--dash-seam);
+}
+.pf-dim[data-kind="ungrounded"] :is(line, path) {
+  stroke: var(--caution);
+}
+.pf-dim[data-kind="ungrounded"] text {
+  fill: var(--caution);
+}
+.pf-dim[data-off] :is(line, path) {
+  stroke: var(--alarm);
+}
+.pf-dim[data-off] text {
+  fill: var(--alarm);
+}
+.pf-dim:is(:hover, :focus-visible) .pf-dim-plate {
+  fill: color-mix(in srgb, var(--ink) 8%, var(--on));
+}
+.pf-dim[data-sel] .pf-dim-plate {
+  fill: color-mix(in srgb, var(--ink) 16%, var(--on));
+  stroke: var(--ink);
+  stroke-dasharray: none;
+}
+.pf-dim[data-sel] :is(line, path) {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.pf-port {
+  cursor: pointer;
+  outline: none;
+}
+.pf-port circle {
+  fill: var(--page);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.pf-port path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.pf-port .pf-port-dot,
+.pf-arrowhead {
+  fill: var(--ink);
+  stroke: none;
+}
+.pf-port:is(:hover, :focus-visible) circle:first-of-type {
+  fill: color-mix(in srgb, var(--ink) 12%, var(--page));
+}
+.pf-port[data-sel] circle:first-of-type {
+  stroke-width: 3;
+}
+.pf-port[data-dangling] {
+  box-shadow: none;
+}
+.pf-port[data-dangling] circle:first-of-type {
+  stroke: var(--alarm);
+  fill: color-mix(in srgb, var(--alarm) 12%, var(--page));
+  stroke-dasharray: var(--dash-seam);
+}
+
+/* Bench: the five stations read as one timetable row. */
+.pf-loop {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.pf-station + .pf-station {
+  border-inline-start-width: 1px;
+}
+
+/* Proof sheet ledgers. */
+.pf-letters {
+  column-gap: var(--spacing-gutter);
+}
+.pf-letter-row {
+  min-block-size: var(--spacing-row);
+  cursor: pointer;
+}
+.pf-letter-row:hover,
+.pf-proposal:hover,
+.pf-gap:hover {
+  background-color: var(--hover);
+}
+.pf-proposal {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.pf-proposal[data-verdict="dropped"] .pf-proposal-body {
+  color: var(--ink-mute);
+  text-decoration: line-through;
+}
+.pf-gap {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+}
+.pf-mark {
+  display: inline-flex;
+  white-space: nowrap;
+}
+
+/* Timetable: a stop is a mono cell; an empty stop recedes. */
+.pf-stop {
+  inline-size: 100%;
+  text-align: start;
+  border-radius: var(--radius);
+  padding-inline: 4px;
+}
+.pf-stop[data-quiet] {
+  color: var(--ink-mute);
+}
+.pf-stop:hover {
+  background-color: var(--hover);
+}
+.pf-stop[data-on] {
+  background-color: var(--select);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+/* One column that may shrink, so long machine names truncate instead of widening the pane. */
+.pf-one-col {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pf-patch-editor {
+  max-block-size: 46dvh;
+}
+.pf-plan-step {
+  grid-template-columns: 4rem minmax(0, 1fr);
+}
+
+/* The round claims the window under the shell's top line (see index.tsx). */
+.pf-window {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+/* Dev only: keep the last working row clear of the switcher pill. */
+.pf-window:has(.pf-switcher) {
+  padding-block-end: 44px;
+}
+
+/* The protoui switcher: deliberately foreign to the house (inverted, round, monospace). */
+.pf-switcher {
+  position: fixed;
+  inset-block-end: 14px;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: #101418;
+  color: #e9f1f7;
+  font: var(--text-small) / 1 var(--font-mono);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 45%);
+}
+.pf-switcher button {
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 999px;
+}
+.pf-switcher button:hover {
+  background: rgb(255 255 255 / 16%);
+}
+.pf-switcher-name {
+  min-inline-size: 15ch;
+  padding-inline: 6px;
+  text-align: center;
+  white-space: nowrap;
+}

@@ -1,0 +1,1157 @@
+{
+ "jobId": "pjb-sm4jbe39xfbctnlhfyk87v9ahuxj",
+ "fileName": "HCB-Submittal.pdf",
+ "note": "Trimmed copy of the real LlamaParse result: page sizes for all 13 pages, blocks for pages 4-11, images for pages 6-7. Page renders exist in this fixture for pages 6 and 7 only.",
+ "pages": [
+  {
+   "page": 1,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 2,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 3,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 4,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 5,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 6,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 7,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 8,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 9,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 10,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 11,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 12,
+   "width": 595.32,
+   "height": 841.92
+  },
+  {
+   "page": 13,
+   "width": 595.32,
+   "height": 841.92
+  }
+ ],
+ "blocks": [
+  {
+   "id": "p4-i0",
+   "page": 4,
+   "kind": "heading",
+   "md": "## **PHYSICAL DATA**",
+   "bboxes": [
+    {
+     "x": 36.15,
+     "y": 50.52,
+     "w": 95.68,
+     "h": 9.75
+    }
+   ]
+  },
+  {
+   "id": "p4-i1",
+   "page": 4,
+   "kind": "table",
+   "md": "| **Model HCB**                      |                        |                      | **Unit Size**          |           |                 |           |                 |           |                 |           |\n| ---------------------------------- | ---------------------- | -------------------- | ---------------------- | --------- | --------------- | --------- | --------------- | --------- | --------------- | --------- |\n|                                    |                        |                      | 04                     | 06        | 08              | 12        | 16              | 20        | 30              | 40        |\n| Nominal Capacity (Tons)            |                        |                      | 1                      | 1.5       | 2               | 3         | 4               | 5         | 7.5             | 10        |\n| Nominal Capacity (BTU/HR)          |                        |                      | 12000                  | 18000     | 24000           | 36000     | 48000           | 60000     | 90000           | 120000    |\n| Nominal Airflow (CFM)              |                        |                      | 400                    | 600       | 800             | 1200      | 1600            | 2000      | 3000            | 4000      |\n| Fan                                |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Fan Size                           |                        |                      | 97-6T                  |           | 90-6R           |           | 120-11R         |           | 450 BC-EC-PF    |           |\n| Pre-Filter                         |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Quantity / Actual<br/>size (in)    | 2\" Pleated (MERV 8)    |                      | 12 x 24 (qty 1)        |           | 16 x 32 (qty 1) |           | 20 x 20 (qty 2) |           | 16 x 25 (qty 4) |           |\n|                                    | 4\" Pleated (MERV 13)   |                      |                        |           |                 |           |                 |           |                 |           |\n| Coil Face Area                     |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Face Area-Hydronic<br/>(sq ft.)    | 1- Row                 |                      | 1.58                   | 1.79      | 1.50            | 2.39      | 4.03            | 5.00      | -               | -         |\n|                                    | 2- Row                 |                      | 1.58                   | 1.79      | 1.56            | 2.39      | 3.52            | 4.38      | 6.72            | 8.86      |\n|                                    | 4- Row                 |                      | 1.58                   | 1.79      | 2.00            | 3.06      | 4.03            | 5.00      | 7.47            | 9.58      |\n|                                    | 6- Row                 |                      | 1.58                   | 1.79      | 2.00            | 3.06      | 3.94            | 5.00      | 7.47            | 9.58      |\n| Face Area-DX (sq ft.)              |                        |                      | 1.19                   | 1.79      | 2.00            | 3.06      | 4.03            | 5.00      | 7.17            | 10.22     |\n| Face Area-Steam Heating (sq ft.)   |                        |                      | 1.13                   | 1.13      | 1.88            | 2.86      | 3.63            | 4.50      | 6.72            | 9.10      |\n| Coil Rows/FPI                      |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Chilled Water/2-Pipe - 4 row       |                        |                      | 4/10                   | 4/10      | 4/10            | 4/10      | 4/10            | 4/10      | 4/10            | 4/10      |\n| Chilled Water/2-Pipe - 6 row       |                        |                      | 6/10                   | 6/10      | 6/10            | 6/10      | 6/10            | 6/10      | 6/10            | 6/10      |\n| Std Capacity<br/>Steam             |                        | (See<br/>Note 1)     | 2/8                    | 2/8       | 2/6             | 2/6       | 2/6             | 2/6       | 2/6             | 2/6       |\n| High Capacity<br/>Steam            |                        |                      | -                      | -         | 2/14            | 2/14      | 2/14            | 2/14      | 2/14            | 2/14      |\n| Std Capacity DX                    |                        |                      | 3/10                   | 3/10      | 3/12            | 3/10      | 3/12            | 3/12      | 3/12            | 4/12      |\n| High Capacity DX                   |                        |                      | 6/10                   | 6/10      | 6/10            | 6/10      | 6/10            | 6/10      | 6/10            | 6/10      |\n| Max Coil Rows                      |                        |                      | 10 Rows Total (note 1) |           |                 |           |                 |           |                 |           |\n| Coil Connections (in)              |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Chilled Water (OD Copper Tube)     | 4-Row                  |                      | 0.75                   | 0.75      | 0.75            | 0.875     | 0.875           | 1.125     | 1.125           | 1.375     |\n|                                    | 6-Row                  |                      | 1.125                  |           |                 |           |                 | 1.375     |                 | 1.625     |\n| Hot Water (OD Copper Tube)         |                        |                      | 0.75                   | 0.625     | 0.625           | 0.625     | 0.875           | 0.875     | 1.125           | 1.125     |\n| Steam-Std Cap-Supply/Return (MPT)  |                        |                      | 1.50/1.00              | 1.50/1.00 | 1.50/1.00       | 1.50/1.00 | 1.50/1.00       | 1.50/1.00 | 1.50/1.00       | 2.50/1.25 |\n| Steam-High Cap-Supply/Return (MPT) |                        |                      | -                      | -         | 1.50/1.00       | 1.50/1.00 | 1.50/1.00       | 1.50/1.00 | 1.50/1.00       | 2.00/1.25 |\n| Std Cap DX                         | Liquid (OD Sweat)      |                      | 0.375                  | 0.375     | 0.375           | 0.375     | 0.375           | 0.625     | 0.5             | 0.5       |\n|                                    | Suction (OD Sweat)     |                      | 0.625                  | 0.625     | 0.75            | 0.75      | 0.75            | 1.125     | 0.875           | 1.125     |\n| Std Cap DX<br/>(dual ckt)          | Liquid (OD Sweat) 2ea  |                      | -                      | -         | 0.375           | 0.375     | 0.375           | 0.375     | 0.5             | 0.5       |\n|                                    | Suction (OD Sweat) 2ea |                      | -                      | -         | 0.75            | 0.75      | 0.75            | 0.75      | 0.875           | 1.125     |\n| High Cap DX                        | Liquid (OD Sweat)      |                      | 0.375                  | 0.375     | 0.375           | 0.5       | 0.625           | 0.625     | 0.5             | 1.125     |\n|                                    | Suction (OD Sweat)     |                      | 0.75                   | 0.75      | 0.75            | 0.875     | 0.875           | 1.125     | 0.875           | 1.375     |\n| High Cap DX<br/>(dual ckt)         | Liquid (OD Sweat) 2ea  |                      | -                      | -         | 0.375           | 0.375     | 0.5             | 0.5       | 0.5             | 0.5       |\n|                                    | Suction (OD Sweat) 2ea |                      | -                      | -         | 0.75            | 0.75      | 0.875           | 0.875     | 1.125           | 1.125     |\n| Condensate Drain Line              |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Primary & Auxiliary                |                        |                      | 3/4\" FPT               |           |                 |           |                 |           |                 |           |\n| Coil Volume                        |                        |                      |                        |           |                 |           |                 |           |                 |           |\n| Hot Water - 1 row (gal)            |                        |                      | 0.1                    | 0.2       | 0.2             | 0.3       | 0.5             | 0.6       | -               | -         |\n| Hot Water - 2 row (gal)            |                        |                      | 0.3                    | 0.3       | 0.3             | 0.7       | 0.7             | 0.9       | 1.3             | 1.7       |\n| Chilled Water/2-Pipe - 4 row (gal) |                        |                      | 0.5                    | 0.6       | 0.6             | 0.8       | 1.1             | 1.4       | 2.9             | 3.8       |\n| Chilled Water/2-Pipe - 6 row (gal) |                        |                      | 0.8                    | 0.9       | 0.8             | 1.3       | 1.7             | 2.1       | 4.4             | 5.6       |\n| Std Capacity DX                    |                        | (cu in)<br/>(note 2) | 68                     | 103       | 115             | 175       | 231             | 286       | 410             | 780       |\n| High Capacity DX                   |                        |                      | 136                    | 205       | 229             | 350       | 461             | 573       | 821             | 1171      |",
+   "bboxes": [
+    {
+     "x": 26.19,
+     "y": 76.61,
+     "w": 539.36,
+     "h": 598.61
+    }
+   ]
+  },
+  {
+   "id": "p4-i2",
+   "page": 4,
+   "kind": "text",
+   "md": "**Notes:**",
+   "bboxes": [
+    {
+     "x": 28.27,
+     "y": 677.75,
+     "w": 26.46,
+     "h": 7.17
+    }
+   ]
+  },
+  {
+   "id": "p4-i3",
+   "page": 4,
+   "kind": "list",
+   "md": "1. Steam coils are 1-row, 5/8\" tube-in-tube steam distributing type construction. When calculating total rows of coil for the unit, these count as 2 rows.\n2. For dual circuit coils, volume per circuit is half of that listed.\n3. Not all combinations equaling 10 rows are allowed. Please refer to New Magic 4 Software for permissible selections.",
+   "bboxes": [
+    {
+     "x": 26.79,
+     "y": 692.06,
+     "w": 506.62,
+     "h": 47.94
+    }
+   ]
+  },
+  {
+   "id": "p4-i4",
+   "page": 4,
+   "kind": "footer",
+   "md": "Page 4 | HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.95,
+     "w": 277.98,
+     "h": 14.26
+    }
+   ]
+  },
+  {
+   "id": "p5-i0",
+   "page": 5,
+   "kind": "heading",
+   "md": "## **DIMENSIONS - HCB04-20**",
+   "bboxes": [
+    {
+     "x": 37.87,
+     "y": 45.83,
+     "w": 141.91,
+     "h": 9.01
+    }
+   ]
+  },
+  {
+   "id": "p5-i1",
+   "page": 5,
+   "kind": "text",
+   "md": "drawing: engineering drawing of a device showing top, rear, right-side, and front views with dimensions and labels",
+   "bboxes": [
+    {
+     "x": 116.09,
+     "y": 50.52,
+     "w": 404.82,
+     "h": 202.06
+    }
+   ]
+  },
+  {
+   "id": "p5-i2",
+   "page": 5,
+   "kind": "table",
+   "md": "| MODEL    | DEPTH<br/>A | WIDTH<br/>B | HEIGHT<br/>C | UNIT MTG<br/>D | RETURN OPENING<br/>E | RETURN OPENING<br/>F | CONTROL BOX<br/>G | CONTROL BOX<br/>H | SUPPLY OPENING<br/>J | SUPPLY OPENING<br/>K | SUPPLY OPENING<br/>L | SUPPLY OPENING<br/>M |\n| -------- | ----------- | ----------- | ------------ | -------------- | -------------------- | -------------------- | ----------------- | ----------------- | -------------------- | -------------------- | -------------------- | -------------------- |\n| HCB04/06 | 38.1        | 30.3        | 14.0         | 2.6            | 21.9                 | 12.2                 | 0.8               | 1.0               | 0.8                  | 10.8                 | 8.2                  | 8.5                  |\n| HCB08/12 | 38.1        | 37.8        | 18.0         | 2.1            | 27.5                 | 16.2                 | 2.8               | 0.7               | 1.2                  | 14.6                 | 10.5                 | 8.5                  |\n| HCB16/20 | 42.1        | 46.3        | 22.0         | 2.1            | 35.9                 | 20.2                 | 4.8               | 1.0               | 1.0                  | 15.6                 | 13.8                 | 14.9                 |",
+   "bboxes": [
+    {
+     "x": 61.91,
+     "y": 628.07,
+     "w": 492.93,
+     "h": 115.35
+    }
+   ]
+  },
+  {
+   "id": "p5-i3",
+   "page": 5,
+   "kind": "table",
+   "md": "| MODEL    | DEPTH<br/>A | WIDTH<br/>B | HEIGHT<br/>C | UNIT MTG<br/>D | RETURN OPENING<br/>E | RETURN OPENING<br/>F | CONTROL BOX<br/>G | CONTROL BOX<br/>H | SUPPLY OPENING<br/>J | SUPPLY OPENING<br/>K | SUPPLY OPENING<br/>L | SUPPLY OPENING<br/>M |\n| -------- | ----------- | ----------- | ------------ | -------------- | -------------------- | -------------------- | ----------------- | ----------------- | -------------------- | -------------------- | -------------------- | -------------------- |\n| HCB04/06 | 38.1        | 30.3        | 14.0         | 2.6            | 21.9                 | 12.2                 | 0.8               | 1.0               | 0.8                  | 10.8                 | 8.2                  | 8.5                  |\n| HCB08/12 | 38.1        | 37.8        | 18.0         | 2.1            | 27.5                 | 16.2                 | 2.8               | 0.7               | 1.2                  | 14.6                 | 10.5                 | 8.5                  |\n| HCB16/20 | 42.1        | 46.3        | 22.0         | 2.1            | 35.9                 | 20.2                 | 4.8               | 1.0               | 1.0                  | 15.6                 | 13.8                 | 14.9                 |",
+   "bboxes": [
+    {
+     "x": 35.12,
+     "y": 286.25,
+     "w": 538.17,
+     "h": 159.13
+    }
+   ]
+  },
+  {
+   "id": "p5-i4",
+   "page": 5,
+   "kind": "footer",
+   "md": "Page 5 HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.95,
+     "w": 277.98,
+     "h": 14.26
+    }
+   ]
+  },
+  {
+   "id": "p6-i0",
+   "page": 6,
+   "kind": "heading",
+   "md": "## **DIMENSIONS - HCB30-40**",
+   "bboxes": [
+    {
+     "x": 43.46,
+     "y": 47.15,
+     "w": 143.36,
+     "h": 9.73
+    }
+   ]
+  },
+  {
+   "id": "p6-i1",
+   "page": 6,
+   "kind": "text",
+   "md": "drawing: engineering drawing of a device showing top, rear, right-side, and front views with dimensions and labels",
+   "bboxes": [
+    {
+     "x": 123.83,
+     "y": 61.46,
+     "w": 404.22,
+     "h": 197.01
+    }
+   ]
+  },
+  {
+   "id": "p6-i2",
+   "page": 6,
+   "kind": "table",
+   "md": "| MODEL       | DEPTH<br/>A | WIDTH<br/>B | HEIGHT<br/>C | UNIT MTG<br/>D | RETURN OPENING<br/>E | RETURN OPENING<br/>F | CONTROL BOX<br/>G | CONTROL BOX<br/>H | SUPPLY OPENING<br/>J | SUPPLY OPENING<br/>K | SUPPLY OPENING<br/>L | SUPPLY OPENING<br/>M |\n| ----------- | ----------- | ----------- | ------------ | -------------- | -------------------- | -------------------- | ----------------- | ----------------- | -------------------- | -------------------- | -------------------- | -------------------- |\n| HCB30 HCB40 | 60.6        | 59.3        | 34.0         | 2.1            | 47.9                 | 32.2                 | 4.2               | 0.0               | 16.3                 | 22.4                 | 9.7                  | 13.4                 |",
+   "bboxes": [
+    {
+     "x": 72.63,
+     "y": 668.48,
+     "w": 448.87,
+     "h": 74.94
+    }
+   ]
+  },
+  {
+   "id": "p6-i3",
+   "page": 6,
+   "kind": "text",
+   "md": "**TOP VIEW**",
+   "bboxes": [
+    {
+     "x": 284.38,
+     "y": 272.31,
+     "w": 55.55,
+     "h": 11.58
+    }
+   ]
+  },
+  {
+   "id": "p6-i4",
+   "page": 6,
+   "kind": "text",
+   "md": "**REAR VIEW**",
+   "bboxes": [
+    {
+     "x": 122.59,
+     "y": 428.33,
+     "w": 59.45,
+     "h": 11.05
+    }
+   ]
+  },
+  {
+   "id": "p6-i5",
+   "page": 6,
+   "kind": "text",
+   "md": "**RIGHT-SIDE VIEW**",
+   "bboxes": [
+    {
+     "x": 492.27,
+     "y": 200.75,
+     "w": 19.52,
+     "h": 12.1
+    }
+   ]
+  },
+  {
+   "id": "p6-i6",
+   "page": 6,
+   "kind": "text",
+   "md": "**FRONT VIEW**",
+   "bboxes": [
+    {
+     "x": 297,
+     "y": 640.12,
+     "w": 83.39,
+     "h": 14.21
+    }
+   ]
+  },
+  {
+   "id": "p6-i7",
+   "page": 6,
+   "kind": "table",
+   "md": "| MODEL       | DEPTH<br/>A | WIDTH<br/>B | HEIGHT<br/>C | UNIT MTG<br/>D | RETURN OPENING<br/>E | RETURN OPENING<br/>F | CONTROL BOX<br/>G | CONTROL BOX<br/>H | SUPPLY OPENING<br/>J | SUPPLY OPENING<br/>K | SUPPLY OPENING<br/>L | SUPPLY OPENING<br/>M |\n| ----------- | ----------- | ----------- | ------------ | -------------- | -------------------- | -------------------- | ----------------- | ----------------- | -------------------- | -------------------- | -------------------- | -------------------- |\n| HCB30 HCB40 | 60.6        | 59.3        | 34.0         | 2.1            | 47.9                 | 32.2                 | 4.2               | 0.0               | 16.3                 | 22.4                 | 9.7                  | 13.4                 |",
+   "bboxes": [
+    {
+     "x": 79.84,
+     "y": 688.88,
+     "w": 33.51,
+     "h": 7.64
+    }
+   ]
+  },
+  {
+   "id": "p6-i8",
+   "page": 6,
+   "kind": "footer",
+   "md": "Page 6 HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.92,
+     "w": 277.98,
+     "h": 14.29
+    }
+   ]
+  },
+  {
+   "id": "p7-i0",
+   "page": 7,
+   "kind": "heading",
+   "md": "## **SERVICE CLEARANCES - HCB04-40**",
+   "bboxes": [
+    {
+     "x": 43.46,
+     "y": 47.15,
+     "w": 206.48,
+     "h": 9.73
+    }
+   ]
+  },
+  {
+   "id": "p7-i1",
+   "page": 7,
+   "kind": "text",
+   "md": "drawing: technical diagram of HVAC unit service clearances",
+   "bboxes": [
+    {
+     "x": 0,
+     "y": 0.38,
+     "w": 595.32,
+     "h": 86.29
+    }
+   ]
+  },
+  {
+   "id": "p7-i2",
+   "page": 7,
+   "kind": "table",
+   "md": "| MODEL    | BLOWER/MOTOR CLEARANCE<br/>A | BLOWER/MOTOR CLEARANCE<br/>B | FILTER CLEARANCE<br/>C | FILTER CLEARANCE<br/>D |\n| -------- | ---------------------------- | ---------------------------- | ---------------------- | ---------------------- |\n| HCB04/06 | 18.0                         | 36.0                         | 6.0                    | 30.0                   |\n| HCB08/12 | 20.0                         | 36.0                         | 6.0                    | 36.0                   |\n| HCB16/20 | 23.0                         | 36.0                         | 6.0                    | 30.0                   |\n| HCB30/40 | 30.0                         | 36.0                         | 4.0                    | 36.0                   |",
+   "bboxes": [
+    {
+     "x": 132.76,
+     "y": 568.3,
+     "w": 262.53,
+     "h": 94.29
+    }
+   ]
+  },
+  {
+   "id": "p7-i3",
+   "page": 7,
+   "kind": "text",
+   "md": "**NOTES:**",
+   "bboxes": [
+    {
+     "x": 35.47,
+     "y": 675.22,
+     "w": 28.47,
+     "h": 6.97
+    }
+   ]
+  },
+  {
+   "id": "p7-i4",
+   "page": 7,
+   "kind": "list",
+   "md": "1. NOT TO SCALE. REFER TO CATALOG DRAWINGS FOR UNIT OUTLINE DIMENSIONS\n2. MOTOR AND CONTROL BOX ARE LOCATED ON THE SAME SIDE AS THE COOLING COIL CONNECTION (UNIT WITH 2 COILS) OR 2-PIPE/COOLING COIL CONNECTION (UNIT WITH SINGLE COIL).\n3. ALLOW CLEARANCE FOR FIELD PIPING AS REQUIRED BY THE PROJECT REQUIREMENTS.\n4. REFER TO INSTALLATION INSTRUCTIONS FOR UNIT HANGING (SUSPENSION) REQUIREMENTS.\n5. COIL, DRAINPAN OR BLOWER REPLACEMENT REQUIRES UNIT TO BE REMOVED TO FLOOR FOR SAFE WORKING CONDITION. ALLOW FULL WIDTH OF UNIT FOR COIL REMOVAL. REFER TO INSTALLATION OPERATION AND MAINTENANCE MANUAL (IOM).\n6. ALLOW ADEQUATE DEPTH FOR CONDENSATE DRAIN TRAP. REFER TO INSTALLATION INSTRUCTIONS FOR TRAP REQUIREMENTS",
+   "bboxes": [
+    {
+     "x": 33.93,
+     "y": 683.64,
+     "w": 516.22,
+     "h": 72.49
+    }
+   ]
+  },
+  {
+   "id": "p7-i5",
+   "page": 7,
+   "kind": "footer",
+   "md": "Page 7 | HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.95,
+     "w": 277.98,
+     "h": 14.26
+    }
+   ]
+  },
+  {
+   "id": "p8-i0",
+   "page": 8,
+   "kind": "heading",
+   "md": "## **MIXING BOX ACCESSORY**",
+   "bboxes": [
+    {
+     "x": 44.89,
+     "y": 47.87,
+     "w": 149.62,
+     "h": 9.01
+    }
+   ]
+  },
+  {
+   "id": "p8-i1",
+   "page": 8,
+   "kind": "heading",
+   "md": "### **BOTTOM O/A, RH CONTROLS**",
+   "bboxes": [
+    {
+     "x": 399.38,
+     "y": 63.14,
+     "w": 169.64,
+     "h": 12.27
+    }
+   ]
+  },
+  {
+   "id": "p8-i2",
+   "page": 8,
+   "kind": "text",
+   "md": "FITS MODELS BMB/HBB/HCB",
+   "bboxes": [
+    {
+     "x": 415.7,
+     "y": 86.62,
+     "w": 137,
+     "h": 7.51
+    }
+   ]
+  },
+  {
+   "id": "p8-i3",
+   "page": 8,
+   "kind": "text",
+   "md": "drawing: engineering drawing of a mixing box accessory showing rear, right, and bottom views with dimension labels",
+   "bboxes": [
+    {
+     "x": 325.64,
+     "y": 330.87,
+     "w": 216.1,
+     "h": 207.12
+    }
+   ]
+  },
+  {
+   "id": "p8-i4",
+   "page": 8,
+   "kind": "table",
+   "md": "| Dimension | Value |\n| --------- | ----- |\n| 3.6       | 3.6   |\n| .7        | .7    |\n| 1.0 TYP   | 1.0   |\n| 4.7       | 4.7   |\n| .8        | .8    |",
+   "bboxes": []
+  },
+  {
+   "id": "p8-i5",
+   "page": 8,
+   "kind": "text",
+   "md": "**ACTUATOR AND CONTROLS OPTIONAL**",
+   "bboxes": [
+    {
+     "x": 304.63,
+     "y": 303.62,
+     "w": 96.81,
+     "h": 21.57
+    }
+   ]
+  },
+  {
+   "id": "p8-i6",
+   "page": 8,
+   "kind": "text",
+   "md": "**REAR VIEW**",
+   "bboxes": [
+    {
+     "x": 150.21,
+     "y": 296.25,
+     "w": 56.82,
+     "h": 11.58
+    }
+   ]
+  },
+  {
+   "id": "p8-i7",
+   "page": 8,
+   "kind": "text",
+   "md": "**RIGHT VIEW**",
+   "bboxes": [
+    {
+     "x": 403.54,
+     "y": 294.67,
+     "w": 61.03,
+     "h": 11.58
+    }
+   ]
+  },
+  {
+   "id": "p8-i8",
+   "page": 8,
+   "kind": "text",
+   "md": "**BOTTOM VIEW**",
+   "bboxes": [
+    {
+     "x": 393.28,
+     "y": 550.14,
+     "w": 76.29,
+     "h": 14.21
+    }
+   ]
+  },
+  {
+   "id": "p8-i9",
+   "page": 8,
+   "kind": "table",
+   "md": "| UNIT SIZE | MODEL                | UNIT OUTLINE<br/>LENGTH<br/>A | UNIT OUTLINE<br/>WIDTH<br/>B | UNIT OUTLINE<br/>HEIGHT<br/>C | DUCT DIMENSIONS<br/>WIDTH (Centered)<br/>D | DUCT DIMENSIONS<br/>HEIGHT<br/>E | RETURN CONNECTION TO THE AHU UNIT<br/>WIDTH (Centered)<br/>G | RETURN CONNECTION TO THE AHU UNIT<br/>HEIGHT (Centered)<br/>H | APRROX. SHIPPING WEIGHT<br/>(LBS) |\n| --------- | -------------------- | ----------------------------- | ---------------------------- | ----------------------------- | ------------------------------------------ | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------- |\n| 04/06     | MBB04H(M)/ MBB06H(M) | 20.0                          | 24.0                         | 14.0                          | 21.0                                       | 8.0                              | 22.1                                                         | 12.4                                                          | 108                               |\n| 08/12     | MBB08H(M)/ MBB12H(M) | 24.0                          | 26.5                         | 17.7                          | 24.0                                       | 12.0                             | 27.7                                                         | 16.4                                                          | 141                               |",
+   "bboxes": [
+    {
+     "x": 20.84,
+     "y": 571.66,
+     "w": 551.26,
+     "h": 185.23
+    }
+   ]
+  },
+  {
+   "id": "p8-i10",
+   "page": 8,
+   "kind": "footer",
+   "md": "Page 8 HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.92,
+     "w": 277.98,
+     "h": 14.29
+    }
+   ]
+  },
+  {
+   "id": "p9-i0",
+   "page": 9,
+   "kind": "heading",
+   "md": "## **MIXING BOX ACCESSORY**",
+   "bboxes": [
+    {
+     "x": 43.46,
+     "y": 47.15,
+     "w": 151.05,
+     "h": 9.73
+    }
+   ]
+  },
+  {
+   "id": "p9-i1",
+   "page": 9,
+   "kind": "heading",
+   "md": "### **TOP O/A, RH CONTROLS**",
+   "bboxes": [
+    {
+     "x": 400.66,
+     "y": 63.14,
+     "w": 144.65,
+     "h": 12.14
+    }
+   ]
+  },
+  {
+   "id": "p9-i2",
+   "page": 9,
+   "kind": "text",
+   "md": "FITS MODELS BMB/HBB/HCB",
+   "bboxes": [
+    {
+     "x": 404.05,
+     "y": 86.49,
+     "w": 137,
+     "h": 7.51
+    }
+   ]
+  },
+  {
+   "id": "p9-i3",
+   "page": 9,
+   "kind": "text",
+   "md": "drawing: engineering drawing of a mixing box accessory showing rear, right, and top views with dimension labels A through H",
+   "bboxes": [
+    {
+     "x": 58.94,
+     "y": 101.87,
+     "w": 489.95,
+     "h": 202.06
+    }
+   ]
+  },
+  {
+   "id": "p9-i4",
+   "page": 9,
+   "kind": "text",
+   "md": "**REAR VIEW**",
+   "bboxes": [
+    {
+     "x": 148.37,
+     "y": 274.41,
+     "w": 58.4,
+     "h": 11.58
+    }
+   ]
+  },
+  {
+   "id": "p9-i5",
+   "page": 9,
+   "kind": "text",
+   "md": "**RIGHT VIEW**",
+   "bboxes": [
+    {
+     "x": 403.81,
+     "y": 271.78,
+     "w": 62.61,
+     "h": 11.58
+    }
+   ]
+  },
+  {
+   "id": "p9-i6",
+   "page": 9,
+   "kind": "text",
+   "md": "ACTUATOR AND\nCONTROLS OPTIONAL",
+   "bboxes": [
+    {
+     "x": 302.79,
+     "y": 283.36,
+     "w": 98.92,
+     "h": 22.63
+    }
+   ]
+  },
+  {
+   "id": "p9-i7",
+   "page": 9,
+   "kind": "text",
+   "md": "**TOP VIEW**",
+   "bboxes": [
+    {
+     "x": 408.81,
+     "y": 536.99,
+     "w": 54.94,
+     "h": 12.89
+    }
+   ]
+  },
+  {
+   "id": "p9-i8",
+   "page": 9,
+   "kind": "table",
+   "md": "| UNIT SIZE | MODEL                | UNIT OUTLINE<br/>LENGTH<br/>A | UNIT OUTLINE<br/>WIDTH<br/>B | UNIT OUTLINE<br/>HEIGHT<br/>C | DUCT DIMENSIONS<br/>WIDTH (Centered)<br/>D | DUCT DIMENSIONS<br/>HEIGHT<br/>E | RETURN CONNECTION TO THE AHU UNIT<br/>WIDTH (Centered)<br/>G | RETURN CONNECTION TO THE AHU UNIT<br/>HEIGHT (Centered)<br/>H | APRROX. SHIPPING WEIGHT<br/>(LBS) |\n| --------- | -------------------- | ----------------------------- | ---------------------------- | ----------------------------- | ------------------------------------------ | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------- |\n| 04/06     | MBB04H(M)/ MBB06H(M) | 20.0                          | 24.0                         | 14.0                          | 21.0                                       | 8.0                              | 22.1                                                         | 12.4                                                          | 108                               |\n| 08/12     | MBB08H(M)/ MBB12H(M) | 24.0                          | 26.5                         | 17.7                          | 24.0                                       | 12.0                             | 27.7                                                         | 16.4                                                          | 141                               |",
+   "bboxes": [
+    {
+     "x": 17.86,
+     "y": 558.19,
+     "w": 563.77,
+     "h": 195.33
+    }
+   ]
+  },
+  {
+   "id": "p9-i9",
+   "page": 9,
+   "kind": "footer",
+   "md": "Page 9 HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.92,
+     "w": 277.98,
+     "h": 14.29
+    }
+   ]
+  },
+  {
+   "id": "p10-i0",
+   "page": 10,
+   "kind": "heading",
+   "md": "## **MIXING BOX ACCESSORY**",
+   "bboxes": [
+    {
+     "x": 42.37,
+     "y": 47.15,
+     "w": 149.62,
+     "h": 10.32
+    }
+   ]
+  },
+  {
+   "id": "p10-i1",
+   "page": 10,
+   "kind": "heading",
+   "md": "### **BOTTOM O/A, RH CONTROLS**",
+   "bboxes": [
+    {
+     "x": 396.24,
+     "y": 63.14,
+     "w": 170.5,
+     "h": 12.14
+    }
+   ]
+  },
+  {
+   "id": "p10-i2",
+   "page": 10,
+   "kind": "text",
+   "md": "FITS MODELS BMB/HBB/HCB",
+   "bboxes": [
+    {
+     "x": 412.56,
+     "y": 86.49,
+     "w": 137,
+     "h": 7.51
+    }
+   ]
+  },
+  {
+   "id": "p10-i3",
+   "page": 10,
+   "kind": "text",
+   "md": "drawing: technical drawing of a mixing box accessory showing rear, right, and bottom views with dimensions",
+   "bboxes": [
+    {
+     "x": 0,
+     "y": 0.38,
+     "w": 595.32,
+     "h": 86.29
+    }
+   ]
+  },
+  {
+   "id": "p10-i4",
+   "page": 10,
+   "kind": "table",
+   "md": "| Dimension | Value | Unit |\n| --------- | ----- | ---- |\n| B         |       |      |\n| C         |       |      |\n| D         |       |      |\n| E         |       |      |\n| G         |       |      |\n| H         |       |      |\n| A         |       |      |\n| .7        |       |      |\n| .8 TYP    |       |      |\n| 4.7       |       |      |\n| 3.6       |       |      |\n| .8        |       |      |\n| 1.0 TYP   |       |      |",
+   "bboxes": [
+    {
+     "x": 66.08,
+     "y": 101.03,
+     "w": 425.65,
+     "h": 407.49
+    }
+   ]
+  },
+  {
+   "id": "p10-i5",
+   "page": 10,
+   "kind": "text",
+   "md": "**REAR VIEW**\n**ACTUATOR AND CONTROLS OPTIONAL**",
+   "bboxes": [
+    {
+     "x": 123.64,
+     "y": 278.89,
+     "w": 155.48,
+     "h": 20.52
+    }
+   ]
+  },
+  {
+   "id": "p10-i6",
+   "page": 10,
+   "kind": "text",
+   "md": "**RIGHT VIEW**",
+   "bboxes": [
+    {
+     "x": 353.04,
+     "y": 276.52,
+     "w": 58.93,
+     "h": 11.31
+    }
+   ]
+  },
+  {
+   "id": "p10-i7",
+   "page": 10,
+   "kind": "text",
+   "md": "**BOTTOM VIEW**",
+   "bboxes": [
+    {
+     "x": 344.88,
+     "y": 489.63,
+     "w": 71.82,
+     "h": 11.05
+    }
+   ]
+  },
+  {
+   "id": "p10-i8",
+   "page": 10,
+   "kind": "table",
+   "md": "| UNIT MODEL   | UNIT SIZE | MIXING BOX MODEL     | UNIT OUTLINE<br/>LENGTH<br/>A | UNIT OUTLINE<br/>WIDTH<br/>B | UNIT OUTLINE<br/>HEI GHT<br/>C | DUCT DIMENSIONS<br/>WIDTH (Centered)<br/>D | DUCT DIMENSIONS<br/>HEIGHT<br/>E | RETURN CONNECTION TO THE AHU UNIT<br/>WIDTH (Centered)<br/>G | RETURN CONNECTION TO THE AHU UNIT<br/>HEIGHT (Centered)<br/>H | APRROX. SHIPPING WEIGHT<br/>(LBS) |\n| ------------ | --------- | -------------------- | ----------------------------- | ---------------------------- | ------------------------------ | ------------------------------------------ | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------- |\n| HCB/HBB      | 16/20     | MBB16H/ MBB20H       | 25.0                          | 34.0                         | 20.5                           | 31.0                                       | 13.0                             | 36.2                                                         | 20.4                                                          | 179                               |\n| BMB          | 16/20     | MBB16M/ MBB20M       | 25.0                          | 34.0                         | 25.5                           | 31.0                                       | 13.0                             | 36.2                                                         | 25.4                                                          | 185                               |\n| HCB/HBB/ BMB | 30/40     | MBB30H(M)/ MBB40H(M) | 31.0                          | 37.0                         | 32.5                           | 30.1                                       | 24.1                             | 48.3                                                         | 32.4                                                          | 288                               |\n| HBB          | 60        | MBB60H               | 35.0                          | 50.0                         | 40.7                           | 43.1                                       | 25.1                             | 58.0                                                         | 40.6                                                          | 420                               |\n|              | 80        | MBB80H               | 39.0                          | 54.0                         | 46.0                           | 47.1                                       | 29.1                             | 66.2                                                         | 45.9                                                          | 498                               |\n| BMB          | 60/80     | MBB60M/ MBB80M       | 39.0                          | 54.0                         | 46.0                           | 47.1                                       | 29.1                             | 66.2                                                         | 45.9                                                          | 498                               |",
+   "bboxes": [
+    {
+     "x": 27.38,
+     "y": 511.89,
+     "w": 529.84,
+     "h": 243.31
+    }
+   ]
+  },
+  {
+   "id": "p10-i9",
+   "page": 10,
+   "kind": "footer",
+   "md": "Page 10 HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.92,
+     "w": 277.98,
+     "h": 14.29
+    }
+   ]
+  },
+  {
+   "id": "p11-i0",
+   "page": 11,
+   "kind": "heading",
+   "md": "## **MIXING BOX ACCESSORY**",
+   "bboxes": [
+    {
+     "x": 42.37,
+     "y": 48.46,
+     "w": 149.62,
+     "h": 9.01
+    }
+   ]
+  },
+  {
+   "id": "p11-i1",
+   "page": 11,
+   "kind": "heading",
+   "md": "### **TOP O/A, RH CONTROLS**",
+   "bboxes": [
+    {
+     "x": 410.18,
+     "y": 63.14,
+     "w": 145.25,
+     "h": 12.14
+    }
+   ]
+  },
+  {
+   "id": "p11-i2",
+   "page": 11,
+   "kind": "text",
+   "md": "FITS MODELS BMB/HBB/HCB",
+   "bboxes": [
+    {
+     "x": 414.55,
+     "y": 86.49,
+     "w": 137,
+     "h": 7.51
+    }
+   ]
+  },
+  {
+   "id": "p11-i3",
+   "page": 11,
+   "kind": "text",
+   "md": "drawing: engineering drawing of a mixing box accessory showing rear, right, and top views with dimension labels A through H",
+   "bboxes": [
+    {
+     "x": 0,
+     "y": 0.38,
+     "w": 595.32,
+     "h": 86.29
+    }
+   ]
+  },
+  {
+   "id": "p11-i4",
+   "page": 11,
+   "kind": "table",
+   "md": "| DIMENSION | UNIT | VALUE |\n| --------- | ---- | ----- |\n| A         | in   |       |\n| B         | in   |       |\n| C         | in   |       |\n| D         | in   |       |\n| E         | in   | 4.7   |\n| F         | in   | .7    |\n| G         | in   |       |\n| H         | in   |       |\n| 3.6       | in   | 3.6   |\n| 4.7       | in   | 4.7   |\n| .8        | in   | .8    |\n| .8 TYP    | in   | .8    |\n| 1.0 TYP   | in   | 1.0   |",
+   "bboxes": [
+    {
+     "x": 95.85,
+     "y": 138.92,
+     "w": 439.34,
+     "h": 397.38
+    }
+   ]
+  },
+  {
+   "id": "p11-i5",
+   "page": 11,
+   "kind": "text",
+   "md": "ACTUATOR AND CONTROLS OPTIONAL",
+   "bboxes": [
+    {
+     "x": 235.18,
+     "y": 318.09,
+     "w": 97.34,
+     "h": 21.57
+    }
+   ]
+  },
+  {
+   "id": "p11-i6",
+   "page": 11,
+   "kind": "table",
+   "md": "| UNIT MODEL   | UNIT SIZE | MIXING BOX MODEL     | UNIT OUTLINE<br/>LENGTH<br/>A | UNIT OUTLINE<br/>WIDTH<br/>B | UNIT OUTLINE<br/>HEI GHT<br/>C | DUCT DIMENSIONS<br/>WIDTH (Centered)<br/>D | DUCT DIMENSIONS<br/>HEIGHT<br/>E | RETURN CONNECTION TO THE AHU UNIT<br/>WIDTH (Centered)<br/>G | RETURN CONNECTION TO THE AHU UNIT<br/>HEIGHT (Centered)<br/>H | APRROX. SHIPPING WEIGHT<br/>(LBS) |\n| ------------ | --------- | -------------------- | ----------------------------- | ---------------------------- | ------------------------------ | ------------------------------------------ | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------- |\n| HCB/HBB      | 16/20     | MBB16H/ MBB20H       | 25.0                          | 34.0                         | 20.5                           | 31.0                                       | 13.0                             | 36.2                                                         | 20.4                                                          | 179                               |\n| BMB          | 16/20     | MBB16M/ MBB20M       | 25.0                          | 34.0                         | 25.5                           | 31.0                                       | 13.0                             | 36.2                                                         | 25.4                                                          | 185                               |\n| HCB/HBB/ BMB | 30/40     | MBB30H(M)/ MBB40H(M) | 31.0                          | 37.0                         | 32.5                           | 30.1                                       | 24.1                             | 48.3                                                         | 32.4                                                          | 288                               |\n| HBB          | 60        | MBB60H               | 35.0                          | 50.0                         | 40.7                           | 43.1                                       | 25.1                             | 58.0                                                         | 40.6                                                          | 420                               |\n|              | 80        | MBB80H               | 39.0                          | 54.0                         | 46.0                           | 47.1                                       | 29.1                             | 66.2                                                         | 45.9                                                          | 498                               |\n| BMB          | 60/80     | MBB60M/ MBB80M       | 39.0                          | 54.0                         | 46.0                           | 47.1                                       | 29.1                             | 66.2                                                         | 45.9                                                          | 498                               |",
+   "bboxes": [
+    {
+     "x": 35.72,
+     "y": 543.88,
+     "w": 531.62,
+     "h": 244.16
+    }
+   ]
+  },
+  {
+   "id": "p11-i7",
+   "page": 11,
+   "kind": "footer",
+   "md": "Page 11 | HCB Submittal 1.3 5-20-2026",
+   "bboxes": [
+    {
+     "x": 278.11,
+     "y": 811.92,
+     "w": 277.98,
+     "h": 14.29
+    }
+   ]
+  }
+ ],
+ "images": [
+  {
+   "id": "img-img_p6_1.jpg",
+   "page": 6,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-28.jpg",
+   "bbox": {
+    "x": 0,
+    "y": 0,
+    "w": 596,
+    "h": 86
+   }
+  },
+  {
+   "id": "img-page_6_image_5_v2.jpg",
+   "page": 6,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-29.jpg",
+   "bbox": {
+    "x": 34,
+    "y": 58,
+    "w": 541,
+    "h": 597
+   }
+  },
+  {
+   "id": "img-img_p6_2.png",
+   "page": 6,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-30.jpg",
+   "bbox": {
+    "x": 119,
+    "y": 59,
+    "w": 410,
+    "h": 225
+   }
+  },
+  {
+   "id": "img-page_6_image_1_v2.jpg",
+   "page": 6,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-31.jpg",
+   "bbox": {
+    "x": 124,
+    "y": 61,
+    "w": 404,
+    "h": 197
+   }
+  },
+  {
+   "id": "img-page_6_image_3_v2.jpg",
+   "page": 6,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-32.jpg",
+   "bbox": {
+    "x": 35,
+    "y": 286,
+    "w": 538,
+    "h": 159
+   }
+  },
+  {
+   "id": "img-page_6_image_2_v2.jpg",
+   "page": 6,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-33.jpg",
+   "bbox": {
+    "x": 34,
+    "y": 286,
+    "w": 539,
+    "h": 368
+   }
+  },
+  {
+   "id": "img-img_p6_4.png",
+   "page": 6,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-34.jpg",
+   "bbox": {
+    "x": 256,
+    "y": 287,
+    "w": 314,
+    "h": 159
+   }
+  },
+  {
+   "id": "img-img_p6_3.png",
+   "page": 6,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-35.jpg",
+   "bbox": {
+    "x": 31,
+    "y": 311,
+    "w": 220,
+    "h": 129
+   }
+  },
+  {
+   "id": "img-img_p6_5.jpg",
+   "page": 6,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-36.jpg",
+   "bbox": {
+    "x": 104,
+    "y": 442,
+    "w": 388,
+    "h": 214
+   }
+  },
+  {
+   "id": "img-page_6_image_4_v2.jpg",
+   "page": 6,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-37.jpg",
+   "bbox": {
+    "x": 112,
+    "y": 444,
+    "w": 378,
+    "h": 206
+   }
+  },
+  {
+   "id": "img-page_6_table_1_v2.jpg",
+   "page": 6,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-38.jpg",
+   "bbox": {
+    "x": 73,
+    "y": 669,
+    "w": 449,
+    "h": 75
+   }
+  },
+  {
+   "id": "img-img_p7_1.jpg",
+   "page": 7,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-39.jpg",
+   "bbox": {
+    "x": 0,
+    "y": 0,
+    "w": 596,
+    "h": 86
+   }
+  },
+  {
+   "id": "img-img_p7_3.png",
+   "page": 7,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-40.jpg",
+   "bbox": {
+    "x": 24,
+    "y": 62,
+    "w": 251,
+    "h": 171
+   }
+  },
+  {
+   "id": "img-page_7_image_1_v2.jpg",
+   "page": 7,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-41.jpg",
+   "bbox": {
+    "x": 25,
+    "y": 62,
+    "w": 532,
+    "h": 499
+   }
+  },
+  {
+   "id": "img-img_p7_2.jpg",
+   "page": 7,
+   "category": "embedded",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-42.jpg",
+   "bbox": {
+    "x": 147,
+    "y": 246,
+    "w": 410,
+    "h": 323
+   }
+  },
+  {
+   "id": "img-page_7_table_1_v2.jpg",
+   "page": 7,
+   "category": "layout",
+   "url": "HCB-Submittal-pjb-sm4jbe39xfbctnlhfyk87v9ahuxj/image-43.jpg",
+   "bbox": {
+    "x": 133,
+    "y": 569,
+    "w": 262,
+    "h": 94
+   }
+  }
+ ]
+}

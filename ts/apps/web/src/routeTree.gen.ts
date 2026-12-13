@@ -21,6 +21,7 @@ import { Route as OpsRouteImport } from "./routes/ops";
 import { Route as PageRouteImport } from "./routes/page";
 import { Route as PeaRouteImport } from "./routes/pea";
 import { Route as PodsRouteImport } from "./routes/pods";
+import { Route as ProtoFamilyFableRouteImport } from "./routes/proto-family-fable";
 import { Route as RoomsRouteImport } from "./routes/rooms";
 import { Route as SettingsRouteImport } from "./routes/settings";
 import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
@@ -87,6 +88,11 @@ const PodsRoute = PodsRouteImport.update({
   path: "/pods",
   getParentRoute: () => rootRouteImport,
 } as any);
+const ProtoFamilyFableRoute = ProtoFamilyFableRouteImport.update({
+  id: "/proto-family-fable",
+  path: "/proto-family-fable",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const RoomsRoute = RoomsRouteImport.update({
   id: "/rooms",
   path: "/rooms",
@@ -126,6 +132,7 @@ export interface FileRoutesByFullPath {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-family-fable": typeof ProtoFamilyFableRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
@@ -145,6 +152,7 @@ export interface FileRoutesByTo {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-family-fable": typeof ProtoFamilyFableRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
@@ -165,6 +173,7 @@ export interface FileRoutesById {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-family-fable": typeof ProtoFamilyFableRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
@@ -186,6 +195,7 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-family-fable"
     | "/rooms"
     | "/settings"
     | "/takeoffs"
@@ -205,6 +215,7 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-family-fable"
     | "/rooms"
     | "/settings"
     | "/takeoffs"
@@ -224,6 +235,7 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-family-fable"
     | "/rooms"
     | "/settings"
     | "/takeoffs"
@@ -244,6 +256,7 @@ export interface RootRouteChildren {
   PageRoute: typeof PageRoute;
   PeaRoute: typeof PeaRoute;
   PodsRoute: typeof PodsRoute;
+  ProtoFamilyFableRoute: typeof ProtoFamilyFableRoute;
   RoomsRoute: typeof RoomsRoute;
   SettingsRoute: typeof SettingsRoute;
   TakeoffsRoute: typeof TakeoffsRoute;
@@ -337,6 +350,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PodsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/proto-family-fable": {
+      id: "/proto-family-fable";
+      path: "/proto-family-fable";
+      fullPath: "/proto-family-fable";
+      preLoaderRoute: typeof ProtoFamilyFableRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/rooms": {
       id: "/rooms";
       path: "/rooms";
@@ -388,6 +408,7 @@ const rootRouteChildren: RootRouteChildren = {
   PageRoute: PageRoute,
   PeaRoute: PeaRoute,
   PodsRoute: PodsRoute,
+  ProtoFamilyFableRoute: ProtoFamilyFableRoute,
   RoomsRoute: RoomsRoute,
   SettingsRoute: SettingsRoute,
   TakeoffsRoute: TakeoffsRoute,
