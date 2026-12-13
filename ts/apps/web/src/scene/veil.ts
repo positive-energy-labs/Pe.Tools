@@ -87,9 +87,9 @@ void veil(inout vec4 c) {
   bool context = c.a == 0.0;
   bool shell = c.a > 1.0;
   bool stub = c.a < 0.0;
-  // 1 subject; 2 stub fill and 6 stub depth (see renderer drawScene); 3 context and envelopes in
-  // one sorted pass; 4 envelopes alone; 5 context alone.
-  if (context ? (scenePass != 3 && scenePass != 5) : shell ? (scenePass != 3 && scenePass != 4) : stub ? (scenePass != 2 && scenePass != 6) : scenePass != 1) discard;
+  // 1 subject; 2 stub fill and 6 stub depth (see render-passes drawScene); 4 envelopes alone;
+  // 5 context alone.
+  if (context ? scenePass != 5 : shell ? scenePass != 4 : stub ? (scenePass != 2 && scenePass != 6) : scenePass != 1) discard;
   if (shell) c.a -= 1.0;
   if (context) {
     // Lines and glass share one ramp (falloff squared); past the reach it is zero.
@@ -134,9 +134,9 @@ export function veilMaterial(material: THREE.Material, u: VeilUniforms, kind?: "
   const tiered = kind === "tier";
   if (!(material as { fog?: boolean }).fog || material.userData.veiled) return;
   material.userData.veiled = true;
-  const before = material.onBeforeCompile;
+  const before = material.onBeforeCompile.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
-    before.call(material, shader, renderer);
+    before(shader, renderer);
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
       .replace("#include <fog_pars_vertex>", "#include <fog_pars_vertex>\nvarying vec3 veilPoint;")

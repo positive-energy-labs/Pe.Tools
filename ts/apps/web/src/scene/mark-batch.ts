@@ -19,11 +19,13 @@ export function createMarkBatch(
 ) {
   const group = new THREE.Group();
   const strokes: Stroke[] = [];
+  const ownedRoots = new Set<THREE.Group>();
   const point = new THREE.Vector3();
   for (const root of roots) {
     root.updateMatrixWorld(true);
     root.traverse((object) => {
       if (!(object instanceof LineSegments2) || !object.userData.markStroke) return;
+      ownedRoots.add(root);
       const start = object.geometry.getAttribute("instanceStart");
       const end = object.geometry.getAttribute("instanceEnd");
       const d0 = object.geometry.getAttribute("instanceDistanceStart");
@@ -48,6 +50,7 @@ export function createMarkBatch(
     });
   }
   const buckets = new Map<string, Bucket>();
+  let dirty = strokes.length > 0;
   const dispose = (bucket: Bucket) => {
     group.remove(bucket.line);
     bucket.line.geometry.dispose();
@@ -55,8 +58,15 @@ export function createMarkBatch(
   };
   return {
     group,
+    /** Mark strokes dirty only when the mutated layer group actually owns batched strokes.
+     * Animated non-batched layers (strands, ports, damage) never trigger a re-bucket pass. */
+    touch(root: THREE.Group) {
+      if (ownedRoots.has(root)) dirty = true;
+    },
     /** True means new materials need the renderer's current pixel resolution. */
     sync() {
+      if (!dirty) return false;
+      dirty = false;
       const next = new Map<string, Stroke[]>();
       for (const stroke of strokes) {
         // A fully transparent stroke (a lit mark's occluded twin at rest) costs no draw.
