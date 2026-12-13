@@ -254,6 +254,7 @@ public sealed class World {
     ];
 
     private readonly record struct ReachParallelepiped(
+        bool IsAxisAligned,
         double Ox, double Oy, double Oz,
         double I00, double I01, double I02,
         double I10, double I11, double I12,
@@ -262,6 +263,9 @@ public sealed class World {
         public static bool TryFrom(IReadOnlyList<double> coords, out ReachParallelepiped p) {
             p = default;
             if (coords.Count != 24) return false;
+            for (var i = 0; i < 24; i++) {
+                if (double.IsNaN(coords[i]) || double.IsInfinity(coords[i])) return false;
+            }
             // Corner layout matches Aabb.Corners() and Obb.Corners():
             // 0=(-,-,-), 1=(-,-,+), 2=(-,+,-), 4=(+,-,-).
             double ox = coords[0], oy = coords[1], oz = coords[2];
@@ -271,17 +275,39 @@ public sealed class World {
             var det = (ux * ((vy * wz) - (vz * wy)))
                 - (vx * ((uy * wz) - (uz * wy)))
                 + (wx * ((uy * vz) - (uz * vy)));
-            if (Math.Abs(det) < 1e-18 || double.IsNaN(det) || double.IsInfinity(det)) return false;
-            var inv = 1.0 / det;
-            p = new ReachParallelepiped(
-                ox, oy, oz,
-                ((vy * wz) - (vz * wy)) * inv, ((vz * wx) - (vx * wz)) * inv, ((vx * wy) - (vy * wx)) * inv,
-                ((uz * wy) - (uy * wz)) * inv, ((ux * wz) - (uz * wx)) * inv, ((uy * wx) - (ux * wy)) * inv,
-                ((uy * vz) - (uz * vy)) * inv, ((uz * vx) - (ux * vz)) * inv, ((ux * vy) - (uy * vx)) * inv);
+            if (Math.Abs(det) >= 1e-18 && !double.IsNaN(det) && !double.IsInfinity(det)) {
+                var inv = 1.0 / det;
+                p = new ReachParallelepiped(
+                    false,
+                    ox, oy, oz,
+                    ((vy * wz) - (vz * wy)) * inv, ((vz * wx) - (vx * wz)) * inv, ((vx * wy) - (vy * wx)) * inv,
+                    ((uz * wy) - (uy * wz)) * inv, ((ux * wz) - (uz * wx)) * inv, ((uy * wx) - (ux * wy)) * inv,
+                    ((uy * vz) - (uz * vy)) * inv, ((uz * vx) - (ux * vz)) * inv, ((ux * vy) - (uy * vx)) * inv);
+                return true;
+            }
+            // Degenerate 0D/1D/2D axis-aligned reach boxes (e.g. vertical probe columns from ProbeBatch)
+            // have zero volume (det == 0) but still represent exact axis-aligned intervals.
+            if (ux < 0 || vy < 0 || wz < 0) return false;
+            double maxX = ox + ux, maxY = oy + vy, maxZ = oz + wz;
+            for (var c = 0; c < 8; c++) {
+                var ex = (c & 4) != 0 ? maxX : ox;
+                var ey = (c & 2) != 0 ? maxY : oy;
+                var ez = (c & 1) != 0 ? maxZ : oz;
+                if (Math.Abs(coords[(c * 3)] - ex) > 1e-9
+                    || Math.Abs(coords[(c * 3) + 1] - ey) > 1e-9
+                    || Math.Abs(coords[(c * 3) + 2] - ez) > 1e-9)
+                    return false;
+            }
+            p = new ReachParallelepiped(true, ox, oy, oz, maxX, maxY, maxZ, 0, 0, 0, 0, 0, 0);
             return true;
         }
 
         public bool ContainsPoint(double x, double y, double z, double tol = 1e-5) {
+            if (this.IsAxisAligned) {
+                return x >= this.Ox - tol && x <= this.I00 + tol
+                    && y >= this.Oy - tol && y <= this.I01 + tol
+                    && z >= this.Oz - tol && z <= this.I02 + tol;
+            }
             double dx = x - this.Ox, dy = y - this.Oy, dz = z - this.Oz;
             var a = (this.I00 * dx) + (this.I01 * dy) + (this.I02 * dz);
             var b = (this.I10 * dx) + (this.I11 * dy) + (this.I12 * dz);

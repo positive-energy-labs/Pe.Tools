@@ -362,7 +362,7 @@ internal sealed partial class Partition {
             budget?.Check();
             if (this._manifest is { } manifest && manifest.TryGet(id.Value(), out var entry)) {
                 if (excludeDemolished && entry.Demolished) { Exclude("demolished"); continue; }
-                if (!entry.Allowed) continue;
+                if (!entry.Allowed) { rejected++; continue; }
                 var store = this._store!;
                 var host = entry.HostBox(store.Frame);
                 // A boundary mesh needs native per-solid rejection before Medium/Fine selection.

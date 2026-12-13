@@ -546,6 +546,21 @@ public sealed class PeaSpatialVerbsTests {
             "Box inside the diagonal OBB reach must be accepted.");
         Assert.Throws<ArgumentException>(() => diagWorld.Require(new Aabb(0.5, 8.5, 1, 1.5, 9.5, 9)),
             "Off-diagonal box inside host AABB yet outside rotated OBB reach must be refused.");
+
+        // Vertical probe column sparse reach (1D degenerate axis-aligned box, det == 0): must accept the prepared column
+        // and refuse an off-column point, matching Verbs.ProbeBatch(Document, points).
+        var col = new Aabb(10, 20, -195, 10, 20, 205);
+        var colCoords = new List<double>(24);
+        foreach (var sx in new[] { col.MinX, col.MaxX })
+            foreach (var sy in new[] { col.MinY, col.MaxY })
+                foreach (var sz in new[] { col.MinZ, col.MaxZ }) {
+                    colCoords.Add(sx); colCoords.Add(sy); colCoords.Add(sz);
+                }
+        var colWorld = new World("doc-host", 1, new Aabb(0, 0, -200, 30, 30, 210)) { Reach = [colCoords] };
+        Assert.DoesNotThrow(() => colWorld.Require([col]),
+            "Vertical probe column matching its own prepared sparse reach must be accepted.");
+        Assert.Throws<ArgumentException>(() => colWorld.Require([new Aabb(11, 20, -195, 11, 20, 205)]),
+            "Probe column shifted off the prepared column must be refused.");
     }
 
     [Test]
