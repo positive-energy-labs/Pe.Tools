@@ -7,9 +7,9 @@ import { browserAddress } from "#/route/url";
 import type { PreparedGeometry } from "./prepare-geometry";
 import type { Psc1Metadata } from "./psc1";
 
-const MAX_DECODED_BYTES = 512 * 1024 * 1024;
+const MAX_DECODED_BYTES = 768 * 1024 * 1024;
 const MAX_DECODED_SCENES = 32;
-const MAX_PREPARED_BYTES = 32 * 1024 * 1024;
+const MAX_PREPARED_BYTES = 384 * 1024 * 1024;
 
 type CachedSceneData = { metadata: Psc1Metadata; positions: Float32Array };
 type Entry<T> = { value: T; bytes: number; optional: boolean };
@@ -21,10 +21,7 @@ const sumBytes = <T>(map: Map<string, Entry<T>>) => {
 };
 
 const decodedBytesOf = (d: CachedSceneData) =>
-  d.positions.buffer.byteLength +
-  d.positions.byteLength * 4 +
-  JSON.stringify(d.metadata).length * 2 +
-  d.metadata.elements.length * 256;
+  d.positions.buffer.byteLength + d.metadata.elements.length * 160;
 
 function preparedBytesOf(d: PreparedGeometry) {
   const buffers = new Set<ArrayBufferLike>([
@@ -32,9 +29,17 @@ function preparedBytesOf(d: PreparedGeometry) {
     d.normals.buffer,
     d.continuation.buffer,
     d.field.data.buffer,
-    ...d.edges.flatMap((e) => (e ? [e.buffer] : [])),
   ]);
-  let total = JSON.stringify([d.boxes, d.spheres, d.angles]).length * 2;
+  for (const edge of d.edges) {
+    if (edge) buffers.add(edge.buffer);
+  }
+  let total = (d.boxes.length + d.spheres.length + d.angles.length) * 8;
+  for (const box of d.boxes) {
+    if (box) total += 64;
+  }
+  for (const sphere of d.spheres) {
+    if (sphere) total += 48;
+  }
   for (const b of buffers) total += b.byteLength;
   return total;
 }
@@ -67,7 +72,7 @@ function evictOne<T>(map: Map<string, Entry<T>>): boolean {
   return true;
 }
 
-class SceneResourceCache {
+export class SceneResourceCache {
   readonly maxDecodedBytes: number;
   readonly maxDecodedScenes: number;
   readonly maxPreparedBytes: number;
@@ -107,11 +112,11 @@ class SceneResourceCache {
       }
     }
     this.#decoded.delete(id);
-    if (!data.metadata.completeness.complete) return data;
     this.#decoded.set(id, {
       value: data,
       bytes,
-      optional: data.metadata.elements.some((e) => !e.focus),
+      optional:
+        !data.metadata.completeness.complete || data.metadata.elements.some((e) => !e.focus),
     });
     this.#trim();
     return data;

@@ -27,7 +27,65 @@ const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
 const isBridgeBusy = (error: unknown) =>
   error instanceof HostCallError && error.problem?.kind === "BridgeBusy";
-const receipts = new Map<string, { id: string; notice: string | null }>();
+const RECEIPTS_STORAGE_KEY = "pe.scene-receipts.v1";
+const MAX_RECEIPTS = 64;
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+type SceneReceipt = { id: string; notice: string | null };
+
+function loadPersistedReceipts(): Map<string, SceneReceipt> {
+  const loaded = new Map<string, SceneReceipt>();
+  if (typeof sessionStorage === "undefined") return loaded;
+  try {
+    const raw = sessionStorage.getItem(RECEIPTS_STORAGE_KEY);
+    if (!raw) return loaded;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return loaded;
+    const tail = parsed.slice(-MAX_RECEIPTS);
+    for (const entry of tail) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [key, value] = entry as [unknown, unknown];
+      if (typeof key !== "string" || !value || typeof value !== "object") continue;
+      const { id, notice } = value as { id?: unknown; notice?: unknown };
+      if (typeof id !== "string" || !SHA256_HEX.test(id)) continue;
+      if (notice !== null && notice !== undefined && typeof notice !== "string") continue;
+      loaded.set(key, { id, notice: notice ?? null });
+    }
+  } catch {
+    // Unavailable storage or malformed entry: start with an empty receipt map.
+  }
+  return loaded;
+}
+
+function persistReceipts(entries: Map<string, SceneReceipt>) {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.setItem(
+      RECEIPTS_STORAGE_KEY,
+      JSON.stringify([...entries.entries()].slice(-MAX_RECEIPTS)),
+    );
+  } catch {
+    // Quota exceeded or restricted storage: keep receipts in memory only.
+  }
+}
+
+const receipts = loadPersistedReceipts();
+
+function putReceipt(key: string, receipt: SceneReceipt) {
+  receipts.delete(key);
+  receipts.set(key, receipt);
+  while (receipts.size > MAX_RECEIPTS) {
+    const oldest = receipts.keys().next().value;
+    if (oldest === undefined) break;
+    receipts.delete(oldest);
+  }
+  persistReceipts(receipts);
+}
+
+function deleteReceipt(key: string) {
+  if (!receipts.delete(key)) return;
+  persistReceipts(receipts);
+}
+
 const sources = new Map<string, SceneData>();
 const identity = (source: SceneSource) =>
   source.kind === "artifact"
@@ -85,56 +143,76 @@ class SceneData {
       if (!abort.signal.aborted && this.owned === owned) this.publish(snapshot);
     };
     if (this.source.kind === "capture") {
-      const follow = (id: string, notice?: string | null) => {
+      const source = this.source;
+      const startCapture = () => {
+        // An explicit read belongs to its subscribers, not a clock. Leaving releases the wait.
+        // /call disconnect releases this joiner; the host sends op.cancel when the last leaves.
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        owned.release = () => clearTimeout(retry);
+        const send = (delay: number) => {
+          if (abort.signal.aborted || !this.listeners.size) return;
+          const call = (request: ReturnType<typeof sceneRequest>) =>
+            callHostRpc("revit.detail.space-scene", request, {
+              documentKey: source.document,
+              signal: abort.signal,
+            });
+          const operation = call(source.request).then((value) => ({ value, notice: null }));
+          void operation
+            .then(({ value: { id }, notice }) => {
+              abort.signal.throwIfAborted();
+              putReceipt(this.key, { id, notice });
+              follow(id, notice, false);
+            })
+            .catch((error: unknown) => {
+              if (abort.signal.aborted) return;
+              if (isBridgeBusy(error)) {
+                retry = setTimeout(() => send(Math.min(BUSY_RETRY_CEILING_MS, delay * 2)), delay);
+                return;
+              }
+              publish({
+                state: "failed",
+                error,
+              });
+            });
+        };
+        // Let selection replacement release the previous subscription before native dispatch.
+        queueMicrotask(() => send(BUSY_RETRY_FIRST_MS));
+      };
+      const follow = (id: string, notice: string | null | undefined, fromCache: boolean) => {
         abort.signal.throwIfAborted();
         const artifact = sceneData({ kind: "artifact", id });
+        let unsub: (() => void) | undefined;
+        let released = false;
+        let fallbackTriggered = false;
+        const releaseArtifact = () => {
+          if (released) return;
+          released = true;
+          unsub?.();
+        };
+        owned.release = releaseArtifact;
         const update = () => {
           const snapshot = artifact.read();
+          if (snapshot.state === "failed" && fromCache && !fallbackTriggered) {
+            // Persisted receipt pointed to an evicted or unreadable artifact; drop and recapture.
+            fallbackTriggered = true;
+            deleteReceipt(this.key);
+            releaseArtifact();
+            publish(PENDING);
+            startCapture();
+            return;
+          }
           publish(snapshot.state === "ready" ? { ...snapshot, notice } : snapshot);
         };
-        owned.release = artifact.subscribe(update);
-        update();
+        unsub = artifact.subscribe(update);
+        if (released) unsub();
+        else update();
       };
-      const id = this.artifactId();
-      if (id) {
-        follow(id, receipts.get(this.key)?.notice);
+      const cached = receipts.get(this.key);
+      if (cached) {
+        follow(cached.id, cached.notice, true);
         return;
       }
-      const source = this.source;
-      // An explicit read belongs to its subscribers, not a clock. Leaving releases the wait.
-      // /call disconnect releases this joiner; the host sends op.cancel when the last leaves.
-      let retry: ReturnType<typeof setTimeout> | undefined;
-      owned.release = () => clearTimeout(retry);
-      const send = (delay: number) => {
-        if (abort.signal.aborted || !this.listeners.size) return;
-        const call = (request: ReturnType<typeof sceneRequest>) =>
-          callHostRpc("revit.detail.space-scene", request, {
-            documentKey: source.document,
-            signal: abort.signal,
-          });
-        const operation = call(source.request).then((value) => ({ value, notice: null }));
-        void operation
-          .then(({ value: { id }, notice }) => {
-            abort.signal.throwIfAborted();
-            receipts.delete(this.key);
-            receipts.set(this.key, { id, notice });
-            if (receipts.size > 32) receipts.delete(receipts.keys().next().value!);
-            follow(id, notice);
-          })
-          .catch((error: unknown) => {
-            if (abort.signal.aborted) return;
-            if (isBridgeBusy(error)) {
-              retry = setTimeout(() => send(Math.min(BUSY_RETRY_CEILING_MS, delay * 2)), delay);
-              return;
-            }
-            publish({
-              state: "failed",
-              error,
-            });
-          });
-      };
-      // Let selection replacement release the previous subscription before native dispatch.
-      queueMicrotask(() => send(BUSY_RETRY_FIRST_MS));
+      startCapture();
       return;
     }
     const id = this.source.id;
@@ -164,9 +242,4 @@ export function sceneData(source: SceneSource) {
   let data = sources.get(key);
   if (!data) sources.set(key, (data = new SceneData(source, key)));
   return data;
-}
-
-/** Kept as a no-op handle for external route callers outside `scene/`. */
-export function retainSceneMeshes(_meshes: readonly (SceneMeshes | null | undefined)[]) {
-  return { release() {} };
 }

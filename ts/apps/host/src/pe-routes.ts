@@ -71,8 +71,10 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -180,6 +182,63 @@ const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const HISTORICAL_PE_ROUTES = new Set(["reads.value", "features.get", "capabilities.list"]);
+const MAX_VERIFIED_SCENE_ARTIFACTS = 512;
+const DEFAULT_SCENE_CACHE_MAX_BYTES = Math.floor(1.5 * 1024 * 1024 * 1024);
+const SCENE_ARTIFACT_CACHE_CONTROL = "private, max-age=31536000, immutable";
+
+function etagMatches(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  for (const part of trimmed.split(",")) {
+    if (part.trim().replace(/^W\//, "") === etag) return true;
+  }
+  return false;
+}
+
+/**
+ * Startup retention cap for `<stateRoot>/cache/space-scenes`. Evicts oldest `.bin` files when total
+ * size exceeds `maxBytes`. Never invoked inside GET handlers (GET routes stay strictly side-effect-free).
+ */
+export async function pruneSpaceSceneCache(
+  dir: string,
+  maxBytes = DEFAULT_SCENE_CACHE_MAX_BYTES,
+): Promise<number> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return 0;
+  }
+  const entries: { path: string; size: number; mtimeMs: number }[] = [];
+  let totalBytes = 0;
+  for (const name of names) {
+    if (!name.endsWith(".bin")) continue;
+    const path = join(dir, name);
+    try {
+      const info = await stat(path);
+      if (!info.isFile()) continue;
+      entries.push({ path, size: info.size, mtimeMs: info.mtimeMs });
+      totalBytes += info.size;
+    } catch {
+      // File may have been removed concurrently.
+    }
+  }
+  if (totalBytes <= maxBytes) return 0;
+  entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let removed = 0;
+  for (const entry of entries) {
+    if (totalBytes <= maxBytes) break;
+    try {
+      await unlink(entry.path);
+      totalBytes -= entry.size;
+      removed += 1;
+    } catch {
+      // Ignore locked or already-removed files.
+    }
+  }
+  return removed;
+}
 
 /** A Place act's refusal, in words Pea and a person can act on. */
 const placeRefusal = (result: ShellActResult) =>
@@ -212,6 +271,9 @@ type RouteHandlers = { [K in PeRouteId]?: RouteHandler<DeclaredBody<K>> };
 export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
   const work = options.workspace;
+  const spaceScenesDir = join(options.stateRoot, "cache", "space-scenes");
+  const verifiedSceneArtifacts = new Map<string, { size: number; mtimeMs: number }>();
+  void pruneSpaceSceneCache(spaceScenesDir);
 
   async function openPlace(
     identity: PlaceOpenIdentity,
@@ -349,20 +411,77 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
 
-    "space.scene-artifact": async ({ params }) => {
+    "space.scene-artifact": async ({ params, request }) => {
       const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
+      const filePath = join(spaceScenesDir, `${id}.bin`);
+      const etag = `"${id}"`;
+      const ifNoneMatch = request.headers.get("if-none-match");
       try {
-        const bytes = await readFile(join(options.stateRoot, "cache", "space-scenes", `${id}.bin`));
-        if (createHash("sha256").update(bytes).digest("hex") !== id)
+        const info = await stat(filePath);
+        if (!info.isFile()) {
+          verifiedSceneArtifacts.delete(id);
+          return json(
+            { error: "Scene artifact unavailable; capture it again from its document" },
+            404,
+          );
+        }
+        const cached = verifiedSceneArtifacts.get(id);
+        const alreadyVerified =
+          cached !== undefined && cached.size === info.size && cached.mtimeMs === info.mtimeMs;
+        if (alreadyVerified) {
+          verifiedSceneArtifacts.delete(id);
+          verifiedSceneArtifacts.set(id, cached);
+          if (etagMatches(ifNoneMatch, etag)) {
+            return new Response(null, {
+              status: 304,
+              headers: {
+                "cache-control": SCENE_ARTIFACT_CACHE_CONTROL,
+                etag,
+              },
+            });
+          }
+          return new Response(Readable.toWeb(createReadStream(filePath)) as unknown as BodyInit, {
+            headers: {
+              "content-type": "application/octet-stream",
+              "content-length": String(info.size),
+              "cache-control": SCENE_ARTIFACT_CACHE_CONTROL,
+              etag,
+            },
+          });
+        }
+        const bytes = await readFile(filePath);
+        if (createHash("sha256").update(bytes).digest("hex") !== id) {
+          verifiedSceneArtifacts.delete(id);
           return json({ error: "Scene artifact integrity failed" }, 409);
+        }
+        if (bytes.byteLength === info.size) {
+          verifiedSceneArtifacts.delete(id);
+          verifiedSceneArtifacts.set(id, { size: info.size, mtimeMs: info.mtimeMs });
+          if (verifiedSceneArtifacts.size > MAX_VERIFIED_SCENE_ARTIFACTS) {
+            const oldest = verifiedSceneArtifacts.keys().next().value;
+            if (oldest !== undefined) verifiedSceneArtifacts.delete(oldest);
+          }
+        }
+        if (etagMatches(ifNoneMatch, etag)) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              "cache-control": SCENE_ARTIFACT_CACHE_CONTROL,
+              etag,
+            },
+          });
+        }
         return new Response(bytes, {
           headers: {
             "content-type": "application/octet-stream",
-            "cache-control": "private, max-age=31536000, immutable",
+            "content-length": String(bytes.byteLength),
+            "cache-control": SCENE_ARTIFACT_CACHE_CONTROL,
+            etag,
           },
         });
       } catch {
+        verifiedSceneArtifacts.delete(id);
         return json(
           { error: "Scene artifact unavailable; capture it again from its document" },
           404,
@@ -982,16 +1101,27 @@ export const addPeHttpRoutes = (
               });
             }
           }
-          const response = yield* HttpEffect.fromWebHandler((web) =>
-            serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
-              handle(req, context, { id, route, params, input }).catch((error) => {
-                if (error instanceof StateUnavailable)
-                  return json({ error: "Could not read saved state. Try again shortly." }, 503);
-                if (!isDoorFailure(error)) throw error;
-                return Response.json(...doorProblemJson(error));
-              }),
-            ),
-          );
+          // Preserve 304 Not Modified across `serveDeclaredRoute`, whose `!response.ok` check
+          // otherwise tries to wrap non-2xx responses in a JSON error body (invalid on 304).
+          const response = yield* HttpEffect.fromWebHandler((web) => {
+            let notModified: Response | undefined;
+            return serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
+              handle(req, context, { id, route, params, input })
+                .then((res) => {
+                  if (res.status === 304) {
+                    notModified = res;
+                    return new Response(null, { status: 204 });
+                  }
+                  return res;
+                })
+                .catch((error) => {
+                  if (error instanceof StateUnavailable)
+                    return json({ error: "Could not read saved state. Try again shortly." }, 503);
+                  if (!isDoorFailure(error)) throw error;
+                  return Response.json(...doorProblemJson(error));
+                }),
+            ).then((res) => notModified ?? res);
+          });
           if (response.status >= 400) normalizedPeResponses.add(response);
           return response;
         }),
