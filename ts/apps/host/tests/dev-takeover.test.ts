@@ -24,13 +24,7 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
   const launch = (takeOver: boolean) => {
     const child = spawn(
       process.execPath,
-      [
-        "--import",
-        "jiti/register",
-        "src/index.ts",
-        "--no-revit",
-        ...(takeOver ? ["--take-over-host"] : []),
-      ],
+      ["scripts/run-t3-pe.ts", "--no-web", "--no-revit", ...(takeOver ? ["--take-over-host"] : [])],
       {
         cwd: resolve(import.meta.dirname, ".."),
         env: {
@@ -49,7 +43,7 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
     child.stderr?.on("data", (data) => (output += String(data)));
     return { child, output: () => output };
   };
-  // Each source start runs the builtin closure producer before it links the host graph.
+  // Allow the real T3 server to initialize its checkout database before plugin registration.
   const start = 120_000;
   try {
     const first = launch(false);
@@ -62,7 +56,9 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
         },
         { timeout: start },
       )
-      .toBe(first.child.pid);
+      .toSatisfy(
+        (pid) => typeof pid === "number" && first.output().includes(`T3 server pid=${pid}\n`),
+      );
     const oldUrl = `http://127.0.0.1:${incumbent!.port}`;
     await expect.poll(() => health(oldUrl), { timeout: 15_000 }).toBe(200);
 
@@ -89,8 +85,8 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
       .toBe(true);
     const second = launch(true);
     await expect
-      .poll(() => second.output().includes("pe-host binding"), { timeout: start })
-      .toBe(true);
+      .poll(() => second.output(), { timeout: 30_000 })
+      .toContain(`Taking over checkout service ${name}`);
     expect(await health(oldUrl)).toBe(200);
 
     expect(readFileSync(lockPath, "utf8")).toBe(held);
@@ -104,7 +100,10 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
         },
         { timeout: 30_000 },
       )
-      .toBe(second.child.pid);
+      .toSatisfy(
+        (pid) => typeof pid === "number" && second.output().includes(`T3 server pid=${pid}\n`),
+      );
+    await expect.poll(() => first.child.exitCode, { timeout: 15_000 }).toBe(0);
     await expect
       .poll(() => health(`http://127.0.0.1:${successor!.port}`), { timeout: 15_000 })
       .toBe(200);
@@ -113,7 +112,7 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
       if (child.exitCode === null && child.signalCode === null) {
         const exited = once(child, "exit");
         child.kill();
-        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+        await exited;
       }
     }
     rmSync(lockPath, { force: true });

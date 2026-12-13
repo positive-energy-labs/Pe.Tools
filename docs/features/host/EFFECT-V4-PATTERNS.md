@@ -163,9 +163,9 @@ The host still carries islands, so a file you open may contradict this section. 
 Every `Effect.run*`, `runMain` and `*With` form, including aliases and destructured forms, needs a `// effect-edge: <reason>` comment on its own line. The reason comes from a closed vocabulary: `process-main`, `cli-main`, `test-runner`, `als-crossing` (retires in phase 5), or `island, phase 5`. The `pe/effect-edge` lint (`ts/scripts/oxlint-effect-edge.js`) refuses any other site. The per-file island counts in `ts/tests/repo-guards/src/effect-islands.baseline.json` only shrink, and the guard compares them to the merge base. After phase 5 the island count is zero.
 
 ```ts
-// host-main.ts: the one product process edge
+// plugin.ts registers the host runtime with T3.
 // effect-edge: process-main
-NodeRuntime.runMain(hostProgram());
+claimPromise = Effect.runPromise(claim);
 ```
 
 Never write a helper that captures `Effect.context()` and calls `runPromiseWith(services)`: it ends the fiber (COMMON 13). Write the caller as an Effect instead.

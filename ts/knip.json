@@ -11,13 +11,7 @@
       "entry": ["dev.ts", "start-stepper.ts"]
     },
     "apps/host": {
-      "entry": [
-        "src/index.ts",
-        "src/dev.ts",
-        "src/plugin.ts",
-        "src/pages/pe.js",
-        "scripts/*.{ts,mjs}"
-      ],
+      "entry": ["src/plugin.ts", "src/pages/pe.js", "scripts/*.{ts,mjs}"],
       "ignoreDependencies": [
         "@pe/duct-systems-contract",
         "@pe/ducts-contract",

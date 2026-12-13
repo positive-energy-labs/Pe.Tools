@@ -1,7 +1,9 @@
+import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
+import { readUpdateTimings } from "./update-timings.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
+import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -290,3 +292,39 @@ export const updateRoutes = Layer.mergeAll(
     }),
   ),
 );
+
+/** Let the SDK handoff outlive the serving process, while the Tray records its resume route. */
+export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
+  config: Pick<DesktopHostConfigValue, "rootPath" | "serviceName">,
+  telemetry: ReceiptExporter,
+  boundPort: () => number | null,
+  shutdown: () => void,
+) {
+  const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
+  let requestId: string | null = null;
+  const serviceFile = serviceFilePath(config.rootPath, config.serviceName);
+  const reader = makeInstalledUpdateReader(
+    (fact) =>
+      recordUpdateFact(telemetry, fact, (receipt) => readUpdateTimings(receipt, serviceFile)),
+    (requestId, warningMs) =>
+      void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
+    boundPort,
+  );
+  yield* Effect.forkScoped(
+    Deferred.await(handoff).pipe(
+      Effect.flatMap((handoff) =>
+        Effect.sleep(500 + handoff.warningMs).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              requestId = handoff.requestId;
+              reader.stopping();
+            }),
+          ),
+          Effect.andThen(Effect.sleep(500)),
+          Effect.andThen(Effect.sync(shutdown)),
+        ),
+      ),
+    ),
+  );
+  return { reader, recovering: reader.resumeHandoff(), requestId: () => requestId };
+});

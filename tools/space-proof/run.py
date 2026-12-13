@@ -282,12 +282,12 @@ def service_pid():
 
 
 def ensure_backend_host():
-    """`session start` boots the dev host WITH its vite frontend (~2.5 GiB). A backend-only host (`vp run start`, ~0.55 GiB, no web)
+    """`session start` boots the dev host WITH its vite frontend (~2.5 GiB). A backend-only host (`run-t3-pe.ts --no-web`)
     started first is reused by the session, so the harness starts one when this checkout has none. Not for PE_PROOF_KEEP_HOST callers."""
     global _BACKEND
     if os.environ.get("PE_PROOF_KEEP_HOST") == "1" or service_pid():
         return
-    _BACKEND = subprocess.Popen([str(Path.home() / ".vite-plus/bin/vp.exe"), "run", "start"], cwd=CHECKOUT / "ts/apps/host",
+    _BACKEND = subprocess.Popen(["node", "scripts/run-t3-pe.ts", "--no-web"], cwd=CHECKOUT / "ts/apps/host",
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     for _ in range(60):
         if service_pid():

@@ -8,10 +8,10 @@
     "#/*": "./src/*"
   },
   "scripts": {
-    "start": "vp exec jiti src/index.ts",
+    "start": "node scripts/run-t3-pe.ts --no-web",
     "dev": "vp exec node scripts/dev-watch.ts --take-over-host",
     "dev:no-revit": "vp exec node scripts/dev-watch.ts --take-over-host --no-revit",
-    "attach": "vp exec node --import jiti/register src/dev.ts",
+    "attach": "node scripts/run-t3-pe.ts --frontend",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "build:plugin": "pnpm run build",
     "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/ui build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
@@ -53,6 +53,7 @@
     "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.242.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
+    "tsx": "catalog:",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:",
     "ws": "catalog:"

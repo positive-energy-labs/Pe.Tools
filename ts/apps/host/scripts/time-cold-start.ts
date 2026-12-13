@@ -1,17 +1,10 @@
-/** Times a cold source-host start (the SDK's `vp run @pe/host#attach` body: `src/dev.ts`) from spawn
- * to healthy, per phase, in an isolated product home. Each run is a fresh process and a fresh home.
- *
- *   node scripts/time-cold-start.ts [--runs 3] [--cold-receipt] [--max-healthy-ms N]
- *
- * --cold-receipt deletes the route-startup receipt before each run (the state before any
- * `codegen:routes` or host start). --max-healthy-ms exits 1 when the median exceeds N.
- * In-process phases come from `PE_START_TIMING` marks in dev.ts (ms since process start);
- * service file, health and frontend are observed from outside, like the SDK loader does. */
-import { spawn, spawnSync } from "node:child_process";
+/** Times the SDK checkout attach path through service claim, HTTP health and Vite readiness. */
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { exited, stopOwned } from "../../../tests/e2e/owned-runtime.ts";
 
 const { values } = parseArgs({
   options: {
@@ -32,7 +25,6 @@ async function run() {
     APPDATA: join(dir, "appdata"),
     PE_BROWSER_HOME: join(dir, "browser-home"),
     PE_LANE: "dev",
-    PE_START_TIMING: "1",
   };
   for (const key of [
     "PE_TOOLS_HOST_SERVICE_NAME",
@@ -49,15 +41,14 @@ async function run() {
   const at = () => Math.round(performance.now() - started);
   const host = spawn(
     process.execPath,
-    ["--import", "jiti/register", "src/dev.ts", "--no-revit", "--no-tray"],
+    ["scripts/run-t3-pe.ts", "--frontend", "--no-revit", "--no-tray"],
     { cwd: hostDir, env, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true },
   );
   const phases: Record<string, number> = {};
   let log = "";
   const read = (chunk: Buffer) => {
     log += chunk.toString();
-    for (const [, name, ms] of log.matchAll(/PE_START_TIMING (\S+) (\d+)/g))
-      phases[name!] ??= Number(ms);
+
     if (/Browser: http/.test(log)) phases.frontend ??= at();
   };
   host.stdout!.on("data", read);
@@ -74,7 +65,7 @@ async function run() {
         f.endsWith(".json"),
       )) {
         const row = JSON.parse(await readFile(join(serviceDir, file), "utf8").catch(() => "{}"));
-        if (row.pid !== host.pid) continue;
+        if (!log.includes(`T3 server pid=${row.pid}\n`)) continue;
         phases.serviceFile ??= at();
         // The SDK loader's own readiness probe: the payload's `service.health` route.
         const ok = await fetch(`http://127.0.0.1:${row.port}/host/status`, {
@@ -88,11 +79,9 @@ async function run() {
     }
     return phases;
   } finally {
-    // dev.ts retires on parent disconnect; the tree kill only covers a host that did not.
+    // The supervisor retires on parent disconnect; the tree kill only covers a host that did not.
     if (host.connected) host.disconnect();
-    await Promise.race([new Promise((done) => host.once("exit", done)), delay(15_000)]);
-    if (host.exitCode === null && host.pid)
-      spawnSync("taskkill", ["/pid", String(host.pid), "/t", "/f"]);
+    await exited(host, 15_000).catch(() => stopOwned(host));
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
   }
 }
@@ -107,7 +96,7 @@ const median = (name: string) => {
   return sorted[Math.floor(sorted.length / 2)]!;
 };
 // Marks are cumulative; a phase's own cost is its mark minus the previous one.
-const order = ["entry", "hostGraph", "serviceFile", "healthy", "frontend"];
+const order = ["serviceFile", "healthy", "frontend"];
 console.log("phase         at(ms)  own(ms)   (median of " + runs.length + ")");
 for (const [i, name] of order.entries())
   console.log(

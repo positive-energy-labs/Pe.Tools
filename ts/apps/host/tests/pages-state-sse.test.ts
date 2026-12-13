@@ -410,7 +410,6 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
   const scope = Scope.makeUnsafe();
   const server = createServer();
   let port = 0;
-  const latch = Deferred.makeUnsafe<void>();
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const readRuntime: DesktopReadRuntime = {};
   const dbPath = desktopPeDbPath(hostOwnership);
@@ -429,9 +428,8 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
       config: hostOwnership,
       coreLayer,
       readRuntime,
-      port: 0,
       capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
-      lifecycle: { latch, handle },
+      lifecycle: { handle },
       webRoot: null,
     },
     () => port,

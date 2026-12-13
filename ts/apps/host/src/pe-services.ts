@@ -1,3 +1,6 @@
+import { HttpRouter } from "effect/http";
+import { bindShellInventory } from "./session-inventory.ts";
+import { httpProblems } from "./http-problems.ts";
 import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
@@ -11,6 +14,7 @@ import {
   ActionJournal,
   AuthorityDb,
   CheckpointHistory,
+  ContentStore,
   FactClock,
   HeavyReadCache,
   HomeRead,
@@ -47,23 +51,29 @@ import { openShellState } from "./places.ts";
 import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/node/outward-sends";
 import type { ThreadPresence } from "@pe/host-contracts/pe-api";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
-import { type Context, Effect, FiberSet, Stream } from "effect";
+import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
 import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
-import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./pod-command-helpers.ts";
 import { importShippedPods } from "./installed-pods.ts";
-import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
+import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
 import { productPagesRoots } from "./page-libraries.ts";
-import { createPeRoutes, type HostWork } from "./pe-routes.ts";
+import {
+  addCapabilityIconRoutes,
+  addPeHttpRoutes,
+  peOwnerHandler,
+  createPeRoutes,
+  type HostWork,
+} from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
-import { type ReceiptExporter } from "./receipt-export.ts";
+import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { openHostFacts, publishFeedSources } from "./feed.ts";
 import { projectHomeKey } from "@pe/host-core/fleet";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -681,3 +691,85 @@ function* hostPeRoutes(
  * The host-owned `/pe/*` surface, built in the launch scope over Pe-owned metadata.
  */
 export const makeHostPeRoutes = Effect.fn("peRoutes.make")(hostPeRoutes);
+
+/** {@link makeHostPeRoutes} on the host's router, wired onto `@pe/host-core` services directly. */
+export const peRoutesLayer = (
+  hostBaseUrl: () => string,
+  registrationsFactory?: Parameters<typeof makeHostPeRoutes>[2],
+  hostWork?: HostWork,
+  readRuntime?: DesktopReadRuntime,
+) =>
+  HttpRouter.use((router) =>
+    Effect.gen(function* () {
+      const config = yield* DesktopHostConfig;
+      const fleet = yield* RevitFleet;
+      const revitRead = yield* RevitRead;
+      const journal = yield* ActionJournal;
+      const runs = yield* RunRegistry;
+      const cache = yield* HeavyReadCache;
+      const history = yield* CheckpointHistory;
+      const readDoor = yield* ReadDoor;
+      const factClock = yield* FactClock;
+      const homes = yield* HomesService;
+      const content = yield* ContentStore;
+      const authorityDb = yield* AuthorityDb;
+      const homeRead = yield* HomeRead;
+      const workRead = yield* WorkRead;
+      const workWrite = yield* WorkWrite;
+      const workRoutes = yield* WorkRoutes;
+      const update = yield* UpdateReader;
+      const telemetry = yield* ReceiptExport;
+      const homesServices = Context.make(HomesService, homes).pipe(
+        Context.add(ContentStore, content),
+        Context.add(AuthorityDb, authorityDb),
+        Context.add(RunRegistry, runs),
+      );
+
+      const core = {
+        config,
+        fleet,
+        revitRead,
+        journal,
+        runs,
+        cache,
+        history,
+        readDoor,
+        factClock,
+        homes,
+        homeRead,
+        homesServices,
+        workRead,
+        workWrite,
+        workRoutes,
+      };
+      const { routes, machineSpec, register, plugins, shell, inventoryInput } =
+        yield* makeHostPeRoutes(
+          hostBaseUrl,
+          core,
+          registrationsFactory,
+          update,
+          hostWork,
+          telemetry,
+          readRuntime,
+        );
+      // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
+      const machineContext = yield* Layer.build(
+        MachineOwner.layer(machineSpec.sources, machineSpec.options),
+      );
+      const machine = Context.get(machineContext, MachineOwner);
+      const releaseRegister = register.start();
+      yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
+      yield* bindShellInventory(fleet, shell, inventoryInput, (moves, commit) =>
+        routes.workspace.applyDocumentLineage(moves, commit),
+      );
+      const stopShellMachine = machine.observe(() => {});
+      yield* Effect.addFinalizer(() => Effect.sync(stopShellMachine));
+      yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
+      const handlers = {
+        pe: peOwnerHandler(routes),
+        plugins: plugins.fetch,
+      };
+      yield* addCapabilityIconRoutes(router, routes);
+      yield* addPeHttpRoutes(router, handlers, history);
+    }),
+  ).pipe(Layer.provide(httpProblems));

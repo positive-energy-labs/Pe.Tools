@@ -1,6 +1,4 @@
-import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { execHostFile } from "@pe/host-internal/host-child";
 
 export type RedirectionTrust = "enforced" | "audit" | "off";
 
@@ -31,54 +29,6 @@ async function readRedirectionTrust(pid = process.pid): Promise<RedirectionTrust
 }
 
 let own: Promise<RedirectionTrust | null> | undefined;
-/** This host's own policy, read once per process; the startup log and the machine reading share it. */
+/** The SDK owns post-install and update launch recovery before the launcher takes its mutex.
+ * Machine reports the serving process's actual policy. */
 export const hostRedirectionTrust = () => (own ??= readRedirectionTrust());
-
-const RELAUNCH_WINDOW_MS = 120_000;
-
-/**
- * An enforced host (inherited from msiexec through the old update stub) hands itself to the desktop
- * shell, which starts it unguarded, and exits. Explorer carries no args or env. Explicit requests
- * continue guarded rather than lose their intent (ADR0031 rule1). For no-argument starts, "once" is a marker
- * file written before the launch: a child that is still enforced and finds a fresh marker logs and
- * continues guarded rather than looping. Returns true when this process should exit.
- * Facts mirrored from the SDK's ShellLaunch.cs: `explorer.exe "<exe>"`, no arguments (Run-key form).
- */
-export function relaunchOutOfGuard(o: {
-  trust: RedirectionTrust | null;
-  argv: readonly string[];
-  exe: string;
-  marker: string;
-  log?: (line: string) => void;
-  launch?: (exe: string) => void;
-}): boolean {
-  // Node and SEA reserve argv[0..1]; user arguments start at 2 (nodejs.org/api/single-executable-applications.html#execution-arguments).
-  if (o.trust !== "enforced" || o.argv.slice(2).length) return false;
-  const log = o.log ?? console.log;
-  try {
-    if (Date.now() - statSync(o.marker).mtimeMs < RELAUNCH_WINDOW_MS) {
-      log("pe-host redirection-guard still enforced after a shell relaunch; continuing guarded");
-      return false;
-    }
-  } catch (error) {
-    console.warn("ts/apps/host/src/redirection-trust.ts: fallback after failure", error);
-    // No marker: first time.
-  }
-  try {
-    mkdirSync(dirname(o.marker), { recursive: true });
-    writeFileSync(o.marker, new Date().toISOString());
-    (
-      o.launch ??
-      ((exe) =>
-        spawnHostChild("Desktop relaunch", "explorer.exe", [exe], {
-          detached: true,
-          stdio: "ignore",
-        }).unref())
-    )(o.exe);
-  } catch (error) {
-    log(`pe-host redirection-guard shell relaunch failed (${String(error)}); continuing guarded`);
-    return false;
-  }
-  log("pe-host redirection-guard enforced; relaunched through the desktop shell, exiting");
-  return true;
-}

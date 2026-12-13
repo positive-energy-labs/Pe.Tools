@@ -276,7 +276,6 @@ async function bootLiveHost(options: {
   const scope = Scope.makeUnsafe();
   const server = createServer();
   let port = 0;
-  const latch = Deferred.makeUnsafe<void>();
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const readRuntime: DesktopReadRuntime = {};
   const dbPath = desktopPeDbPath(hostOwnership);
@@ -326,10 +325,8 @@ async function bootLiveHost(options: {
       config: hostOwnership,
       coreLayer,
       readRuntime,
-      port: 0,
       capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
-      lifecycle: { latch, handle },
-      resolveMcpSession,
+      lifecycle: { handle },
       webRoot: null,
     },
     () => port,

@@ -256,7 +256,6 @@ async function bootCutoverHost(options: {
   const server = createServer();
   const serviceToken = "s2-service-secret-token";
   let port = 0;
-  const latch = Deferred.makeUnsafe<void>();
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const readRuntime: DesktopReadRuntime = {};
   const dbPath = desktopPeDbPath(hostOwnership);
@@ -282,10 +281,9 @@ async function bootCutoverHost(options: {
       config: hostOwnership,
       coreLayer,
       readRuntime,
-      port: 0,
       capabilities: { ...toDesktopCapabilities(hostOwnership), revit: Boolean(options.revit) },
-      authenticateRequest: options.authenticateRequest,
-      lifecycle: { latch, handle },
+
+      lifecycle: { handle },
       webRoot: null,
       routeRegistrations: options.onRouteRegistrations
         ? (args) => {

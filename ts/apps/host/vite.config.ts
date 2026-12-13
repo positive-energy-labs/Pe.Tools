@@ -8,8 +8,6 @@ import { localMaxWorkers } from "../../tests/local-workers.ts";
 
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
-const serialTestFiles = ["tests/host-binding.test.ts"];
-
 const testDefaults = {
   // Tests import the host graph directly, so the source entry point never sets the lane.
   env: { PE_LANE: "dev" },
@@ -70,28 +68,6 @@ export default defineConfig(({ mode }) => ({
           // Browser fixtures reserve 8 GiB each.
           fileParallelism: false,
         }
-      : {
-          projects: [
-            {
-              // Each file owns its product home, service files and loopback listener.
-              test: {
-                ...testDefaults,
-                name: "host",
-                include: hostTestFiles,
-                exclude: [...browserTestFiles, ...serialTestFiles],
-                ...localMaxWorkers(),
-              },
-            },
-            {
-              // Keep the installed-port check alone.
-              test: {
-                ...testDefaults,
-                name: "host-lifecycle",
-                include: serialTestFiles,
-                fileParallelism: false,
-              },
-            },
-          ],
-        }),
+      : { include: hostTestFiles, exclude: browserTestFiles, ...localMaxWorkers() }),
   },
 }));

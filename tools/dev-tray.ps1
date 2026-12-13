@@ -108,10 +108,12 @@ if ($matches.Count -gt 1) { throw 'More than one verified dev host belongs to th
 if ($matches.Count -eq 1) {
     $match = $matches[0]
     $frontendScript = [IO.Path]::GetFullPath((Join-Path $checkoutRoot 'ts/apps/host/scripts/dev-web.ts'))
-    $frontendProcesses = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $match.Record.pid) | Where-Object {
+    # T3 and Vite are children of the same checkout launcher.
+    $hostServer = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $match.Record.pid)
+    $frontendProcesses = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $hostServer.ParentProcessId) | Where-Object {
         $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($frontendScript, [StringComparison]::OrdinalIgnoreCase) -ge 0
     })
-    if ($frontendProcesses.Count -ne 1) { throw 'The verified dev host has no unique checkout frontend child.' }
+    if ($frontendProcesses.Count -ne 1) { throw 'The verified dev host has no unique checkout frontend.' }
     Add-Type -AssemblyName System.Net.Http
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect = $false
@@ -138,7 +140,7 @@ if ($matches.Count -eq 1) {
     }
 } else {
     if ($existingSupervisor) {
-        Start-Process -FilePath $node -ArgumentList @('--import', 'jiti/register', 'src/dev.ts') -WorkingDirectory (Join-Path $checkoutRoot 'ts/apps/host') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $state 'dev-host.log') -RedirectStandardError (Join-Path $state 'dev-host-error.log')
+        Start-Process -FilePath $node -ArgumentList @('scripts/run-t3-pe.ts', '--frontend') -WorkingDirectory (Join-Path $checkoutRoot 'ts/apps/host') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $state 'dev-host.log') -RedirectStandardError (Join-Path $state 'dev-host-error.log')
     } else {
         $watchArguments = @('scripts/dev-watch.ts')
         if (-not $Window) { $watchArguments += '--show' }

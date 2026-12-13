@@ -1,7 +1,7 @@
 /**
  * Slice 5a build guards (docs/features/routes/REGISTRY-SHAPE.md): a route's host read lives in its
  * route directory under apps/web/src, so the two builds must be kept apart by edge, not by folder.
- * The host build (from apps/host/src/index.ts) reaches no browser-only module; the web build (from
+ * The host build (from apps/host/src/plugin.ts) reaches no browser-only module; the web build (from
  * router.tsx and routes/__root.tsx; through routeTree.gen.ts every file route, and through those the web builtin registry, its `import.meta.glob`s expanded) reaches no host
  * module and no `node:` builtin. Each guard also requires
  * the edge it protects to exist, so it is red until the fill lands and prints why.
@@ -133,7 +133,7 @@ test(
   { timeout: 120_000 },
   () => {
     const { seen, offenders } = closure(
-      [join(root, "apps/host/src/index.ts")],
+      [join(root, "apps/host/src/plugin.ts")],
       options("apps/host"),
       (specifier, target) =>
         /^(?:react(?:-dom)?(?:\/|$)|@tanstack\/react-|lucide-react)|\.(?:css|scss|less)$/.test(

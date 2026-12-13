@@ -28,7 +28,7 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
   );
 
   // Exact backend child entry used by dev-watch.ts. IPC lets this test retire only its own child.
-  const host = spawn(process.execPath, ["--import", "jiti/register", "src/dev.ts", "--no-tray"], {
+  const host = spawn(process.execPath, ["scripts/run-t3-pe.ts", "--frontend", "--no-tray"], {
     cwd,
     env: {
       ...process.env,
@@ -74,7 +74,11 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
       .poll(
         async () => {
           const service = await readServiceFile(appBase, name);
-          if (!service || service.pid !== host.pid || !output.includes("Browser: http"))
+          if (
+            !service ||
+            !output.includes(`T3 server pid=${service.pid}\n`) ||
+            !output.includes("Browser: http")
+          )
             return false;
           return fetch(`http://127.0.0.1:${service.port}/host/status`, {
             signal: AbortSignal.timeout(1_000),

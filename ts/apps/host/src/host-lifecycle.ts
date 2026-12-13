@@ -1,23 +1,16 @@
-import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { existsSync, readFileSync } from "node:fs";
-import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createServer } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
-import { Clock, Context, Deferred, Effect, Exit, Layer, Option, Schedule } from "effect";
-import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
+import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
+import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
-  discoverService,
   readServiceFile,
   sweepDeadServiceFiles,
-  type ServiceFile,
 } from "@pe/host-contracts/node/service-credentials";
 import {
   claimServiceHost,
-  chooseServicePort,
   rememberServicePort,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
@@ -28,18 +21,7 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 
-export type HostOwnership = Pick<
-  DesktopHostConfigValue,
-  | "executablePath"
-  | "lane"
-  | "processId"
-  | "serviceName"
-  | "sourceRoot"
-  | "installedRoot"
-  | "rootPath"
->;
 import { trayExecutable } from "./installed-tray.ts";
-import { ListenedAt, type ClaimTelemetry } from "./claim-telemetry.ts";
 import {
   runtimeOwnerRejection,
   trayOwnerArguments,
@@ -50,30 +32,27 @@ import { writeTerminalContext } from "./page-identity.ts";
 /** The SDK's refusal when the host's own start time could not be read in time; transient under load. */
 const unverifiedStartTimeReason = "The host process start time could not be verified.";
 
-// The dev script authorizes same-checkout dev takeover only; the SDK owns cooperative retirement.
-const DEV_TAKEOVER_ARGUMENT = "--take-over-host";
-/**
- * Lifecycle handles shared between the launch root and the request handlers (Pillar 3):
- * - `latch`: raced against `Layer.launch`; tripping it closes the launch scope so every finalizer
- *   runs (graceful server close, the T3 sidecar, service-file release), replacing the old
- *   `process.exit(0)` that skipped them.
- * - `handle`: resolved once the SDK claim (`claimServiceHost`) installs this host's identity on bind.
- *   The shutdown route awaits it to authorize with the claim's per-launch token; the claim owns the
- *   service-file lifecycle (write on claim, delete on release) — no locally minted token or writer.
- */
+/** What the service claim measured: how long the host took to listen and to win (or lose) the claim. */
+interface ClaimTelemetry {
+  /** Process start to the bound listener's claim request. */
+  readonly bootToListenMs: number;
+  /** Claim request to the claim acquired or finally refused, retries included. */
+  readonly claimMs: number;
+  /** SDK `claimServiceHost` calls made, at least one. */
+  readonly claimAttempts: number;
+}
+
 export class HostLifecycle extends Context.Service<
   HostLifecycle,
   {
-    readonly latch: Deferred.Deferred<void>;
     readonly handle: Deferred.Deferred<ServiceHostHandle>;
-    readonly onBound?: (port: number, claim: ClaimTelemetry) => void;
     /**
-     * Records a refused claim before the host dies. `ServiceFileLive` bounds it and swallows its
+     * Records a refused claim before the host dies. The claim bounds it and swallows its
      * failure, so shutdown never waits on telemetry.
      */
     readonly onClaimRefused?: (reason: string, claim: ClaimTelemetry) => Promise<void>;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
-    /** When mounted inside T3 (`T3PluginHost`), asks the outer host server process to shut down. */
+    /** Asks the serving T3 process to shut down. */
     readonly requestShutdown?: () => void;
   }
 >()("pe/HostLifecycle") {}
@@ -129,37 +108,17 @@ function buildHostDescriptor(
     // Declaring the health path is what gets this leg the `health` rung instead of the `tcp` one.
     health: hostProcessIdentity.healthPath,
     policy: {
-      evicts:
-        ownership.lane === "dev" && process.argv.includes(DEV_TAKEOVER_ARGUMENT) ? ["dev"] : [],
+      evicts: ownership.lane === "dev" && process.env.PE_DEV_TAKE_OVER_HOST === "1" ? ["dev"] : [],
     },
   };
 }
 
-/**
- * Claims sole ownership through the product's credential adapter over the SDK. The SDK
- * writes the identity file with the actual bound port, evicts a policy-permitted
- * incumbent end-to-end (SDK-owned — no local probe/takeover), and its handle deletes the file on
- * graceful shutdown. Depends on `HttpServer` so it runs after bind (the bound port is authoritative,
- * A10 discovery is file-based), and on `HostLifecycle` to publish the claim handle for the shutdown
- * route. A source host can wait out another supervisor's startup lease.
- */
-/**
- * Acquires the SDK service claim for `port` inside the current Scope, writes the exact
- * `schemaVersion 3` service receipt file, restores env vars on release, starts the installed tray
- * when configured, and resolves `HostLifecycle.handle`.
- * Shared verbatim by both standalone `ServiceFileLive` and the T3 server plugin `onListening`.
- */
-export const acquireHostServiceClaim = (port: number) =>
+export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
   Effect.gen(function* () {
     const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
       resolveDesktopHostConfig(),
     );
-    const { handle: handleDeferred, startTray, onBound, onClaimRefused } = yield* HostLifecycle;
-    // The bind time is captured when the listener binds, before the routes build. Uptime now is
-    // only the fallback for graphs that provide no server layer (standalone unit tests).
-    const listenedAt = yield* Effect.serviceOption(ListenedAt);
-    const bootToListenMs =
-      listenedAt._tag === "Some" ? listenedAt.value.ms : Math.round(process.uptime() * 1000);
+    const { handle: handleDeferred, startTray, onClaimRefused } = yield* HostLifecycle;
     const appBase = ownership.rootPath;
     // Both variables describe a host that is RUNNING — a spawned child reads them to call back
     // into this process. They become lies the moment the claim releases, so they are scoped to it
@@ -274,20 +233,19 @@ export const acquireHostServiceClaim = (port: number) =>
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
-    onBound?.(port, claim);
     if (ownership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),
         (dispose) => Effect.promise(dispose),
       );
     yield* Deferred.succeed(handleDeferred, handle);
-    return handle;
+    return { handle, claim };
   });
 
 /**
  * Graceful self-shutdown authorized by the SDK claim's per-launch token (`x-pe-service-token` header
- * or a JSON body `{ token }`), validated through `authorizeShutdownFor`. Respond 200 FIRST, then trip
- * the latch on a detached fiber so the response flushes before the launch scope tears the server down.
+ * or a JSON body `{ token }`), validated through `authorizeShutdownFor`. Respond before
+ * requesting shutdown so T3 can flush the response as it retires the plugin.
  * No dev-lane header guard: the installed-lane C# supervisor no longer evicts a healthy dev host (D4),
  * so the token alone is the authority.
  */
@@ -301,12 +259,12 @@ export const adminShutdownRoute = HttpRouter.add(
       );
       if (caller.kind !== "service" || caller.service !== ownership.serviceName)
         return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-      const { latch, requestShutdown } = yield* HostLifecycle;
+      const { requestShutdown } = yield* HostLifecycle;
 
       yield* Effect.forkDetach(
-        Deferred.succeed(latch, undefined).pipe(
-          Effect.andThen(Effect.yieldNow),
-          Effect.andThen(Effect.sync(() => requestShutdown?.())),
+        Effect.andThen(
+          Effect.yieldNow,
+          Effect.sync(() => requestShutdown?.()),
         ),
       );
       return yield* Response.json({ shuttingDown: true, lane: ownership.lane });
@@ -314,7 +272,7 @@ export const adminShutdownRoute = HttpRouter.add(
 );
 
 /** The native launcher owns PWA identity, registration and the browser's install flow. */
-export async function openWindow(
+async function openWindow(
   port: number,
   ownership: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ): Promise<void> {

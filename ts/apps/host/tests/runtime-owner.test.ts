@@ -18,16 +18,14 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
   const server = createServer();
   const port = () => (server.address() as { port: number }).port;
   const routes = hostStatusRoute.pipe(
-    Layer.provide(coreRequestIdentityMiddleware(port, config, false, Effect.succeed(undefined))),
+    Layer.provide(coreRequestIdentityMiddleware(port, config, Effect.succeed(undefined))),
   );
-  // effect-edge: island, phase 5
-  const latch = Effect.runSync(Deferred.make<void>());
   // effect-edge: island, phase 5
   const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
   const services = Layer.mergeAll(
     NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 }),
     desktopHostLayer(config, { ports: { principalVerifier: { port } } }),
-    Layer.succeed(HostLifecycle, { latch, handle, requestShutdown: () => {} }),
+    Layer.succeed(HostLifecycle, { handle, requestShutdown: () => {} }),
     NodeServices.layer,
   );
   // effect-edge: island, phase 5

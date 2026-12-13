@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web [--t3-dir PATH]] [--host-only] [--foreground] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -659,8 +659,8 @@ def setup(run: str, args: list[str]) -> None:
     host_only = "--host-only" in args
     web = "--web" in args
     t3_dirs = value_list(args, "--t3-dir")
-    if "--t3-dir" in args and (len(t3_dirs) != 1 or not web or installed):
-        sys.exit("--t3-dir requires one built T3 directory and the dev --web lane")
+    if "--t3-dir" in args and (len(t3_dirs) != 1 or installed):
+        sys.exit("--t3-dir requires one built T3 directory and a dev setup")
     t3_dir = Path(t3_dirs[0]).resolve() if t3_dirs else None
     if t3_dir and not (t3_dir / "apps/server/dist/bin.mjs").is_file():
         sys.exit("--t3-dir must contain apps/server/dist/bin.mjs")
@@ -694,9 +694,10 @@ def setup(run: str, args: list[str]) -> None:
         if code:
             sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
     host_cwd = CHECKOUT / "ts" / "apps" / "host"
-    if web:
-        if not t3_dir and run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=host_cwd):
+    if not installed and not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
+        if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=host_cwd):
             sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
+    if web:
         if run_command("pnpm", "--filter", "@pe/host", "build:plugin", cwd=CHECKOUT / "ts"):
             sys.exit("Pe plugin build failed; setup did not acquire resources.")
         if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
@@ -755,7 +756,7 @@ def setup(run: str, args: list[str]) -> None:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             state["t3Port"] = listener.getsockname()[1]
-        state["t3Dir"] = str(t3_dir) if t3_dir else None
+    state["t3Dir"] = str(t3_dir) if t3_dir else None
     save(run, state)
     log(run, f"setup {run} at {state['commit']}: home {home}, docs {docs}, Revit before {state['revitBefore']}")
 
@@ -764,14 +765,14 @@ def setup(run: str, args: list[str]) -> None:
         return
 
     host_env = env(state)
+    host_env["PE_LANE"] = "dev"
+    command = ["node", str(host_cwd / "scripts" / "run-t3-pe.ts")]
+    if t3_dir:
+        command.extend(["--t3-dir", str(t3_dir)])
     if web:
-        host_env["PE_LANE"] = "dev"
-        command = ["node", str(host_cwd / "scripts" / "run-t3-pe.ts"),
-                   *(["--t3-dir", str(t3_dir)] if t3_dir else []),
-                   "--port", str(state["t3Port"]),
-                   "--base-dir", str(home.parent / "t3")]
+        command.extend(["--port", str(state["t3Port"]), "--base-dir", str(home.parent / "t3")])
     else:
-        command = [find_vp(), "run", "start"]
+        command.append("--no-web")
     with (root / "host.log").open("ab") as host_log:
         process = subprocess.Popen(
             command, cwd=host_cwd, env=host_env,
