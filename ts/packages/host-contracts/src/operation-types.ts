@@ -699,96 +699,349 @@ export const settingsTiersWrittenSchema = Schema.Struct({
   at: Schema.String,
 });
 
+export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> = Omit<
+  HostOperationDefinition,
+  "intent"
+> & {
+  readonly key: K;
+  readonly origin: "host-local";
+  readonly principal?: readonly ("human" | "pea")[];
+};
+
+type BuiltinOperation = Omit<
+  HostLocalCatalogEntry<string>,
+  | "key"
+  | "origin"
+  | "subject"
+  | "touches"
+  | "cardinality"
+  | "needs"
+  | "effect"
+  | "costTier"
+  | "visibility"
+  | "requestTypeName"
+> &
+  Partial<Pick<HostLocalCatalogEntry<string>, "effect" | "costTier" | "visibility">> & {
+    response: Schema.Top;
+  } & (
+    | { request?: never; requestTypeName?: never }
+    | { request: Schema.Top; requestTypeName: string }
+  );
+
+/** Local wire schemas and discovery are authored together. Products add their own rows. */
 export const builtinLocalSchemas = {
-  "toolbar.ribbon.read": { request: ribbonReadRequestSchema, response: ribbonReadDataSchema },
-  "settings.tiers.read": {
-    request: settingsTiersReadRequestSchema,
-    response: settingsTiersDataSchema,
+  "pointers.point": {
+    request: pointersPointRequestSchema,
+    response: pointersDataSchema,
+    // Pointing writes thread meta through the action door, never Revit or Work.
+    effect: "SessionWrite",
+    principal: ["pea"],
+    displayName: "Point At",
+    description:
+      "Highlight a subject or route place for the person in this thread, without changing their selection, URL or camera. target is a SubjectRef code, or the route's attention field text (route:<r>.view fields). It remains until pointers.dismiss; a durable note is a separate findings.say.",
+    requestTypeName: "PointersPointRequest",
+    responseTypeName: "PointersData",
+    searchTerms: ["point", "point at", "highlight", "show me", "this one", "pointer", "attention"],
   },
-  "settings.tiers.write": {
-    request: settingsTiersWriteRequestSchema,
-    response: settingsTiersWrittenSchema,
+  "pointers.list": {
+    request: pointersThreadRequestSchema,
+    response: pointersDataSchema,
+    principal: ["human", "pea"],
+    displayName: "Pointers",
+    description: "List what this thread is pointing at, newest last.",
+    requestTypeName: "PointersThreadRequest",
+    responseTypeName: "PointersData",
+    searchTerms: ["pointers", "pointing", "highlighted"],
   },
-  "aps.auth.login": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-  },
-  "aps.auth.logout": {
-    request: Schema.Struct({}),
-    response: apsLogoutResultSchema,
-  },
-  "aps.auth.status": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-  },
-  "aps.auth.token": {
-    request: apsTokenRequestSchema,
-    response: apsTokenResultSchema,
-  },
-  "bridge.sessions.list": {
-    response: bridgeSessionsListSchema,
-  },
-  "bridge.sessions.summary": {
-    response: hostSessionSummaryDataSchema,
-  },
-  "host.status": {
-    response: hostProbeDataSchema,
+  "pointers.dismiss": {
+    request: pointersDismissRequestSchema,
+    response: pointersDataSchema,
+    effect: "SessionWrite",
+    principal: ["human", "pea"],
+    displayName: "Dismiss Pointer",
+    description: "Remove one pointer from this thread's list by id.",
+    requestTypeName: "PointersDismissRequest",
+    responseTypeName: "PointersData",
+    searchTerms: ["dismiss", "pointer", "unpoint"],
   },
   "host.shell.open": {
     request: hostShellOpenRequestSchema,
     response: hostShellOpenDataSchema,
-  },
-  "pointers.point": { request: pointersPointRequestSchema, response: pointersDataSchema },
-  "pointers.list": { request: pointersThreadRequestSchema, response: pointersDataSchema },
-  "pointers.dismiss": { request: pointersDismissRequestSchema, response: pointersDataSchema },
-  "host.topology": {
-    response: hostTopologyDataSchema,
-  },
-  "logs.tail": {
-    request: hostLogsRequestSchema,
-    response: hostLogsDataSchema,
+    effect: "SessionWrite",
+    principal: ["human", "pea"],
+    displayName: "Open Path",
+    description:
+      "Open an existing absolute file or directory path with the operating system default handler. No Revit session is needed.",
+    visibility: "EscalationVisible",
+    costTier: "Mutation",
+    requestTypeName: "HostShellOpenRequest",
+    responseTypeName: "HostShellOpenData",
+    searchTerms: ["host", "shell", "open", "file", "directory", "default app", "artifact"],
   },
   "pod.list": {
     request: podListRequestSchema,
+    requestTypeName: "NoRequest",
     response: Schema.Union([podListResponseSchema, podListIdentityResponseSchema]),
+    displayName: "Pods",
+    description:
+      "Every installed pod under Pods in the content home: manifest id, name, version, folder, entrypoints, and members with sha256 and $schema. Members only — runs under output/ answer to pod.runs. Diagnostics cover the manifest only; a bad member never hides its siblings.",
+    responseTypeName: "PodList",
+    searchTerms: ["pods", "members", "settings", "specs", "list", "browse"],
   },
   "pod.capture": {
     request: podCaptureRequestSchema,
     response: podCaptureResponseSchema,
+    displayName: "Capture Pod",
+    description:
+      "One installed pod's frozen execution input by manifest id: admitted member bytes (memberBundle), entrypoints and canonical contribution keys, read once from its admitted package. A pod with error diagnostics refuses. No Revit session is needed.",
+    visibility: "ExpertOnly",
+    requestTypeName: "PodCaptureRequest",
+    responseTypeName: "PodCapture",
+    searchTerms: ["pod", "capture", "source", "bundle", "entrypoints", "palette"],
   },
   "pod.export": {
     request: podExportRequestSchema,
     response: podExportResponseSchema,
+    effect: "SessionWrite",
+    displayName: "Export Pod",
+    description:
+      "Export an installed pod (by manifest id) as a .zip archive at an absolute path, without Revit. Foreign $include/$preset fragments are vendored under settings/_vendor/<id>/ with references rewritten to @local/_vendor/<id>/...; PeScripts.csproj is made portable; captures a member names travel as captures/<sha>.png. Bindings, grants and run output never travel. Every rewrite is reported with hashes before and after; a missing capture or foreign member refuses.",
+    costTier: "Mutation",
+    requestTypeName: "PodExportRequest",
+    responseTypeName: "PodExport",
+    searchTerms: ["pod", "export", "publish", "share", "zip", "archive", "vendor"],
   },
   "pod.import": {
     request: podImportRequestSchema,
     response: podImportResponseSchema,
+    effect: "SessionWrite",
+    displayName: "Import Pod",
+    description:
+      "Import a pod .zip archive into a new folder under Pods in the content home (default: the manifest id), without Revit. Bounded, all-or-nothing: refuses an installed id, an existing folder, host state, traversal, links, case twins or oversized entries. Bytes land unchanged; the import record (archive sha256, archive name, date) is this machine's state, not a file in the pod; carried captures join this host's store by hash.",
+    costTier: "Mutation",
+    requestTypeName: "PodImportRequest",
+    responseTypeName: "PodImport",
+    searchTerms: ["pod", "import", "install", "zip", "archive"],
   },
   "pod.promote": {
     request: podPromoteRequestSchema,
     response: podPromoteResponseSchema,
+    effect: "SessionWrite",
+    displayName: "Promote Page to Pod",
+    description:
+      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts, exported and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; its binding and event log do not travel. Returns the promoted Page's key.",
+    costTier: "Mutation",
+    requestTypeName: "PodPromoteRequest",
+    responseTypeName: "PodPromote",
+    searchTerms: ["pod", "promote", "page", "share", "publish", "wrap"],
   },
   "pod.runs": {
     request: podRunsRequestSchema,
     response: podRunsResponseSchema,
+    displayName: "Pod Runs",
+    description:
+      "One pod's run receipts in this machine's state (Runs/<pod id>/<runId>/), newest first, optionally narrowed to one member path. A run folder with no readable receipt still lists, with the reason.",
+    requestTypeName: "PodRunsRequest",
+    responseTypeName: "PodRuns",
+    searchTerms: ["pod", "runs", "receipts", "output", "apply", "history"],
   },
   "pod.member.read": {
     request: podMemberSchema,
     response: podMemberReadResponseSchema,
+    displayName: "Read Pod Member",
+    description: "Read one pod member's exact text and sha256, addressed as { pod, path }.",
+    requestTypeName: "PodMember",
+    responseTypeName: "PodMemberRead",
+    searchTerms: ["pod", "member", "read", "open", "spec", "settings"],
   },
   "pod.member.write": {
     request: podMemberWriteRequestSchema,
     response: podMemberWrittenSchema,
+    effect: "SessionWrite",
+    displayName: "Write Pod Member",
+    description:
+      "Create a new pod member; refuses an existing path. Returns the written sha256. Capture and save-as-new use this.",
+    visibility: "EscalationVisible",
+    costTier: "Mutation",
+    requestTypeName: "PodMemberWriteRequest",
+    responseTypeName: "PodMemberWritten",
+    searchTerms: ["pod", "member", "write", "create", "capture", "spec"],
   },
   "pod.member.save": {
     request: podMemberSaveRequestSchema,
     response: podMemberWrittenSchema,
+    effect: "SessionWrite",
+    displayName: "Save Pod Member",
+    description:
+      "Overwrite an existing pod member only when expectedSha256 names its current bytes. Returns the new sha256.",
+    visibility: "EscalationVisible",
+    costTier: "Mutation",
+    requestTypeName: "PodMemberSaveRequest",
+    responseTypeName: "PodMemberWritten",
+    searchTerms: ["pod", "member", "save", "overwrite", "edit", "spec"],
   },
   "pod.member.compose": {
     request: podMemberComposeRequestSchema,
     response: podMemberComposeResponseSchema,
+    effect: "SessionWrite",
+    displayName: "Compose Pod Member",
+    description:
+      "Validate a member or unsaved draft: JSON schema structure in the host (offline), composition and semantic checks through the Revit session when one is attached. Without a session, $include/$preset members report that composition needs Revit.",
+    costTier: "Bounded",
+    requestTypeName: "PodMemberComposeRequest",
+    responseTypeName: "PodMemberComposeResponse",
+    searchTerms: ["pod", "member", "compose", "validate", "schema", "include", "preset"],
   },
-} as const;
+  "toolbar.ribbon.read": {
+    request: ribbonReadRequestSchema,
+    response: ribbonReadDataSchema,
+    displayName: "Read Toolbar Ribbon",
+    description: "Resolve the configured toolbar Page in each tier for the requested document.",
+    costTier: "Bounded",
+    requestTypeName: "RibbonReadRequest",
+    responseTypeName: "RibbonReadData",
+    searchTerms: ["toolbar", "ribbon", "firm", "project", "mine", "page"],
+  },
+  "settings.tiers.read": {
+    request: settingsTiersReadRequestSchema,
+    response: settingsTiersDataSchema,
+    displayName: "Read Setting Tiers",
+    description:
+      "Read Settings/<owner>.json from the user home, the target model's project home and the firm home. Each tier names its home, or says why none was found; the most specific tier that states a value serves it.",
+    requestTypeName: "SettingsTiersReadRequest",
+    responseTypeName: "SettingsTiersData",
+    searchTerms: ["settings", "tier", "firm", "project", "user", "criteria", "provenance"],
+  },
+  "settings.tiers.write": {
+    request: settingsTiersWriteRequestSchema,
+    response: settingsTiersWrittenSchema,
+    effect: "SessionWrite",
+    displayName: "Save Setting At Tier",
+    description:
+      "Save a value at { owner, tier, path } or apply a changes list together in one Settings/<owner>.json file. The expectedSha256 must name the file's current bytes (null: no file yet). A null value removes it from the tier. One home-write receipt records the file, the writer and the prior bytes.",
+    visibility: "EscalationVisible",
+    costTier: "Mutation",
+    requestTypeName: "SettingsTiersWriteRequest",
+    responseTypeName: "SettingsTiersWritten",
+    searchTerms: ["settings", "tier", "save", "firm", "project", "override", "criteria"],
+  },
+  "aps.auth.status": {
+    request: apsTokenRequestSchema,
+    response: apsPersistedTokenStatusSchema,
+    displayName: "APS Auth Status",
+    description:
+      "Autodesk Platform Services persisted-token status for the requested scope profile.",
+    visibility: "EscalationVisible",
+    requestTypeName: "ApsTokenRequest",
+    responseTypeName: "ApsPersistedTokenStatus",
+    searchTerms: ["aps", "autodesk", "auth", "token", "status", "credentials"],
+  },
+  "aps.auth.login": {
+    request: apsTokenRequestSchema,
+    response: apsPersistedTokenStatusSchema,
+    effect: "SessionWrite",
+    principal: ["human"],
+    displayName: "APS Auth Login",
+    description: "Begin an Autodesk Platform Services auth flow and persist the resulting token.",
+    visibility: "EscalationVisible",
+    costTier: "Bounded",
+    requestTypeName: "ApsTokenRequest",
+    responseTypeName: "ApsPersistedTokenStatus",
+    searchTerms: ["aps", "autodesk", "auth", "login", "sign in", "oauth"],
+  },
+  "aps.auth.logout": {
+    request: Schema.Struct({}),
+    requestTypeName: "NoRequest",
+    response: apsLogoutResultSchema,
+    effect: "SessionWrite",
+    principal: ["human"],
+    displayName: "APS Auth Logout",
+    description: "Clear the persisted Autodesk Platform Services token.",
+    visibility: "EscalationVisible",
+    responseTypeName: "ApsLogoutResult",
+    searchTerms: ["aps", "autodesk", "auth", "logout", "sign out"],
+  },
+  "aps.auth.token": {
+    request: apsTokenRequestSchema,
+    response: apsTokenResultSchema,
+    displayName: "APS Access Token",
+    description:
+      "Fetch a valid Autodesk Platform Services access token for the requested scope profile.",
+    visibility: "EscalationVisible",
+    costTier: "Bounded",
+    requestTypeName: "ApsTokenRequest",
+    responseTypeName: "ApsTokenResult",
+    searchTerms: ["aps", "autodesk", "token", "access token", "scope"],
+  },
+  "host.topology": {
+    response: hostTopologyDataSchema,
+    displayName: "Session Topology",
+    description:
+      "The operator's map in one snapshot: host identity/health plus every connected Revit session (custody, lane, pe-revit session id, pid, open documents). Replaces the host.status + bridge.sessions.list join; observedAtUtc stamps freshness (host clock).",
+    responseTypeName: "HostTopologyData",
+    searchTerms: ["topology", "sessions", "glance", "operator", "map", "connected", "lanes"],
+  },
+  "host.status": {
+    response: hostProbeDataSchema,
+    displayName: "Host Status",
+    description:
+      "Host process health: contract versions, bridge connectivity, lane, and agent-runtime availability.",
+    visibility: "ExpertOnly",
+    responseTypeName: "HostProbeData",
+    searchTerms: ["host", "status", "health", "diagnostics", "contract", "runtime", "lane"],
+  },
+  "bridge.sessions.summary": {
+    response: hostSessionSummaryDataSchema,
+    displayName: "Bridge Session Summary",
+    description:
+      "Active Revit session summary: open document, available modules, and runtime assemblies.",
+    visibility: "EscalationVisible",
+    responseTypeName: "HostSessionSummaryData",
+    searchTerms: ["bridge", "session", "summary", "active document", "modules"],
+  },
+  "bridge.sessions.list": {
+    response: bridgeSessionsListSchema,
+    displayName: "Bridge Sessions",
+    description: "All connected Revit bridge sessions (process id, version, open documents).",
+    visibility: "ExpertOnly",
+    responseTypeName: "BridgeSessionsListData",
+    searchTerms: ["bridge", "sessions", "list", "connected", "revit"],
+  },
+  "logs.tail": {
+    request: hostLogsRequestSchema,
+    response: hostLogsDataSchema,
+    displayName: "Tail Logs",
+    description: "Tail the host and Revit add-in log files for diagnostics.",
+    visibility: "EscalationVisible",
+    requestTypeName: "HostLogsRequest",
+    responseTypeName: "HostLogsData",
+    searchTerms: ["logs", "tail", "host log", "revit log", "diagnostics"],
+  },
+} satisfies Readonly<Record<string, BuiltinOperation>>;
+
+/** GET /ops lists these beside native operations, without needing a Revit session. */
+export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
+  Object.keys(builtinLocalSchemas) as TsOnlyOperationKey[]
+).map((key) => {
+  const {
+    request: _request,
+    response: _response,
+    ...metadata
+  }: BuiltinOperation = builtinLocalSchemas[key];
+  return {
+    key,
+    origin: "host-local",
+    subject: "None",
+    touches: "Metadata",
+    cardinality: "One",
+    needs: "nothing",
+    effect: "Read",
+    costTier: "Cheap",
+    visibility: "DefaultVisible",
+    requestTypeName: "NoRequest",
+    ...metadata,
+  };
+});
 
 /**
  * The platform's own local operations. A product's keys are declared by the generated operations
@@ -809,27 +1062,6 @@ type TsOnlyResponse<K extends TsOnlyOperationKey> = SchemaType<
 export function isHostOperationKey(key: string): key is HostOperationKey {
   return hostOperationKeySet.has(key);
 }
-
-export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> = Omit<
-  HostOperationDefinition,
-  "intent"
-> & {
-  readonly key: K;
-  readonly origin: "host-local";
-  readonly principal?: readonly ("human" | "pea")[];
-};
-
-/**
- * Discovery metadata for the TS-only (host-local) ops so `GET /ops` lists them next to the Revit
- * bridge ops — pe_find, the pea `operations` command, and the web ops page all read
- * that one catalog. These ops dispatch locally (call-route.ts) and don't need a Revit session.
- *
- * `origin:"host-local"` marks them so host-typegen SKIPS them: their request/response types are the
- * hand-authored schemas above (builtinLocalSchemas), not generated from the live catalog, and the
- * entries carry no request/response schema JSON. Keep exactly one entry per builtinLocalSchemas
- * key — the index test asserts full coverage.
- */
-export { builtinLocalCatalog } from "./pe-api.ts";
 
 /**
  * Strict key space for the typed client surface: only keys the checked-in

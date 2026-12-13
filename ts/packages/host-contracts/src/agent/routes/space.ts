@@ -134,8 +134,6 @@ export const SPACE_LAYERS = [
 ] as const;
 
 export const spaceAddress = {
-  path: "/space",
-  title: "Space",
   fields: {
     ...spaceFields,
     /** The layers the picture draws, in `SPACE_LAYERS` order. */
@@ -150,4 +148,4 @@ export const spaceAddress = {
     policy:
       "Change the visible captured Space picture using mode, viewport, cuts, selected, hidden, isolated and layers. Scene is read-only. Use exact element keys from this loaded scene, preserving document and link identity; unknown members are refused. Isolation all shows every element; an empty isolation shows none. Viewport must match the mode, or be empty to fit. Cuts use the scene frame. Capture takes elementIds as explicit reading input, never Page state. View changes never capture, recapture, select in Revit or write Work.",
   },
-} satisfies RouteDeclaration;
+} satisfies Omit<RouteDeclaration, "path" | "title">;

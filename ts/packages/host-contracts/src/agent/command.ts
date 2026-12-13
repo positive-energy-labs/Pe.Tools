@@ -18,8 +18,7 @@ import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
 import { heldSchema } from "./guards.ts";
-import type { PeApiSchemas, PeRouteTable } from "../pe-api.ts";
-type CommandRouteId = keyof PeRouteTable<PeApiSchemas>;
+import type { PeRouteId } from "./command-catalog.ts";
 
 export const workHandleSchema = z.strictObject({
   key: workKeySchema,
@@ -183,7 +182,7 @@ export interface Command<I = unknown, R = unknown> {
   effect: "query" | "command";
   /** Local scope; absent only when native leaves own the effect. */
   catalogEffect?: Exclude<import("./catalog.ts").CatalogAxes["effect"], "Unset">;
-  via?: { readonly route: CommandRouteId };
+  via?: { readonly route: PeRouteId };
   input: z.ZodType<I>;
   result?: z.ZodType<R>;
   /** Executable hooks, shared with the host write boundary; never unresolved symbol names. */

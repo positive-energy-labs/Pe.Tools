@@ -140,8 +140,8 @@
     "prepublishOnly": "vp run build",
     "codegen:sdk-wire": "node scripts/sdk-wire.ts",
     "codegen:export": "python ../../../tools/workstation.py with-sdk-source -- dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Catalog -c Debug.R25 -- --out .cache/ops-catalog.json",
-    "codegen": "node scripts/sdk-wire.ts && node scripts/ops-catalog-hash.ts",
-    "codegen:check": "node scripts/sdk-wire.ts --check",
+    "codegen": "node scripts/sdk-wire.ts && node scripts/ops-catalog-hash.ts && node scripts/route-links-cs.ts",
+    "codegen:check": "node scripts/sdk-wire.ts --check && node scripts/route-links-cs.ts --check",
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {

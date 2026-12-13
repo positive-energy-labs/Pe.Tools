@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { documentKeyCodec } from "./document-key.ts";
-import { routeDirectory } from "./route-directory.ts";
 import { INVALID, type Codec } from "./page-keys.ts";
 import {
   jsonValue,
@@ -19,7 +18,8 @@ import {
   type RouteField,
 } from "./route-field.ts";
 import { carryKeys, serializeRouteQuery, windowKeys, type Carry } from "./route-query.ts";
-import { routeAddresses } from "./routes/index.ts";
+import { routeDeclarations, type RouteKey } from "./route-manifest.ts";
+export type { RouteKey } from "./route-manifest.ts";
 import { threadListFields } from "./routes/shared.ts";
 export {
   placeQuery,
@@ -33,14 +33,12 @@ export {
 /**
  * A route's address, deep: `routeAddress(route)` is the one door every caller reaches a route through,
  * its typed Page, URL and link, history rule, transition and Pea's lease, all derived from the
- * fields its address table row (`routes/table.generated.ts`) declares over the kernel in `route-field.ts`; nothing here declares a
- * key. A new capability grows as a member of `RouteAddress`, never as a loose helper beside it.
+ * fields its row in `route-manifest.ts` declares over the kernel in `route-field.ts`.
  */
 
 /* ── Types ───────────────────────────────────────────────────────────────────── */
 
-type Routes = typeof routeAddresses;
-export type RouteKey = keyof Routes;
+type Routes = typeof routeDeclarations;
 type FieldsOf<R extends RouteKey> = Routes[R]["fields"] & typeof threadListFields;
 type SchemaOf<F> = F extends { schema: infer S extends z.ZodType } ? S : never;
 type KeysWhere<F, M> = { [K in keyof F]: F[K] extends M ? K : never }[keyof F] & string;
@@ -70,9 +68,12 @@ type LinkPage<R extends RouteKey> = R extends RouteKey
   ? Closed<Partial<Pick<Fielded<R>, ShareKey<R> & keyof Fielded<R>>>>
   : never;
 
-export type RouteViewRoute = {
+type AddressWithLease = {
   [R in RouteKey]: Routes[R] extends { agent: object } ? R : never;
 }[RouteKey];
+export type RouteViewRoute = {
+  [R in AddressWithLease]: Routes[R] extends { manifest: object } ? R : never;
+}[AddressWithLease];
 
 type LinkedPage<R extends RouteKey> = R extends RouteKey
   ? LinkPage<R> & Omit<Carry, keyof FieldsOf<R>>
@@ -127,9 +128,9 @@ interface RouteAddress<R extends RouteKey> {
    */
   transition<P extends Partial<RoutePage<R>>>(current: P, patch: Partial<P>): Moved<P>;
   /** A union of routes that mixes leasing and non-leasing ones may or may not hold a lease. */
-  readonly agent: [R] extends [RouteViewRoute]
+  readonly agent: [R] extends [AddressWithLease]
     ? RouteLease
-    : [Extract<R, RouteViewRoute>] extends [never]
+    : [Extract<R, AddressWithLease>] extends [never]
       ? undefined
       : RouteLease | undefined;
 }
@@ -179,7 +180,7 @@ const writeField = (field: RouteField, value: unknown): string | undefined => {
 type Page = Record<string, unknown>;
 
 function build(route: RouteKey) {
-  const spec = routeAddresses[route] as RouteDeclaration;
+  const spec = routeDeclarations[route] as RouteDeclaration;
   const fields: Fields = { ...threadListFields, ...spec.fields };
   const conflict = spec.conflict;
   const urlKeys = Object.keys(fields);
@@ -365,7 +366,7 @@ export function placeFieldsOf(route: string, registered?: RegisteredPlace): Plac
   if (placePolicy(builtin) === "none") return null;
   let table = builtinTables.get(builtin);
   if (!table) {
-    const fields: Fields = { ...threadListFields, ...routeAddresses[builtin].fields };
+    const fields: Fields = { ...threadListFields, ...routeDeclarations[builtin].fields };
     table = Object.fromEntries(Object.entries(fields).map(([name, f]) => [name, placeField(f)]));
     builtinTables.set(builtin, table);
   }
@@ -480,7 +481,7 @@ export function canonicalPlace(
     page[name] = parsed.data;
   }
   const builtin = routeOf(route);
-  if (builtin && !("module" in routeAddresses[builtin])) {
+  if (builtin && !("module" in routeDeclarations[builtin])) {
     const at = routeAddress(builtin);
     // The route's rule between fields, as a move from the bare Place: a named key that breaks
     // it is refused, so a stored Place is never one `read` would silently fit.
@@ -503,7 +504,7 @@ export function canonicalPlace(
 
 export function placePolicy(route: string) {
   const key = routeOf(route);
-  const declaration = key ? routeAddresses[key] : undefined;
+  const declaration = key ? routeDeclarations[key] : undefined;
   return declaration && "placePolicy" in declaration ? declaration.placePolicy : undefined;
 }
 
@@ -529,7 +530,7 @@ export function placeBinding(
 /* ── The registry ────────────────────────────────────────────────────────────── */
 
 // `Object.keys` types its keys as `string`; these are exactly the registry's.
-export const routeKeys = Object.keys(routeAddresses) as [RouteKey, ...RouteKey[]];
+export const routeKeys = Object.keys(routeDeclarations) as [RouteKey, ...RouteKey[]];
 
 /** The route a key names, or null: the check for a route that arrives as text. */
 export const routeOf = (key: string): RouteKey | null =>
@@ -537,13 +538,10 @@ export const routeOf = (key: string): RouteKey | null =>
 
 /** The route whose path `pathname` is, or null. */
 export const routeAt = (pathname: string): RouteKey | null =>
-  routeKeys.find((key) => routeAddresses[key].path === pathname) ?? null;
+  routeKeys.find((key) => routeDeclarations[key].path === pathname) ?? null;
 
 /** The routes that lease a mounted view to Pea. */
-// `filter` cannot narrow by a declaration's `agent` member; `RouteViewRoute` is the same rule, typed.
-export const routeViewRoutes = routeDirectory
-  .map(({ directory }) => (directory.path.slice(1) || "home") as RouteKey)
-  .filter((route) => route in routeAddresses && "agent" in routeAddresses[route]) as [
-  RouteViewRoute,
-  ...RouteViewRoute[],
-];
+export const routeViewRoutes = routeKeys.filter((key): key is RouteViewRoute => {
+  const route = routeDeclarations[key];
+  return "manifest" in route && "agent" in route;
+});
