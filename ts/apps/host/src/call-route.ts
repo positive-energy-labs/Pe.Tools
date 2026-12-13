@@ -36,8 +36,6 @@ import {
   RevitRead,
   RhvacRunner,
   RunRegistry,
-  documentFreshnessVersion,
-  sessionFreshnessVersion,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
@@ -45,13 +43,6 @@ import {
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
-import {
-  canonicalJson,
-  type HostNativeRead,
-  type NativeReadInput,
-} from "@pe/host-internal/native-read";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import { RequestIdentity as InternalRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { commandTool } from "@pe/product-catalog/actions";
@@ -79,7 +70,7 @@ import {
 } from "./command-registry.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
-import { fleetResolveSession, projectReader } from "./fleet-helpers.ts";
+import { projectReader } from "./fleet-helpers.ts";
 import { runPods } from "./pod-command-helpers.ts";
 import {
   admitAnonymousCall,
@@ -856,6 +847,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
       homes,
       homesServices,
       pagePreviewCapturer,
+      nativeRead: revitRead,
     },
     localDispatch,
     composition?.origin,

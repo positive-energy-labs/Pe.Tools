@@ -1,7 +1,6 @@
 import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "../src/command-registry.ts";
-import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
-import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
+import { RequestIdentity } from "@pe/host-core";
 import { RouteWorkspace } from "@pe/runtime";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
@@ -271,7 +270,7 @@ function peMounts() {
 
 async function expectBootRefusal(
   web: {
-    handler: (request: Request, context: Context.Context<RequestIdentityKey>) => Promise<Response>;
+    handler: (request: Request, context: Context.Context<RequestIdentity>) => Promise<Response>;
     dispose: () => Promise<void>;
   },
   error: string,
@@ -280,7 +279,11 @@ async function expectBootRefusal(
     await expect(
       web.handler(
         new Request("http://host/absent"),
-        Context.make(RequestIdentity, admittedRequestIdentity({ kind: "anonymous" }, {})),
+        Context.make(RequestIdentity, {
+          caller: { kind: "anonymous" },
+          requestId: crypto.randomUUID(),
+          readOnly: true,
+        }),
       ),
     ).rejects.toThrow(new Error(error));
   } finally {

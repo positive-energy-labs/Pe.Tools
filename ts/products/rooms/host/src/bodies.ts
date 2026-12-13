@@ -9,10 +9,10 @@ import {
 } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { HostBodies } from "@pe/host-contracts/agent/product";
-import { Refused } from "@pe/host-core";
-import { HostNativeRead } from "@pe/host-internal/native-read";
+import { Refused, RevitRead } from "@pe/host-core";
+import { matchRosterDocument } from "@pe/host-internal/target-homes";
 import { io, type EmitCall, type LocalRun } from "@pe/host-internal/product";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import { product } from "@pe/rooms-contract/product";
 import {
@@ -91,14 +91,14 @@ export const files: Bodies["files"] = {
 
 // Unannotated, so `implement()` checks the table against what the declaration emits.
 export const emits = {
-  observations: Effect.fnUntraced(function* ({
-    target,
-    key,
-    request,
-    scope,
-    selected,
-  }: EmitCall["call"]) {
-    const document = yield* selected;
+  observations: Effect.fnUntraced(function* ({ target, request, scope }: EmitCall["call"]) {
+    const native = yield* RevitRead;
+    const documents = yield* native.documents;
+    const document = matchRosterDocument(
+      documents.filter((row) => !scope.bridgeSessionId || row.sessionId === scope.bridgeSessionId),
+      target,
+      scope.documentFence,
+    );
     if (!document?.address)
       return yield* new Refused({
         problem: "takeoffs.snapshot",
@@ -106,23 +106,26 @@ export const emits = {
         status: 409,
       });
     const at = addressSchema.parse(document.address);
-    const native = yield* HostNativeRead;
-    // Both natives are per-caller admitted and joined by NativeReads: a peer fetch shares them.
+    const exact = { kind: "document" as const, ...document.act, session: document.sessionId };
     const [result, index] = yield* Effect.all(
       [
-        native.read({ key, input: request ?? {}, scope }),
-        native.read({
-          key: "revit.catalog.project-index",
-          input: takeoffProjectIndexRequest,
-          scope,
+        native.native("takeoffs.snapshot", {
+          request: nativeRequestSchema("takeoffs.snapshot").parse(request ?? {}),
+          target: exact,
+          via: null,
+        }),
+        native.native("revit.catalog.project-index", {
+          request: takeoffProjectIndexRequest,
+          target: exact,
+          via: null,
         }),
       ],
       { concurrency: "unbounded" },
     );
     const snapshot = projectTakeoffSnapshot(
-      nativeResponseSchema("takeoffs.snapshot").parse(result.value),
+      nativeResponseSchema("takeoffs.snapshot").parse(result.body),
       document.title,
-      projectTakeoffViews(nativeResponseSchema("revit.catalog.project-index").parse(index.value)),
+      projectTakeoffViews(nativeResponseSchema("revit.catalog.project-index").parse(index.body)),
     );
     if (!sameAddress(snapshot.reading.at, at))
       return yield* new Refused({
@@ -130,19 +133,10 @@ export const emits = {
         message: "Snapshot returned a different document",
         status: 409,
       });
-    // The native reply confirmed the lifetime it read; a capture without one is no evidence.
-    const ranOn = result.actualTarget.openDocumentLifetime;
-    if (!("key" in ranOn) || ranOn.key !== target)
-      return yield* new Refused({
-        problem: "takeoffs.snapshot",
-        message: "Snapshot did not confirm the requested document",
-        status: 409,
-      });
     return {
-      capture: live(ranOn, snapshot),
-      value: result.value,
-      nativeRequestId: result.nativeRequestId,
-      ranOn,
+      capture: live(document.act, snapshot),
+      value: result.body,
+      ranOn: document.act,
       document: document.address,
     };
   }),

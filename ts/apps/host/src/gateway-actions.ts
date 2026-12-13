@@ -28,7 +28,6 @@ import { Effect, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { directorySnapshot } from "./command-reads.ts";
 import { refreshProjectContent } from "./content-roots.ts";
 import { type DesktopHostConfigValue } from "./desktop-config.ts";
 import { checkFailure, fleetResolveSession } from "./fleet-helpers.ts";
@@ -386,7 +385,10 @@ export function gatewayExecutor(
             consumes.push({
               kind: "directory",
               probe: { path: source },
-              expected: directorySnapshot(captured),
+              expected: {
+                members: captured.members.map(({ path, sha256 }) => ({ path, sha256 })),
+                diagnostics: captured.diagnostics,
+              },
             });
             const files = promotedArchive(
               {

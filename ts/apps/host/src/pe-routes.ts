@@ -62,8 +62,6 @@ import {
   type ParsedPeInput,
   type ThreadPresence,
 } from "@pe/host-contracts/pe-api";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import type { DoorFailure } from "@pe/host-internal/request-contracts";
 import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import {
@@ -93,7 +91,7 @@ import { refusalHeaders, workActorOf } from "./gateway-catalog.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { ThreadPointerPort } from "./thread-pointers.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { httpProblems, isDoorFailure } from "./http-problems.ts";
+import { InvalidRead, type DoorFailure, httpProblems, isDoorFailure } from "./http-problems.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { podIconResponse, type AdmittedPackage } from "./packages.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";

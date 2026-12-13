@@ -11,7 +11,7 @@
 import { Clock, Context, Effect, Layer, Stream } from "effect";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { Refused, RevitFleet } from "@pe/host-core";
-import type { DoorFailure } from "@pe/host-internal/request-contracts";
+import type { DoorFailure } from "./http-problems.ts";
 
 export interface DocumentMarks {
   /** Earliest read this host can judge against its own observed change events. */
@@ -81,28 +81,6 @@ export function assertFresh(marks: DocumentMarks, ref: DocumentKey, takenAt: str
   const at = takenAt === null ? Number.NaN : Date.parse(takenAt);
   if (!Number.isFinite(at) || (marks.observedSince ?? 0) > at || (marks.changedAt(ref) ?? 0) > at)
     throw new Refused({ problem: "document.stale", status: 409, message: STALE_READ });
-}
-
-/** The one refusal a sealed write gets when its document's mark moved after the plan. */
-const PLAN_CHANGED =
-  "Plan changed (documentMark): Revit changed this document after the plan; plan the current Work again.";
-
-/**
- * A sealed write rests on the mark its plan sealed. Waits for events already received but still
- * being applied, so a received change cannot hide behind the cache.
- * Ceiling: a change Revit has not yet reported to the host is invisible here.
- */
-export async function assertSealed(
-  marks: DocumentMarks,
-  ref: DocumentKey,
-  sealed: { observedSince: number | null; changedAt: number | null },
-): Promise<void> {
-  await marks.settled?.();
-  if (
-    (marks.observedSince ?? null) !== sealed.observedSince ||
-    marks.changedAt(ref) !== sealed.changedAt
-  )
-    throw new Refused({ problem: "plan.changed", status: 409, message: PLAN_CHANGED });
 }
 
 /**

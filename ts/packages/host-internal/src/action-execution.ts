@@ -8,7 +8,7 @@ import type {
   RouteStateWriteResult,
   WorkKey,
 } from "@pe/host-contracts/agent";
-import type { RequestIdentity as IdentityKey } from "./request-contracts.d.ts";
+import type { RequestIdentity } from "@pe/host-core/ports";
 
 export type StepOptions<A> = {
   process?: NativeProcess;
@@ -18,7 +18,7 @@ export type StepOptions<A> = {
 /** The services the journal Layer holds once for every attempt it owns. */
 export type AttemptHost = FileSystem.FileSystem | Path.Path | HttpClient.HttpClient;
 /** An attempt reads its journal-owned identity, never its submitter's request context. */
-export type AttemptServices = AttemptHost | IdentityKey;
+export type AttemptServices = AttemptHost | RequestIdentity;
 /** A step of an owned attempt: the error channel carries what the step threw, typed or not. */
 export type Step<A> = Effect.Effect<A, unknown, AttemptServices>;
 export type ActionExecution = {

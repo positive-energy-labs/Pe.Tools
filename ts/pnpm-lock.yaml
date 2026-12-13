@@ -514,6 +514,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../host-core
       '@pe/runtime':
         specifier: workspace:*
         version: link:../runtime

@@ -24,12 +24,11 @@ import {
   type Publication,
 } from "@pe/host-core";
 import { assertNotHistoryReadOnly, HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
-import { InvalidRead } from "@pe/host-internal/read-errors";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { z } from "zod";
 import { requireHostMount } from "../command-registry.ts";
-import { httpProblems } from "../http-problems.ts";
+import { InvalidRead, httpProblems } from "../http-problems.ts";
 
 /** Synthetic publication read key used to persist Page poses inside `CheckpointHistory`. */
 const HISTORY_POSE_READ = "__history.pose";

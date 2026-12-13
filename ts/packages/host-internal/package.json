@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
+    "@pe/host-core": "workspace:*",
     "@pe/runtime": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",

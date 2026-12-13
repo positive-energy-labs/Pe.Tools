@@ -27,7 +27,9 @@ import {
   type WorkPath,
 } from "@pe/host-contracts/agent";
 import type { RouteWorkspace } from "@pe/runtime";
-import { type Brand, Effect, type Option } from "effect";
+import type { Sha256 } from "@pe/host-core/ports";
+import { sha256Hex } from "@pe/host-core/sha256";
+import { Effect, type Option } from "effect";
 import type { z } from "zod";
 import type { ActionExecution, Step } from "./action-execution.ts";
 import { nativeDispatchDeclaration } from "./native-declaration.ts";
@@ -86,7 +88,7 @@ export type CommandAttemptOutcome =
 export interface CommandDispatched {
   readonly outcome: CommandAttemptOutcome;
   readonly ranOn: DocumentActTarget | null;
-  readonly evidence: { readonly sha256: CommandSha256; readonly sizeBytes: number } | null;
+  readonly evidence: { readonly sha256: Sha256; readonly sizeBytes: number } | null;
 }
 
 /** Structural contract matching `@pe/host-core`'s `RevitFleet["Service"]`. */
@@ -94,7 +96,7 @@ export interface CommandFleet {
   readonly roster: Effect.Effect<CommandFleetRoster>;
   readonly dispatch: (attempt: {
     readonly requestId: string;
-    readonly intentSha: CommandSha256;
+    readonly intentSha: Sha256;
     readonly sessionId: string;
     readonly key: string;
     readonly body: unknown;
@@ -109,23 +111,23 @@ export interface CommandFleet {
 export interface CommandCache {
   readonly invalidateScope: (scope: string, kind?: string) => Effect.Effect<number>;
   readonly get: <A>(
-    key: { readonly kind: string; readonly scope: string; readonly digest: CommandSha256 },
+    key: { readonly kind: string; readonly scope: string; readonly digest: Sha256 },
     codec: { readonly encode: (v: A) => Uint8Array; readonly decode: (b: Uint8Array) => A },
   ) => Effect.Effect<
     Option.Option<{
       readonly value: A;
-      readonly blob: { readonly sha256: CommandSha256; readonly sizeBytes: number };
+      readonly blob: { readonly sha256: Sha256; readonly sizeBytes: number };
       readonly reused: boolean;
     }>
   >;
   readonly put: <A>(
-    key: { readonly kind: string; readonly scope: string; readonly digest: CommandSha256 },
+    key: { readonly kind: string; readonly scope: string; readonly digest: Sha256 },
     codec: { readonly encode: (v: A) => Uint8Array; readonly decode: (b: Uint8Array) => A },
     value: A,
   ) => Effect.Effect<
     {
       readonly value: A;
-      readonly blob: { readonly sha256: CommandSha256; readonly sizeBytes: number };
+      readonly blob: { readonly sha256: Sha256; readonly sizeBytes: number };
       readonly reused: boolean;
     },
     unknown
@@ -137,9 +139,9 @@ export interface CommandCache {
   ) => Effect.Effect<
     Option.Option<{
       readonly value: A;
-      readonly blob: { readonly sha256: CommandSha256; readonly sizeBytes: number };
+      readonly blob: { readonly sha256: Sha256; readonly sizeBytes: number };
       readonly reused: boolean;
-      readonly digest: CommandSha256;
+      readonly digest: Sha256;
     }>
   >;
 }
@@ -283,7 +285,7 @@ export const nativeStep = <A = unknown>(
 
     const dispatchTarget = target.act ?? matched?.act ?? null;
     const id = requestId ?? crypto.randomUUID();
-    const intentSha = commandSha256Hex(
+    const intentSha = sha256Hex(
       JSON.stringify({
         sessionId,
         key,

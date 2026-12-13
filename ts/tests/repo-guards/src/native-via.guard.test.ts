@@ -127,7 +127,6 @@ test("no native read sends an Internal == true Read without derived-command prov
     calls.filter((c) => c.key === null).map((c) => [c.at.replace(/:\d+$/, ""), c.via]),
   ).toEqual([
     ["apps/host/src/call-route.ts", null],
-    ["apps/host/src/call-route.ts", null],
     ["apps/host/src/reads/desktop-reads.ts", null],
   ]);
 });

@@ -17,7 +17,6 @@ import {
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import { Effect } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { nativeReadResolveEndpoint } from "../../../packages/host-contracts/src/agent/native-read-endpoint.ts";
 import { refusalHeaders } from "./gateway-catalog.ts";
 import { normalizePePath } from "./pe-path.ts";
 
@@ -28,8 +27,6 @@ export type DoorPermission = PeRoutePermission | "service" | "mcp";
  * `peRoutes` owns product permissions; protocol, admin, update, and history doors sit beside it.
  */
 function requestPermission(pathname: string, method: string): DoorPermission {
-  if (method === nativeReadResolveEndpoint.method && pathname === nativeReadResolveEndpoint.path)
-    return "read";
   // Read-only POST endpoints declared as `kind: "Reading"` in `command-registry.ts`, plus the
   // direct-loopback SDK receipt producer (which enforces its own socket + fleet-process custody).
   if (

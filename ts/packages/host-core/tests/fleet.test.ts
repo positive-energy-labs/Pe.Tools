@@ -2034,6 +2034,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-d010" });
         const encoder = new TextEncoder();
         let walkCall = 0;
+        let ranOn: DocumentActTarget | undefined;
         const sseQueue = yield* Queue.unbounded<string>();
         const s1 = makeSession("s-d010", 1401);
         yield* Queue.offer(
@@ -2087,6 +2088,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                     key: payload.key,
                     verdict: "ok",
                     result: body,
+                    ranOn,
                   }),
                 ),
               });
@@ -2185,6 +2187,17 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           })
           .pipe(Effect.provide(readEnv));
         expect(sessionRead.version).toBe(sessionFreshnessVersion(s1));
+
+        // A successful reply for a different opening cannot be published as a fenced capture.
+        ranOn = makeAct(DOC_KEY_1, "inc-d010", "reopened");
+        const mismatched = yield* read
+          .native("ducts.snapshot.walk", {
+            via: null,
+            request: {} as never,
+            target: { kind: "document", ...roster.documents[0]!.act },
+          })
+          .pipe(Effect.provide(readEnv), Effect.result);
+        expect(mismatched).toMatchObject({ _tag: "Failure", failure: { problem: "stale-fence" } });
       }),
   );
 

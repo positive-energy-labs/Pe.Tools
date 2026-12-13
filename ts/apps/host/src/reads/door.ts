@@ -17,7 +17,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { CheckpointHistory, ReadDoor, Refused, RequestIdentity } from "@pe/host-core";
 import { HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
-import { InvalidRead } from "@pe/host-internal/read-errors";
+import { InvalidRead } from "../http-problems.ts";
 import { Effect } from "effect";
 import { z } from "zod";
 import { keepHistoryPose, localHistory } from "./history-routes.ts";

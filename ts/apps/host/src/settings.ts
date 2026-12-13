@@ -27,7 +27,6 @@ import type {
 } from "@pe/host-contracts/generated";
 import type { PodDraftSource, PodMemberSource, SettingTier } from "@pe/host-contracts/agent";
 import {
-  capturePackage,
   isPackageMember,
   listPackages,
   podHome,
@@ -35,7 +34,6 @@ import {
   projectPodsRoot,
   readPackage,
   resolvePackageIdentity,
-  type AdmittedPackage,
 } from "./packages.ts";
 import {
   requirePackageEnabled,
@@ -393,20 +391,7 @@ function parseReceipt(content: string): PodReceipt | string {
   }
 }
 
-/**
- * The Pod half of a member read: policy, then one discovery of every Pod in the home. A caller that
- * reads several members of one Pod as one reading passes the result to each `readMember`.
- *
- * `indexed` reads only this Pod's folder, found by the last discovery, as capture does: the bytes are
- * as fresh, and an id claimed twice since that discovery waits for the next one. The index is a
- * shortcut and never the answer: any miss (no discovery yet, a folder that moved or changed its id,
- * a member that no longer admits) asks discovery, which answers as it always did.
- */
-export const readMemberPod = Effect.fnUntraced(function* (
-  pod: string,
-  ctx: PodContext = {},
-  indexed = false,
-) {
+const readMemberPod = Effect.fnUntraced(function* (pod: string, ctx: PodContext) {
   // A fresh home activates shipped pods only when the background import lands; reading before
   // it would answer "inactive" for a pod that is about to be active (bounded, installed-pods.ts).
   yield* podContentReady(ctx);
@@ -415,17 +400,7 @@ export const readMemberPod = Effect.fnUntraced(function* (
     catch: (error) => new LocalOpError("pod.member.read", errorMessage(error), 403),
   });
   return yield* Effect.tryPromise({
-    try: (): Promise<AdmittedPackage> =>
-      indexed
-        ? // ponytail: no freshness floor on this fallback. The edits a gate exists to catch cause
-          // these misses, and discovery already refuses to reuse or join a read whose disk signature
-          // differs from one taken after the ask arrives (`choose` in `discoverPackages`,
-          // pod-capture.ts). Both paths share podsDiskSignature's recent-member byte witness;
-          // only older files deliberately rewritten with identical metadata escape it.
-          capturePackage(pod, ctx.podsRoot).catch(() =>
-            readPackage(pod, { podsRoots: podsRoots(ctx) }),
-          )
-        : readPackage(pod, { podsRoots: podsRoots(ctx) }),
+    try: () => readPackage(pod, { podsRoots: podsRoots(ctx) }),
     catch: (error) =>
       new LocalOpError(
         "pod.member.read",
@@ -440,12 +415,8 @@ export const readMemberPod = Effect.fnUntraced(function* (
   });
 });
 
-export const readMember = Effect.fnUntraced(function* (
-  member: PodMember,
-  ctx: PodContext = {},
-  pod?: AdmittedPackage,
-) {
-  const admitted = pod ?? (yield* readMemberPod(member.pod, ctx));
+export const readMember = Effect.fnUntraced(function* (member: PodMember, ctx: PodContext = {}) {
+  const admitted = yield* readMemberPod(member.pod, ctx);
   const captured = admitted.members.find((item) => item.path === member.path);
   if (!captured)
     return yield* Effect.fail(

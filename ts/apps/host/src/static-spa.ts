@@ -10,7 +10,7 @@ import {
   HttpStaticServer,
 } from "effect/http";
 import { appRouteByPath } from "@pe/host-contracts/agent";
-import { InvalidRead } from "@pe/host-internal/read-errors";
+import { InvalidRead } from "./http-problems.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { requireHostMount } from "./command-registry.ts";
 

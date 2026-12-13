@@ -21,11 +21,10 @@ import {
 import { RevitFleet, type FleetRoster } from "@pe/host-core";
 import { matchRosterDocument } from "@pe/host-internal/target-homes";
 import { listBridgeSessions } from "./local-ops.ts";
-import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
 import type { HostFacts } from "./host-facts.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
-import { InvalidRead } from "@pe/host-internal/read-errors";
+import { InvalidRead } from "./http-problems.ts";
 
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
@@ -96,7 +95,7 @@ export const documentRowSchema = z.object({
   projectHome: z.string().nullable().optional(),
 });
 
-type Read<A> = Effect.Effect<A, DoorFailure, RequestIdentity>;
+type Read<A> = Effect.Effect<A, InvalidRead>;
 interface Inventory {
   readonly list: () => Read<BridgeSessionsListData>;
   readonly subscribe: (notify: () => void) => () => void;

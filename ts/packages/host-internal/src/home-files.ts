@@ -10,7 +10,6 @@ import { createHash } from "node:crypto";
 import { existsSync, watch } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { DoorFailure } from "./request-contracts.d.ts";
 import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
 import type { Home } from "@pe/host-contracts/homes";
 import type { HomeRoot } from "@pe/host-contracts/storage-types";
@@ -186,12 +185,9 @@ const readFirmRoot = async (root: string | null) => {
 export class HomeFiles extends Context.Service<
   HomeFiles,
   {
-    readonly firm: (owner: string) => Effect.Effect<FirmFile, DoorFailure>;
+    readonly firm: (owner: string) => Effect.Effect<FirmFile>;
     /** A product-read home across every tier, with the project home `pointer` names. */
-    readonly home: (
-      name: string,
-      pointer: string | null | undefined,
-    ) => Effect.Effect<unknown, DoorFailure>;
+    readonly home: (name: string, pointer: string | null | undefined) => Effect.Effect<unknown>;
     readonly subscribe?: (changed: (name: string) => void) => () => void;
   }
 >()("pe/HomeFiles") {
