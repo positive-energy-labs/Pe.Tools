@@ -101,7 +101,6 @@ import {
 } from "./page-identity.ts";
 import { nativeViews } from "./page-native-view.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
-import { coreWorkStore } from "./work-store.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -908,15 +907,10 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
       ];
       const workspace = new RouteWorkspace({
         registrations,
-        store: coreWorkStore(
-          {
-            workRead: yield* WorkRead,
-            workWrite: yield* WorkWrite,
-            workRoutes: yield* WorkRoutes,
-            runs: yield* RunRegistry,
-          },
-          runCallback,
-        ),
+        workRead: yield* WorkRead,
+        workWrite: yield* WorkWrite,
+        workRoutes: yield* WorkRoutes,
+        run: runCallback,
       });
       yield* Effect.promise(() => workspace.ready);
       const pointers = threadPointerPort();

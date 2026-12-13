@@ -3,72 +3,48 @@
  * Shares the host's one `sharedPeDb` handle under `<state>/host/<serviceName>/pe.db`, falling
  * back to `<state>/pe.db` for standalone synthetic `StateRoot` fixtures.
  */
-import { existsSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative } from "node:path";
 import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
-import type { StateDirectory, StatePath, StateRoot } from "@pe/host-contracts/storage-types";
-import {
-  decodeSafeInteger,
-  findOpenSharedPeDb,
-  peDbSchema,
-  sharedPeDb,
-  type PeDb,
-  type PeDbConnection,
-} from "@pe/host-internal/sqlite";
+import type { StateDirectory, StateRoot } from "@pe/host-contracts/storage-types";
+import type { CoreDb } from "@pe/host-core/ports";
+import { decodeSafeInteger, peDbSchema } from "@pe/host-internal/sqlite";
 import type { z } from "zod";
-import { desktopPeDbPath, resolveDesktopHostConfig } from "./desktop-config.ts";
+import { authorityForState } from "./local/authority-db.ts";
 
 const { kv } = peDbSchema;
 const warned = new Set<string>();
 
-const statePathOf = (root: StateRoot | StateDirectory): StatePath =>
-  "machine" in root ? root.machine.state : root.state;
+type Root = StateRoot | StateDirectory;
 
-const resolveDb = (root: StateRoot | StateDirectory): { path: string; open?: PeDb } => {
-  const stateDir = resolve(statePathOf(root));
-  const scopeDir = resolve("path" in root ? root.path : root.state);
-  const relFromHost = relative(join(stateDir, "host"), scopeDir);
-  if (relFromHost && !relFromHost.startsWith("..") && !isAbsolute(relFromHost)) {
-    const service = relFromHost.split(/[\\/]/)[0]!;
-    const path = join(stateDir, "host", service, "pe.db");
-    return { path, open: findOpenSharedPeDb(path) };
-  }
-  const openHost = findOpenSharedPeDb(join(stateDir, "host"));
-  if (openHost) return { path: openHost.path, open: openHost };
-  try {
-    const cfg = resolveDesktopHostConfig();
-    if (resolve(cfg.stateTree().state) === stateDir) {
-      const path = desktopPeDbPath(cfg);
-      return { path, open: findOpenSharedPeDb(path) };
-    }
-  } catch {
-    // No desktop lane configured (e.g., standalone synthetic StateRoot test fixture).
-  }
-  const path = join(stateDir, "pe.db");
-  return { path, open: findOpenSharedPeDb(path) };
-};
+const unavailable = (root: Root, error: unknown) =>
+  new StateUnavailable("machine" in root ? root.machine.state : root.state, error);
 
-const openForRead = (root: StateRoot | StateDirectory): PeDb | undefined => {
-  const { path, open } = resolveDb(root);
-  if (open) return open;
-  if (!existsSync(path)) return undefined;
+function read<A>(root: Root, absent: A, query: (db: CoreDb) => A): A {
   try {
-    return sharedPeDb(path);
+    const db = authorityForState(root, false);
+    return db ? db.readSync(query) : absent;
   } catch (error) {
-    throw new StateUnavailable(statePathOf(root), error);
+    throw unavailable(root, error);
   }
-};
-
-const openForWrite = (root: StateRoot | StateDirectory): PeDb => {
-  const { path, open } = resolveDb(root);
-  if (open) return open;
+}
+// A caller may refuse an edit inside the transaction. Preserve its exception after rollback.
+class EditRefused extends Error {}
+function fromCaller<A>(run: () => A): A {
   try {
-    return sharedPeDb(path);
-  } catch (error) {
-    throw new StateUnavailable(statePathOf(root), error);
+    return run();
+  } catch (cause) {
+    throw new EditRefused("KV edit refused", { cause });
   }
-};
+}
+function write<A>(root: Root, ns: string, change: (db: CoreDb) => A): A {
+  try {
+    return authorityForState(root, true).txSync(`kv.${ns}`, change);
+  } catch (error) {
+    if (error instanceof EditRefused) throw error.cause;
+    throw unavailable(root, error);
+  }
+}
 
 const warnInvalid = (ns: string, key: string, error: unknown) => {
   const id = `${ns}/${key}`;
@@ -92,7 +68,7 @@ const decodeJson = <T>(
   }
 };
 
-const readRow = (db: PeDbConnection, ns: string, key: string): string | undefined =>
+const readRow = (db: CoreDb, ns: string, key: string): string | undefined =>
   db
     .select({ value: kv.value })
     .from(kv)
@@ -100,7 +76,7 @@ const readRow = (db: PeDbConnection, ns: string, key: string): string | undefine
     .limit(1)
     .get()?.value;
 
-const upsertRow = (db: PeDbConnection, ns: string, key: string, value: string): void => {
+const upsertRow = (db: CoreDb, ns: string, key: string, value: string): void => {
   db.insert(kv)
     .values({ ns, key, value })
     .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
@@ -120,14 +96,7 @@ export function readKvJson<T>(
   key: string,
   schema: z.ZodType<T>,
 ): T | undefined {
-  const db = openForRead(root);
-  if (!db) return undefined;
-  let raw: string | undefined;
-  try {
-    raw = readRow(db.db, ns, key);
-  } catch (error) {
-    throw new StateUnavailable(statePathOf(root), error);
-  }
+  const raw = read(root, undefined, (db) => readRow(db, ns, key));
   return raw === undefined ? undefined : decodeJson(ns, key, raw, schema);
 }
 
@@ -140,12 +109,7 @@ export function writeKvJson<T>(
 ): T {
   const valid = schema ? schema.parse(value) : value;
   const serialized = JSON.stringify(valid);
-  const db = openForWrite(root);
-  try {
-    db.transaction(`kv.${ns}`, (tx) => upsertRow(tx, ns, key, serialized));
-  } catch (error) {
-    throw new StateUnavailable(statePathOf(root), error);
-  }
+  write(root, ns, (db) => upsertRow(db, ns, key, serialized));
   return valid;
 }
 
@@ -156,30 +120,15 @@ export function updateKvJson<T>(
   schema: z.ZodType<T>,
   edit: (current: T | undefined) => T | undefined,
 ): T | undefined {
-  const db = openForWrite(root);
-  let callerError: unknown;
-  let hasCallerError = false;
-  try {
-    return db.transaction(`kv.${ns}`, (tx) => {
-      const raw = readRow(tx, ns, key);
-      const current = raw === undefined ? undefined : decodeJson(ns, key, raw, schema);
-      let next: T | undefined;
-      try {
-        next = edit(current);
-      } catch (error) {
-        callerError = error;
-        hasCallerError = true;
-        throw error;
-      }
-      if (next === undefined || next === current) return current;
-      const valid = schema.parse(next);
-      upsertRow(tx, ns, key, JSON.stringify(valid));
-      return valid;
-    });
-  } catch (error) {
-    if (hasCallerError) throw callerError;
-    throw new StateUnavailable(statePathOf(root), error);
-  }
+  return write(root, ns, (tx) => {
+    const raw = readRow(tx, ns, key);
+    const current = raw === undefined ? undefined : decodeJson(ns, key, raw, schema);
+    const next = fromCaller(() => edit(current));
+    if (next === undefined || next === current) return current;
+    const valid = schema.parse(next);
+    upsertRow(tx, ns, key, JSON.stringify(valid));
+    return valid;
+  });
 }
 
 const logRange = (scope: string) => {
@@ -187,7 +136,7 @@ const logRange = (scope: string) => {
   return { prefix: `${encoded}#`, upper: `${encoded}$` };
 };
 const logKey = (prefix: string, seq: number) => `${prefix}${String(seq).padStart(12, "0")}`;
-const lastLogSeq = (db: PeDbConnection, ns: string, prefix: string, upper: string): number => {
+const lastLogSeq = (db: CoreDb, ns: string, prefix: string, upper: string): number => {
   const last = db
     .select({ key: kv.key })
     .from(kv)
@@ -206,20 +155,15 @@ export function readKvLog<T>(
   scope: string,
   schema: z.ZodType<T>,
 ): T[] {
-  const db = openForRead(root);
-  if (!db) return [];
   const { prefix, upper } = logRange(scope);
-  let rows: { key: string; value: string }[];
-  try {
-    rows = db.db
+  const rows = read(root, [], (db) =>
+    db
       .select({ key: kv.key, value: kv.value })
       .from(kv)
       .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
       .orderBy(kv.key)
-      .all();
-  } catch (error) {
-    throw new StateUnavailable(statePathOf(root), error);
-  }
+      .all(),
+  );
   const values: T[] = [];
   for (const row of rows) {
     const decoded = decodeJson(ns, row.key, row.value, schema);
@@ -235,39 +179,24 @@ export function appendKvLog<T>(
   schema: z.ZodType<T>,
   build: (lastSeq: number) => { readonly seq?: number; readonly value: T },
 ): T {
-  const db = openForWrite(root);
   const { prefix, upper } = logRange(scope);
-  let callerError: unknown;
-  let hasCallerError = false;
-  try {
-    return db.transaction(`kv.${ns}`, (tx) => {
-      const last = lastLogSeq(tx, ns, prefix, upper);
-      let built: { readonly seq?: number; readonly value: T };
-      try {
-        built = build(last);
-      } catch (error) {
-        callerError = error;
-        hasCallerError = true;
-        throw error;
-      }
-      const seq = built.seq ?? last + 1;
-      const valid = schema.parse(built.value);
-      upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(valid));
-      return valid;
-    });
-  } catch (error) {
-    if (hasCallerError) throw callerError;
-    throw new StateUnavailable(statePathOf(root), error);
-  }
+  return write(root, ns, (tx) => {
+    const last = lastLogSeq(tx, ns, prefix, upper);
+    const built = fromCaller(() => build(last));
+    const seq = built.seq ?? last + 1;
+    const valid = schema.parse(built.value);
+    upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(valid));
+    return valid;
+  });
 }
 
 export function kvLogBytes(root: StateRoot | StateDirectory, ns: string, scope: string): number {
-  const db = openForRead(root);
-  if (!db) return 0;
   const { prefix, upper } = logRange(scope);
-  try {
-    return (
-      db.db
+  return read(
+    root,
+    0,
+    (db) =>
+      db
         .select({
           bytes: sql`coalesce(sum(length(cast(${kv.value} as blob)) + 1), 0)`.mapWith(
             decodeSafeInteger,
@@ -275,9 +204,6 @@ export function kvLogBytes(root: StateRoot | StateDirectory, ns: string, scope: 
         })
         .from(kv)
         .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
-        .get()?.bytes ?? 0
-    );
-  } catch (error) {
-    throw new StateUnavailable(statePathOf(root), error);
-  }
+        .get()?.bytes ?? 0,
+  );
 }

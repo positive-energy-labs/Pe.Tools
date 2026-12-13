@@ -24,15 +24,10 @@ export {
 } from "./open.ts";
 export {
   createAsyncWalCheckpointer,
-  makeSqliteHandle,
   type AsyncWalCheckpointer,
-  type SqliteCheckpointMode,
   type SqliteCheckpointResult,
-  type SqliteHandle,
-  type SqliteHandleConfig,
-  type SqliteIntegrityResult,
 } from "./service.ts";
-export { yieldEventLoop, yieldEventLoopEffect } from "./yield.ts";
+export { yieldEventLoop } from "./yield.ts";
 export {
   closeAllSharedPeDbs,
   closeSharedPeDb,

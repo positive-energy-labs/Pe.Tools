@@ -1,13 +1,13 @@
+import { httpProblems } from "../src/http-problems.ts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "../src/command-registry.ts";
 import { RequestIdentity } from "@pe/host-core";
-import { RouteWorkspace } from "@pe/runtime";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
 import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
-import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
+import { addPeHttpRoutes } from "../src/pe-routes.ts";
 import { effectTest } from "./effect-test.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
@@ -306,21 +306,13 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
 }, 30_000);
 
 function peMounts() {
-  return peCoreRoutes(
-    createPeRoutes({
-      registrations: [],
-      // Boot refusals fire before any Work is touched: a recorded source that refuses every read.
-      workspace: new RouteWorkspace({
-        registrations: [],
-        recorded: {
-          begin: () => ({ ok: false, error: Error("no Work in this test") }),
-          read: () => Promise.reject(Error("no Work in this test")),
-          feed: () => Promise.reject(Error("no Work in this test")),
-        },
-      }),
+  return HttpRouter.use((router) =>
+    addPeHttpRoutes(router, {
+      pe: async () => {
+        throw Error("Boot refusal expected before dispatch");
+      },
     }),
-    async () => ({}),
-  );
+  ).pipe(Layer.provide(httpProblems));
 }
 
 async function expectBootRefusal(

@@ -21,18 +21,25 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
+  documentFreshnessVersion,
+  AuthorityDb,
+  BlobStore,
   RevitFleet,
   RevitTransport,
   RunRegistry,
   WorkRead,
+  writer,
   sha256Hex,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
+import { eq } from "drizzle-orm";
+import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { takeoffCaptureSchema } from "@pe/rooms-contract/takeoffs";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { bindHostOrigin } from "@pe/runtime/context";
-import { Context, Deferred, Effect, Layer, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
@@ -89,7 +96,10 @@ const makeFakeRevitTransport = (options: {
   readonly projectHome?: string | null;
   readonly viewImagePngPath?: string;
   readonly inventory?: Stream.Stream<string>;
-  readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
+  readonly exchangeHandler?: (
+    sessionId: string,
+    request: WireRequest,
+  ) => TestWireReply | Promise<TestWireReply>;
 }) => {
   const sessionRef = makeSessionRef();
   const snapshot = JSON.stringify({
@@ -101,7 +111,7 @@ const makeFakeRevitTransport = (options: {
         key: DOC_KEY,
         fence: DOC_FENCE,
         title: "Hospital.rvt",
-        path: "/models/Hospital.rvt",
+        path: "C:/models/Hospital.rvt",
         isActive: true,
         isFamilyDocument: false,
         changeRevision: 1,
@@ -117,7 +127,7 @@ const makeFakeRevitTransport = (options: {
       ),
       events: () => options.inventory ?? Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
       exchange: (sessionId, request) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           if (options.exchangeHandler) return options.exchangeHandler(sessionId, request);
           const body = request.body ? JSON.parse(request.body) : {};
           const opKey = body.key ?? body.operationKey;
@@ -212,12 +222,16 @@ const makeFakeRevitTransport = (options: {
 };
 
 async function bootLiveHost(options?: {
+  readonly root?: string;
   readonly revit?: boolean;
   readonly seedProjectHome?: boolean;
   readonly inventory?: Stream.Stream<string>;
-  readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
+  readonly exchangeHandler?: (
+    sessionId: string,
+    request: WireRequest,
+  ) => TestWireReply | Promise<TestWireReply>;
 }) {
-  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
+  const isolatedRoot = options?.root ?? makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
   const stateDir = join(isolatedRoot, "state");
   const userHome = join(isolatedRoot, "user-home");
   const sharedDrive = join(isolatedRoot, "shared-drive");
@@ -348,12 +362,252 @@ async function bootLiveHost(options?: {
       else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
-      rmSync(isolatedRoot, { recursive: true, force: true });
+      closeSharedPeDb(dbPath);
+      if (!options?.root) rmSync(isolatedRoot, { recursive: true, force: true });
     },
   };
 }
 
 describe("D-003 & D-004 live cutover host witnesses", () => {
+  test("saved takeoffs remain readable after host restart and cache.db replacement", async () => {
+    const root = makeIsolatedTempDir(join(tmpdir(), "pe-takeoff-restart-"));
+    const token = mintContext({ kind: "human", via: "cli" });
+    const call = (base: string, key: string, request: unknown = {}) =>
+      fetch(`${base}/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) },
+        body: JSON.stringify({ key, request }),
+      });
+    const saved = async (base: string, request?: unknown) => {
+      const response = await call(base, "takeoffs.saved", request);
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+      return body;
+    };
+    try {
+      const host = await bootLiveHost({ root, revit: true });
+      const doc = (await settle(Context.get(host.serviceContext, RevitFleet).roster)).documents[0]!;
+      const opening = { ...doc.act, version: documentFreshnessVersion(doc) };
+      const at = "C:/models/Hospital.rvt";
+      const args = {
+        target: DOC_KEY,
+        snapshot: {
+          reading: { at, version: null, observedAt: "2026-01-02T03:04:05.000Z" },
+          snapshot: { status: { systems: [] }, zoneFrs: [], regionsByZone: {} },
+        },
+        views: [{ name: "Level 1", level: "Level 1" }],
+      };
+      const capture = await (async () => {
+        try {
+          const unavailable = await call(host.baseUrl, "takeoffs.snapshot");
+          expect(unavailable.status).toBe(409);
+          expect(unavailable.headers.get("x-pe-refusal")).toBe("operation.unavailable");
+          const file = host.readRuntime.productFile!;
+          const stale = await settle(
+            Effect.result(
+              file("takeoff-capture", args, {
+                ...opening,
+                fence: { ...DOC_FENCE, keyEpoch: 2 },
+              }),
+            ),
+          );
+          expect(stale).toMatchObject({ _tag: "Failure", failure: { problem: "stale-fence" } });
+          expect(await saved(host.baseUrl)).toEqual([]);
+          return takeoffCaptureSchema.parse(await settle(file("takeoff-capture", args, opening)));
+        } finally {
+          await host.close();
+        }
+      })();
+      rmSync(join(root, "state", "cache.db"));
+      const restarted = await bootLiveHost({ root });
+      try {
+        expect(await saved(restarted.baseUrl)).toMatchObject([{ id: capture.id, document: at }]);
+        expect(await saved(restarted.baseUrl, { captureId: capture.id })).toEqual(capture);
+        const reading = await fetch(`${restarted.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) },
+          body: JSON.stringify({
+            read: "takeoffs.captures",
+            args: { target: DOC_KEY, capture: capture.id },
+          }),
+        });
+        const envelope = await reading.json();
+        expect(reading.status, JSON.stringify(envelope)).toBe(200);
+        expect(envelope.value).toMatchObject({ captures: [{ id: capture.id }], saved: capture });
+        const artifact = await saved(restarted.baseUrl, { captureId: capture.id, text: true });
+        expect(readFileSync(artifact.path, "utf8")).toBe(artifact.text);
+        expect(JSON.parse(artifact.text)).toEqual(capture);
+        const bytes = Buffer.from(artifact.text);
+        const blob = await settle(
+          Context.get(restarted.serviceContext, BlobStore).get(sha256Hex(bytes)),
+        );
+        expect(Option.isSome(blob)).toBe(true);
+        expect(Option.getOrThrow(blob)).toEqual(new Uint8Array(bytes));
+      } finally {
+        await restarted.close();
+      }
+    } finally {
+      retireContext(token);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test.each(["changeRevision", "openId", "incarnationId", "keyEpoch"] as const)(
+    "Rooms preserves saved captures and rejects stale live evidence when %s changes",
+    async (change) => {
+      const changed = Deferred.makeUnsafe<void>();
+      const nextFence = { ...DOC_FENCE };
+      if (change === "openId") nextFence.openId = "open-2";
+      if (change === "incarnationId") nextFence.incarnationId = "inc-restarted";
+      if (change === "keyEpoch") nextFence.keyEpoch++;
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const at = "C:/models/Hospital.rvt";
+      const view = "view-level-1";
+      const frame = (seq: number, changeRevision: number, fence: typeof DOC_FENCE) =>
+        JSON.stringify({
+          event: "snapshot",
+          incarnationId: fence.incarnationId,
+          seq,
+          documents: [
+            {
+              key: DOC_KEY,
+              openId: fence.openId,
+              fence,
+              title: "Hospital.rvt",
+              path: at,
+              isActive: true,
+              isFamilyDocument: false,
+              changeRevision,
+            },
+          ],
+        });
+      const initialAt = "2026-01-02T03:04:05.000Z";
+      const obsoleteAt = "2026-01-02T03:05:05.000Z";
+      const freshAt = "2026-01-02T03:06:05.000Z";
+      let nextSnapshot = initialAt;
+      const host = await bootLiveHost({
+        revit: true,
+        inventory: Stream.make(frame(0, 1, DOC_FENCE)).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Deferred.await(changed).pipe(
+                Effect.as(frame(1, change === "changeRevision" ? 2 : 1, nextFence)),
+              ),
+            ),
+          ),
+          Stream.concat(Stream.never),
+        ),
+        exchangeHandler: async (_session, request) => {
+          const { key, requestId, target } = JSON.parse(request.body!);
+          let result: unknown;
+          if (key === "rooms.roster")
+            result = {
+              levels: [
+                {
+                  name: "Level 1",
+                  elevation: 0,
+                  views: [{ name: "Floor plan", uniqueId: view, type: "FloorPlan" }],
+                },
+              ],
+              regions: [],
+            };
+          else if (key === "takeoffs.candidates") result = { regions: [] };
+          else if (key === "takeoffs.snapshot") {
+            const observedAt = nextSnapshot;
+            if (observedAt === obsoleteAt) {
+              held.resolve();
+              await release.promise;
+            }
+            result = {
+              reading: { at, version: null, observedAt },
+              snapshot: {
+                status: { systems: [] },
+                zoneFrs: [],
+                regionsByZone: {},
+                unreadable: [{ elementId: null, parameter: "registry", reason: observedAt }],
+              },
+            };
+          } else result = { path: null };
+          return {
+            status: 200,
+            body: encoder.encode(
+              JSON.stringify({ key, requestId, ranOn: target, verdict: "ok", result }),
+            ),
+          };
+        },
+      });
+      const token = mintContext({ kind: "human", via: "cli" });
+      const post = async (path: string, input: unknown) => {
+        const res = await fetch(host.baseUrl + path, {
+          method: "POST",
+          headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) },
+          body: JSON.stringify(input),
+        });
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body;
+      };
+      const read = async (read: string, args: unknown) =>
+        (await post("/pe/reads/value", { read, args })).value;
+      const adoption = () => read("takeoffs.adoption", { target: DOC_KEY, views: [view] });
+      const saved = (): Promise<Array<{ id: string; capturedAt: string }>> =>
+        post("/call", { key: "takeoffs.saved", request: {} });
+      const status = () => read("takeoffs.observations", { target: DOC_KEY });
+      const document = async () =>
+        (await settle(Context.get(host.serviceContext, RevitFleet).roster)).documents[0];
+      try {
+        expect((await adoption()).unreadable[0].reason).toBe(initialAt);
+        const [initial] = await saved();
+        expect(initial!.capturedAt).toBe(initialAt);
+        expect(await status()).toMatchObject({ kind: "ready", captureId: initial!.id });
+        if (change !== "changeRevision") {
+          Deferred.doneUnsafe(changed, Effect.void);
+          await expect.poll(document).toMatchObject({ act: { key: DOC_KEY, fence: nextFence } });
+          expect(await status()).toMatchObject({ kind: "failed", previousId: initial!.id });
+          expect(await saved()).toEqual([initial]);
+          expect(
+            await post("/call", { key: "takeoffs.saved", request: { captureId: initial!.id } }),
+          ).toMatchObject({
+            id: initial!.id,
+            capturedAt: initialAt,
+            provenance: { target: { key: DOC_KEY, fence: DOC_FENCE } },
+          });
+          return;
+        }
+        nextSnapshot = obsoleteAt;
+        const raced = adoption();
+        // Surface a premature HTTP failure instead of hanging on a snapshot that never dispatched.
+        await Promise.race([
+          held.promise,
+          raced.then(() => {
+            throw Error("snapshot was never held");
+          }),
+        ]);
+        Deferred.doneUnsafe(changed, Effect.void);
+        await expect
+          .poll(document)
+          .toMatchObject({ act: { key: DOC_KEY, fence: DOC_FENCE }, changeRevision: 2 });
+        nextSnapshot = freshAt;
+        release.resolve();
+        expect((await raced).unreadable[0].reason).toBe(freshAt);
+        const captures = await saved();
+        const fresh = captures[0]!;
+        expect(captures.map((c) => c.capturedAt)).toEqual([freshAt, initialAt]);
+        const { kv } = peDbSchema;
+        const rows = await settle(
+          Context.get(host.serviceContext, AuthorityDb).read((db) =>
+            db.select({ id: kv.key }).from(kv).where(eq(kv.ns, "kept:takeoff")).all(),
+          ),
+        );
+        expect(rows.map((row) => row.id).sort()).toEqual([initial!.id, fresh.id].sort());
+        expect(await status()).toMatchObject({ kind: "ready", captureId: fresh.id });
+      } finally {
+        release.resolve();
+        retireContext(token);
+        await host.close();
+      }
+    },
+  );
   test("D-003: real action-client settings.adopt + Stage + settings.apply passes assertIdentity, persists firm file, and binds target in intentSha", async () => {
     const host = await bootLiveHost();
     const cliToken = mintContext({ kind: "human", via: "cli" });
@@ -546,13 +800,18 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       //    and strictly before the journal's settle transaction retires the cells it consumed).
       const workspace = host.readRuntime.workspace!;
       let editBWrite: Promise<unknown> | undefined;
-      unsubscribe = workspace.subscribeUncaptured((event) => {
+      const author = await settle(
+        writer(localWriter()).pipe(
+          Effect.provideService(RunRegistry, Context.get(host.serviceContext, RunRegistry)),
+        ),
+      );
+      unsubscribe = workspace.subscribe((event) => {
         // The basis publication is the one change past edit A; the door announces it on its
         // write tail, so edit B queues there ahead of the run's own readback and its settle.
         if (editBWrite || event.route !== "settings" || event.revision !== stagedA.revision + 1) {
           return;
         }
-        editBWrite = workspace.write(fileWork, "settings", localWriter(), {
+        editBWrite = workspace.write(fileWork, "settings", author, {
           kind: "apply",
           expectedRevision: event.revision,
           press: "press-da4-b",

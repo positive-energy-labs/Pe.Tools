@@ -1,3 +1,12 @@
+import type {
+  WorkMove,
+  WorkRead,
+  WorkRoutes,
+  WorkWrite as CoreWorkWrite,
+} from "@pe/host-core/services";
+import type { Writer } from "@pe/host-core/identity";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { Effect } from "effect";
 import type { HostWorkRegistration } from "@pe/host-contracts/agent";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
 import {
@@ -7,7 +16,6 @@ import {
   workHandle,
   workKey,
   parseWorkKey,
-  type WorkHandle,
   type WorkKey,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
@@ -20,13 +28,11 @@ import {
   shellTimelineActor,
   workAuthorOf,
   workEditAck,
-  type Caller,
   type WorkAuthor,
   type ShellTimelineActor,
   type RouteEnvelope,
   type RouteStatePatch,
   type RouteStateWriteResult,
-  type WorkEdit,
   type WorkWrite,
   type WorkWriteAck,
   HISTORY_META_MAX_BYTES,
@@ -34,11 +40,6 @@ import {
 } from "@pe/host-contracts/agent";
 import type { RouteStateSpec } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import type {
-  WorkAdmission,
-  WorkFeedFailure,
-} from "../../host-contracts/src/agent/work-journal-door.ts";
-import { Demand, type DemandValue } from "./demand.ts";
 import {
   projectWorks,
   sameStep,
@@ -71,162 +72,19 @@ export type RouteWorkspaceEvent = {
   revision: number;
 };
 
-/** The admitted request identity a door write runs under; the store re-admits it as a `Writer`. */
-export interface WorkWriter {
-  readonly requestId: string;
-  readonly caller: Caller;
-  readonly readOnly: boolean;
-}
-export type WorkStoreWrite =
-  | { readonly ok: true; readonly doc: unknown; readonly revision: number }
-  | {
-      readonly ok: false;
-      readonly problem: string;
-      readonly message: string;
-      readonly status: number;
-    };
-/** One Save As rekey of one route's Work, compared against the source revision the door read. */
-export type WorkStoreMove = Readonly<{
-  route: string;
-  fromAddress: string;
-  toAddress: string;
-  expectedRevision: number;
-}>;
-/**
- * The core Work owner (`WorkRead`/`WorkWrite` over `work-rows.ts`) as the door sees it. The door
- * holds no Work: every read is a fresh read and every write one core transaction.
- */
-export interface WorkStore {
-  /** The stored Work; revision 0 and doc null when absent (or under another schema stamp). */
-  read(key: WorkKey): Promise<{ doc: unknown; revision: number }>;
-  history(key: WorkKey): Promise<readonly WorkEdit[]>;
-  put(
-    key: WorkKey,
-    update: {
-      doc: unknown;
-      expectedRevision: number;
-      kind: "apply" | "publish";
-      press?: string | null;
-      label?: string;
-      meta?: unknown;
-      receipt?: string;
-    },
-    writer: WorkWriter,
-  ): Promise<WorkStoreWrite>;
-  restore(
-    key: WorkKey,
-    options: { restoreOf: number; expectedRevision: number },
-    writer: WorkWriter,
-  ): Promise<WorkStoreWrite>;
-  /** Every stored Work, unvalidated; `current` is false under another schema stamp. */
-  list(): Promise<{
-    records: readonly {
-      route: string;
-      address: string;
-      revision: number;
-      doc: unknown;
-      current: boolean;
-    }[];
-    truncated: boolean;
-  }>;
-  /** Every route's rekey and its lineage events land together, or nothing moves. */
-  move(input: { lineages: readonly string[]; moves: readonly WorkStoreMove[] }): Promise<boolean>;
-  landedMoves(): Promise<readonly string[]>;
-  settleMove(lineage: string): Promise<void>;
-  retireRoutes(routes: readonly string[]): Promise<void>;
-  /** The route registry's rules, run inside every core put (`WorkRoutes`). */
-  register(
-    route: string,
-    rules: { check: (doc: unknown) => string | null; schemaVersion: number },
-  ): () => void;
-}
+type WorkListener = (
+  result: { value: Awaited<ReturnType<RouteWorkspace["read"]>> } | { error: string },
+) => void;
 
 /** Every action receipt the host holds, read fresh on each call. */
 export type TimelineReceipts = () => Promise<readonly ActionStatus[]>;
-/** Feed values waiting on capture before it stops as truncated (K4). */
-const FEED_CAPTURE_BACKLOG = 256;
-export type WorkReadView = "read" | "raw" | "view";
-/** The admitted feed's two shapes: the view with history (`work`), or the snapshot acks follow (`work-acks`). */
-export type WorkFeedShape = "work" | "work-acks";
-/** One Work read as it starts: the exact request a host consumer reserves its occurrence for. */
-export type WorkReadRequest =
-  | { readonly kind: "read"; readonly key: WorkKey; readonly view: WorkReadView }
-  | {
-      readonly kind: "feed";
-      readonly key: WorkKey;
-      readonly admission: WorkAdmission;
-      readonly shape: WorkFeedShape;
-    };
-/**
- * An opaque per-attempt token the host mints when a read begins. Runtime never looks inside it; it
- * only carries it through the queue back into that same host's hooks, which validate it by class.
- */
-export abstract class WorkCarriage {
-  declare private readonly workCarriage: never;
-}
-export type WorkReadBegin =
-  | { readonly ok: true; readonly carriage: WorkCarriage | undefined }
-  | { readonly ok: false; readonly error: unknown };
-/** A request's explicit Work carriage: begun synchronously at read start, before any queue. */
-export interface WorkReadContext {
-  begin(request: WorkReadRequest): WorkReadBegin;
-}
-/** A recorded Work read source (ADR 0031): each canonical read as recorded, or a typed rejection. */
-export interface WorkReadSource {
-  /** Refuses (`ok: false`) before any access when the read cannot be served historically. */
-  begin(request: WorkReadRequest, context: WorkReadContext | undefined): WorkReadBegin;
-  read(key: WorkKey, view: WorkReadView, carriage: WorkCarriage | undefined): Promise<unknown>;
-  feed(
-    key: WorkKey,
-    admission: WorkAdmission,
-    shape: WorkFeedShape,
-    carriage: WorkCarriage | undefined,
-  ): Promise<unknown>;
-}
-/** Live capture of the value about to be delivered. The host adapter truncates on its own capture loss
- * (K4); a rejection here is a port fault: it fails that read and ends an admitted feed. */
-export interface WorkReadCapture {
-  /** A capture that cannot begin leaves this read uncaptured; the live read is unchanged (K4). */
-  begin(request: WorkReadRequest, context: WorkReadContext | undefined): WorkReadBegin;
-  read(
-    key: WorkKey,
-    view: WorkReadView,
-    value: unknown,
-    carriage: WorkCarriage | undefined,
-  ): Promise<void>;
-  /** A live body read that failed after admission; the caller still receives the original error. */
-  readFailed(
-    key: WorkKey,
-    view: WorkReadView,
-    error: unknown,
-    carriage: WorkCarriage | undefined,
-  ): Promise<void>;
-  feedFailed(
-    key: WorkKey,
-    admission: WorkAdmission,
-    shape: WorkFeedShape,
-    error: unknown,
-    carriage: WorkCarriage | undefined,
-  ): Promise<void>;
-  /** Stops capture as truncated now, in memory; the promise is only its best-effort persistence. */
-  stop(reason: "backlog"): Promise<void>;
-  feed(
-    key: WorkKey,
-    admission: WorkAdmission,
-    shape: WorkFeedShape,
-    value: unknown,
-    carriage: WorkCarriage | undefined,
-  ): Promise<void>;
-}
 export type RouteWorkspaceOptions = {
   registrations: readonly RouteWorkspaceRegistration[];
-  /** Root-fixed source policy, checked before reads or writes at a mutation boundary. */
-  authorizeMutation?: (verb: "edit" | "undo" | "redo" | "publish" | "retire") => void;
-} & (
-  | { store: WorkStore; capture?: WorkReadCapture; recorded?: never }
-  /** Historical: reads come only from the source; there is no store to migrate, carry over or write. */
-  | { recorded: WorkReadSource; store?: never; capture?: never }
-);
+  workRead: WorkRead["Service"];
+  workWrite: CoreWorkWrite["Service"];
+  workRoutes: WorkRoutes["Service"];
+  run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
+};
 
 const ENVELOPE_VERSION = 1;
 // Retired close-sweep metadata contains no authored Work. Keep it out of the census.
@@ -243,7 +101,7 @@ export class SaveAsOccupied extends Error {
 }
 
 /** The person or Pea a writer writes for: a Page writes for its initiator. */
-const actorOf = (writer: WorkWriter): ShellTimelineActor =>
+const actorOf = (writer: Writer): ShellTimelineActor =>
   shellTimelineActor(
     writer.caller.kind === "page" && writer.caller.initiator
       ? writer.caller.initiator
@@ -251,7 +109,7 @@ const actorOf = (writer: WorkWriter): ShellTimelineActor =>
   );
 
 /**
- * The stateless Work door over the core owner (`WorkStore`): it validates, stamps, admits and
+ * The stateless Work door over core WorkRead and WorkWrite: it validates, stamps, admits and
  * announces; it holds no Work and no history. Its write tail only orders announcements and Save As.
  */
 export class RouteWorkspace {
@@ -260,38 +118,8 @@ export class RouteWorkspace {
   #lineageBlocked = false;
   /** An occupied-destination refusal, held until a Work write changes the store. */
   readonly #heldLineage = new Map<string, SaveAsOccupied>();
+  readonly #observations = new Map<string, (listener: WorkListener) => () => void>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
-  readonly #reads = new Demand();
-  readonly #acceptedListeners = new Map<string, Set<(ack: WorkWriteAck) => void>>();
-  /** The last revision whose ack each observed Work's accepted listeners received. */
-  readonly #delivered = new Map<string, number>();
-
-  #authorize(verb: Parameters<NonNullable<RouteWorkspaceOptions["authorizeMutation"]>>[0]) {
-    // The injected policy speaks first, so its typed historical refusal wins; the store-less guard remains.
-    this.options.authorizeMutation?.(verb);
-    if (this.options.recorded) throw Error(`A recorded workspace refuses Work ${verb}`);
-  }
-  get #store(): WorkStore {
-    if (!this.options.store) throw Error("A recorded workspace has no Work store");
-    return this.options.store;
-  }
-  /** A recorded value is served only as the Work it was requested for. */
-  async #recorded(scope: WorkKey, view: WorkReadView, context: WorkReadContext | undefined) {
-    const source = this.options.recorded!;
-    const begun = source.begin({ kind: "read", key: scope, view }, context);
-    if (!begun.ok) throw begun.error;
-    return {
-      value: this.#requested(scope, await source.read(scope, view, begun.carriage)),
-      carriage: begun.carriage,
-    };
-  }
-  #requested<A>(scope: WorkKey, value: A): A {
-    const handle = (value as { handle?: { key?: WorkKey } } | null)?.handle;
-    if (value !== null && (!handle?.key || workKey(handle.key) !== workKey(scope)))
-      throw Error(`Recorded Work belongs to another key than ${workKey(scope)}`);
-    return value;
-  }
-
   private readonly options: RouteWorkspaceOptions;
   constructor(options: RouteWorkspaceOptions) {
     this.options = options;
@@ -304,13 +132,12 @@ export class RouteWorkspace {
   /** Startup retirement uses only indexed identities, never the retired Work's schema. */
   readonly ready: Promise<void>;
   async #retireRoutes(specs = this.options.registrations.map(({ spec }) => spec)): Promise<void> {
-    if (!this.options.store) return;
     const retired = new Set(specs.flatMap((spec) => spec.retired ?? []));
     if (!retired.size) return;
     for (const route of retired)
       if (this.#registry.has(route))
         throw Error(`Retired Work route is still registered: ${route}`);
-    await this.options.store.retireRoutes([...retired]);
+    await this.options.run(this.options.workWrite.retireRoutes([...retired]));
   }
 
   /** A trusted plugin's lifetime owns registration, never its saved Work bytes. */
@@ -326,14 +153,14 @@ export class RouteWorkspace {
     toJsonSchema(registration.spec.schema);
     this.#registry.set(route, registration);
     // Core checks every put against the route as registered here, and reads its stamp.
-    const unregister = this.options.store?.register(route, {
+    const unregister = this.options.workRoutes.register(route, {
       check: (doc) => storedProblem(registration.spec, doc),
       schemaVersion: stamp,
     });
     return () => {
       if (this.#registry.get(route) !== registration) return;
       this.#registry.delete(route);
-      unregister?.();
+      unregister();
     };
   }
 
@@ -358,14 +185,6 @@ export class RouteWorkspace {
     return this.#registry.get(workRoute)?.sheet;
   }
 
-  requiresAdmission(_workRoute: string): boolean {
-    return false;
-  }
-
-  async admitFeed(_key: WorkKey, _admission: WorkAdmission): Promise<WorkFeedFailure | null> {
-    return null;
-  }
-
   settingsOwners(works: readonly WorkKey[]): readonly string[] {
     return [
       ...new Set(
@@ -386,9 +205,7 @@ export class RouteWorkspace {
   async instances() {
     return this.#serialized(async () => {
       await this.ready;
-      if (this.options.recorded)
-        return { works: [], unreadable: 0, truncated: false, available: false };
-      const census = await this.#store.list();
+      const census = await this.options.run(this.options.workRead.list);
       let invalidIdentities = 0;
       const works = census.records.flatMap((record) => {
         if (record.route === OPEN_REGISTER.route && record.address === OPEN_REGISTER.targetKey)
@@ -429,126 +246,34 @@ export class RouteWorkspace {
   }
 
   /** The route's Work at the scope; null when the route is unregistered or no Work exists yet. */
-  async read(scope: WorkKey, route: string, context?: WorkReadContext) {
-    return (
-      await this.#captured(scope, "read", context, () =>
-        this.#read(scope, route, false, false, context),
-      )
-    ).value;
-  }
-  /**
-   * Live capture records exactly the value delivered, a null "no Work" included, before it is
-   * returned. A failed body read is offered to capture, then its original error is rethrown.
-   */
-  async #captured<A>(
-    scope: WorkKey,
-    view: WorkReadView,
-    context: WorkReadContext | undefined,
-    live: () => Promise<A>,
-  ): Promise<{ value: A; carriage: WorkCarriage | undefined }> {
-    if (this.options.recorded)
-      return this.#recorded(scope, view, context) as Promise<{
-        value: A;
-        carriage: WorkCarriage | undefined;
-      }>;
-    const capture = this.options.capture;
-    if (!capture) return { value: await live(), carriage: undefined };
-    // Begun at read start, before the live thunk is queued; a failed begin reads uncaptured.
-    const begun = capture.begin({ kind: "read", key: scope, view }, context);
-    const carriage = begun.ok ? begun.carriage : undefined;
-    let value: A;
-    try {
-      value = await live();
-    } catch (error) {
-      // The original error wins; a capture port fault on this path cannot replace it.
-      await capture.readFailed(scope, view, error, carriage).catch(() => undefined);
-      throw error;
-    }
-    await capture.read(scope, view, value, carriage);
-    return { value, carriage };
-  }
-
-  /** Saved Work without view metadata, upgraded and validated through the same door as reads.
-   * Null when no readable Work exists. Retained under the C402/K4 capture fence. */
-  async readRaw(
-    scope: WorkKey,
-    route: string,
-    context?: WorkReadContext,
-  ): Promise<{ doc: unknown; revision: number; handle: WorkHandle } | null> {
-    const spec = this.#registry.get(route)?.spec;
-    if (!spec) return null;
-    return (
-      await this.#captured(scope, "raw", context, async () => {
-        const envelope = await this.#serialized(() => this.#load(scope, spec, false));
-        if (!envelope) return null;
-        const { doc, revision } = envelope;
-        return { doc, revision, handle: workHandle(scope, revision) };
-      })
-    ).value;
-  }
-
-  /** Internal inspection/reconciliation only: never begins a capture or serves a recording. */
-  async viewUncaptured(scope: WorkKey, route: string) {
-    if (this.options.recorded) throw Error("Uncaptured Work inspection cannot serve a recording");
-    return this.#read(scope, route, true, true);
-  }
-
-  /**
-   * The current stored Work without a capture, for host-owned retirement and post-write readback.
-   * Semantic command and graph inputs use read with their context.
-   */
-  async readUncaptured(scope: WorkKey, route: string) {
-    if (this.options.recorded) throw Error("Uncaptured Work inspection cannot serve a recording");
+  read(scope: WorkKey, route: string) {
     return this.#read(scope, route, false);
   }
 
-  /**
-   * A reader's view of the route: absent Work uses schema defaults at r0 when available.
-   * Without defaults it stays absent; no required authored value is invented.
-   */
-  async view(scope: WorkKey, route: string, context?: WorkReadContext) {
-    return (
-      await this.#captured(scope, "view", context, () =>
-        this.#read(scope, route, true, false, context),
-      )
-    ).value;
+  /** A registered route at r0 includes schema defaults when available, and retained history. */
+  view(scope: WorkKey, route: string) {
+    return this.#read(scope, route, true, true);
   }
 
-  async #read(
-    scope: WorkKey,
-    route: string,
-    orEmpty: boolean,
-    withHistory = false,
-    context?: WorkReadContext,
-  ) {
+  async #read(scope: WorkKey, route: string, orEmpty: boolean, withHistory = false) {
     const registration = this.#registry.get(route);
     if (!registration) return null;
     const { spec } = registration;
-    if (this.options.recorded) {
-      // A recorded history is the admitted feed's, bound with its admission; never a view plus guesses.
-      if (withHistory)
-        throw Error("A recorded Work feed is served only through observeAdmittedFeed");
-      return (await this.#recorded(scope, orEmpty ? "view" : "read", context)).value as Awaited<
-        ReturnType<typeof live>
-      >;
-    }
-    const live = () =>
-      this.#serialized(async () => {
-        const envelope = await this.#load(scope, spec, orEmpty);
-        if (!envelope) return null;
-        return {
-          ...(withHistory && { history: await this.#history(scope, envelope.revision) }),
-          route,
-          title: spec.title,
-          description: spec.description,
-          doc: structuredClone(envelope.doc),
-          revision: envelope.revision,
-          handle: workHandle(scope, envelope.revision),
-          schemaVersion: envelope.schemaVersion ?? null,
-          schema: toJsonSchema(spec.schema),
-        };
-      });
-    return live();
+    return this.#serialized(async () => {
+      const envelope = await this.#load(scope, spec, orEmpty);
+      if (!envelope) return null;
+      return {
+        ...(withHistory && { history: await this.#history(scope, envelope.revision) }),
+        route,
+        title: spec.title,
+        description: spec.description,
+        doc: structuredClone(envelope.doc),
+        revision: envelope.revision,
+        handle: workHandle(scope, envelope.revision),
+        schemaVersion: envelope.schemaVersion ?? null,
+        schema: toJsonSchema(spec.schema),
+      };
+    });
   }
 
   /**
@@ -558,11 +283,10 @@ export class RouteWorkspace {
   write(
     scope: WorkKey,
     route: string,
-    writer: WorkWriter,
+    writer: Writer,
     input: WorkWrite,
     receipts?: TimelineReceipts,
   ) {
-    this.#authorize("edit");
     const actor = actorOf(writer);
     if (actor.kind !== "human" && actor.kind !== "pea")
       return Promise.resolve(
@@ -587,12 +311,11 @@ export class RouteWorkspace {
   publish(
     scope: WorkKey,
     route: string,
-    writer: WorkWriter,
+    writer: Writer,
     patches: RouteStatePatch[],
     expectedRevision: number,
     receiptId?: string,
   ) {
-    this.#authorize("publish");
     return this.#apply(scope, route, writer, patches, expectedRevision, {
       kind: "apply",
       press: null,
@@ -604,7 +327,7 @@ export class RouteWorkspace {
   async #apply(
     scope: WorkKey,
     route: string,
-    writer: WorkWriter,
+    writer: Writer,
     patches: RouteStatePatch[],
     expectedRevision: number,
     context: Pick<WorkWrite, "press" | "kind" | "restoreOf" | "label" | "meta"> & {
@@ -650,7 +373,7 @@ export class RouteWorkspace {
           "Work has no initial value",
           "Provide Work matching the current schema before editing.",
         );
-      let written: WorkStoreWrite;
+      let write: ReturnType<CoreWorkWrite["Service"]["put"]>;
       if (context.kind === "restore") {
         // Every restore, from the step door or posted raw, passes the Timeline's one admission here,
         // inside the write boundary: the receipts are read after every earlier write has landed.
@@ -676,11 +399,10 @@ export class RouteWorkspace {
           context.receipts,
         );
         if (refusal) return refusal;
-        written = await this.#store.restore(
-          scope,
-          { restoreOf: recorded.revision, expectedRevision },
-          writer,
-        );
+        write = this.options.workWrite.undo(scope, writer, {
+          restoreOf: recorded.revision,
+          expectedRevision,
+        });
       } else {
         const applied = applyPatches(
           registration.spec,
@@ -699,7 +421,7 @@ export class RouteWorkspace {
             }))) ||
           applied;
         if (!landed.ok) return landed;
-        written = await this.#store.put(
+        write = this.options.workWrite.put(
           scope,
           {
             doc: landed.envelope.doc,
@@ -713,15 +435,17 @@ export class RouteWorkspace {
           writer,
         );
       }
-      if (!written.ok)
+      const outcome = await this.options.run(Effect.result(write));
+      if (outcome._tag === "Failure")
         return refuse(
           "refused",
-          written.message,
+          outcome.failure.message,
           "Re-read Work before retrying.",
-          written.problem === "work.stale" ? "stale_revision" : undefined,
+          outcome.failure.problem === "work.stale" ? "stale_revision" : undefined,
         );
+      const written = outcome.success;
       const { acks } = await this.#history(scope, written.revision);
-      await this.#announce(scope, written.revision);
+      this.#announce(scope, written.revision);
       // The write's own evidence: the doc the patches landed on, so a caller that only sees the
       // outcome (a chat card reading a `pe_do` result) shows what is staged without a second read.
       return {
@@ -737,7 +461,9 @@ export class RouteWorkspace {
 
   /** The Work's retained edits as the Timeline's acks, oldest first, and the first revision held. */
   async #history(scope: WorkKey, revision: number) {
-    const edits = await this.#store.history(scope);
+    const edits = await this.options.run(
+      this.options.workRead.history(scope).pipe(Effect.provide(FeedDepsNoopLayer)),
+    );
     const acks = edits.map((edit) => workEditAck(scope, edit, edits));
     return { from: acks[0]?.revision ?? revision + 1, acks };
   }
@@ -821,7 +547,6 @@ export class RouteWorkspace {
     by: WorkAuthor,
     receipts: readonly ActionStatus[],
   ): Promise<TimelinePart> {
-    if (this.options.recorded) throw Error("A recorded workspace has no Timeline");
     return projectWorks(await this.#timelineWorks(works), receipts, by);
   }
 
@@ -833,13 +558,12 @@ export class RouteWorkspace {
    */
   async step(
     works: readonly WorkKey[],
-    writer: WorkWriter,
+    writer: Writer,
     direction: "undo" | "redo",
     expected: StepRef,
     /** Read once here to choose the step, and again inside each restore's write boundary. */
     receipts: TimelineReceipts,
   ): Promise<RouteStateWriteResult> {
-    this.#authorize(direction);
     const by = workAuthorOf(actorOf(writer));
     const read = await this.#timelineWorks(works);
     const sampled = await receipts();
@@ -900,17 +624,16 @@ export class RouteWorkspace {
   async start(
     scope: WorkKey,
     seed: unknown,
-    writer: WorkWriter,
+    writer: Writer,
     receiptId?: string,
   ): Promise<RouteStateWriteResult> {
-    this.#authorize("publish");
     const by = workAuthorOf(actorOf(writer));
     const input = this.validateSeed(scope, seed);
     const registration = this.#registry.get(scope.route);
     if (!registration) throw Error(`Unknown Work route ${scope.route}`);
     const doc = registration.spec.schema.parse(stampChanges(input, undefined, by, 0));
     return this.#serialized(async () => {
-      const written = await this.#store.put(
+      const write = this.options.workWrite.put(
         scope,
         {
           doc,
@@ -920,12 +643,14 @@ export class RouteWorkspace {
         },
         writer,
       );
-      if (!written.ok)
-        return written.problem === "work.stale"
+      const outcome = await this.options.run(Effect.result(write));
+      if (outcome._tag === "Failure")
+        return outcome.failure.problem === "work.stale"
           ? refuse("refused", "Work already exists", "Open the existing Work.")
-          : refuse("refused", written.message, "Re-read Work before retrying.");
+          : refuse("refused", outcome.failure.message, "Re-read Work before retrying.");
+      const written = outcome.success;
       const { acks } = await this.#history(scope, written.revision);
-      await this.#announce(scope, written.revision);
+      this.#announce(scope, written.revision);
       return {
         ok: true,
         revision: written.revision,
@@ -939,323 +664,61 @@ export class RouteWorkspace {
   observe(
     scope: WorkKey,
     route: string,
-    listener: (
-      value: DemandValue<Awaited<ReturnType<RouteWorkspace["read"]>>>,
-      carriage?: WorkCarriage,
-    ) => void,
+    listener: WorkListener,
     orEmpty = false,
     withHistory = false,
-    context?: WorkReadContext,
   ): () => void {
-    const key = `${workKey(scope)}\0${route}\0${orEmpty}\0${withHistory}`;
-    const read = () => this.#read(scope, route, orEmpty, withHistory, context);
-    const subscribe = (notify: () => void) =>
-      this.subscribeUncaptured((event) => {
-        if (event.route === route && workKey(event.scope) === workKey(scope)) notify();
+    const target = workKey(scope);
+    const key = JSON.stringify([target, route, orEmpty, withHistory]);
+    const existing = this.#observations.get(key);
+    if (existing) return existing(listener);
+
+    const listeners = new Set<WorkListener>();
+    let pending = false;
+    let dirty = false;
+    const refresh = () => {
+      dirty = true;
+      if (pending) return;
+      pending = true;
+      queueMicrotask(async () => {
+        try {
+          while (dirty && listeners.size) {
+            dirty = false;
+            const result = await this.#read(scope, route, orEmpty, withHistory).then(
+              (value) => ({ value }),
+              (error: unknown) => ({
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+            if (!dirty) for (const accept of listeners) accept(result);
+          }
+        } finally {
+          pending = false;
+        }
       });
-    if (!context || withHistory) return this.#reads.observe(key, read, subscribe, listener);
-    // A consumer's acquisition carries its own attempt through capture and mark publication.
-    return new Demand().observe(
-      key,
-      () => this.#captured(scope, orEmpty ? "view" : "read", context, read),
-      subscribe,
-      (result) =>
-        "error" in result
-          ? listener(result)
-          : listener({ value: result.value.value }, result.value.carriage),
-    );
+    };
+    const stop = this.subscribe((event) => {
+      if (event.route === route && workKey(event.scope) === target) refresh();
+    });
+    const attach = (receive: WorkListener) => {
+      const accept: WorkListener = (value) => receive(value);
+      listeners.add(accept);
+      refresh();
+      return () => {
+        if (listeners.delete(accept) && !listeners.size) {
+          this.#observations.delete(key);
+          stop();
+        }
+      };
+    };
+    this.#observations.set(key, attach);
+    return attach(listener);
   }
 
-  /** Invalidation events only: no Work body is acquired and no capture begins. */
-  subscribeUncaptured(listener: (event: RouteWorkspaceEvent) => void): () => void {
+  /** Invalidation events only: no Work body is acquired. */
+  subscribe(listener: (event: RouteWorkspaceEvent) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
-  }
-
-  /** Hydration and subscription share the write tail; restart replay has no arrival gap. */
-  observeAccepted(
-    scope: WorkKey,
-    listener: (ack: WorkWriteAck) => void,
-    failed: (error: unknown) => void = (error) => {
-      throw error;
-    },
-    replay = true,
-  ): () => void {
-    // A recording has no accepted writes after its point: no ack is ever invented.
-    if (this.options.recorded) return () => {};
-    const key = workKey(scope);
-    let disposed = false;
-    void this.#serialized(async () => {
-      const spec = this.#registry.get(scope.route)?.spec;
-      if (!spec || disposed) return;
-      const envelope = await this.#load(scope, spec, false);
-      const acks = await this.#flush(scope);
-      if (disposed) return;
-      if (replay && envelope)
-        for (const ack of acks) listener({ ...structuredClone(ack), replay: true });
-      const listeners = this.#acceptedListeners.get(key) ?? new Set();
-      this.#acceptedListeners.set(key, listeners);
-      listeners.add(listener);
-    }).catch((error) => {
-      if (!disposed) failed(error);
-    });
-    return () => {
-      disposed = true;
-      const listeners = this.#acceptedListeners.get(key);
-      listeners?.delete(listener);
-      if (!listeners?.size) this.#acceptedListeners.delete(key);
-    };
-  }
-
-  /** Install the live listener and acquire snapshot/history on the same write tail. */
-  observeFeed(
-    scope: WorkKey,
-    snapshot: (value: unknown) => void,
-    listener: (ack: WorkWriteAck) => void,
-    failed: (error: unknown) => void,
-    orEmpty = false,
-  ): () => void {
-    if (this.options.recorded) {
-      failed(Error("A recorded Work feed is served only through observeAdmittedFeed"));
-      return () => {};
-    }
-    const key = workKey(scope);
-    let disposed = false;
-    let state: "absent" | "hydrating" | "ready" = "absent";
-    const acquire = async () => {
-      const spec = this.#registry.get(scope.route)?.spec;
-      if (disposed) return;
-      if (!spec) {
-        failed({
-          kind: "failed",
-          code: "WorkRouteUnregistered",
-          message: "route no longer registered",
-        } satisfies WorkFeedFailure);
-        return;
-      }
-      const envelope = await this.#load(scope, spec, orEmpty);
-      if (disposed) return;
-      if (!envelope) {
-        state = "absent";
-        snapshot(null);
-        return;
-      }
-      state = "ready";
-      snapshot({
-        doc: structuredClone(envelope.doc),
-        revision: envelope.revision,
-        handle: workHandle(scope, envelope.revision),
-        history: await this.#history(scope, envelope.revision),
-      });
-    };
-    const fail = (error: unknown) => {
-      if (!disposed) failed(error);
-    };
-    const accepted = (ack: WorkWriteAck) => {
-      if (disposed) return;
-      if (state === "ready") {
-        listener(ack);
-        return;
-      }
-      if (state === "hydrating") return; // The queued snapshot includes these accepted writes.
-      state = "hydrating";
-      void this.#serialized(acquire).catch(fail);
-    };
-    void this.#serialized(async () => {
-      if (disposed) return;
-      await this.#flush(scope);
-      const listeners = this.#acceptedListeners.get(key) ?? new Set();
-      this.#acceptedListeners.set(key, listeners);
-      listeners.add(accepted);
-      await acquire();
-    }).catch(fail);
-    return () => {
-      disposed = true;
-      const listeners = this.#acceptedListeners.get(key);
-      listeners?.delete(accepted);
-      if (!listeners?.size) this.#acceptedListeners.delete(key);
-    };
-  }
-
-  /**
-   * The admitted Work feed, for a caller that has already admitted it. Its acquisition is admitted
-   * again after any asynchronous capture or replay, so a replacement or retirement meanwhile refuses.
-   * A recording delivers its bound snapshot once and no acks. Live capture records each delivered
-   * value under its exact admission. Past the history limit of frames or acks waiting on it, capture
-   * stops as truncated and the same feed continues in order, uncaptured (K4). A capture port fault
-   * or an admission failure is terminal: reported once, then detached.
-   */
-  observeAdmittedFeed(
-    scope: WorkKey,
-    admission: WorkAdmission,
-    shape: WorkFeedShape,
-    /** Each delivery carries the exact token its acquisition began with; none once uncaptured. */
-    deliver: (value: DemandValue<unknown>, carriage?: WorkCarriage) => void,
-    ack: (ack: WorkWriteAck) => void,
-    failed: (error: unknown) => void,
-    context?: WorkReadContext,
-  ): () => void {
-    const { recorded, capture } = this.options;
-    const orEmpty = false;
-    const request = { kind: "feed", key: scope, admission, shape } as const;
-    if (!recorded && !capture)
-      return shape === "work"
-        ? this.observe(scope, scope.route, deliver, orEmpty, true)
-        : this.observeFeed(scope, (value) => deliver({ value }), ack, failed, orEmpty);
-    let closed = false;
-    let stop = () => {};
-    const close = () => {
-      closed = true;
-      stop();
-    };
-    const end = (error: unknown) => {
-      if (closed) return;
-      close();
-      failed(error);
-    };
-    const limit = FEED_CAPTURE_BACKLOG;
-    /** Records (or replays) one value and re-admits it; resolves undefined once the feed has ended. */
-    const acquire = async (value: Promise<unknown>) => {
-      try {
-        const settled = await value;
-        const failure = await this.admitFeed(scope, admission);
-        if (failure) throw failure;
-        return closed ? undefined : { value: settled };
-      } catch (error) {
-        end(error);
-      }
-    };
-    if (recorded) {
-      // Begun before the recorded acquisition is constructed; a refusal touches no source.
-      const begun = recorded.begin(request, context);
-      void acquire(
-        begun.ok
-          ? recorded
-              .feed(scope, admission, shape, begun.carriage)
-              .then((value) => this.#requested(scope, value))
-          : Promise.reject(begun.error),
-      ).then((got) => got && deliver(got, begun.ok ? begun.carriage : undefined));
-      return close;
-    }
-    // A failed acquisition is offered to capture first; the original failure is what follows.
-    const lost = (error: unknown, carriage: WorkCarriage | undefined) =>
-      capture!.feedFailed(scope, admission, shape, error, carriage).catch(() => undefined);
-    let capturing = true;
-    let pending = 0;
-    let fellBack!: () => void;
-    const fallback = new Promise<void>((resolve) => (fellBack = resolve));
-    // One capture at a time; this chain also owns the backlog marker's persistence.
-    let captures: Promise<unknown> = Promise.resolve();
-    /** Past the bound (K4), capture stops as truncated and every waiting value proceeds uncaptured. */
-    const overflow = () => {
-      if (!capturing) return;
-      capturing = false;
-      const persisted = capture!.stop("backlog").catch(() => undefined);
-      captures = captures.then(() => persisted);
-      fellBack();
-    };
-    /**
-     * Resolves to this value's begun token once it is recorded, or as soon as capture stops; a late
-     * completion loses. A value that never began (uncaptured) resolves to undefined.
-     */
-    const captured = (
-      record: (carriage: WorkCarriage | undefined) => Promise<unknown>,
-    ): Promise<WorkCarriage | undefined> => {
-      if (!capturing) return Promise.resolve(undefined);
-      if (++pending > limit) return Promise.resolve(void overflow());
-      // Each owner value begins its own attempt here, before the capture queue; after the
-      // fallback nothing is captured, so nothing begins.
-      const begun = capture!.begin(request, context);
-      const carriage = begun.ok ? begun.carriage : undefined;
-      const done = captures
-        .then(() => (capturing ? record(carriage) : undefined))
-        .finally(() => pending--);
-      captures = done.catch(() => undefined);
-      return Promise.race([done, fallback]).then(() => carriage);
-    };
-    if (shape === "work") {
-      // One delivery chain keeps observation order, captured or not.
-      let deliveries = Promise.resolve();
-      stop = this.observe(
-        scope,
-        scope.route,
-        (value) => {
-          if (closed) return;
-          const begun = captured((carriage) =>
-            "error" in value
-              ? lost(value.error, carriage)
-              : capture!.feed(scope, admission, shape, value.value, carriage),
-          );
-          const ready =
-            "error" in value ? begun.then(() => value) : acquire(begun.then(() => value.value));
-          deliveries = deliveries
-            .then(async () => {
-              const [got, carriage] = await Promise.all([ready, begun]);
-              if (got && !closed) deliver(got, carriage);
-            })
-            .catch(end);
-        },
-        orEmpty,
-        true,
-      );
-    } else {
-      let held: WorkWriteAck[] | null = [];
-      stop = this.observeFeed(
-        scope,
-        (snapshot) => {
-          const begun = captured((carriage) =>
-            capture!.feed(scope, admission, shape, snapshot, carriage),
-          );
-          void Promise.all([acquire(begun.then(() => snapshot)), begun])
-            .then(([got, carriage]) => {
-              if (!got) return;
-              deliver(got, carriage);
-              for (const write of held ?? []) ack(write);
-              held = null;
-            })
-            .catch(end);
-        },
-        (write) => {
-          if (closed) return;
-          if (!held) return ack(write);
-          if (held.push(write) > limit) overflow();
-        },
-        (error) => void captured((carriage) => lost(error, carriage)).then(() => end(error)),
-        orEmpty,
-      );
-    }
-    if (closed) stop(); // a synchronous failure ended the feed before its subscription was known
-    return close;
-  }
-
-  #accept(write: WorkWriteAck) {
-    for (const listener of this.#acceptedListeners.get(workKey(write.key)) ?? []) {
-      try {
-        listener(structuredClone(write));
-      } catch (error) {
-        console.error("Work accepted listener failed", error);
-      }
-    }
-  }
-
-  /**
-   * Delivers each accepted ack past what this Work's listeners last received, oldest first, and
-   * returns the Work's acks. Runs on the write tail, so a listener added after it misses nothing.
-   */
-  async #flush(scope: WorkKey): Promise<WorkWriteAck[]> {
-    const key = workKey(scope);
-    const { acks } = await this.#history(scope, 0);
-    const since = this.#delivered.get(key) ?? Number.POSITIVE_INFINITY;
-    for (const ack of acks) if (ack.revision > since) this.#accept(ack);
-    this.#delivered.set(key, acks.at(-1)?.revision ?? 0);
-    return acks;
-  }
-
-  /** A Work changed: its accepted listeners receive the new acks, and readers re-read it. */
-  async #announce(scope: WorkKey, revision: number): Promise<void> {
-    if (this.#acceptedListeners.get(workKey(scope))?.size) await this.#flush(scope);
-    else this.#delivered.delete(workKey(scope));
-    await this.#publish({ type: "route_workspace", scope, route: scope.route, revision });
   }
 
   /**
@@ -1263,8 +726,7 @@ export class RouteWorkspace {
    * retirement): announced on the write tail like the door's own writes.
    */
   changed(scope: WorkKey, revision: number): Promise<void> {
-    if (this.options.recorded) return Promise.resolve();
-    return this.#serialized(() => this.#announce(scope, revision));
+    return this.#serialized(async () => this.#announce(scope, revision));
   }
 
   /**
@@ -1282,7 +744,9 @@ export class RouteWorkspace {
     create = true,
   ): Promise<RouteEnvelope<unknown> | null> {
     await this.ready;
-    const stored = await this.#store.read(scope);
+    const stored = await this.options.run(
+      this.options.workRead.get(scope).pipe(Effect.provide(FeedDepsNoopLayer)),
+    );
     const doc = stored.revision > 0 ? decodeStored(spec, stored.doc) : undefined;
     if (doc === undefined) return create ? emptyEnvelope(spec, stored.revision) : null;
     return {
@@ -1304,8 +768,8 @@ export class RouteWorkspace {
       const refusal = this.#heldLineage.get(held);
       if (refusal) throw refusal;
       await this.ready;
-      const store = this.#store;
-      const saved = await store.list();
+      const { run, workRead, workWrite } = this.options;
+      const saved = await run(workRead.list);
       if (saved.truncated)
         throw Error(
           "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
@@ -1315,9 +779,9 @@ export class RouteWorkspace {
       const routes = this.#documentRoutes(saved.records.map((row) => row.route));
       // An event this store already landed (its install threw, the host may have restarted) is
       // done; a different event naming the same pair is its own move (WorkCommit.tla landed).
-      const landed = new Set(await store.landedMoves());
+      const landed = new Set(await run(workRead.landedMoves));
       const pending = moves.filter(({ id }) => !landed.has(id));
-      const moving: WorkStoreMove[] = [];
+      const moving: WorkMove[] = [];
       const conflicts: string[] = [];
       for (const route of routes) {
         // Each route walks its own Work through the hops against the store as it stands: a hop
@@ -1352,8 +816,8 @@ export class RouteWorkspace {
       this.#lineageBlocked = true;
       try {
         const lineages = pending.map(({ id }) => id);
-        if (moving.length && !(await store.move({ lineages, moves: moving }))) {
-          const now = new Set((await store.list()).records.map((row) => row.address));
+        if (moving.length && !(await run(workWrite.move({ lineages, moves: moving })))) {
+          const now = new Set((await run(workRead.list)).records.map((row) => row.address));
           const raced = moving.filter(({ toAddress }) => now.has(toAddress)).map((m) => m.route);
           if (!raced.length)
             throw Error("Work changed during Save As lineage. Retry the roster ingest.");
@@ -1362,14 +826,20 @@ export class RouteWorkspace {
           throw error;
         }
         publish();
-        for (const { id } of moves) await store.settleMove(id);
+        for (const { id } of moves) await run(workWrite.settleMove(id));
       } finally {
         this.#lineageBlocked = false;
       }
     }, true);
   }
 
-  async #publish(event: RouteWorkspaceEvent): Promise<void> {
+  #announce(scope: WorkKey, revision: number): void {
+    const event: RouteWorkspaceEvent = {
+      type: "route_workspace",
+      scope,
+      route: scope.route,
+      revision,
+    };
     this.#heldLineage.clear();
     for (const listener of this.#listeners) {
       try {

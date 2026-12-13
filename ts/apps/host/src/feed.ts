@@ -107,7 +107,7 @@ export function notifyCaptureChanged(event: CaptureChanged): void {
 export function publishFeedSources(
   facts: HostFacts,
   sources: {
-    readonly workspace: Pick<RouteWorkspace, "subscribeUncaptured" | "changed">;
+    readonly workspace: Pick<RouteWorkspace, "subscribe" | "changed">;
     readonly marks: Pick<DocumentMarks, "subscribe">;
   },
 ): () => void {
@@ -130,7 +130,7 @@ export function publishFeedSources(
   };
   captureListeners.add(onCapture);
   const releases = [
-    sources.workspace.subscribeUncaptured(() => facts.publish()),
+    sources.workspace.subscribe(() => facts.publish()),
     // Every core Work commit (the journal's retirement included) reaches the door's readers.
     facts.subscribe(({ event }) => {
       const key = event.kind === "work" ? parseWorkKey(event.key) : null;

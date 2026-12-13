@@ -62,7 +62,7 @@ type CaptureKindsLike = {
     kind: string,
     schema: z.ZodType<T>,
   ): {
-    status(target: import("@pe/host-contracts/agent").DocumentKey): CaptureStatus;
+    status(target: import("@pe/host-contracts/agent").DocumentKey): Promise<CaptureStatus>;
     saved(id: string): Promise<T>;
     savedText(id: string): Promise<{ path: string; text: string }>;
     list(): Promise<T[]>;

@@ -68,7 +68,7 @@ import {
   type RouteWorkspaceRegistration,
   type TimelineReceipts,
 } from "@pe/runtime";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -88,11 +88,10 @@ import { refusalHeaders, workActorOf } from "./gateway-catalog.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { ThreadPointerPort } from "./thread-pointers.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { InvalidRead, type DoorFailure, httpProblems, isDoorFailure } from "./http-problems.ts";
+import { InvalidRead, type DoorFailure, isDoorFailure } from "./http-problems.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { localHistory } from "./reads/history-routes.ts";
-import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
@@ -137,7 +136,6 @@ export interface HostWork {
   /** Bound here to the thread service so the call route dispatches pointers into thread meta. */
   pointers?: ThreadPointerPort;
   /** Bound here to the engine's session views so the Timeline reads Pea runs from them. */
-  peaSessions?: PeaSessionPort;
 }
 
 export interface PeRoutesOptions {
@@ -197,7 +195,6 @@ export interface PeRouteInvocation {
     identity?: RequestIdentityValue,
   ) => Promise<unknown>;
   readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
-  readonly work?: import("@pe/runtime").WorkReadContext;
   /** The identity the door admitted this request under (core `RequestIdentity`). */
   readonly identity?: RequestIdentityValue;
   /** This request's write admission: undefined when its `Writer` mints, else the refusal. */
@@ -837,7 +834,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return json({ ok: true, place: result.place });
     }),
 
-    "view.get": leasedView(async ({ url, caller, invocation }, route, _leased, conversation) => {
+    "view.get": leasedView(async ({ url, caller }, route, _leased, conversation) => {
       const thread = conversation(url.searchParams.get("thread"));
       if (!thread) return json({ error: "thread required" }, 400);
       if (caller.kind === "pea" && caller.thread !== thread)
@@ -851,9 +848,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const mounted = mountedWorkKeySchema.safeParse(openPlaceRow.work);
       const mountedWork =
         mounted.success && mounted.data.route === route
-          ? await (invocation.work
-              ? work.view(mounted.data, route, invocation.work)
-              : work.viewUncaptured(mounted.data, route))
+          ? await work.view(mounted.data, route)
           : null;
       return json({
         route,
@@ -901,7 +896,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "work.list": () => json(work.list()),
 
-    "work.get": async ({ params, url, invocation }) => {
+    "work.get": async ({ params, url }) => {
       const route = params.route!;
       const scope = await workKey(url, route, "read", homes);
       if (scope instanceof Response) return scope;
@@ -909,9 +904,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         // Read before the Work: a commit between the two reads is then a fact after `seq`, which
         // `/feed?after=<seq>` delivers, never one the reader's cursor has already passed.
         const seq = options.seq?.();
-        const view = await (invocation.work
-          ? work.view(scope, route, invocation.work)
-          : work.viewUncaptured(scope, route));
+        const view = await work.view(scope, route);
         return view
           ? json(seq === undefined ? view : { ...view, seq })
           : json({ error: `unknown route '${route}'` }, 404);
@@ -1217,14 +1210,6 @@ export const addCapabilityIconRoutes = (
       );
     }
   });
-
-export const peCoreRoutes = (
-  routes: ReturnType<typeof createPeRoutes>,
-  invocation: PeInvocationFactory,
-) =>
-  HttpRouter.use((router) =>
-    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }),
-  ).pipe(Layer.provide(httpProblems));
 
 const invalidParamEncoding = () =>
   peProblem(400, "route.input", "Invalid route parameter encoding");

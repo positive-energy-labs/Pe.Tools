@@ -1,4 +1,3 @@
-import { sameOpenFence } from "@pe/host-contracts/agent/target";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import type { FamiliesReader } from "@pe/families-host";
 import { readFamily } from "@pe/families-host/node";
@@ -49,6 +48,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HomeFiles } from "@pe/host-internal/home-files";
+import { DesktopBlobStore } from "./local/blob-store.ts";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -59,7 +59,7 @@ import {
   tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
@@ -763,9 +763,13 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
     (yield* HomeFiles.pipe(
       Effect.provide(HomeFiles.layer(config.stateTree().home, { firm: null, homes: () => [] })),
     ));
-  const kept = new CaptureKinds(config.stateTree().directory("captures"));
-  // Keep capture invalidation live with Revit document changes (P-069).
-  yield* kept.follow(fleet.events);
+  const captureReads = yield* FiberSet.make();
+  const kept = new CaptureKinds({
+    db: authorityDb,
+    blobs: yield* DesktopBlobStore,
+    roster: fleet.roster,
+    run: yield* FiberSet.runtimePromise(captureReads)(),
+  });
   const offer = makeHostOffer(cache, homeFiles, { kept }, config);
   if (composition?.readRuntime)
     composition.readRuntime.productFile = (name, args, opening) =>
@@ -792,29 +796,20 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
             new Refused({ problem: "read.file", status: 409, message: said(error) }),
         });
         if (!file.emits) return yield* read;
-        const isCurrent = (current: FleetRoster) =>
-          !!opening &&
-          current.documents.some(
-            (d) => d.act.key === opening.key && sameOpenFence(d.act.fence, opening.fence),
-          );
-        if (!opening || !isCurrent(roster))
+        if (!opening)
           return yield* new Refused({
             problem: "stale-fence",
             status: 409,
             message: "The snapshot document opening changed before the capture could be kept.",
           });
-        const { capture } = yield* kept
+        const capture = yield* kept
           .of(file.emits.kind, file.emits.schema)
-          .refresh(
-            opening.key,
-            read.pipe(
-              Effect.map((value) => ({ capture: z.object({}).passthrough().parse(value) })),
-            ),
-            fleet.roster.pipe(Effect.map(isCurrent)),
-          )
+          .acquire(opening, read)
           .pipe(
-            Effect.mapError(
-              (error) => new Refused({ problem: "read.file", status: 409, message: said(error) }),
+            Effect.mapError((error) =>
+              error instanceof Refused
+                ? error
+                : new Refused({ problem: "read.file", status: 409, message: said(error) }),
             ),
           );
         notifyCaptureChanged({ kind: "kept" });

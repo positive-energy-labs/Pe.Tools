@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { createJiti } from "jiti";
+import { Effect } from "effect";
 import { expect, test } from "vite-plus/test";
 import {
   productAssemblyPaths,
@@ -11,6 +12,10 @@ import {
   renderProductAssembly,
 } from "../../../packages/product-catalog/scripts/product-assembly.ts";
 import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
+import { makeDesktopBlobStore } from "../../../apps/host/src/local/blob-store.ts";
+import { closeSharedPeDb } from "../../../packages/host-internal/src/sqlite/pe-db.ts";
+import { authorityForState } from "../../../apps/host/src/local/authority-db.ts";
+import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   commandTableSource,
@@ -82,7 +87,7 @@ const fixtureFiles = {
     exports: { "./product": "./src/product.ts" },
   }),
   "host/src/product.ts": [
-    'import { Effect } from "effect";',
+    'import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";',
     'import { defineRead } from "@pe/host-core/reads";',
     'import { implement } from "@pe/host-internal/product";',
     'import { product } from "@pe/proof-contract/product";',
@@ -217,7 +222,14 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     expect(guides.productGuides).toEqual([{ instructions: "Fixture guide.", skills: [] }]);
     expect(
       hostExecutors.productExecutors({} as never, {
-        captures: { kept: new CaptureKinds(stateTree(root).directory("captures")) },
+        captures: {
+          kept: new CaptureKinds({
+            db: authorityForState(stateTree(root).directory("host", "assembly"), true),
+            blobs: makeDesktopBlobStore(root),
+            roster: Effect.succeed({ documents: [], sessions: [], complete: true }),
+            run: runEffect,
+          }),
+        },
         roots: { sourceRoot: null, rootPath: root },
         files: { firm: unused, home: unused },
       }).executors,
@@ -255,6 +267,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       "contract/src/product.ts needs host/src/product.ts",
     );
   } finally {
+    closeSharedPeDb(join(stateTree(root).directory("host", "assembly").path, "pe.db"));
     rmSync(root, { recursive: true, force: true });
   }
 }, 30_000);

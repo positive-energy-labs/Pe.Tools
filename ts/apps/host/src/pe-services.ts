@@ -53,7 +53,6 @@ import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
-import { coreWorkStore } from "./work-store.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./pod-command-helpers.ts";
 import { importShippedPods } from "./installed-pods.ts";
@@ -359,7 +358,7 @@ function* hostPeRoutes(
         facts.subscribe(({ event }) => {
           if (event.kind === "receipt") receipt(event.receipt);
         }),
-        routes.workspace.subscribeUncaptured(readWorks),
+        routes.workspace.subscribe(readWorks),
         // Keep the Machine owner observing its inputs even when no surface is mounted.
         hostMachineFace.observe(() => {}),
         shell.subscribe(({ frames }) => {
@@ -461,7 +460,13 @@ function* hostPeRoutes(
       ),
     workspace:
       hostWork?.workspace ??
-      new RouteWorkspace({ registrations, store: coreWorkStore(core, runRouteEffect) }),
+      new RouteWorkspace({
+        registrations,
+        workRead: core.workRead,
+        workWrite: core.workWrite,
+        workRoutes: core.workRoutes,
+        run: runRouteEffect,
+      }),
     registrations,
     stateRoot: config.rootPath,
     seq: () => facts.last,

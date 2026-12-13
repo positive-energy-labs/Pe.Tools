@@ -1,8 +1,7 @@
 import { requireHostMount } from "./command-registry.ts";
 import { readHoldings } from "./holdings-reading.ts";
-import { Effect, Option } from "effect";
-import { Demand, type DemandValue } from "@pe/runtime";
-import { canonicalRouteInput, type Machine, type SdkReading } from "@pe/host-contracts/agent";
+import { Effect, Layer, Option, RcMap } from "effect";
+import { sdkReadingSchema, type Machine, type SdkReading } from "@pe/host-contracts/agent";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { join } from "node:path";
 import {
@@ -25,12 +24,6 @@ export function resolveStartProject(lane: HostLane, sourceRoot: string | null): 
 }
 
 const STATUS_TIMEOUT_MS = 60_000;
-
-/** `pe-revit` as this host's configuration launches it (its lane, checkout and Revit home). */
-const runPeRevitCli = (args: readonly string[]) =>
-  Effect.flatMap(Effect.service(DesktopHostConfig), (config) =>
-    runPeRevitCliWithConfig(config, args),
-  );
 
 function sdkReadingArgs(request: SdkReading): string[] {
   switch (request.read) {
@@ -57,61 +50,47 @@ function sdkReadingArgs(request: SdkReading): string[] {
   }
 }
 
-const sdkReads = new Demand();
-
-function observeSdkReading(
+const readSdk = Effect.fn("Sdk.reading")(function* (
   config: SdkCliLaunchConfig,
   request: SdkReading,
   readMachine: () => Machine,
-  accept: (value: DemandValue<unknown>) => void,
-  subscribe: (notify: () => void) => () => void = () => () => {},
 ) {
-  return sdkReads.observe(
-    canonicalRouteInput(request),
-    async () => {
-      if (request.read === "holdings") return readHoldings(readMachine(), request);
-      if (config.revitState.kind === "isolated" && request.read === "doctor")
-        throw Error("Machine Revit diagnostics are unavailable in an isolated home.");
-      const args = sdkReadingArgs(request);
-      // effect-edge: island, phase 5
-      const outcome = await Effect.runPromise(
-        Effect.result(
-          runPeRevitCliWithConfig(config, args).pipe(Effect.timeoutOption(STATUS_TIMEOUT_MS)),
-        ),
-      );
-      if (outcome._tag === "Failure")
-        throw Error(JSON.stringify({ ok: false, error: String(outcome.failure) }));
-      if (Option.isNone(outcome.success)) {
-        const id = request.session && "id" in request.session ? request.session.id : undefined;
-        const target = id ? ` --id ${id}` : "";
-        throw Error(
-          JSON.stringify({
-            ok: false,
-            error: `pe-revit session ${request.read}${target} did not answer within ${Math.round(STATUS_TIMEOUT_MS / 1000)}s. The process may still be alive but blocked inside a Revit API call, which only session reset ends.`,
-            nextSteps: [
-              id
-                ? `pe-revit session list --id ${id} --json — read what the SDK actually observes`
-                : `pe-revit session list --all --json — read what the SDK actually observes`,
-              `pe-revit session reset --id ${id ?? "<id>"} --unsaved keep|discard — recover a wedged session; choose what happens to unsaved work`,
-            ],
-          }),
-        );
-      }
-      return JSON.parse(outcome.success.value) as unknown;
-    },
-    (notify) => {
-      const release = subscribe(notify);
-      // Starting, unresponsive, and graveyard sessions have no SSE stream; keep periodic
-      // census refresh for `read: "sessions"` while an observer holds `/instances/readings`.
-      const timer = request.read === "sessions" ? setInterval(notify, 5_000) : undefined;
-      return () => {
-        release();
-        if (timer) clearInterval(timer);
-      };
-    },
-    accept,
+  if (request.read === "holdings")
+    return yield* Effect.try({
+      try: () => readHoldings(readMachine(), request),
+      catch: (error) => error,
+    });
+  if (config.revitState.kind === "isolated" && request.read === "doctor")
+    return yield* Effect.fail(
+      Error("Machine Revit diagnostics are unavailable in an isolated home."),
+    );
+  const result = yield* runPeRevitCliWithConfig(config, sdkReadingArgs(request)).pipe(
+    Effect.mapError((error) => Error(JSON.stringify({ ok: false, error: String(error) }))),
+    Effect.timeoutOption(STATUS_TIMEOUT_MS),
   );
-}
+  if (Option.isNone(result)) {
+    const id = request.session && "id" in request.session ? request.session.id : undefined;
+    const target = id ? ` --id ${id}` : "";
+    return yield* Effect.fail(
+      Error(
+        JSON.stringify({
+          ok: false,
+          error: `pe-revit session ${request.read}${target} did not answer within ${Math.round(STATUS_TIMEOUT_MS / 1000)}s. The process may still be alive but blocked inside a Revit API call, which only session reset ends.`,
+          nextSteps: [
+            id
+              ? `pe-revit session list --id ${id} --json — read what the SDK actually observes`
+              : `pe-revit session list --all --json — read what the SDK actually observes`,
+            `pe-revit session reset --id ${id ?? "<id>"} --unsaved keep|discard — recover a wedged session; choose what happens to unsaved work`,
+          ],
+        }),
+      ),
+    );
+  }
+  return yield* Effect.try({
+    try: () => JSON.parse(result.value) as unknown,
+    catch: (error) => error,
+  });
+});
 
 const ALLOWED_QUERY_KEYS = new Set([
   "read",
@@ -125,43 +104,42 @@ const ALLOWED_QUERY_KEYS = new Set([
   "section",
 ]);
 
+function decodeReading(url: string) {
+  const query = new URL(url, "http://host").searchParams;
+  if ([...query.keys()].some((key) => !ALLOWED_QUERY_KEYS.has(key)))
+    throw Error("Unknown SDK reading field; session accepts an id-or-pid object");
+  return sdkReadingSchema.parse({
+    kind: "sdk",
+    read: query.get("read"),
+    ...(query.has("section") ? { section: query.get("section") } : {}),
+    ...(query.has("key") ? { key: query.get("key") } : {}),
+    ...(query.has("limit") ? { limit: Number(query.get("limit")) } : {}),
+    ...(query.has("cursor") ? { cursor: query.get("cursor") } : {}),
+    ...(query.has("tail") ? { tail: Number(query.get("tail")) } : {}),
+    ...(query.has("session") ? { session: JSON.parse(query.get("session")!) } : {}),
+    ...(query.has("year") ? { year: query.get("year") } : {}),
+    ...(query.has("all") ? { all: query.get("all") === "true" } : {}),
+  });
+}
+
 export const instancesReadingsRoute = (readMachine: () => Machine) =>
-  HttpRouter.add(...requireHostMount("GET", "/instances/readings", "Reading").address, (req) =>
-    Effect.flatMap(Effect.service(DesktopHostConfig), (config) =>
-      Effect.tryPromise(async () => {
-        const { sdkReadingSchema } = await import("@pe/host-contracts/agent");
-        const query = new URL(req.url, "http://host").searchParams;
-        if ([...query.keys()].some((key) => !ALLOWED_QUERY_KEYS.has(key)))
-          throw Error("Unknown SDK reading field; session accepts an id-or-pid object");
-        const request = sdkReadingSchema.parse({
-          kind: "sdk",
-          read: query.get("read"),
-          ...(query.has("section") ? { section: query.get("section") } : {}),
-          ...(query.has("key") ? { key: query.get("key") } : {}),
-          ...(query.has("limit") ? { limit: Number(query.get("limit")) } : {}),
-          ...(query.has("cursor") ? { cursor: query.get("cursor") } : {}),
-          ...(query.has("tail") ? { tail: Number(query.get("tail")) } : {}),
-          ...(query.has("session") ? { session: JSON.parse(query.get("session")!) } : {}),
-          ...(query.has("year") ? { year: query.get("year") } : {}),
-          ...(query.has("all") ? { all: query.get("all") === "true" } : {}),
-        });
-        const value = await new Promise<unknown>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            release();
-            reject(Error("SDK reading timed out"));
-          }, STATUS_TIMEOUT_MS + 1000);
-          const release = observeSdkReading(config, request, readMachine, (result) => {
-            clearTimeout(timer);
-            release();
-            if ("error" in result) reject(Error(result.error));
-            else resolve(result.value);
-          });
-        });
-        return Response.jsonUnsafe(value);
-      }),
-    ).pipe(
-      Effect.catch((error) =>
-        Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 503 })),
-      ),
-    ),
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const config = yield* DesktopHostConfig;
+      const readings = yield* RcMap.make({
+        lookup: (request: SdkReading) => readSdk(config, request, readMachine),
+      });
+      return HttpRouter.add(
+        ...requireHostMount("GET", "/instances/readings", "Reading").address,
+        (req) =>
+          Effect.try({ try: () => decodeReading(req.url), catch: (error) => error }).pipe(
+            Effect.flatMap((request) => RcMap.get(readings, request)),
+            Effect.scoped,
+            Effect.map((value) => Response.jsonUnsafe(value)),
+            Effect.catch((error) =>
+              Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 503 })),
+            ),
+          ),
+      );
+    }),
   );
