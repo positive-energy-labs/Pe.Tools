@@ -18,7 +18,6 @@ export const HEAVY_READ_KINDS = {
   loadedFamilies: "loaded-families",
   schedule: "schedule",
   takeoff: "takeoff",
-  ductsRetained: "ducts-retained",
   spaceScene: "space-scene",
 } as const;
 

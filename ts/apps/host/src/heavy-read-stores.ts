@@ -180,7 +180,7 @@ export function makeFamiliesHeavyStore(
         const value = yield* Effect.promise(compute);
         if (value.progress?.state !== "complete")
           return yield* new UncachedFamilies(familiesObservationSchema.parse(value));
-        const saved = capture(value);
+        const saved = capture({ ...value, epoch: row.epoch });
         if (partial(saved)) {
           yield* Effect.promise(() => publish(saved, { ...provenance, completeness: "partial" }));
           return yield* new UncachedFamilies(saved);
@@ -270,7 +270,8 @@ export function makeFamiliesHeavyStore(
         filter: source.filter,
         capturedAt: source.capturedAt,
         readback: {
-          sourceId,
+          // A batch can merge several partial readbacks into one reviewed capture.
+          sourceId: source.readback?.sourceId ?? sourceId,
           verifiedFamilies: [...priorVerified].map(([name, verifiedAt]) => ({
             name,
             at: verifiedAt,

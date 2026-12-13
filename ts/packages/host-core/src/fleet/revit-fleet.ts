@@ -1,7 +1,9 @@
-import type {
-  DocumentActTarget,
-  DocumentKey,
-  DocumentLineageEvent,
+import {
+  sameOpenFence,
+  type DocumentActTarget,
+  type DocumentEpoch,
+  type DocumentKey,
+  type DocumentLineageEvent,
 } from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
@@ -110,9 +112,11 @@ interface SlotJob {
   readonly active: ActiveAttempt;
 }
 
+type InventoryRow = Omit<FleetDocument, "epoch">;
+
 interface SessionEntry {
   ref: RevitSessionRef;
-  readonly documents: Map<string, FleetDocument>;
+  readonly documents: Map<string, InventoryRow>;
   readonly projectHomes: Map<string, { readonly openId: string; readonly path: string | null }>;
   lineage: DocumentLineageEvent[];
   cursor: { readonly incarnationId: string; readonly seq: number } | null;
@@ -171,8 +175,41 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const sessionWaiters = new Map<string, Array<Deferred.Deferred<void>>>();
       const activeAttempts = new Map<string, ActiveAttempt>();
       const settledAttempts = new Map<string, SettledAttempt>();
-      const writes = new Map<DocumentKey, number>();
-      const writeSequence = (key: DocumentKey) => writes.get(key) ?? 0;
+      // A restarted host cannot vouch for a prior host's local settlements. Retain counters
+      // across closes so even a replay of an identical opening cannot resurrect its plans.
+      const fleetId = crypto.randomUUID();
+      const sequences = new Map<DocumentKey, { writeSeq: number; closedSeq: number }>();
+      const sequence = (key: DocumentKey) => sequences.get(key) ?? { writeSeq: 0, closedSeq: 0 };
+      const advance = (key: DocumentKey, field: "writeSeq" | "closedSeq") => {
+        const next = sequence(key);
+        next[field]++;
+        sequences.set(key, next);
+      };
+      const openingEpoch = (row: InventoryRow): DocumentEpoch => ({
+        fleetId,
+        ...sequence(row.act.key),
+        ...row.act.fence,
+        changeRevision: row.changeRevision,
+      });
+      const snapshot = (row: InventoryRow): FleetDocument => ({ ...row, epoch: openingEpoch(row) });
+      const openings = (key: DocumentKey) => {
+        const rows: InventoryRow[] = [];
+        for (const entry of sessions.values())
+          for (const row of entry.documents.values()) if (row.act.key === key) rows.push(row);
+        return rows;
+      };
+      const documentEpoch = (key: DocumentKey): DocumentEpoch => {
+        const rows = openings(key);
+        if (rows.length === 1) return openingEpoch(rows[0]!);
+        return {
+          fleetId,
+          ...sequence(key),
+          incarnationId: null,
+          openId: null,
+          keyEpoch: null,
+          changeRevision: null,
+        };
+      };
       let transportComplete = true;
 
       const wakeSessionWaiters = (predicate: (sessionId: string) => boolean) =>
@@ -206,7 +243,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const sortedDocs = [...entry.documents.values()].sort((a, b) =>
             a.act.fence.openId.localeCompare(b.act.fence.openId),
           );
-          documents.push(...sortedDocs);
+          documents.push(...sortedDocs.map(snapshot));
           lineage.push(...entry.lineage);
         }
         return {
@@ -525,6 +562,14 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       "Revit fleet worker stopped while awaiting native attempt.",
                     );
               // The next job can leave this queue before any SSE consumer sees this write.
+              job.active.state = "settled";
+              activeAttempts.delete(job.active.requestId);
+              rememberSettled(
+                job.attempt.requestId,
+                job.attempt.intentSha,
+                job.attempt.sessionId,
+                settled,
+              );
               const { outcome } = settled;
               const key = settled.ranOn?.key ?? job.attempt.target?.key;
               if (
@@ -535,16 +580,11 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     ["wrote", "unknown", "unauthorized", "restoreFailed"].includes(
                       outcome.touched.kind,
                     )))
-              )
-                writes.set(key, writeSequence(key) + 1);
-              job.active.state = "settled";
-              activeAttempts.delete(job.active.requestId);
-              rememberSettled(
-                job.attempt.requestId,
-                job.attempt.intentSha,
-                job.attempt.sessionId,
-                settled,
-              );
+              ) {
+                advance(key, "writeSeq");
+                for (const row of openings(key))
+                  yield* publishEvent({ type: "document-changed", document: snapshot(row) });
+              }
               if (
                 settled.outcome.kind === "succeeded" &&
                 (job.attempt.key === "project.home.get" || job.attempt.key === "project.home.set")
@@ -630,7 +670,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     }
                   }
 
-                  const changedDocs: FleetDocument[] = [];
+                  const changedDocs: InventoryRow[] = [];
                   for (const row of frame.documents) {
                     const act = decodeDocumentActTarget(row.key, row.fence);
                     if (!act) continue;
@@ -647,7 +687,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       : entry.projectHomes.get(homeCacheKey)?.path;
                     const address = decodeDocumentAddress(row);
                     const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
-                    const doc: FleetDocument = {
+                    const doc: InventoryRow = {
                       sessionId,
                       act,
                       title: row.title,
@@ -670,18 +710,33 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     entry.documents.set(row.openId, doc);
                     if (
                       frame.event === "DocumentChanged" ||
-                      (prev !== undefined && doc.changeRevision > prev.changeRevision)
+                      (prev !== undefined && doc.changeRevision !== prev.changeRevision)
                     ) {
                       changedDocs.push(doc);
                     }
                   }
 
+                  // Close the observation on removal, rekey, replacement or a discontinuity
+                  // in Revit's revision. An unchanged inventory snapshot leaves it alone.
+                  for (const [id, before] of previousDocs) {
+                    const after = entry.documents.get(id);
+                    if (after === before) continue;
+                    if (
+                      !after ||
+                      before.act.key !== after.act.key ||
+                      !sameOpenFence(before.act.fence, after.act.fence) ||
+                      after.changeRevision < before.changeRevision ||
+                      (frame.event === "DocumentChanged" &&
+                        after.changeRevision === before.changeRevision)
+                    )
+                      advance(before.act.key, "closedSeq");
+                  }
                   entry.cursor = { incarnationId: frame.incarnationId, seq: frame.seq };
                   entry.streamLost = false;
 
                   yield* publishEvent({ type: "roster", roster: buildRoster() });
                   for (const doc of changedDocs) {
-                    yield* publishEvent({ type: "document-changed", document: doc });
+                    yield* publishEvent({ type: "document-changed", document: snapshot(doc) });
                   }
                 }),
               ),
@@ -727,6 +782,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         if (!entry) return;
         entry.closed = true;
         sessions.delete(sessionId);
+        for (const row of entry.documents.values()) advance(row.act.key, "closedSeq");
         yield* FiberMap.remove(watchers, sessionId);
         yield* FiberMap.remove(workers, sessionId);
         yield* drainSessionQueue(entry, "Revit session ended before this request was dispatched.");
@@ -1011,7 +1067,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       return RevitFleet.of({
         roster,
-        writeSequence,
+        documentEpoch,
         events,
         dispatch,
         opState,

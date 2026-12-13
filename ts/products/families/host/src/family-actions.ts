@@ -38,6 +38,7 @@ import {
   type FamilyReadKey,
   type DocumentActTarget,
   type DocumentKey,
+  type DocumentEpoch,
   type PodDraftSource,
   type PodMemberSource,
   type FamilyCapture,
@@ -237,7 +238,7 @@ const sealedSchema = z.strictObject({
   specJson: z.string(),
   source: sealedSourceSchema,
   consumed: retirementSchema.nullable(),
-  takenAt: z.string().nullable().optional(),
+  captureId: z.string().optional(),
   executionOptions: familyExecutionOptionsSchema.optional(),
 });
 const rootText = (source: { root: { bytesBase64: string } }) =>
@@ -267,7 +268,7 @@ const applyLeafSchema = nativeSchema.extend({
   retire: retirementSchema.nullable().optional(),
   retirePatchNames: z.array(z.string()).nullable().optional(),
   readbackWork: workKeySchema.optional(),
-  readbackTakenAt: z.string().nullable().optional(),
+  readbackCaptureId: z.string().optional(),
 });
 const batchOf = <S extends z.ZodType>(leaf: S) =>
   z.union([leaf, z.strictObject({ kind: z.literal("batch"), items: z.array(leaf) })]);
@@ -365,7 +366,13 @@ const familiesSelection = (ctx: CommandContext, names?: readonly string[]) =>
       )
       .map(({ path }) => path),
     edits: doc.patch.edit ? [["cells", "*"]] : [],
-    facts: [["takenAt"], ["scope", "edit"], ["excluded"], ["executionOptions"], ["patch", "edit"]],
+    facts: [
+      ["captureId"],
+      ["scope", "edit"],
+      ["excluded"],
+      ["executionOptions"],
+      ["patch", "edit"],
+    ],
   }));
 const appliedSomething = (result: unknown) => {
   const applied = result as FamiliesApply.Res.Response;
@@ -434,8 +441,8 @@ export function familyExecutors<Pods>(
     );
     return { sealed, consumes };
   };
-  const mark = (target: DocumentKey, takenAt: string | null | undefined): Dependency[] =>
-    takenAt ? [{ kind: "document-mark", probe: { key: target, takenAt }, expected: true }] : [];
+  const mark = (key: DocumentKey, expected?: DocumentEpoch): Dependency[] =>
+    expected ? [{ kind: "document-mark", probe: { key }, expected }] : [];
   const outputs = async (ctx: CommandContext, sources: readonly Sealed[]) =>
     Promise.all(
       [...new Set(sources.map((x) => x.source.root.id))].map(async (pod) => ({
@@ -472,7 +479,7 @@ export function familyExecutors<Pods>(
         target = targetOf(ctx);
       if (
         !observed ||
-        observed.capturedAt !== doc.takenAt ||
+        observed.id !== doc.captureId ||
         canonicalRouteInput(observed.document) !== canonicalRouteInput(target)
       )
         throw refused("Read these staged families in this exact document before planning");
@@ -485,7 +492,7 @@ export function familyExecutors<Pods>(
         source: source.source,
         consumed,
         ...(source.executionOptions ? { executionOptions: source.executionOptions } : {}),
-        ...(consumed ? { takenAt: doc.takenAt } : {}),
+        ...(consumed ? { captureId: doc.captureId } : {}),
       },
       planned: {
         scope,
@@ -697,7 +704,7 @@ export function familyExecutors<Pods>(
           ...(consumed || doc
             ? {
                 readbackWork: consumed?.key ?? handleOf(ctx).key,
-                readbackTakenAt: consumed ? item.sealed.takenAt : doc?.takenAt,
+                readbackCaptureId: consumed ? item.sealed.captureId : doc?.captureId,
               }
             : {}),
         },
@@ -726,7 +733,7 @@ export function familyExecutors<Pods>(
             const target = targetOf(ctx);
             if (
               !source ||
-              source.capturedAt !== prepared.readbackTakenAt ||
+              (source.readback?.sourceId ?? source.id) !== prepared.readbackCaptureId ||
               canonicalRouteInput(source.document) !== canonicalRouteInput(target)
             )
               throw Error("The reviewed Families reading is no longer the latest saved reading");
@@ -771,7 +778,7 @@ export function familyExecutors<Pods>(
       return (execution.prepared as { kind: string }).kind === "batch" ? { results } : results[0];
     });
   type Review = {
-    takenAt: string | null;
+    epoch?: DocumentEpoch;
     drafts(): DraftSource[];
     compile(source: Composed, process: NativeProcess): Plan | Promise<Plan>;
     preview: PlanRunner;
@@ -783,8 +790,17 @@ export function familyExecutors<Pods>(
   };
   const reviewFamilies = async (ctx: CommandContext, names?: string[]): Promise<Review> => {
     const doc = ctx.admission.input.work ? await familiesSelection(ctx, names) : null;
+    // Resolve the host-owned capture by identity. A timestamp cannot distinguish two
+    // reads in the same millisecond, and editable Work cannot attest a document epoch.
+    const observed = doc?.captureId ? await captures.latestFamilies(handleOf(ctx).key) : null;
+    if (
+      doc &&
+      (doc.captureId || doc.takenAt) &&
+      (!observed?.epoch || observed.id !== doc.captureId || observed.document !== targetOf(ctx))
+    )
+      throw refused("Read the current families in this document before planning", "document.stale");
     return {
-      takenAt: doc?.takenAt ?? null,
+      epoch: observed?.epoch,
       drafts: () => familiesDrafts(reviewed(doc)),
       compile: (source, process) => planFamilies(ctx, reviewed(doc), source, process),
       preview: runFamiliesPlan,
@@ -810,7 +826,7 @@ export function familyExecutors<Pods>(
     const bound = await nativeBinding(ctx),
       submitted = await compose(ctx, sourcesFor(input, review));
     return {
-      consumes: [...bound.consumes, ...submitted.consumes, ...mark(bound.target, review.takenAt)],
+      consumes: [...bound.consumes, ...submitted.consumes, ...mark(bound.target, review.epoch)],
       effects: [],
       prepare: async () => {
         const items = await Promise.all(
@@ -841,7 +857,7 @@ export function familyExecutors<Pods>(
       consumes: [
         ...bound.consumes,
         ...submitted.consumes,
-        ...mark(bound.target, review.takenAt),
+        ...mark(bound.target, review.epoch),
         ...(plan ? planFacts(ctx, plan) : []),
       ],
       claims: plan ? [{ kind: "receipt" as const, id: plan.id }] : [],
@@ -1230,7 +1246,10 @@ export function familyExecutors<Pods>(
                   return ctx.work.publish(
                     p.work.key,
                     "families",
-                    [{ path: ["takenAt"], value: saved.capturedAt }],
+                    [
+                      { path: ["captureId"], value: saved.id },
+                      { path: ["takenAt"], value: saved.capturedAt },
+                    ],
                     live.revision,
                   );
                 }),

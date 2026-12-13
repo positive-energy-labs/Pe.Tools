@@ -1,5 +1,5 @@
 import { sameReceiptWork } from "./receipt-work.ts";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema, documentKeySchema, openFenceSchema } from "./document-key.ts";
 import type { retainedConsumedSchema, retainedRefusalSchema } from "./receipt-evidence.ts";
 import { blobRefSchema } from "./blob-ref.ts";
 import { z } from "zod";
@@ -64,6 +64,24 @@ export const sdkInstallationSchema = z.strictObject({
   directory: z.string(),
   image: z.strictObject({ assembly: z.string(), sha256: sha, version: z.string() }),
 });
+// The host instance fences observations across restarts. A key without a unique opening
+// still sequences local writes, even before Revit sends its first inventory frame.
+const sequence = z.int().nonnegative();
+const localEpoch = { fleetId: z.string().min(1), writeSeq: sequence, closedSeq: sequence };
+export const documentEpochSchema = z
+  .union([
+    z.strictObject({ ...localEpoch, ...openFenceSchema.unwrap().shape, changeRevision: sequence }),
+    z.strictObject({
+      ...localEpoch,
+      incarnationId: z.null(),
+      openId: z.null(),
+      keyEpoch: z.null(),
+      changeRevision: z.null(),
+    }),
+  ])
+  .readonly();
+export type DocumentEpoch = z.infer<typeof documentEpochSchema>;
+
 /** A typed serializable locator plus the value observed there. No second resource identity. */
 export const consumedSchema = z.discriminatedUnion("kind", [
   observed(
@@ -75,22 +93,7 @@ export const consumedSchema = z.discriminatedUnion("kind", [
   // (K2). A file keeps the `blob` its admission retained (cdb265c9).
   observed("member", { pod: z.string(), path: z.string() }, sha.nullable()),
   observed("file", { path: z.string() }, sha.nullable()).extend({ blob: blobRefSchema.optional() }),
-  // A read names when it was taken; a sealed write names the mark its plan sealed (ADR 0030 rule 4),
-  // so the journal's dispatch probe and the seal share one authority, never a second wall clock.
-  z.strictObject({
-    kind: z.literal("document-mark"),
-    probe: z.union([
-      z.strictObject({ key: documentKeySchema, takenAt: z.string() }),
-      z.strictObject({
-        key: documentKeySchema,
-        sealed: z.strictObject({
-          observedSince: z.number().nullable(),
-          changedAt: z.number().nullable(),
-        }),
-      }),
-    ]),
-    expected: z.literal(true),
-  }),
+  observed("document-mark", { key: documentKeySchema }, documentEpochSchema),
   observed(
     "incarnation",
     { target: executionTargetSchema, process: nativeProcessSchema },
@@ -119,7 +122,6 @@ export const consumedSchema = z.discriminatedUnion("kind", [
   ),
   observed("sdk-installation", { year: z.string() }, sdkInstallationSchema),
   observed("sdk-idle", {}, z.literal(true)),
-  observed("document-write-seq", { key: documentKeySchema }, z.int().nonnegative()),
 ]);
 export type Consumed = z.infer<typeof consumedSchema>;
 export const claimSchema = z.discriminatedUnion("kind", [

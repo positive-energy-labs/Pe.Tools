@@ -414,6 +414,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           {
             sessionId: "s1",
             act: makeAct(DOC_KEY_1, "inc-1", "open-1", 1),
+            epoch: fleet.documentEpoch(DOC_KEY_1),
             title: "Hospital.rvt",
             isActive: true,
             changeRevision: 1,
@@ -493,11 +494,51 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* controls.revit.setRoster({ sessions: [], complete: true });
         const ended = yield* nextEventMatching(eventQueue, (e) => e.type === "session-ended");
         expect(ended).toEqual({ type: "session-ended", sessionId: "s1" });
+        expect(fleet.documentEpoch(DOC_KEY_1)).toMatchObject({ openId: null, closedSeq: 1 });
         const afterEnd = yield* fleet.roster;
         expect(afterEnd.sessions).toEqual([]);
         expect(afterEnd.documents).toEqual([]);
         expect(afterEnd.complete).toBe(true);
       }),
+  );
+
+  effectTest("an identical opening cannot revive its pre-close epoch", () =>
+    Effect.gen(function* () {
+      const { controls, fleet } = yield* bootFleet("fleet-reopen");
+      const events = yield* Queue.unbounded<FleetEvent>();
+      yield* Effect.forkScoped(
+        Stream.runForEach(fleet.events, (event) => Queue.offer(events, event)),
+      );
+      yield* controls.revit.addSession(makeSession("s1", 401));
+      yield* nextEventMatching(
+        events,
+        (e) => e.type === "roster" && e.roster.sessions.length === 1,
+      );
+      const row = {
+        openId: "open-1",
+        key: DOC_KEY_1,
+        title: "Model",
+        isActive: true,
+        changeRevision: 1,
+      };
+      const frame = (seq: number, open: boolean) =>
+        Effect.gen(function* () {
+          yield* controls.revit.pushEvent(
+            "s1",
+            sseSnapshot("inc-1", seq, open ? [row] : [], { event: "snapshot" }),
+          );
+          yield* nextEventMatching(
+            events,
+            (e) => e.type === "roster" && e.roster.documents.length === Number(open),
+          );
+          return fleet.documentEpoch(DOC_KEY_1);
+        });
+      const first = yield* frame(0, true);
+      expect(yield* frame(1, true)).toEqual(first);
+      expect(yield* frame(2, false)).toMatchObject({ openId: null, closedSeq: 1 });
+      expect(yield* frame(3, true)).toEqual({ ...first, closedSeq: 1 });
+      expect((yield* fleet.roster).documents[0]!.epoch).toEqual(fleet.documentEpoch(DOC_KEY_1));
+    }),
   );
 
   effectTest(
@@ -2271,7 +2312,15 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         // Consecutive calls return different volatile timing/order bodies yet IDENTICAL version!
         expect(r1.body).not.toEqual(r2.body);
-        expect(r1.version).toBe("doc:inc-d010:open-d010:1:7");
+        const before = (yield* fleet.roster).documents[0]!;
+        expect(before.epoch).toEqual(fleet.documentEpoch(DOC_KEY_1));
+        expect(before.epoch).toMatchObject({
+          ...before.act.fence,
+          changeRevision: 7,
+          writeSeq: 0,
+          closedSeq: 0,
+        });
+        expect(r1.version).toBe(documentFreshnessVersion(before));
         expect(r2.version).toBe(r1.version);
 
         // Emit a real DocumentChanged event bumping changeRevision 7 -> 8.
@@ -2305,7 +2354,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: { kind: "document", key: DOC_KEY_1 },
           })
           .pipe(Effect.provide(readEnv));
-        expect(r3.version).toBe("doc:inc-d010:open-d010:1:8");
+        expect(fleet.documentEpoch(DOC_KEY_1).changeRevision).toBe(8);
         expect(r3.version).not.toBe(r1.version);
 
         // Re-check helper parity with FleetDocument & RevitSessionRef.
@@ -2403,7 +2452,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         if (expected === "Success") {
           expect(answer).toMatchObject({
             _tag: "Success",
-            success: { body, version: "doc:inc-d010:open-d010:1:7" },
+            success: { body, version: documentFreshnessVersion(originalRoster.documents[0]!) },
           });
         } else {
           expect(answer).toMatchObject({
@@ -2529,6 +2578,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
 
         // Start native read at changeRevision 1 and wait until it is in-flight on transport.
+        const original = (yield* fleet.roster).documents[0]!;
         const inFlightFiber = yield* Effect.forkChild(
           read
             .native("ducts.snapshot.walk", {
@@ -2569,7 +2619,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         // Release the in-flight read -> MUST still carry pre-dispatch revision `:1`, NEVER `:2`!
         yield* Deferred.succeed(releaseFirstRead, undefined);
         const inFlightAnswer = yield* Fiber.join(inFlightFiber);
-        expect(inFlightAnswer.version).toBe("doc:inc-p109:open-p109:1:1");
+        expect(inFlightAnswer.version).toBe(documentFreshnessVersion(original));
 
         // A subsequent read admitted after DocumentChanged carries `:2`, distinct from the in-flight read.
         const postChangeAnswer = yield* read
@@ -2579,7 +2629,9 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: { kind: "document", key: DOC_KEY_1 },
           })
           .pipe(Effect.provide(readEnv));
-        expect(postChangeAnswer.version).toBe("doc:inc-p109:open-p109:1:2");
+        expect(postChangeAnswer.version).toBe(
+          documentFreshnessVersion((yield* fleet.roster).documents[0]!),
+        );
         expect(postChangeAnswer.version).not.toBe(inFlightAnswer.version);
       }),
   );

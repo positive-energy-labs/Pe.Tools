@@ -16,6 +16,7 @@ import {
   type CommandRefusal,
   type Consumed,
   type DocumentActTarget,
+  type DocumentEpoch,
   type DocumentKey,
   type ExecutionTarget,
   type Footprint,
@@ -61,6 +62,7 @@ export interface CommandFleetDocument {
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;
+  readonly epoch: DocumentEpoch;
   readonly isFamilyDocument?: boolean;
 }
 

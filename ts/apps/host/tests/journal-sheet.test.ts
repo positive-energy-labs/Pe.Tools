@@ -27,7 +27,7 @@ import {
 } from "../../../packages/host-core/tests/journal-harness.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { sheetExecutors } from "../src/slots/sheet.ts";
-import { probeDocumentMark, workWriteBoundary } from "../src/work-write-boundary.ts";
+import { workWriteBoundary } from "../src/work-write-boundary.ts";
 import { effectTest, settle } from "./effect-test.ts";
 
 type Target = RevitDetailParameterValues.Res.ParameterTarget;
@@ -119,10 +119,6 @@ const sheetHost = Effect.gen(function* () {
         );
       const command: Command<typeof action.input, { ctx: CommandContext; value: unknown }> = {
         key: name,
-        probeConsumed: (fact) =>
-          fact.kind === "document-mark"
-            ? Effect.promise(() => probeDocumentMark(marks, fact.probe))
-            : Effect.die("Unexpected sheet dependency"),
         bind: () =>
           Effect.gen(function* () {
             const receipts = (yield* journal.read({})).toReversed();
@@ -220,6 +216,13 @@ for (const [current, parameterKey] of [
         );
         expect(yield* apply("holder", current)).toMatchObject({
           state: "unknown",
+          consumes: [
+            {
+              kind: "document-mark",
+              probe: { key: DOC },
+              expected: Context.get(host.ctx, RevitFleet).documentEpoch(DOC),
+            },
+          ],
           claims: [claim, { kind: "receipt", id: "plan-a" }],
         });
         const alias = current.sharedGuid ? target(202, guid) : current;

@@ -1,8 +1,8 @@
 import { Effect } from "effect";
 import type { RevitFleet } from "@pe/host-core";
 import { createHash } from "node:crypto";
-import { assertFresh, type DocumentMarks } from "./document-marks.ts";
-import { fleetLifetime, fleetOpenAct } from "./fleet-helpers.ts";
+import { freshnessRefusal } from "./document-marks.ts";
+import { fleetLifetime } from "./fleet-helpers.ts";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -11,7 +11,6 @@ import {
   writePreviewSchema,
   workAdmissionSchema,
   ANY_ROUTE,
-  type DocumentActTarget,
   type Tool,
   type WorkHandle,
   type WriteSeal,
@@ -23,50 +22,17 @@ import { tools } from "@pe/product-catalog/actions";
 import {
   refused,
   bindingStep,
-  io,
   type CommandContext,
   type CommandExecutor,
   type CommandFleet,
   type RetirementDeclaration,
 } from "@pe/host-internal/product";
 
-/** Flush received events first, then sample the same mark again inside the stamp transaction. */
-export async function probeDocumentMark(
-  marks: DocumentMarks,
-  probe: Extract<Consumed, { kind: "document-mark" }>["probe"],
-) {
-  await marks.settled?.();
-  return () => {
-    if ("sealed" in probe)
-      return (
-        (marks.observedSince ?? null) === probe.sealed.observedSince &&
-        marks.changedAt(probe.key) === probe.sealed.changedAt
-      );
-    try {
-      assertFresh(marks, probe.key, probe.takenAt);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-}
-
 const hash = (value: unknown) =>
   createHash("sha256").update(canonicalRouteInput(value)).digest("hex");
 // Dependency and path collections are sets; request arrays retain their semantic order.
 const canonicalSet = <T>(values: readonly T[]): T[] =>
   [...new Set(values.map(canonicalRouteInput))].sort().map((value) => JSON.parse(value));
-/** The document mark the plan read, as the seal carries it (ADR 0030 rule 4). */
-const sealedDocumentMark = (
-  marks: DocumentMarks,
-  act: DocumentActTarget,
-): WriteSeal["documentMark"] => ({
-  // The fence is the exact lifetime the plan read: a reopen between plan and apply changes the seal.
-  key: act.key,
-  fence: act.fence,
-  observedSince: marks.observedSince ?? null,
-  changedAt: marks.changedAt(act.key),
-});
 interface WriteSealInput {
   caller: WriteSeal["caller"];
   request: unknown;
@@ -108,9 +74,6 @@ function writeSeal({
     work: { handle: work, consumed: dependencies.filter((item) => item.kind === "work") },
     documentMark,
     incarnation,
-    // K2 dropped member bytes from consumed facts, so this hash changed for every bind that consumes a
-    // saved member (families.apply). A plan sealed before
-    // that is refused, but it already was: the seal carries the host's boot clock, and an upgrade restarts.
     dependencies: hash({ input, dependencies, evidence }),
   };
 }
@@ -156,12 +119,7 @@ async function deriveFromWork(
   const selected = ctx.admission.target;
   if (selected.kind !== "document") throw refused("Exact document required");
   const target = selected.key;
-  const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
   const observed = await fleetLifetime(fleet, "fence" in selected ? selected : target, false);
-  // effect-edge: island, phase 5
-  const roster = await Effect.runPromise(fleet.roster);
-  const act = admitted ?? fleetOpenAct(roster, target, observed.session.sessionId);
-  if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
   // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
   const spec = specOf(work);
   // Each owner also resolves the native incarnation. The address check uses that same bound dependency below.
@@ -173,7 +131,7 @@ async function deriveFromWork(
     edits: spec.editable,
   }))) as { writeIntent?: Record<string, { edit?: { value: Record<string, unknown> } }> };
   const input = { ...(hooks.derive(doc) as object), work, ...(readWorks ? { readWorks } : {}) };
-  return { work, input, target, observed, act };
+  return { work, input, target, observed };
 }
 const withInput = (ctx: CommandContext, input: Record<string, unknown>): CommandContext => ({
   ...ctx,
@@ -188,7 +146,6 @@ const intentPrepared = z.object({ input: z.record(z.string(), z.unknown()), valu
 export function workIntentBoundary(
   executor: CommandExecutor,
   bridge: CommandFleet,
-  _deps: { marks?: DocumentMarks } = {},
 ): CommandExecutor {
   const definition = executor.definition as import("@pe/host-contracts/agent").Command & {
     workIntent: WorkIntentBinding;
@@ -248,7 +205,7 @@ export type WorkWriteContext = CommandContext & { readonly previewEvidence?: unk
 export function workWriteBoundary(
   executor: CommandExecutor,
   bridge: RevitFleet["Service"],
-  deps: { marks?: DocumentMarks; workspace?: Workspace } = {},
+  deps: { workspace?: Workspace } = {},
   registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
   /** The preview entry has its own executor (a native plan leaf); otherwise it is synthesized. */
   ownsPreview = false,
@@ -275,23 +232,17 @@ export function workWriteBoundary(
     boundary: "work",
     prepared: preparedSchema,
     bind: async (ctx) => {
-      const marks = deps.marks!;
       // The entry is the mode: seal at the plan, recheck at the ModelWrite.
       const previewOnly = hooks.phase === "preview";
-      const { work, input, target, observed, act } = await deriveFromWork(
+      const { work, input, target, observed } = await deriveFromWork(
         ctx,
         definition,
         hooks,
         specOf,
         bridge,
       );
-      // Bind once before native preparation. The seal hashes this same fact on plan and
-      // apply, and the journal rechecks it at queue departure without waiting for SSE.
-      const sequence: Consumed = {
-        kind: "document-write-seq",
-        probe: { key: target },
-        expected: bridge.writeSequence(target),
-      };
+      // Keep the exact opening and epoch observed before any native preparation.
+      const epoch = observed.document.epoch;
       const previews = ctx.read
         .receipts()
         .filter(
@@ -326,24 +277,40 @@ export function workWriteBoundary(
         previewEvidence: preview?.result.evidence,
       };
       const bound = await executor.bind(derivedContext);
+      // A product can also consume an earlier capture. It must agree with this opening
+      // before we collapse it into the single mark rechecked at queue departure.
+      const plannedMark = preview?.result.seal.documentMark;
+      const consumes = (bound.consumes ?? []).filter((fact) => {
+        if (fact.kind !== "document-mark" || fact.probe.key !== target) return true;
+        if (canonicalRouteInput(fact.expected) !== canonicalRouteInput(epoch))
+          throw refused("Read the changed document again", "document.stale");
+        return !plannedMark;
+      });
+      if (plannedMark)
+        consumes.push({
+          kind: "document-mark",
+          probe: { key: target },
+          expected: plannedMark.epoch,
+        });
       const prepare = Effect.fn("WorkWriteBoundary.prepare")(function* () {
         const value = executor.prepared.parse(yield* bindingStep(() => bound.prepare?.()));
-        if (!previewOnly && !preview) throw refused("Plan the current Work first", "preview.stale");
-        // The seal names the document mark itself; mark probes (the plan's sealed mark below, a document
-        // read's takenAt) are the journal's dispatch guard and stay out of the hash.
-        const dependencies = [...ctx.consumed, ...(bound.consumes ?? []), sequence].filter(
+        if (!previewOnly && !preview)
+          return yield* Effect.fail(refused("Plan the current Work first", "preview.stale"));
+        // The epoch is already named in the seal.
+        const dependencies = [...ctx.consumed, ...(bound.consumes ?? [])].filter(
           (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
             item.kind !== "document-mark",
         );
         const projection = project(value);
-        yield* io(async () => marks.settled?.());
+        const stale = freshnessRefusal(bridge, target, epoch);
+        if (stale) return yield* stale;
         const seal = writeSeal({
           caller: ctx.caller,
           request: projection.request,
           input,
           work,
           incarnation: { target, process: observed.process },
-          documentMark: sealedDocumentMark(marks, act),
+          documentMark: { key: target, epoch },
           consumed: dependencies,
           evidence: projection.evidence,
         });
@@ -358,37 +325,18 @@ export function workWriteBoundary(
               canonicalRouteInput({ value: seal[key as keyof WriteSeal] }),
         );
         if (!previewOnly && changed.length) {
-          throw refused(
-            `Plan changed; plan the current Work again (${changed.join(", ")})`,
-            "preview.stale",
+          return yield* Effect.fail(
+            refused(
+              `Plan changed; plan the current Work again (${changed.join(", ")})`,
+              "preview.stale",
+            ),
           );
         }
         return { input, value, seal, previewOnly };
       });
-      // At the head of the session queue the journal checks this exact mark in the transaction
-      // that stamps dispatch. A changed plan stays unsent and its receipt remains available.
-      const plannedMark = preview?.result.seal.documentMark;
       return {
         ...bound,
-        consumes: [
-          ...(bound.consumes ?? []),
-          ...(plannedMark
-            ? [
-                sequence,
-                {
-                  kind: "document-mark" as const,
-                  probe: {
-                    key: target,
-                    sealed: {
-                      observedSince: plannedMark.observedSince,
-                      changedAt: plannedMark.changedAt,
-                    },
-                  },
-                  expected: true as const,
-                },
-              ]
-            : []),
-        ],
+        consumes,
         effects: previewOnly ? [] : bound.effects,
         // A read-only preview must not consume the adopted plan before Apply can claim it.
         claims: previewOnly

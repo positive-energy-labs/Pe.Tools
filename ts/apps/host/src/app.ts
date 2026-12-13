@@ -855,7 +855,7 @@ const familiesReaderLayer = FamiliesReader.layer(
 
     return {
       store: makeFamiliesHeavyStore,
-      assertFresh: (document, capturedAt) => assertFresh(marks, document, capturedAt),
+      assertFresh: (document, epoch) => assertFresh(marks, document, epoch),
       documentRow: fleetRosterRow,
       readNative: readFleet,
       workerDocument: (fleet, sdkSession, openId) =>

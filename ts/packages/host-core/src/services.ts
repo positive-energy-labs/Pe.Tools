@@ -11,6 +11,7 @@ import type {
   Claim,
   Consumed,
   DocumentActTarget,
+  DocumentEpoch,
   DocumentKey,
   DocumentLineageEvent,
   ExecutionTarget,
@@ -60,6 +61,8 @@ export interface FleetDocument {
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;
+  /** Snapshot at roster observation, immutable even when a later write settles. */
+  readonly epoch: DocumentEpoch;
   readonly isFamilyDocument?: boolean;
   readonly address?: Address | null;
   readonly projectHome?: string | null;
@@ -109,8 +112,8 @@ export class RevitFleet extends Context.Service<
   RevitFleet,
   {
     readonly roster: Effect.Effect<FleetRoster>;
-    /** Local write settlements, visible to the next dispatch even before DocumentChanged. */
-    readonly writeSequence: (key: DocumentKey) => number;
+    /** Synchronous, including the preceding queue slot's settlement before DocumentChanged. */
+    readonly documentEpoch: (key: DocumentKey) => DocumentEpoch;
     /** Current roster first, then every change. */
     readonly events: Stream.Stream<FleetEvent>;
     /** Waits its turn in the session's serial slot. Never retries; `unknown` is an honest answer. */
@@ -195,9 +198,9 @@ export interface CommandRunResult {
   /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
 }
-/** The journal checks its own stores and the fleet's synchronous write sequence directly. */
+/** The journal checks its own stores and the fleet's synchronous epoch directly. */
 export type ProbeConsumed = (
-  fact: Exclude<Consumed, { kind: "work" | "receipt" | "capture" | "document-write-seq" }>,
+  fact: Exclude<Consumed, { kind: "work" | "receipt" | "capture" | "document-mark" }>,
 ) => Effect.Effect<boolean | (() => boolean), Refused>;
 export interface Command<I, P = unknown> {
   /** A returned predicate runs synchronously inside the dispatch stamp transaction. */

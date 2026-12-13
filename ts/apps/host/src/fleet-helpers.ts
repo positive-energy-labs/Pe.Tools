@@ -11,7 +11,7 @@ import {
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import type { FleetDocument, FleetRoster, RevitFleet, RevitSessionRef } from "@pe/host-core";
+import type { FleetDocument, RevitFleet, RevitSessionRef } from "@pe/host-core";
 import {
   fleetRosterRow,
   io,
@@ -99,15 +99,6 @@ function processOfSession(session: RevitSessionRef): NativeProcess {
     processStartUtc: new Date(session.process.startUtcUnixMs).toISOString(),
     executable: "Revit.exe",
   };
-}
-
-/** Find the unique open document row for `key` (optionally constrained to `session`/`fence`). */
-export function fleetOpenAct(
-  roster: FleetRoster,
-  key: DocumentKey,
-  session?: string,
-): DocumentActTarget | null {
-  return fleetRosterRow(roster, key, undefined, session)?.act ?? null;
 }
 
 export interface ResolvedFleetSession {
@@ -292,16 +283,15 @@ export const projectReader = Effect.fn("Project.reader")(function* (
   marks: DocumentMarks | undefined,
 ) {
   const target = typeof selection === "string" ? selection : selection.key;
-  const { process } = yield* io(() => fleetLifetime(fleet, selection, "project"));
-  const roster = yield* fleet.roster;
-  // The exact open lifetime this reader started on; every fence below holds the document to it.
-  const opened = typeof selection === "string" ? fleetOpenAct(roster, target) : selection;
-  if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
-
+  const {
+    process,
+    document,
+    act: opened,
+  } = yield* io(() => fleetLifetime(fleet, selection, "project"));
   const capturedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
   const fence = async () => {
     await fleetCurrentDocument(fleet, opened, "project", process);
-    assertFresh(marks!, target, capturedAt);
+    assertFresh(marks!, target, document.epoch);
   };
   const read = Effect.fn("Project.read")(function* (key: string, input: unknown) {
     yield* io(fence);

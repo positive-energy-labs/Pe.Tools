@@ -923,9 +923,9 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               claims: [{ kind: "receipt", id: rid === "retry" ? "plan-C" : `plan-${rid}` }],
               consumes: [
                 {
-                  kind: "document-write-seq",
+                  kind: "document-mark",
                   probe: { key: DOC },
-                  expected: fleet.writeSequence(DOC),
+                  expected: fleet.documentEpoch(DOC),
                 },
               ],
               footprint: [],
@@ -988,7 +988,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             state: "failed",
             status: 409,
             notDispatched: true,
-            refusal: { kind: "stale", consumed: [{ kind: "document-write-seq" }] },
+            refusal: { kind: "stale", consumed: [{ kind: "document-mark" }] },
           });
           expect(yield* attemptRows(a, "C")).toMatchObject([
             { state: "refused", dispatchedMs: null },
@@ -997,8 +997,8 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(a.exchanges.map((r) => JSON.parse(r.body!).requestId)).toEqual(
           first === "B" ? ["B"] : ["R", scenario === "cancel queued write" ? "retry" : "C"],
         );
-        expect(fleet.writeSequence(DOC)).toBe(1);
-        expect(fleet.writeSequence(documentKeySchema.parse("other"))).toBe(0);
+        expect(fleet.documentEpoch(DOC).writeSeq).toBe(1);
+        expect(fleet.documentEpoch(documentKeySchema.parse("other")).writeSeq).toBe(0);
       }),
     );
 
@@ -1109,8 +1109,8 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       const command: Command<string, string> = {
         key: "parameters.apply",
         bind: (rid) =>
-          Effect.gen(function* () {
-            const changedAt = yield* mark;
+          Effect.sync(() => {
+            const epoch = fleet.documentEpoch(DOC);
             return {
               prepared: rid,
               claims: [
@@ -1125,23 +1125,14 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               consumes: [
                 {
                   kind: "document-mark",
-                  probe: { key: DOC, sealed: { observedSince: 0, changedAt } },
-                  expected: true,
+                  probe: { key: DOC },
+                  expected: epoch,
                 },
               ],
               footprint: [],
               target: { kind: "document", ...target },
             };
           }),
-        probeConsumed: (fact) =>
-          mark.pipe(
-            Effect.map(
-              (revision) =>
-                fact.kind === "document-mark" &&
-                "sealed" in fact.probe &&
-                fact.probe.sealed.changedAt === revision,
-            ),
-          ),
         run: (requestId, step) =>
           step
             .native({

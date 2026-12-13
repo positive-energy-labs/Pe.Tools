@@ -11,16 +11,13 @@ import { subjectOf, workHandleSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { RequestIdentity, type RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { HEAVY_READ_KINDS } from "@pe/host-core/cache";
 import {
   actFor,
   command,
-  fleetRosterRow,
   io,
   nativeStep,
   refused,
   type CommandBody,
-  type CommandCache,
   type CommandContext,
   type CommandFleet,
 } from "@pe/host-internal/product";
@@ -47,7 +44,6 @@ export type DuctActionDependencies = {
   nativeRead?: RevitRead["Service"];
   projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
   projectPointer?: (target: DocumentKey) => Promise<string | null | undefined>;
-  cache?: CommandCache;
 };
 type ReadSnapshot = (selector: Record<string, unknown>) => Promise<DuctSnapshot>;
 type Intent = {
@@ -436,24 +432,13 @@ function ductActionExecutor(
   });
 }
 
-export const ductsRefresh: CommandBody = (fleet, deps) =>
+export const ductsRefresh: CommandBody = () =>
   command(ductSystems.tool.commands["ducts.refresh"], z.null(), {
     bind: async (ctx) => {
       targetOf(ctx);
       return { effects: [] };
     },
-    run: (ctx) =>
-      Effect.gen(function* () {
-        const target = targetOf(ctx);
-        // A refresh also retires the session-scoped bodies of the session that holds the document.
-        const roster = yield* fleet.roster;
-        const session = fleetRosterRow(roster, target)?.sessionId;
-        if (deps.cache) {
-          yield* deps.cache.invalidateScope(target, HEAVY_READ_KINDS.ductsRetained);
-          if (session) yield* deps.cache.invalidateScope(session, HEAVY_READ_KINDS.ductsRetained);
-        }
-        return { target, refreshed: true };
-      }),
+    run: (ctx) => Effect.succeed({ target: targetOf(ctx), refreshed: true }),
   });
 
 export const ductsRulings = ductActionBody(rulingsDoor, ductSystems.tool, "losses");

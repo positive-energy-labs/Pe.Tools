@@ -1,41 +1,69 @@
 import { bindWork, documentKeySchema, workKey } from "@pe/host-contracts/agent";
-import { CacheDb, HeavyReadCache, hostCoreLayer } from "@pe/host-core";
+import { CacheDb, HeavyReadCache, hostCoreLayer, RevitFleet } from "@pe/host-core";
 import { cacheReading, HEAVY_READ_KINDS } from "@pe/host-core/cache";
-import { Context, Effect, Layer } from "effect";
-import { TestClock } from "effect/testing";
+import { Context, Effect, Layer, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
-import { HostDocumentMarks } from "../src/document-marks.ts";
+import { fence, session, SESSION } from "../../../packages/host-core/tests/journal-harness.ts";
+import { assertFresh, HostDocumentMarks } from "../src/document-marks.ts";
 import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
-import { probeDocumentMark } from "../src/work-write-boundary.ts";
 import { effectTest } from "./effect-test.ts";
 
 const document = documentKeySchema.parse("doc:journal-boundary");
 
-effectTest("desktop mark probes reject both a seal and a read predating this host", () =>
+effectTest("a change and a host restart reject the previous epoch without advancing time", () =>
   Effect.gen(function* () {
-    const memory = createInMemoryTestLayer();
-    const core = hostCoreLayer().pipe(Layer.provide(memory.layer));
-    yield* TestClock.adjust("1 second");
-    const marks = Context.get(
-      yield* Layer.build(HostDocumentMarks.layer.pipe(Layer.provide(core))),
-      HostDocumentMarks,
-    );
-    const since = marks.observedSince!;
-    const check = (at: number) =>
-      Effect.promise(async () => {
-        const sealed = await probeDocumentMark(marks, {
-          key: document,
-          sealed: { observedSince: at, changedAt: null },
+    const start = Effect.gen(function* () {
+      const memory = createInMemoryTestLayer();
+      const core = hostCoreLayer().pipe(Layer.provide(memory.layer));
+      const ctx = yield* Layer.build(HostDocumentMarks.layer.pipe(Layer.provideMerge(core)));
+      const marks = Context.get(ctx, HostDocumentMarks);
+      const fleet = Context.get(ctx, RevitFleet);
+      yield* memory.controls.revit.addSession(session(SESSION));
+      yield* fleet.events.pipe(
+        Stream.filter((e) => e.type === "roster" && e.roster.sessions.length === 1),
+        Stream.runHead,
+      );
+      const observe = (seq: number) =>
+        Effect.gen(function* () {
+          yield* memory.controls.revit.pushEvent(
+            SESSION,
+            JSON.stringify({
+              incarnationId: fence.incarnationId,
+              seq,
+              event: seq === 0 ? "snapshot" : "DocumentChanged",
+              documents: [
+                {
+                  openId: fence.openId,
+                  key: document,
+                  fence,
+                  title: "Model",
+                  isActive: true,
+                  changeRevision: seq,
+                },
+              ],
+            }),
+          );
+          yield* fleet.events.pipe(
+            Stream.filter(
+              (e) => e.type === "roster" && e.roster.documents[0]?.changeRevision === seq,
+            ),
+            Stream.runHead,
+          );
+          return fleet.documentEpoch(document);
         });
-        const timed = await probeDocumentMark(marks, {
-          key: document,
-          takenAt: new Date(at).toISOString(),
-        });
-        return [sealed(), timed()];
-      });
-    expect(yield* check(since - 1)).toEqual([false, false]);
-    expect(yield* check(since)).toEqual([true, true]);
+      return { marks, observe };
+    });
+    const first = yield* start;
+    const initial = yield* first.observe(0);
+    assertFresh(first.marks, document, initial);
+    const current = yield* first.observe(1);
+    expect(() => assertFresh(first.marks, document, initial)).toThrow(/no longer verified/);
+    assertFresh(first.marks, document, current);
+    const restarted = yield* start;
+    const reopened = yield* restarted.observe(0);
+    expect(() => assertFresh(restarted.marks, document, initial)).toThrow(/no longer verified/);
+    assertFresh(restarted.marks, document, reopened);
   }),
 );
 

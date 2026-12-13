@@ -97,7 +97,7 @@ import { settingsFileExecutors } from "./settings-file-work.ts";
 import { findingsExecutors } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
 import { workStartExecutor } from "./work-start.ts";
-import { probeDocumentMark, workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
+import { workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
 
 type HostDoorKind = "Reading" | "Act" | "Command" | "File";
 
@@ -384,7 +384,7 @@ function commandRegistry(
       throw Error(`${key}: the seal follows the axis; only ModelWrite has a write boundary`);
     const wrapped =
       !boundary && intent
-        ? workIntentBoundary(entry, fleet, deps)
+        ? workIntentBoundary(entry, fleet)
         : boundary
           ? workWriteBoundary(
               entry,
@@ -773,8 +773,6 @@ function desktopProbe(
       return yield* Effect.tryPromise({
         try: async (signal) => {
           switch (fact.kind) {
-            case "document-mark":
-              return probeDocumentMark(deps.marks, fact.probe);
             case "incarnation": {
               const { target, process } = fact.probe;
               if (

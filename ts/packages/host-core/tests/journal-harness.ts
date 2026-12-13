@@ -115,7 +115,11 @@ const wireFleet = (
       return RevitFleet.of({
         // This journal-only wire never emits touched evidence. Queue sequencing uses the
         // production fleet in gate3-full-scenarios.
-        writeSequence: () => 0,
+        documentEpoch: (key) => {
+          const doc = Ref.getUnsafe(documents).find((row) => row.act.key === key);
+          if (!doc) throw Error("Unknown journal harness document");
+          return doc.epoch;
+        },
         roster: Effect.gen(function* () {
           const head = yield* Stream.runHead(transport.roster);
           const roster = Option.getOrElse(head, () => ({ sessions: [], complete: false }));
@@ -224,6 +228,7 @@ export const bootHost = (
         title: "Model",
         isActive: true,
         changeRevision: 1,
+        epoch: { ...fence, fleetId: name, changeRevision: 1, writeSeq: 0, closedSeq: 0 },
       },
     ]);
     const wire = { sent: [] as string[], reads: [] as string[], cancels: [] as string[] };

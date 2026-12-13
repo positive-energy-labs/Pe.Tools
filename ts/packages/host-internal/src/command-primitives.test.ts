@@ -36,6 +36,7 @@ const makeRoster = (): CommandFleetRoster => ({
       title: "SnowdonHVAC.rvt",
       isActive: true,
       changeRevision: 4,
+      epoch: { ...DOC_ACT.fence, changeRevision: 4, fleetId: "test", writeSeq: 0, closedSeq: 0 },
       isFamilyDocument: false,
     },
   ],

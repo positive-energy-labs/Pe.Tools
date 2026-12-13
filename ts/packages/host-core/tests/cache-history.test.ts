@@ -237,7 +237,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
       Effect.gen(function* () {
         const { a } = yield* bootTwoInstances;
         const codec = jsonCacheCodec<{ readonly n: number }>();
-        const key = cacheKey(HEAVY_READ_KINDS.ductsRetained, "doc:interrupt", "rev:1");
+        const key = cacheKey(HEAVY_READ_KINDS.schedule, "doc:interrupt", "rev:1");
 
         const started = yield* Deferred.make<void>();
         const neverFinishes = Deferred.succeed(started, undefined).pipe(
@@ -264,7 +264,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         }
 
         // Ordinary domain Refused propagates to waiting joiners and stores nothing.
-        const failKey = cacheKey(HEAVY_READ_KINDS.ductsRetained, "doc:refused-flight", "rev:1");
+        const failKey = cacheKey(HEAVY_READ_KINDS.schedule, "doc:refused-flight", "rev:1");
         const failStarted = yield* Deferred.make<void>();
         const failRelease = yield* Deferred.make<void>();
         const failingCompute = Effect.gen(function* () {

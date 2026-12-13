@@ -4,6 +4,7 @@ import {
   canonicalRouteInput,
   type AppliedFilter,
   type DocumentKey,
+  type DocumentEpoch,
   type DocumentActTarget,
   type FamiliesObservation,
   type OpenFence,
@@ -98,7 +99,7 @@ interface ScratchFolder {
 
 export interface FamiliesReaderPorts {
   readonly store: (cache: HeavyReadCache["Service"], now: () => string) => ProgressStore;
-  readonly assertFresh: (document: DocumentKey, capturedAt: string) => void;
+  readonly assertFresh: (document: DocumentKey, epoch: DocumentEpoch) => void;
   readonly documentRow: (
     roster: CommandFleetRoster,
     key: DocumentKey,
@@ -217,6 +218,7 @@ async function readFamiliesProgressively(
       store,
       home,
       base.capturedAt,
+      row.epoch,
       checkOpening,
     );
     if (result.progress?.state === "complete") await store.clearFamiliesProgress(document, filter);
@@ -226,7 +228,8 @@ async function readFamiliesProgressively(
     // A lost stream can leave a stale row. A capture predating this host also cannot
     // pass the change-mark check at apply time. In either case request a live read.
     if (!roster.complete) throw Error("The Revit inventory is incomplete.");
-    ports.assertFresh(document, saved.capturedAt);
+    if (!saved.epoch) throw Error("The Families read has no verified document epoch.");
+    ports.assertFresh(document, saved.epoch);
   });
   if (observation.progress?.state === "complete") await checkOpening();
   return observation;
@@ -239,6 +242,7 @@ async function collectFamilies(
   store: ProgressStore,
   home: Target,
   capturedAt: string,
+  epoch: DocumentEpoch,
   checkOpening: () => Promise<void>,
 ): Promise<ObservationInput> {
   const { readId, work, document, filter, documentTitle } = options;
@@ -295,13 +299,13 @@ async function collectFamilies(
     target: Target,
     input: RevitMatrixLoadedFamilies.Req.Request,
   ): Promise<Matrix> => {
-    ports.assertFresh(document, capturedAt);
+    ports.assertFresh(document, epoch);
     if (run.cancelled) throw Error("Families read cancelled.");
     const requestId = crypto.randomUUID();
     active.set(requestId, target);
     try {
       const value = await runEffect(ports.readNative(fleet, target, OP, input, requestId));
-      ports.assertFresh(document, capturedAt);
+      ports.assertFresh(document, epoch);
       return value;
     } finally {
       active.delete(requestId);

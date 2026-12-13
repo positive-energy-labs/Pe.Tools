@@ -1,3 +1,4 @@
+import { documentEpochSchema } from "./command.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { authorSchema } from "./author.ts";
 import { nativeResponseSchema } from "../decoders.ts";
@@ -347,7 +348,8 @@ const familiesDocumentSchema = z
     executionOptions: familyExecutionOptionsSchema.optional().meta({ title: "execution options" }),
     /** The pod either author plans the draft in and saves it to. */
     pod: z.string().min(1).optional().meta({ title: "Pod" }),
-    /** When the Reading these edits rest on was taken, on the host's clock. The change mark compares against this. */
+    /** The host-owned observation carries the epoch. Time is for display only. */
+    captureId: z.string().optional().meta({ title: "capture id", internal: true }),
     takenAt: z.string().nullable().default(null).meta({ title: "capture time", internal: true }),
   })
   .strict();
@@ -416,6 +418,8 @@ export const familiesObservationSchema = z.object({
   documentTitle: z.string().optional(),
   filter: appliedScopeSchema,
   capturedAt: z.string(),
+  /** Only a complete fleet read can attest the whole matrix. */
+  epoch: documentEpochSchema.optional(),
   completedAt: z.string(),
   envelope: z.object({ revision: z.number().int() }).optional(),
   progress: familiesReadProgressSchema.optional(),

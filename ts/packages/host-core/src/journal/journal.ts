@@ -1252,8 +1252,8 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const checks: Array<(tx: CoreDb) => boolean> = [];
         for (const fact of facts) {
           switch (fact.kind) {
-            case "document-write-seq":
-              checks.push(() => fleet.writeSequence(fact.probe.key) === fact.expected);
+            case "document-mark":
+              checks.push(() => sameJson(fleet.documentEpoch(fact.probe.key), fact.expected));
               break;
             case "work": {
               const { handle, paths, edits } = fact.probe;

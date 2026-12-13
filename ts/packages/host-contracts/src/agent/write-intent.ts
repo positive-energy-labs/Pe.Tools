@@ -1,8 +1,14 @@
-import { documentKeySchema, openFenceSchema } from "./document-key.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
 import { draftCellSchema } from "./draft.ts";
-import { workHandleSchema, workHandleForRoute, type Command, type WorkHandle } from "./command.ts";
+import {
+  documentEpochSchema,
+  workHandleSchema,
+  workHandleForRoute,
+  type Command,
+  type WorkHandle,
+} from "./command.ts";
 
 /** Operation options are authored cells; suggestions never authorize a write. */
 export const writeIntentSchema = z.record(
@@ -12,9 +18,8 @@ export const writeIntentSchema = z.record(
 
 /**
  * What a plan returns and apply rechecks (ADR 0030 rule 4): the derived request, the consumed Work
- * handles and revisions, the document mark and the dependency hash. The mark is the host's own
- * change mark for the exact document the plan read: a later Revit change moves `changedAt`, a host
- * restart moves `observedSince`, and either one is "plan changed". No separate freshness probe.
+ * handles and revisions, the document mark and the dependency hash. The journal checks this
+ * same epoch again at queue departure, including writes that have yet to appear in Revit events.
  */
 export const writeSealSchema = z.object({
   caller: callerSchema,
@@ -22,9 +27,7 @@ export const writeSealSchema = z.object({
   work: z.unknown(),
   documentMark: z.object({
     key: documentKeySchema,
-    fence: openFenceSchema,
-    observedSince: z.number().nullable(),
-    changedAt: z.number().nullable(),
+    epoch: documentEpochSchema,
   }),
   incarnation: z.unknown(),
   dependencies: z.string(),

@@ -1,4 +1,5 @@
 import {
+  canonicalRouteInput,
   feedDep,
   sameOpenFence,
   type DocumentActTarget,
@@ -22,10 +23,9 @@ import {
 import { sha256Hex } from "../sha256.ts";
 import { acceptsReportedOpening } from "./wire.ts";
 
-/** Authoritative document freshness token from Revit's open fence + `DocumentChanged` revision. */
+/** Encode the epoch captured on the roster row. A later settlement cannot relabel a read. */
 export function documentFreshnessVersion(doc: FleetDocument): string {
-  const { incarnationId, openId, keyEpoch } = doc.act.fence;
-  return `doc:${incarnationId}:${openId}:${keyEpoch}:${doc.changeRevision}`;
+  return `doc:${canonicalRouteInput(doc.epoch)}`;
 }
 
 /** Authoritative session freshness token for session-only reads with no document target. */
@@ -236,11 +236,8 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
             });
           }
           const body = dispatched.outcome.result as NativeReadOutput<K>;
-          // Authoritative observation version from pre-dispatch Revit document freshness (open fence
-          // + monotonic `DocumentChanged` changeRevision) — NEVER hashing volatile per-call response
-          // fields (`document.readAt`, `elapsedMs`, unstable array order) (D-010), and NEVER
-          // re-reading post-dispatch roster so a racing `DocumentChanged` cannot mislabel an
-          // N-observed read as N+1 (P-109).
+          // Use only the pre-dispatch snapshot, independent of volatile reply fields (D-010)
+          // and any document events or write settlements during the read (P-109).
           const version =
             args.version ??
             (resolved.doc

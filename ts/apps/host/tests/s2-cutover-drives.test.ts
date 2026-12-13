@@ -178,6 +178,25 @@ const makeFakeRevitTransport = (
             ...(requestId ? { requestId } : {}),
             ...(opKey ? { key: opKey } : {}),
           };
+          if (opKey === "revit.apply.parameter-values") {
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: {},
+                  touched: {
+                    kind: "wrote",
+                    transactions: ["apply"],
+                    added: 0,
+                    modified: 1,
+                    deleted: 0,
+                  },
+                }),
+              ),
+            };
+          }
           if (opKey === "revit.catalog.loaded-families") {
             return {
               status: 200,
@@ -481,6 +500,7 @@ test("Families coalesces one progressive run per opening, revision and filter, r
       });
     const [first, joined] = await Promise.all([read(), read()]);
     expect(first.progress?.state).toBe("complete");
+    expect(first.epoch).toMatchObject({ ...DOC_FENCE, changeRevision: 1, writeSeq: 0 });
     expect(joined).toEqual(first);
     expect(await read()).toEqual(first);
     const oneRun = ["Prepare", "revit.matrix.loaded-families"];
@@ -558,6 +578,28 @@ test("Schedule snapshots skip native dispatch until the query, revision or cache
     await read({});
     await read({});
     expect(host.operations).toHaveLength(6);
+    // No change event follows this settlement. The same query must miss once, then hit.
+    const before = host.fleet.documentEpoch(DOC_KEY);
+    const write = await settle(
+      host.fleet.dispatch({
+        sessionId: SESSION_ID,
+        requestId: crypto.randomUUID(),
+        intentSha: sha256Hex("apply"),
+        key: "revit.apply.parameter-values",
+        body: {},
+        target: host.target,
+        via: null,
+      }),
+    );
+    expect(write.outcome.kind).toBe("succeeded");
+    expect(host.fleet.documentEpoch(DOC_KEY)).toEqual({ ...before, writeSeq: before.writeSeq + 1 });
+    const afterWrite = await read();
+    expect(afterWrite.id).not.toBe(fresh.id);
+    expect(await read()).toEqual(afterWrite);
+    expect(host.operations.slice(6)).toEqual([
+      "revit.apply.parameter-values",
+      "revit.detail.schedules",
+    ]);
   } finally {
     await host.close();
   }
@@ -1256,10 +1298,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(famAfterRes.status).toBe(200);
       const famAfter = (await famAfterRes.json()) as {
         revision: number;
-        doc?: { takenAt?: string | null };
+        doc?: { takenAt?: string | null; captureId?: string };
       };
       expect(famAfter.revision).toBeGreaterThan(staged.revision);
       expect(typeof famAfter.doc?.takenAt).toBe("string");
+      expect(typeof famAfter.doc?.captureId).toBe("string");
 
       // 4c. `pointers.point` (as Pea) -> `pointers.list` -> `pointers.dismiss` work end-to-end!
       const peaRun = { thread: "t-drive4", turn: "u-drive4" } as const;
@@ -1355,6 +1398,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         {
           sessionId: SESSION_ID,
           act: { key: DOC_KEY, fence: DOC_FENCE },
+          epoch: { ...DOC_FENCE, fleetId: "test", changeRevision: 1, writeSeq: 0, closedSeq: 0 },
           title: "Hospital.rvt",
           path: "/models/Hospital.rvt",
           isActive: true,
@@ -1365,6 +1409,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         {
           sessionId: SESSION_ID,
           act: { key: FAM_KEY, fence: FAM_FENCE },
+          epoch: { ...FAM_FENCE, fleetId: "test", changeRevision: 1, writeSeq: 0, closedSeq: 0 },
           title: "AirTerminal.rfa",
           path: "/families/AirTerminal.rfa",
           isActive: false,
