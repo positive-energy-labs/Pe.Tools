@@ -26,52 +26,86 @@ import {
   type StepContribution,
 } from "../src/index.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
-import { ActionJournal, RunRegistry, WorkRead, WorkRoutes, WorkWrite } from "../src/services.ts";
-import type { JournalCommand } from "../src/journal/index.ts";
+import {
+  ActionJournal,
+  Refused,
+  RunRegistry,
+  WorkRead,
+  WorkRoutes,
+  WorkWrite,
+  type Command,
+  type CommandRetirementPlan,
+} from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 import {
-  admission,
   as,
   asWrite,
   attempts,
   bootHost as bootWith,
   DOC,
+  docTarget,
+  fence,
   human,
-  journalRows,
   pea,
   refusal,
   session,
   SESSION,
+  testCommand,
 } from "./journal-harness.ts";
 
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
-const commands: Record<string, JournalCommand> = {
-  "test.pair": {
-    steps: (input) => [
-      { key: "duct.size", body: { n: input.n } },
-      { key: "duct.route", body: { n: input.n } },
-    ],
+const familiesApplyCmd = (
+  stepId: string,
+): Command<
+  { readonly consumedAt: number; readonly families: readonly string[] },
+  { readonly plan: CommandRetirementPlan }
+> => ({
+  key: "families.apply",
+  bind: (input) => {
+    const plan: CommandRetirementPlan = {
+      key: familiesWork,
+      consumedAt: input.consumedAt,
+      paths: input.families.map((name) => ["cells", name]),
+    };
+    return Effect.succeed({
+      prepared: { plan },
+      claims: [],
+      consumes: [],
+      footprint: [],
+      target: docTarget,
+      retire: [plan],
+    });
   },
-  "cli.pack": { steps: (input) => [{ key: "cli.pack", kind: "cli", body: input }] },
-  "absent.pack": { steps: (input) => [{ key: "absent.pack", kind: "<absent>", body: input }] },
-  "families.apply": {
-    retirement: {
-      declare: (input) => ({
-        work: familiesWork,
-        consumedAt: input.consumedAt as number,
-        paths: (input.families as string[]).map((name) => ["cells", name]),
-      }),
-      // Each cell retires only on its own family's successful receipt.
-      confirm: (declared, [result]) => {
-        const receipts = (result as { receipts: { familyName: string; success: boolean }[] })
-          .receipts;
-        const ok = new Set(receipts.filter((r) => r.success).map((r) => r.familyName));
-        return declared.paths.filter((path) => ok.has(String(path[1])));
-      },
-    },
-  },
-};
+  run: (prepared, step) =>
+    Effect.gen(function* () {
+      const sent = yield* step.native({
+        key: "families.apply",
+        sessionId: SESSION,
+        body: {},
+        target: { key: DOC, fence },
+        requestId: stepId,
+      });
+      if (sent.outcome.kind === "unknown") return {};
+      if (sent.outcome.kind !== "succeeded")
+        return yield* Effect.fail(
+          new Refused({ problem: "test.failed", message: "The op failed", status: 422 }),
+        );
+      const receipts = (
+        sent.outcome.result as { receipts: { familyName: string; success: boolean }[] }
+      ).receipts;
+      const ok = new Set(receipts.filter((r) => r.success).map((r) => r.familyName));
+      return {
+        result: sent.outcome.result,
+        confirmedRetirement: [
+          {
+            ...prepared.plan,
+            paths: prepared.plan.paths.filter((path) => ok.has(String(path[1]))),
+          },
+        ],
+      };
+    }),
+});
 
 /**
  * The `pe-revit` CLI child as a step runner: the child runs once per id and remembers its
@@ -98,7 +132,7 @@ const lossyCli = () => {
 };
 
 const bootHost = (name: string, steps: ReadonlyArray<StepContribution> = []) =>
-  bootWith(name, { commands, steps });
+  bootWith(name, { steps });
 
 /* ── Tests ─────────────────────────────────────────────────────────────────────────────────── */
 
@@ -113,20 +147,43 @@ describe("journal + Stop on two in-process hosts", () => {
         const turn = pea("t-1", "turn-1");
         yield* runs.open({ thread: "t-1", turn: "turn-1" }, [], false);
 
-        // Command A: step 1 held mid-flight in Revit, step 2 queued in the journal.
+        // Command A: step 1 held mid-flight in Revit, step 2 attempted after Stop.
+        const stepA1 = "act-a-step-1";
+        const stepA2 = "act-a-step-2";
+        const stepB1 = "act-b-step-1";
+        const held = yield* host.controls.revit.holdOp(stepA1);
         const admittedA = yield* asWrite(
           host,
           turn,
-        )((by) => journal.admit(admission("act-a", "test.pair", { n: 1 }), by));
+        )((by) =>
+          journal.execute(
+            testCommand(
+              "test.pair",
+              [
+                { key: "duct.size", requestId: stepA1 },
+                { key: "duct.route", requestId: stepA2 },
+              ],
+              { pressOn: true },
+            ),
+            { n: 1 },
+            by,
+            { id: "act-a", target: docTarget, wait: false },
+          ),
+        );
         expect(admittedA.state).toBe("running");
-        const stepA1 = admittedA.steps[0]!.id;
-        const held = yield* host.controls.revit.holdOp(stepA1);
         yield* Deferred.await(held.started);
         // Command B: stamped, then waiting behind A in the session's serial slot.
-        const admittedB = yield* asWrite(
+        yield* asWrite(
           host,
           turn,
-        )((by) => journal.admit(admission("act-b", "duct.size", { n: 2 }), by));
+        )((by) =>
+          journal.execute(
+            testCommand("duct.size", [{ key: "duct.size", requestId: stepB1 }]),
+            { n: 2 },
+            by,
+            { id: "act-b", target: docTarget, wait: false },
+          ),
+        );
         const waitA = yield* Effect.forkChild(journal.wait("act-a"));
         const waitB = yield* Effect.forkChild(journal.wait("act-b"));
         // Let B's runner stamp its step and reach the Fleet's slot (where it waits behind A).
@@ -135,7 +192,7 @@ describe("journal + Stop on two in-process hosts", () => {
         // Stop: returns only after every step of the run was signalled through `RevitFleet.cancel`.
         yield* runs.apply({ type: "stop-requested", thread: "t-1", turn: "turn-1" });
         expect(host.cancels).toContain(stepA1);
-        expect(host.cancels).toContain(admittedB.steps[0]!.id);
+        expect(host.cancels).toContain(stepB1);
 
         // The cancel reached Revit while `POST /op/run` was still held (it bypassed the slot).
         yield* held.release();
@@ -153,7 +210,7 @@ describe("journal + Stop on two in-process hosts", () => {
           state: "unknown",
           evidence: null,
         });
-        expect(host.controls.revit.executionCount(SESSION, admittedB.steps[0]!.id)).toBe(0);
+        expect(host.controls.revit.executionCount(SESSION, stepB1)).toBe(0);
 
         // After Stop: no new action, no Work write, no retirement from that turn.
         expect(
@@ -161,7 +218,13 @@ describe("journal + Stop on two in-process hosts", () => {
             asWrite(
               host,
               turn,
-            )((by) => journal.admit(admission("act-c", "duct.size", { n: 3 }), by)),
+            )((by) =>
+              journal.execute(testCommand("duct.size"), { n: 3 }, by, {
+                id: "act-c",
+                target: docTarget,
+                wait: false,
+              }),
+            ),
           ),
         ).toBe("run.stopped");
         const work = Context.get(host.ctx, WorkWrite);
@@ -204,24 +267,41 @@ describe("journal + Stop on two in-process hosts", () => {
       yield* runs.open(child, [parent], false);
       const sub = pea(child.thread, child.turn, parent);
 
-      const admitted = yield* asWrite(
+      const subStep = "sub-1-step";
+      const held = yield* host.controls.revit.holdOp(subStep);
+      yield* asWrite(
         host,
         sub,
-      )((by) => journal.admit(admission("sub-1", "duct.size", { n: 1 }), by));
-      const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
+      )((by) =>
+        journal.execute(
+          testCommand("duct.size", [{ key: "duct.size", requestId: subStep }]),
+          { n: 1 },
+          by,
+          { id: "sub-1", target: docTarget, wait: false },
+        ),
+      );
       yield* Deferred.await(held.started);
       const waiting = yield* Effect.forkChild(journal.wait("sub-1"));
 
       // Stop arrives through the verifier's lifecycle stream, as in production.
       yield* host.controls.principal.emitRun({ type: "stop-requested", ...parent });
       for (let i = 0; i < 50 && !host.cancels.length; i++) yield* Effect.yieldNow;
-      expect(host.cancels).toEqual([admitted.steps[0]!.id]);
+      expect(host.cancels).toEqual([subStep]);
       yield* held.release();
       expect((yield* Fiber.join(waiting)).state).toBe("cancelled");
 
       expect(
         yield* refusal(
-          asWrite(host, sub)((by) => journal.admit(admission("sub-2", "duct.size", { n: 2 }), by)),
+          asWrite(
+            host,
+            sub,
+          )((by) =>
+            journal.execute(testCommand("duct.size"), { n: 2 }, by, {
+              id: "sub-2",
+              target: docTarget,
+              wait: false,
+            }),
+          ),
         ),
       ).toBe("run.stopped");
       expect(yield* refusal(Context.get(host.ctx, RunRegistry).assertRunAdmission(sub))).toBe(
@@ -259,14 +339,17 @@ describe("journal + Stop on two in-process hosts", () => {
           ),
         );
         expect(seeded.revision).toBe(1);
+        const famStep = "fam-1-step";
+        const held = yield* host.controls.revit.holdOp(famStep);
         const admitted = yield* me((by) =>
-          journal.admit(
-            admission("fam-1", "families.apply", { consumedAt: 1, families: ["A", "B", "C"] }),
+          journal.execute(
+            familiesApplyCmd(famStep),
+            { consumedAt: 1, families: ["A", "B", "C"] },
             by,
+            { id: "fam-1", target: docTarget, wait: false },
           ),
         );
         expect(admitted.retirements).toBe("undecided");
-        const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
         yield* Deferred.await(held.started);
         // A person edits C while Revit is applying: that edit must survive retirement.
         yield* me((by) =>
@@ -327,12 +410,19 @@ describe("journal + Stop on two in-process hosts", () => {
       Effect.gen(function* () {
         const host = yield* bootHost("host-a");
         const journal = Context.get(host.ctx, ActionJournal);
+        const step = "lost-1-step";
         host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
-        const admitted = yield* asWrite(
+        yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("lost-1", "sheet.create", { n: 1 }), by));
-        const step = admitted.steps[0]!.id;
+        )((by) =>
+          journal.execute(
+            testCommand("sheet.create", [{ key: "sheet.create", requestId: step }]),
+            { n: 1 },
+            by,
+            { id: "lost-1", target: docTarget, wait: false },
+          ),
+        );
 
         const honest = yield* journal.wait("lost-1");
         expect(honest.state).toBe("unknown");
@@ -353,11 +443,19 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(host.controls.revit.executionCount(SESSION, step)).toBe(1);
 
         // A success whose evidence hash the BlobStore never received is not trusted: it stays open.
+        const forgedStep = "forged-1-step";
         host.forged.add("sheet.forged");
-        const second = yield* asWrite(
+        yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("forged-1", "sheet.forged", { n: 9 }), by));
+        )((by) =>
+          journal.execute(
+            testCommand("sheet.forged", [{ key: "sheet.forged", requestId: forgedStep }]),
+            { n: 9 },
+            by,
+            { id: "forged-1", target: docTarget, wait: false },
+          ),
+        );
         const doubted = yield* journal.wait("forged-1");
         expect(doubted.state).toBe("unknown");
         expect((yield* attempts(host, "forged-1"))[0]).toMatchObject({
@@ -366,18 +464,26 @@ describe("journal + Stop on two in-process hosts", () => {
         });
         yield* journal.reconcile();
         expect((yield* journal.wait("forged-1")).state).toBe("succeeded");
-        expect(host.controls.revit.executionCount(SESSION, second.steps[0]!.id)).toBe(1);
+        expect(host.controls.revit.executionCount(SESSION, forgedStep)).toBe(1);
 
         // An in-Revit `cancelled` without verified BlobStore evidence (and NO `notDispatched` flag)
         // is NOT trusted either: it stays `unknown` (503, `op_attempt.state = "open"`) until `reconcile` reads verified evidence.
+        const forgedCancelStep = "forged-cancel-1-step";
         host.forged.add("sheet.forged-cancel");
-        const third = yield* asWrite(
+        const thirdHold = yield* host.controls.revit.holdOp(forgedCancelStep);
+        yield* asWrite(
           host,
           human,
         )((by) =>
-          journal.admit(admission("forged-cancel-1", "sheet.forged-cancel", { n: 10 }), by),
+          journal.execute(
+            testCommand("sheet.forged-cancel", [
+              { key: "sheet.forged-cancel", requestId: forgedCancelStep },
+            ]),
+            { n: 10 },
+            by,
+            { id: "forged-cancel-1", target: docTarget, wait: false },
+          ),
         );
-        const thirdHold = yield* host.controls.revit.holdOp(third.steps[0]!.id);
         yield* Deferred.await(thirdHold.started);
         yield* asWrite(host, human)((by) => journal.cancel("forged-cancel-1", by));
         yield* thirdHold.release();
@@ -396,14 +502,28 @@ describe("journal + Stop on two in-process hosts", () => {
         const replay = yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("lost-1", "sheet.create", { n: 1 }), by));
+        )((by) =>
+          journal.execute(
+            testCommand("sheet.create", [{ key: "sheet.create", requestId: step }]),
+            { n: 1 },
+            by,
+            { id: "lost-1", target: docTarget, wait: false },
+          ),
+        );
         expect(replay.state).toBe("succeeded");
         expect(
           yield* refusal(
             asWrite(
               host,
               human,
-            )((by) => journal.admit(admission("lost-1", "sheet.create", { n: 2 }), by)),
+            )((by) =>
+              journal.execute(
+                testCommand("sheet.create", [{ key: "sheet.create", requestId: step }]),
+                { n: 2 },
+                by,
+                { id: "lost-1", target: docTarget, wait: false },
+              ),
+            ),
           ),
         ).toBe("action.id-reused");
         // A settled native outcome is final in the rows themselves (trigger), not just in code.
@@ -441,7 +561,11 @@ describe("journal + Stop on two in-process hosts", () => {
         a,
         caller,
       )((by) =>
-        Context.get(a.ctx, ActionJournal).admit(admission("x-1", "duct.size", { n: 1 }), by),
+        Context.get(a.ctx, ActionJournal).execute(testCommand("duct.size"), { n: 1 }, by, {
+          id: "x-1",
+          target: docTarget,
+          wait: false,
+        }),
       );
       expect((yield* Context.get(a.ctx, ActionJournal).wait("x-1")).state).toBe("succeeded");
       expect(onA.id).toBe("x-1");
@@ -464,7 +588,11 @@ describe("journal + Stop on two in-process hosts", () => {
         b,
         caller,
       )((by) =>
-        Context.get(b.ctx, ActionJournal).admit(admission("x-2", "duct.size", { n: 2 }), by),
+        Context.get(b.ctx, ActionJournal).execute(testCommand("duct.size"), { n: 2 }, by, {
+          id: "x-2",
+          target: docTarget,
+          wait: false,
+        }),
       );
       expect(onB.state).toBe("running");
       expect((yield* Context.get(b.ctx, ActionJournal).wait("x-2")).state).toBe("succeeded");
@@ -500,12 +628,19 @@ describe("journal + Stop on two in-process hosts", () => {
             human,
           )((by) => journal.cancel("race-1", by)).pipe(Effect.asVoid, Effect.orDie),
         );
-        const admitted = yield* asWrite(
+        const step = "race-1-step";
+        const held = yield* host.controls.revit.holdOp(step);
+        yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("race-1", "duct.race", {}), by));
-        const step = admitted.steps[0]!.id;
-        const held = yield* host.controls.revit.holdOp(step);
+        )((by) =>
+          journal.execute(
+            testCommand("duct.race", [{ key: "duct.race", requestId: step }]),
+            {},
+            by,
+            { id: "race-1", target: docTarget, wait: false },
+          ),
+        );
         yield* Deferred.await(held.started);
         for (let i = 0; i < 50 && !host.cancels.length; i++) yield* Effect.yieldNow;
         expect(host.cancels).toEqual([step]);
@@ -525,17 +660,25 @@ describe("journal + Stop on two in-process hosts", () => {
       const run = { thread: "t-late", turn: "turn-1" };
       const turn = pea(run.thread, run.turn);
       yield* runs.open(run, [], false);
-      const admitted = yield* asWrite(
+      const lateStep = "late-1-step";
+      const held = yield* host.controls.revit.holdOp(lateStep);
+      yield* asWrite(
         host,
         turn,
-      )((by) => journal.admit(admission("late-1", "duct.size", { n: 1 }), by));
-      const held = yield* host.controls.revit.holdOp(admitted.steps[0]!.id);
+      )((by) =>
+        journal.execute(
+          testCommand("duct.size", [{ key: "duct.size", requestId: lateStep }]),
+          { n: 1 },
+          by,
+          { id: "late-1", target: docTarget, wait: false },
+        ),
+      );
       yield* Deferred.await(held.started);
       const waiting = yield* Effect.forkChild(journal.wait("late-1"));
 
       // A later door crossing verifies the same turn with Stop already asked.
       yield* runs.open(run, [], true);
-      expect(host.cancels).toEqual([admitted.steps[0]!.id]);
+      expect(host.cancels).toEqual([lateStep]);
       yield* held.release();
       expect((yield* Fiber.join(waiting)).state).toBe("cancelled");
       expect(
@@ -543,7 +686,13 @@ describe("journal + Stop on two in-process hosts", () => {
           asWrite(
             host,
             turn,
-          )((by) => journal.admit(admission("late-2", "duct.size", { n: 2 }), by)),
+          )((by) =>
+            journal.execute(testCommand("duct.size"), { n: 2 }, by, {
+              id: "late-2",
+              target: docTarget,
+              wait: false,
+            }),
+          ),
         ),
       ).toBe("run.stopped");
     }),
@@ -555,11 +704,18 @@ describe("journal + Stop on two in-process hosts", () => {
         const cli = lossyCli();
         const host = yield* bootHost("host-a", [cli.runner]);
         const journal = Context.get(host.ctx, ActionJournal);
-        const admitted = yield* asWrite(
+        const step = "cli-1-step";
+        yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("cli-1", "cli.pack", { n: 3 }), by));
-        const step = admitted.steps[0]!.id;
+        )((by) =>
+          journal.execute(
+            testCommand("cli.pack", [{ key: "cli.pack", via: "cli", requestId: step }]),
+            { n: 3 },
+            by,
+            { id: "cli-1", target: docTarget, wait: false },
+          ),
+        );
 
         // The child's reply was lost: the step stays open on a native row, with no evidence.
         expect((yield* journal.wait("cli-1")).state).toBe("unknown");
@@ -613,14 +769,13 @@ describe("journal + Stop on two in-process hosts", () => {
             host,
             human,
           )((by) =>
-            journal.admit(
-              {
-                id: "nosession-1",
-                key: "duct.size",
+            journal.execute(
+              testCommand("duct.size", [{ key: "duct.size" }], {
                 target: { kind: "session", session: "" },
-                input: { n: 1 },
-              },
+              }),
+              { n: 1 },
               by,
+              { id: "nosession-1", target: { kind: "session", session: "" }, wait: false },
             ),
           ),
         ),
@@ -631,24 +786,34 @@ describe("journal + Stop on two in-process hosts", () => {
   );
 
   effectTest(
-    "10. P-041: a contributed step with no registered runner is refused 422 and writes no pe.db row",
+    "10. P-041: a contributed step with no registered runner is refused 422 and never reaches the Fleet",
     () =>
       Effect.gen(function* () {
         // A runner for `cli` is registered, so only the absent kind is unrunnable.
         const host = yield* bootHost("host-a", [lossyCli().runner]);
         const journal = Context.get(host.ctx, ActionJournal);
-        const before = yield* journalRows(host);
-        const refused = yield* asWrite(
+        const done = yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("absent-1", "absent.pack", { n: 1 }), by)).pipe(
-          Effect.flip,
+        )((by) =>
+          journal.execute(
+            testCommand("absent.pack", [
+              { key: "absent.pack", via: "<absent>", requestId: "abs-1" },
+            ]),
+            { n: 1 },
+            by,
+            { id: "absent-1", target: docTarget, wait: true },
+          ),
         );
-        expect(refused).toMatchObject({ problem: "step.unavailable", status: 422 });
-        expect(refused.message).toContain("<absent>");
-        expect(yield* journalRows(host)).toEqual(before);
-        expect(before).toMatchObject({ command: 0, opAttempt: 0, kv: 0 });
-        expect(yield* as(host, human)(journal.read({ id: "absent-1" }))).toEqual([]);
+        expect(done).toMatchObject({
+          state: "failed",
+          status: 422,
+          notDispatched: true,
+          error: expect.stringContaining("<absent>"),
+        });
+        expect(yield* attempts(host, "absent-1")).toEqual([
+          { id: "abs-1", kind: "native", state: "refused", evidence: null, dispatched: null },
+        ]);
         expect(host.sent).toEqual([]);
       }),
   );
@@ -659,12 +824,19 @@ describe("journal + Stop on two in-process hosts", () => {
       Effect.gen(function* () {
         const host = yield* bootHost("host-a");
         const journal = Context.get(host.ctx, ActionJournal);
+        const step = "gone-1-step";
         host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
-        const admitted = yield* asWrite(
+        yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("gone-1", "duct.size", { n: 1 }), by));
-        const step = admitted.steps[0]!.id;
+        )((by) =>
+          journal.execute(
+            testCommand("duct.size", [{ key: "duct.size", requestId: step }]),
+            { n: 1 },
+            by,
+            { id: "gone-1", target: docTarget, wait: false },
+          ),
+        );
         expect((yield* journal.wait("gone-1")).state).toBe("unknown");
 
         // The `GET /op/:id` cannot leave the host: that says nothing about the write.
@@ -705,7 +877,14 @@ describe("journal + Stop on two in-process hosts", () => {
         yield* asWrite(
           hostGm2,
           human,
-        )((by) => journalGm2.admit(admission("gm2-1", "cli.pack", { n: 1 }), by));
+        )((by) =>
+          journalGm2.execute(
+            testCommand("cli.pack", [{ key: "cli.pack", via: "cli", requestId: "gm2-1-step" }]),
+            { n: 1 },
+            by,
+            { id: "gm2-1", target: docTarget, wait: false },
+          ),
+        );
         expect((yield* journalGm2.wait("gm2-1")).state).toBe("unknown");
         yield* journalGm2.reconcile();
         const [afterGm2] = yield* as(hostGm2, human)(journalGm2.read({ id: "gm2-1" }));
@@ -1036,11 +1215,24 @@ describe("journal + Stop on two in-process hosts", () => {
         const localAct = yield* asWrite(
           host,
           human,
-        )((by) => journal.admit(admission("p063-local", "duct.size", { n: 1 }), by));
+        )((by) =>
+          journal.execute(
+            testCommand("duct.size", [{ key: "duct.size", requestId: "p063-local-step" }]),
+            { n: 1 },
+            by,
+            { id: "p063-local", target: docTarget, wait: false },
+          ),
+        );
         const tailnetAct = yield* asWrite(
           host,
           tailnetOwner,
-        )((by) => journal.admit(admission("p063-tailnet", "duct.size", { n: 2 }), by));
+        )((by) =>
+          journal.execute(testCommand("duct.size"), { n: 2 }, by, {
+            id: "p063-tailnet",
+            target: docTarget,
+            wait: false,
+          }),
+        );
         expect(localAct.id).toBe("p063-local");
         expect(tailnetAct.id).toBe("p063-tailnet");
 
@@ -1154,22 +1346,18 @@ describe("journal + Stop on two in-process hosts", () => {
         }).pipe(Effect.provide(ctx));
         const nowMs = yield* Clock.currentTimeMillis;
         const futureSentAt = new Date(nowMs + 600_000).toISOString();
+        const ductP069 = testCommand("duct.size", [{ key: "duct.size" }], {
+          target: { kind: "document", key: validDoc, fence: docFence },
+        });
         const futureRes = yield* Effect.flip(
           journal
-            .admit(
-              {
-                id: "p069-future",
-                key: "duct.size",
-                target: { kind: "document" as const, key: validDoc, fence: docFence },
-                input: { n: 1 },
-              },
-              byHuman,
-              {
-                resent: true,
-                sentAt: futureSentAt,
-              },
-            )
-            .pipe(Effect.provide(ctx)),
+            .execute(ductP069, { n: 1 }, byHuman, {
+              id: "p069-future",
+              target: { kind: "document", key: validDoc, fence: docFence },
+              resent: true,
+              sentAt: futureSentAt,
+            })
+            .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx)),
         );
         expect(futureRes.problem).toBe("journal.future-send");
         expect(futureRes.status).toBe(409);
@@ -1181,18 +1369,25 @@ describe("journal + Stop on two in-process hosts", () => {
           target: { kind: "document" as const, key: validDoc, fence: docFence },
           input: { n: 7 },
         };
-        const succeeded = yield* journal.admit(writeAdmission, byHuman).pipe(Effect.provide(ctx));
-        const settled =
-          succeeded.state === "running"
-            ? yield* journal.wait("p069-write").pipe(Effect.provide(ctx))
-            : succeeded;
+        const settled = yield* journal
+          .execute(ductP069, writeAdmission.input, byHuman, {
+            id: writeAdmission.id,
+            target: writeAdmission.target,
+            wait: true,
+          })
+          .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
         expect(settled.state).toBe("succeeded");
 
         // 12b-2 (P-076): Resend of ALREADY-RECORDED action id with clock >5 min ahead returns
         // its stored receipt (replayOf runs BEFORE checkResendTimestamp; NOT journal.future-send!).
         const resentExisting = yield* journal
-          .admit(writeAdmission, byHuman, { resent: true, sentAt: futureSentAt })
-          .pipe(Effect.provide(ctx));
+          .execute(ductP069, writeAdmission.input, byHuman, {
+            id: writeAdmission.id,
+            target: writeAdmission.target,
+            resent: true,
+            sentAt: futureSentAt,
+          })
+          .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
         expect(resentExisting.id).toBe("p069-write");
         expect(resentExisting.state).toBe("succeeded");
 
@@ -1203,17 +1398,13 @@ describe("journal + Stop on two in-process hosts", () => {
         const dispatchesBeforeDiscardCheck = exchangeCalls.length;
         const discardedResend = yield* Effect.flip(
           journal
-            .admit(
-              {
-                id: "p076-pre-discard",
-                key: "duct.size",
-                target: { kind: "document" as const, key: validDoc, fence: docFence },
-                input: { n: 9 },
-              },
-              byHuman,
-              { resent: true, sentAt: new Date(nowMs + 5_000).toISOString() },
-            )
-            .pipe(Effect.provide(ctx)),
+            .execute(ductP069, { n: 9 }, byHuman, {
+              id: "p076-pre-discard",
+              target: { kind: "document", key: validDoc, fence: docFence },
+              resent: true,
+              sentAt: new Date(nowMs + 5_000).toISOString(),
+            })
+            .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx)),
         );
         expect(discardedResend.problem).toBe("journal.discarded");
         expect(discardedResend.status).toBe(409);
@@ -1241,7 +1432,7 @@ describe("journal + Stop on two in-process hosts", () => {
           points.some((p) => p.reason.kind === "write" && p.reason.receipt === "p069-write"),
         ).toBe(true);
 
-        // 12c. B1-10: ActionJournal.recover, journal.admit, and journal.execute share ONE
+        // 12c. B1-10: ActionJournal.recover and journal.execute share ONE
         // ownership refusal decision: invisible foreign caller (tailnet) -> 409 action.id-reused
         // (no existence oracle leak); visible foreign caller (cli) -> 403 context.foreign-caller.
         const invisibleForeignBy = yield* writer({
@@ -1274,9 +1465,6 @@ describe("journal + Stop on two in-process hosts", () => {
           const fromRecover = yield* Effect.flip(
             journal.recover(writeAdmission.id, dummySha, by.caller).pipe(Effect.provide(ctx)),
           );
-          const fromAdmit = yield* Effect.flip(
-            journal.admit(writeAdmission, by).pipe(Effect.provide(ctx)),
-          );
           const fromExecute = yield* Effect.flip(
             journal
               .execute(dummyCmd, writeAdmission.input, by, {
@@ -1287,7 +1475,6 @@ describe("journal + Stop on two in-process hosts", () => {
           );
           for (const [entry, refusal] of [
             ["recover", fromRecover],
-            ["admit", fromAdmit],
             ["execute", fromExecute],
           ] as const) {
             expect(refusal.problem, `${label}:${entry}`).toBe(expectedProblem);

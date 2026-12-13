@@ -7,6 +7,7 @@ import {
   ADMISSION_RESEND_HEADER,
   actionAdmissionSchema,
   blobUploadSchema,
+  canonicalRouteInput,
   nativePrincipals,
   receiptsForWork,
   actionStatusSchema,
@@ -44,6 +45,7 @@ import {
   RunRegistry,
   WorkRead,
   writer,
+  type Command as CoreCommand,
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
@@ -405,16 +407,55 @@ const readOnlyScript = (
       );
     const journal = yield* ActionJournal;
     const by = yield* writer(identity);
-    const admitted = yield* journal.admit(
-      actionAdmissionSchema.parse({
-        id: identity.requestId,
-        key,
-        target,
-        input: isRecord(request) ? request : {},
-      }),
-      by,
-    );
-    const settled = admitted.state === "running" ? yield* journal.wait(admitted.id) : admitted;
+    const input = isRecord(request) ? request : {};
+    const scriptCommand: CoreCommand<
+      Record<string, unknown>,
+      { readonly sessionId: string; readonly body: Record<string, unknown> }
+    > = {
+      key,
+      bind: (body) =>
+        Effect.gen(function* () {
+          let sessionId = target.session;
+          if (!sessionId) {
+            const docs = yield* (yield* RevitRead).documents;
+            const matches = docs.filter(
+              (doc) =>
+                doc.act.key === target.key &&
+                (!("fence" in target) ||
+                  canonicalRouteInput(doc.act.fence) === canonicalRouteInput(target.fence)),
+            );
+            if (matches.length !== 1)
+              return yield* refuse(
+                matches.length ? "target.ambiguous" : "target.document-closed",
+                409,
+                matches.length
+                  ? `${target.key} is open in several Revit sessions; name one`
+                  : `${target.key} is not open in this exact lifetime`,
+              );
+            sessionId = matches[0]!.sessionId;
+          }
+          return {
+            prepared: { sessionId, body },
+            claims: [],
+            consumes: [],
+            footprint: [],
+            target: { ...target, session: sessionId },
+          };
+        }),
+      run: (prepared, step) =>
+        Effect.gen(function* () {
+          const sent = yield* step.native({
+            key,
+            sessionId: prepared.sessionId,
+            body: prepared.body,
+            target: "fence" in target ? { key: target.key, fence: target.fence } : null,
+          });
+          return sent.outcome.kind === "succeeded" ? { result: sent.outcome.result ?? null } : {};
+        }),
+    };
+    const settled = yield* journal
+      .execute(scriptCommand, input, by, { id: identity.requestId, target, wait: true })
+      .pipe(Effect.provide(FeedDepsNoopLayer));
     if (settled.state !== "succeeded")
       return yield* refuse(
         "script.failed",

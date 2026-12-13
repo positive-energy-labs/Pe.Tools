@@ -3,7 +3,6 @@
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
 import type {
-  ActionAdmission,
   ActionReceipt,
   Address,
   Caller,
@@ -202,17 +201,6 @@ export interface Command<I, P = unknown> {
 export class ActionJournal extends Context.Service<
   ActionJournal,
   {
-    /** One sync transaction: fence, run admission, intent dedupe, claims, retirement plan. Returns
-     *  the row as admitted (running), or the stored row when `id` + intent replay. */
-    readonly admit: (
-      admission: ActionAdmission,
-      by: Writer,
-      options?: {
-        readonly resent?: boolean;
-        readonly sentAt?: string;
-        readonly intentSha?: Sha256;
-      },
-    ) => Effect.Effect<ActionReceipt, Refused>;
     /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
     readonly execute: <I, P>(
       command: Command<I, P>,

@@ -31,6 +31,7 @@ import {
   writer,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { blobUploadRoute } from "../src/call-route.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
@@ -321,15 +322,29 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
           Effect.provideService(RunRegistry, runs),
         );
 
-        yield* journal.admit(
-          {
+        const sessionCmd = (key: string) => ({
+          key,
+          bind: () =>
+            Effect.succeed({
+              prepared: null,
+              claims: [],
+              consumes: [],
+              footprint: [],
+              target: { kind: "session" as const, session: endpoint.sessionId },
+            }),
+          run: (_p: null, step: import("@pe/host-core").StepRunner) =>
+            step
+              .native({ key, sessionId: endpoint.sessionId, body: {}, target: null })
+              .pipe(Effect.as({})),
+        });
+
+        yield* journal
+          .execute(sessionCmd("test.stop.write"), {}, peaWriter, {
             id: "stop-1",
-            key: "test.stop.write",
             target: { kind: "session", session: endpoint.sessionId },
-            input: {},
-          },
-          peaWriter,
-        );
+            wait: false,
+          })
+          .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
         const stepId = yield* Deferred.await(entered);
 
         // Hold AuthorityDb's write gate: a second admission waits on the gate.
@@ -337,15 +352,13 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
           openGate = resolve;
         });
         const queuedFiber = yield* Effect.forkChild(
-          journal.admit(
-            {
+          journal
+            .execute(sessionCmd("test.quick"), {}, humanWriter, {
               id: "queued-1",
-              key: "test.quick",
               target: { kind: "session", session: endpoint.sessionId },
-              input: {},
-            },
-            humanWriter,
-          ),
+              wait: false,
+            })
+            .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx)),
         );
         for (let i = 0; i < 50 && held === 0; i++) yield* settleTurn;
         expect(held).toBeGreaterThan(0);

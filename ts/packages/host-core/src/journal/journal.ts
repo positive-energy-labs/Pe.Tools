@@ -25,7 +25,6 @@ import {
   Stream,
 } from "effect";
 import type {
-  ActionAdmission,
   ActionReceipt,
   Caller,
   Claim,
@@ -92,40 +91,6 @@ import {
   settleMove,
   workHistory,
 } from "./work-rows.ts";
-
-/* ── Command declarations a shell registers ───────────────────────────────────────────────── */
-
-export interface JournalStep {
-  readonly key: string;
-  /** `native` runs on `RevitFleet`; any other kind names a `HostContributions.steps` entry. */
-  readonly kind?: string;
-  readonly body?: unknown;
-}
-/** What a command consumed from Work, frozen at admission inside the admission transaction. */
-export interface RetirementDeclaration {
-  readonly work: WorkKey;
-  readonly consumedAt: number;
-  readonly paths: ReadonlyArray<WorkPath>;
-}
-export interface JournalCommand {
-  /** Default: one native step named by the admission key, with the input as its body. */
-  readonly steps?: (input: Record<string, unknown>) => ReadonlyArray<JournalStep>;
-  /**
-   * Declarative retirement: `declare` names candidate cells at admission; `confirm` picks the
-   * paths a verified success proves applied (e.g. Family Foundry's per-family receipts). Only a
-   * fully succeeded command retires, and only cells untouched since `consumedAt`.
-   */
-  readonly retirement?: {
-    readonly declare: (input: Record<string, unknown>) => RetirementDeclaration | null;
-    readonly confirm: (
-      declared: RetirementDeclaration,
-      results: ReadonlyArray<unknown>,
-    ) => ReadonlyArray<WorkPath>;
-  };
-}
-export interface JournalOptions {
-  readonly commands?: Readonly<Record<string, JournalCommand>>;
-}
 
 /* ── The stored receipt ───────────────────────────────────────────────────────────────────── */
 
@@ -198,11 +163,10 @@ const isLegacyAdmissionHash = (storedSha: string, draft: Draft): boolean => {
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
-const RETIRE_NS = "journal.retire";
 /**
  * One row per `execute` command until its steps are all settled: `ran` says whether its run
  * returned. It is how a later boot tells an `execute` row (whose run died with the process) from
- * an `admit` row (whose steps are its whole plan).
+ * a legacy pre-planned row (whose steps were its whole plan).
  */
 const EXECUTE_NS = "journal.execute";
 const blocked = {
@@ -230,8 +194,6 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** The target's Revit session, or null: an empty id names no session. */
 const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
-const actOf = (target: ExecutionTarget): DocumentActTarget | null =>
-  target.kind === "document" && "fence" in target ? { key: target.key, fence: target.fence } : null;
 /**
  * Legacy fail-closed `visibleTo` parity (P-063): only `local` and `cli` humans see and cancel all
  * actions; tailnet/remote callers and agents see and cancel only their own actions.
@@ -724,7 +686,7 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
   });
 }
 
-export const makeJournal = (options: JournalOptions = {}) =>
+export const makeJournal = () =>
   Effect.gen(function* () {
     const rawDb = yield* AuthorityDb;
     const journalScope = yield* Scope.Scope;
@@ -740,7 +702,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
     const live = yield* FiberMap.make<string>();
     const MAX_RECORDED_HISTORY = 4096;
     const recordedHistory = new Set<string>();
-    const commands = options.commands ?? {};
     /** Per-transaction committed fact collector; populated synchronously during `rawDb.tx` and flushed to `FactClock` only after commit (P-049). */
     let activeFacts: Array<{ readonly deps: ReadonlyArray<FeedDep>; readonly seq: number }> | null =
       null;
@@ -913,83 +874,10 @@ export const makeJournal = (options: JournalOptions = {}) =>
       if (via === "recovery") blockPending(row.draft, blocked.restart);
       // A live `execute` run concludes its own command (`finish`); a stranded one is `strand`ed.
       const state = decide(row.draft, executing.has(id));
-      if (state === "succeeded") retire(tx, row.draft, at);
       if (!owned(id)) strand(tx, row.draft);
       save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined, onFact);
       return state === "running";
     }
-
-    /**
-     * Applies the declared retirement of a succeeded command in its settling transaction. It
-     * passes no run gate on purpose: it only records a Revit write that already landed (a
-     * stopped turn's confirmed apply still retires its cells). Cell safety holds in `retireWork`.
-     */
-    function retire(tx: CoreDb, draft: Draft, at: number) {
-      const stored = tx
-        .select({ value: kv.value })
-        .from(kv)
-        .where(and(eq(kv.ns, RETIRE_NS), eq(kv.key, draft.id)))
-        .get();
-      const spec = commands[draft.key]?.retirement;
-      if (!stored || !spec) return;
-      const declared = JSON.parse(stored.value) as RetirementDeclaration;
-      let paths: ReadonlyArray<WorkPath>;
-      try {
-        paths = spec.confirm(
-          declared,
-          draft.steps.map((step) => step.result),
-        );
-      } catch {
-        draft.retirements = "unrecorded";
-        return;
-      }
-      draft.retirements = retireCells(
-        tx,
-        draft,
-        [{ key: declared.work, consumedAt: declared.consumedAt, paths }],
-        workRoutes,
-        at,
-        onFact,
-      );
-    }
-
-    /** Stamps the next queued step in one transaction, or blocks the rest; null when done. */
-    const begin = (id: string, at: number) =>
-      db.tx("journal.step-begin", (tx) => {
-        const row = load(tx, id);
-        if (!row || row.draft.state !== "running") return null;
-        const step = row.draft.steps.find((s) => s.state === "running" && !s.dispatchedAt);
-        if (!step) return null;
-        const session = sessionOf(row.draft.target);
-        const runner = step.via ? runners.get(step.via) : undefined;
-        // A Revit step with no session is refused here, never sent to the Fleet with an empty id.
-        const route: StepRoute | null = runner
-          ? { runner }
-          : !step.via && session
-            ? { session }
-            : null;
-        const refusal = row.draft.cancellationRequested
-          ? "Cancelled before this step was sent."
-          : route
-            ? book.refusal(row.draft.caller, "continue")?.message
-            : blocked.unrouted;
-        if (refusal || !route) {
-          blockPending(row.draft, refusal ?? blocked.unrouted);
-          decide(row.draft);
-          save(tx, row, at, undefined, onFact);
-          return null;
-        }
-        // ADR 0050: the dispatch stamp commits strictly before the first wire send.
-        step.dispatchedAt = iso(at);
-        save(tx, row, at, undefined, onFact);
-        return {
-          step: { ...step },
-          intentSha: row.intentSha as Sha256,
-          act: actOf(row.draft.target),
-          commandVia: row.draft.key,
-          route,
-        };
-      });
 
     /** One stamped step, ready for the wire. */
     interface Begun {
@@ -1041,54 +929,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
             }),
           ),
         );
-      });
-
-    const runner = (id: string) =>
-      Effect.gen(function* () {
-        for (;;) {
-          const begun = yield* begin(id, yield* Clock.currentTimeMillis);
-          yield* announce([id]);
-          if (!begun) return;
-          const answer = yield* send(id, begun);
-          const sha = yield* proven(answer.evidence);
-          const at = yield* Clock.currentTimeMillis;
-          const more = yield* db.tx("journal.step-settle", (tx) =>
-            settle(tx, id, begun.step.id, answer.outcome, sha, at, "live"),
-          );
-          yield* announce([id]);
-          if (!more) return;
-        }
-      }).pipe(
-        // Rows stay as they were: the next boot's `reconcile` settles whatever is open.
-        Effect.catchCause((cause) =>
-          Effect.logError(`journal: command ${id} runner stopped`, cause),
-        ),
-      );
-
-    const resolveTarget = (target: ExecutionTarget) =>
-      Effect.gen(function* () {
-        if (sessionOf(target)) return target;
-        if (target.kind !== "document")
-          return yield* new Refused({
-            problem: "target.no-session",
-            message: "A Revit step needs a session or document target",
-            status: 422,
-          });
-        const { documents } = yield* fleet.roster;
-        const matches = documents.filter(
-          (doc) =>
-            doc.act.key === target.key &&
-            (!("fence" in target) || sameJson(doc.act.fence, target.fence)),
-        );
-        if (matches.length !== 1)
-          return yield* new Refused({
-            problem: matches.length ? "target.ambiguous" : "target.document-closed",
-            message: matches.length
-              ? `${target.key} is open in several Revit sessions; name one`
-              : `${target.key} is not open in this exact lifetime`,
-            status: 409,
-          });
-        return { ...target, session: matches[0]!.sessionId };
       });
 
     /* ── `execute`: a typed `Command` whose run adds its steps as it goes ─────────────────── */
@@ -1762,132 +1602,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
       }).pipe(Effect.orDie);
 
     const journal = ActionJournal.of({
-      admit: (
-        admission: ActionAdmission,
-        by: Writer,
-        options?: {
-          readonly resent?: boolean;
-          readonly sentAt?: string;
-          readonly intentSha?: Sha256;
-        },
-      ) =>
-        Effect.gen(function* () {
-          const { caller } = by;
-          const intentSha = options?.intentSha ?? rawAdmissionHash(admission);
-          // Replay first (P-076): an already-recorded id returns its stored receipt even if the
-          // sending device clock is >5 min ahead or the database was later discarded.
-          const prior = yield* db
-            .read((tx) => replayOf(tx, admission.id, intentSha, caller))
-            .pipe(Effect.mapError(storage));
-          if (prior?.kind === "refused") return yield* prior.refused;
-          if (prior) return asReceipt(prior.draft);
-          const fence = yield* db.fence.pipe(Effect.mapError(storage));
-          if (!fence.open)
-            return yield* new Refused({
-              problem: "journal.discarded",
-              message: fence.reason,
-              status: 409,
-            });
-          const resendRefusal = checkResendTimestamp(
-            admission.id,
-            options,
-            yield* Clock.currentTimeMillis,
-            fence.discardedAt,
-          );
-          if (resendRefusal) return yield* resendRefusal;
-          const spec = commands[admission.key];
-          const planned = spec?.steps?.(admission.input) ?? [
-            { key: admission.key, body: admission.input },
-          ];
-          const native = planned.some((step) => (step.kind ?? "native") === "native");
-          const unrun = planned.find(
-            (step) => step.kind && step.kind !== "native" && !runners.has(step.kind),
-          );
-          if (unrun)
-            return yield* new Refused({
-              problem: "step.unavailable",
-              message: `This host has no runner for ${unrun.kind} steps`,
-              status: 422,
-            });
-          const target = native ? yield* resolveTarget(admission.target) : admission.target;
-          const declared = spec?.retirement
-            ? yield* Effect.try({
-                try: () => spec.retirement!.declare(admission.input),
-                catch: (error) =>
-                  new Refused({
-                    problem: "retirement.undeclarable",
-                    message: String(error),
-                    status: 422,
-                  }),
-              })
-            : null;
-          const at = yield* Clock.currentTimeMillis;
-          const agent = agentOf(caller);
-          const runRef = agent?.run ? runKey(agent.run) : null;
-          const draft: Draft = {
-            id: admission.id,
-            key: admission.key,
-            caller,
-            target,
-            input: admission.input,
-            startedAt: iso(at),
-            basis: null,
-            effects: [],
-            consumes: [],
-            claims: [],
-            prepared: { state: "unprepared" },
-            recovery: [],
-            retirements: declared ? "undecided" : "none",
-            state: "running",
-            steps: planned.map((step) => ({
-              id: crypto.randomUUID(),
-              key: step.key,
-              kind: "native" as const,
-              ...(step.kind && step.kind !== "native" && { via: step.kind }),
-              input: step.body ?? null,
-              state: "running",
-            })),
-          };
-          const result = yield* db
-            .tx("journal.admit", (tx) => {
-              const prior = replayOf(tx, admission.id, intentSha, caller);
-              if (prior) return prior;
-              // Run admission reads the run book inside this transaction: no await between them.
-              const refusal = book.refusal(caller, "admit");
-              if (refusal) return { kind: "refused" as const, refused: refusal };
-              record(tx, draft, intentSha, runRef, at, onFact);
-              const act = actOf(target);
-              tx.insert(opAttempt)
-                .values(
-                  draft.steps.map((step, ord) => ({
-                    commandId: draft.id,
-                    id: step.id,
-                    ord,
-                    kind: step.kind,
-                    opKey: step.key,
-                    incarnation: db.incarnation,
-                    openFence: !step.via && act ? JSON.stringify(act.fence) : null,
-                    state: "pending" as const,
-                    dispatchedMs: null,
-                    evidenceSha: null,
-                  })),
-                )
-                .returning({ id: opAttempt.id })
-                .all();
-              if (declared)
-                tx.insert(kv)
-                  .values({ ns: RETIRE_NS, key: draft.id, value: JSON.stringify(declared) })
-                  .returning({ key: kv.key })
-                  .all();
-              return { kind: "admitted" as const };
-            })
-            .pipe(Effect.mapError(storage));
-          if (result.kind === "refused") return yield* result.refused;
-          if (result.kind === "replay") return asReceipt(result.draft);
-          yield* FiberMap.run(live, draft.id, runner(draft.id));
-          return asReceipt(draft);
-        }),
-
       execute,
       recover: (id, intentSha, caller, options) =>
         Effect.gen(function* () {
@@ -2113,6 +1827,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
   });
 
 /** The journal slice: `ActionJournal`, `RunRegistry`, `WorkRead` and `WorkWrite` from one build. */
-export const journalLayer = (options?: JournalOptions) => Layer.effectContext(makeJournal(options));
+export const journalLayer = () => Layer.effectContext(makeJournal());
 /** One host's Work route registry, shared by the journal and checkpoint history. */
 export const workRoutesLayer = Layer.sync(WorkRoutes, makeWorkRoutes);
