@@ -60,7 +60,6 @@ export * from "./sdk-session.ts";
 export * from "./navigation.ts";
 export * from "./route-directory.ts";
 export * from "./plugin.ts";
-export * from "./plugin-runtime.ts";
 
 export * from "./list-search.ts";
 export * from "./scene-view.ts";
