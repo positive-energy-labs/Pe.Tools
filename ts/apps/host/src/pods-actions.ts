@@ -1,22 +1,36 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import {
+  bindWork,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_MEMBER_DIR,
-  nativeProcessSchema,
-  podMemberSchema,
+  workKey,
   type Consumed as Dependency,
   type PodMember,
   type ScheduleMemberReceipt,
 } from "@pe/host-contracts/agent";
 import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
-import { commands } from "@pe/product-catalog/actions";
-import { command, refused, type CommandFleet } from "@pe/host-internal/product";
+import { defineCommand, type Command as CoreCommand, type RevitFleet } from "@pe/host-core";
 import {
-  createPodNativeRuntime,
-  runPods,
+  consumedWork,
+  openProductDocument,
+  productDecode,
+  productRefusal,
+  productTry,
+  productWorkWrite,
+  readProductWork,
+  stepResult,
+  type ProductDocumentMark,
+} from "@pe/host-internal/product-command";
+import { commands, tools } from "@pe/product-catalog/actions";
+import { fleetLifetimeEffect } from "./fleet-helpers.ts";
+import {
+  podContextFor,
+  runPodFs,
   sealPodSpec,
   sourceRunDirectory,
+  writeCaptureRun,
+  writeMemberOnce,
   type PodDependencies,
 } from "./pod-command-helpers.ts";
 import { readMember, type PodContext } from "./settings.ts";
@@ -33,20 +47,6 @@ const sanitizeName = (name: string) =>
     .trim()
     .replace(/\s+/g, "-") || "captured";
 
-const composedSourceSchema = z.object({
-  root: z.object({
-    id: z.string().nullable().optional(),
-    path: z.string(),
-    sha256: z.string(),
-    bytesBase64: z.string(),
-    origin: z.enum(["SavedMember", "SuppliedDraft", "Operation"]),
-  }),
-  dependencies: z.array(
-    z.object({ id: z.string(), path: z.string(), sha256: z.string(), bytesBase64: z.string() }),
-  ),
-});
-
-const scheduleApplyNativeSchema = z.object({ specJson: z.string(), source: composedSourceSchema });
 const scheduleApplyResSchema = z.object({
   scheduleId: z.number().int(),
   scheduleName: z.string(),
@@ -68,41 +68,19 @@ const batchJsonSchema = z.looseObject({
   ScheduleFiles: z.array(z.unknown()).optional(),
 });
 
-const preparedScheduleApplySchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("schedule-single"),
-    process: nativeProcessSchema,
-    member: podMemberSchema,
-    input: scheduleApplyNativeSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("schedule-batch"),
-    process: nativeProcessSchema,
-    member: podMemberSchema,
-    input: z.strictObject({ items: z.array(scheduleApplyNativeSchema).min(1) }),
-  }),
-]);
-const preparedScheduleCaptureSchema = z.strictObject({
-  kind: z.literal("schedule-capture"),
-  process: nativeProcessSchema,
-  pod: z.string(),
-  scheduleId: z.number().int(),
-  path: z.string().nullable(),
-  at: z.string(),
-});
-
-const composeScheduleMember = async (
-  deps: PodDependencies,
+const composeScheduleMember = Effect.fn("Schedule.composeMember")(function* (
   member: PodMember,
   pods: PodContext,
-) => {
-  const read = await runPods(deps, readMember(member, pods)).catch((error) => {
-    throw refused(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`);
-  });
-  const value = await runPods(deps, sealPodSpec({ ...member, sha256: read.sha256 }, pods)).catch(
-    (error) => {
-      throw refused(`Could not compose ${member.pod}:${member.path}: ${errorText(error)}`);
-    },
+) {
+  const read = yield* runPodFs(readMember(member, pods)).pipe(
+    Effect.mapError((error) =>
+      productRefusal(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`),
+    ),
+  );
+  const value = yield* runPodFs(sealPodSpec({ ...member, sha256: read.sha256 }, pods)).pipe(
+    Effect.mapError((error) =>
+      productRefusal(`Could not compose ${member.pod}:${member.path}: ${errorText(error)}`),
+    ),
   );
   const consumes: Dependency[] = [];
   for (const item of [value.source.root, ...value.source.dependencies]) {
@@ -115,7 +93,7 @@ const composeScheduleMember = async (
     }
   }
   return { ...value, consumes };
-};
+});
 
 const parseBatchSchedulePaths = (
   member: PodMember,
@@ -125,7 +103,7 @@ const parseBatchSchedulePaths = (
   try {
     raw = JSON.parse(rawContent.replace(/^\uFEFF/, ""));
   } catch (error) {
-    throw refused(`${member.pod}:${member.path} is not valid JSON: ${errorText(error)}`);
+    throw productRefusal(`${member.pod}:${member.path} is not valid JSON: ${errorText(error)}`);
   }
   const parsed = batchJsonSchema.safeParse(raw);
   if (!parsed.success) return null;
@@ -133,174 +111,238 @@ const parseBatchSchedulePaths = (
     Boolean(parsed.data.$schema?.endsWith(SCHEDULE_BATCH_SCHEMA)) ||
     Array.isArray(parsed.data.ScheduleFiles);
   if (!isBatch) return null;
-  if (!parsed.data.ScheduleFiles?.length) {
-    throw refused(`Batch ${member.pod}:${member.path} has no ScheduleFiles entries.`);
-  }
+  if (!parsed.data.ScheduleFiles?.length)
+    throw productRefusal(`Batch ${member.pod}:${member.path} has no ScheduleFiles entries.`);
   return parsed.data.ScheduleFiles.map((entry, idx) => {
-    if (typeof entry !== "string" || !entry.trim()) {
-      throw refused(
+    if (typeof entry !== "string" || !entry.trim())
+      throw productRefusal(
         `Batch ${member.pod}:${member.path} has an invalid ScheduleFiles[${idx}] entry.`,
       );
-    }
     const normalized = entry.replace(/\\/g, "/").replace(/^\/+/, "");
     return normalized.startsWith("settings/") ? normalized : `settings/${normalized}`;
   });
 };
 
-export function podsExecutors(bridge: CommandFleet, deps: PodDependencies = {}) {
-  const { podsFor, lifetimeOf, nativeBinding, invokeNative, captureBind, fileCapturedMember } =
-    createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
-
-  const scheduleApply = command(commands["schedule.apply"], preparedScheduleApplySchema, {
-    seal: (p) => ({ request: p.input }),
-    // The Work boundary admits this input: derived from Work, parsed by the authored schema, plus
-    // its Work handle. Never re-parse it with the authored (strict) schema here.
-    bind: async (ctx) => {
-      const { member } = ctx.admission.input;
-      if (!member) throw refused("Choose a Pod schedule member first.");
-      const [bound, pods] = await Promise.all([nativeBinding(ctx, "project"), podsFor(ctx)]);
-      const rootRead = await runPods(deps, readMember(member, pods)).catch((error) => {
-        throw refused(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`);
-      });
-      const batchPaths = parseBatchSchedulePaths(member, rootRead.content);
-      const runDir = await sourceRunDirectory(member.pod, deps, pods);
-      if (batchPaths) {
-        const consumes: Dependency[] = [
-          ...bound.consumes,
-          {
-            kind: "member",
-            probe: { pod: member.pod, path: member.path },
-            expected: rootRead.sha256,
-          },
-        ];
-        const items: ScheduleApply.Req.ScheduleSpecApplyItem[] = [];
-        for (const path of batchPaths) {
-          const itemMember: PodMember = { pod: member.pod, path };
-          const composed = await composeScheduleMember(deps, itemMember, pods).catch((error) => {
-            throw refused(
-              `Batch member '${path}' in pod '${member.pod}' failed: ${errorText(error)}`,
-            );
-          });
-          consumes.push(...composed.consumes);
-          items.push({ specJson: composed.specJson, source: composed.source });
-        }
-        return {
-          consumes,
-          effects: [{ kind: "directory" as const, path: runDir.path }],
-          prepare: async () => ({
-            kind: "schedule-batch" as const,
-            process: bound.process,
-            member,
-            input: { items } satisfies ScheduleApply.Req.Request,
-          }),
+export function podsExecutors(
+  fleet: RevitFleet["Service"],
+  deps: PodDependencies = {},
+  mark?: ProductDocumentMark,
+): Record<string, CoreCommand<any, any>> {
+  const scheduleApplyOf = (key: "schedule.apply" | "schedule.apply.preview") =>
+    productWorkWrite(
+      { key, ...commands[key] },
+      tools.pods.work,
+      mark,
+      Effect.fn("Schedule.bindApply")(function* (ctx) {
+        const { member } = yield* productDecode(
+          commands["schedule.apply"].authoredInput,
+          ctx.authored,
+        );
+        if (!member) return yield* productRefusal("Choose a Pod schedule member first.");
+        const { process } = yield* fleetLifetimeEffect(fleet, ctx.target, "project");
+        const pods = yield* podContextFor(deps, fleet, ctx.act.key);
+        const rootRead = yield* runPodFs(readMember(member, pods)).pipe(
+          Effect.mapError((error) =>
+            productRefusal(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`),
+          ),
+        );
+        const batchPaths = yield* productTry("schedule.batch", () =>
+          parseBatchSchedulePaths(member, rootRead.content),
+        );
+        const runDir = yield* runPodFs(sourceRunDirectory(member.pod, pods));
+        const incarnation: Dependency = {
+          kind: "incarnation",
+          probe: { target: ctx.target, process },
+          expected: true,
         };
-      }
-      const composed = await composeScheduleMember(deps, member, pods);
-      return {
-        consumes: [...bound.consumes, ...composed.consumes],
-        effects: [{ kind: "directory" as const, path: runDir.path }],
-        prepare: async () => ({
+        if (batchPaths) {
+          const consumes: Dependency[] = [
+            incarnation,
+            {
+              kind: "member",
+              probe: { pod: member.pod, path: member.path },
+              expected: rootRead.sha256,
+            },
+          ];
+          const items: ScheduleApply.Req.ScheduleSpecApplyItem[] = [];
+          for (const path of batchPaths) {
+            const composed = yield* composeScheduleMember({ pod: member.pod, path }, pods).pipe(
+              Effect.mapError((error) =>
+                productRefusal(
+                  `Batch member '${path}' in pod '${member.pod}' failed: ${errorText(error)}`,
+                ),
+              ),
+            );
+            consumes.push(...composed.consumes);
+            items.push({ specJson: composed.specJson, source: composed.source });
+          }
+          return {
+            kind: "schedule-batch" as const,
+            member,
+            request: { items } satisfies ScheduleApply.Req.Request,
+            consumes,
+            footprint: [{ kind: "directory" as const, path: runDir.path }],
+          };
+        }
+        const composed = yield* composeScheduleMember(member, pods);
+        return {
           kind: "schedule-single" as const,
-          process: bound.process,
           member,
-          input: {
+          request: {
             specJson: composed.specJson,
             source: composed.source,
           } satisfies ScheduleApply.Req.Request,
-        }),
-      };
-    },
-    run: (ctx, execution) =>
-      Effect.gen(function* () {
-        const prepared = execution.prepared;
-        const { pod, path } = prepared.member;
-        const raw = yield* invokeNative(ctx, execution, "schedule.apply", prepared);
-        let members: ScheduleMemberReceipt[];
-        if (prepared.kind === "schedule-batch") {
-          const { items } = prepared.input;
-          const outcomes = z
-            .object({ items: z.array(scheduleApplyOutcomeSchema).length(items.length) })
-            .parse(raw);
-          members = outcomes.items.map(({ applied, error, uncertain, notRun }, index) => {
-            const path = items[index].source.root.path;
-            return applied
-              ? { pod, path, success: true, ...applied }
-              : {
-                  pod,
-                  path,
-                  success: false,
-                  error,
-                  ...(uncertain ? { uncertain } : {}),
-                  ...(notRun ? { notRun } : {}),
-                };
-          });
-        } else {
-          members = [{ pod, path, success: true, ...scheduleApplyResSchema.parse(raw) }];
-        }
-        const succeeded = members.filter((m) => m.success).length;
-        const uncertain = members.filter((m) => m.uncertain).length;
-        const notRun = members.filter((m) => m.notRun).length;
-        return {
-          executionContext: lifetimeOf(ctx),
-          batch: prepared.kind === "schedule-batch",
-          member: prepared.member,
-          succeeded,
-          failed: members.length - succeeded - uncertain - notRun,
-          uncertain,
-          notRun,
-          members,
+          consumes: [incarnation, ...composed.consumes],
+          footprint: [{ kind: "directory" as const, path: runDir.path }],
         };
       }),
-  });
+      key === "schedule.apply.preview"
+        ? undefined
+        : (p, opening, step) =>
+            Effect.gen(function* () {
+              const { pod, path } = p.member;
+              const raw = yield* step
+                .native({
+                  key: "schedule.apply",
+                  sessionId: opening.sessionId,
+                  target: opening.act,
+                  body: p.request,
+                })
+                .pipe(Effect.flatMap(stepResult));
+              let members: ScheduleMemberReceipt[];
+              if (p.kind === "schedule-batch") {
+                const { items } = p.request;
+                const outcomes = yield* productDecode(
+                  z.object({ items: z.array(scheduleApplyOutcomeSchema).length(items.length) }),
+                  raw,
+                  "schedule.apply.response",
+                );
+                members = outcomes.items.map(({ applied, error, uncertain, notRun }, index) => {
+                  const itemPath = items[index]!.source.root.path;
+                  return applied
+                    ? { pod, path: itemPath, success: true, ...applied }
+                    : {
+                        pod,
+                        path: itemPath,
+                        success: false,
+                        error,
+                        ...(uncertain ? { uncertain } : {}),
+                        ...(notRun ? { notRun } : {}),
+                      };
+                });
+              } else {
+                const applied = yield* productDecode(
+                  scheduleApplyResSchema,
+                  raw,
+                  "schedule.apply.response",
+                );
+                members = [{ pod, path, success: true, ...applied }];
+              }
+              const succeeded = members.filter((m) => m.success).length;
+              const uncertain = members.filter((m) => m.uncertain).length;
+              const notRun = members.filter((m) => m.notRun).length;
+              return {
+                executionContext: opening.act,
+                batch: p.kind === "schedule-batch",
+                member: p.member,
+                succeeded,
+                failed: members.length - succeeded - uncertain - notRun,
+                uncertain,
+                notRun,
+                members,
+              };
+            }),
+    );
 
-  const scheduleCapture = command(commands["schedule.capture"], preparedScheduleCaptureSchema, {
-    bind: async (ctx) => {
-      const input = ctx.admission.input;
-      const bound = await captureBind(ctx, "project", input.pod, input.path);
-      return {
-        consumes: bound.consumes,
-        effects: bound.effects,
-        prepare: async () => ({
-          kind: "schedule-capture" as const,
-          process: bound.process,
-          pod: input.pod,
-          scheduleId: input.scheduleId,
-          path: input.path ?? null,
-          at: new Date().toISOString(),
+  const scheduleCapture = defineCommand(
+    { key: "schedule.capture", input: commands["schedule.capture"].input },
+    {
+      bind: (admission, ctx) =>
+        Effect.gen(function* () {
+          const opening = yield* openProductDocument(ctx.target);
+          const handle = admission.work;
+          if (workKey(handle.key) !== workKey(bindWork(tools.pods.work.route, opening.act.key)))
+            return yield* productRefusal(
+              `Expected ${tools.pods.work.route} Work for the selected document.`,
+              "work.target",
+            );
+          const doc = yield* readProductWork(tools.pods.work.schema, handle);
+          const derived = yield* productTry("domain.refused", () =>
+            commands["schedule.capture"].workIntent.derive(doc),
+          );
+          const input = yield* productDecode(commands["schedule.capture"].authoredInput, derived);
+          const { process } = yield* fleetLifetimeEffect(fleet, opening.target, "project");
+          const pods = yield* podContextFor(deps, fleet, opening.act.key);
+          const runDir = yield* runPodFs(sourceRunDirectory(input.pod, pods));
+          return {
+            prepared: {
+              opening,
+              pods,
+              by: ctx.by,
+              pod: input.pod,
+              scheduleId: input.scheduleId,
+              path: input.path ?? null,
+              at: new Date().toISOString(),
+            },
+            target: opening.target,
+            claims: [],
+            consumes: [
+              consumedWork(handle, doc, [], tools.pods.work.editable),
+              {
+                kind: "incarnation" as const,
+                probe: { target: opening.target, process },
+                expected: true,
+              },
+            ],
+            footprint: [
+              ...(input.path
+                ? [{ kind: "member" as const, pod: input.pod, path: input.path }]
+                : []),
+              { kind: "directory" as const, path: runDir.path },
+            ],
+          };
         }),
-      };
+      run: (p, step) =>
+        Effect.gen(function* () {
+          const raw = yield* step
+            .native({
+              key: "schedule.capture",
+              sessionId: p.opening.sessionId,
+              target: p.opening.act,
+              body: { scheduleId: p.scheduleId } satisfies ScheduleCapture.Req.Request,
+            })
+            .pipe(Effect.flatMap(stepResult));
+          const captured = yield* productDecode(
+            scheduleCaptureResSchema,
+            raw,
+            "schedule.capture.response",
+          );
+          const path =
+            p.path ??
+            `${SCHEDULE_MEMBER_DIR}${sanitizeName(captured.scheduleName)}-${p.at.replace(/[:.]/g, "-")}.json`;
+          const written = yield* writeMemberOnce(
+            { pod: p.pod, path, content: captured.specJson },
+            p.pods,
+            p.by,
+          );
+          const runDir = yield* runPodFs(
+            writeCaptureRun(p.pods, p.at, written, "schedule.capture"),
+          );
+          return {
+            result: {
+              executionContext: p.opening.act,
+              member: { pod: written.pod, path: written.path, sha256: written.sha256 },
+              run: runDir,
+              scheduleName: captured.scheduleName,
+            },
+          };
+        }),
     },
-    run: (ctx, execution) =>
-      Effect.gen(function* () {
-        const prepared = execution.prepared;
-        const captured = scheduleCaptureResSchema.parse(
-          yield* invokeNative(ctx, execution, "schedule.capture", {
-            input: { scheduleId: prepared.scheduleId } satisfies ScheduleCapture.Req.Request,
-            process: prepared.process,
-          }),
-        );
-        const path =
-          prepared.path ??
-          `${SCHEDULE_MEMBER_DIR}${sanitizeName(captured.scheduleName)}-${prepared.at.replace(/[:.]/g, "-")}.json`;
-        const filed = yield* fileCapturedMember(
-          ctx,
-          execution,
-          prepared.pod,
-          path,
-          captured.specJson,
-          prepared.at,
-          "schedule.capture",
-        );
-        return {
-          executionContext: lifetimeOf(ctx),
-          ...filed,
-          scheduleName: captured.scheduleName,
-        };
-      }),
-  });
+  );
 
   return {
-    "schedule.apply": scheduleApply,
+    "schedule.apply": scheduleApplyOf("schedule.apply"),
+    "schedule.apply.preview": scheduleApplyOf("schedule.apply.preview"),
     "schedule.capture": scheduleCapture,
   };
 }

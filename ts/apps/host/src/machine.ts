@@ -168,25 +168,6 @@ const lifecycleDocumentsUnread = () =>
     "Pe couldn’t list the open documents in this Revit. Switch to Revit and save or sync your work, then retry when Revit responds.",
   );
 
-/** Bound a lifecycle's Promise-shaped SDK reads and pass cancellation through to its child. */
-export async function withinLifecycleCensus<T>(
-  read: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const refusal = lifecycleCensusTimeout();
-      reject(refusal);
-      controller.abort(refusal);
-    }, LIFECYCLE_CENSUS_DEADLINE_MS);
-  });
-  try {
-    return await Promise.race([expired, read(controller.signal)]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 /** Slow housekeeping heartbeat (live sessions push via SSE; callers pass `options.periodMs` in tests). */
 const HOUSEKEEPING_PERIOD_MS = 60_000;
 /** The update feed is GitHub's API at 60 unauthenticated calls an hour: read at boot and this often. */

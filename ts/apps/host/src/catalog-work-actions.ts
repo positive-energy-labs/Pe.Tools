@@ -1,138 +1,112 @@
 import { Effect } from "effect";
 /**
- * ADR 0030 rules 2, 4 and 8, step 4: one generic executor over `catalogWorkCommands`, not one adapter per op.
- * The boundary parses the Work; `prepare` reads the owner's base (what the model holds now) through its one
- * Read owner and derives the native request from both. It runs at the plan and again at preparation, so the
- * seal (request + the observed before) refuses an apply whose base moved; the sealed document mark still
- * guards dispatch. The plan never reaches the leaf. No retire: catalog Work is the authored source.
+ * ADR 0030 rules 2, 4 and 8, step 4: one generic `productWorkWrite` over `catalogWorkCommands`, not
+ * one adapter per op. `prepare` reads the owner's base through `projectReader` and derives the
+ * native request from both, so the seal refuses an apply whose base moved; only apply reaches the
+ * write leaf. No retire: catalog Work is the authored source.
  */
-import { z } from "zod";
+import type { z } from "zod";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   CatalogWorkRefused,
   catalogWorkCommands,
   catalogWorks,
-  documentKeySchema,
   isRecord,
-  nativeProcessSchema,
+  workAdmissionSchema,
   type CatalogWork,
   type Command,
+  type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
+import type { Command as CoreCommand, RevitFleet } from "@pe/host-core";
 import {
-  actFor,
-  command,
-  nativeStep,
-  refused,
-  type CommandExecutor,
-  type CommandFleet,
-} from "@pe/host-internal/product";
+  productRefusal,
+  productTry,
+  productWorkWrite,
+  stepResult,
+  type ProductDocumentMark,
+} from "@pe/host-internal/product-command";
 import type { DocumentMarks } from "./document-marks.ts";
 import { projectReader } from "./fleet-helpers.ts";
 
 type Owner = keyof typeof catalogWorks;
 
-const prepared = z.object({
-  process: nativeProcessSchema,
-  target: documentKeySchema,
-  request: z.unknown(),
-  before: z.unknown(),
-  replacement: z.unknown(),
-  adoptedReplacement: z.unknown(),
-  touched: z.array(z.unknown()),
-});
-
-/** One executor per generated apply entry; the registry gives each its plan entry and wraps both in the boundary. */
+/** One core command per generated catalog-Work plan and apply entry. */
 export function catalogWorkExecutors(
-  bridge: CommandFleet,
+  fleet: RevitFleet["Service"],
   marks?: DocumentMarks,
+  documentMark?: ProductDocumentMark,
   definitions: Record<
     string,
-    Command & { work: { route: string }; writeBoundary: { phase: string } }
+    Command & { work: { route: string }; writeBoundary: WriteBoundaryBinding }
   > = catalogWorkCommands as never,
-): Record<string, CommandExecutor> {
+): Record<string, CoreCommand<any, any>> {
   return Object.fromEntries(
-    Object.entries(definitions)
-      .filter(([, definition]) => definition.writeBoundary.phase === "apply")
-      .map(([key, definition]) => {
-        const owner = definition.work.route as Owner;
-        const work = catalogWorks[owner] as CatalogWork<z.ZodType, unknown>;
-        const executor = command(definition, prepared, {
-          // The before the plan observed is evidence: a moved base changes the seal, never the request silently.
-          seal: (p) => ({
-            request: p.request,
-            evidence: { before: p.before, touched: p.touched, replacement: p.replacement },
-          }),
-          bind: async (ctx) => {
-            if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-            const selection = ctx.admission.target;
-            const target = ctx.admission.target.key;
-            const { doc } = ctx.admission.input as { doc: unknown };
-            return {
-              effects: [{ kind: "document", key: target }],
-              prepare: Effect.fn("CatalogWork.prepare")(function* () {
-                // K3 / ADR 0030 rule 8: governor keeps data-table apply refused until root accepts the class
-                // falsifier (keyed-write-coverage.test.ts) and the fresh DataTableKeyedApplyTests. The keyed derive
-                // below is complete; this line is the only gate.
-                if (owner === "data-tables")
-                  throw refused(
-                    "Data-table apply stays refused until its keyed falsifier is accepted",
-                    "catalog.table-base-required",
-                  );
-                try {
-                  // The owner's declared base, through the one fenced project Read owner (no capture).
-                  const reader = yield* projectReader(
-                    bridge,
-                    "fence" in selection ? selection : target,
-                    marks,
-                  );
-                  const observed = yield* reader.read(work.base.op, work.base.input(doc));
-                  const before = work.base.project(observed, doc);
-                  const replacement =
-                    owner === "parameter-links"
-                      ? nativeResponseSchema("revit.detail.parameter-links").parse(observed)
-                          .replacement
-                      : undefined;
-                  const plan = ctx.read
-                    .receipts(ctx.admission.id)
-                    .find((r) => r.key === `${key}.plan` && r.state === "succeeded");
-                  const result = plan?.state === "succeeded" ? plan.result : undefined;
-                  const evidence = isRecord(result) ? result.evidence : undefined;
-                  const adoptedReplacement = isRecord(evidence) ? evidence.replacement : undefined;
-                  const { request, touched } = work.derive(doc, before);
-                  return {
-                    target,
-                    process: reader.process,
-                    request,
-                    before,
-                    replacement,
-                    adoptedReplacement,
-                    touched: [...touched],
-                  };
-                } catch (error) {
-                  if (error instanceof CatalogWorkRefused)
-                    throw refused(error.message, "catalog.refused");
-                  throw error;
-                }
-              }),
-            };
-          },
-          run: (ctx, execution) => {
-            const { target, request, adoptedReplacement } = execution.prepared;
-            const input =
-              adoptedReplacement && isRecord(request)
-                ? { ...request, replacement: adoptedReplacement }
-                : request;
-            return execution.step(
-              "native",
-              work.op,
-              input,
-              (id) =>
-                nativeStep(bridge, { key: target, act: actFor(ctx, work.op) }, work.op, input, id),
-              { process: execution.prepared.process },
+    Object.entries(definitions).map(([key, definition]) => {
+      const owner = definition.work.route as Owner;
+      const work = catalogWorks[owner] as CatalogWork<z.ZodType, unknown>;
+      const previewOnly = definition.writeBoundary.phase === "preview";
+      const cmd = productWorkWrite(
+        { key, input: workAdmissionSchema, writeBoundary: definition.writeBoundary },
+        { route: owner, schema: work.schema, editable: [] },
+        documentMark,
+        Effect.fn("CatalogWork.bind")(function* (ctx) {
+          // K3 / ADR 0030 rule 8: governor keeps data-table apply refused until its keyed falsifier is accepted.
+          if (owner === "data-tables")
+            return yield* productRefusal(
+              "Data-table apply stays refused until its keyed falsifier is accepted",
+              "catalog.table-base-required",
             );
-          },
-        });
-        return [key, executor];
-      }),
+          const { doc } = ctx.authored as { doc: unknown };
+          const reader = yield* projectReader(fleet, ctx.act, marks);
+          const observed = yield* reader.read(work.base.op, work.base.input(doc));
+          const derived = yield* productTry("catalog.refused", () => {
+            try {
+              const before = work.base.project(observed, doc);
+              const replacement =
+                owner === "parameter-links"
+                  ? nativeResponseSchema("revit.detail.parameter-links").parse(observed).replacement
+                  : undefined;
+              const { request, touched } = work.derive(doc, before);
+              return { before, replacement, request, touched: [...touched] };
+            } catch (error) {
+              if (error instanceof CatalogWorkRefused)
+                throw productRefusal(error.message, "catalog.refused");
+              throw error;
+            }
+          });
+          const previewResult = ctx.preview?.state === "succeeded" ? ctx.preview.result : undefined;
+          const previewEvidence = isRecord(previewResult) ? previewResult.evidence : undefined;
+          const adoptedReplacement = isRecord(previewEvidence)
+            ? previewEvidence.replacement
+            : undefined;
+          return {
+            request: derived.request,
+            adoptedReplacement,
+            evidence: {
+              before: derived.before,
+              touched: derived.touched,
+              replacement: derived.replacement,
+            },
+          };
+        }),
+        previewOnly
+          ? undefined
+          : (p, opening, step) => {
+              const body =
+                p.adoptedReplacement && isRecord(p.request)
+                  ? { ...p.request, replacement: p.adoptedReplacement }
+                  : p.request;
+              return step
+                .native({
+                  key: work.op,
+                  sessionId: opening.sessionId,
+                  target: opening.act,
+                  body,
+                })
+                .pipe(Effect.flatMap(stepResult));
+            },
+      );
+      return [key, cmd];
+    }),
   );
 }

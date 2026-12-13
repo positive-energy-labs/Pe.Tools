@@ -1,7 +1,7 @@
 /**
- * Wave 2 Phase 1 guard (`B1-Executor` Shape E-B): enforces one executable command path
- * (`@pe/host-core` `Command<I, P>` + `ActionJournal.execute`) with a frozen downward-only
- * legacy allowlist that Phase 2a shrinks to 0 in `products/` and Phase 2b empties completely.
+ * Wave 2 Phase 2b guard (`B1-Executor` Shape E-B): enforces ONE executable command path
+ * (`@pe/host-core` `Command<I, P>` + `ActionJournal.execute`) with ZERO legacy allowlists and
+ * pins that all retired legacy executor/runner/wrapper modules and exports stay deleted.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -27,25 +27,19 @@ const prodFiles = () =>
         existsSync(resolve(TS_ROOT, p)),
     );
 
-/** Frozen downward-only allowlists (Phase 1 baseline -> Phase 2a products=0 -> Phase 2b empty). */
-const ALLOWED_TO_CORE_COMMAND: Readonly<Record<string, number>> = {
-  "apps/host/src/command-registry.ts": 1,
-};
-const ALLOWED_WITH_JOURNALED_DISPATCH: Readonly<Record<string, number>> = {
-  "apps/host/src/command-registry.ts": 1,
-};
-const ALLOWED_RUN_PODS: Readonly<Record<string, number>> = {
-  "apps/host/src/pod-command-helpers.ts": 2,
-  "apps/host/src/pods-actions.ts": 4,
-};
-const ALLOWED_COMMAND_EXECUTOR_IMPORTERS = new Set<string>([
-  "apps/host/src/catalog-work-actions.ts",
-  "apps/host/src/command-registry.ts",
-  "apps/host/src/gateway-actions.ts",
-  "apps/host/src/slots/sheet.ts",
+const RETIRED_FILES = [
+  "packages/host-internal/src/command-primitives.ts",
+  "packages/host-internal/src/action-execution.ts",
+  "packages/host-internal/src/catalog-command-context.ts",
+  "packages/host-internal/src/pod-runner.ts",
   "apps/host/src/work-write-boundary.ts",
-  "packages/host-internal/src/product.ts",
-]);
+] as const;
+
+const RETIRED_HOST_INTERNAL_EXPORTS = [
+  "./action-execution",
+  "./catalog-command-context",
+  "./pod-runner",
+] as const;
 
 type GuardKind =
   | "toCoreCommand"
@@ -288,47 +282,46 @@ function scanProductionAst() {
   };
 }
 
-function assertRatchet(
-  observed: ReadonlyMap<string, number>,
-  allowlist: Readonly<Record<string, number>>,
-  label: string,
-) {
-  const violations: string[] = [];
-  for (const [file, count] of observed) {
-    const cap = allowlist[file] ?? 0;
-    if (count > cap) {
-      violations.push(`${label}: ${file} has ${count} (allowlist cap ${cap})`);
-    }
-  }
-  expect(violations).toEqual([]);
-}
-
-describe("one executable command guard (B1-Executor downward-only ratchet)", () => {
+describe("one executable command guard (B1-Executor — zero legacy allowlists)", () => {
   const scan = scanProductionAst();
 
-  test("bans JournalCommand and journal.admit in all production code (allowlist = 0)", () => {
+  test("bans JournalCommand and journal.admit in all production code (0 allowed)", () => {
     expect(scan.journalAdmit).toEqual([]);
   });
 
-  test("bans direct product RevitFleet.dispatch in products/ (allowlist = 0)", () => {
+  test("bans direct product RevitFleet.dispatch in products/ (0 allowed)", () => {
     expect(scan.directProductFleetDispatch).toEqual([]);
   });
 
-  test("ratchets toCoreCommand (<= 1), withJournaledDispatch (<= 1), and runPods (<= 6) strictly down", () => {
-    assertRatchet(scan.toCoreCommand, ALLOWED_TO_CORE_COMMAND, "toCoreCommand");
-    assertRatchet(
-      scan.withJournaledDispatch,
-      ALLOWED_WITH_JOURNALED_DISPATCH,
-      "withJournaledDispatch",
-    );
-    assertRatchet(scan.runPods, ALLOWED_RUN_PODS, "runPods");
+  test("bans toCoreCommand, withJournaledDispatch, and runPods everywhere in production code (0 allowed)", () => {
+    expect([...scan.toCoreCommand.entries()]).toEqual([]);
+    expect([...scan.withJournaledDispatch.entries()]).toEqual([]);
+    expect([...scan.runPods.entries()]).toEqual([]);
   });
 
-  test("ratchets legacy CommandExecutor importers strictly down", () => {
-    const unexpected = [...scan.commandExecutorImporters]
-      .filter((file) => !ALLOWED_COMMAND_EXECUTOR_IMPORTERS.has(file))
-      .sort();
-    expect(unexpected).toEqual([]);
+  test("bans legacy CommandExecutor imports everywhere in production code (0 allowed)", () => {
+    expect([...scan.commandExecutorImporters].sort()).toEqual([]);
+  });
+
+  test("pins retired legacy modules absent from disk and absent from @pe/host-internal exports", () => {
+    const surviving = RETIRED_FILES.filter((rel) => existsSync(resolve(TS_ROOT, rel)));
+    expect(surviving).toEqual([]);
+
+    const pkg = JSON.parse(
+      readFileSync(resolve(TS_ROOT, "packages/host-internal/package.json"), "utf8"),
+    ) as { exports?: Record<string, unknown> };
+    const leakedSubpaths = RETIRED_HOST_INTERNAL_EXPORTS.filter((sub) =>
+      Object.hasOwn(pkg.exports ?? {}, sub),
+    );
+    expect(leakedSubpaths).toEqual([]);
+
+    const productBarrel = readFileSync(
+      resolve(TS_ROOT, "packages/host-internal/src/product.ts"),
+      "utf8",
+    );
+    expect(productBarrel).not.toMatch(/command-primitives/);
+    expect(productBarrel).not.toMatch(/\bCommandExecutor\b/);
+    expect(productBarrel).not.toMatch(/\bCommandRejected\b/);
   });
 
   test("bans legacy command and Node-only code in product hosts", () => {

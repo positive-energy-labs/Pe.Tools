@@ -1,8 +1,7 @@
-import { z } from "zod";
 import { pageKeyOf, pageOpenUrl, type Caller } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { RequestIdentityValue } from "@pe/host-core";
-import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/product";
+import { defineCommand, Refused, type RequestIdentityValue } from "@pe/host-core";
+import { productIO } from "@pe/host-internal/product-command";
 import { type Context, Effect } from "effect";
 import { contentHomes } from "./content-roots.ts";
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
@@ -57,12 +56,9 @@ async function refusedIn<A>(phase: "check", run: () => Promise<A>) {
     return await run();
   } catch (error) {
     // A refusal that already names its own reason (a claimed name) keeps it.
-    if (error instanceof CommandRejected) throw error;
+    if (error instanceof Refused) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    throw new CommandRejected(
-      { kind: "domain", code: pageRefusalCodes[phase], message },
-      error instanceof StepFailure ? error.status : 422,
-    );
+    throw new Refused({ problem: pageRefusalCodes[phase], status: 422, message });
   }
 }
 
@@ -84,9 +80,11 @@ async function pageHomeRoot(source: PagesSource, slug: string): Promise<string> 
   const message =
     named.find((page) => page.reason)?.reason ??
     `Page '${slug}' has no unique folder or valid key; none is published until the name is unique.`;
-  if (named.length > 1)
-    throw new CommandRejected({ kind: "domain", code: pageRefusalCodes.claimed, message }, 409);
-  throw new StepFailure(message, 409, "refused");
+  throw new Refused({
+    problem: named.length > 1 ? pageRefusalCodes.claimed : pageRefusalCodes.check,
+    status: 409,
+    message,
+  });
 }
 
 /** Keep the exact authored HTML and existing .state; validation precedes atomic replacement. */
@@ -163,18 +161,12 @@ async function commitPagePublication(
   );
   if (!outcome.ok) {
     if (outcome.refused.problem === "home.conflict")
-      throw new CommandRejected(
-        {
-          kind: "domain",
-          code: pageRefusalCodes.changed,
-          message: "Page changed after submission; read it and submit a new command",
-        },
-        409,
-      );
-    throw new CommandRejected(
-      { kind: "domain", code: outcome.refused.problem, message: outcome.refused.message },
-      outcome.refused.status,
-    );
+      throw new Refused({
+        problem: pageRefusalCodes.changed,
+        status: 409,
+        message: "Page changed after submission; read it and submit a new command",
+      });
+    throw outcome.refused;
   }
   return {
     ok: true as const,
@@ -186,14 +178,6 @@ async function commitPagePublication(
   };
 }
 
-const preparedPublication = z.strictObject({
-  version: z.string().nullable(),
-  publication: z.strictObject({
-    input: pagePublicationSchema,
-    origin: z.string(),
-  }),
-});
-
 /** The HTTP door and recovery resolve one stable publication implementation. */
 export const pagePublicationExecutor = (
   root: PagesSource,
@@ -204,70 +188,64 @@ export const pagePublicationExecutor = (
     readonly homesServices?: Context.Context<HomesServices>;
   },
 ) =>
-  command(
+  defineCommand(
+    { key: "page.publish", input: pagePublicationSchema },
     {
-      says: "Publish a Page",
-      needs: "nothing",
-      effect: "command",
-      dirties: [],
-      input: pagePublicationSchema,
-    },
-    preparedPublication,
-    {
-      async bind(context) {
-        const input = context.admission.input;
-        const page = pageKeyOf(input.slug);
-        if (!page) throw Error(`Invalid Page slug '${input.slug}'`);
-        const { version, home } = await refusedIn("check", async () => ({
-          version: await pageVersion(root, input.slug),
-          home: await pageHomeRoot(root, input.slug),
-        }));
-        return {
-          effects: [{ kind: "publication", page }],
-          consumes: [
-            {
-              kind: "file",
-              probe: { path: join(home, input.slug, "index.html") },
-              expected: version,
-            },
-          ],
-          prepare: async () => ({
-            version,
-            publication: await preparePagePublication(
-              root,
-              input,
-              typeof origin === "string" ? origin : origin(),
-              library,
-            ),
-          }),
-        };
-      },
-      run(context, execution) {
-        const frozen = execution.prepared;
-        return execution.step(
-          "publication",
-          "page.publish",
-          { slug: frozen.publication.input.slug },
-          () =>
-            io(() =>
-              commitPagePublication(
+      bind: (input, ctx) =>
+        Effect.gen(function* () {
+          const page = pageKeyOf(input.slug);
+          if (!page)
+            return yield* new Refused({
+              problem: pageRefusalCodes.check,
+              status: 422,
+              message: `Invalid Page slug '${input.slug}'`,
+            });
+          const { version, home, publication } = yield* productIO(pageRefusalCodes.check, () =>
+            refusedIn("check", async () => ({
+              version: await pageVersion(root, input.slug),
+              home: await pageHomeRoot(root, input.slug),
+              publication: await preparePagePublication(
                 root,
-                frozen.publication,
-                frozen.version,
-                context.caller,
-                context.admission.id,
-                options,
+                input,
+                typeof origin === "string" ? origin : origin(),
+                library,
               ),
-            ).pipe(
-              // One line per Page moment (published here; opened, loaded, refused from its frame).
-              Effect.tap((page) =>
-                engineDiagnostics.event("page", {
-                  stage: "published",
-                  page: page.key,
-                }),
-              ),
-            ),
-        );
-      },
+            })),
+          );
+          return {
+            prepared: {
+              version,
+              publication,
+              caller: ctx.by.caller,
+              requestId: ctx.admissionId,
+            },
+            claims: [],
+            consumes: [
+              {
+                kind: "file" as const,
+                probe: { path: join(home, input.slug, "index.html") },
+                expected: version,
+              },
+            ],
+            footprint: [{ kind: "publication" as const, page }],
+          };
+        }),
+      run: (frozen) =>
+        productIO("page.publish", () =>
+          commitPagePublication(
+            root,
+            frozen.publication,
+            frozen.version,
+            frozen.caller,
+            frozen.requestId,
+            options,
+          ),
+        ).pipe(
+          // One line per Page moment (published here; opened, loaded, refused from its frame).
+          Effect.tap((page) =>
+            engineDiagnostics.event("page", { stage: "published", page: page.key }),
+          ),
+          Effect.map((result) => ({ result })),
+        ),
     },
   );

@@ -41,14 +41,19 @@ export type CloudVersionDownloader = (
   to: string,
 ) => Promise<VersionDownload>;
 
-const cloudVersionDownloader =
-  (aps: Pick<ReturnType<typeof makeAutodeskSignIn>, "token">): CloudVersionDownloader =>
+export const cloudVersionDownloader =
+  (
+    aps: Pick<ReturnType<typeof makeAutodeskSignIn>, "token">,
+    options?: { readonly fetch?: typeof fetch; readonly apiBaseUrl?: string },
+  ): CloudVersionDownloader =>
   (source, version, to) =>
     downloadCloudVersion(source, version, to, {
       token: async () => {
         const { accessToken } = await aps.token({ scopeProfile: "AutomationUserContext" });
         return readCredential("aps:access", () => accessToken);
       },
+      fetch: options?.fetch,
+      apiBaseUrl: options?.apiBaseUrl,
     });
 
 /** No connected Revit open, cache path or latest-version alias participates in acquisition. */
@@ -56,7 +61,7 @@ async function downloadCloudVersion(
   source: string,
   version: CloudVersion,
   to: string,
-  dependencies: { token: () => Promise<Secret>; fetch?: typeof fetch },
+  dependencies: { token: () => Promise<Secret>; fetch?: typeof fetch; apiBaseUrl?: string },
 ): Promise<VersionDownload> {
   const identity =
     /^cld:\/\/([^/]+)\/\{([0-9a-f-]{36})\}[^/]*\/\{([0-9a-f-]{36})\}[^/]*\.rvt$/i.exec(source);
@@ -64,8 +69,9 @@ async function downloadCloudVersion(
     throw Error("The APS project must match the explicit cloud model identity.");
   const token = await dependencies.token();
   const request = dependencies.fetch ?? fetch;
+  const apiBase = dependencies.apiBaseUrl ?? API;
   const json = async (path: string) => {
-    const response = await request(`${API}${path}`, {
+    const response = await request(`${apiBase}${path}`, {
       headers: { authorization: `Bearer ${reveal(token)}` },
       redirect: "error",
       signal: AbortSignal.timeout(60_000),

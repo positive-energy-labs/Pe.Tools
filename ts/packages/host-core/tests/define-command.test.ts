@@ -1984,10 +1984,10 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
   );
 
   effectTest(
-    "W2-C1-LEGACY-FILE-OWNERSHIP: zero-write legacy command ignores concurrent same-author home_write; exact legacyHomeWrites retires and claims single-spend",
+    "W2-C1-FILE-OWNERSHIP: zero-write command ignores concurrent same-author home_write; defineWorkWrite with exact home-write evidence retires and claims single-spend",
     () =>
       Effect.gen(function* () {
-        const host = yield* bootHost("legacy-file-ownership");
+        const host = yield* bootHost("file-ownership");
         const homesCtx = yield* Layer.build(
           homesServiceLayer.pipe(Layer.provide(Layer.succeedContext(host.ctx))),
         );
@@ -2022,12 +2022,11 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
 
-        // 1. Legacy raw Command binds a file-Work retirement plan; while open, an independent
-        //    same-author HomesService.apply commits to that exact file. The legacy command does
-        //    ZERO op_attempts and returns ZERO legacyHomeWrites -> MUST retire 0 cells!
+        // 1. Raw command with a retirement plan performs ZERO op_attempts while an independent
+        //    same-author home_write commits -> MUST retire 0 cells!
         let concurrentWrite: { readonly seq: number; readonly sha256: string | null } | undefined;
-        const zeroWriteLegacy: Command<Record<string, never>, null> = {
-          key: "settings.legacy-zero-write",
+        const zeroWriteCmd: Command<Record<string, never>, null> = {
+          key: "settings.zero-write",
           bind: () =>
             Effect.succeed({
               prepared: null,
@@ -2038,7 +2037,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             }),
           run: () =>
             Effect.gen(function* () {
-              // Independent same-author home_write while this legacy command is open.
               const [w] = yield* asWrite(
                 host,
                 human,
@@ -2055,7 +2053,6 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
                 ),
               );
               concurrentWrite = { seq: w!.seq, sha256: w!.sha256 };
-              // This command itself performed no writes and supplies no legacyHomeWrites!
               return { result: { ok: true } };
             }),
         };
@@ -2063,7 +2060,7 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const zeroReceipt = yield* asWrite(
           host,
           human,
-        )((by) => journal.execute(zeroWriteLegacy, {}, by, { id: "legacy-zero-write" }));
+        )((by) => journal.execute(zeroWriteCmd, {}, by, { id: "zero-write" }));
         expect(zeroReceipt.state).toBe("succeeded");
         expect(concurrentWrite?.seq).toBeGreaterThan(0);
         expect(zeroReceipt.retirements).toEqual([]);
@@ -2071,49 +2068,63 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           fields: { x: { edit: { value: "staged-X" } } },
         });
 
-        // 2. Positive contrast: legacy command that runs HomesService.apply and passes its own
-        //    exact legacyHomeWrites retires the cell and claims that seq single-spend.
+        // 2. Positive contrast: defineWorkWrite that runs HomesService.apply and confirms its exact
+        //    home-write evidence retires the cell and claims that seq single-spend.
         let ownedSeq = 0;
         let ownedSha: string | null = null;
-        const owningLegacy: Command<Record<string, never>, null> = {
-          key: "settings.legacy-owned-write",
-          bind: () =>
-            Effect.succeed({
-              prepared: null,
-              claims: [],
-              consumes: [],
-              footprint: [],
-              retire: [{ key: firmKey, consumedAt: seeded.revision, paths: [["fields", "x"]] }],
-            }),
-          run: () =>
-            Effect.gen(function* () {
-              const [w] = yield* asWrite(
-                host,
-                human,
-              )((by) =>
-                homes.apply(
-                  [{ at: firmAddr, bytes: encoder.encode('{"value":"staged-X"}'), expect: "any" }],
-                  by,
-                ),
-              );
-              ownedSeq = w!.seq;
-              ownedSha = w!.sha256;
-              return {
-                result: { ok: true },
-                legacyHomeWrites: [{ seq: w!.seq, sha256: w!.sha256 }],
-              };
-            }),
-        };
+        const owningWrite = defineWorkWrite(
+          { key: "settings.owned-write" },
+          {
+            bind: (_input, ctx) =>
+              Effect.succeed({
+                prepared: {
+                  token: ctx.mintConfirmation({
+                    work: firmKey,
+                    consumedAt: seeded.revision,
+                    path: ["fields", "x", "edit"],
+                    valueHash: valueHashOf({ value: "staged-X" }),
+                  }),
+                },
+                claims: [],
+                consumes: [],
+                footprint: [],
+              }),
+            run: ({ token }, step) =>
+              Effect.gen(function* () {
+                const [w] = yield* asWrite(
+                  host,
+                  human,
+                )((by) =>
+                  homes.apply(
+                    [
+                      {
+                        at: firmAddr,
+                        bytes: encoder.encode('{"value":"staged-X"}'),
+                        expect: "any",
+                      },
+                    ],
+                    by,
+                  ),
+                );
+                ownedSeq = w!.seq;
+                ownedSha = w!.sha256;
+                yield* step.confirm([
+                  { token, evidence: { kind: "home-write", seq: w!.seq, sha256: w!.sha256 } },
+                ]);
+                return { result: { ok: true } };
+              }),
+          },
+        );
 
         const ownedReceipt = yield* asWrite(
           host,
           human,
-        )((by) => journal.execute(owningLegacy, {}, by, { id: "legacy-owned-write" }));
+        )((by) => journal.execute(owningWrite, {}, by, { id: "owned-write" }));
         expect(ownedReceipt.state).toBe("succeeded");
         expect(Array.isArray(ownedReceipt.retirements) && ownedReceipt.retirements.length).toBe(1);
-        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: {} });
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: { x: {} } });
 
-        // 3. Reusing that already-claimed seq on a later legacy command retires 0 cells.
+        // 3. Reusing that already-claimed seq on a later command is refused (`retirement.unproven`).
         const afterOwned = yield* as(host, human)(workRead.get(firmKey));
         const reseeded = yield* asWrite(
           host,
@@ -2128,28 +2139,40 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             by,
           ),
         );
-        const replaySeqLegacy: Command<Record<string, never>, null> = {
-          key: "settings.legacy-replay-seq",
-          bind: () =>
-            Effect.succeed({
-              prepared: null,
-              claims: [],
-              consumes: [],
-              footprint: [],
-              retire: [{ key: firmKey, consumedAt: reseeded.revision, paths: [["fields", "x"]] }],
-            }),
-          run: () =>
-            Effect.succeed({
-              result: { ok: true },
-              legacyHomeWrites: [{ seq: ownedSeq, sha256: ownedSha as never }],
-            }),
-        };
+        const replaySeqCmd = defineWorkWrite(
+          { key: "settings.replay-seq" },
+          {
+            bind: (_input, ctx) =>
+              Effect.succeed({
+                prepared: {
+                  token: ctx.mintConfirmation({
+                    work: firmKey,
+                    consumedAt: reseeded.revision,
+                    path: ["fields", "x", "edit"],
+                    valueHash: valueHashOf({ value: "staged-Z" }),
+                  }),
+                },
+                claims: [],
+                consumes: [],
+                footprint: [],
+              }),
+            run: ({ token }, step) =>
+              Effect.gen(function* () {
+                yield* step.confirm([
+                  {
+                    token,
+                    evidence: { kind: "home-write", seq: ownedSeq, sha256: ownedSha as never },
+                  },
+                ]);
+                return { result: { ok: true } };
+              }),
+          },
+        );
         const replayReceipt = yield* asWrite(
           host,
           human,
-        )((by) => journal.execute(replaySeqLegacy, {}, by, { id: "legacy-replay-seq" }));
-        expect(replayReceipt.state).toBe("succeeded");
-        expect(replayReceipt.retirements).toEqual([]);
+        )((by) => journal.execute(replaySeqCmd, {}, by, { id: "replay-seq" }));
+        expect(replayReceipt.state).toBe("failed");
         expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({
           fields: { x: { edit: { value: "staged-Z" } } },
         });

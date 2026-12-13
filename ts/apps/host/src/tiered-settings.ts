@@ -241,13 +241,15 @@ export const settingsGatewayLocal = (
     const wrote = await writeSettingTier(input as never, { pointer, identity, services });
     if (!wrote.ok)
       throw { status: wrote.status, message: wrote.message, problem: "settings.write" };
-    return wrote;
+    const { seq: _seq, ...wire } = wrote;
+    return wire;
   },
 });
 
 export type SettingWrite =
   | {
       ok: true;
+      seq: number;
       tier: SettingTier;
       path: string;
       sha256: string;
@@ -281,6 +283,7 @@ type PreparedSettingWrite = {
   readonly expectedSha256: string | null;
   readonly identity: RequestIdentityValue;
   readonly done: (write: {
+    readonly seq: number;
     readonly sha256: string | null;
     readonly priorSha256: string | null;
   }) => SettingWrite;
@@ -380,6 +383,7 @@ function prepareSettingWrite(
       for (const listener of listeners) listener({ tier: request.tier, owner: request.owner });
       return {
         ok: true,
+        seq: write.seq,
         tier: request.tier,
         path,
         sha256: write.sha256 ?? "",

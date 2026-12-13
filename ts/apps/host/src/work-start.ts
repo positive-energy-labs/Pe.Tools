@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { hostAuthoredRefusal, refusalText } from "@pe/host-contracts/agent";
-import { command, io, refused, StepFailure } from "@pe/host-internal/product";
+import { defineCommand } from "@pe/host-core";
+import { productIO, productRefusal, productTry } from "@pe/host-internal/product-command";
 import { commands } from "@pe/product-catalog/actions";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
@@ -9,27 +11,34 @@ export const workStartExecutor = (
   workspace: RouteWorkspace | undefined,
   config?: Pick<DesktopHostConfigValue, "stateTree">,
 ) =>
-  command(commands["work.start"], commands["work.start"].input, {
-    async bind({ admission: { input }, work }) {
-      if (!workspace) throw refused("Work storage is unavailable");
-      // A seed is a caller-authored doc: a host-authored Work (findings) starts only through its own command.
-      const hostAuthored = hostAuthoredRefusal(workspace.spec(input.key.route));
-      if (hostAuthored) throw refused(hostAuthored);
-      workspace.validateSeed(input.key, input.seed);
-      if (await work.read(input.key, input.key.route)) throw refused("Work already exists");
-      return {
-        effects: config ? [{ kind: "directory", path: config.stateTree().work }] : [],
-        prepare: async () => input,
-      };
-    },
-    run({ work }, execution) {
-      const { key, seed } = execution.prepared;
-      return execution.step("publication", "work.start", { key }, () =>
-        io(async () => {
-          const result = await work.start(key, seed);
-          if (!result.ok) throw new StepFailure(refusalText(result), 409, "refused", result);
-          return result;
+  defineCommand(
+    { key: "work.start", input: commands["work.start"].input },
+    {
+      bind: (input, ctx) =>
+        Effect.gen(function* () {
+          if (!workspace) return yield* productRefusal("Work storage is unavailable");
+          // A seed is a caller-authored doc: a host-authored Work (findings) starts only through its own command.
+          const hostAuthored = hostAuthoredRefusal(workspace.spec(input.key.route));
+          if (hostAuthored) return yield* productRefusal(hostAuthored);
+          yield* productTry("work.invalid", () => workspace.validateSeed(input.key, input.seed));
+          if (yield* productIO("work.read", () => workspace.read(input.key, input.key.route)))
+            return yield* productRefusal("Work already exists");
+          return {
+            prepared: { input, by: ctx.by, admissionId: ctx.admissionId },
+            claims: [],
+            consumes: [],
+            footprint: config
+              ? [{ kind: "directory" as const, path: config.stateTree().work }]
+              : [],
+          };
         }),
-      );
+      run: ({ input, by, admissionId }) =>
+        Effect.gen(function* () {
+          const result = yield* productIO("work.start", () =>
+            workspace!.start(input.key, input.seed, by, admissionId),
+          );
+          if (!result.ok) return yield* productRefusal(refusalText(result), "work.start");
+          return { result };
+        }),
     },
-  });
+  );

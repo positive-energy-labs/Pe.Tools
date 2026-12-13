@@ -134,7 +134,10 @@ interface FamilyCommandPorts<Pods> {
   readonly process: (target: Opening["target"]) => Promise<NativeProcess>;
   readonly pods: (target: Target) => Effect.Effect<Pods, Refused>;
   readonly compose: (source: Source, pods: Pods) => Effect.Effect<Sealed, Refused>;
-  readonly runDirectory: (pod: string | null, pods: Pods) => Promise<{ path: string }>;
+  readonly runDirectory: (
+    pod: string | null,
+    pods: Pods,
+  ) => Effect.Effect<{ path: string }, Refused>;
   readonly readMember: (member: PodMember, pods: Pods) => Effect.Effect<PodMemberRead, Refused>;
   readonly writeMember: (
     member: PodMemberWriteRequest | PodMemberSaveRequest,
@@ -654,9 +657,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             );
         }
         const directories = yield* Effect.forEach(sources, (pod) =>
-          productIO("families.output", () => deps.runDirectory(pod, pods)).pipe(
-            Effect.map(dirFootprint),
-          ),
+          deps.runDirectory(pod, pods).pipe(Effect.map(dirFootprint)),
         );
         return {
           batch,
@@ -906,7 +907,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     );
     const reference = ctx.previewRef ?? ctx.admissionId;
     const pods = yield* deps.pods(opening.target);
-    const directory = yield* productIO("families.output", () => deps.runDirectory(input.pod, pods));
+    const directory = yield* deps.runDirectory(input.pod, pods);
     return {
       prepared: { input, reference, opening, by: ctx.by },
       claims: [],

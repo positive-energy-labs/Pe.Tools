@@ -1,25 +1,23 @@
 /**
  * Desktop host command helpers over `@pe/host-core`'s `RevitFleet` and `RevitRead`.
- * Replaces deleted `bridge.ts`, `sdk-session.ts`, `document-lifetime.ts`, and `@pe/host-internal/dispatch`.
  */
 import {
   sameOpenFence,
-  type ActionReceipt,
   type DocumentActTarget,
   type DocumentKey,
   type NativeProcess,
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import type { FleetDocument, FleetRoster, RevitFleet, RevitSessionRef } from "@pe/host-core";
 import {
-  fleetRosterRow,
-  io,
-  nativeStep,
-  refused,
-  StepFailure,
-  type CommandFleet,
-} from "@pe/host-internal/product";
+  Refused,
+  sha256Hex,
+  type FleetDocument,
+  type FleetRoster,
+  type RevitFleet,
+  type RevitSessionRef,
+} from "@pe/host-core";
+import { productRefusal, productTry } from "@pe/host-internal/product-command";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Clock, Effect } from "effect";
 import { assertFresh, type DocumentMarks } from "./document-marks.ts";
@@ -42,55 +40,21 @@ export function commandLeafRefusal(
     : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }
 
-/** Command failed after partial side effects landed (preserved for cleanup/recovery). */
-export class ActionIncomplete extends Error {
-  constructor(
-    message: string,
-    readonly result: unknown,
-  ) {
-    super(message);
-  }
+/** Find the unique open document row in a `FleetRoster` matching `key` (and optional fence/session). */
+export function fleetRosterRow(
+  roster: FleetRoster,
+  key: DocumentKey,
+  fence?: OpenFence,
+  session?: string,
+): FleetDocument | undefined {
+  const rows = roster.documents.filter(
+    (doc) =>
+      doc.act.key === key &&
+      (session === undefined || doc.sessionId === session) &&
+      (!fence || sameOpenFence(doc.act.fence, fence)),
+  );
+  return rows.length === 1 ? rows[0] : undefined;
 }
-
-export type DispatchFailure =
-  | Pick<
-      Extract<ActionReceipt, { state: "failed" }>,
-      "state" | "error" | "status" | "nativeOutcome" | "issues" | "notDispatched" | "evidence"
-    >
-  | Pick<
-      Extract<ActionReceipt, { state: "unknown" }>,
-      "state" | "error" | "status" | "nativeOutcome" | "issues" | "evidence"
-    >
-  | Pick<
-      Extract<ActionReceipt, { state: "cancelled" }>,
-      "state" | "error" | "status" | "notDispatched"
-    >;
-
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : typeof error === "string" ? error : String(error);
-
-/** Maps a post-reply check throw onto a settled step failure shape, retaining the native result. */
-export const checkFailure = (error: unknown, result: unknown): DispatchFailure => {
-  if (error instanceof StepFailure && error.outcome !== "refused" && error.outcome !== "unknown") {
-    if (error.outcome === "cancelled") {
-      return { state: "cancelled", error: error.message, status: error.status };
-    }
-    return {
-      state: "failed",
-      error: error.message,
-      status: error.status,
-      ...(error.details?.nativeOutcome ? { nativeOutcome: error.details.nativeOutcome } : {}),
-      ...(error.details?.issues ? { issues: error.details.issues } : {}),
-      evidence: { result: structuredClone(error.result ?? result) },
-    };
-  }
-  return {
-    state: "failed",
-    error: messageOf(error),
-    status: error instanceof StepFailure && error.outcome === "unknown" ? error.status : 409,
-    evidence: { result: structuredClone(result) },
-  };
-};
 
 /** Project a `RevitSessionRef` onto the contract `NativeProcess` identity. */
 function processOfSession(session: RevitSessionRef): NativeProcess {
@@ -99,15 +63,6 @@ function processOfSession(session: RevitSessionRef): NativeProcess {
     processStartUtc: new Date(session.process.startUtcUnixMs).toISOString(),
     executable: "Revit.exe",
   };
-}
-
-/** Find the unique open document row for `key` (optionally constrained to `session`/`fence`). */
-export function fleetOpenAct(
-  roster: FleetRoster,
-  key: DocumentKey,
-  session?: string,
-): DocumentActTarget | null {
-  return fleetRosterRow(roster, key, undefined, session)?.act ?? null;
 }
 
 export interface ResolvedFleetSession {
@@ -125,10 +80,9 @@ export interface ResolvedFleetSession {
 export const fleetResolveSession = (
   fleet: Pick<RevitFleet["Service"], "roster">,
   selector: { readonly session?: string; readonly sdkSession?: string } | HostSessionScope,
-): Effect.Effect<ResolvedFleetSession, Error> =>
+): Effect.Effect<ResolvedFleetSession, Refused> =>
   Effect.gen(function* () {
     const roster = yield* fleet.roster;
-
     const resolved = (session: RevitSessionRef, doc?: FleetDocument): ResolvedFleetSession => ({
       session,
       sessionId: session.sessionId,
@@ -148,17 +102,19 @@ export const fleetResolveSession = (
           (!selector.documentFence || sameOpenFence(doc.act.fence, selector.documentFence)),
       );
       if (matches.length === 0)
-        return yield* Effect.fail(
-          refused("No connected Revit session holds this document.", "document-closed"),
+        return yield* productRefusal(
+          "No connected Revit session holds this document.",
+          "document-closed",
         );
       if (matches.length > 1)
-        return yield* Effect.fail(
-          refused("More than one connected Revit session holds this document.", "ambiguous"),
+        return yield* productRefusal(
+          "More than one connected Revit session holds this document.",
+          "ambiguous",
         );
       const doc = matches[0]!;
       const session = roster.sessions.find((s) => s.sessionId === doc.sessionId);
       if (!session)
-        return yield* Effect.fail(refused("Session for document is disconnected.", "disconnected"));
+        return yield* productRefusal("Session for document is disconnected.", "disconnected");
       return resolved(session, doc);
     }
 
@@ -198,121 +154,217 @@ export const fleetResolveSession = (
     }
 
     if (matches.length === 0)
-      return yield* Effect.fail(
-        refused("No matching connected Revit session.", "no-revit-session"),
-      );
+      return yield* productRefusal("No matching connected Revit session.", "no-revit-session");
     if (matches.length > 1)
-      return yield* Effect.fail(
-        refused("Session selector matches more than one connected Revit session.", "ambiguous"),
+      return yield* productRefusal(
+        "Session selector matches more than one connected Revit session.",
+        "ambiguous",
       );
-    const session = matches[0]!;
-    return resolved(session);
+    return resolved(matches[0]!);
   });
 
 /** Verify the admitted document is still open on the expected fleet session, document kind, and process. */
-export async function fleetCurrentDocument(
-  fleet: Pick<CommandFleet, "roster">,
+export const fleetCurrentDocumentEffect = (
+  fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
   requiredKind: boolean | "project",
   process?: NativeProcess,
-): Promise<{
-  readonly session: RevitSessionRef;
-  readonly document: FleetDocument;
-}> {
+): Effect.Effect<
+  { readonly session: RevitSessionRef; readonly document: FleetDocument },
+  Refused
+> =>
+  Effect.gen(function* () {
+    const roster = yield* fleet.roster;
+    const key = typeof target === "string" ? target : target.key;
+    const fence = typeof target === "string" ? undefined : target.fence;
+    const sessionFilter = typeof target === "string" ? undefined : target.session;
+    const row = fleetRosterRow(roster, key, fence, sessionFilter);
+    const session = row && roster.sessions.find((s) => s.sessionId === row.sessionId);
+    if (
+      !row ||
+      !session ||
+      (requiredKind === true && row.isFamilyDocument !== true) ||
+      (requiredKind === "project" && row.isFamilyDocument === true) ||
+      (process &&
+        (session.process.id !== process.pid ||
+          session.process.startUtcUnixMs !== Date.parse(process.processStartUtc)))
+    ) {
+      return yield* productRefusal(
+        "The exact admitted document lifetime/process is no longer available",
+      );
+    }
+    return { session, document: row };
+  });
+
+/** Promise wrapper for non-Effect callers/tests. */
+export function fleetCurrentDocument(
+  fleet: Pick<RevitFleet["Service"], "roster">,
+  target: DocumentSelection,
+  requiredKind: boolean | "project",
+  process?: NativeProcess,
+) {
   // effect-edge: island, phase 5
-  const roster = await Effect.runPromise(fleet.roster);
-  const key = typeof target === "string" ? target : target.key;
-  const fence = typeof target === "string" ? undefined : target.fence;
-  const sessionFilter = typeof target === "string" ? undefined : target.session;
-  const row = fleetRosterRow(roster, key, fence, sessionFilter);
-  const session = row && roster.sessions.find((s) => s.sessionId === row.sessionId);
-  if (
-    !row ||
-    !session ||
-    (requiredKind === true && row.isFamilyDocument !== true) ||
-    (requiredKind === "project" && row.isFamilyDocument === true) ||
-    (process &&
-      (session.process.id !== process.pid ||
-        session.process.startUtcUnixMs !== Date.parse(process.processStartUtc)))
-  ) {
-    throw refused("The exact admitted document lifetime/process is no longer available");
-  }
-  return { session, document: row };
+  return Effect.runPromise(fleetCurrentDocumentEffect(fleet, target, requiredKind, process));
 }
 
 /** Resolve one document's current fleet session, act, and process identity. */
-export async function fleetLifetime(
-  fleet: Pick<CommandFleet, "roster">,
+export const fleetLifetimeEffect = (
+  fleet: Pick<RevitFleet["Service"], "roster">,
   target: DocumentSelection,
   requiredKind: boolean | "project",
-): Promise<{
-  readonly session: RevitSessionRef;
-  readonly document: FleetDocument;
-  readonly act: DocumentActTarget;
-  readonly process: NativeProcess;
-}> {
-  const { session, document } = await fleetCurrentDocument(fleet, target, requiredKind);
-  const process = processOfSession(session);
-  await fleetCurrentDocument(fleet, target, requiredKind, process);
-  return { session, document, act: document.act, process };
+) =>
+  Effect.gen(function* () {
+    const { session, document } = yield* fleetCurrentDocumentEffect(fleet, target, requiredKind);
+    const process = processOfSession(session);
+    yield* fleetCurrentDocumentEffect(fleet, target, requiredKind, process);
+    return { session, document, act: document.act, process };
+  });
+
+export function fleetLifetime(
+  fleet: Pick<RevitFleet["Service"], "roster">,
+  target: DocumentSelection,
+  requiredKind: boolean | "project",
+) {
+  // effect-edge: island, phase 5
+  return Effect.runPromise(fleetLifetimeEffect(fleet, target, requiredKind));
 }
 
-/** Read-only dispatch through `RevitFleet.dispatch` (replaces deleted `readBridge`). */
-export function readFleet<A = unknown>(
-  fleet: CommandFleet,
+/** Read-only dispatch through `RevitFleet.dispatch` (forwarding `matched.act` on `target.key`, D-011). */
+export const readFleet = <A = unknown>(
+  fleet: RevitFleet["Service"],
   target: {
     readonly session?: string;
-    readonly key: DocumentKey | null;
+    readonly key?: DocumentKey | null;
     readonly fence?: OpenFence;
   },
   key: string,
   input: unknown,
   requestId?: string,
-): Effect.Effect<A, StepFailure> {
-  return nativeStep<A>(
-    fleet,
-    {
-      session: target.session,
-      key: target.key,
-      act: target.key && target.fence ? { key: target.key, fence: target.fence } : null,
-    },
-    key,
-    input,
-    requestId,
-  );
-}
+  via: string | null = null,
+): Effect.Effect<A, Refused> =>
+  Effect.gen(function* () {
+    const roster = yield* fleet.roster;
+    let sessionId: string;
+    let matched: FleetDocument | undefined;
+    if (target.key) {
+      const matches = roster.documents.filter(
+        (doc) =>
+          doc.act.key === target.key &&
+          (target.session === undefined || doc.sessionId === target.session),
+      );
+      if (matches.length === 0)
+        return yield* productRefusal("No open Revit document holds this document key.", "refused");
+      if (matches.length > 1)
+        return yield* productRefusal(
+          "More than one open Revit document holds this document key.",
+          "refused",
+        );
+      matched = matches[0]!;
+      if (target.fence && !sameOpenFence(matched.act.fence, target.fence))
+        return yield* productRefusal("The document opening changed before dispatch.", "refused");
+      sessionId = matched.sessionId;
+    } else if (target.session) {
+      const byId = roster.sessions.find((s) => s.sessionId === target.session);
+      if (byId) {
+        sessionId = byId.sessionId;
+      } else {
+        const bySdk = roster.sessions.filter((s) => s.sdkSessionId === target.session);
+        if (bySdk.length !== 1)
+          return yield* productRefusal(
+            bySdk.length > 1
+              ? `Session selector '${target.session}' matches more than one Revit session.`
+              : `No connected Revit session matches '${target.session}'.`,
+            "refused",
+            bySdk.length > 1 ? 409 : 503,
+          );
+        sessionId = bySdk[0]!.sessionId;
+      }
+    } else if (roster.sessions.length === 1) {
+      sessionId = roster.sessions[0]!.sessionId;
+    } else {
+      return yield* productRefusal(
+        roster.sessions.length === 0
+          ? "No connected Revit session."
+          : "Multiple Revit sessions are connected; specify a target session or document.",
+        "refused",
+        roster.sessions.length === 0 ? 503 : 409,
+      );
+    }
+
+    const dispatchTarget =
+      target.key && target.fence
+        ? { key: target.key, fence: target.fence }
+        : (matched?.act ?? null);
+    const id = requestId ?? crypto.randomUUID();
+    const intentSha = sha256Hex(
+      JSON.stringify({
+        sessionId,
+        key,
+        body: input ?? {},
+        target: dispatchTarget,
+        ...(via !== null ? { via } : {}),
+      }),
+    );
+    const dispatched = yield* fleet.dispatch({
+      requestId: id,
+      intentSha,
+      sessionId,
+      key,
+      body: input ?? {},
+      target: dispatchTarget,
+      via,
+    });
+    switch (dispatched.outcome.kind) {
+      case "succeeded":
+        return dispatched.outcome.result as A;
+      case "failed":
+        return yield* productRefusal(
+          dispatched.outcome.message,
+          "step.failed",
+          dispatched.outcome.status,
+        );
+      case "refused":
+        return yield* productRefusal(dispatched.outcome.message, "step.refused", 409);
+      case "cancelled":
+        return yield* productRefusal("Operation cancelled.", "step.cancelled", 499);
+      case "unknown":
+        return yield* productRefusal(dispatched.outcome.message, "step.unknown", 503);
+    }
+  });
 
 /**
  * Fence each project-document read on the open lifetime, process, and document change mark.
  * Parameter Links captures, catalog Work, and sheet plans use the same checks.
  */
 export const projectReader = Effect.fn("Project.reader")(function* (
-  fleet: CommandFleet,
+  fleet: RevitFleet["Service"],
   selection: DocumentKey | DocumentActTarget,
   marks: DocumentMarks | undefined,
 ) {
   const target = typeof selection === "string" ? selection : selection.key;
-  const { process } = yield* io(() => fleetLifetime(fleet, selection, "project"));
-  const roster = yield* fleet.roster;
-  // The exact open lifetime this reader started on; every fence below holds the document to it.
-  const opened = typeof selection === "string" ? fleetOpenAct(roster, target) : selection;
-  if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
-
+  const { process, act } = yield* fleetLifetimeEffect(fleet, selection, "project");
+  const opened = typeof selection === "string" ? act : selection;
   const capturedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-  const fence = async () => {
-    await fleetCurrentDocument(fleet, opened, "project", process);
-    assertFresh(marks!, target, capturedAt);
-  };
+  const fenceEffect = Effect.gen(function* () {
+    yield* fleetCurrentDocumentEffect(fleet, opened, "project", process);
+    yield* productTry("document.stale", () => assertFresh(marks!, target, capturedAt));
+  });
   const read = Effect.fn("Project.read")(function* (key: string, input: unknown) {
-    yield* io(fence);
+    yield* fenceEffect;
     const result = yield* readFleet(
       fleet,
       typeof selection === "string" ? { key: target } : selection,
       key,
       input,
     );
-    yield* io(fence);
+    yield* fenceEffect;
     return result;
   });
-  return { process, capturedAt, fence, read, lifetime: { key: opened.key, fence: opened.fence } };
+  return {
+    process,
+    capturedAt,
+    fence: () => Effect.runPromise(fenceEffect), // effect-edge: island, phase 5
+    read,
+    lifetime: { key: opened.key, fence: opened.fence },
+  };
 });

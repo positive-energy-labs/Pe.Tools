@@ -369,7 +369,6 @@ export function bindCommandRuntime(
     const cmd = gatewayExecutor(key, fleet, local, deps.pictures, {
       config: deps.config,
       homeRead: deps.homeRead,
-      revitRead: deps.nativeRead,
       homesServices: deps.homesServices,
     });
     if (!linkedCatalog().entries.get(key)?.internal) gatewayCache.set(key, cmd);

@@ -35,7 +35,6 @@ import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
 import { productHomeReaders } from "./product-executors.generated.ts";
-import { fleetRosterRow } from "@pe/host-internal/product";
 import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
@@ -60,7 +59,7 @@ import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config
 import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
 import { feedRoute } from "./feed.ts";
-import { fleetResolveSession, readFleet } from "./fleet-helpers.ts";
+import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
 import { identityRefusal } from "./http-problems.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {

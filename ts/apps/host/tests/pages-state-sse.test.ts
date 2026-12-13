@@ -14,8 +14,14 @@ import { homes } from "@pe/host-contracts/node/product-paths";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { pageRefusalCodes } from "@pe/host-contracts/pe-api";
-import { RequestIdentity } from "@pe/host-core/ports";
-import { CommandRejected } from "@pe/host-internal/product";
+import {
+  Refused,
+  RequestIdentity,
+  type BindContext,
+  type StepRunner,
+  type Writer,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
@@ -541,46 +547,41 @@ test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on
       config: hostOwnership,
       homesServices: serviceContext,
     });
-    const fakeContext = {
-      admission: {
-        id: randomUUID(),
-        key: "page.publish",
-        input: { kind: "page" as const, slug, title: "V2", html: htmlV2 },
-        target: { kind: "host" as const },
-      },
-      caller: cliCaller,
-    } as unknown as Parameters<typeof executor.bind>[0];
-    const binding = await executor.bind(fakeContext);
-    const prepared = await binding.prepare!();
-
-    // Concurrent modification lands on disk after bind/prepare froze V1's SHA.
-    await writeFile(pageFile, htmlConcurrent, "utf8");
-
-    const exit = await settleExit(
+    const admissionId = randomUUID();
+    const by = { requestId: admissionId, caller: cliCaller, readOnly: false } as Writer;
+    const bindCtx: BindContext = {
+      by,
+      requestId: admissionId,
+      admissionId,
+      target: { kind: "host" },
+      incarnation: "test-inc",
+      readReceipts: () => Effect.succeed([]),
+    };
+    const bound = await settle(
       executor
-        .run(fakeContext, {
-          prepared,
-          step: (_kind, _key, _input, work) => work(fakeContext.admission.id),
-        } as Parameters<typeof executor.run>[1])
+        .bind({ kind: "page" as const, slug, title: "V2", html: htmlV2 }, bindCtx)
         .pipe(
-          Effect.provideService(RequestIdentity, {
-            requestId: fakeContext.admission.id,
-            caller: cliCaller,
-            readOnly: false,
-          }),
           Effect.provide(serviceContext),
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.provideService(RequestIdentity, by),
         ),
     );
+
+    // Concurrent modification lands on disk after bind froze V1's SHA.
+    await writeFile(pageFile, htmlConcurrent, "utf8");
+
+    const dummyStep = {} as StepRunner;
+    const exit = await settleExit(executor.run(bound.prepared, dummyStep));
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) {
       const err =
         exit.cause.reasons[0] && "error" in exit.cause.reasons[0]
           ? exit.cause.reasons[0].error
           : undefined;
-      expect(err).toBeInstanceOf(CommandRejected);
-      const rejected = err as CommandRejected;
+      expect(err).toBeInstanceOf(Refused);
+      const rejected = err as Refused;
       expect(rejected.status).toBe(409);
-      expect(rejected.refusal).toMatchObject({ kind: "domain", code: pageRefusalCodes.changed });
+      expect(rejected.problem).toBe(pageRefusalCodes.changed);
     }
     expect(await readFile(pageFile, "utf8")).toBe(htmlConcurrent);
     const rowsAfterCas = (await homeWriteLog(serviceContext)).filter(

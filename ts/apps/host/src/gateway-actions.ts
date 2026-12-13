@@ -1,42 +1,52 @@
+import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
   canonicalRouteInput,
   packageIdSchema,
-  type Command,
   type Consumed,
+  type DocumentActTarget,
+  type ExecutionTarget,
   type Footprint,
+  type NativeProcess,
+  type OpenFence,
 } from "@pe/host-contracts/agent";
 import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
-import { RevitFleet, type Dispatched, type HomeRead, type RevitRead } from "@pe/host-core";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
 import {
-  actFor,
-  CommandRejected,
-  io,
-  nativeStep,
-  refused,
-  StepFailure,
-  type CommandContext,
-  type CommandExecutor,
-  type CommandFleet,
-} from "@pe/host-internal/product";
+  defineCommand,
+  HomeRead,
+  Refused,
+  RequestIdentity,
+  type Command as CoreCommand,
+  type RevitFleet,
+  type RevitRead,
+  type Writer,
+} from "@pe/host-core";
+import { LocalOpError } from "@pe/host-internal/local-error";
+import {
+  productDecode,
+  productIO,
+  productRefusal,
+  productTry,
+  stepResult,
+} from "@pe/host-internal/product-command";
 import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
 import { commands } from "@pe/product-catalog/actions";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
-import { type Context, Effect, Option, Schema } from "effect";
+import { type Context, Effect, type FileSystem, Layer, Option, type Path, Schema } from "effect";
+import type { HttpClient } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { checkFailure, fleetResolveSession } from "./fleet-helpers.ts";
-import { preparedGatewaySchema, stepCheck } from "./gateway-action-contract.ts";
+import { commandLeafRefusal, fleetResolveSession } from "./fleet-helpers.ts";
+import { stepCheck } from "./gateway-action-contract.ts";
 import {
   admitScript,
   consentedRead,
   gatewayTarget,
   operationDefinition,
+  readsOnly,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
 import { scriptCallerEvidence } from "./guards.ts";
@@ -44,7 +54,6 @@ import { applyHomeEdits, withHomesServices, type HomesServices } from "./home-ap
 import { podFolderConflict, pruneEmptyDirs } from "./installed-pods.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
-import { readNativeReceipt, type NativeProcess } from "./native-receipts.ts";
 import {
   freezeScript,
   runPodScript,
@@ -63,15 +72,12 @@ import { scratchPageDirectory } from "./page-libraries.ts";
 import { productPodsRootPath } from "./product-paths.ts";
 import {
   bindProjectFolder,
-  projectFolderSchema,
+  type projectFolderSchema,
   projectHomeOperation,
 } from "./project-home-action.ts";
 
-/** The gateway observes availability before invoking a public native action. */
-const gatewayNativeLeaves = (key: string): readonly string[] =>
-  isTsOnlyOperationKey(key)
-    ? []
-    : ["host.ops.catalog", ...(key === "scripting.execute" ? ["revit.detail.elements"] : []), key];
+type AttemptHost = FileSystem.FileSystem | Path.Path | HttpClient.HttpClient;
+const attemptHostLayer = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici);
 
 /** A host-leaf operation, run on the journal-owned attempt fiber with the journal's services. */
 type GatewayLocalContext = {
@@ -86,43 +92,77 @@ export type GatewayLocal = (
   context?: GatewayLocalContext,
 ) => Effect.Effect<unknown, unknown, AttemptHost>;
 
-/** Generated native metadata is the fallback contract; public semantic implementations are hidden. */
-function projectRecoveredStep(
-  step: import("@pe/host-contracts/agent").ActionStep,
-  dispatched: Dispatched,
-): import("@pe/host-contracts/agent").ActionStep {
-  const { outcome } = dispatched;
-  const { id, key, kind, input, process: proc } = step;
-  const base = { id, key, kind, input, ...(proc ? { process: proc } : {}) };
-  switch (outcome.kind) {
-    case "succeeded":
-      return { ...base, state: "succeeded", result: (outcome.result ?? null) as {} | null };
-    case "failed":
-      return { ...base, state: "failed", error: outcome.message, status: outcome.status };
-    case "cancelled":
-      return {
-        ...base,
-        state: "cancelled",
-        error: "Cancelled",
-        status: 499,
-        ...(outcome.notDispatched ? { notDispatched: true } : {}),
+type PromotedPage = {
+  readonly id: string;
+  readonly page: string;
+  readonly source: string;
+  readonly files: ReadonlyArray<{ readonly path: string; readonly bytesBase64: string }>;
+  readonly scratch: ReadonlyArray<{ readonly path: string; readonly sha256: string }>;
+};
+
+type PreparedGateway =
+  | {
+      readonly kind: "host-leaf";
+      readonly input: Record<string, unknown>;
+      readonly target: ExecutionTarget;
+      readonly by: Writer;
+      readonly admissionId: string;
+      readonly promote?: PromotedPage;
+      readonly settingPath?: string;
+    }
+  | {
+      readonly kind: "native-leaf";
+      readonly input: Record<string, unknown>;
+      readonly target: ExecutionTarget;
+      readonly by: Writer;
+      readonly admissionId: string;
+      readonly sessionId: string;
+      readonly act: DocumentActTarget | null;
+      readonly stepId: string;
+      readonly process: NativeProcess;
+      readonly projectFolder?: z.infer<typeof projectFolderSchema>;
+      readonly script?: {
+        readonly sourceBundle: {
+          readonly files: ReadonlyArray<{ readonly path: string; readonly bytesBase64: string }>;
+        };
       };
-    case "refused":
-      return {
-        ...base,
-        state: "failed",
-        error: outcome.message,
-        status: 409,
-        notDispatched: true,
-      };
-    default:
-      return { ...base, state: "unknown", error: outcome.message, status: 503 };
+    };
+
+const mapGatewayError = (key: string, error: unknown): Refused => {
+  if (error instanceof Refused) return error;
+  if (error instanceof LocalOpError)
+    return productRefusal(error.message, "operation.local", error.statusCode ?? 500);
+  if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
+    const message =
+      "message" in error && typeof error.message === "string" ? error.message : String(error);
+    const problem =
+      key === "settings.tiers.write" && (error.status === 409 || error.status === 422)
+        ? error.status === 409
+          ? "action.stale"
+          : "action.invalid"
+        : "problem" in error && typeof error.problem === "string"
+          ? error.problem
+          : "gateway.failed";
+    return new Refused({ problem, status: error.status, message });
   }
-}
+  return productRefusal(
+    error instanceof Error ? error.message : String(error),
+    "gateway.failed",
+    500,
+  );
+};
+
+const fenceOf = (target: Extract<ExecutionTarget, { kind: "document" }>): OpenFence | undefined =>
+  "fence" in target ? target.fence : undefined;
+
+const exactAct = (target: ExecutionTarget): Effect.Effect<DocumentActTarget, Refused> =>
+  target.kind === "document" && "fence" in target
+    ? Effect.succeed({ key: target.key, fence: target.fence })
+    : Effect.fail(productRefusal("Select an exact document lifetime", "missing"));
 
 export function gatewayExecutor(
   key: string,
-  bridge: CommandFleet,
+  fleet: RevitFleet["Service"],
   local: GatewayLocal,
   pictures: import("./captures-route.ts").PictureCaptures,
   options?: {
@@ -131,475 +171,435 @@ export function gatewayExecutor(
     readonly revitRead?: RevitRead["Service"];
     readonly homesServices?: Context.Context<HomesServices>;
   },
-): CommandExecutor {
-  const observe = async ({ admission }: CommandContext) => {
-    if (
-      Object.values(commands).some(
-        (command) =>
-          "native" in command && (command.native as readonly string[] | undefined)?.includes(key),
-      )
-    )
-      throw refused("This native implementation is owned by its public command");
-    if (admission.target.kind === "sdk-session")
-      throw refused("Native operations require an exact attachment");
-    const target = admission.target;
-    const session =
-      admission.target.kind === "host" || isTsOnlyOperationKey(key)
-        ? undefined
-        : // effect-edge: island, phase 5
-          await Effect.runPromise(
-            fleetResolveSession(
-              bridge,
-              target.kind === "document"
-                ? {
-                    documentKey: target.key,
-                    bridgeSessionId: target.session,
-                    documentFence: "fence" in target ? target.fence : undefined,
-                  }
-                : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
-            ),
-          );
-    // effect-edge: island, phase 5
-    const roster = await Effect.runPromise(bridge.roster);
-    const revitRead = options?.revitRead;
-    return {
-      roster,
-      session,
-      metadata: await operationDefinition(key, revitRead, session?.sessionId),
-    };
-  };
+): CoreCommand<Record<string, unknown>, PreparedGateway> {
   const validateInput = (
     input: unknown,
     metadata: Awaited<ReturnType<typeof operationDefinition>>,
   ) => {
     if (isTsOnlyOperationKey(key)) {
       const contract = tsOnlyOperationSchemas[key];
-      if (!("request" in contract)) throw refused("Operation has no request contract");
+      if (!("request" in contract)) throw productRefusal("Operation has no request contract");
       Schema.decodeUnknownSync(contract.request, { onExcessProperty: "error" })(input);
     } else {
       if (!("requestSchemaJson" in metadata) || !metadata.requestSchemaJson)
-        throw refused("Native request schema unavailable");
+        throw productRefusal("Native request schema unavailable");
       validateNativeInput(key, input, metadata.requestSchemaJson);
     }
   };
-  return {
-    definition: async (ctx): Promise<Command> => {
-      const { metadata } = await observe(ctx);
-      return {
-        native: gatewayNativeLeaves(key),
-        says: metadata.description ?? key,
-        needs:
-          key === "settings.tiers.write" && ctx.admission.target.kind === "document"
-            ? "document"
-            : !isTsOnlyOperationKey(key) && metadata.needs === "nothing"
-              ? "session"
-              : metadata.needs,
-        principal: "principal" in metadata ? metadata.principal : undefined,
-        effect: "command",
-        dirties: [],
-        input: z.record(z.string(), z.unknown()),
-      };
-    },
-    prepared: preparedGatewaySchema,
-    bind: async (ctx) => {
-      const { admission, caller } = ctx;
-      const target = admission.target.kind === "document" ? admission.target : undefined;
-      const readTarget = consentedRead(caller, key, admission.input, target) ? target : undefined;
-      const { roster, session, metadata } = await observe(ctx);
-      const consumes: Consumed[] = [];
-      const effects: Footprint = [];
-      let payload: z.infer<typeof preparedGatewaySchema> = { kind: "host-leaf" };
-      let process: NativeProcess | undefined;
-      let script: Awaited<ReturnType<typeof freezeScript>>;
-      let projectFolder: z.infer<typeof projectFolderSchema> | undefined;
-      requireEligibleCaller(metadata, caller, "/actions");
-      if (
-        (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
-        key !== "scripting.execute"
-      )
-        throw refused("Only catalogued commands enter action admission");
-      const expected =
-        target &&
-        (key === "settings.tiers.write" ||
-          (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
-          ? { kind: "document" as const, key: target.key }
-          : gatewayTarget(key, metadata.needs, roster, session?.sessionId, target?.key);
-      const actual = admission.target;
-      if (expected.kind === "document" && actual.kind === "document") {
-        if (expected.key !== actual.key) throw refused("Target does not match operation needs");
-      } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
-        throw refused("Target does not match operation needs");
-      }
-      validateInput(admission.input, metadata);
-      if (session) {
-        if (target && !session.document) throw refused("The document has no exact opening fence");
-        if (!Number.isFinite(session.processStartUtcUnixMs)) {
-          throw refused("Cannot prove the original Revit process incarnation.");
-        }
-        process = {
-          pid: session.processId,
-          processStartUtc: new Date(session.processStartUtcUnixMs).toISOString(),
-          executable: "Revit.exe",
-        };
-        consumes.push({
-          kind: "incarnation",
-          probe: {
-            target: session.document
-              ? { kind: "document", ...session.document, session: session.sessionId }
-              : admission.target,
-            process,
-          },
-          expected: true,
-        });
-        if (key === projectHomeOperation) {
-          // The native fence owns the pointer write, and the pointer alone binds the home (ADR 0064).
-          ctx.act();
-          try {
-            projectFolder = await bindProjectFolder(z.string().parse(admission.input.path));
-          } catch (error) {
-            throw refused(error instanceof Error ? error.message : String(error));
-          }
-        }
-        if (key === "scripting.execute") {
-          script = await freezeScript(admission.input);
-          if (script && admission.input.sourceBundle == null) {
-            const manifest = script.sourceBundle.files.find((file) => file.path === "pod.json");
-            const pod = manifest
-              ? (JSON.parse(
-                  Buffer.from(manifest.bytesBase64, "base64")
-                    .toString("utf8")
-                    .replace(/^\uFEFF/, ""),
-                ) as { id?: string })
-              : null;
-            if (!pod?.id) throw refused("The captured script has no exact Pod identity");
-            consumes.push(
-              ...scriptMemberFacts(pod.id, script.sourceBundle.files, admission.input.sourcePath),
-            );
-          }
-          if (!target) throw refused("Scripts require an exact document target");
-          // The run is fenced natively to its target, so its footprint is that document alone.
-          effects.push(...admitScript(caller, target, "/actions", !!readTarget));
-        } else
-          effects.push(
-            target
-              ? { kind: "document", key: target.key }
-              : { kind: "session", session: session.sessionId },
-          );
-      } else {
-        const authored = admission.input;
-        switch (key) {
-          case "settings.tiers.write": {
-            // Host-owned settings use the document pointer, without dispatching a native operation.
-            if (authored.tier === "project") ctx.act();
-            const home =
-              target && options?.homeRead
-                ? // effect-edge: island, phase 5
-                  await Effect.runPromise(
-                    options.homeRead.projectHome(target.key).pipe(
-                      Effect.provide(FeedDepsNoopLayer),
-                      Effect.orElseSucceed(() => Option.none()),
-                    ),
-                  )
-                : Option.none();
-            const pointer = Option.isSome(home) ? home.value.label : undefined;
-            const tier = readSettingTiers(String(authored.owner), pointer).find(
-              (tier) => tier.tier === authored.tier,
-            );
-            if (authored.owner === "toolbar" && authored.tier === "project") {
-              const homeId = projectSettingsHomeId(pointer);
-              if (!homeId || homeId !== authored.expectedHomeId)
-                throw refused("Project toolbar settings home changed. Reopen the toolbar menu.");
-            }
-            if (!tier?.path) throw refused(tier?.notFound ?? "The setting home was not found");
-            payload = { kind: "host-leaf", settingPath: tier.path };
-            effects.push({ kind: "file", path: tier.path });
-            break;
-          }
-          case "pod.member.write":
-          case "pod.member.save":
-            effects.push({
-              kind: "member",
-              pod: String(authored.pod),
-              path: String(authored.path),
-            });
-            if (key === "pod.member.save")
-              consumes.push({
-                kind: "member",
-                probe: { pod: String(authored.pod), path: String(authored.path) },
-                expected: String(authored.expectedSha256),
-              });
-            break;
-          case "pod.promote": {
-            const parsedId = packageIdSchema.safeParse(authored.id);
-            if (!parsedId.success) throw refused(`Invalid Pod id '${String(authored.id)}'`);
-            const id = parsedId.data;
-            const page = String(authored.page);
-            const source = (await scratchPageDirectory(page))?.dir;
-            if (!source) throw refused("Not a scratch Page slug");
-            const captured = await captureDirectory(source);
-            if (
-              captured.diagnostics.some((issue) => issue.severity === "error") ||
-              !captured.members.some((m) => m.path === "index.html")
+
+  return defineCommand<Record<string, unknown>, PreparedGateway>(
+    { key },
+    {
+      bind: (rawInput, ctx) =>
+        Effect.gen(function* () {
+          const internalRefusal = commandLeafRefusal(key, undefined);
+          if (internalRefusal)
+            return yield* productRefusal(internalRefusal, "capability.not-actionable");
+          if (
+            Object.values(commands).some(
+              (cmd) =>
+                "native" in cmd && (cmd.native as readonly string[] | undefined)?.includes(key),
             )
-              throw refused("Page source cannot be captured safely");
-            for (const member of captured.members) {
-              if (member.path === "index.html")
-                validatePageHtml(Buffer.from(member.bytes).toString("utf8"), true);
-              const cap = /^captures\/([0-9a-f]{64})\.png$/.exec(member.path);
-              if (cap && sha256Hex(member.bytes) !== cap[1])
-                throw refused(`Capture '${member.path}' does not hash to its name.`);
-            }
+          )
+            return yield* productRefusal(
+              "This native implementation is owned by its public command",
+            );
+
+          const input = yield* productDecode(z.record(z.string(), z.unknown()), rawInput);
+          const actual = ctx.target ?? ({ kind: "host" } as const);
+          if (actual.kind === "sdk-session")
+            return yield* productRefusal("Native operations require an exact attachment");
+          if (readsOnly(key, input) && actual.kind === "document" && !("fence" in actual))
+            return yield* productRefusal(
+              "The document target lacks an exact key and fence",
+              "missing",
+            );
+
+          const target = actual.kind === "document" ? actual : undefined;
+          const readTarget = consentedRead(ctx.by.caller, key, input, target) ? target : undefined;
+          const session =
+            actual.kind === "host" || isTsOnlyOperationKey(key)
+              ? undefined
+              : yield* fleetResolveSession(
+                  fleet,
+                  actual.kind === "document"
+                    ? {
+                        documentKey: actual.key,
+                        bridgeSessionId: actual.session,
+                        documentFence: fenceOf(actual),
+                      }
+                    : { bridgeSessionId: actual.kind === "session" ? actual.session : undefined },
+                );
+          const roster = yield* fleet.roster;
+          const metadata = yield* productIO("gateway.catalog", () =>
+            operationDefinition(key, options?.revitRead, session?.sessionId),
+          );
+          yield* productTry("caller.ineligible", () =>
+            requireEligibleCaller(metadata, ctx.by.caller, "/actions"),
+          );
+          if (
+            (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
+            key !== "scripting.execute"
+          )
+            return yield* productRefusal("Only catalogued commands enter action admission");
+
+          const expected = yield* productTry("target.mismatch", () =>
+            target &&
+            (key === "settings.tiers.write" ||
+              (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
+              ? { kind: "document" as const, key: target.key }
+              : gatewayTarget(key, metadata.needs, roster, session?.sessionId, target?.key),
+          );
+          if (expected.kind === "document" && actual.kind === "document") {
+            if (expected.key !== actual.key)
+              return yield* productRefusal("Target does not match operation needs");
+          } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
+            return yield* productRefusal("Target does not match operation needs");
+          }
+          yield* productTry("input.invalid", () => validateInput(input, metadata));
+
+          const consumes: Consumed[] = [];
+          const footprint: Footprint = [];
+
+          if (session) {
+            if (target && !session.document)
+              return yield* productRefusal("The document has no exact opening fence");
+            if (!Number.isFinite(session.processStartUtcUnixMs))
+              return yield* productRefusal("Cannot prove the original Revit process incarnation.");
+            const process: NativeProcess = {
+              pid: session.processId,
+              processStartUtc: new Date(session.processStartUtcUnixMs).toISOString(),
+              executable: "Revit.exe",
+            };
             consumes.push({
-              kind: "directory",
-              probe: { path: source },
-              expected: {
-                members: captured.members.map(({ path, sha256 }) => ({ path, sha256 })),
-                diagnostics: captured.diagnostics,
+              kind: "incarnation",
+              probe: {
+                target: session.document
+                  ? { kind: "document", ...session.document, session: session.sessionId }
+                  : actual,
+                process,
               },
+              expected: true,
             });
-            const manifest = Buffer.from(
-              `${JSON.stringify({ schemaVersion: 2, id, name: authored.name === undefined ? page : String(authored.name), version: "0.1.0", entrypoints: [] }, null, 2)}\n`,
-            );
-            const files = [
-              ...captured.members.map((member) => ({
-                path: `pages/${page}/${member.path}`,
-                bytesBase64: Buffer.from(member.bytes).toString("base64"),
-              })),
-              { path: "pod.json", bytesBase64: manifest.toString("base64") },
-            ];
-            // The promote also removes these scratch files once the Pod holds them.
-            effects.push(
-              ...captured.members.map((member) => ({
-                kind: "file" as const,
-                path: join(source, member.path),
-              })),
-            );
-            effects.push(
-              ...files.map(({ path }) => ({
-                kind: "member" as const,
-                pod: id,
-                path,
-              })),
-            );
-            payload = {
-              kind: "host-leaf",
-              promote: {
+            let projectFolder: z.infer<typeof projectFolderSchema> | undefined;
+            if (key === projectHomeOperation) {
+              yield* exactAct(actual);
+              projectFolder = yield* productIO("project-home.bind", () =>
+                bindProjectFolder(z.string().parse(input.path)),
+              );
+            }
+            let script: Awaited<ReturnType<typeof freezeScript>>;
+            if (key === "scripting.execute") {
+              script = yield* productIO("script.freeze", () => freezeScript(input));
+              if (script && input.sourceBundle == null) {
+                const manifest = script.sourceBundle.files.find((f) => f.path === "pod.json");
+                const pod = manifest
+                  ? yield* productTry(
+                      "script.manifest",
+                      () =>
+                        JSON.parse(
+                          Buffer.from(manifest.bytesBase64, "base64")
+                            .toString("utf8")
+                            .replace(/^\uFEFF/, ""),
+                        ) as { id?: string },
+                    )
+                  : null;
+                if (!pod?.id)
+                  return yield* productRefusal("The captured script has no exact Pod identity");
+                consumes.push(
+                  ...scriptMemberFacts(pod.id, script.sourceBundle.files, input.sourcePath),
+                );
+              }
+              if (!target) return yield* productRefusal("Scripts require an exact document target");
+              footprint.push(
+                ...(yield* productTry("script.admit", () =>
+                  admitScript(ctx.by.caller, target, "/actions", !!readTarget),
+                )),
+              );
+              if (script) {
+                yield* productTry("input.invalid", () =>
+                  validateInput({ ...input, sourceBundle: script!.sourceBundle }, metadata),
+                );
+              }
+            } else {
+              footprint.push(
+                target
+                  ? { kind: "document", key: target.key }
+                  : { kind: "session", session: session.sessionId },
+              );
+            }
+            return {
+              prepared: {
+                kind: "native-leaf",
+                input,
+                target: actual,
+                by: ctx.by,
+                admissionId: ctx.admissionId,
+                sessionId: session.sessionId,
+                act: session.document ?? null,
+                stepId: randomUUID(),
+                process,
+                ...(projectFolder ? { projectFolder } : {}),
+                ...(script ? { script } : {}),
+              } satisfies PreparedGateway,
+              target: actual,
+              claims: [],
+              consumes,
+              footprint,
+            };
+          }
+
+          let settingPath: string | undefined;
+          let promote: PromotedPage | undefined;
+          switch (key) {
+            case "settings.tiers.write": {
+              if (input.tier === "project") yield* exactAct(actual);
+              const homeRead = options?.homeRead ?? (yield* HomeRead);
+              const home = target
+                ? yield* homeRead
+                    .projectHome(target.key)
+                    .pipe(Effect.orElseSucceed(() => Option.none()))
+                : Option.none();
+              const pointer = Option.isSome(home) ? home.value.label : undefined;
+              const tier = readSettingTiers(String(input.owner), pointer).find(
+                (t) => t.tier === input.tier,
+              );
+              if (input.owner === "toolbar" && input.tier === "project") {
+                const homeId = projectSettingsHomeId(pointer);
+                if (!homeId || homeId !== input.expectedHomeId)
+                  return yield* productRefusal(
+                    "Project toolbar settings home changed. Reopen the toolbar menu.",
+                  );
+              }
+              if (!tier?.path)
+                return yield* productRefusal(tier?.notFound ?? "The setting home was not found");
+              settingPath = tier.path;
+              footprint.push({ kind: "file", path: tier.path });
+              break;
+            }
+            case "pod.member.write":
+            case "pod.member.save":
+              footprint.push({ kind: "member", pod: String(input.pod), path: String(input.path) });
+              if (key === "pod.member.save")
+                consumes.push({
+                  kind: "member",
+                  probe: { pod: String(input.pod), path: String(input.path) },
+                  expected: String(input.expectedSha256),
+                });
+              break;
+            case "pod.promote": {
+              const parsedId = packageIdSchema.safeParse(input.id);
+              if (!parsedId.success)
+                return yield* productRefusal(`Invalid Pod id '${String(input.id)}'`);
+              const id = parsedId.data;
+              const page = String(input.page);
+              const source = (yield* productIO("pod.promote", () => scratchPageDirectory(page)))
+                ?.dir;
+              if (!source) return yield* productRefusal("Not a scratch Page slug");
+              const captured = yield* productIO("pod.promote", () => captureDirectory(source));
+              if (
+                captured.diagnostics.some((issue) => issue.severity === "error") ||
+                !captured.members.some((m) => m.path === "index.html")
+              )
+                return yield* productRefusal("Page source cannot be captured safely");
+              yield* productTry("pod.promote", () => {
+                for (const member of captured.members) {
+                  if (member.path === "index.html")
+                    validatePageHtml(Buffer.from(member.bytes).toString("utf8"), true);
+                  const cap = /^captures\/([0-9a-f]{64})\.png$/.exec(member.path);
+                  if (cap && sha256Hex(member.bytes) !== cap[1])
+                    throw productRefusal(`Capture '${member.path}' does not hash to its name.`);
+                }
+              });
+              consumes.push({
+                kind: "directory",
+                probe: { path: source },
+                expected: {
+                  members: captured.members.map(({ path, sha256 }) => ({ path, sha256 })),
+                  diagnostics: captured.diagnostics,
+                },
+              });
+              const manifest = Buffer.from(
+                `${JSON.stringify({ schemaVersion: 2, id, name: input.name === undefined ? page : String(input.name), version: "0.1.0", entrypoints: [] }, null, 2)}\n`,
+              );
+              const files = [
+                ...captured.members.map((member) => ({
+                  path: `pages/${page}/${member.path}`,
+                  bytesBase64: Buffer.from(member.bytes).toString("base64"),
+                })),
+                { path: "pod.json", bytesBase64: manifest.toString("base64") },
+              ];
+              footprint.push(
+                ...captured.members.map((m) => ({
+                  kind: "file" as const,
+                  path: join(source, m.path),
+                })),
+                ...files.map(({ path }) => ({ kind: "member" as const, pod: id, path })),
+              );
+              promote = {
                 id,
                 page,
                 source,
                 files,
                 scratch: captured.members.map(({ path, sha256 }) => ({ path, sha256 })),
-              },
-            };
-            break;
+              };
+              break;
+            }
+            case "host.shell.open":
+            case "pointers.point":
+            case "pointers.dismiss":
+            case "pod.member.compose":
+            case "aps.auth.login":
+            case "aps.auth.logout":
+              break;
+            default:
+              return yield* productRefusal(`'${key}' has no declared external effect adapter`);
           }
-          case "host.shell.open":
-          // Thread metadata and composition results are host-owned, with no external write.
-          case "pointers.point":
-          case "pointers.dismiss":
-          case "pod.member.compose":
-          case "aps.auth.login":
-          case "aps.auth.logout":
-            break;
-          default:
-            throw refused(`'${key}' has no declared external effect adapter`);
-        }
-      }
-      return {
-        consumes,
-        effects,
-        prepare: async () => {
-          if (!process) return payload;
-          if (script)
-            validateInput({ ...admission.input, sourceBundle: script.sourceBundle }, metadata);
           return {
-            kind: "native-leaf",
-            process,
-            sdkSession: session?.sdkSessionId,
-            ...(projectFolder ? { projectFolder } : {}),
-            ...(script ? { script } : {}),
+            prepared: {
+              kind: "host-leaf",
+              input,
+              target: actual,
+              by: ctx.by,
+              admissionId: ctx.admissionId,
+              ...(settingPath ? { settingPath } : {}),
+              ...(promote ? { promote } : {}),
+            } satisfies PreparedGateway,
+            target: actual,
+            claims: [],
+            consumes,
+            footprint,
           };
-        },
-      };
-    },
-    run: (ctx: CommandContext, execution: ActionExecution) =>
-      Effect.suspend(() => {
-        const { admission, caller } = ctx;
-        const prepared = execution.prepared as z.infer<typeof preparedGatewaySchema>;
-        const capturedScript = prepared.kind === "native-leaf" ? prepared.script : undefined;
-        if (
-          key === "scripting.execute" &&
-          admission.input.sourcePath != null &&
-          !capturedScript?.sourceBundle
-        )
-          throw refused("Original script has no sealed source bundle");
-        const capturedInput = capturedScript
-          ? { ...admission.input, sourceBundle: capturedScript.sourceBundle }
-          : admission.input;
-        const projectFolder = prepared.kind === "native-leaf" ? prepared.projectFolder : undefined;
-        const input: Record<string, unknown> = projectFolder
-          ? { path: projectFolder.pointer }
-          : key === "scripting.execute"
-            ? { ...capturedInput, ...scriptCallerEvidence(caller) }
-            : capturedInput;
-        const step = execution
-          .step(
-            prepared.kind === "native-leaf" ? "native" : "file",
-            key,
-            input,
-            (requestId): Effect.Effect<unknown, unknown, AttemptHost> => {
-              if (prepared.kind === "host-leaf") {
-                const { promote } = prepared;
-                if (promote)
-                  return io(() =>
-                    executePromote(
-                      promote,
-                      caller,
-                      pictures,
-                      options?.config,
-                      options?.homesServices,
-                    ),
-                  );
-                return local(
-                  key,
-                  input,
-                  admission.target.kind === "document"
-                    ? {
-                        documentKey: admission.target.key,
-                        bridgeSessionId: admission.target.session,
-                        ...(key === "settings.tiers.write" && input.tier === "project"
-                          ? { documentFence: ctx.act().fence }
-                          : {}),
-                      }
-                    : undefined,
-                  { receiptId: admission.id, settingPath: prepared.settingPath, caller },
-                );
-              }
-              const target = admission.target;
-              const step: Effect.Effect<unknown, unknown, AttemptHost> =
-                target.kind === "document"
-                  ? key === "scripting.execute"
-                    ? runPodScript(
-                        bridge as RevitFleet["Service"],
-                        { act: ctx.act(), session: target.session },
-                        input,
-                        requestId,
-                      )
-                    : nativeStep(
-                        bridge,
-                        { key: target.key, act: actFor(ctx, key), session: target.session },
-                        key,
-                        input,
-                        requestId,
-                      )
-                  : target.kind !== "session"
-                    ? Effect.fail(refused("Native target required"))
-                    : key === "scripting.execute"
-                      ? Effect.fail(refused(scriptNeedsDocument))
-                      : nativeStep(
-                          bridge,
-                          { session: target.session, act: null },
-                          key,
-                          input,
-                          requestId,
-                        );
-              // A capture command (the focused view image) keeps its picture as the read door does, so
-              // its result names the capture and never a path on the host's disk.
-              return isViewImage(key)
-                ? step.pipe(
-                    Effect.flatMap((value) =>
-                      projectNativeOutput(
-                        pictures,
-                        key,
-                        value,
-                        input,
-                        { documentKey: target.kind === "document" ? target.key : null },
-                        caller,
-                      ),
-                    ),
-                    Effect.mapError((error) => {
-                      if (error instanceof StepFailure) return error;
-                      const message = error instanceof Error ? error.message : String(error);
-                      const status =
-                        typeof error === "object" &&
-                        error !== null &&
-                        "status" in error &&
-                        typeof error.status === "number"
-                          ? error.status
-                          : 500;
-                      return new StepFailure(message, status, "failed");
-                    }),
-                  )
-                : step;
-            },
-            {
-              process: prepared.kind === "native-leaf" ? prepared.process : undefined,
-              check: stepCheck(key, input),
-            },
-          )
-          .pipe(
-            Effect.mapError((error) => {
-              if (
-                key !== "settings.tiers.write" ||
-                !(error instanceof StepFailure) ||
-                (error.status !== 409 && error.status !== 422)
-              )
-                return error;
-              // Classify after the step records its undispatched refusal, keeping its status and words.
-              const refusal = new CommandRejected(
-                error.status === 409 ? { kind: "stale", consumed: [] } : { kind: "invalid" },
-                error.status,
+        }),
+
+      run: (prepared, step) =>
+        Effect.gen(function* () {
+          if (prepared.kind === "host-leaf") {
+            if (prepared.promote) {
+              const result = yield* productIO("pod.promote", () =>
+                executePromote(
+                  prepared.promote!,
+                  prepared.by.caller,
+                  pictures,
+                  options?.config,
+                  options?.homesServices,
+                ),
               );
-              refusal.message = error.message;
-              return refusal;
-            }),
-          );
-        if (!projectFolder) return step;
-        return Effect.gen(function* () {
-          const result = yield* step;
-          yield* io(() => refreshProjectContent(projectFolder.pointer));
-          return result;
-        });
-      }),
-    recover: async (step: import("@pe/host-contracts/agent").ActionStep, raw: unknown) => {
-      const prepared = raw as z.infer<typeof preparedGatewaySchema>;
-      if (prepared.kind !== "native-leaf")
-        throw Error("This command has no native receipt recovery");
-      // effect-edge: island, phase 5
-      const dispatched: Dispatched = await Effect.runPromise(
-        readNativeReceipt(step.id, prepared.process).pipe(
-          Effect.provideService(RevitFleet, bridge as RevitFleet["Service"]),
-        ),
-      );
-      const recoveredStep = projectRecoveredStep(step, dispatched);
-      if (recoveredStep.state !== "succeeded") {
-        return {
-          step: recoveredStep,
-          evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
-        };
-      }
-      // The live step's own check decides whether the saved response confirms the requested step.
-      try {
-        stepCheck(step.key, step.input)(recoveredStep.result);
-        return {
-          step: recoveredStep,
-          evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
-        };
-      } catch (error) {
-        const { result, state: _state, ...intent } = recoveredStep;
-        return {
-          step: { ...intent, ...checkFailure(error, result) },
-          evidence: dispatched.evidence ? { sha256: dispatched.evidence.sha256 } : undefined,
-        };
-      }
+              return { result };
+            }
+            const scope: HostSessionScope | undefined =
+              prepared.target.kind === "document"
+                ? {
+                    documentKey: prepared.target.key,
+                    bridgeSessionId: prepared.target.session,
+                    ...(key === "settings.tiers.write" &&
+                    prepared.input.tier === "project" &&
+                    fenceOf(prepared.target)
+                      ? { documentFence: fenceOf(prepared.target) }
+                      : {}),
+                  }
+                : undefined;
+            const result = yield* local(key, prepared.input, scope, {
+              receiptId: prepared.admissionId,
+              settingPath: prepared.settingPath,
+              caller: prepared.by.caller,
+            }).pipe(
+              Effect.provide(attemptHostLayer),
+              Effect.provideService(RequestIdentity, prepared.by),
+              Effect.mapError((error) => mapGatewayError(key, error)),
+            );
+            return { result };
+          }
+
+          if (
+            key === "scripting.execute" &&
+            prepared.input.sourcePath != null &&
+            !prepared.script?.sourceBundle
+          )
+            return yield* productRefusal("Original script has no sealed source bundle");
+          const capturedInput = prepared.script
+            ? { ...prepared.input, sourceBundle: prepared.script.sourceBundle }
+            : prepared.input;
+          const body: Record<string, unknown> = prepared.projectFolder
+            ? { path: prepared.projectFolder.pointer }
+            : key === "scripting.execute"
+              ? { ...capturedInput, ...scriptCallerEvidence(prepared.by.caller) }
+              : capturedInput;
+
+          let value: unknown;
+          if (prepared.target.kind === "document") {
+            if (key === "scripting.execute") {
+              const act = yield* exactAct(prepared.target);
+              value = yield* runPodScript(
+                step,
+                { act, sessionId: prepared.sessionId },
+                body,
+                prepared.stepId,
+              );
+            } else {
+              value = yield* step
+                .native({
+                  key,
+                  sessionId: prepared.sessionId,
+                  target: prepared.act,
+                  body,
+                  requestId: prepared.stepId,
+                })
+                .pipe(Effect.flatMap(stepResult));
+            }
+          } else if (prepared.target.kind === "session") {
+            if (key === "scripting.execute") return yield* productRefusal(scriptNeedsDocument);
+            value = yield* step
+              .native({
+                key,
+                sessionId: prepared.sessionId,
+                target: null,
+                body,
+                requestId: prepared.stepId,
+              })
+              .pipe(Effect.flatMap(stepResult));
+          } else {
+            return yield* productRefusal("Native target required");
+          }
+
+          yield* productTry("step.check", () => stepCheck(key, body)(value));
+
+          let result = value;
+          if (isViewImage(key)) {
+            result = yield* projectNativeOutput(
+              pictures,
+              key,
+              value,
+              body,
+              { documentKey: prepared.target.kind === "document" ? prepared.target.key : null },
+              prepared.by.caller,
+            ).pipe(
+              Effect.provide(attemptHostLayer),
+              Effect.mapError((error) => mapGatewayError(key, error)),
+            );
+          }
+          if (prepared.projectFolder)
+            yield* productIO("project-home.refresh", () =>
+              refreshProjectContent(prepared.projectFolder!.pointer),
+            );
+          return { result };
+        }),
+
+      recover: (prepared, recovery) =>
+        Effect.gen(function* () {
+          if (prepared.kind !== "native-leaf")
+            return yield* productRefusal("This command has no native receipt recovery");
+          const dispatched = yield* recovery.opState(prepared.sessionId, prepared.stepId);
+          const value = yield* stepResult({ ...dispatched, stepId: prepared.stepId });
+          yield* productTry("step.check", () => stepCheck(key, prepared.input)(value));
+          return { result: value };
+        }),
     },
-  };
+  );
 }
 
 async function executePromote(
-  promote: NonNullable<
-    Extract<z.infer<typeof preparedGatewaySchema>, { kind: "host-leaf" }>["promote"]
-  >,
+  promote: PromotedPage,
   caller: import("@pe/host-contracts/agent").Caller,
   pictures: import("./captures-route.ts").PictureCaptures,
   config: DesktopHostConfigValue | undefined,
@@ -611,13 +611,13 @@ async function executePromote(
     (p) => p.id === promote.id,
   );
   if (existing)
-    throw new StepFailure(
+    throw productRefusal(
       `Pod id '${promote.id}' is already installed at '${existing.directory}'.`,
+      "pod.promote.exists",
       409,
-      "failed",
     );
   const conflict = await podFolderConflict(promote.id, everyRoot);
-  if (conflict) throw new StepFailure(`${conflict}.`, 409, "failed");
+  if (conflict) throw productRefusal(`${conflict}.`, "pod.promote.conflict", 409);
   const directory = join(podsRoot, promote.id);
   const homeRoot = dirname(podsRoot);
   const sourceHome = contentHomes().find((h) => {
@@ -656,7 +656,7 @@ async function executePromote(
         podsRoot,
         targetFiles.map((f) => f.path),
       );
-      throw new StepFailure(applied.refused.message, applied.refused.status, "failed");
+      throw applied.refused;
     }
     await pruneEmptyDirs(
       dirname(promote.source),

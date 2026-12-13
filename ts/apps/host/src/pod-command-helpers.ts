@@ -1,32 +1,18 @@
 import { createHash } from "node:crypto";
-import { Effect, Option, type FileSystem } from "effect";
+import { Context, Effect, Option, type FileSystem } from "effect";
 import { NodeFileSystem } from "@effect/platform-node";
-import type {
-  DocumentActTarget,
-  DocumentKey,
-  PodDraftSource,
-  PodMemberSource,
-} from "@pe/host-contracts/agent";
+import type { DocumentKey, PodDraftSource, PodMemberSource } from "@pe/host-contracts/agent";
 import type {
   PodMemberSaveRequest,
   PodMemberWriteRequest,
   PodMemberWritten,
 } from "@pe/host-contracts/operation-types";
-import type { HomeRead } from "@pe/host-core";
+import { RequestIdentity, type HomeRead, type RevitFleet, type Writer } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import type { RunPods } from "@pe/host-internal/pod-runner";
-import {
-  actFor,
-  nativeStep,
-  refused,
-  StepFailure,
-  type CommandContext,
-  type CommandFleet,
-} from "@pe/host-internal/product";
-import { fleetLifetime, readFleet } from "./fleet-helpers.ts";
-import type { NativeProcess } from "./native-receipts.ts";
+import { productRefusal } from "@pe/host-internal/product-command";
+import { readFleet } from "./fleet-helpers.ts";
+import type { HomesServices } from "./home-apply.ts";
 import {
   composedSpec,
   podFolder,
@@ -41,33 +27,30 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 export type PodDependencies = {
   podsRoot?: string;
-  runPods?: RunPods;
   homeRead?: HomeRead["Service"];
+  homesServices?: Context.Context<HomesServices>;
 };
 
-/** Pod I/O runs against the product Pods root unless an owner (the demo lane) supplies its own. */
-export const runPods = <A, E>(
-  deps: PodDependencies,
-  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
-  options?: { signal?: AbortSignal },
+/** Run one Pod filesystem Effect with `NodeFileSystem` and map errors into typed `Refused`. */
+export const runPodFs = <A>(
+  effect: Effect.Effect<A, unknown, FileSystem.FileSystem>,
+  problem = "pod.fs",
 ) =>
-  deps.runPods
-    ? deps.runPods(effect, options)
-    : // effect-edge: island, phase 5
-      Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)), options);
-
-export const sourceRunDirectory = (
-  pod: string | null | undefined,
-  deps: PodDependencies,
-  pods: PodContext = { podsRoot: deps.podsRoot },
-) => runPods(deps, sourceRunDirectoryEffect(pod, pods));
+  effect.pipe(
+    Effect.provide(NodeFileSystem.layer),
+    Effect.mapError((error) => {
+      if (error instanceof LocalOpError)
+        return productRefusal(error.message, problem, error.statusCode ?? 409);
+      return productRefusal(error instanceof Error ? error.message : String(error), problem);
+    }),
+  );
 
 /**
  * The run output a command declares and a native run writes: `state\Runs\<pod-id>`, or `_no-pod`
  * for a supplied draft (homes freeze shape 7). Pure: no write, and no pod is copied anywhere. The
  * pod must exist; its home does not matter, because a run never lands in a home.
  */
-const sourceRunDirectoryEffect = Effect.fnUntraced(function* (
+export const sourceRunDirectory = Effect.fnUntraced(function* (
   pod: string | null | undefined,
   pods: PodContext,
 ) {
@@ -76,13 +59,16 @@ const sourceRunDirectoryEffect = Effect.fnUntraced(function* (
 });
 
 /** A conditional member write that refused wrote nothing: a clean refusal, never an unknown effect. */
-const writeMemberOnce = (request: PodMemberWriteRequest | PodMemberSaveRequest, pods: PodContext) =>
-  ("expectedSha256" in request ? saveMember(request, pods) : writeMember(request, pods)).pipe(
-    Effect.mapError((error: unknown) =>
-      error instanceof LocalOpError && error.statusCode === 409
-        ? new StepFailure(error.message, 409, "refused")
-        : error,
+export const writeMemberOnce = (
+  request: PodMemberWriteRequest | PodMemberSaveRequest,
+  pods: PodContext,
+  by: Writer,
+) =>
+  runPodFs(
+    ("expectedSha256" in request ? saveMember(request, pods) : writeMember(request, pods)).pipe(
+      Effect.provideService(RequestIdentity, by),
     ),
+    "pod.member.write",
   );
 
 /**
@@ -100,25 +86,29 @@ export const sealPodSpec = Effect.fnUntraced(function* (
   };
 });
 
-/** Document-scoped Pod context (target project home + read-only Fleet composition). */
-const podContext = (
+/** Document-scoped Pod context (target project home, booted `HomesServices`, and read-only Fleet). */
+export const podContextFor = (
   deps: PodDependencies,
-  fleet: CommandFleet,
-  target: DocumentKey,
+  fleet: RevitFleet["Service"],
+  target: DocumentKey | undefined,
 ): Effect.Effect<PodContext> =>
-  Effect.gen(function* () {
-    const project = deps.homeRead
-      ? yield* deps.homeRead.projectHome(target).pipe(
-          Effect.provide(FeedDepsNoopLayer),
-          Effect.orElseSucceed(() => Option.none()),
-        )
-      : Option.none();
-    return {
-      ...(Option.isSome(project) ? { pointer: project.value.label } : {}),
-      podsRoot: deps.podsRoot,
-      invokeBridge: (key: string, input: unknown) => readFleet(fleet, { key: target }, key, input),
-    };
-  });
+  target === undefined
+    ? Effect.succeed({ podsRoot: deps.podsRoot, homesServices: deps.homesServices })
+    : Effect.gen(function* () {
+        const project = deps.homeRead
+          ? yield* deps.homeRead.projectHome(target).pipe(
+              Effect.provide(FeedDepsNoopLayer),
+              Effect.orElseSucceed(() => Option.none()),
+            )
+          : Option.none();
+        return {
+          ...(Option.isSome(project) ? { pointer: project.value.label } : {}),
+          podsRoot: deps.podsRoot,
+          homesServices: deps.homesServices,
+          invokeBridge: (key: string, input: unknown) =>
+            readFleet(fleet, { key: target }, key, input),
+        };
+      });
 
 /**
  * A capture run's receipt. A receipt's member fields name what the run consumed; a capture consumed
@@ -160,125 +150,3 @@ export const writeCaptureRun = (
     pods,
   );
 };
-
-/** Desktop schedule runtime for native leaves and Pod captures. */
-export function createPodNativeRuntime(
-  fleet: CommandFleet,
-  run: RunPods,
-  deps: PodDependencies = {},
-) {
-  const podsForEffect = (ctx: CommandContext): Effect.Effect<PodContext> =>
-    ctx.admission.target.kind === "document"
-      ? podContext(deps, fleet, ctx.admission.target.key)
-      : Effect.succeed({ podsRoot: deps.podsRoot });
-
-  const podsFor = (ctx: CommandContext) => run(podsForEffect(ctx));
-
-  const targetOf = (ctx: CommandContext) => {
-    if (ctx.admission.target.kind !== "document")
-      throw refused("Select an exact document lifetime");
-    return ctx.admission.target.key;
-  };
-
-  /** The exact open lifetime an act was admitted on. A bare key is an address and refuses (ADR 0060). */
-  const lifetimeOf = (ctx: CommandContext): DocumentActTarget => {
-    const target = ctx.admission.target;
-    if (target.kind !== "document" || !("fence" in target))
-      throw refused("Select an exact document lifetime", "missing");
-    return { key: target.key, fence: target.fence };
-  };
-
-  const nativeBinding = async (ctx: CommandContext, requiredKind: true | "project" = "project") => {
-    const act = lifetimeOf(ctx);
-    const selected = ctx.admission.target;
-    const { session, process } = await fleetLifetime(
-      fleet,
-      selected.kind === "document" ? { ...act, session: selected.session } : act,
-      requiredKind,
-    );
-    return {
-      target: act.key,
-      act,
-      session,
-      process,
-      consumes: [
-        {
-          kind: "incarnation" as const,
-          probe: {
-            target: { kind: "document" as const, ...act, session: session.sessionId },
-            process,
-          },
-          expected: true as const,
-        },
-      ],
-    };
-  };
-
-  const invokeNative = (
-    ctx: CommandContext,
-    execution: ActionExecution,
-    key: string,
-    prepared: { input: unknown; process: NativeProcess },
-    check?: (result: unknown) => void,
-  ) =>
-    execution.step(
-      "native",
-      key,
-      prepared.input,
-      (id) =>
-        nativeStep(fleet, { key: targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
-      { process: prepared.process, ...(check ? { check } : {}) },
-    );
-
-  const captureBind = async (
-    ctx: CommandContext,
-    requiredKind: true | "project",
-    pod: string,
-    path?: string,
-  ) => {
-    const [bound, pods] = await Promise.all([nativeBinding(ctx, requiredKind), podsFor(ctx)]);
-    const runDir = await run(sourceRunDirectoryEffect(pod, pods));
-    return {
-      process: bound.process,
-      consumes: bound.consumes,
-      effects: [
-        ...(path ? [{ kind: "member" as const, pod, path }] : []),
-        { kind: "directory" as const, path: runDir.path },
-      ],
-    };
-  };
-
-  const fileCapturedMember = (
-    ctx: CommandContext,
-    execution: ActionExecution,
-    pod: string,
-    path: string,
-    content: string,
-    at: string,
-    operation: string,
-    outputs: Readonly<Record<string, string>> = {},
-  ) =>
-    Effect.gen(function* () {
-      const request = { pod, path, content };
-      const pods = yield* podsForEffect(ctx);
-      const written = yield* execution.step("file", "pod.member.write", request, () =>
-        writeMemberOnce(request, pods),
-      );
-      const runDir = yield* writeCaptureRun(pods, at, written, operation, outputs);
-      return {
-        member: { pod: written.pod, path: written.path, sha256: written.sha256 },
-        run: runDir,
-      };
-    });
-
-  return {
-    podsFor,
-    podsForEffect,
-    targetOf,
-    lifetimeOf,
-    nativeBinding,
-    invokeNative,
-    captureBind,
-    fileCapturedMember,
-  };
-}

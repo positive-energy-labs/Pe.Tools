@@ -38,7 +38,7 @@ const originSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export const acquisitionIntentSchema = z.strictObject({
+const acquisitionIntentSchema = z.strictObject({
   id: z.string().min(1),
   /** The exclusive root under pea-work; every path this acquisition may create lives in it. */
   root: z.string(),
@@ -63,7 +63,7 @@ const handedSchema = z.object({
   diffPlan: z.string(),
   work: artifactSchema.nullable(),
 });
-export const acquisitionSchema = z.strictObject({
+const acquisitionSchema = z.strictObject({
   id: z.string(),
   intent: acquisitionIntentSchema,
   /** Reconciling includes unknown handover/cleanup steps; held is not a liveness claim. */

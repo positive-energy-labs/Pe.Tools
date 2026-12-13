@@ -18,15 +18,21 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   AuthorityDb,
   ContentStore,
+  HomeRead,
   HomesService,
   RequestIdentity,
+  RevitRead,
   RunRegistry,
+  WorkRead,
+  type BindContext,
   type RequestIdentityValue,
+  type RevitFleet,
+  type StepRunner,
+  type Writer,
 } from "@pe/host-core";
 import { homesServiceLayer } from "@pe/host-core/homes";
-import type { ActionExecution } from "@pe/host-internal/action-execution";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
-import type { CommandContext, CommandFleet } from "@pe/host-internal/product";
 import { mkdtemp, stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptures } from "../src/captures-route.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
@@ -420,45 +426,36 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       const { stateDir, services } = await makeHomesEnv(root, home);
       const pictures = pictureCaptures(join(stateDir, "captures"));
       const emptyFleet = {
-        roster: Effect.succeed({ sessions: [], documents: [] }),
-      } as unknown as CommandFleet;
+        roster: Effect.succeed({ sessions: [], documents: [], complete: true }),
+      } as unknown as RevitFleet["Service"];
 
       const executor = gatewayExecutor("pod.promote", emptyFleet, () => Effect.void, pictures, {
         homesServices: services,
       });
-      const ctx: CommandContext = {
-        admission: {
-          id: "act-promote-1",
-          key: "pod.promote",
-          target: { kind: "host" },
-          input: { page: "quick-calc", id: "quick-calc-pod", name: "Quick Calc Pod" },
-        },
-        caller: { kind: "human", via: "local" },
-        act: () => {
-          throw Error("no doc act");
-        },
-      } as unknown as CommandContext;
-
-      const bound = await executor.bind(ctx);
-      const prepared = await bound.prepare!();
-      const execution = {
-        prepared,
-        step: ((_kind, _key, _input, run) => run("req-promote-1")) as ActionExecution["step"],
-      } as ActionExecution;
-
-      const result = (await settle(
+      const by = humanIdentity as Writer;
+      const bindCtx: BindContext = {
+        by,
+        requestId: "act-promote-1",
+        admissionId: "act-promote-1",
+        target: { kind: "host" },
+        incarnation: "test-inc",
+        readReceipts: () => Effect.succeed([]),
+      };
+      const stubReads = Layer.mergeAll(
+        FeedDepsNoopLayer,
+        Layer.succeed(RequestIdentity, humanIdentity),
+        Layer.succeed(RevitRead, {} as RevitRead["Service"]),
+        Layer.succeed(WorkRead, {} as WorkRead["Service"]),
+        Layer.succeed(HomeRead, {} as HomeRead["Service"]),
+      );
+      const bound = await settle(
         executor
-          .run(ctx, execution)
-          .pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                NodeServices.layer,
-                FetchHttpClient.layer,
-                Layer.succeed(RequestIdentity, humanIdentity),
-              ),
-            ),
-          ),
-      )) as Record<string, unknown>;
+          .bind({ page: "quick-calc", id: "quick-calc-pod", name: "Quick Calc Pod" }, bindCtx)
+          .pipe(Effect.provide(stubReads)),
+      );
+      const { result } = (await settle(executor.run(bound.prepared, {} as StepRunner))) as {
+        result: Record<string, unknown>;
+      };
       expect(result).toEqual({
         id: "quick-calc-pod",
         folder: "quick-calc-pod",
@@ -527,37 +524,33 @@ describe("pod-index and HomesService bootstrap/promote", () => {
       const { stateDir, services } = await makeHomesEnv(root, home);
       const pictures = pictureCaptures(join(stateDir, "captures"));
       const emptyFleet = {
-        roster: Effect.succeed({ sessions: [], documents: [] }),
-      } as unknown as CommandFleet;
-      const attemptLayer = Layer.mergeAll(
-        NodeServices.layer,
-        FetchHttpClient.layer,
+        roster: Effect.succeed({ sessions: [], documents: [], complete: true }),
+      } as unknown as RevitFleet["Service"];
+      const stubReads = Layer.mergeAll(
+        FeedDepsNoopLayer,
         Layer.succeed(RequestIdentity, humanIdentity),
+        Layer.succeed(RevitRead, {} as RevitRead["Service"]),
+        Layer.succeed(WorkRead, {} as WorkRead["Service"]),
+        Layer.succeed(HomeRead, {} as HomeRead["Service"]),
       );
       const runPromote = async (page: string, id: string, beforeRun?: () => Promise<void>) => {
         const executor = gatewayExecutor("pod.promote", emptyFleet, () => Effect.void, pictures, {
           homesServices: services,
         });
-        const ctx: CommandContext = {
-          admission: {
-            id: `act-${id}`,
-            key: "pod.promote",
-            target: { kind: "host" },
-            input: { page, id },
-          },
-          caller: { kind: "human", via: "local" },
-          act: () => {
-            throw Error("no doc act");
-          },
-        } as unknown as CommandContext;
-        const bound = await executor.bind(ctx);
-        const prepared = await bound.prepare!();
+        const bindCtx: BindContext = {
+          by: humanIdentity as Writer,
+          requestId: `act-${id}`,
+          admissionId: `act-${id}`,
+          target: { kind: "host" },
+          incarnation: "test-inc",
+          readReceipts: () => Effect.succeed([]),
+        };
+        const bound = await settle(
+          executor.bind({ page, id }, bindCtx).pipe(Effect.provide(stubReads)),
+        );
         if (beforeRun) await beforeRun();
-        const execution = {
-          prepared,
-          step: ((_k, _key, _in, run) => run(`req-${id}`)) as ActionExecution["step"],
-        } as ActionExecution;
-        return settle(executor.run(ctx, execution).pipe(Effect.provide(attemptLayer)));
+        const { result } = await settle(executor.run(bound.prepared, {} as StepRunner));
+        return result;
       };
 
       // A. Read-only scratch subdirectory causes real EACCES on unchanged bytes: must refuse, roll back target, keep full source intact.
