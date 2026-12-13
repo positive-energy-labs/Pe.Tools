@@ -119,7 +119,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
       await expect
         .poll(() =>
           page.evaluate(() => ({
-            find: document.querySelector("input[placeholder^='Find a command']") !== null,
+            find: document.querySelector('input[aria-label="Find in Revit"]') !== null,
             frame: document.querySelector("iframe") !== null,
           })),
         )
@@ -167,7 +167,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
       // A chord T3 caught is the chord Pe would have run: teach opens the tutorial, find the find.
       const shown = () =>
         page.evaluate(() => ({
-          tutorial: document.querySelector("[data-tutorial-face]") !== null,
+          tutorial: document.querySelector("#pe-manual:popover-open") !== null,
           // An open find holds the desk inert under it (frame/r4.tsx).
           find: document.querySelector<HTMLElement>("[data-r4-desk]")?.inert === true,
         }));
