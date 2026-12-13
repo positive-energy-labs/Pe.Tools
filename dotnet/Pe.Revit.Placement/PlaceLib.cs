@@ -351,6 +351,7 @@ public sealed class SolveDto
     public int Collisions { get; set; }
     public int Exempted { get; set; }
     public int SelfHits { get; set; }
+    public int UnknownPaths { get; set; }
     public List<string> Report { get; set; } = new List<string>();
 }
 

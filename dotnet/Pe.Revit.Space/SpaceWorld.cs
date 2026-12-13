@@ -273,12 +273,12 @@ public sealed class World {
         if (this.Scope is { } scope && !scope.Contains(question))
             throw new ArgumentException($"The question {question} lies outside the scope {scope} this Space world was read for.");
         if (this.Reach is not null)
-            this.RequireCoveredByReach([question]);
+            this.RequireCoveredByReach([AabbCornerPoints(question)]);
         if (!this.Curves && filter?.Kinds?.Contains(PrimKind.Curve2D) == true)
             throw new ArgumentException("This Space world was read without CAD ribbons; prepare one with curves for a Curve2D question.");
     }
 
-    /// <summary>Refuses a multi-part question (e.g. sweep segments or batch probe columns) unless every part is covered by this world's scope and prepared reach.</summary>
+    /// <summary>Refuses a multi-part question (e.g. batch probe columns) unless every part is covered by this world's scope and prepared reach.</summary>
     internal void Require(IReadOnlyList<Aabb> parts, Filter? filter = null) {
         if (this.Scope is { } scope) {
             foreach (var part in parts) {
@@ -287,49 +287,113 @@ public sealed class World {
             }
         }
         if (this.Reach is not null)
-            this.RequireCoveredByReach(parts);
+            this.RequireCoveredByReach(parts.Where(p => p.MinX <= p.MaxX).Select(AabbCornerPoints).ToList());
         if (!this.Curves && filter?.Kinds?.Contains(PrimKind.Curve2D) == true)
             throw new ArgumentException("This Space world was read without CAD ribbons; prepare one with curves for a Curve2D question.");
     }
 
-    private void RequireCoveredByReach(IReadOnlyList<Aabb> parts) {
+    /// <summary>Refuses an oriented multi-part question (e.g. rotated Sweep OBB segments) unless every part's 8 corners lie inside a prepared reach parallelepiped.</summary>
+    internal void RequireCorners(IReadOnlyList<XYZ[]> parts, Filter? filter = null) {
+        var pointSets = new List<(double X, double Y, double Z)[]>(parts.Count);
+        foreach (var corners in parts) {
+            var pts = new (double X, double Y, double Z)[corners.Length];
+            for (var i = 0; i < corners.Length; i++) {
+                var c = corners[i];
+                pts[i] = (c.X, c.Y, c.Z);
+                if (this.Scope is { } scope
+                    && (c.X < scope.MinX - 1e-6 || c.X > scope.MaxX + 1e-6
+                        || c.Y < scope.MinY - 1e-6 || c.Y > scope.MaxY + 1e-6
+                        || c.Z < scope.MinZ - 1e-6 || c.Z > scope.MaxZ + 1e-6))
+                    throw new ArgumentException($"The question lies outside the scope {scope} this Space world was read for.");
+            }
+            pointSets.Add(pts);
+        }
+        if (this.Reach is not null)
+            this.RequireCoveredByReach(pointSets);
+        if (!this.Curves && filter?.Kinds?.Contains(PrimKind.Curve2D) == true)
+            throw new ArgumentException("This Space world was read without CAD ribbons; prepare one with curves for a Curve2D question.");
+    }
+
+    internal void RequireCornerTuples(IReadOnlyList<(double X, double Y, double Z)[]> parts) =>
+        this.RequireCoveredByReach(parts);
+
+    private static (double X, double Y, double Z)[] AabbCornerPoints(Aabb b) => [
+        (b.MinX, b.MinY, b.MinZ), (b.MinX, b.MinY, b.MaxZ), (b.MinX, b.MaxY, b.MinZ), (b.MinX, b.MaxY, b.MaxZ),
+        (b.MaxX, b.MinY, b.MinZ), (b.MaxX, b.MinY, b.MaxZ), (b.MaxX, b.MaxY, b.MinZ), (b.MaxX, b.MaxY, b.MaxZ),
+    ];
+
+    private readonly record struct ReachParallelepiped(
+        double Ox, double Oy, double Oz,
+        double I00, double I01, double I02,
+        double I10, double I11, double I12,
+        double I20, double I21, double I22
+    ) {
+        public static bool TryFrom(IReadOnlyList<double> coords, out ReachParallelepiped p) {
+            p = default;
+            if (coords.Count != 24) return false;
+            // Corner layout matches Aabb.Corners() and Obb.Corners():
+            // 0=(-,-,-), 1=(-,-,+), 2=(-,+,-), 4=(+,-,-).
+            double ox = coords[0], oy = coords[1], oz = coords[2];
+            double ux = coords[12] - ox, uy = coords[13] - oy, uz = coords[14] - oz; // c[4] - c[0]
+            double vx = coords[6] - ox, vy = coords[7] - oy, vz = coords[8] - oz;   // c[2] - c[0]
+            double wx = coords[3] - ox, wy = coords[4] - oy, wz = coords[5] - oz;   // c[1] - c[0]
+            var det = (ux * ((vy * wz) - (vz * wy)))
+                - (vx * ((uy * wz) - (uz * wy)))
+                + (wx * ((uy * vz) - (uz * vy)));
+            if (Math.Abs(det) < 1e-18 || double.IsNaN(det) || double.IsInfinity(det)) return false;
+            var inv = 1.0 / det;
+            p = new ReachParallelepiped(
+                ox, oy, oz,
+                ((vy * wz) - (vz * wy)) * inv, ((vz * wx) - (vx * wz)) * inv, ((vx * wy) - (vy * wx)) * inv,
+                ((uz * wy) - (uy * wz)) * inv, ((ux * wz) - (uz * wx)) * inv, ((uy * wx) - (ux * wy)) * inv,
+                ((uy * vz) - (uz * vy)) * inv, ((uz * vx) - (ux * vz)) * inv, ((ux * vy) - (uy * vx)) * inv);
+            return true;
+        }
+
+        public bool ContainsPoint(double x, double y, double z, double tol = 1e-5) {
+            double dx = x - this.Ox, dy = y - this.Oy, dz = z - this.Oz;
+            var a = (this.I00 * dx) + (this.I01 * dy) + (this.I02 * dz);
+            var b = (this.I10 * dx) + (this.I11 * dy) + (this.I12 * dz);
+            var c = (this.I20 * dx) + (this.I21 * dy) + (this.I22 * dz);
+            return a >= -tol && a <= 1.0 + tol
+                && b >= -tol && b <= 1.0 + tol
+                && c >= -tol && c <= 1.0 + tol;
+        }
+    }
+
+    private void RequireCoveredByReach(IReadOnlyList<(double X, double Y, double Z)[]> parts) {
         if (this.Reach is null) return;
         if (this.Reach.Count == 0)
             throw new ArgumentException("This Space world was prepared with an empty reach; no geometry was loaded.");
 
-        var reachBoxes = new List<Aabb>(this.Reach.Count);
+        var parallelepipeds = new List<ReachParallelepiped>(this.Reach.Count);
         foreach (var coords in this.Reach) {
-            if (coords.Count < 3) continue;
-            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
-            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
-            for (var i = 0; i + 2 < coords.Count; i += 3) {
-                var x = coords[i];
-                var y = coords[i + 1];
-                var z = coords[i + 2];
-                if (x < minX) minX = x; if (x > maxX) maxX = x;
-                if (y < minY) minY = y; if (y > maxY) maxY = y;
-                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-            }
-            if (minX <= maxX) reachBoxes.Add(new Aabb(minX, minY, minZ, maxX, maxY, maxZ));
+            if (ReachParallelepiped.TryFrom(coords, out var p))
+                parallelepipeds.Add(p);
         }
 
-        if (reachBoxes.Count == 0)
+        if (parallelepipeds.Count == 0)
             throw new ArgumentException("This Space world has no valid prepared reach boxes; no geometry was loaded.");
 
-        const double Tol = 1e-6;
         foreach (var part in parts) {
-            if (part.MinX > part.MaxX) continue; // empty AABB
+            if (part.Length == 0) continue;
             var covered = false;
-            foreach (var rb in reachBoxes) {
-                if (rb.MinX - Tol <= part.MinX && rb.MaxX + Tol >= part.MaxX
-                    && rb.MinY - Tol <= part.MinY && rb.MaxY + Tol >= part.MaxY
-                    && rb.MinZ - Tol <= part.MinZ && rb.MaxZ + Tol >= part.MaxZ) {
+            foreach (var rb in parallelepipeds) {
+                var allInside = true;
+                for (var i = 0; i < part.Length; i++) {
+                    var pt = part[i];
+                    if (!rb.ContainsPoint(pt.X, pt.Y, pt.Z)) {
+                        allInside = false;
+                        break;
+                    }
+                }
+                if (allInside) {
                     covered = true;
                     break;
                 }
             }
             if (!covered)
-                throw new ArgumentException($"The question {part} is not covered by the prepared sparse reach of this Space world.");
+                throw new ArgumentException("The question is not covered by the prepared sparse reach of this Space world.");
         }
     }
 

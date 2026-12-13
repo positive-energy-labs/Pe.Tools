@@ -430,7 +430,8 @@ public sealed class PeaSpatialVerbsTests {
             Assert.That(contactSeg.Witnesses!.Single().Relation, Is.EqualTo("HIT"));
         });
 
-        // 7. Outer cube + inner inward-oriented void cavity -> CLEAR inside void, HIT (INSIDE) inside wall!
+        // 7. Multi-shell with negative-volume inner shell: HIT inside solid wall, honest UNKNOWN inside cavity
+        //    (never certifies CLEAR when multi-shell negative-volume nesting lacks per-solid identity).
         var hollowTris = new List<Tri>();
         hollowTris.AddRange(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true));
         hollowTris.AddRange(InvertTriangles(BoxTriangles(5, 5, 5, 15, 15, 15, includeTop: true)));
@@ -443,10 +444,25 @@ public sealed class PeaSpatialVerbsTests {
             [hollowSource], complete, [(1.5, 10, 10), (3.5, 10, 10)],
             widthFt: 1.0, heightFt: 1.0, clearanceFt: 0.5, Filter.Default).Segments.Single();
         Assert.Multiple(() => {
-            Assert.That(inVoidSeg.Verdict, Is.EqualTo("CLEAR"), "Sweep strictly inside inward-oriented void cavity must certify CLEAR.");
+            Assert.That(inVoidSeg.Verdict, Is.EqualTo("UNKNOWN"), "Ambiguous negative-volume inner shell in multi-shell soup must report honest UNKNOWN, never false CLEAR.");
+            Assert.That(inVoidSeg.ClearanceReason, Is.EqualTo("non-manifold-enclosure"));
             Assert.That(inWallSeg.Verdict, Is.EqualTo("HIT"), "Sweep inside solid wall between outer shell and void must report HIT.");
             Assert.That(inWallSeg.ClearanceReason, Is.EqualTo("inside-solid"));
         });
+
+        // 7b. R2-V4 counterexample: L-prism + overlapping inverted box at (9,9,5) MUST NOT cancel into CLEAR!
+        var lPlusInvTris = new List<Tri>();
+        lPlusInvTris.AddRange(MakeLShapeClosedElement(409, "Generic Models").Tris);
+        lPlusInvTris.AddRange(InvertTriangles(BoxTriangles(8, 8, 2, 14, 14, 8, includeTop: true)));
+        Assert.That(Verbs.EvaluateContainment(9, 9, 5, lPlusInvTris), Is.EqualTo(Verbs.ContainmentResult.Indeterminate),
+            "Overlapping L-prism and inverted box must be Indeterminate, never Outside/CLEAR.");
+
+        // 7c. R2-V4 counterexample: Doubly-reversed hollow cube at cavity MUST NOT report Inside or CLEAR!
+        var revHollowTris = new List<Tri>();
+        revHollowTris.AddRange(InvertTriangles(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true)));
+        revHollowTris.AddRange(BoxTriangles(5, 5, 5, 15, 15, 15, includeTop: true));
+        Assert.That(Verbs.EvaluateContainment(10, 10, 10, revHollowTris), Is.EqualTo(Verbs.ContainmentResult.Indeterminate),
+            "Doubly-reversed hollow cube at cavity must be Indeterminate.");
 
         // 8. Standalone inverted closed solid (negative volume, no enclosing outer shell) -> HIT (INSIDE), NEVER CLEAR!
         var invertedCube = new ElementMesh(408, "Generic Models", new Aabb(0, 0, 0, 20, 20, 20),
@@ -511,6 +527,25 @@ public sealed class PeaSpatialVerbsTests {
         Assert.DoesNotThrow(() => sparseReachWorld.Require(new Aabb(1, 1, 1, 9, 9, 9)));
         Assert.Throws<ArgumentException>(() => sparseReachWorld.Require(new Aabb(50, 50, 50, 60, 60, 60)),
             "Question inside Scope but outside sparse Reach must be refused.");
+
+        // Rotated narrow diagonal sparse reach (R2-V4 B011): corners along y=x from (0,0) to (10,10), half-width 1 ft.
+        // Its host-axis AABB covers [0..10, 0..10], so (0.5, 9.5) is inside the host AABB yet outside the diagonal OBB!
+        var d = 1.0 / Math.Sqrt(2.0);
+        // 8 corners in (-,-,-),(-,-,+),(-,+,-),(-,+,+),(+,-,-),(+,-,+),(+,+,-),(+,+,+) layout:
+        // origin = (0 - d, 0 + d, 0), along = (10, 10, 0), across = (2*d, -2*d, 0), up = (0, 0, 10)
+        var diagCoords = new List<double>(24);
+        foreach (var sx in new[] { 0.0, 1.0 })
+            foreach (var sy in new[] { 0.0, 1.0 })
+                foreach (var sz in new[] { 0.0, 1.0 }) {
+                    diagCoords.Add((-d) + (sx * 10.0) + (sy * 2.0 * d));
+                    diagCoords.Add((+d) + (sx * 10.0) - (sy * 2.0 * d));
+                    diagCoords.Add(sz * 10.0);
+                }
+        var diagWorld = new World("doc-host", 1, new Aabb(-2, -2, 0, 12, 12, 10)) { Reach = [diagCoords] };
+        Assert.DoesNotThrow(() => diagWorld.Require(new Aabb(4.5, 4.5, 1, 5.5, 5.5, 9)),
+            "Box inside the diagonal OBB reach must be accepted.");
+        Assert.Throws<ArgumentException>(() => diagWorld.Require(new Aabb(0.5, 8.5, 1, 1.5, 9.5, 9)),
+            "Off-diagonal box inside host AABB yet outside rotated OBB reach must be refused.");
     }
 
     [Test]
@@ -560,6 +595,22 @@ public sealed class PeaSpatialVerbsTests {
             Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions).Samples!.Single();
         Assert.That(noCeilingSample.CeilingSoffitZ, Is.Null);
         Assert.That(noCeilingSample.ClearBandFt, Is.Null);
+
+        // Case 4 (R2-V4 B013): Duct occupying 8..10 ft straddles the 9 ft ceiling -> ClearBandFt MUST be 0.0 (NOT 1.0 from top exit surface!).
+        var straddleElements = new[] {
+            MakeBoxElement(511, "Floors", 0, 0, -1, 20, 20, 0),
+            MakeBoxElement(512, "Ceilings", 0, 0, 9, 20, 20, 9.2),
+            MakeBoxElement(513, "Structural Framing", 0, 0, 12, 20, 20, 13.5),
+            MakeBoxElement(514, "Ducts", 0, 0, 8.0, 20, 20, 10.0), // straddles ceiling!
+        };
+        var straddleSample = Verbs.ProbeBatchCore(
+            [BuildSource(straddleElements)], CompleteEvidence().Summarize(), [0.0], [(10, 10, 5)],
+            Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions).Samples!.Single();
+        Assert.Multiple(() => {
+            Assert.That(straddleSample.CeilingSoffitZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(straddleSample.LowestMepZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(straddleSample.ClearBandFt, Is.EqualTo(0.0).Within(1e-4), "Duct straddling 8..10 ft across 9 ft ceiling must yield 0.0 ft clear plenum, not 1.0 ft.");
+        });
     }
 
     [Test]

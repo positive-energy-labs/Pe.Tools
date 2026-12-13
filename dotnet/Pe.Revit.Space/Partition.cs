@@ -599,10 +599,12 @@ internal sealed class Partition {
             box = IncludeCorner(box, transform, max.X, min.Y, max.Z);
             box = IncludeCorner(box, transform, min.X, max.Y, max.Z);
             box = IncludeCorner(box, transform, max.X, max.Y, max.Z);
-            return !double.IsFinite(box.MinX) || !double.IsFinite(box.MinY) || !double.IsFinite(box.MinZ)
-                || !double.IsFinite(box.MaxX) || !double.IsFinite(box.MaxY) || !double.IsFinite(box.MaxZ)
+            return !IsFinite(box.MinX) || !IsFinite(box.MinY) || !IsFinite(box.MinZ)
+                || !IsFinite(box.MaxX) || !IsFinite(box.MaxY) || !IsFinite(box.MaxZ)
                 || box.MinX > box.MaxX || box.MinY > box.MaxY || box.MinZ > box.MaxZ ? null : box;
         } catch { return null; }
+
+        static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
         static Aabb IncludeCorner(Aabb acc, Transform xf, double x, double y, double z) {
             var p = xf.OfPoint(new XYZ(x, y, z));

@@ -329,7 +329,7 @@ internal static class Report
         var avoid = new HashSet<string>(s.Avoid, StringComparer.OrdinalIgnoreCase);
         double clearFt = s.ClearanceIn / 12.0;
 
-        int collisions = 0, exempted = 0, passes = 0, nears = 0;
+        int collisions = 0, exempted = 0, passes = 0, nears = 0, unknowns = 0;
         foreach (var p in s.Paths)
         {
             double halfH = (p.Shape == "rect" ? p.HeightIn : p.DiaIn) / 24.0;
@@ -382,10 +382,11 @@ internal static class Report
                 }
             }
             p.Collisions = pathHits;
-            p.MinClearIn = minClear;
-            p.Pinch = pinch;
+            p.MinClearIn = anyUnknown ? double.NaN : minClear;
+            p.Pinch = anyUnknown ? (unknownReason ?? "unknown") : pinch;
             collisions += pathHits;
-            if (pathHits == 0 && minClear < 11.9)
+            if (anyUnknown) unknowns++;
+            if (pathHits == 0 && !anyUnknown && minClear < 11.9)
             {
                 nears++;
                 string tight = minClear < s.ClearanceIn ? $"  [TIGHT: < clearanceIn {s.ClearanceIn:F1}]" : "";
@@ -415,9 +416,9 @@ internal static class Report
                 }
             }
 
-        s.Collisions = collisions; s.Exempted = exempted; s.SelfHits = selfHits;
+        s.Collisions = collisions; s.Exempted = exempted; s.SelfHits = selfHits; s.UnknownPaths = unknowns;
         double totLen = s.Paths.Sum(p => p.LengthFt);
-        Say($"SUMMARY '{s.IntentName}': {s.Paths.Count} paths | {totLen:F0} ft | HARD {collisions} | PASS {passes} | NEAR {nears} | self-overlaps {selfHits} | exempted-at-connections {exempted}");
+        Say($"SUMMARY '{s.IntentName}': {s.Paths.Count} paths | {totLen:F0} ft | HARD {collisions} | UNKNOWN {unknowns} | PASS {passes} | NEAR {nears} | self-overlaps {selfHits} | exempted-at-connections {exempted}");
     }
 
     // Endpoint honesty: when trunk.from/to was declared as {"element": id}, measure the gap from
@@ -469,6 +470,8 @@ internal static class Report
 
     public static string Verdict(SolveDto s, bool committed)
     {
+        if (s.UnknownPaths > 0)
+            return $"VERDICT: {s.UnknownPaths} path(s) have uncertified UNKNOWN clearance (unloaded link or non-manifold enclosure). Inspect coverage/geometry before committing.";
         if (s.Collisions == 0 && s.SelfHits == 0)
             return committed
                 ? "VERDICT: clear. Export evidence via ExportPlan()/ExportIso() and hand back."

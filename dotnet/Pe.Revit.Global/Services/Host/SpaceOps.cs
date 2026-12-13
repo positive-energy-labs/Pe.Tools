@@ -120,8 +120,8 @@ internal static class SpaceOps {
         try {
             var root = cacheRoot ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-evidence");
             Directory.CreateDirectory(root);
-            // Canonicalize ObservedAt so identical evidence produces the same cache file id across timestamps.
-            var canonicalJson = SliceJson.SerializeCompact(evidence with { ObservedAt = DateTime.UnixEpoch });
+            // Canonicalize ObservedAt so identical evidence produces the same cache file id across timestamps (net48-safe).
+            var canonicalJson = SliceJson.SerializeCompact(evidence with { ObservedAt = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc) });
             string sha;
             using (var hash = SHA256.Create())
                 sha = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(canonicalJson))).Replace("-", "").ToLowerInvariant();

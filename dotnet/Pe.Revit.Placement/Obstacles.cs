@@ -245,7 +245,7 @@ internal sealed class ObstacleIndex
     {
         if (_world is not null)
         {
-            var hits = SweepBoxes(x - padXY, y - padXY, z0 - clearZ, x + padXY, y + padXY, z1 + clearZ, clearanceFt: 0.0, maxWitnesses: 256);
+            var hits = SweepBoxes(x - padXY, y - padXY, z0 - clearZ, x + padXY, y + padXY, z1 + clearZ, clearanceFt: 0.0, maxWitnesses: int.MaxValue);
             if (hits is not null)
             {
                 var result = hits.Where(b => avoid(b.Group)).ToList();
@@ -262,7 +262,7 @@ internal sealed class ObstacleIndex
     {
         if (_world is not null)
         {
-            var hits = SweepBoxes(sx0, sy0, sz0, sx1, sy1, sz1, clearanceFt: 0.0, maxWitnesses: 256);
+            var hits = SweepBoxes(sx0, sy0, sz0, sx1, sy1, sz1, clearanceFt: 0.0, maxWitnesses: int.MaxValue);
             if (hits is not null)
             {
                 hits.AddRange(Boxes.Where(b => (b.Group == "keepout" || b.Group == "trunk")

@@ -323,10 +323,8 @@ public static class Verbs {
         int maxWitnesses = DefaultMaxSweepWitnesses
     ) {
         filter ??= Filter.Default;
-        var segReachBoxes = SweepReach(polyline, widthFt, heightFt, clearanceFt)
-            .Select(corners => Bounds([corners]))
-            .ToList();
-        world.Require(segReachBoxes, filter);
+        var segReachCorners = SweepReach(polyline, widthFt, heightFt, clearanceFt);
+        world.RequireCorners(segReachCorners, filter);
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var evidence = world.EvidenceFor(touched, filter);
         var sources = touched.Select(ManagedSource.From).ToArray();
@@ -632,28 +630,27 @@ public static class Verbs {
             windings[i] = w;
         }
 
+        if (shells.Count == 1) {
+            var mag = Math.Abs(windings[0]);
+            if (mag > 0.5) return ContainmentResult.Inside;
+            return mag <= 0.05 ? ContainmentResult.Outside : ContainmentResult.Indeterminate;
+        }
+
+        // Without per-solid identity, a negative-volume shell in a multi-shell element is ambiguous
+        // between an interior void cavity and an inverted overlapping solid. Never allow a negative-volume
+        // shell enclosing p to cancel a positive shell into a false CLEAR (B010).
         var totalWinding = 0.0;
         for (var i = 0; i < shells.Count; i++) {
             var w = windings[i];
             if (shells[i].SignedVolume < 0.0) {
-                var negVol = -shells[i].SignedVolume;
-                var hasEnclosingPositiveShell = false;
-                for (var j = 0; j < shells.Count; j++) {
-                    if (j == i || shells[j].SignedVolume <= negVol) continue;
-                    if (!ContainsBoxWithTol(shells[j].Box, shells[i].Box, 1e-4)) continue;
-                    // If p lies inside the negative shell, a true enclosing outer shell must also enclose p.
-                    if (Math.Abs(w) <= 0.05 || windings[j] > 0.5) {
-                        hasEnclosingPositiveShell = true;
-                        break;
-                    }
-                }
-                if (!hasEnclosingPositiveShell) w = -w;
+                if (Math.Abs(w) > 0.5) return ContainmentResult.Indeterminate;
+                continue;
             }
+            if (w < -0.05) return ContainmentResult.Indeterminate;
             totalWinding += w;
         }
 
         if (totalWinding > 0.5) return ContainmentResult.Inside;
-        if (totalWinding < -0.05) return ContainmentResult.Indeterminate;
         return Math.Abs(totalWinding) <= 0.05 ? ContainmentResult.Outside : ContainmentResult.Indeterminate;
     }
 
@@ -1175,38 +1172,66 @@ public static class Verbs {
             double? lowestMepAboveCeilingZ = null;
             if (ceilingSoffitZ is { } soffit) {
                 var plenumOriginZ = soffit + 1e-4;
-                var plenumMaxDist = maxDistanceFt - (plenumOriginZ - pz);
-                var needStructPlenumRay = structZ is { } s0 && s0 <= plenumOriginZ;
-                var needMepPlenumRay = mepZ is { } m0 && m0 <= plenumOriginZ;
-                if (!needStructPlenumRay && structZ is { } sAbove && sAbove > plenumOriginZ)
-                    lowestStructureAboveCeilingZ = sAbove;
-                if (!needMepPlenumRay && mepZ is { } mAbove && mAbove > plenumOriginZ)
-                    lowestMepAboveCeilingZ = mAbove;
+                var maxZ = pz + maxDistanceFt;
+                // Scan exact vertical ray-triangle intervals per element so an obstruction that straddles
+                // the ceiling (entering below soffit and exiting above soffit) yields 0.0 ft clear plenum
+                // instead of mistaking its top exit surface for open headroom (B013).
+                var structIntervals = new Dictionary<(int Source, long ElementId), (double MinZ, double MaxZ)>();
+                var mepIntervals = new Dictionary<(int Source, long ElementId), (double MinZ, double MaxZ)>();
 
-                if (plenumMaxDist > 0.0 && (needStructPlenumRay || needMepPlenumRay)) {
-                    foreach (var s in sources) {
-                        var prims = s.Prims;
-                        bool Wants(int pi) => filter.Wants(prims[pi], s.DocumentKey, s.Placement);
-                        if (needStructPlenumRay) {
-                            bool StructurePred(Tri t) => Wants(t.Prim) && IsStructureCategory(prims[t.Prim].Category);
-                            if (s.Bvh.FirstHitAlongRay(px, py, plenumOriginZ, 0, 0, 1, plenumMaxDist, StructurePred, out var dsAbove, out _)
-                                && dsAbove > 0.0) {
-                                var z = Math.Round(plenumOriginZ + dsAbove, 6);
-                                if (z > plenumOriginZ && (lowestStructureAboveCeilingZ is null || z < lowestStructureAboveCeilingZ.Value))
-                                    lowestStructureAboveCeilingZ = z;
-                            }
-                        }
-                        if (needMepPlenumRay) {
-                            bool MepPred(Tri t) => Wants(t.Prim) && IsMepCategory(prims[t.Prim].Category);
-                            if (s.Bvh.FirstHitAlongRay(px, py, plenumOriginZ, 0, 0, 1, plenumMaxDist, MepPred, out var dmAbove, out _)
-                                && dmAbove > 0.0) {
-                                var z = Math.Round(plenumOriginZ + dmAbove, 6);
-                                if (z > plenumOriginZ && (lowestMepAboveCeilingZ is null || z < lowestMepAboveCeilingZ.Value))
-                                    lowestMepAboveCeilingZ = z;
+                foreach (var s in sources) {
+                    var prims = s.Prims;
+                    var tris = s.Tris;
+                    var starts = s.Starts;
+                    for (var pi = 0; pi < prims.Length; pi++) {
+                        var row = prims[pi];
+                        if (px < row.Box.MinX - 1e-6 || px > row.Box.MaxX + 1e-6
+                            || py < row.Box.MinY - 1e-6 || py > row.Box.MaxY + 1e-6
+                            || row.Box.MaxZ < pz || row.Box.MinZ > maxZ) continue;
+                        var isStruct = IsStructureCategory(row.Category);
+                        var isMep = !isStruct && IsMepCategory(row.Category);
+                        if (!isStruct && !isMep) continue;
+                        if (!filter.Wants(row, s.DocumentKey, s.Placement)) continue;
+
+                        var tStart = starts[pi];
+                        var tEnd = starts[pi + 1];
+                        var elemKey = (s.Source, row.ElementId);
+                        var dict = isStruct ? structIntervals : mepIntervals;
+                        for (var k = tStart; k < tEnd; k++) {
+                            if (!RayHitsTriUp(px, py, pz, maxDistanceFt, in tris[k], out var dist)) continue;
+                            var hitZ = pz + dist;
+                            if (!dict.TryGetValue(elemKey, out var span)) {
+                                dict[elemKey] = (hitZ, hitZ);
+                            } else {
+                                dict[elemKey] = (Math.Min(span.MinZ, hitZ), Math.Max(span.MaxZ, hitZ));
                             }
                         }
                     }
                 }
+
+                static double? LowestAboveOrStraddling(
+                    Dictionary<(int Source, long ElementId), (double MinZ, double MaxZ)> intervals,
+                    double soffitZ,
+                    double originZ
+                ) {
+                    double? best = null;
+                    foreach (var span in intervals.Values) {
+                        double z;
+                        if (span.MinZ <= originZ && span.MaxZ > originZ) {
+                            z = soffitZ; // Obstruction physically occupies the ceiling plane into the plenum.
+                        } else if (span.MinZ > originZ) {
+                            z = span.MinZ;
+                        } else {
+                            continue;
+                        }
+                        var rounded = Math.Round(z, 6);
+                        if (best is null || rounded < best.Value) best = rounded;
+                    }
+                    return best;
+                }
+
+                lowestStructureAboveCeilingZ = LowestAboveOrStraddling(structIntervals, soffit, plenumOriginZ);
+                lowestMepAboveCeilingZ = LowestAboveOrStraddling(mepIntervals, soffit, plenumOriginZ);
             }
 
             double? clearBandFt = null;
@@ -1241,6 +1266,26 @@ public static class Verbs {
 
     private static bool IsCeilingCategory(string category) =>
         string.Equals(category, "Ceilings", StringComparison.OrdinalIgnoreCase);
+
+    private static bool RayHitsTriUp(double ox, double oy, double oz, double maxDist, in Tri t, out double dist) {
+        dist = 0;
+        double e1x = t.B.X - t.A.X, e1y = t.B.Y - t.A.Y, e1z = t.B.Z - t.A.Z;
+        double e2x = t.C.X - t.A.X, e2y = t.C.Y - t.A.Y, e2z = t.C.Z - t.A.Z;
+        // Ray direction is (0, 0, 1): h = d x e2 = (-e2y, e2x, 0).
+        var a = (-e2y * e1x) + (e2x * e1y);
+        if (Math.Abs(a) < 1e-12) return false;
+        var f = 1.0 / a;
+        double sx = ox - t.A.X, sy = oy - t.A.Y, sz = oz - t.A.Z;
+        var u = f * ((-e2y * sx) + (e2x * sy));
+        if (u < -1e-7 || u > 1.0 + 1e-7) return false;
+        double qx = (sy * e1z) - (sz * e1y), qy = (sz * e1x) - (sx * e1z), qz = (sx * e1y) - (sy * e1x);
+        var v = f * qz;
+        if (v < -1e-7 || u + v > 1.0 + 1e-7) return false;
+        var d = f * ((e2x * qx) + (e2y * qy) + (e2z * qz));
+        if (d < 0.0 || d > maxDist) return false;
+        dist = d;
+        return true;
+    }
 
     private static bool IsStructureCategory(string category) => StructureCategories.Contains(category);
 
