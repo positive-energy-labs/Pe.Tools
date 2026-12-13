@@ -458,14 +458,30 @@ internal sealed class Partition {
             if (host && DocumentClock.LastUncertainSeq(this.DocumentKey) > DocumentClock.LastSaveSeq(this.DocumentKey)) return null;
             using var version = Document.GetDocumentVersion(this.Doc);
             if (version.VersionGUID == Guid.Empty || version.NumberOfSaves < 1) return null;
+            var worksets = host ? LinkedGeometryStore.OpenWorksets(this.Doc) : store.Worksets;
+            var options = PrimaryDesignOptions(this.Doc);
             return new ElementManifestStore(store.SegmentDirectory, $"{version.VersionGUID:D}|{version.NumberOfSaves}",
-                host ? LinkedGeometryStore.OpenWorksets(this.Doc) : store.Worksets, lifetime, host, id => {
+                options.Length == 0 ? worksets : $"{worksets}|opt:{options}", lifetime, host, id => {
                     if (this.Doc.GetElement(id.ToElementId()) is not { } element) return null;
                     return this.Describe(element, this.SceneBounds(element), Ingest.Allowed(element), Demolished(element));
                 });
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             Log.Debug(ex, "Element manifest unavailable for {Document}", this.DocumentKey);
             return null;
+        }
+    }
+
+    private static string PrimaryDesignOptions(Document doc) {
+        try {
+            using var collector = new FilteredElementCollector(doc).OfClass(typeof(DesignOption));
+            var ids = new List<long>();
+            foreach (var element in collector)
+                if (element is DesignOption option && option.IsPrimary) ids.Add(option.Id.Value());
+            if (ids.Count == 0) return string.Empty;
+            ids.Sort();
+            return string.Join(",", ids);
+        } catch {
+            return string.Empty;
         }
     }
 
@@ -527,6 +543,7 @@ internal sealed class Partition {
     }
 
     internal SceneReach ResolveWarm(ReachPlan plan, bool includeCurves, Aabb? crop = null, SceneBudget? budget = null) {
+        this.CloseManifest();
         if (plan.Keep.Count != 0) this._manifest = this.OpenManifest();
         return this.Load(plan, excludeDemolished: budget is not null, includeCurves: includeCurves, crop: crop, budget: budget);
     }

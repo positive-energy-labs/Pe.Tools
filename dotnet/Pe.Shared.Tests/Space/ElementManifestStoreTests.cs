@@ -195,4 +195,48 @@ public sealed class ElementManifestStoreTests {
         Assert.That(reader.Stats.Hits, Is.EqualTo(1));
         LinkedGeometryStore.ResetIndexForTests(this.Link);
     }
+
+    [Test]
+    public void CrossProcessMtimeTouchPreservesResidentWitnessWithoutReprobing() {
+        var entry = Entry(11);
+        using (var writer = this.Open(live: _ => entry)) writer.Record(entry);
+        var path = this.Files.Single();
+        // Simulate another process touching mtime on the unchanged .pman file.
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(5));
+        var probes = 0;
+        using var reader = this.Open(live: _ => { probes++; return entry; });
+        Assert.That(reader.TryGet(11, out var hit), Is.True);
+        Assert.That(hit, Is.EqualTo(entry));
+        Assert.That(probes, Is.Zero, "Cross-process mtime touch on identical digest must keep resident witness with zero live probes (B016).");
+    }
+
+    [Test]
+    public void PruneSkipsLockedManifestAndSweepsStaleTemporaryFiles() {
+        var e1 = Entry(21);
+        var e2 = Entry(22);
+        using (var w1 = new Manifest(this.Link, "v1|1", "1", this._open, false, _ => e1)) w1.Record(e1);
+        using (var w2 = new Manifest(this.Link, "v2|1", "1", this._open, false, _ => e2)) w2.Record(e2);
+        var files = this.Files.OrderBy(p => p).ToArray();
+        Assert.That(files, Has.Length.EqualTo(2));
+        var locked = files[0];
+        var other = files[1];
+        File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddDays(-40));
+        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddDays(-35));
+
+        var staleTmp = Path.Combine(this.Link, "abandoned.pman.tmp");
+        var freshTmp = Path.Combine(this.Link, "active.pman.tmp");
+        File.WriteAllBytes(staleTmp, [1, 2, 3]);
+        File.WriteAllBytes(freshTmp, [4, 5, 6]);
+        File.SetLastWriteTimeUtc(staleTmp, DateTime.UtcNow.AddHours(-2));
+
+        // Hold an exclusive lock (FileShare.None) on the oldest manifest so Delete throws IOException.
+        using (var hold = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None)) {
+            Manifest.Prune(this._root, linkBytes: 0, hostBytes: 0);
+        }
+
+        Assert.That(File.Exists(locked), Is.True, "Locked manifest could not be deleted.");
+        Assert.That(File.Exists(other), Is.False, "Locked oldest manifest must not abort pruning of subsequent manifests (B019).");
+        Assert.That(File.Exists(staleTmp), Is.False, "Orphaned >1h *.pman.tmp must be swept (B019).");
+        Assert.That(File.Exists(freshTmp), Is.True, "Active recent *.pman.tmp must be preserved.");
+    }
 }

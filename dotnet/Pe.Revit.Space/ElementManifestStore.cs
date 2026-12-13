@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using Pe.Revit.Loader.Documents;
 using Serilog;
 using OpenLifetime = Pe.Revit.Space.LinkedGeometryStore.OpenLifetime;
@@ -54,11 +56,16 @@ internal sealed class ElementManifestStore : IDisposable {
     private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     private static readonly ConcurrentDictionary<string, Snapshot> Resident = new(StringComparer.OrdinalIgnoreCase);
 
-    private sealed class Snapshot(Dictionary<long, Entry> entries, FileInfo file) {
+    private sealed class Snapshot(Dictionary<long, Entry> entries, long length, long stampTicks, byte[] digest) {
         internal readonly Dictionary<long, Entry> Entries = entries;
         internal readonly long[] Ids = entries.Keys.ToArray();
-        internal readonly long Length = file.Length;
-        internal DateTime Stamp = file.LastWriteTimeUtc;
+        internal readonly long Length = length;
+        internal readonly byte[] Digest = digest;
+        private long _stampTicks = stampTicks;
+        internal long StampTicks {
+            get => Interlocked.Read(ref this._stampTicks);
+            set => Interlocked.Exchange(ref this._stampTicks, value);
+        }
         internal readonly ConcurrentDictionary<OpenLifetime, bool> Witnesses = new();
     }
 
@@ -86,13 +93,20 @@ internal sealed class ElementManifestStore : IDisposable {
                 Resident.TryRemove(this._path, out _);
                 return;
             }
-            if (!Resident.TryGetValue(this._path, out var snapshot) || file.Length != snapshot.Length || file.LastWriteTimeUtc != snapshot.Stamp)
+            var stampTicks = file.LastWriteTimeUtc.Ticks;
+            if (!Resident.TryGetValue(this._path, out var snapshot)
+                || file.Length != snapshot.Length
+                || (stampTicks != snapshot.StampTicks && !HasMatchingDigest(file.FullName, snapshot.Length, snapshot.Digest))) {
                 Resident[this._path] = snapshot = this.Read(file);
+            } else if (stampTicks != snapshot.StampTicks) {
+                snapshot.StampTicks = stampTicks;
+            }
             if (!this.Verify(snapshot)) return;
             this._snapshot = snapshot;
-            if (snapshot.Stamp < DateTime.UtcNow.AddDays(-1)) {
-                file.LastWriteTimeUtc = DateTime.UtcNow;
-                snapshot.Stamp = file.LastWriteTimeUtc;
+            if (new DateTime(snapshot.StampTicks, DateTimeKind.Utc) < DateTime.UtcNow.AddDays(-1)) {
+                var now = DateTime.UtcNow;
+                file.LastWriteTimeUtc = now;
+                snapshot.StampTicks = now.Ticks;
             }
         } catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or FormatException or ArgumentException) {
             this.Discard(ex);
@@ -143,17 +157,33 @@ internal sealed class ElementManifestStore : IDisposable {
         catch (Exception ex) { Log.Debug(ex, "Manifest removal failed at {Path}", this._path); }
     }
 
+    private static bool HasMatchingDigest(string path, long expectedLength, byte[] expectedDigest) {
+        try {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length != expectedLength || expectedLength < 80) return false;
+            stream.Position = expectedLength - 36;
+            using var reader = new BinaryReader(stream, Utf8);
+            var digest = reader.ReadBytes(32);
+            var footer = reader.ReadInt32();
+            return footer == Footer && digest.SequenceEqual(expectedDigest);
+        } catch {
+            return false;
+        }
+    }
+
     // PMAN, schema, SHA256(identity), count, records, SHA256(header + records), NAMP.
     private Snapshot Read(FileInfo file) {
         using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (stream.Length is < 80 or > MaxBytes) throw new InvalidDataException("Invalid manifest size");
-        using var bytes = new MemoryStream((int)stream.Length);
+        var streamLength = stream.Length;
+        if (streamLength is < 80 or > MaxBytes) throw new InvalidDataException("Invalid manifest size");
+        using var bytes = new MemoryStream((int)streamLength);
         stream.CopyTo(bytes);
         var end = (int)bytes.Length - 36;
         bytes.Position = end;
         using var reader = new BinaryReader(bytes, Utf8);
         using var sha = SHA256.Create();
-        if (!sha.ComputeHash(bytes.GetBuffer(), 0, end).SequenceEqual(reader.ReadBytes(32)) || reader.ReadInt32() != Footer)
+        var digest = reader.ReadBytes(32);
+        if (!sha.ComputeHash(bytes.GetBuffer(), 0, end).SequenceEqual(digest) || reader.ReadInt32() != Footer)
             throw new InvalidDataException("Invalid manifest checksum");
         bytes.Position = 0;
         if (reader.ReadInt32() != Magic || reader.ReadInt32() != Schema || !this._identity.SequenceEqual(reader.ReadBytes(32)))
@@ -176,11 +206,12 @@ internal sealed class ElementManifestStore : IDisposable {
             entries.Add(id, new Entry(id, uid, version, box, categoryId, name, flags & ~Traits.HasLocalBox));
         }
         if (bytes.Position != end) throw new InvalidDataException("Invalid manifest length");
-        return new Snapshot(entries, file);
+        file.Refresh();
+        return new Snapshot(entries, bytes.Length, file.LastWriteTimeUtc.Ticks, digest);
         static bool Valid(double min, double max) => min <= max && !double.IsInfinity(min) && !double.IsInfinity(max);
     }
 
-    private void Write(string temp, Dictionary<long, Entry> entries) {
+    private (long Length, byte[] Digest) Write(string temp, Dictionary<long, Entry> entries) {
         using var bytes = new MemoryStream();
         using var writer = new BinaryWriter(bytes, Utf8, true);
         writer.Write(Magic);
@@ -201,11 +232,28 @@ internal sealed class ElementManifestStore : IDisposable {
             if (bytes.Length + 36 > MaxBytes) throw new IOException("Manifest exceeds size limit");
         }
         using var sha = SHA256.Create();
-        writer.Write(sha.ComputeHash(bytes.GetBuffer(), 0, (int)bytes.Length));
+        var digest = sha.ComputeHash(bytes.GetBuffer(), 0, (int)bytes.Length);
+        writer.Write(digest);
         writer.Write(Footer);
         using var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Delete);
         bytes.WriteTo(file);
         file.Flush(true);
+        return (bytes.Length, digest);
+    }
+
+#if !NET5_0_OR_GREATER
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileEx(string existingFileName, string newFileName, uint flags);
+#endif
+
+    private static void AtomicOverwriteMove(string temp, string dest) {
+#if NET5_0_OR_GREATER
+        File.Move(temp, dest, overwrite: true);
+#else
+        const uint MoveFileReplaceExisting = 0x1;
+        if (!MoveFileEx(temp, dest, MoveFileReplaceExisting))
+            throw new IOException($"Atomic manifest move failed (Win32 {Marshal.GetLastWin32Error()})");
+#endif
     }
 
     public void Dispose() {
@@ -219,10 +267,10 @@ internal sealed class ElementManifestStore : IDisposable {
                 foreach (var id in entries.Keys.Where(this.Dirty).ToArray()) entries.Remove(id);
             if (entries.Count is 0 or > MaxEntries) return;
             Directory.CreateDirectory(directory);
-            this.Write(temp, entries);
-            if (File.Exists(this._path)) File.Replace(temp, this._path, null);
-            else File.Move(temp, this._path);
-            var snapshot = new Snapshot(entries, new FileInfo(this._path));
+            var (length, digest) = this.Write(temp, entries);
+            AtomicOverwriteMove(temp, this._path);
+            var info = new FileInfo(this._path);
+            var snapshot = new Snapshot(entries, length, info.Exists ? info.LastWriteTimeUtc.Ticks : DateTime.UtcNow.Ticks, digest);
             // Witness on the publishing API turn so even the very next read needs no native probes.
             if (this.Verify(snapshot)) Resident[this._path] = snapshot;
             var group = new DirectoryInfo(directory).Parent;
@@ -257,18 +305,26 @@ internal sealed class ElementManifestStore : IDisposable {
     private static void PruneGroup(DirectoryInfo group, long limit) {
         try {
             if (!group.Exists) return;
+            var staleTmpCutoff = DateTime.UtcNow.AddHours(-1);
+            foreach (var tmp in group.GetFiles("*.pman.tmp", SearchOption.AllDirectories)) {
+                try {
+                    if (tmp.LastWriteTimeUtc < staleTmpCutoff) tmp.Delete();
+                } catch (Exception ex) { Log.Debug(ex, "Stale manifest tmp cleanup skipped for {Path}", tmp.FullName); }
+            }
             var files = group.GetFiles("*.pman", SearchOption.AllDirectories).OrderBy(f => f.LastWriteTimeUtc).ToArray();
             var total = files.Sum(f => f.Length);
             var cutoff = DateTime.UtcNow.AddDays(-30);
             foreach (var file in files) {
                 if (file.LastWriteTimeUtc >= cutoff && total <= limit) break;
-                var stamp = file.LastWriteTimeUtc;
-                file.Refresh();
-                if (!file.Exists || stamp != file.LastWriteTimeUtc) continue;
-                var size = file.Length;
-                file.Delete();
-                Resident.TryRemove(file.FullName, out _);
-                total -= size;
+                try {
+                    var stamp = file.LastWriteTimeUtc;
+                    file.Refresh();
+                    if (!file.Exists || stamp != file.LastWriteTimeUtc) continue;
+                    var size = file.Length;
+                    file.Delete();
+                    Resident.TryRemove(file.FullName, out _);
+                    total -= size;
+                } catch (Exception ex) { Log.Debug(ex, "Manifest prune skipped locked file {Path}", file.FullName); }
             }
         } catch (Exception ex) { Log.Debug(ex, "Manifest cleanup failed at {Path}", group.FullName); }
     }
