@@ -9,7 +9,7 @@
  * One Layer builds all four, so Stop (`RunRegistry.apply`) reaches `cancelRun` and every write
  * door reads the same run book synchronously inside its own transaction, with no Layer cycle.
  */
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import {
   Cause,
   Clock,
@@ -568,27 +568,39 @@ function heldClaims(db: CoreDb, draft: Draft): ReadonlyArray<Claim> {
 /** The first of `claims` another stored row still holds, as a refusal; null when all are free. */
 function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null {
   if (!claims.length) return null;
-  const holders = db
-    .select({ json: command.receiptJson })
-    .from(command)
-    .where(sql`json_array_length(${command.receiptJson}, '$.claims') > 0`)
-    .all()
-    .map(({ json }) => JSON.parse(json) as Draft);
-  for (const holder of holders)
-    for (const held of heldClaims(db, holder)) {
-      const claim = claims.find((wanted) => sameJson(wanted, held));
-      if (!claim) continue;
-      const consumed = claim.kind === "receipt" && holder.state !== "running";
-      return new Refused({
-        problem: consumed ? "action.receipt-consumed" : "action.claimed",
-        evidence: { kind: "claimed", claim, by: holder.id },
-        message: consumed
-          ? `An earlier action (${holder.id}) already used this plan. Generate a fresh plan before trying again.`
-          : `Action ${holder.id} holds this ${claim.kind} claim. Try again when that action finishes.`,
-        status: 409,
-      });
+  const wanted = new Set(claims.map(canonicalJson));
+  const receiptIds = claims.flatMap((claim) => (claim.kind === "receipt" ? [claim.id] : []));
+  // Keep the command_state index usable even for an apply that also burns a plan.
+  const check = (where: SQL) => {
+    const rows = db.select({ json: command.receiptJson }).from(command).where(where).all();
+    for (const { json } of rows) {
+      const holder = parseDraft(json);
+      for (const claim of heldClaims(db, holder)) {
+        if (!wanted.has(canonicalJson(claim))) continue;
+        const consumed = claim.kind === "receipt" && holder.state !== "running";
+        return new Refused({
+          problem: consumed ? "action.receipt-consumed" : "action.claimed",
+          evidence: { kind: "claimed", claim, by: holder.id },
+          message: consumed
+            ? `An earlier action (${holder.id}) already used this plan. Generate a fresh plan before trying again.`
+            : `Action ${holder.id} holds this ${claim.kind} claim. Try again when that action finishes.`,
+          status: 409,
+        });
+      }
     }
-  return null;
+    return null;
+  };
+  const active = inArray(command.state, ["running", "unknown"]);
+  const conflict = check(
+    sql`${active} AND json_array_length(${command.receiptJson}, '$.claims') > 0`,
+  );
+  if (conflict || !receiptIds.length) return conflict;
+  // Only receipts outlive settlement. Let SQLite discard unrelated history before decoding drafts.
+  return check(sql`NOT (${active}) AND EXISTS (
+    SELECT 1 FROM json_each(${command.receiptJson}, '$.claims') AS held
+    WHERE json_extract(held.value, '$.kind') = 'receipt'
+      AND json_extract(held.value, '$.id') IN (SELECT value FROM json_each(${JSON.stringify(receiptIds)}))
+  )`);
 }
 
 /**

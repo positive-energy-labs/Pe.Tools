@@ -1,9 +1,19 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { documentKeySchema, nativeProcessSchema } from "@pe/host-contracts/agent";
+import {
+  canonicalRouteInput,
+  documentKeySchema,
+  nativeProcessSchema,
+  type Claim,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
 import { commands } from "@pe/product-catalog/actions";
 import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/host-contracts/agent/slots";
-import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
+import {
+  subjectOf,
+  uniqueIdSchema,
+  type SubjectRefCode,
+} from "@pe/host-contracts/agent/subject-ref";
 import type {
   RevitApplyParameterValues,
   RevitDetailParameterValues,
@@ -21,6 +31,7 @@ import type { RouteWorkspace } from "@pe/runtime";
 import type { DocumentMarks } from "../document-marks.ts";
 import { projectReader } from "../fleet-helpers.ts";
 import type { SheetExecutors } from "../product-runtime.ts";
+import type { WorkWriteContext } from "../work-write-boundary.ts";
 
 /*
  * The host side of the sheet slot (ADR 0030 rule 4; ADR 0035 rule 3). One pair, `sheet.plan` and
@@ -128,6 +139,43 @@ const prepared = z.object({
 
 type SheetDependencies = { workspace?: RouteWorkspace; marks?: DocumentMarks };
 
+type ParameterClaim = Extract<Claim, { kind: "parameter-target" }>;
+const targetIdentity = z.object({
+  uniqueId: z.string().trim().pipe(uniqueIdSchema),
+  parameterId: z.union([z.int32().negative(), z.int().positive()]),
+  sharedGuid: z.unknown().optional(),
+});
+const sharedGuid = z.guid().toLowerCase().nullish();
+
+/** Claim resolved native identities only. Several staged cells can address one parameter. */
+function parameterClaims(documentKey: DocumentKey, evidence: unknown): ParameterClaim[] {
+  const before = get(evidence, "before");
+  if (!Array.isArray(before))
+    throw refused("Plan the current parameter sheet first", "preview.stale");
+  const claims = new Map<string, ParameterClaim>();
+  for (const row of before) {
+    const parsed = targetIdentity.safeParse(row);
+    if (!parsed.success) continue;
+    const { uniqueId, parameterId } = parsed.data;
+    const guid = sharedGuid.safeParse(parsed.data.sharedGuid);
+    if (!guid.success)
+      throw refused("The planned shared parameter GUID is invalid. Plan again.", "preview.stale");
+    const parameterKey: ParameterClaim["parameterKey"] = guid.data
+      ? { kind: "shared", guid: guid.data }
+      : parameterId < 0
+        ? { kind: "builtin", id: parameterId }
+        : { kind: "definition", id: parameterId };
+    const claim: ParameterClaim = {
+      kind: "parameter-target",
+      documentKey,
+      ownerUniqueId: uniqueId,
+      parameterKey,
+    };
+    claims.set(canonicalRouteInput(claim), claim);
+  }
+  return [...claims.values()];
+}
+
 /** The parameter half: one executor for every route whose sheet has `parameter` bindings. */
 function parameterExecutor(
   bridge: CommandFleet,
@@ -188,7 +236,8 @@ function parameterExecutor(
     run: (ctx, execution) => {
       const { target, request, writes, before } = execution.prepared;
       // The plan read happened in prepare; the review draws each write beside the value Revit holds now.
-      if (key === SHEET_COMMANDS.plan) return Effect.succeed({ writes, before });
+      if (key === SHEET_COMMANDS.plan)
+        return Effect.succeed({ writes, before, evidence: { before } });
       return execution.step(
         "native",
         APPLY_LEAF,
@@ -233,7 +282,7 @@ export function sheetExecutors(
           const { executor, value: parsed } = inner(value);
           return executor.seal!(parsed);
         },
-        bind: async (ctx) => {
+        bind: async (ctx: WorkWriteContext) => {
           const { work, doc } = sheetInput.parse(ctx.admission.input);
           const { route } = work.key;
           const sheet = deps.workspace?.sheet(route);
@@ -250,8 +299,15 @@ export function sheetExecutors(
             validateSheetValues(sheet, doc);
           }
           const bound = await (owner ? owner[key] : parameters).bind(ctx);
+          const { target } = ctx.admission;
           return {
             ...bound,
+            claims: [
+              ...(bound.claims ?? []),
+              ...(!owner && key === SHEET_COMMANDS.apply && target.kind === "document"
+                ? parameterClaims(target.key, ctx.previewEvidence)
+                : []),
+            ],
             prepare: () =>
               Effect.map(
                 bindingStep(() => bound.prepare?.()),

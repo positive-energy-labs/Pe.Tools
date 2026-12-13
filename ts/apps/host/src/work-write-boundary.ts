@@ -240,6 +240,9 @@ const retireWith = (
     return p ? retire(p.value, outcomes, p.input) : [];
   });
 
+/** Only the boundary selects a plan. Its evidence never comes from caller-authored input. */
+export type WorkWriteContext = CommandContext & { readonly previewEvidence?: unknown };
+
 // TODO: docs/features/routes/LEDGER.md#s3-native-seal Prove plan/refetch/apply in browser against a controlled Revit session.
 /** Keep native derivation/recovery in its owner; admit only authored, revisioned Work. */
 export function workWriteBoundary(
@@ -302,21 +305,26 @@ export function workWriteBoundary(
         latest?.state === "succeeded" ? writePreviewSchema.parse(latest.result) : null;
       if (!previewOnly && planRefusal?.planRefusal)
         throw refused(planRefusal.planRefusal, planRefusal.planRefusalCode ?? "preview.refused");
-      const preview = previews
-        .filter(
-          (row) =>
-            row.state === "succeeded" &&
-            sameCaller((row.result as { seal?: WriteSeal }).seal?.caller, ctx.caller),
-        )
-        .at(-1);
+      const matched = previews.findLast(
+        (row) =>
+          row.state === "succeeded" &&
+          sameCaller((row.result as { seal?: WriteSeal }).seal?.caller, ctx.caller),
+      );
+      const preview =
+        !previewOnly && matched?.state === "succeeded"
+          ? { id: matched.id, result: writePreviewSchema.parse(matched.result) }
+          : undefined;
       if (!previewOnly && !preview && previews.length)
         throw refused(
           "Plan belongs to another caller; plan the current Work first",
           "preview.caller",
         );
-      const derivedContext = withInput(ctx, input);
-      // Reproduce generated paths and plan references from this exact preview, never a new caller payload.
-      derivedContext.admission.id = !previewOnly && preview ? preview.id : ctx.admission.id;
+      // Reproduce paths, claims and plan references from the same receipt.
+      const derivedContext: WorkWriteContext = {
+        ...ctx,
+        admission: { ...ctx.admission, input, id: preview?.id ?? ctx.admission.id },
+        previewEvidence: preview?.result.evidence,
+      };
       const bound = await executor.bind(derivedContext);
       const prepare = Effect.fn("WorkWriteBoundary.prepare")(function* () {
         const value = executor.prepared.parse(yield* bindingStep(() => bound.prepare?.()));
@@ -339,10 +347,7 @@ export function workWriteBoundary(
           consumed: dependencies,
           evidence: projection.evidence,
         });
-        const previousSeal =
-          preview?.state === "succeeded"
-            ? (preview.result as { seal?: WriteSeal }).seal
-            : undefined;
+        const previousSeal = preview?.result.seal;
         // Wrap field values so a missing field cannot compare equal to an empty object.
         const changed = [
           ...new Set([...Object.keys(previousSeal ?? {}), ...Object.keys(seal)]),
@@ -362,10 +367,7 @@ export function workWriteBoundary(
       });
       // At the head of the session queue the journal checks this exact mark in the transaction
       // that stamps dispatch. A changed plan stays unsent and its receipt remains available.
-      const plannedMark =
-        !previewOnly && preview?.state === "succeeded"
-          ? (preview.result as { seal?: WriteSeal }).seal?.documentMark
-          : undefined;
+      const plannedMark = preview?.result.seal.documentMark;
       return {
         ...bound,
         consumes: [
@@ -393,7 +395,7 @@ export function workWriteBoundary(
           ? []
           : [
               ...(bound.claims ?? []),
-              ...(!previewOnly && preview ? [{ kind: "receipt" as const, id: preview.id }] : []),
+              ...(preview ? [{ kind: "receipt" as const, id: preview.id }] : []),
             ],
         // Seal eligibility is read-only; rederive again at preparation to catch intervening changes.
         preflight: previewOnly ? undefined : () => Effect.asVoid(prepare()),

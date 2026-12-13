@@ -136,9 +136,12 @@ public static class ParameterValueApplier {
             else
                 parameter = element.LookupParameter(edit.ParameterName);
 
-            return parameter == null
-                ? (null, null, $"Parameter '{DescribeParameterReference(edit)}' was not found on element {edit.ElementId}.")
-                : (parameter, ParameterTargets.Read(element, parameter, edit.Expected?.ParameterName ?? edit.ParameterName), null);
+            if (parameter == null)
+                return (null, null, $"Parameter '{DescribeParameterReference(edit)}' was not found on element {edit.ElementId}.");
+            var current = ParameterTargets.Read(element, parameter, edit.Expected?.ParameterName ?? edit.ParameterName) with {
+                SharedGuid = parameter.IsShared ? parameter.GUID.ToString("D").ToLowerInvariant() : null
+            };
+            return (parameter, current, null);
         } catch (Exception ex) {
             return (null, null, ex.Message);
         }

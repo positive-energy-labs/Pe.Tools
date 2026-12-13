@@ -376,6 +376,38 @@ describe("ActionJournal.execute on in-process hosts", () => {
   );
 
   effectTest(
+    "exclusive claims ignore thousands of completed commands but a spent plan still conflicts",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("claim-history");
+        const { command } = makeCommand("parameters.apply");
+        const target: Claim = {
+          kind: "parameter-target",
+          documentKey: DOC,
+          ownerUniqueId: "fan-1",
+          parameterKey: { kind: "definition", id: 42 },
+        };
+        const receipt: Claim = { kind: "receipt", id: "first-plan" };
+        const apply = (id: string, claims: Claim[]) =>
+          execute(host, command, { rids: [id], claims }, { id });
+        expect((yield* apply("first", [target, receipt])).state).toBe("succeeded");
+        for (let i = 0; i < 2000; i++) {
+          const id = `done-${i}`;
+          const done = yield* execute(host, command, { rids: [], claims: [target] }, { id });
+          expect(done.state).toBe("succeeded");
+        }
+        expect((yield* journalRows(host)).command).toBe(2001);
+        expect((yield* apply("next", [target])).state).toBe("succeeded");
+        expect(yield* Effect.flip(apply("spent", [target, receipt]))).toMatchObject({
+          problem: "action.receipt-consumed",
+          evidence: { kind: "claimed", by: "first", claim: receipt },
+        });
+        expect(host.sent).toEqual(["first", "next"]);
+      }),
+    30_000,
+  );
+
+  effectTest(
     "uncertain writes keep exclusive claims through restart until opState settles them",
     () =>
       Effect.gen(function* () {

@@ -19,5 +19,6 @@ public sealed record ParameterTarget(
     string? ElementLabel = null,
     string? UniqueId = null,
     string? Scope = null,
-    string? DisplayValue = null
+    string? DisplayValue = null,
+    string? SharedGuid = null
 );
