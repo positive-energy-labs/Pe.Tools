@@ -19,19 +19,19 @@ public sealed class SpaceGeometryOwnershipProofTests {
                 ], [new Tri { A = Vector3.Zero, B = new Vector3(2, 0, 0), C = new Vector3(0, 2, 0), Prim = 0 }], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "element", AcquisitionOutcome.Acquired, AcquisitionReason.None));
             }
             var store = new LinkedGeometryStore(directory);
-            var first = store.Read("element", Capture);
-            var second = new LinkedGeometryStore(directory).Read("element", Capture);
+            var first = store.Read("element", Capture, 7);
+            var second = new LinkedGeometryStore(directory).Read("element", Capture, 7);
             Assert.That(captures, Is.EqualTo(1), "A second operation reads geometry without extraction.");
             Assert.That(second.Rows, Is.EqualTo(first.Rows));
             Assert.That(second.Triangles[0].B, Is.EqualTo(new Vector3(2, 0, 0)));
             var file = Directory.GetFiles(directory, "*.pseg").Single();
             File.WriteAllBytes(file, [1, 2, 3]);
-            store.Read("element", Capture);
+            store.Read("element", Capture, 7);
             Assert.That(captures, Is.EqualTo(2), "Corrupt entries recapture.");
             File.Delete(Directory.GetFiles(directory, "*.pseg").Single());
-            store.Read("element", Capture);
+            store.Read("element", Capture, 7);
             Assert.That(captures, Is.EqualTo(3), "Missing entries recapture.");
-            new LinkedGeometryStore(Path.Combine(directory, "new-generation")).Read("element", Capture);
+            new LinkedGeometryStore(Path.Combine(directory, "new-generation")).Read("element", Capture, 7);
             Assert.That(captures, Is.EqualTo(4), "Another pack identity cannot reuse its entries.");
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
@@ -44,7 +44,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
             LinkedGeometryStore.Geometry Read(LinkedGeometryStore store, string key, long id) => store.Read(key, () => {
                 captures.Add(key);
                 return Sample(id);
-            });
+            }, id);
             using (var first = new LinkedGeometryStore(directory).Open()) {
                 Read(first, "a/mesh", 1);
                 Read(first, "b/mesh", 2);
@@ -68,8 +68,8 @@ public sealed class SpaceGeometryOwnershipProofTests {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var first = new LinkedGeometryStore(directory).Open()) {
-                first.Read("a", () => Sample(1));
-                first.Read("b", () => Sample(2));
+                first.Read("a", () => Sample(1), 1);
+                first.Read("b", () => Sample(2), 2);
             }
             var path = Directory.GetFiles(directory, "*.pseg").Single();
             using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite)) {
@@ -80,15 +80,15 @@ public sealed class SpaceGeometryOwnershipProofTests {
             }
             var captures = 0;
             using (var repair = new LinkedGeometryStore(directory).Open()) {
-                Assert.That(repair.Read("b", () => throw new InvalidOperationException("A good entry read before the anomaly is served")).Rows.Single().ElementId, Is.EqualTo(2));
-                Assert.That(repair.Read("a", () => { captures++; return Sample(3); }).Rows.Single().ElementId, Is.EqualTo(3));
+                Assert.That(repair.Read("b", () => throw new InvalidOperationException("A good entry read before the anomaly is served"), 2).Rows.Single().ElementId, Is.EqualTo(2));
+                Assert.That(repair.Read("a", () => { captures++; return Sample(3); }, 3).Rows.Single().ElementId, Is.EqualTo(3));
                 Assert.That(repair.Stats.Discarded, Is.True);
                 Assert.That(File.Exists(path), Is.False, "The entire rejected generation is gone.");
-                Assert.That(repair.Read("b", () => { captures++; return Sample(2); }).Rows.Single().ElementId, Is.EqualTo(2));
+                Assert.That(repair.Read("b", () => { captures++; return Sample(2); }, 2).Rows.Single().ElementId, Is.EqualTo(2));
             }
             Assert.That(captures, Is.EqualTo(2), "After the discard every element is captured fresh.");
             using (var reopened = new LinkedGeometryStore(directory).Open())
-                Assert.That(reopened.Read("a", () => throw new InvalidOperationException("The refilled pack serves")).Rows.Single().ElementId, Is.EqualTo(3),
+                Assert.That(reopened.Read("a", () => throw new InvalidOperationException("The refilled pack serves"), 3).Rows.Single().ElementId, Is.EqualTo(3),
                     "The discarding operation published a fresh generation.");
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
@@ -98,10 +98,10 @@ public sealed class SpaceGeometryOwnershipProofTests {
     public void InterruptedPublicationLeavesEarlierSegmentsIntact(bool truncatePayload) {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
-            new LinkedGeometryStore(directory).Read("a", () => Sample(1));
+            new LinkedGeometryStore(directory).Read("a", () => Sample(1), 1);
             var first = Directory.GetFiles(directory, "*.pseg").Single();
             var original = File.ReadAllBytes(first);
-            new LinkedGeometryStore(directory).Read("b", () => Sample(2));
+            new LinkedGeometryStore(directory).Read("b", () => Sample(2), 2);
             var second = Directory.GetFiles(directory, "*.pseg").Single(p => p != first);
             if (truncatePayload) {
                 using var file = new FileStream(second, FileMode.Open, FileAccess.Write);
@@ -109,12 +109,12 @@ public sealed class SpaceGeometryOwnershipProofTests {
             } else File.Move(second, second + ".tmp");
             using (var recovered = new LinkedGeometryStore(directory).Open()) {
                 Assert.That(recovered.Stats.Discarded, Is.EqualTo(truncatePayload));
-                recovered.Read("a", () => throw new InvalidOperationException("Earlier generation must survive"));
-                recovered.Read("b", () => Sample(3));
+                recovered.Read("a", () => throw new InvalidOperationException("Earlier generation must survive"), 1);
+                recovered.Read("b", () => Sample(3), 3);
                 Assert.That(recovered.Stats.Misses, Is.EqualTo(1));
             }
             Assert.That(File.ReadAllBytes(first), Is.EqualTo(original));
-            Assert.That(new LinkedGeometryStore(directory).Read("b", () => throw new InvalidOperationException()).Rows[0].ElementId, Is.EqualTo(3));
+            Assert.That(new LinkedGeometryStore(directory).Read("b", () => throw new InvalidOperationException(), 3).Rows[0].ElementId, Is.EqualTo(3));
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
@@ -122,17 +122,18 @@ public sealed class SpaceGeometryOwnershipProofTests {
     public void ImpossibleFooterLengthIsRejectedBeforeAllocation() {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
-            new LinkedGeometryStore(directory).Read("a", () => Sample(1));
+            new LinkedGeometryStore(directory).Read("a", () => Sample(1), 1);
             var path = Directory.GetFiles(directory, "*.pseg").Single();
             using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
             using (var writer = new BinaryWriter(file)) {
                 file.Position = file.Length - 12;
                 writer.Write(long.MaxValue);
             }
+            LinkedGeometryStore.ResetIndexForTests(directory);
             using var recovered = new LinkedGeometryStore(directory).Open();
             Assert.That(recovered.Stats.Discarded, Is.True);
             Assert.That(File.Exists(path), Is.False);
-            Assert.That(recovered.Read("a", () => Sample(2)).Rows.Single().ElementId, Is.EqualTo(2));
+            Assert.That(recovered.Read("a", () => Sample(2), 2).Rows.Single().ElementId, Is.EqualTo(2));
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 

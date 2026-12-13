@@ -129,6 +129,7 @@ public sealed class SpaceSymbolGeometryProofTests {
             }
         }
         void Emit(Mesh mesh) {
+            var mirrored = toHost.HasReflection;
             var points = mesh.Vertices.Select(v => {
                 var p = toHost.IsIdentity ? v : toHost.OfPoint(v);
                 return new Vector3((float)p.X, (float)p.Y, (float)p.Z);
@@ -136,6 +137,7 @@ public sealed class SpaceSymbolGeometryProofTests {
             for (var i = 0; i < mesh.NumTriangles; i++) {
                 var t = mesh.get_Triangle(i);
                 var triangle = new Tri { A = points[t.get_Index(0)], B = points[t.get_Index(1)], C = points[t.get_Index(2)] };
+                if (mirrored) (triangle.B, triangle.C) = (triangle.C, triangle.B);
                 if (!triangle.IsDegenerate) triangles.Add(triangle);
             }
         }

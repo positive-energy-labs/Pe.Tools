@@ -40,7 +40,7 @@ public sealed class SpaceHostContextCacheProofTests {
             SpaceWorld.Prepare(document);
             using (var cached = LinkedGeometryStore.ForHost(document, generation!)) {
                 var whole = cached!.Read(compound.UniqueId + "/curves",
-                    () => throw new InvalidOperationException("Uncropped compound geometry must already be cached."));
+                    () => throw new InvalidOperationException("Uncropped compound geometry must already be cached."), compound.Id.Value());
                 Assert.That(whole.Triangles.Length, Is.EqualTo(24));
             }
             using var scopedBytes = new MemoryStream();
@@ -59,7 +59,7 @@ public sealed class SpaceHostContextCacheProofTests {
                 var rows = new List<PrimRow>();
                 Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
                 cached!.Read(interior.UniqueId + "/mesh", () => new LinkedGeometryStore.Geometry(
-                    rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(), new Acquisition(new Pe.Shared.RevitData.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), interior.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)));
+                    rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(), new Acquisition(new Pe.Shared.RevitData.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), interior.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)), interior.Id.Value());
             }
             var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, interiorGeneration);
             partition.BuildElements([interior], SpaceWorld.Epoch(document), new Aabb(-4, -4, -4, 5, 5, 5));

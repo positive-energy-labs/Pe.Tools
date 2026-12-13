@@ -38,7 +38,7 @@ public sealed class SpaceSceneScopeProofTests {
             LinkedGeometryStore.Geometry Capture() { captures++; return Empty(); }
             var key = $"identity-proof-{Guid.NewGuid():N}"; // one shared pack per Revit build: a fixed key would hit an earlier run
             // A link pack reads only through its tripwire; this one samples only this proof's own record, never the real pack's others.
-            void Read(LinkedGeometryStore linked) { using var opened = linked.Open(_ => Empty(), text => text == key); opened.Read(key, Capture); }
+            void Read(LinkedGeometryStore linked) { using var opened = linked.Open(_ => Empty(), text => text == key); opened.Read(key, Capture, nearId); }
             var store = LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform());
             Assert.That(store, Is.Not.Null, "A clean saved loaded linked snapshot is cacheable.");
             Read(store!);

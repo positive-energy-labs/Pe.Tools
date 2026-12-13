@@ -35,7 +35,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
             using (var cached = LinkedGeometryStore.ForHost(document, generation!)) {
                 Assert.That(cached, Is.Not.Null);
                 var geometry = cached!.Read(subject.UniqueId + "/curves",
-                    () => throw new InvalidOperationException("Verb preparation must have populated the shared geometry store."));
+                    () => throw new InvalidOperationException("Verb preparation must have populated the shared geometry store."), subject.Id.Value());
                 Assert.That(geometry.Triangles.Length, Is.EqualTo(12));
             }
             Assert.That(ReadScene(document, subject.Id), Is.EqualTo(first), "Repeated clean host scopes preserve exact geometry bytes.");
@@ -52,7 +52,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
                 return new LinkedGeometryStore.Geometry(rows.ToArray(), triangles.ToArray(), new Acquisition(new Pe.Shared.RevitData.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), subject.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
             }
             using (var versionStore = LinkedGeometryStore.ForHost(document, versionGeneration))
-                versionStore!.Read("version-proof", Capture);
+                versionStore!.Read("version-proof", Capture, subject.Id.Value());
             using var originalVersion = Document.GetDocumentVersion(document);
 
             using (var transaction = new Transaction(document, "Host cache cannot reuse inside transaction")) {
@@ -85,7 +85,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
                 Is.Not.EqualTo((originalVersion.VersionGUID, originalVersion.NumberOfSaves)));
             using (var versionStore = LinkedGeometryStore.ForHost(document, versionGeneration)) {
                 Assert.That(versionStore, Is.Not.Null);
-                var changed = versionStore!.Read("version-proof", Capture);
+                var changed = versionStore!.Read("version-proof", Capture, subject.Id.Value());
                 Assert.That(changed.Rows.Min(row => row.Box.MinX), Is.EqualTo(10).Within(1e-6));
             }
             Assert.That(captures, Is.EqualTo(2), "A changed saved version cannot reuse old rows even with the same generation.");

@@ -135,7 +135,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     public void ALinkPackRefusesAnUnwitnessedRead(UIApplication uiApplication) {
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
         var store = LinkedGeometryStore.ForLink(fixture.Link.GetLinkDocument()!, fixture.Link.GetTotalTransform())!;
-        Assert.Throws<InvalidOperationException>(() => store.Read("any", () => throw new AssertionException("never captured")),
+        Assert.Throws<InvalidOperationException>(() => store.Read("any", () => throw new AssertionException("never captured"), 0),
             "A standalone read would open the shared pack without a tripwire and serve it unchecked.");
         Assert.Throws<InvalidOperationException>(() => store.Open());
     }
@@ -317,7 +317,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
         var path = Directory.GetFiles(fixture.Read().Store!.SegmentDirectory, "*.pseg").Single();
         Fixture.Rewrite(path, corrupt);
-        LinkedGeometryStore.Witnessed.Clear(); // as a new process: the tripwire has not run on this pack
+        LinkedGeometryStore.ResetIndexForTests(Path.GetDirectoryName(path)!); // Reopen the rewritten directory from disk.
         var read = fixture.Read();
         Assert.That(read.Reuse!.Hits, Is.Zero, "No record is served from a pack the tripwire refused.");
         Assert.That((read.Reuse.Discarded, read.Reuse.Mismatched), Is.EqualTo((true, mismatched)));

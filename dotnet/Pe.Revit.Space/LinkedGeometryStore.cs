@@ -14,12 +14,13 @@ namespace Pe.Revit.Space;
 /// <summary>One operation buffers local-frame captures. Only immutable segment directories and link
 /// witnesses survive the operation. A cache miss always falls back to native geometry.</summary>
 internal sealed partial class LinkedGeometryStore(string directory, string identity = "") : IDisposable {
-    private const int Schema = 7;
+    private const int Schema = 8;
     private const string Representation = "medium-fine-symbol-v3";
     private const long LinkBytes = 4L << 30;
     private const long HostBytes = 1L << 30;
     private static readonly ConcurrentDictionary<string, DirectoryIndex> Directories = new(StringComparer.OrdinalIgnoreCase);
-    internal static readonly ConcurrentDictionary<(OpenLifetime Lifetime, string Generation), byte> Witnessed = new();
+    internal enum Verdict { Verified, Unavailable }
+    internal static readonly ConcurrentDictionary<(OpenLifetime Lifetime, string Generation), Verdict> Witnessed = new();
     private static readonly Dictionary<DocumentKey, HashSet<string>> HostPacks = new();
 
     private sealed class DirectoryIndex(string identity) {
@@ -44,6 +45,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     private readonly Dictionary<Segment, FileStream> _readers = new();
     private readonly Dictionary<string, Entry> _pending = new(StringComparer.Ordinal);
     private readonly HashSet<Segment> _trusted = [];
+    private readonly HashSet<Segment> _touched = [];
     private MemoryStream? _payload;
     private SHA256? _hash;
     private bool _checked;
@@ -158,8 +160,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             if (witness is not null && uncheckedSegments.Length != 0) {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 try {
-                    foreach (var segment in uncheckedSegments)
-                        if (this.Tripwire(segment, witness, live)) this.Trust(segment);
+                    this.Tripwire(uncheckedSegments, witness, live);
                 } finally { this.Stats.TripwireMilliseconds = clock.Elapsed.TotalMilliseconds; }
             }
         } catch (SceneLimitException ex) when (ex.Reason == "element-acquisition-limit") {
@@ -174,6 +175,12 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         return this;
     }
 
+    internal static void ResetIndexForTests(string directory) {
+        if (!Directories.TryRemove(Path.GetFullPath(directory), out var index)) return;
+        lock (index)
+            foreach (var path in index.Segments.Keys.ToArray()) index.Remove(path);
+    }
+
     // No Revit calls under the directory lock. The usual refresh lists filenames and timestamps only.
     private Segment[] Refresh() {
         var index = this._index!;
@@ -186,7 +193,11 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                 var path = file.FullName;
                 if (index.Rejected.Contains(path)) continue;
                 if (index.Segments.TryGetValue(path, out var cached)) {
-                    if (cached.Length == file.Length && cached.Stamp == file.LastWriteTimeUtc) continue;
+                    // The nonce names immutable bytes. Another process can refresh their eviction time.
+                    if (cached.Length == file.Length) {
+                        cached.Stamp = file.LastWriteTimeUtc;
+                        continue;
+                    }
                     index.Remove(path);
                 }
                 try {
@@ -196,47 +207,122 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                 } catch (Exception ex) { this.Reject(path, ex); }
             }
             if (!this._checked) return [];
-            return index.Segments.Values.Where(s => s.Worksets == this.Worksets && !this.Trusted(s)).ToArray();
+            return index.Segments.Values.Where(s => s.Worksets == this.Worksets && !this._trusted.Contains(s)
+                && (this.Lifetime is not { } lifetime || !Witnessed.ContainsKey((lifetime, s.Path)))).ToArray();
         }
     }
 
     private bool Trusted(Segment segment) => !this._checked || this._trusted.Contains(segment)
-        || (this.Lifetime is { } lifetime && Witnessed.ContainsKey((lifetime, segment.Path)));
+        || (this.Lifetime is { } lifetime && Witnessed.TryGetValue((lifetime, segment.Path), out var result) && result == Verdict.Verified);
 
     private void Trust(Segment segment) {
         this._trusted.Add(segment);
-        if (this.Lifetime is { } lifetime) Witnessed[(lifetime, segment.Path)] = 0;
+        if (this.Lifetime is { } lifetime) Witnessed[(lifetime, segment.Path)] = Verdict.Verified;
     }
 
-    // Each unchecked generation must earn its own witness. A dead sample grants no trust.
-    private bool Tripwire(Segment segment, Func<string, Geometry?> witness, Func<string, bool>? live) {
-        var entries = (Entry[])segment.Entries.Clone();
-        var take = Math.Max(4, Math.Min(16, (entries.Length + 399) / 400));
+    private void Touch(Segment segment) {
+        if (!this._touched.Add(segment)) return;
+        lock (this._index!) {
+            if (segment.Removed) return;
+            try {
+                var now = DateTime.UtcNow;
+                File.SetLastWriteTimeUtc(segment.Path, now);
+                segment.Stamp = now;
+            } catch (Exception ex) { Log.Debug(ex, "Geometry segment touch failed at {Path}", segment.Path); }
+        }
+    }
+
+    private const int MaxProbes = 4096;
+    private const int MaxCaptures = 16;
+
+    // Sample the concatenated directories without copying their records. A sparse Fisher-Yates
+    // shuffle needs space only for the draws, even when the directory holds millions of keys.
+    private static IEnumerable<(Segment Segment, Entry Entry)> Candidates(Segment[] segments, int count, int budget) {
+        var ends = new int[segments.Length];
+        for (var i = 0; i < ends.Length; i++)
+            ends[i] = (i == 0 ? 0 : ends[i - 1]) + segments[i].Entries.Length;
         using var random = RandomNumberGenerator.Create();
         var bytes = new byte[4];
-        var passed = false;
-        for (int i = 0, drawn = 0; i < entries.Length && i < 4096 && drawn < take; i++) {
+        var swaps = new Dictionary<int, int>();
+        for (var i = 0; i < Math.Min(count, budget); i++) {
             random.GetBytes(bytes);
-            var j = i + (int)(BitConverter.ToUInt32(bytes, 0) % (uint)(entries.Length - i));
-            (entries[i], entries[j]) = (entries[j], entries[i]);
-            var entry = entries[i];
-            if (live?.Invoke(entry.Text) == false) continue;
-            drawn++;
-            if (this.Load(segment, entry, null) is not { } stored) return false;
-            this.Stats.Sampled++;
-            if (witness(entry.Text) is not { } fresh) { this.Stats.Dead++; continue; }
-            // Placement and a worksharing-renumbered numeric ID are live caller data.
-            using var encoded = new MemoryStream();
-            var rows = fresh.Rows.Select((row, n) => n < stored.Rows.Length ? row with { ElementId = stored.Rows[n].ElementId } : row).ToArray();
-            Encode(encoded, entry.Text, fresh with { Rows = rows, Acquisition = fresh.Acquisition with { Placement = stored.Acquisition.Placement } });
-            if (!this._hash!.ComputeHash(encoded.GetBuffer(), 0, (int)encoded.Length).AsSpan().SequenceEqual(entry.Checksum)) {
-                this.Stats.Mismatched++;
-                this.Reject(segment.Path, new InvalidDataException($"Geometry tripwire mismatch for {entry.Text}"));
-                return false;
-            }
-            passed = true;
+            var j = i + (int)(BitConverter.ToUInt32(bytes, 0) % (uint)(count - i));
+            var offset = swaps.TryGetValue(j, out var value) ? value : j;
+            swaps[j] = swaps.TryGetValue(i, out var first) ? first : i;
+            var n = Array.BinarySearch(ends, offset + 1);
+            if (n < 0) n = ~n;
+            yield return (segments[n], segments[n].Entries[offset - (n == 0 ? 0 : ends[n - 1])]);
         }
-        return passed;
+    }
+
+    // Witness exactly the unchecked snapshot, never a segment published while Revit was sampling.
+    private void Tripwire(Segment[] segments, Func<string, Geometry?> witness, Func<string, bool>? live) {
+        var probes = 0;
+        var captures = 0;
+        while (segments.Length != 0 && probes < MaxProbes && captures < MaxCaptures) {
+            var count = segments.Sum(s => s.Entries.Length);
+            var target = Math.Min(MaxCaptures, captures + Math.Max(4, (count + 399) / 400));
+            var dead = new Dictionary<Segment, int>();
+            var verified = false;
+            var retry = false;
+            foreach (var (segment, entry) in Candidates(segments, count, MaxProbes - probes)) {
+                if (segment.Removed) { retry = true; break; }
+                probes++;
+                if (live?.Invoke(entry.Text) != false) {
+                    captures++;
+                    this.Stats.Sampled++;
+                    if (witness(entry.Text) is { } fresh) {
+                        if (!this.Matches(segment, entry, fresh)) { retry = true; break; }
+                        verified = true;
+                        if (captures == target) break;
+                        continue;
+                    }
+                    this.Stats.Dead++;
+                }
+                dead.TryGetValue(segment, out var skipped);
+                dead[segment] = skipped + 1;
+                if (captures == target) break;
+            }
+
+            // Rebuild the draw pool without rejected generations. Even a huge bad segment
+            // cannot consume the remaining probes, and neither budget resets on a retry.
+            lock (this._index!) {
+                if (retry || segments.Any(s => s.Removed)) {
+                    segments = segments.Where(s => !s.Removed).ToArray();
+                    continue;
+                }
+                foreach (var segment in segments) {
+                    // An all-dead search can only prevent hits, scoped to this exact open.
+                    if (!verified || (dead.TryGetValue(segment, out var skipped) && skipped == segment.Entries.Length)) {
+                        if (this.Lifetime is { } lifetime) Witnessed.TryAdd((lifetime, segment.Path), Verdict.Unavailable);
+                        continue;
+                    }
+                    this.Trust(segment);
+                    this.Touch(segment);
+                }
+            }
+            return;
+        }
+    }
+
+    private bool Matches(Segment segment, Entry entry, Geometry fresh) {
+        // Compare in the original placement without decoding a second mesh or inventing an element ID.
+        Pe.Shared.RevitData.Space.Placement placement;
+        var bytes = ArrayPool<byte>.Shared.Rent(entry.Length);
+        try {
+            this.ReadVerified(segment, entry, bytes, 0);
+            using var reader = new BinaryReader(new MemoryStream(bytes, 0, entry.Length, false), Utf8);
+            placement = ReadPlacement(reader, entry);
+        } catch (Exception ex) {
+            this.Reject(segment.Path, ex);
+            return false;
+        } finally { ArrayPool<byte>.Shared.Return(bytes); }
+        using var encoded = new MemoryStream();
+        Encode(encoded, entry.Text, fresh with { Acquisition = fresh.Acquisition with { Placement = placement } });
+        if (this._hash!.ComputeHash(encoded.GetBuffer(), 0, (int)encoded.Length).AsSpan().SequenceEqual(entry.Checksum)) return true;
+        this.Stats.Mismatched++;
+        this.Reject(segment.Path, new InvalidDataException($"Geometry tripwire mismatch for {entry.Text}"));
+        return false;
     }
 
     /// <summary>The verb read of one element. A link record keys on the element's own version and is refused (captured, served,
@@ -301,7 +387,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             (float)(frame[1] + v.X * frame[4] + v.Y * frame[7] + v.Z * frame[10]), (float)(frame[2] + v.X * frame[5] + v.Y * frame[8] + v.Z * frame[11]));
     }
 
-    internal Geometry Read(string text, Func<Geometry> capture, long? liveElementId = null) {
+    internal Geometry Read(string text, Func<Geometry> capture, long liveElementId) {
         var ownsOperation = !this._operation;
         if (ownsOperation) this.Open();
         try {
@@ -317,7 +403,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         } finally { if (ownsOperation) this.Dispose(); }
     }
 
-    private Geometry? TryRead(string text, long? liveElementId) {
+    private Geometry? TryRead(string text, long liveElementId) {
         if (this._index is not { } index) return null;
         if (this._pending.TryGetValue(text, out var pending))
             return Decode(this._payload!.GetBuffer(), pending.Offset, pending, liveElementId);
@@ -325,25 +411,31 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         lock (index) {
             if (!index.Records.TryGetValue((this.Worksets, text), out found) || !this.Trusted(found.Segment)) return null;
         }
-        return this.Load(found.Segment, found.Entry, liveElementId);
+        var hit = this.Load(found.Segment, found.Entry, liveElementId);
+        if (hit is not null) this.Touch(found.Segment);
+        return hit;
     }
 
-    private Geometry? Load(Segment segment, Entry entry, long? liveElementId) {
+    private Geometry? Load(Segment segment, Entry entry, long liveElementId) {
         if (segment.Removed) return null;
         var bytes = ArrayPool<byte>.Shared.Rent(entry.Length);
         try {
-            if (!this._readers.TryGetValue(segment, out var file))
-                this._readers.Add(segment, file = Reader(segment.Path));
-            file.Position = entry.Offset;
-            ReadFully(file, bytes, 0, entry.Length);
-            if (!this._hash!.ComputeHash(bytes, 0, entry.Length).AsSpan().SequenceEqual(entry.Checksum))
-                throw new InvalidDataException("Geometry record checksum mismatch");
+            this.ReadVerified(segment, entry, bytes, 0);
             var hit = Decode(bytes, 0, entry, liveElementId);
             return segment.Removed ? null : hit;
         } catch (Exception ex) {
             this.Reject(segment.Path, ex);
             return null;
         } finally { ArrayPool<byte>.Shared.Return(bytes); }
+    }
+
+    private void ReadVerified(Segment segment, Entry entry, byte[] bytes, int offset) {
+        if (!this._readers.TryGetValue(segment, out var file))
+            this._readers.Add(segment, file = Reader(segment.Path));
+        file.Position = entry.Offset;
+        ReadFully(file, bytes, offset, entry.Length);
+        if (!this._hash!.ComputeHash(bytes, offset, entry.Length).AsSpan().SequenceEqual(entry.Checksum))
+            throw new InvalidDataException("Geometry record checksum mismatch");
     }
 
     private void Reject(string path, Exception error) {
@@ -379,19 +471,65 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         if (payload.Length >= MaxSegmentBytes || this._pending.Count >= MaxIndexEntries) this.Publish();
     }
 
+    // Carry forward only current addresses from complete, verified generations. Never exceed
+    // rotation limits or let a bad source strand this operation's newly captured records.
+    private List<Segment> Compact(List<Entry> entries) {
+        var index = this._index!;
+        var payload = this._payload!;
+        var sources = new List<Segment>();
+        lock (index) {
+            var small = index.Segments.Values.Where(s => s.Worksets == this.Worksets
+                && s.Length < (2 << 20) && this.Trusted(s)).ToArray();
+            if (small.Length <= 16) return sources;
+            foreach (var segment in small.OrderBy(s => s.Length)) {
+                if (payload.Length + segment.Length > MaxSegmentBytes) break;
+                if (entries.Count + segment.Entries.Length > MaxIndexEntries) continue;
+                var start = (int)payload.Length;
+                var count = entries.Count;
+                try {
+                    foreach (var entry in segment.Entries) {
+                        if (this._pending.ContainsKey(entry.Text)
+                            || !index.Records.TryGetValue((segment.Worksets, entry.Text), out var record)
+                            || record.Segment != segment) continue;
+                        var offset = (int)payload.Length;
+                        payload.SetLength(offset + entry.Length);
+                        this.ReadVerified(segment, entry, payload.GetBuffer(), offset);
+                        entries.Add(entry with { Offset = offset });
+                    }
+                    sources.Add(segment);
+                } catch (Exception ex) {
+                    payload.SetLength(start);
+                    entries.RemoveRange(count, entries.Count - count);
+                    this.Reject(segment.Path, ex);
+                }
+            }
+        }
+        return sources;
+    }
+
     private void Publish() {
         if (this._pending.Count == 0) return;
         var nonce = Guid.NewGuid();
         var path = Path.Combine(this.SegmentDirectory, $"{nonce:N}.pseg");
         var temp = path + ".tmp";
         try {
+            var entries = this._pending.Values.ToList();
+            var sources = this.Compact(entries);
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-                WriteSegment(file, identity, nonce, this.Worksets, this._payload!, this._pending.Values, this._pending.Count);
+                WriteSegment(file, identity, nonce, this.Worksets, this._payload!, entries, entries.Count);
             File.Move(temp, path);
             this.Stats.Appended += this._pending.Count;
             this.Refresh();
             lock (this._index!) {
-                if (this._index.Segments.TryGetValue(path, out var segment)) this.Trust(segment);
+                if (!this._index.Segments.TryGetValue(path, out var segment)) return;
+                this.Trust(segment);
+                foreach (var source in sources) {
+                    if (source.Removed) continue;
+                    try {
+                        File.Delete(source.Path);
+                        this._index.Remove(source.Path);
+                    } catch (Exception ex) { Log.Debug(ex, "Compacted geometry retained at {Path}", source.Path); }
+                }
             }
             var bucket = new DirectoryInfo(this.SegmentDirectory).Parent;
             if (bucket?.Name is "link" or "host") PruneGroup(bucket, bucket.Name == "link" ? LinkBytes : HostBytes);
@@ -407,21 +545,10 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
 
     public void Dispose() {
         if (!this._operation) return;
-        foreach (var pair in this._readers) {
-            var segment = pair.Key;
-            try {
-                pair.Value.Dispose();
-                if (this._index is not { } index) continue;
-                lock (index) {
-                    if (segment.Removed) continue;
-                    var now = DateTime.UtcNow;
-                    File.SetLastWriteTimeUtc(segment.Path, now);
-                    segment.Stamp = now;
-                }
-            } catch (Exception ex) { Log.Debug(ex, "Geometry segment touch failed at {Path}", segment.Path); }
-        }
-        this._readers.Clear();
         this.Publish();
+        foreach (var reader in this._readers.Values) reader.Dispose();
+        this._readers.Clear();
+        this._touched.Clear();
         this._payload?.Dispose();
         this._payload = null;
         this._hash?.Dispose();
@@ -448,7 +575,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             var total = files.Where(f => f.Extension == ".pseg").Sum(f => f.Length);
             foreach (var file in files) {
                 var sealedFile = file.Extension == ".pseg";
-                if (file.LastWriteTimeUtc >= cutoff && (!sealedFile || total <= limit)) continue;
+                if (file.Name != "geometry.pack" && file.LastWriteTimeUtc >= cutoff && (!sealedFile || total <= limit)) continue;
                 if (!sealedFile && file.Extension is not (".pack" or ".tmp")) continue;
                 try {
                     var stamp = file.LastWriteTimeUtc;

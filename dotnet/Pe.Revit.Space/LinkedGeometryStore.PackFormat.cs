@@ -123,7 +123,6 @@ internal sealed partial class LinkedGeometryStore {
         foreach (var row in geometry.Rows) {
             if (row.UniqueId != acquisition.SubjectUniqueId) throw new InvalidDataException("Geometry subject mismatch");
             writer.Write(row.Source);
-            writer.Write(row.ElementId);
             writer.Write(row.Category);
             writer.Write((byte)row.Kind);
             writer.Write(row.Box.MinX); writer.Write(row.Box.MinY); writer.Write(row.Box.MinZ);
@@ -150,14 +149,18 @@ internal sealed partial class LinkedGeometryStore {
         }
     }
 
-    private static Geometry Decode(byte[] bytes, int offset, Entry entry, long? liveElementId) {
+    private static Pe.Shared.RevitData.Space.Placement ReadPlacement(BinaryReader reader, Entry entry) {
+        if (reader.ReadString() != entry.Text) throw new InvalidDataException("Geometry address mismatch");
+        return new(reader.ReadString(), reader.ReadBoolean() ? reader.ReadString() : null);
+    }
+
+    private static Geometry Decode(byte[] bytes, int offset, Entry entry, long liveElementId) {
         using var stream = new MemoryStream(bytes, offset, entry.Length, false);
         using var reader = new BinaryReader(stream, Utf8);
-        if (reader.ReadString() != entry.Text) throw new InvalidDataException("Geometry address mismatch");
-        var placement = new Pe.Shared.RevitData.Space.Placement(reader.ReadString(), Optional());
+        var placement = ReadPlacement(reader, entry);
         var acquisition = new Acquisition(placement, reader.ReadString(), (AcquisitionOutcome)reader.ReadByte(), (AcquisitionReason)reader.ReadByte());
         var rowCount = reader.ReadInt32();
-        if (string.IsNullOrEmpty(acquisition.SubjectUniqueId) || rowCount < 0 || rowCount > entry.Length / 69
+        if (string.IsNullOrEmpty(acquisition.SubjectUniqueId) || rowCount < 0 || rowCount > entry.Length / 61
             || acquisition.Outcome is not (AcquisitionOutcome.Acquired or AcquisitionOutcome.Partial or AcquisitionOutcome.Empty or AcquisitionOutcome.OutsideScope)
             || (rowCount > 0) != (acquisition.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Partial))
             throw new InvalidDataException("Invalid geometry acquisition");
@@ -165,7 +168,6 @@ internal sealed partial class LinkedGeometryStore {
         long total = 0;
         for (var i = 0; i < rows.Length; i++) {
             var source = reader.ReadInt32();
-            var id = reader.ReadInt64();
             var category = reader.ReadString();
             var kind = (PrimKind)reader.ReadByte();
             var box = new Aabb(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
@@ -182,7 +184,7 @@ internal sealed partial class LinkedGeometryStore {
                 for (var j = 0; j < list.Length; j++) list[j] = reader.ReadString();
                 extrusion = new Extrusion(height, list);
             }
-            rows[i] = new PrimRow(source, liveElementId ?? id, acquisition.SubjectUniqueId, category, kind, box, size,
+            rows[i] = new PrimRow(source, liveElementId, acquisition.SubjectUniqueId, category, kind, box, size,
                 layer, extrusion, (HeightRole)reader.ReadByte());
         }
         var count = reader.ReadInt32();
