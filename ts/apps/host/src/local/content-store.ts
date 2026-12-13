@@ -141,10 +141,10 @@ export function desktopContentStoreLayer(
           for (const watcher of watchedSettings.values()) watcher.close();
         }),
       );
-      // Watch the next component of a Settings path, even before its directory or file exists.
-      // Watching only that directory avoids traversing an entire firm or project share.
+      // Watch the next component of a user or project Settings path, even before it exists.
       const watchSetting = (at: ContentAddress, path: string) => {
-        if (!HOME_SETTINGS_FILE.test(at.relPath)) return;
+        // Host writes publish firm changes. External edits on the firm share surface as CAS conflicts.
+        if (at.tier === "firm" || !HOME_SETTINGS_FILE.test(at.relPath)) return;
         const key = `${at.homeId}/${at.relPath}`;
         if (watchedSettings.has(key)) return;
         let base = dirname(path);
