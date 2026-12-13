@@ -21,7 +21,7 @@ import { peRoutes } from "@pe/product-catalog/catalog";
 import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { classicRevit } from "../../web/src/revit/classic.ts";
-import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { Effect, FiberSet, Option, Stream } from "effect";
@@ -418,13 +418,30 @@ export class PageState {
   private readonly listeners = new Set<Listener>();
   private readonly signals = new Set<Signal>();
   private readonly scope: string;
+  private pageDir: string;
   private unwatch: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   constructor(
-    private readonly pageDir: string,
+    pageDir: string,
     private readonly storage: StateDirectory,
   ) {
+    this.pageDir = resolve(pageDir);
     this.scope = stateScopeKey(storage);
+  }
+  /**
+   * Rebind when a canonical slug resolves to a new folder (e.g., relocated across homes).
+   * Closes the old watcher and watches the new folder if any SSE stream is active, keeping all
+   * subscribers attached.
+   */
+  rebind(pageDir: string) {
+    const next = resolve(pageDir);
+    if (this.pageDir === next) return;
+    this.pageDir = next;
+    const previous = this.unwatch;
+    if (!previous) return;
+    this.unwatch = null;
+    previous();
+    if (this.signals.size) this.unwatch = this.watch();
   }
   async rows(): Promise<PageEventRow[]> {
     return readKvLog(this.storage, PAGE_EVENTS_NS, this.scope, pageEventRowSchema);
@@ -612,6 +629,13 @@ const bareOp = (key: string) => key.replace(/^op:/, "");
 type DiscoveryWait = { done(): void; readonly expired: boolean };
 
 /**
+ * One process-wide PageState registry keyed by state root + canonical Page slug (never by
+ * directory path or root-keyed handler caches), so every handler / project pointer targeting the
+ * same canonical slug shares one event queue, one SSE subscriber set, and one folder watcher.
+ */
+const pageStates = new Map<string, PageState>();
+
+/**
  * The pages handler over the Pages root and the Pods root: a plain web handler, so tests need no
  * server and SSE is a ReadableStream. No pods root means no pod pages.
  */
@@ -685,7 +709,7 @@ export function createPagesHandler(
     if (page === undefined) {
       requestWait?.done(); // Scratch Pages have no Pod discovery wait.
       const found = await scratchPageDirectory(slug, root);
-      return found && { ...found, pod: null, state: join(stored.path, basename(found.dir)) };
+      return found && { ...found, slug: basename(found.dir), pod: null };
     }
     if (more.length || !pods) return null;
     for (const pod of await pagePackages(id, requestWait)) {
@@ -695,24 +719,24 @@ export function createPagesHandler(
       if (pod.id === id && row)
         return {
           dir: join(pod.directory, row.path),
+          slug,
           pod: pod.id,
           key: row.key,
-          state: join(stored.path, slug),
           // A Pod kept from a failed re-read serves what it admitted: its folder may now hold another Pod.
           kept: pod.rereadFailure ? { prefix: row.path, members: pod.members } : undefined,
         };
     }
     return null;
   };
-  const states = new Map<string, PageState>();
-  /** By folder: a renamed pod's page keeps its slug and opens its state where it lives now. */
-  const stateOf = (where: { dir: string; state: string }) => {
-    let state = states.get(where.dir);
+  /** By canonical slug: every handler and relocated folder shares one live PageState. */
+  const stateOf = (where: { dir: string; slug: string }) => {
+    const key = `${resolve(stored.path)}\0${where.slug}`;
+    let state = pageStates.get(key);
     if (!state) {
-      states.set(
-        where.dir,
-        (state = new PageState(where.dir, stateDirectory(stored, basename(where.state)))),
-      );
+      state = new PageState(where.dir, stateDirectory(stored, where.slug));
+      pageStates.set(key, state);
+    } else {
+      state.rebind(where.dir);
     }
     return state;
   };
@@ -1621,7 +1645,8 @@ export const pagesRoute = (
       // Page requests wait for content roots without holding up host startup.
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
-      const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
+      const state = config.stateTree();
+      const stored = stateScope(state, state.pages);
       const nativeHandler = Effect.gen(function* () {
         const identity = yield* RequestIdentity;
         return yield* HttpEffect.fromWebHandler(async (request) => {
@@ -1716,22 +1741,16 @@ export const pagesRoute = (
             if (expired) return timeout;
             const roots = root(pointer);
             podRoots = pods(pointer);
-            const key = JSON.stringify([roots, podRoots]);
-            let pages = handlers.get(key);
-            if (!pages) {
-              pages = createPagesHandler(
-                roots,
-                podRoots,
-                live,
-                publisher,
-                undefined,
-                pointer,
-                views,
-                config,
-              );
-              handlers.set(key, pages);
-            }
-            const pageHandler = pages;
+            const pageHandler = createPagesHandler(
+              roots,
+              podRoots,
+              live,
+              publisher,
+              stored,
+              pointer,
+              views,
+              config,
+            );
             const answer = (input: Request) => pageHandler(input, discoveryWait, view, identity);
             return matchPeRoute(request.method, new URL(request.url).pathname)
               ? servePeRoute(request, answer)
