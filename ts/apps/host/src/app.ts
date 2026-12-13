@@ -743,26 +743,6 @@ function makeRevitComposition(
 
 export const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
 
-/**
- * Both source graphs stop listening and retire browser sockets before the platform's own
- * shutdown waits on them.
- */
-const hostServerLayer = (server: Server, port: number) =>
-  Layer.mergeAll(
-    Layer.effectDiscard(Effect.addFinalizer(() => closeServerSockets(server))),
-    // Built right after the platform layer below binds, so it is the true bind time.
-    Layer.sync(ListenedAt, () => ({ ms: Math.round(process.uptime() * 1000) })),
-  ).pipe(
-    Layer.provideMerge(
-      NodeHttpServer.layer(() => server, {
-        host: "127.0.0.1",
-        port,
-        disablePreemptiveShutdown: true,
-        websocket: { WebSocket: RevitBridgeSocket },
-      }),
-    ),
-  );
-
 export interface HttpLiveOptions {
   /** Immutable desktop host configuration (resolved explicitly at boot). */
   readonly config: DesktopHostConfigValue;
@@ -1107,34 +1087,3 @@ const familiesReaderLayer = FamiliesReader.layer(
     } satisfies FamiliesReaderPorts;
   }),
 );
-
-/**
- * Assemble the full host app + server as one launchable Layer. `port` is a parameter so the
- * boundary test can boot the real composition on an ephemeral port. HttpServer is provided once
- * (via `NodeHttpServer.layer`) and shared by the router and the service-file writer.
- */
-export function makeHttpLive(options: HttpLiveOptions) {
-  prepareAgentDirectory();
-  const nodeServer = options.nodeServer ?? createServer();
-  // Both lanes wait for explicit reads until completion or disconnect; upload limits stay intact.
-  nodeServer.setTimeout(0);
-  const ServerLive = hostServerLayer(nodeServer, options.port);
-
-  const port = () => {
-    const address = nodeServer.address();
-    return address && typeof address !== "string" ? address.port : options.port;
-  };
-  const { routes, services } = makePeAppLayer(options, port);
-  // The request handler is installed before publishing the claim. Readers and marks close
-  // before the fleet; the composing runtime owns receipts beyond all of these resources.
-  return ServiceFileLive.pipe(
-    Layer.provideMerge(
-      HttpRouter.serve(routes.pipe(socketsClosedAfter(nodeServer)), {
-        routerConfig: { maxParamLength: maxHeaderSize },
-        disableLogger: true,
-        middleware: logHttpResponse,
-      }).pipe(Layer.provideMerge(ServerLive)),
-    ),
-    Layer.provide(services),
-  );
-}
