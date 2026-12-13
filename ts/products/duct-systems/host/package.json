@@ -6,7 +6,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./actions": "./src/actions.ts",
-    "./host": "./src/host.ts",
     "./product": "./src/product.ts"
   },
   "scripts": {
@@ -22,8 +21,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
-    "effect": "catalog:",
-    "zod": "4.3.6"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",

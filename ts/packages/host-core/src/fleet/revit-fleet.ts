@@ -116,7 +116,7 @@ interface SessionEntry {
   readonly notify: Queue.Queue<void>;
 }
 
-const projectHomeKey = ({ key, fence }: DocumentActTarget) =>
+export const projectHomeKey = ({ key, fence }: DocumentActTarget) =>
   JSON.stringify([key, fence.incarnationId, fence.openId, fence.keyEpoch]);
 
 const projectHomeResultPath = (result: unknown): string | null | undefined => {

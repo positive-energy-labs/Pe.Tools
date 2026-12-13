@@ -35,7 +35,7 @@ import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
 import { firmLayer, workLayer, terminalFlowSlot, acquireSnapshotInputs } from "./ducts-inputs.ts";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
-import { resolveFirm } from "@pe/host-internal/read-graph";
+import { resolveFirm } from "@pe/host-internal/firm-file";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { rulingsRequest } from "@pe/ducts-domain/rulings";

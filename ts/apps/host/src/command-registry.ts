@@ -11,7 +11,6 @@ import {
   type DocumentActTarget,
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
-import { usesOf } from "@pe/host-contracts/agent/handle";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
   ActionJournal,
@@ -48,7 +47,6 @@ import {
   type HostOffers,
   type RecordedOutcome,
 } from "@pe/host-internal/product";
-import { bodyOf } from "@pe/host-internal/read-graph";
 import { commands } from "@pe/product-catalog/actions";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
@@ -230,76 +228,6 @@ export const graphRouteIds: readonly string[] = ["reads.value"];
 export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
-
-interface HostReadDefinition {
-  readonly name: string;
-  readonly input: import("zod").ZodType;
-  readonly output: import("zod").ZodType;
-  readonly run: (context: any, args: any) => unknown;
-  readonly contract?: import("@pe/host-contracts/agent/handle").AnyReadHandle;
-}
-export interface HostReadModule {
-  readonly reads?: Readonly<Record<string, HostReadDefinition>>;
-  readonly leaves?: Readonly<Record<string, (raw: any, port: any) => unknown>>;
-}
-export interface HostReadRegistry {
-  readonly reads: Map<string, HostReadDefinition>;
-  readonly leaves: Record<string, (raw: any, port: any) => unknown>;
-  register(definitions?: HostReadModule["reads"], inputs?: HostReadModule["leaves"]): () => void;
-}
-/** Trusted host modules extend the graph without an endpoint or port branch. */
-export function readRegistry(modules: readonly HostReadModule[]): HostReadRegistry {
-  const reads: HostReadRegistry["reads"] = new Map();
-  const leaves: Record<string, (raw: any, port: any) => unknown> = Object.create(null);
-  const serviceInputs = new Set([
-    "native",
-    "resource",
-    "work",
-    "work-scope",
-    "work-timeline",
-    "document-mark",
-  ]);
-  const register = (
-    definitions: HostReadModule["reads"] = {},
-    inputs: HostReadModule["leaves"] = {},
-  ) => {
-    const incoming = Object.values(definitions),
-      names = new Set<string>();
-    for (const definition of incoming) {
-      const held = reads.get(definition.name);
-      if ((held && held !== definition) || names.has(definition.name))
-        throw Error(`Duplicate host read ${definition.name}`);
-      names.add(definition.name);
-      for (const key of definition.contract ? usesOf(definition.contract) : [])
-        try {
-          bodyOf({ key });
-        } catch {
-          throw Error(`Host read ${definition.name} uses '${key}', which has no body on this host`);
-        }
-    }
-    for (const name of Object.keys(inputs))
-      if (
-        Object.hasOwn(leaves, name) ||
-        serviceInputs.has(name) ||
-        name.startsWith("file:") ||
-        name.startsWith("local:")
-      )
-        throw Error(`Duplicate host leaf ${name}`);
-    for (const definition of incoming) reads.set(definition.name, definition);
-    Object.assign(leaves, inputs);
-    let active = true;
-    return () => {
-      if (!active) return;
-      active = false;
-      for (const definition of incoming)
-        if (reads.get(definition.name) === definition) reads.delete(definition.name);
-      for (const [name, take] of Object.entries(inputs))
-        if (leaves[name] === take) delete leaves[name];
-    };
-  };
-  for (const module of modules) register(module.reads, module.leaves);
-  return { reads, leaves, register };
-}
 
 type CommandDependencies = PodDependencies &
   Pick<HostOffers, "projectLifetime" | "nativeRead"> &

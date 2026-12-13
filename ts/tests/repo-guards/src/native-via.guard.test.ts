@@ -10,8 +10,7 @@ import { expect, test } from "vite-plus/test";
  * provenance. `RevitRead.native`'s `via` is typed per key (`NativeVia<K>`), so a literal internal key
  * with `via: null` already fails to compile. This guard holds what a cast hides from the compiler:
  * an internal key reached through a local const or `args as never`, and dynamic `as CatalogReadKey`
- * keys, which only the two doors that must never mint provenance (`/call` and the browser's native
- * handle) may use, each with `via: null`.
+ * keys, which only the dynamic `/call` door may use, with `via: null`.
  */
 const root = resolve(import.meta.dirname, "../../..");
 const internal = new Set(
@@ -20,10 +19,7 @@ const internal = new Set(
     .map(([key]) => key),
 );
 /** Doors whose keys are caller-chosen at runtime and that therefore send `via: null`. */
-const dynamicDoors = new Set([
-  "apps/host/src/call-route.ts",
-  "apps/host/src/reads/desktop-reads.ts",
-]);
+const dynamicDoors = new Set(["apps/host/src/call-route.ts"]);
 
 interface NativeCall {
   readonly at: string;
@@ -114,7 +110,7 @@ test("no native read sends an Internal == true Read without derived-command prov
   );
   expect(found.flatMap((f) => f.offenders)).toEqual([]);
   // Not vacuous: the catalog door's internal read is seen and carries its route provenance, and
-  // both dynamic doors are seen sending `via: null`.
+  // the dynamic door sends `via: null`.
   const calls = found.flatMap((f) => f.calls);
   expect(calls.filter((c) => c.key !== null && internal.has(c.key))).toEqual([
     expect.objectContaining({
@@ -125,10 +121,7 @@ test("no native read sends an Internal == true Read without derived-command prov
   ]);
   expect(
     calls.filter((c) => c.key === null).map((c) => [c.at.replace(/:\d+$/, ""), c.via]),
-  ).toEqual([
-    ["apps/host/src/call-route.ts", null],
-    ["apps/host/src/reads/desktop-reads.ts", null],
-  ]);
+  ).toEqual([["apps/host/src/call-route.ts", null]]);
 });
 
 test("the native-via guard catches what a cast hides from the compiler", () => {
@@ -156,7 +149,7 @@ test("the native-via guard catches what a cast hides from the compiler", () => {
       `revitRead.native("revit.read.commands.list", args as never);`,
     ),
   ).toHaveLength(1);
-  // A cast key outside the two dynamic doors, and a dynamic door that mints provenance.
+  // A cast key outside the dynamic door, and a dynamic door that mints provenance.
   expect(
     probe("apps/host/src/elsewhere.ts", `r.native(k as CatalogReadKey, { via: null });`),
   ).toHaveLength(1);

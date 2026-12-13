@@ -30,5 +30,3 @@ export const host = implement<typeof product, Deps>(product, {
   files,
   emits,
 });
-/** What each route's host module serves. */
-export const reads = host.reads;

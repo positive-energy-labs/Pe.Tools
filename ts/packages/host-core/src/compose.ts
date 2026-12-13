@@ -22,7 +22,12 @@ import {
   checkpointHistoryLayerWith,
   type CheckpointHistoryLimitsConfig,
 } from "./history/index.ts";
-import { homeReadLayer, homesServiceLayer, type HomeReadOptions } from "./homes/index.ts";
+import {
+  homeReadLayer,
+  homesServiceLayer,
+  settingFileDep,
+  type HomeReadOptions,
+} from "./homes/index.ts";
 import { journalLayer, workRoutesLayer, type JournalOptions } from "./journal/index.ts";
 import {
   AuthorityDb,
@@ -44,6 +49,7 @@ import {
   type RegisteredRead,
 } from "./reads/index.ts";
 import {
+  ProductFileRead,
   RevitFleet,
   type ActionJournal,
   type CheckpointHistory,
@@ -89,6 +95,8 @@ export type CoreServices =
   | HomeRead;
 
 export interface HostCoreOptions {
+  readonly nativeOutput?: Layer.Layer<RevitRead, never, RevitRead>;
+  readonly productFile?: typeof ProductFileRead.Service;
   readonly reads?: ReadonlyArray<RegisteredRead<any, any>>;
   readonly journal?: JournalOptions;
   readonly history?: Partial<CheckpointHistoryLimitsConfig>;
@@ -112,10 +120,13 @@ const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
  * lists it, and the home root. A whole-home hint (`relPath: ""`) moves the home root only: the
  * clock matches deps exactly, so a read of one file under that home is not fenced by it.
  */
-const contentDeps = ({ homeId, relPath }: ContentAddress): ReadonlyArray<FeedDep> => {
+const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
+  const { homeId, relPath } = at;
+  const setting = settingFileDep(at);
   const segments = relPath.split("/").filter((segment) => segment !== "");
   const paths = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
   return [
+    ...(setting ? [setting] : []),
     ...paths.flatMap((path) => spelled(() => feedDep.file(homeId, path))),
     ...spelled(() => feedDep.home(homeId)),
   ];
@@ -237,7 +248,7 @@ const factFeedLayer = Layer.effectDiscard(
 export function hostCoreLayer(
   options: HostCoreOptions = {},
 ): Layer.Layer<CoreServices, never, CorePorts> {
-  const fleet = options.fleet
+  const rawFleet = options.fleet
     ? fleetLayer.pipe(
         Layer.provide(
           Layer.succeed(RevitFleetLimits, {
@@ -247,6 +258,9 @@ export function hostCoreLayer(
         ),
       )
     : fleetLayer;
+  const fleet = options.nativeOutput
+    ? options.nativeOutput.pipe(Layer.provideMerge(rawFleet))
+    : rawFleet;
 
   // Build ONE FactClock (with `externalSeq` backed by AuthorityDb `max(host_fact.seq)` for P-064)
   // and Cache/History BEFORE journal/homes so WorkWrite, ActionJournal (including automatic
@@ -265,7 +279,10 @@ export function hostCoreLayer(
     Layer.provideMerge(journal),
   );
   const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
-  const doorBase = ReadDoorLive.pipe(Layer.provideMerge(readDeps));
+  const readDoor = options.productFile
+    ? ReadDoorLive.pipe(Layer.provide(Layer.succeed(ProductFileRead, options.productFile)))
+    : ReadDoorLive;
+  const doorBase = readDoor.pipe(Layer.provideMerge(readDeps));
   const door =
     options.readDoorMaxRetries !== undefined
       ? doorBase.pipe(Layer.provide(Layer.succeed(ReadDoorMaxRetries, options.readDoorMaxRetries)))

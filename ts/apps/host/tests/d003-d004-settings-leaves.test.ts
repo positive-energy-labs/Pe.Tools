@@ -4,10 +4,7 @@
  *   host (`settings.adopt` + Stage + `settings.apply`) verifies `receipt.input` equals
  *   `admission.input` verbatim (no double-wrapping), Stage+Save persists to disk, and replay with
  *   a different `target` still fails `intentSha` conflict.
- * - D-004: live `POST /pe/reads/value` exercises EVERY ONE of the 8 fixed canonical read leaves
- *   (`document-mark`, `work-timeline`, `shell-timeline`, `native`, `file:firm`, `file:settings`,
- *   `file:capture`, `work-scope`, plus `home:*` `projectHome` resolution from `DocumentKey`) with
- *   zero 501 / 404 responses.
+ * - A booted ReadDoor reads project settings, catalogs, raster output and timelines.
  */
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -16,7 +13,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeHttpServer } from "@effect/platform-node";
-import { catalogs } from "@pe/ducts-host/duct-catalogs";
+import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
+import { readFeedUntil } from "./feed-test.ts";
 import { bindFile, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -31,22 +29,12 @@ import {
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
-import {
-  documentMark,
-  firm,
-  nativeRead,
-  read,
-  settingsFile,
-  type Read,
-} from "@pe/host-internal/read-graph";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { workBinding } from "@pe/host-internal/reads/work";
 import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { bindHostOrigin } from "@pe/runtime/context";
 import { Context, Deferred, Effect, Layer, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
-import { z } from "zod";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -56,7 +44,7 @@ import {
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
 /** A local person's admitted identity, as the door mints it per request. */
@@ -100,6 +88,7 @@ type TestWireReply = { readonly status: number; readonly body: Uint8Array };
 const makeFakeRevitTransport = (options: {
   readonly projectHome?: string | null;
   readonly viewImagePngPath?: string;
+  readonly inventory?: Stream.Stream<string>;
   readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
 }) => {
   const sessionRef = makeSessionRef();
@@ -126,7 +115,7 @@ const makeFakeRevitTransport = (options: {
       roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),
-      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      events: () => options.inventory ?? Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
       exchange: (sessionId, request) =>
         Effect.sync(() => {
           if (options.exchangeHandler) return options.exchangeHandler(sessionId, request);
@@ -185,6 +174,14 @@ const makeFakeRevitTransport = (options: {
                       uniqueId: "view-42",
                       label: "Level 1",
                     },
+                    registration: {
+                      imageSha256: sha256Hex(TINY_PNG),
+                      width: 1,
+                      height: 1,
+                      topLeft: [0, 1, 0],
+                      topRight: [1, 1, 0],
+                      bottomLeft: [0, 0, 0],
+                    },
                     filePath: options.viewImagePngPath,
                     byteSize: TINY_PNG.length,
                     width: 1,
@@ -217,7 +214,7 @@ const makeFakeRevitTransport = (options: {
 async function bootLiveHost(options?: {
   readonly revit?: boolean;
   readonly seedProjectHome?: boolean;
-  readonly extraReads?: ReadonlyMap<string, Read<any, any>>;
+  readonly inventory?: Stream.Stream<string>;
   readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
 }) {
   const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
@@ -258,9 +255,6 @@ async function bootLiveHost(options?: {
 
   const coreLayer = desktopHostLayer(hostOwnership, {
     readRuntime,
-    ...(options?.extraReads
-      ? { core: { reads: makeDesktopReadDefinitions(readRuntime, options.extraReads) } }
-      : {}),
     ports: {
       authorityDb: { path: dbPath },
       cacheDb: { path: join(stateDir, "cache.db") },
@@ -270,6 +264,7 @@ async function bootLiveHost(options?: {
             revitTransportLayer: makeFakeRevitTransport({
               projectHome: projectPointer,
               viewImagePngPath,
+              inventory: options.inventory,
               exchangeHandler: options.exchangeHandler,
             }),
           }
@@ -682,64 +677,66 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
     }
   });
 
-  test("D-004: all 8 canonical read leaves + home:* projectHome resolution succeed via live POST /pe/reads/value (zero 501/404)", async () => {
-    const viewImageRead = nativeRead("revit.context.view-image");
-    const extraReads = new Map<string, Read<any, any>>([
-      [
-        "witness.document-mark",
-        read("witness.document-mark", {
-          input: z.object({ target: documentKeySchema }),
-          output: documentMark.output,
-          run: (ctx, { target }) => ctx.read(documentMark, target),
-        }),
-      ],
-      [
-        "witness.work-scope",
-        read("witness.work-scope", {
-          input: workBinding.input,
-          output: workBinding.output,
-          run: (ctx, args) => ctx.read(workBinding, args),
-        }),
-      ],
-      [
-        "witness.file-firm",
-        read("witness.file-firm", {
-          input: z.object({ owner: z.string() }),
-          output: firm.output,
-          run: (ctx, { owner }) => ctx.read(firm, owner),
-        }),
-      ],
-      [
-        "witness.file-settings",
-        read("witness.file-settings", {
-          input: settingsFile.input,
-          output: settingsFile.output,
-          run: (ctx, args) => ctx.read(settingsFile, args),
-        }),
-      ],
-      [
-        "witness.view-image",
-        read("witness.view-image", {
-          input: z.object({ target: documentKeySchema }),
-          output: viewImageRead.output,
-          run: (ctx, { target }) =>
-            ctx.read(viewImageRead, {
-              target: { kind: "document", key: target },
-              request: {},
+  test("A re-keyed document opening probes and publishes its own project home", async () => {
+    const rekey = Deferred.makeUnsafe<void>();
+    const frame = (epoch: number) =>
+      JSON.stringify({
+        incarnationId: DOC_FENCE.incarnationId,
+        seq: epoch - 1,
+        documents: [
+          {
+            key: DOC_KEY,
+            openId: DOC_FENCE.openId,
+            fence: { ...DOC_FENCE, keyEpoch: epoch },
+            title: "Hospital.rvt",
+            path: "/models/Hospital.rvt",
+            isActive: true,
+            isFamilyDocument: false,
+            changeRevision: epoch,
+          },
+        ],
+      });
+    const probes: number[] = [];
+    const host = await bootLiveHost({
+      revit: true,
+      inventory: Stream.make(frame(1)).pipe(
+        Stream.concat(Stream.fromEffect(Deferred.await(rekey).pipe(Effect.as(frame(2))))),
+        Stream.concat(Stream.never),
+      ),
+      exchangeHandler: (_session, req) => {
+        const { key, requestId, target } = JSON.parse(req.body!);
+        if (key === "project.home.get") probes.push(target.fence.keyEpoch);
+        return {
+          status: 200,
+          body: encoder.encode(
+            JSON.stringify({
+              key,
+              requestId,
+              verdict: "ok",
+              ranOn: target,
+              result: { path: `Projects/Epoch${target?.fence.keyEpoch}` },
             }),
-        }),
-      ],
-      [
-        "witness.home-catalogs",
-        read("witness.home-catalogs", {
-          input: z.object({ target: documentKeySchema.nullable() }),
-          output: catalogs.output,
-          run: (ctx, { target }) => ctx.read(catalogs, target),
-        }),
-      ],
-    ]);
-
-    const host = await bootLiveHost({ revit: true, seedProjectHome: true, extraReads });
+          ),
+        };
+      },
+    });
+    try {
+      const current = async () =>
+        (await settle(Context.get(host.serviceContext, RevitFleet).roster)).documents[0];
+      await expect.poll(async () => (await current())?.projectHome).toBe("Projects/Epoch1");
+      Deferred.doneUnsafe(rekey, Effect.void);
+      await expect.poll(async () => (await current())?.projectHome).toBe("Projects/Epoch2");
+      expect((await current())?.act).toEqual({
+        key: DOC_KEY,
+        fence: { ...DOC_FENCE, keyEpoch: 2 },
+      });
+      expect(probes).toEqual([1, 2]);
+    } finally {
+      await host.close();
+    }
+  });
+  test("Desktop timeline, family, raster and project-tier reads share the booted ReadDoor", async () => {
+    const host = await bootLiveHost({ revit: true, seedProjectHome: true });
     const cliToken = mintContext({ kind: "human", via: "cli" });
     try {
       // Seed real firm + project settings and a real project-tier duct catalog on disk.
@@ -773,7 +770,7 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
           res.status,
           `read '${readName}' returned HTTP ${res.status}: ${JSON.stringify(body)}`,
         ).toBe(200);
-        return body as { value: any };
+        return body as { value: any; seq: number; deps: string[] };
       };
 
       // 1. "work-timeline" (built-in work.timeline)
@@ -787,55 +784,42 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       const shellTimeline = await postRead("shell.timeline", { document: DOC_KEY });
       expect(Array.isArray(shellTimeline.value.events)).toBe(true);
 
-      // 3. "document-mark" (direct leaf)
-      const mark = await postRead("witness.document-mark", { target: DOC_KEY });
-      expect(typeof mark.value.observedSince).toBe("number");
-      expect(typeof mark.value.generation).toBe("number");
-      expect(mark.value.changedAt === null || typeof mark.value.changedAt === "number").toBe(true);
-
-      // 4. "work-scope" (direct leaf: document target & null without target)
-      const boundScope = await postRead("witness.work-scope", {
-        route: "rooms",
-        target: { kind: "document", key: DOC_KEY },
-      });
-      expect(boundScope.value).toEqual({
-        binding: "document",
-        route: "rooms",
-        target: DOC_KEY,
-      });
-      const unboundScope = await postRead("witness.work-scope", { route: "rooms" });
-      expect(unboundScope.value).toBeNull();
-
-      // 5. Built-in families.view exercises "document-mark" + "work-scope" + "native" + "resource" together
       const familiesView = await postRead("families.view", { target: DOC_KEY });
       expect(familiesView.value.catalog.families).toHaveLength(1);
       expect(familiesView.value.catalog.families[0].familyName).toBe("Supply Diffuser");
 
-      // 6. "native" + "document-mark" + "file:capture" via real nativeRead("revit.context.view-image")
-      const viewImage = await postRead("witness.view-image", { target: DOC_KEY });
-      expect(viewImage.value.body.capture).not.toBeNull();
-      expect(viewImage.value.body.capture.sha).toBe(sha256Hex(TINY_PNG));
-
-      // 7. "file:firm" (owner string, NOT { owner })
-      const firmRead = await postRead("witness.file-firm", { owner: "ducts" });
-      expect(firmRead.value.json).toEqual({ designFriction: 0.08 });
-
-      // 8. "file:settings" (resolves projectHome tier from DOC_KEY + user + firm)
-      const settingsRead = await postRead("witness.file-settings", {
-        owner: "ducts",
-        target: DOC_KEY,
-      });
-      const tiers = settingsRead.value as Array<{
+      const viewImage = await postRead("rooms.plan-image", { target: DOC_KEY, view: "view-42" });
+      expect(viewImage.value.raster.href).toContain(sha256Hex(TINY_PNG));
+      const settingsRead = await postRead("ducts.design-layers", DOC_KEY);
+      const tiers = settingsRead.value.settings as Array<{
         tier: string;
         json?: { designFriction?: number };
       }>;
       expect(tiers.find((t) => t.tier === "project")?.json?.designFriction).toBe(0.12);
       expect(tiers.find((t) => t.tier === "firm")?.json?.designFriction).toBe(0.08);
 
+      for (const [tier, home] of [
+        ["user", host.userHome],
+        ["project", projectPeRoot],
+      ] as const) {
+        const dep = feedDep.settings(tier, "ducts");
+        mkdirSync(join(home, "Settings"), { recursive: true });
+        writeFileSync(
+          join(home, "Settings", "ducts.json"),
+          JSON.stringify({ designFriction: 0.14 }),
+        );
+        const fact = await readFeedUntil(
+          `${host.baseUrl}/feed?after=${settingsRead.seq}`,
+          { [HOST_CONTEXT_HEADER]: reveal(cliToken) },
+          (raw) => feedFactSchema.safeParse(raw).data?.event.dep === dep,
+        );
+        expect(staleUnder(settingsRead, feedFactSchema.parse(fact))).toBe(true);
+      }
+
       // 9. "home:*" (resolves projectHome from DocumentKey, NOT args.pointer)
-      const withDocCatalogs = await postRead("witness.home-catalogs", { target: DOC_KEY });
+      const withDocCatalogs = await postRead("ducts.catalogs", { target: DOC_KEY });
       expect(Object.keys(withDocCatalogs.value.tables)).toContain("price-lbp-15a");
-      const withoutDocCatalogs = await postRead("witness.home-catalogs", { target: null });
+      const withoutDocCatalogs = await postRead("ducts.catalogs", { target: null });
       expect(Object.keys(withoutDocCatalogs.value.tables)).not.toContain("price-lbp-15a");
     } finally {
       retireContext(cliToken);

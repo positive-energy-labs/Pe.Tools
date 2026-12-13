@@ -1,22 +1,16 @@
-import * as acquisition from "@pe/fans-contract/fans-host-reads";
-import {
-  CALC_ENGINE_VERSION,
-  CALC_DETAIL_READ,
-  CALC_BREAKDOWN_READ,
-} from "@pe/fans-contract/fan-calc";
-import { body, nativeRead, read, type ReadContext } from "@pe/host-internal/read-graph";
-import { sha256Hex } from "@pe/host-core";
 import * as contracts from "@pe/fans-contract/contract";
-import { networkCalcs } from "@pe/fans-domain/calc/network-calcs";
-import { native } from "@pe/host-contracts/agent/handle";
+import { CALC_ENGINE_VERSION } from "@pe/fans-contract/fan-calc";
+import { readValue, defineRead, type ReadR } from "@pe/host-core/reads";
+import { Refused, RevitRead } from "@pe/host-core";
+import { Effect } from "effect";
+import { designLayers, ductsCoreReads, rosterInputsFor } from "@pe/ducts-host";
+import { fansFingerprint } from "./index.ts";
+import { fanRoster } from "@pe/fans-contract/fans-host-reads";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { ductsDesign } from "@pe/duct-systems-contract/ducts";
 import { ductsInputsSchema } from "@pe/ducts-contract/duct-inputs";
 import {
   ductsRosterRequestSchema,
-  ductsRosterResponseSchema,
-  ductsCalcOverviewSchema,
-  ductsCalcRequestSchema,
   ductsCalcResponseSchema,
   type DuctsCalcOverview,
   type DuctsCalcRequest,
@@ -42,11 +36,9 @@ import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { z } from "zod";
 import { firmLayer, workLayer } from "@pe/ducts-host/ducts-inputs";
-import { ductsInputs } from "@pe/ducts-host/ducts-input-acquisition";
+
 import { followAcceptedJoins, mergeFar } from "@pe/ducts-domain/calc/joins";
-import { designLayers } from "@pe/ducts-host/design-layers";
-import { catalogs } from "@pe/ducts-host/duct-catalogs";
-const fingerprint = (data: unknown) => sha256Hex(canonicalRouteInput([data]));
+
 // Wire reads carry FanClaim, never the domain write capability (contract 3a).
 type Calc = Omit<DomainCalc, "claim"> & { claim: import("@pe/fans-contract/fans-inputs").FanClaim };
 const snapshotSchema = nativeResponseSchema("ducts.snapshot.walk");
@@ -115,24 +107,16 @@ const titlesOf = (grids: ReturnType<typeof toGrids>) =>
   );
 const subject = ({ detail: _detail, basis: _basis, ...args }: DuctsCalcRequest): DuctsCalcRequest =>
   args;
-const walk = read("fans.walk", {
-  input: nativeRead("ducts.snapshot.walk").input,
-  output: z.object({ seed: z.number(), snapshot: snapshotSchema }),
-  async run(ctx, args) {
-    if (!("selector" in args.request) || args.request.selector?.kind !== "from")
-      throw Error("Fan walk requires a seed");
-    return {
-      seed: args.request.selector.unitId,
-      snapshot: (await ctx.read(native("ducts.snapshot.walk"), args)).body,
-    };
-  },
-});
-const coveredSeed = (part: z.infer<typeof walk.output>) =>
-  [...part.snapshot.nodes, ...part.snapshot.segments].some((element) => element.id === part.seed)
-    ? [part.seed]
-    : [];
-async function price(ctx: ReadContext, request: DuctsCalcRequest) {
-  const saved = await ctx.read(designLayers, request.target);
+const readFailure = (message: string) =>
+  new Refused({ problem: "read.failed", status: 500, message });
+const project = <A>(make: () => A) =>
+  Effect.try({
+    try: make,
+    catch: (error) => readFailure(error instanceof Error ? error.message : String(error)),
+  });
+const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
+  const revit = yield* RevitRead;
+  const saved = yield* readValue(designLayers, request.target);
   const design = ductsDesign(saved.ducts, saved.fans),
     work = workLayer(design);
   const criteria = resolveCriteria(work, firmLayer(saved.firm, saved.settings));
@@ -140,7 +124,7 @@ async function price(ctx: ReadContext, request: DuctsCalcRequest) {
     autoJoinGapIn: criteria.autoJoinGapIn.value,
     candidateBoxIn: criteria.healBoxIn.value,
   };
-  const { flow } = await ctx.read(ductsInputs, request.target),
+  const { flow } = yield* rosterInputsFor(request.target, saved),
     { slots } = flow;
   const acquisition = {
     ...(Object.keys(slots).length ? { slots } : {}),
@@ -154,19 +138,21 @@ async function price(ctx: ReadContext, request: DuctsCalcRequest) {
             ...tolerances,
           },
   };
-  const response = await ctx.read(native("ducts.snapshot.walk"), {
+  const response = yield* revit.native("ducts.snapshot.walk", {
+    via: null,
     role: "acquire",
     request: acquisition,
     target: { kind: "document", key: request.target },
   });
-  const tables = await ctx.read(native("ducts.tables"), {
+  const tables = yield* revit.native("ducts.tables", {
+    via: null,
     role: "acquire",
     request: tableRequest,
     target: { kind: "document", key: request.target },
   });
   if (!response.version || !tables.version)
-    throw Error("Ducts read did not return an observation version");
-  const catalog = await ctx.read(catalogs, request.target);
+    return yield* readFailure("Ducts read did not return an observation version");
+  const catalog = yield* readValue(ductsCoreReads.catalogs, { target: request.target });
   const layersOf = (snapshot: z.infer<typeof snapshotSchema>) => ({
     terminalFlow: flow.terminalFlow,
     snapshot,
@@ -176,29 +162,35 @@ async function price(ctx: ReadContext, request: DuctsCalcRequest) {
     catalogs: catalog.tables,
   });
   const first = response.body;
-  const snapshot = await followAcceptedJoins(
-    first,
-    resolveInputs(layersOf(first)).rulings.joins,
-    async (unitId) => {
-      const parts = await ctx.collect([unitId], {
-        read: walk,
-        batch: 1,
-        args: ([id]) => ({
-          target: { kind: "document" as const, key: request.target },
-          role: "join" as const,
-          request: {
-            ...(Object.keys(slots).length ? { slots } : {}),
-            selector: { kind: "from" as const, unitId: id!, ...tolerances },
+  const walk = (unitId: number, role: "join" | "beyond") =>
+    revit
+      .native("ducts.snapshot.walk", {
+        via: null,
+        role,
+        target: { kind: "document", key: request.target },
+        request: {
+          slots,
+          selector: {
+            kind: "from",
+            unitId,
+            ...tolerances,
+            ...(role === "beyond" ? { maxHops: 12 } : {}),
           },
-        }),
-        key: (id) => `join:${id}`,
-        covered: coveredSeed,
-      });
-      // A refused necessary join cannot be silently replaced with the near-side snapshot.
-      if (!parts[0]) throw Error(`Accepted join at ${unitId} was refused`);
-      return parts[0].snapshot;
-    },
-  );
+        },
+      })
+      .pipe(Effect.map((answer) => answer.body));
+  const context = yield* Effect.context<ReadR>();
+  const snapshot = yield* Effect.tryPromise({
+    // The domain join traversal accepts an asynchronous reader. Its native calls share this request's deps and interruption.
+    try: (signal) =>
+      followAcceptedJoins(first, resolveInputs(layersOf(first)).rulings.joins, (id) =>
+        Effect.runPromiseWith(context)(walk(id, "join"), { signal }),
+      ),
+    catch: (error) =>
+      error instanceof Refused
+        ? error
+        : new Refused({ problem: "fans.join", status: 500, message: String(error) }),
+  });
   const inputs = resolveInputs(layersOf(snapshot)),
     grids = toGrids(tables.body);
   const roster = suggestRoster(snapshot, [], rosterInputs(inputs)),
@@ -235,72 +227,53 @@ async function price(ctx: ReadContext, request: DuctsCalcRequest) {
     snapshot,
     ports,
     slots,
-    tolerances,
+    walk,
     catalog,
     versions: [response.version, tables.version],
   };
-}
-
-const calcModel = read("fans.calculation", {
-  input: ductsCalcRequestSchema,
-  output: modelSchema,
-  async run(ctx, request) {
-    const { value, inputs, grids, saved, snapshot, ports, slots, tolerances, catalog, versions } =
-      await price(ctx, request);
-    let beyond: CalcModel["beyond"] = [];
-    if (request.mode === "fan") {
-      const units = stoppingUnits(value as Calc).map((unit) => unit.unitId);
-      const parts = await ctx.collect(units, {
-        read: walk,
-        batch: 1,
-        args: ([unitId]) => ({
-          target: { kind: "document" as const, key: request.target },
-          role: "beyond" as const,
-          request: {
-            ...(Object.keys(slots).length ? { slots } : {}),
-            selector: { kind: "from" as const, unitId: unitId!, maxHops: 12, ...tolerances },
+});
+const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) {
+  const { value, inputs, grids, saved, snapshot, ports, walk, catalog, versions } = yield* price(
+    subject(request),
+  );
+  let beyond: CalcModel["beyond"] = [];
+  if (request.mode === "fan") {
+    const units = stoppingUnits(value as Calc).map((unit) => unit.unitId);
+    const parts = yield* Effect.forEach(units, (id) => walk(id, "beyond"));
+    beyond = beyondOf(
+      parts.reduce((merged, part) => mergeFar(merged, part), snapshot),
+      value as Calc,
+      (unitId) =>
+        ports.find((port) => port.unitId === unitId)?.tag || elementLabeler(snapshot)(unitId),
+    );
+  }
+  // Basis derives from Revit's authoritative document freshness versions + Work/firm/catalog/subject
+  // (NEVER the domain calc's wall-clock `snapshot.document.readAt`), so consecutive reads on an
+  // unchanged document agree on `basis` and invalidate immediately on `DocumentChanged` (D-010).
+  value.basis = fansFingerprint([
+    CALC_ENGINE_VERSION,
+    request.target,
+    ...versions,
+    subject(request),
+    saved,
+    catalog,
+  ]);
+  return modelSchema.parse({
+    target: request.target,
+    mode: request.mode,
+    value: engineValue.parse(value),
+    inputs,
+    firm:
+      "refused" in saved.firm
+        ? saved.firm
+        : {
+            version: firmLayer(saved.firm, saved.settings).version,
+            path: saved.firm.path,
+            present: saved.firm.present,
           },
-        }),
-        key: (id) => `context:${id}`,
-        covered: coveredSeed,
-      });
-      // The legacy elements contract cannot label an absent context stub, so refuse it rather than omit it.
-      if (parts.length !== units.length) throw Error("Beyond context was refused");
-      beyond = beyondOf(
-        parts.reduce((merged, part) => mergeFar(merged, part.snapshot), snapshot),
-        value as Calc,
-        (unitId) =>
-          ports.find((port) => port.unitId === unitId)?.tag || elementLabeler(snapshot)(unitId),
-      );
-    }
-    // Basis derives from Revit's authoritative document freshness versions + Work/firm/catalog/subject
-    // (NEVER the domain calc's wall-clock `snapshot.document.readAt`), so consecutive reads on an
-    // unchanged document agree on `basis` and invalidate immediately on `DocumentChanged` (D-010).
-    value.basis = fingerprint([
-      CALC_ENGINE_VERSION,
-      request.target,
-      ...versions,
-      subject(request),
-      saved,
-      catalog,
-    ]);
-    return {
-      target: request.target,
-      mode: request.mode,
-      value: engineValue.parse(value),
-      inputs,
-      firm:
-        "refused" in saved.firm
-          ? saved.firm
-          : {
-              version: firmLayer(saved.firm, saved.settings).version,
-              path: saved.firm.path,
-              present: saved.firm.present,
-            },
-      titles: titlesOf(grids),
-      beyond,
-    };
-  },
+    titles: titlesOf(grids),
+    beyond,
+  });
 });
 const pathsOf = (value: Calc | Chain): CalcPath[] =>
   "paths" in value ? value.paths : value.path ? [value.path] : [];
@@ -342,7 +315,7 @@ const allBlockers = (value: Calc | Chain) => {
  * stand on (their own element, the candidate or proposal they name). The inputs detail is scoped to
  * these, so every element row it returns is one the page's element snapshot names (UI5).
  */
-export function calcReach(value: Calc | Chain): Set<number> {
+function calcReach(value: Calc | Chain): Set<number> {
   return new Set([
     ...value.walkedElementIds,
     ...("fan" in value ? [value.fan.unitId] : [value.start.elementId]),
@@ -400,203 +373,145 @@ function overview(entry: CalcModel): DuctsCalcOverview {
   };
 }
 
-async function current(
-  ctx: import("@pe/host-internal/read-graph").ReadContext,
-  request: DuctsCalcRequest,
-) {
-  const entry = await ctx.read(calcModel, subject(request));
+const current = Effect.fn("Fans.current")(function* (request: DuctsCalcRequest) {
+  const entry = yield* calcModel(request);
   if (request.basis && entry.value.basis !== request.basis)
-    throw Error("Stale sheet basis; read a new overview before using detail handles");
+    return yield* readFailure("Stale sheet basis; read a new overview before using detail handles");
   return entry;
-}
-export const fanOverview = read("fans.overview", {
-  input: ductsCalcRequestSchema,
-  output: ductsCalcOverviewSchema,
-  async run(ctx, request) {
-    return overview(await current(ctx, request));
-  },
 });
-export const fanElements = read("fans.elements", {
-  input: ductsCalcRequestSchema,
-  output: details[2],
-  async run(ctx, request) {
-    const entry = await current(ctx, request);
-    return {
-      kind: "elements" as const,
-      target: entry.target,
-      basis: entry.value.basis,
-      walkedElementIds: entry.value.walkedElementIds,
-      beyond: entry.beyond,
-    };
-  },
-});
-export const fanInputs = read("fans.inputs", {
-  input: ductsCalcRequestSchema,
-  output: details[4],
-  async run(ctx, request) {
-    const entry = await current(ctx, request);
-    return {
-      kind: "inputs" as const,
-      target: entry.target,
-      basis: entry.value.basis,
-      inputs: scopeInputs(entry.inputs, calcReach(entry.value)),
-      firm: entry.firm,
-      ends: [
-        ...new Map(
-          [
-            ...pathsOf(entry.value),
-            ...("assumed" in entry.value ? entry.value.assumed.paths : []),
-          ].map((path) => [canonicalRouteInput(path.end), path.end]),
-        ).values(),
-      ],
-      fittings: entry.value.fittings,
-      tableTitles: entry.titles,
-      notes: entry.value.notes,
-      blockers: allBlockers(entry.value),
-    };
-  },
-});
-export const fanCalcBreakdown = read(CALC_BREAKDOWN_READ, {
-  input: ductsCalcRequestSchema,
-  output: details[3],
-  async run(ctx, request) {
-    const entry = await current(ctx, request);
-    if (!("assumed" in entry.value))
-      throw Error("A worksheet is a fan sheet's; a chain has one path");
-    const limit = entry.inputs.criteria.velocityLimitFpm,
-      limits = { supply: limit.supply.value, return: limit.return.value };
-    const result = calcBreakdown(entry.value, { maxFpm: limits });
-    const named = new Set(
-      [...result.supply.runs, ...result.return.runs].flatMap((run) => run.legIds),
-    );
-    return details[3].parse({
-      kind: "worksheet",
-      target: entry.target,
-      basis: entry.value.basis,
-      limits: {
-        supplyFpm: limits.supply,
-        returnFpm: limits.return,
-        supplySource: `${limit.supply.source}${limit.supply.ref ? `:${limit.supply.ref}` : ""}`,
-        returnSource: `${limit.return.source}${limit.return.ref ? `:${limit.return.ref}` : ""}`,
-      },
-      ...result,
-      legs: Object.fromEntries([...named].map((id) => [id, entry.value.legs[id]])),
-    });
-  },
-});
-export const fanLegs = read("fans.legs", {
-  input: ductsCalcRequestSchema,
-  output: details[1],
-  async run(ctx, request) {
-    const entry = await current(ctx, request),
-      pathId = request.detail?.kind === "legs" ? request.detail.pathId : "";
-    const path = pathsOf(entry.value)[Number(pathId)];
-    if (!/^(0|[1-9][0-9]*)$/.test(pathId) || !path) throw Error("Unknown sheet path handle");
-    return details[1].parse({
-      kind: "legs",
-      target: entry.target,
-      basis: entry.value.basis,
-      pathId,
-      legs: path.legIds.map((id) => entry.value.legs[id]),
-    });
-  },
-});
-/** The existing Pea and Ducts HTTP contract projects the same graph as Fans. */
-export const ductCalc = read(CALC_DETAIL_READ, {
-  input: ductsCalcRequestSchema,
-  output: ductsCalcResponseSchema,
-  run(ctx, request): Promise<z.infer<typeof ductsCalcResponseSchema>> {
-    switch (request.detail?.kind) {
-      case "elements":
-        return ctx.read(fanElements, request);
-      case "inputs":
-        return ctx.read(fanInputs, request);
-      case "worksheet":
-        return ctx.read(fanCalcBreakdown, request);
-      case "legs":
-        return ctx.read(fanLegs, request);
-      default:
-        return ctx.read(fanOverview, request);
-    }
-  },
-});
-export const fanRoster = body(acquisition.fanRoster, async function (ctx, { target, mark }) {
-  const saved = await ctx.read(designLayers, target),
-    design = ductsDesign(saved.ducts, saved.fans);
-  const { flow, snapshot: acquired } = await ctx.read(ductsInputs, target),
-    { slots } = flow;
-  const snapshot = {
-    ...acquired,
-    nodes: acquired.nodes.filter(
-      (node) =>
-        ductsRosterResponseSchema.shape.rows.element.shape.uniqueId.safeParse(node.uniqueId)
-          .success,
-    ),
+function elements(entry: CalcModel) {
+  return {
+    kind: "elements" as const,
+    target: entry.target,
+    basis: entry.value.basis,
+    walkedElementIds: entry.value.walkedElementIds,
+    beyond: entry.beyond,
   };
-  const inputs = resolveInputs({
-    terminalFlow: flow.terminalFlow,
-    snapshot,
-    work: workLayer(design),
-    versions: { Work: saved.revision },
-    firm: firmLayer(saved.firm, saved.settings),
-  });
-  const roster = suggestRoster(snapshot, [], rosterInputs(inputs)),
-    label = elementLabeler(snapshot);
-  const activeSlot = slots.terminalFlow;
-  const wanted = mark?.trim().toLowerCase();
-  return ductsRosterResponseSchema.parse({
-    target,
-    activeSlot,
-    slots: flow.coverage,
-    rows: [...roster.fans, ...roster.suggestions]
-      .map((port) => {
-        const unit = snapshot.nodes.find((node) => node.id === port.unitId);
-        return {
-          unitId: port.unitId,
-          uniqueId: unit?.uniqueId,
-          portIndex: port.portIndex,
-          mark: port.tag || label(port.unitId),
-          level: snapshot.levels.find((level) => level.id === unit?.levelId)?.name ?? null,
-          system: unit?.systemName ?? null,
-          kind: port.kind,
-          side: port.side,
-          ratedEspInWg: inputs.units[String(port.unitId)]?.esp.value ?? null,
-          confirmed: roster.fans.includes(port),
-        };
-      })
-      .filter((row) => wanted === undefined || row.mark.trim().toLowerCase() === wanted),
-  });
-});
-export const fanPressureRows = body(contracts.overview, async (ctx, { target }) => {
-  const roster = await ctx.read(fanRoster, { target });
-  const rows = [];
-  for (const row of roster.rows) {
-    const { value } = await price(ctx, {
-      target,
-      mode: "fan",
-      unitId: row.unitId,
-      portIndex: row.portIndex,
-    });
-    if (!("claim" in value)) throw Error("Fan pricing returned a chain");
-    rows.push({
-      ...row,
-      requiredEspInWg: value.totals.requiredEspInWg,
-      complete: value.claim.kind === "complete",
-      blockerCount: value.blockers.length,
-    });
-  }
-  return { ...roster, rows };
-});
+}
 
-export const networkCalcsBody = body(acquisition.networkCalcs, (_ctx, args) =>
-  acquisition.networkCalcs.data.parse(
-    networkCalcs(
-      args.snapshot,
-      toGrids(args.tables),
-      args.catalogs,
-      args.design,
-      args.firm,
-      args.revision,
-    ),
+function inputs(entry: CalcModel) {
+  return {
+    kind: "inputs" as const,
+    target: entry.target,
+    basis: entry.value.basis,
+    inputs: scopeInputs(entry.inputs, calcReach(entry.value)),
+    firm: entry.firm,
+    ends: [
+      ...new Map(
+        [
+          ...pathsOf(entry.value),
+          ...("assumed" in entry.value ? entry.value.assumed.paths : []),
+        ].map((path) => [canonicalRouteInput(path.end), path.end]),
+      ).values(),
+    ],
+    fittings: entry.value.fittings,
+    tableTitles: entry.titles,
+    notes: entry.value.notes,
+    blockers: allBlockers(entry.value),
+  };
+}
+
+function breakdown(entry: CalcModel) {
+  if (!("assumed" in entry.value))
+    throw Error("A worksheet is a fan sheet's; a chain has one path");
+  const limit = entry.inputs.criteria.velocityLimitFpm,
+    limits = { supply: limit.supply.value, return: limit.return.value };
+  const result = calcBreakdown(entry.value, { maxFpm: limits });
+  const named = new Set(
+    [...result.supply.runs, ...result.return.runs].flatMap((run) => run.legIds),
+  );
+  return details[3].parse({
+    kind: "worksheet",
+    target: entry.target,
+    basis: entry.value.basis,
+    limits: {
+      supplyFpm: limits.supply,
+      returnFpm: limits.return,
+      supplySource: `${limit.supply.source}${limit.supply.ref ? `:${limit.supply.ref}` : ""}`,
+      returnSource: `${limit.return.source}${limit.return.ref ? `:${limit.return.ref}` : ""}`,
+    },
+    ...result,
+    legs: Object.fromEntries([...named].map((id) => [id, entry.value.legs[id]])),
+  });
+}
+
+function legs(entry: CalcModel, pathId: string) {
+  const path = pathsOf(entry.value)[Number(pathId)];
+  if (!/^(0|[1-9][0-9]*)$/.test(pathId) || !path) throw Error("Unknown sheet path handle");
+  return details[1].parse({
+    kind: "legs",
+    target: entry.target,
+    basis: entry.value.basis,
+    pathId,
+    legs: path.legIds.map((id) => entry.value.legs[id]),
+  });
+}
+
+export const fanCalcBreakdown = defineRead(contracts.calcBreakdown, (args) =>
+  Effect.flatMap(current(args), (entry) => project(() => breakdown(entry))),
+);
+export const ductCalc = defineRead(contracts.calcDetail, (args) =>
+  Effect.flatMap(current(args), (entry) =>
+    project(() => {
+      switch (args.detail?.kind) {
+        case "elements":
+          return elements(entry);
+        case "inputs":
+          return inputs(entry);
+        case "worksheet":
+          return breakdown(entry);
+        case "legs":
+          return legs(entry, args.detail.pathId);
+        default:
+          return overview(entry);
+      }
+    }),
   ),
+);
+export const openFan = Effect.fn("Fans.open")(function* (
+  target: DuctsCalcRequest["target"],
+  unitId: number,
+  portIndex: number,
+  calcPath?: string | null,
+) {
+  const entry = yield* calcModel({ target, mode: "fan", unitId, portIndex });
+  const sheet = overview(entry);
+  const worst = (["supply", "return"] as const).flatMap((side) =>
+    sheet.totals?.[side].worstPath != null && sheet.paths[side].paths[0]
+      ? [sheet.paths[side].paths[0].pathId]
+      : [],
+  );
+  const paths = [...new Set([...worst, ...(calcPath ? [calcPath] : [])])];
+  const rows = yield* project(() => paths.map((id) => legs(entry, id)));
+  return {
+    overview: sheet,
+    elements: elements(entry),
+    inputs: inputs(entry),
+    calcBreakdown: breakdown(entry),
+    legs: rows[calcPath ? paths.indexOf(calcPath) : 0] ?? null,
+    worstLegs: rows.slice(0, worst.length),
+  };
+});
+export const fanPressureRows = defineRead(
+  contracts.overview,
+  Effect.fn("Fans.pressures")(function* ({ target }) {
+    const roster = yield* readValue(fanRoster, { target });
+    const rows = [];
+    for (const row of roster.rows) {
+      const { value } = yield* price({
+        target,
+        mode: "fan",
+        unitId: row.unitId,
+        portIndex: row.portIndex,
+      });
+      if (!("claim" in value)) return yield* readFailure("Fan pricing returned a chain");
+      rows.push({
+        ...row,
+        requiredEspInWg: value.totals.requiredEspInWg,
+        complete: value.claim.kind === "complete",
+        blockerCount: value.blockers.length,
+      });
+    }
+    return { ...roster, rows };
+  }),
 );

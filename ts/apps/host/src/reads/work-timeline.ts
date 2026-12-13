@@ -30,7 +30,9 @@ import {
 import type { ActionJournal, RequestIdentity } from "@pe/host-core";
 import { Effect } from "effect";
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { leaf, read } from "@pe/host-internal/read-graph";
+import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
+import { readPromise } from "./read-promise.ts";
+import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import type { DocumentRow } from "../session-inventory.ts";
 
 /**
@@ -167,23 +169,20 @@ const workTimelineDeps = (
     ),
   ];
 };
-export const WORK_TIMELINE_LEAF_NAME = "work-timeline" as const;
-const workTimelineInput = leaf(
-  WORK_TIMELINE_LEAF_NAME,
-  timelineInput,
-  workTimelineSchema,
-  (args) => workTimelineDeps(args),
-  false,
-);
-/**
- * `work.timeline`. Its answer is per caller, so the read door stamps `by` from the request's
- * identity over anything the client sent (`withTimelineCaller`).
- */
-export const workTimelineRead = read(WORK_TIMELINE_READ, {
-  input: timelineInput,
-  output: workTimelineSchema,
-  run: (ctx, args) => ctx.read(workTimelineInput, args),
-});
+export const workTimelineRead = (runtime: DesktopReadRuntime) =>
+  defineRead({
+    key: WORK_TIMELINE_READ,
+    input: timelineInput,
+    output: workTimelineSchema,
+    run: Effect.fn("Work.timeline")(function* (args) {
+      yield* recordFeedDeps(workTimelineDeps(args));
+      if (!runtime.workspace || !runtime.journal)
+        return { rows: [], undo: null, redo: null, refusal: { undo: null, redo: null } };
+      const receipts = yield* timelineReceipts(runtime.journal);
+      const timeline = hostTimeline(runtime.workspace, async () => receipts, runtime.openDocuments);
+      return yield* readPromise(() => timeline.read(args.works, args.by ?? "human", args.document));
+    }),
+  });
 export const withTimelineCaller = (name: string, args: unknown, by: WorkAuthor | null): unknown =>
   name === WORK_TIMELINE_READ
     ? { ...workTimelineArgsSchema.strip().parse(args), by: by ?? "human" }

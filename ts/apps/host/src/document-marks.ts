@@ -11,69 +11,18 @@
 import { Clock, Context, Effect, Layer, Stream } from "effect";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { Refused, RevitFleet } from "@pe/host-core";
-import type { DoorFailure } from "./http-problems.ts";
 
 export interface DocumentMarks {
   /** Earliest read this host can judge against its own observed change events. */
   readonly observedSince?: number;
   /** When this exact open document last changed in Revit, or null while it never has. */
   readonly changedAt: (ref: DocumentKey) => number | null;
-  /** Host-observed event generation; two changes in one clock millisecond remain distinct. */
-  readonly generation?: (ref: DocumentKey) => number;
   /** Fires whenever any mark moves, with the documents whose mark moved. */
   readonly subscribe: (listener: (changed: readonly DocumentKey[]) => void) => () => void;
   /** Resolves once every event the host has received so far is reflected in the marks; a fake has none pending. */
   readonly settled?: () => Promise<void>;
 }
 
-/** The marks one reading consumed for one document, exactly as the holder answered them. */
-interface MarkSnapshot {
-  readonly generation?: number;
-  readonly observedSince?: number;
-  readonly changedAt: number | null;
-}
-
-/** The host's marks: the synchronous holder plus the one explicit boundary a recording can keep. */
-export interface HostMarks extends DocumentMarks {
-  /** The holder's current marks for `ref`; the capture and replay boundary for a reading's freshness. */
-  readonly snapshot: (ref: DocumentKey) => Effect.Effect<MarkSnapshot, DoorFailure>;
-  /**
-   * The marks one served frame is compared against, with that frame's comparison time captured
-   * once: the source's own `servedAt` when the frame has one, else the Clock when it is consumed.
-   * Later mark updates compare against this time, never a newer one.
-   */
-  readonly readFrame: (
-    ref: DocumentKey,
-    frameKey: string,
-    servedAt?: number,
-  ) => Effect.Effect<MarkFrame, DoorFailure>;
-}
-export interface MarkFrame {
-  readonly marks: MarkSnapshot;
-  readonly servedAt: number;
-}
-/** A synchronous holder with its snapshot read straight from it, at the moment of the call. */
-const hostMarks = (marks: DocumentMarks): HostMarks => {
-  const snapshot = (ref: DocumentKey) =>
-    Effect.sync(
-      (): MarkSnapshot => ({
-        ...(marks.observedSince === undefined ? {} : { observedSince: marks.observedSince }),
-        changedAt: marks.changedAt(ref),
-        ...(marks.generation ? { generation: marks.generation(ref) } : {}),
-      }),
-    );
-  return {
-    ...marks,
-    snapshot,
-    readFrame: (ref, _frameKey, servedAt) =>
-      Effect.gen(function* () {
-        const at = servedAt ?? (yield* Clock.currentTimeMillis);
-        return { marks: yield* snapshot(ref), servedAt: at };
-      }),
-  };
-};
-
-/** The one refusal an apply over a newer change mark gets. */
 const STALE_READ = "This read is no longer verified against Revit; read again, then apply.";
 
 /** An apply rests on the read taken at `takenAt`; a later mark on its document refuses it undispatched. */
@@ -84,11 +33,11 @@ export function assertFresh(marks: DocumentMarks, ref: DocumentKey, takenAt: str
 }
 
 /**
- * The host's one marks holder, fed by `@pe/host-core` `RevitFleet.events`: the Reading observer
+ * The host's one marks holder, fed by `@pe/host-core` `RevitFleet.events`: the read feed
  * and every apply share it. Time is the layer's `Clock`; closing the layer's scope ends the
  * event fiber automatically.
  */
-export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMarks>()(
+export class HostDocumentMarks extends Context.Service<HostDocumentMarks, DocumentMarks>()(
   "pe/DocumentMarks",
 ) {
   static readonly layer = Layer.effect(
@@ -98,18 +47,14 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
       const clock = yield* Clock.Clock;
       // ponytail: one row per key ever seen by this host process; evict on a size bound if it grows.
       const marks = new Map<DocumentKey, number>();
-      const generations = new Map<DocumentKey, number>();
       const openBySession = new Map<string, Set<DocumentKey>>();
-      let generation = 0;
       const listeners = new Set<(changed: readonly DocumentKey[]) => void>();
       let tail = Promise.resolve();
       const touch = (keys: readonly DocumentKey[], atMs: number) => {
         if (!keys.length) return;
         tail = tail.then(() => {
-          const next = ++generation;
           for (const key of keys) {
             marks.set(key, atMs);
-            generations.set(key, next);
           }
           for (const listener of listeners) listener(keys);
         });
@@ -150,10 +95,9 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
           }),
         ).pipe(Effect.ignore),
       );
-      return hostMarks({
+      return {
         observedSince: clock.currentTimeMillisUnsafe(),
         changedAt: (ref) => marks.get(ref) ?? null,
-        generation: (ref) => generations.get(ref) ?? 0,
         subscribe: (listener) => {
           listeners.add(listener);
           return () => {
@@ -161,12 +105,12 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
           };
         },
         settled: () => tail,
-      });
+      };
     }),
   );
   /** Tests only: a host that observes no Revit, so nothing ever changes. Never a production fallback. */
-  static readonly none = Layer.succeed(
-    HostDocumentMarks,
-    hostMarks({ changedAt: () => null, subscribe: () => () => {} }),
-  );
+  static readonly none = Layer.succeed(HostDocumentMarks, {
+    changedAt: () => null,
+    subscribe: () => () => {},
+  });
 }

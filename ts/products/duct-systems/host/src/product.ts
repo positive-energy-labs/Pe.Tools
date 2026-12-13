@@ -6,10 +6,10 @@ import {
 } from "@pe/ducts-host/action-runtime";
 import { implement } from "@pe/host-internal/product";
 import { assignFan, heal } from "./actions.ts";
-import { reads } from "./host.ts";
+import { ductSystemsCoreReads } from "./index.ts";
 
 export const host = implement<typeof product, DuctActionDependencies>(product, {
-  readings: reads,
+  readings: ductSystemsCoreReads,
   commands: {
     "ducts.refresh": ductsRefresh,
     "ducts.plan-heal": heal("ducts.plan-heal", "seal"),

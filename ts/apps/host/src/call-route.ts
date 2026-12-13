@@ -1,3 +1,5 @@
+import { sameOpenFence } from "@pe/host-contracts/agent/target";
+import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import type { FamiliesReader } from "@pe/families-host";
 import { readFamily } from "@pe/families-host/node";
 import {
@@ -94,7 +96,12 @@ import {
   tailLogs,
 } from "./local-ops.ts";
 import { capturePackage } from "./pod-index.ts";
-import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
+import {
+  productFiles,
+  productEmitters,
+  productHttp,
+  productLocal,
+} from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
 import {
@@ -724,6 +731,7 @@ const route = <E, R>(
 /** The `/call`, `/actions` and blob doors over `@pe/host-core` + the host's single Work/Pointers graph. */
 export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?: {
   readonly origin?: () => string;
+  readonly readRuntime?: DesktopReadRuntime;
   readonly families?: FamiliesReader["Service"];
   readonly pointers?: ThreadPointers;
   readonly workspace?: import("@pe/runtime").RouteWorkspace;
@@ -761,6 +769,59 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
   // Keep capture invalidation live with Revit document changes (P-069).
   yield* kept.follow(fleet.events);
   const offer = makeHostOffer(cache, homeFiles, { kept }, config);
+  if (composition?.readRuntime)
+    composition.readRuntime.productFile = (name, args, opening) =>
+      Effect.gen(function* () {
+        const file = productFiles[name];
+        if (!file)
+          return yield* new Refused({
+            problem: "read.file-unknown",
+            status: 404,
+            message: `Unknown product file ${name}`,
+          });
+        const roster = yield* fleet.roster;
+        const sessions = yield* listBridgeSessions(Effect.succeed(roster));
+        const read = Effect.tryPromise({
+          try: () =>
+            file.run(args, {
+              deps: offer,
+              sessions: async () => sessions,
+              document: async (key) => ({
+                address: roster.documents.find((d) => d.act.key === key)?.address ?? null,
+              }),
+            }),
+          catch: (error) =>
+            new Refused({ problem: "read.file", status: 409, message: said(error) }),
+        });
+        if (!file.emits) return yield* read;
+        const isCurrent = (current: FleetRoster) =>
+          !!opening &&
+          current.documents.some(
+            (d) => d.act.key === opening.key && sameOpenFence(d.act.fence, opening.fence),
+          );
+        if (!opening || !isCurrent(roster))
+          return yield* new Refused({
+            problem: "stale-fence",
+            status: 409,
+            message: "The snapshot document opening changed before the capture could be kept.",
+          });
+        const { capture } = yield* kept
+          .of(file.emits.kind, file.emits.schema)
+          .refresh(
+            opening.key,
+            read.pipe(
+              Effect.map((value) => ({ capture: z.object({}).passthrough().parse(value) })),
+            ),
+            fleet.roster.pipe(Effect.map(isCurrent)),
+          )
+          .pipe(
+            Effect.mapError(
+              (error) => new Refused({ problem: "read.file", status: 409, message: said(error) }),
+            ),
+          );
+        notifyCaptureChanged({ kind: "kept" });
+        return capture;
+      });
   const familiesStore = makeFamiliesHeavyStore(cache);
   const settingsLocal = settingsGatewayLocal(async (scope) => {
     // effect-edge: island, phase 5

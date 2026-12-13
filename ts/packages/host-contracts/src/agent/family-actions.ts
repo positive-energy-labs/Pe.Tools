@@ -1,7 +1,7 @@
 import { documentActTargetSchema, type DocumentActTarget } from "./document-key.ts";
 import type { Command } from "./command.ts";
 import { z } from "zod";
-import { specDocSchema } from "./family.ts";
+import { parsedDocViewSchema } from "./grounded-doc.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import { workKeySchema } from "./route-state.ts";
 import { workHandleSchema } from "./command.ts";
@@ -71,7 +71,7 @@ export const familyCaptureSchema = z.object({
     z.object({ kind: z.literal("parameter-links"), value: parameterLinksReadingSchema }),
     z.object({
       kind: z.literal("spec"),
-      value: specDocSchema,
+      value: parsedDocViewSchema,
     }),
   ]),
 });

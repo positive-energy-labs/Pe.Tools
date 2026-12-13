@@ -327,9 +327,9 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
-      '@pe/host-internal':
+      '@pe/host-core':
         specifier: workspace:*
-        version: link:../../packages/host-internal
+        version: link:../../packages/host-core
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
@@ -864,9 +864,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
-      zod:
-        specifier: 4.3.6
-        version: 4.3.6
     devDependencies:
       '@types/node':
         specifier: ^25.6.2
@@ -1383,12 +1380,18 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
+      '@pe/host-core':
+        specifier: workspace:*
+        version: link:../../packages/host-core
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

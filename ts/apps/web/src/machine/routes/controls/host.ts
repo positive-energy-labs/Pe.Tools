@@ -1,12 +1,14 @@
+import type { ResourceRead } from "../../../host/resource-read.ts";
+import { defineRead } from "@pe/host-core/reads";
+import { Effect } from "effect";
 import * as contracts from "../../open-contract.ts";
-import { body } from "@pe/host-internal/read-graph";
-import { resources } from "@pe/host-internal/builtin-read-handles";
-
-export const reads = {
-  documents: body(contracts.documents, async function (ctx) {
-    return {
-      machine: await ctx.read(resources.machine, { kind: "machine" }),
-      recents: await ctx.read(resources.recents, { kind: "sdk", read: "recents" }),
-    };
-  }),
-};
+export const controlsReads = (resource: ResourceRead) => [
+  defineRead(contracts.documents, () =>
+    Effect.gen(function* () {
+      return {
+        machine: yield* resource({ kind: "machine" }),
+        recents: yield* resource({ kind: "sdk", read: "recents" }),
+      };
+    }),
+  ),
+];

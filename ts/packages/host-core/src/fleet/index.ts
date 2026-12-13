@@ -11,7 +11,12 @@ export {
   type FleetEvent,
   type FleetRoster,
 } from "../services.ts";
-export { RevitFleetLimits, revitFleetLayer, type RevitFleetLimitsConfig } from "./revit-fleet.ts";
+export {
+  projectHomeKey,
+  RevitFleetLimits,
+  revitFleetLayer,
+  type RevitFleetLimitsConfig,
+} from "./revit-fleet.ts";
 export { documentFreshnessVersion, revitReadLayer, sessionFreshnessVersion } from "./revit-read.ts";
 export {
   makeContributedSteps,

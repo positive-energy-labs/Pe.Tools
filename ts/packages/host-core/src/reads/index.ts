@@ -8,6 +8,7 @@ export {
 } from "./feed-deps.ts";
 export {
   defineRead,
+  readValue,
   makeReadRegistry,
   ReadRegistry,
   type ReadRegistryService,

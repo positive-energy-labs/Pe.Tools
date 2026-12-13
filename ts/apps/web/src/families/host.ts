@@ -1,43 +1,49 @@
-import { native } from "@pe/host-contracts/agent/handle";
+import type { ResourceRead } from "../host/resource-read.ts";
+import { defineRead } from "@pe/host-core/reads";
+import { Effect } from "effect";
 import * as contracts from "./contract.ts";
-import { body } from "@pe/host-internal/read-graph";
-import { workRead } from "@pe/host-internal/reads/work";
-import { familyObservation, familyReceipts } from "@pe/host-internal/builtin-read-handles";
+import { WorkRead, RevitRead } from "@pe/host-core";
 import { z } from "zod";
 import {
   familiesRouteState,
   canonicalRouteInput,
   actionReceiptSchema,
+  familiesObservationSchema,
+  bindWork,
   type FamiliesObservation,
 } from "@pe/host-contracts/agent";
 import { familiesViewData } from "../../../../packages/host-contracts/src/agent/families-read.ts";
-import { documentMark } from "@pe/host-internal/read-graph";
-import { workBinding } from "@pe/host-internal/reads/work";
 import { applyOutcome, applyTally } from "./families-outcome.ts";
 import { matrixModel, buildPivot, splitRows } from "./families-matrix.ts";
 
-/** Immutable native evidence, Work and matrix calculation meet only on the host. */
-const familiesView = body(contracts.view, async function (ctx, args) {
-  await ctx.read(documentMark, args.target);
-  const scope = await ctx.read(workBinding, { route: "families", target: args.target });
-  if (!scope) throw Error("This document has no Work binding");
-  const view = await ctx.read(workRead("families", familiesRouteState.schema), scope);
-  const work = familiesRouteState.schema.parse(view?.doc ?? {});
-  const { body: catalog } = await ctx.read(native("revit.catalog.loaded-families"), {
-    request: { filter: {}, budget: { maxEntries: 5000 } },
-    target: { kind: "document", key: args.target },
-  });
-  const observed = await ctx.read(familyObservation, { kind: "families-reading", work: scope });
-  const filter = work.scope.edit?.value;
-  const observation =
-    observed &&
-    observed.document === args.target &&
-    canonicalRouteInput(observed.filter) === canonicalRouteInput(filter)
-      ? observed
-      : null;
-  const receipts = await ctx.read(familyReceipts, { kind: "receipts", work: scope });
-  return ctx.compute(familiesViewData, { work, catalog, observation, receipts }, familiesValue);
-});
+export const familiesReads = (resource: ResourceRead) => [
+  defineRead(
+    contracts.view,
+    Effect.fn("Families.view")(function* ({ target }) {
+      const scope = bindWork("families", target);
+      const stored = yield* (yield* WorkRead).get(scope);
+      const work = familiesRouteState.schema.parse(stored.doc ?? {});
+      const { body: catalog } = yield* (yield* RevitRead).native("revit.catalog.loaded-families", {
+        via: null,
+        request: { filter: {}, budget: { maxEntries: 5000 } },
+        target: { kind: "document", key: target },
+      });
+      const observed = familiesObservationSchema
+        .nullable()
+        .parse(yield* resource({ kind: "families-reading", work: scope }));
+      const observation =
+        observed &&
+        observed.document === target &&
+        canonicalRouteInput(observed.filter) === canonicalRouteInput(work.scope.edit?.value)
+          ? observed
+          : null;
+      const receipts = actionReceiptSchema
+        .array()
+        .parse(yield* resource({ kind: "receipts", work: scope }));
+      return familiesValue({ work, catalog, observation, receipts });
+    }),
+  ),
+];
 
 type ViewInputs = {
   work: z.output<typeof familiesRouteState.schema>;
@@ -100,5 +106,3 @@ function familiesValue({ work, catalog, observation, receipts }: ViewInputs) {
         : null,
   };
 }
-
-export const reads = { view: familiesView };

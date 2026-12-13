@@ -9,7 +9,6 @@ import { subjectSchema } from "./route-types.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 export { hostRead, type HostRead } from "./host-read.ts";
 export { subjectSchema } from "./route-types.ts";
-export type * from "./reading-source.ts";
 
 export type FieldRole = "pose" | "query" | "subject" | "stage";
 export const field = <S extends z.ZodType, const R extends FieldRole>(

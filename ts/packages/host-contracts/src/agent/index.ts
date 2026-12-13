@@ -1,7 +1,6 @@
 export * from "./api-schemas.ts";
 export { familyReadingRoute, savedFamilyRead } from "./family-actions.ts";
 export { scheduleReadingRoute } from "./schedule-actions.ts";
-export * from "./spatial-evidence.ts";
 export * from "./write-intent.ts";
 export * from "./catalog-work.ts";
 
@@ -11,7 +10,6 @@ export * from "./value.ts";
 export { field, codecOf, manyField } from "./route-field.ts";
 
 export * from "./input-lane.ts";
-export * from "./recording-points.ts";
 
 export * from "./route-types.ts";
 export { commandCatalogAxes } from "./command-axes.ts";
@@ -59,7 +57,6 @@ export {
 } from "./document-key.ts";
 export * from "./notice-feed.ts";
 
-export type { ParamSpec } from "./family-param-spec.ts";
 export * from "./places.ts";
 export * from "./place-acts.ts";
 export * from "./shell-state.ts";

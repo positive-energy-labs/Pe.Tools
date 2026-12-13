@@ -37,7 +37,7 @@ export function bindProducts(
     hosts.map(({ product }) => product.captures),
   );
   return {
-    productReads: hosts.map(({ reads }) => ({ reads })),
+    productReads: hosts.flatMap(({ reads }) => reads),
     /** Every declared `http` route with its body: the call route mounts each, and names none. */
     productHttp: hosts.flatMap(({ product, http }) =>
       Object.entries(product.http).map(([key, route]) => {
